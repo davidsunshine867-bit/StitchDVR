@@ -1,0 +1,12654 @@
+import {
+  Play,
+  Pause,
+  ZoomIn,
+  ZoomOut,
+  Calendar,
+  Maximize,
+  Minimize,
+  Maximize2,
+  Minimize2,
+  Volume2,
+  VolumeX,
+  RotateCw,
+  AlertTriangle,
+  Image as ImageIcon,
+  Copy,
+  FolderOpen,
+  HardDrive,
+  Rewind,
+  FastForward,
+  StepBack,
+  StepForward,
+  Info,
+  X,
+  ChevronLeft,
+  ChevronRight,
+  Cast,
+  Airplay,
+  Tv,
+  Wifi,
+  Pin,
+  PinOff,
+  Mouse,
+  Repeat,
+  ArrowRight,
+  Edit2,
+  Search,
+  Sparkles,
+  Loader2,
+  RefreshCw,
+  CheckCircle2,
+  Clock,
+  Hourglass,
+  Timer,
+  Layers,
+  FileQuestion,
+  FolderSearch,
+  List,
+  Flag,
+  Lock,
+  LockOpen,
+  TrendingUp,
+  SlidersHorizontal,
+} from "lucide-react";
+import React, {
+  useState,
+  useRef,
+  useEffect,
+  useMemo,
+  useCallback,
+} from "react";
+import { VideoFile, Album } from "../types";
+import NewFlagModal from "./NewFlagModal";
+import {
+  formatDuration,
+  formatInfoDuration,
+  formatInfoSize,
+  formatScrubbedFullDateTime,
+  formatWindowsPath,
+  formatFolderDisplay,
+  safeLocalStorage,
+  safeSessionStorage,
+  thumbnailCache,
+  filmstripCache,
+  getThumbnailLimit,
+  getTotalGeneratedThumbnailCount,
+  globalFocusTime,
+  setGlobalFocusTime,
+  generateFilmstrip,
+  processFilmstripQueue,
+  getPlayableFile,
+  isPhoto,
+  getStartOfYear,
+  getEndOfYear,
+  getStartOfMonth,
+  getEndOfMonth,
+  getStartOfWeek,
+  getEndOfWeek,
+  getStartOfDay,
+  getEndOfDay,
+  safePrompt,
+  safeAlert,
+  safeCopyToClipboard,
+  ThumbnailPrioritization,
+  generateThumb,
+  generateMultipleThumbsForFile,
+  ZoomThumbTarget,
+  thumbnailStageMap,
+  thumbnailFailCountMap,
+  detectFpsFromVideoElement,
+  getFastVideoMetadata,
+  updateCachedMetadata,
+  getPhotoPreloadOffset,
+  recordPhotoLoadDuration,
+  DaypartFilter,
+  getDaypartMeta,
+  markUiActivity,
+  notifyPlaybackTransition,
+  pumpVideoThumbQueue,
+  invalidateThumbnailCount,
+  isUiBusy,
+} from "../utils";
+import { ThumbnailGeneratorModal } from "./ThumbnailGeneratorModal";
+import { DateTimeHudOverlay, OverlayBounds } from "./DateTimeHudOverlay";
+import { AgeClockHudOverlay, DEFAULT_SUBJECTS } from "./AgeClockHudOverlay";
+import { StopwatchHudOverlay } from "./StopwatchHudOverlay";
+import { GrowthChartHudOverlay } from "./GrowthChartHudOverlay";
+import { LockPinModal } from "./LockPinModal";
+import { reportDiagnostic, reportAdvancedDiagnostic, isAdvancedDiagEnabled } from "../diagnostics";
+import {
+  toggleFullscreenNative,
+  isFullscreenActive,
+  isDomFullscreenSupported,
+} from "../tauriWindowUtils";
+import {
+  PlayheadConfig,
+  getPlayheadConfig,
+  DEFAULT_PLAYHEAD_CONFIG,
+  ScrubHudConfig,
+  getScrubHudConfig,
+  saveScrubHudConfig,
+} from "../appearanceUtils";
+import {
+  addWatchHistoryPoint,
+  getCleanFolderPath,
+  getSearchEngineConfig,
+  isVideoMatchingSearch,
+  SearchScope,
+} from "../searchUtils";
+import {
+  VideoShaderSettings,
+  SplitScreenState,
+  PictureModePreset,
+  StoredPictureModesState,
+  NEUTRAL_SHADER_SETTINGS,
+  createFactoryBuiltInPresets,
+  getFactorySettingsForKey,
+  areSettingsNeutral,
+  buildCssFilterFallback,
+  loadPictureModesState,
+  savePictureModesState,
+  loadSplitScreenState,
+  saveSplitScreenState,
+} from "../videoAdjustments";
+import { WebGLVideoCanvas } from "./WebGLVideoCanvas";
+import { PictureModePopover, AdvancedVideoStudio } from "./PictureModeControls";
+import {
+  VideoStreamProbeResult,
+  probeVideoStreamInfo,
+  getStreamHealthSnapshot,
+  buildFallbackMimeCandidate,
+} from "../videoStreamCheck";
+
+interface UnifiedPlayerProps {
+  videos: VideoFile[];
+  allVideos?: VideoFile[];
+  timeRangeStart: number;
+  timeRangeEnd: number;
+  jumpToTime?: {
+    timestamp: number;
+    videoId?: string;
+    videoName?: string;
+    offsetSec?: number;
+    reqId: number | string;
+    autoPlay?: boolean;
+    fromSearch?: boolean;
+  } | number | null;
+  onDrillDown?: (video: VideoFile) => void;
+  onGoToFolderView?: (video: VideoFile) => void;
+  onChangeTimeRange?: (start: number, end: number) => void;
+  onActiveVideoChange?: (video: VideoFile | null) => void;
+  onToggleExclude?: (video: VideoFile) => void;
+  onRelinkVideo?: (videoId: string, newFile: File) => void;
+  forceContinuousPlay?: boolean;
+  setForceContinuousPlay?: (val: boolean) => void;
+  startFullscreen?: boolean;
+  startPaused?: boolean;
+  onFullscreenHandled?: () => void;
+  thumbnailScale?: number;
+  setThumbnailScale?: (scale: number) => void;
+  currentFootageScale?: number;
+  setCurrentFootageScale?: (scale: number) => void;
+  footageScrubScale?: number;
+  setFootageScrubScale?: (scale: number) => void;
+  albumScrubScale?: number;
+  setAlbumScrubScale?: (scale: number) => void;
+  hoverThumbnailScale?: number;
+  hoverThumbnailOffset?: number;
+  thumbnailLimit?: number;
+  setThumbnailLimit?: (limit: number) => void;
+  transitionDelay?: number;
+  minScrubThumbnailSize?: number;
+  footageScrubRows?: number;
+  wheelScrubDelay?: number;
+  slowScrub1h?: number;
+  slowScrub4h?: number;
+  slowScrub12h?: number;
+  onUpdateVideo?: (video: VideoFile) => void;
+  isActive?: boolean;
+  isMobileView?: boolean;
+  searchQuery?: string;
+  onSearchQueryChange?: (query: string) => void;
+  includePhotos?: boolean;
+  onTogglePhotos?: () => void;
+  includeVideos?: boolean;
+  onToggleVideos?: () => void;
+  onSaveCombinedVideo?: () => void;
+  volume?: number;
+  onVolumeChange?: (volume: number) => void;
+  pictureDuration?: number;
+  activeAlbum?: Album | null;
+  onSetAlbumThumbnail?: (albumId: string, thumbDataUrl: string) => void;
+  onOpenFlags?: () => void;
+  activeFlagPlayback?: {
+    flags: any[];
+    currentIndex: number;
+    activeFlag: any;
+    totalFlags: number;
+  } | null;
+  flagPlaybackProgress?: number;
+  flagPlaybackElapsedSec?: number;
+  onCancelFlagPlayback?: () => void;
+  onFlagPlaybackProgressChange?: (info: {
+    activeFlagId: string;
+    flagElapsedSec: number;
+    flagProgress: number;
+    currentIndex: number;
+    totalFlags: number;
+    loopElapsedSec: number;
+    loopTotalSec: number;
+    loopProgress: number;
+  }) => void;
+  daypartFilter?: DaypartFilter;
+  onClearDaypartFilter?: () => void;
+}
+
+function EditableText({
+  value,
+  displayValue,
+  onSave,
+  type = "text",
+  className = "",
+  style = {},
+}: {
+  value: string;
+  displayValue?: string;
+  onSave: (val: string) => void;
+  type?: string;
+  className?: string;
+  style?: any;
+}) {
+  const [isEditing, setIsEditing] = useState(false);
+  const [currentVal, setCurrentVal] = useState(value);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setCurrentVal(value);
+  }, [value]);
+
+  if (isEditing) {
+    return (
+      <input
+        ref={inputRef}
+        type={type}
+        value={currentVal}
+        onChange={(e) => setCurrentVal(e.target.value)}
+        onBlur={() => {
+          setIsEditing(false);
+          if (currentVal !== value) onSave(currentVal);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            setIsEditing(false);
+            if (currentVal !== value) onSave(currentVal);
+          } else if (e.key === "Escape") {
+            setIsEditing(false);
+            setCurrentVal(value);
+          }
+        }}
+        className={`bg-zinc-800 text-white border border-blue-500/50 rounded px-1 w-full focus:outline-none focus:ring-1 focus:ring-blue-500 ${className}`}
+        style={{ ...style }}
+        autoFocus
+      />
+    );
+  }
+
+  return (
+    <span
+      className={`group/edit cursor-pointer hover:bg-zinc-800/50 rounded px-0.5 -ml-0.5 transition-colors relative flex items-center ${className}`}
+      style={style}
+      onClick={() => setIsEditing(true)}
+      title="Click to edit"
+    >
+      {displayValue ?? value}
+      <Edit2 className="w-2.5 h-2.5 text-zinc-500 opacity-0 group-hover/edit:opacity-100 ml-1.5 shrink-0 transition-opacity" />
+    </span>
+  );
+}
+
+/**
+ * Formats a timespan duration into a user-friendly human-readable range string:
+ * e.g., "1 Year", "8 Months, 15 Days", "3 Weeks, 3 Days", "6 Days, 15 Hours",
+ * "1 Day, 2 Hours", "13 Hours, 15 Minutes", "58 Minutes, 38 Seconds",
+ * "15 Seconds", "1 Second", "15 Frames", etc.
+ */
+function formatRangeSpan(spanMs: number, fps: number = 30): string {
+  if (spanMs <= 0) return "0 Seconds";
+  const validFps = fps && fps > 0 ? fps : 30;
+  const frameMs = 1000 / validFps;
+
+  // Below ~980ms, express in frames
+  if (spanMs < 980) {
+    const frames = Math.max(1, Math.round(spanMs / frameMs));
+    return `${frames} ${frames === 1 ? "Frame" : "Frames"}`;
+  }
+
+  const totalSec = Math.round(spanMs / 1000);
+  if (totalSec < 60) {
+    return `${totalSec} ${totalSec === 1 ? "Second" : "Seconds"}`;
+  }
+
+  const totalMin = Math.floor(totalSec / 60);
+  const remSec = totalSec % 60;
+  if (totalMin < 60) {
+    if (remSec === 0) {
+      return `${totalMin} ${totalMin === 1 ? "Minute" : "Minutes"}`;
+    }
+    return `${totalMin} ${totalMin === 1 ? "Minute" : "Minutes"}, ${remSec} ${remSec === 1 ? "Second" : "Seconds"}`;
+  }
+
+  const totalHours = Math.floor(totalMin / 60);
+  const remMin = totalMin % 60;
+  if (totalHours < 24) {
+    if (remMin === 0) {
+      return `${totalHours} ${totalHours === 1 ? "Hour" : "Hours"}`;
+    }
+    return `${totalHours} ${totalHours === 1 ? "Hour" : "Hours"}, ${remMin} ${remMin === 1 ? "Minute" : "Minutes"}`;
+  }
+
+  const totalDays = Math.floor(totalHours / 24);
+  const remHours = totalHours % 24;
+  if (totalDays < 7) {
+    if (remHours === 0) {
+      return `${totalDays} ${totalDays === 1 ? "Day" : "Days"}`;
+    }
+    return `${totalDays} ${totalDays === 1 ? "Day" : "Days"}, ${remHours} ${remHours === 1 ? "Hour" : "Hours"}`;
+  }
+
+  if (totalDays < 30) {
+    const weeks = Math.floor(totalDays / 7);
+    const remDays = totalDays % 7;
+    if (remDays === 0) {
+      return `${weeks} ${weeks === 1 ? "Week" : "Weeks"}`;
+    }
+    return `${weeks} ${weeks === 1 ? "Week" : "Weeks"}, ${remDays} ${remDays === 1 ? "Day" : "Days"}`;
+  }
+
+  if (totalDays < 365) {
+    const months = Math.floor(totalDays / 30);
+    const remDays = totalDays % 30;
+    if (remDays === 0) {
+      return `${months} ${months === 1 ? "Month" : "Months"}`;
+    }
+    return `${months} ${months === 1 ? "Month" : "Months"}, ${remDays} ${remDays === 1 ? "Day" : "Days"}`;
+  }
+
+  const years = Math.floor(totalDays / 365);
+  const remDays = totalDays % 365;
+  const remMonths = Math.floor(remDays / 30);
+  if (remMonths === 0) {
+    return `${years} ${years === 1 ? "Year" : "Years"}`;
+  }
+  return `${years} ${years === 1 ? "Year" : "Years"}, ${remMonths} ${remMonths === 1 ? "Month" : "Months"}`;
+}
+
+/**
+ * Accurately calculates the exact visual frame index within the current clock second [0 .. round(fps)-1].
+ * Uses a small 0.05ms epsilon to prevent IEEE-754 floating-point truncation artifacts (e.g. 1.9999999998 -> 2).
+ * Strictly guarantees that stepping 1 frame moves the readout by exactly +1 or -1 frame.
+ */
+export const getFrameWithinSecond = (timestampMs: number, fps: number): number => {
+  const safeFps = fps && fps > 0 ? fps : 30;
+  const maxFrame = Math.max(1, Math.round(safeFps) - 1);
+  const secondStart = Math.floor(timestampMs / 1000) * 1000;
+  const msInSecond = Math.max(0, timestampMs - secondStart);
+  const frameDurationMs = 1000 / safeFps;
+  const frameNum = Math.floor((msInSecond + 0.05) / frameDurationMs);
+  return Math.min(maxFrame, Math.max(0, frameNum));
+};
+
+export default function UnifiedPlayer({
+  videos,
+  allVideos,
+  timeRangeStart,
+  timeRangeEnd,
+  jumpToTime,
+  onDrillDown,
+  onGoToFolderView,
+  onChangeTimeRange,
+  onActiveVideoChange,
+  onToggleExclude,
+  onRelinkVideo,
+  forceContinuousPlay,
+  setForceContinuousPlay,
+  startFullscreen,
+  startPaused,
+  onFullscreenHandled,
+  thumbnailScale = 1.0,
+  setThumbnailScale,
+  currentFootageScale = 1.0,
+  setCurrentFootageScale,
+  footageScrubScale = 1.0,
+  setFootageScrubScale,
+  albumScrubScale = 1.0,
+  setAlbumScrubScale,
+  hoverThumbnailScale = 1.0,
+  hoverThumbnailOffset = 15,
+  thumbnailLimit = 500,
+  setThumbnailLimit,
+  transitionDelay = 59,
+  minScrubThumbnailSize = 30,
+  footageScrubRows = 1,
+  wheelScrubDelay = 200,
+  slowScrub1h = 10,
+  slowScrub4h = 50,
+  slowScrub12h = 220,
+  onUpdateVideo,
+  isActive = true,
+  isMobileView = false,
+  searchQuery = "",
+  onSearchQueryChange,
+  includePhotos,
+  onTogglePhotos,
+  includeVideos,
+  onToggleVideos,
+  onSaveCombinedVideo,
+  volume: externalVolume,
+  onVolumeChange,
+  pictureDuration = 3,
+  activeAlbum,
+  onSetAlbumThumbnail,
+  onOpenFlags,
+  activeFlagPlayback,
+  flagPlaybackProgress,
+  flagPlaybackElapsedSec,
+  onCancelFlagPlayback,
+  onFlagPlaybackProgressChange,
+  daypartFilter = "all",
+  onClearDaypartFilter,
+}: UnifiedPlayerProps) {
+  const [searchInput, setSearchInput] = useState(searchQuery);
+  const [isNewFlagModalOpen, setIsNewFlagModalOpen] = useState(false);
+
+  useEffect(() => {
+    setSearchInput(searchQuery);
+  }, [searchQuery]);
+
+  const handleExecuteSearch = () => {
+    if (onSearchQueryChange) {
+      onSearchQueryChange(searchInput.trim());
+    }
+  };
+
+  const handleClearSearch = () => {
+    setSearchInput("");
+    if (onSearchQueryChange) {
+      onSearchQueryChange("");
+    }
+  };
+
+
+
+  const [activeVideoId, setActiveVideoId] = useState<string | null>(() => {
+    if (videos && videos.length > 0) return videos[0].id;
+    return null;
+  });
+
+  const getEffectiveDurationSec = useCallback((v: VideoFile | undefined | null) => {
+    if (!v) return 1;
+    const isPic = isPhoto(v.file as any) || isPhoto(v.name);
+    if (isPic) return (pictureDuration && pictureDuration > 0) ? pictureDuration : 3;
+    if (v.duration && v.duration > 0) return v.duration;
+    return 2;
+  }, [pictureDuration]);
+
+  const sortedVideos = useMemo(() => {
+    const sorted = [...videos].sort((a, b) => {
+      if (a.startTime !== b.startTime) {
+        return a.startTime - b.startTime;
+      }
+      const pathA = a.absolutePath || a.relativePath || a.name;
+      const pathB = b.absolutePath || b.relativePath || b.name;
+      if (pathA !== pathB) return pathA.localeCompare(pathB);
+      return a.id.localeCompare(b.id);
+    });
+
+    // V22.4d3 Calibration: Preserve true calibrated startTime for all videos without artificial mutation.
+    return sorted.map((v) => {
+      const effDuration = getEffectiveDurationSec(v);
+      return {
+        ...v,
+        duration: effDuration
+      };
+    });
+  }, [videos, getEffectiveDurationSec]);
+
+  const sortedVideosById = useMemo(() => {
+    const map = new Map<string, VideoFile>();
+    for (let i = 0; i < sortedVideos.length; i++) {
+      map.set(sortedVideos[i].id, sortedVideos[i]);
+    }
+    return map;
+  }, [sortedVideos]);
+
+  const allVideosIndex = useMemo(() => {
+    const list = allVideos && allVideos.length > 0 ? allVideos : sortedVideos;
+    const byId = new Map<string, VideoFile>();
+    let alreadySorted = true;
+    for (let i = 0; i < list.length; i++) {
+      byId.set(list[i].id, list[i]);
+      if (i > 0 && list[i].startTime < list[i - 1].startTime) {
+        alreadySorted = false;
+      }
+    }
+    const sorted = alreadySorted
+      ? list
+      : [...list].sort((a, b) => a.startTime - b.startTime);
+    return { byId, sorted };
+  }, [allVideos, sortedVideos]);
+
+  const durationMs = timeRangeEnd - timeRangeStart;
+  const [currentTimestamp, setCurrentTimestamp] = useState<number>(() => {
+    if (videos && videos.length > 0) {
+      let earliest = videos[0];
+      for (let i = 1; i < videos.length; i++) {
+        const v = videos[i];
+        if (
+          v.startTime < earliest.startTime ||
+          (v.startTime === earliest.startTime && v.name.localeCompare(earliest.name) < 0)
+        ) {
+          earliest = v;
+        }
+      }
+      return earliest.startTime;
+    }
+    return timeRangeStart;
+  });
+
+  // Find which video is currently active based on currentTimestamp and activeVideoId
+  const activeVideoIndexInSorted = useMemo(() => {
+    if (sortedVideos.length === 0) return -1;
+
+    if (activeVideoId) {
+      const candidate = sortedVideosById.get(activeVideoId);
+      if (candidate) {
+        const effDuration = getEffectiveDurationSec(candidate);
+        const end = candidate.startTime + effDuration * 1000;
+        const toleranceMs = Math.min(60, effDuration * 1000 * 0.15);
+        if (currentTimestamp >= candidate.startTime - toleranceMs && currentTimestamp <= end + toleranceMs) {
+          const explicitIdx = sortedVideos.indexOf(candidate);
+          if (explicitIdx !== -1) return explicitIdx;
+        }
+      }
+    }
+
+    let low = 0;
+    let high = sortedVideos.length - 1;
+    let bsIter = 0;
+
+    while (low <= high && bsIter++ < 100) {
+      const mid = Math.floor((low + high) / 2);
+      const v = sortedVideos[mid];
+      const effDuration = getEffectiveDurationSec(v);
+      const end = v.startTime + Math.max(0.05, effDuration) * 1000;
+
+      if (currentTimestamp >= v.startTime && currentTimestamp < end) {
+        return mid;
+      } else if (currentTimestamp < v.startTime) {
+        high = mid - 1;
+      } else {
+        low = mid + 1;
+      }
+    }
+
+    if (high < 0) return 0;
+    if (low >= sortedVideos.length) return sortedVideos.length - 1;
+
+    const vHigh = sortedVideos[high];
+    const highDur = getEffectiveDurationSec(vHigh);
+    const highEnd = vHigh.startTime + highDur * 1000;
+    const tolerance = Math.min(80, highDur * 1000 * 0.15);
+    if (Math.abs(currentTimestamp - highEnd) <= tolerance) {
+      return high;
+    }
+
+    if (low < sortedVideos.length) {
+      return low;
+    }
+
+    return high;
+  }, [sortedVideos, sortedVideosById, currentTimestamp, activeVideoId, getEffectiveDurationSec]);
+
+  const activeVideo = useMemo(() => {
+    // 1. If activeVideoId is explicitly specified, check O(1) maps first
+    if (activeVideoId) {
+      const foundInSorted = sortedVideosById.get(activeVideoId);
+      if (foundInSorted) {
+        const effDuration = getEffectiveDurationSec(foundInSorted);
+        const end = foundInSorted.startTime + effDuration * 1000;
+        const tolerance = Math.min(60, effDuration * 1000 * 0.15);
+        if (currentTimestamp >= foundInSorted.startTime - tolerance && currentTimestamp <= end + tolerance) {
+          return foundInSorted;
+        }
+      }
+      const foundInFull = allVideosIndex.byId.get(activeVideoId);
+      if (foundInFull) {
+        const effDuration = getEffectiveDurationSec(foundInFull);
+        const end = foundInFull.startTime + effDuration * 1000;
+        const tolerance = Math.min(60, effDuration * 1000 * 0.15);
+        if (currentTimestamp >= foundInFull.startTime - tolerance && currentTimestamp <= end + tolerance) {
+          return foundInFull;
+        }
+      }
+    }
+
+    // 2. Check sortedVideos via binary search
+    if (activeVideoIndexInSorted !== -1 && sortedVideos[activeVideoIndexInSorted]) {
+      const cand = sortedVideos[activeVideoIndexInSorted];
+      const effDuration = getEffectiveDurationSec(cand);
+      const end = cand.startTime + effDuration * 1000;
+      const tolerance = Math.min(80, effDuration * 1000 * 0.15);
+      if (currentTimestamp >= cand.startTime && currentTimestamp <= end + tolerance) {
+        return cand;
+      }
+    }
+
+    // 3. Binary search full sorted index instead of O(N) scan
+    const fullSorted = allVideosIndex.sorted;
+    if (fullSorted.length > 0) {
+      let low = 0;
+      let high = fullSorted.length - 1;
+      let iter = 0;
+      while (low <= high && iter++ < 64) {
+        const mid = Math.floor((low + high) / 2);
+        const v = fullSorted[mid];
+        const effDuration = getEffectiveDurationSec(v);
+        const end = v.startTime + Math.max(0.05, effDuration) * 1000;
+        if (currentTimestamp >= v.startTime && currentTimestamp <= end) {
+          return v;
+        }
+        if (currentTimestamp < v.startTime) {
+          high = mid - 1;
+        } else {
+          low = mid + 1;
+        }
+      }
+      const candHigh = high >= 0 ? fullSorted[high] : fullSorted[0];
+      const candLow = low < fullSorted.length ? fullSorted[low] : fullSorted[fullSorted.length - 1];
+      const dist = (v: VideoFile) => {
+        const effDuration = getEffectiveDurationSec(v);
+        const vEnd = v.startTime + effDuration * 1000;
+        if (currentTimestamp < v.startTime) return v.startTime - currentTimestamp;
+        if (currentTimestamp > vEnd) return currentTimestamp - vEnd;
+        return 0;
+      };
+      return dist(candHigh) <= dist(candLow) ? candHigh : candLow;
+    }
+
+    if (activeVideoIndexInSorted === -1) return undefined;
+    return sortedVideos[activeVideoIndexInSorted];
+  }, [sortedVideos, sortedVideosById, activeVideoIndexInSorted, allVideosIndex, currentTimestamp, activeVideoId, getEffectiveDurationSec]);
+
+  const videosRef = useRef(videos);
+  videosRef.current = videos;
+  const sortedVideosRef = useRef(sortedVideos);
+  sortedVideosRef.current = sortedVideos;
+  const activeVideoRef = useRef(activeVideo);
+  activeVideoRef.current = activeVideo;
+
+  useEffect(() => {
+    if (activeVideo && activeVideo.id !== activeVideoId) {
+      setActiveVideoId(activeVideo.id);
+    }
+  }, [activeVideo?.id]);
+
+  const [activeFps, setActiveFps] = useState<number>(() => {
+    return (activeVideo?.fps && activeVideo.fps > 0) ? activeVideo.fps : 30;
+  });
+  const activeFpsRef = useRef<number>(30);
+  useEffect(() => {
+    activeFpsRef.current = activeFps;
+  }, [activeFps]);
+
+  useEffect(() => {
+    if (activeVideo?.fps && activeVideo.fps > 0 && Math.abs(activeVideo.fps - activeFps) > 0.05) {
+      setActiveFps(activeVideo.fps);
+    }
+  }, [activeVideo?.id, activeVideo?.fps]);
+
+  const frameDurationMs = 1000 / (activeFps || 30);
+  const [scrubSpeedMode, setScrubSpeedMode] = useState<"frame" | "time">("frame");
+  const [scrubFrameCount, setScrubFrameCount] = useState<number>(1);
+  const [scrubSpeedMs, setScrubSpeedMs] = useState<number>(() => 1000 / ((activeVideo?.fps && activeVideo.fps > 0) ? activeVideo.fps : 30));
+  const [speedInputText, setSpeedInputText] = useState<string>("1f");
+
+  useEffect(() => {
+    if (scrubSpeedMode === "frame") {
+      const newMs = scrubFrameCount * (1000 / (activeFps || 30));
+      setScrubSpeedMs(newMs);
+      setSpeedInputText(`${scrubFrameCount}f`);
+    }
+  }, [activeFps, scrubSpeedMode, scrubFrameCount]);
+
+  const parseCustomSpeed = (text: string): { ms: number; mode: "frame" | "time"; frames?: number } | null => {
+    const cleaned = text.trim().toLowerCase();
+    if (!cleaned) return null;
+
+    const match = cleaned.match(/^(\d+(?:\.\d+)?)\s*([fsmd])?$/);
+    if (!match) return null;
+
+    const num = parseFloat(match[1]);
+    const unit = match[2];
+
+    if (isNaN(num) || num <= 0) return null;
+
+    if (unit === "f") {
+      const frames = Math.max(1, Math.round(num));
+      return { ms: frames * frameDurationMs, mode: "frame", frames };
+    } else if (unit === "m") {
+      return { ms: num * 60 * 1000, mode: "time" };
+    } else {
+      return { ms: num * 1000, mode: "time" };
+    }
+  };
+
+  const formatSpeedMs = (ms: number, mode = scrubSpeedMode, frames = scrubFrameCount): string => {
+    if (mode === "frame") {
+      const count = frames > 0 ? frames : Math.max(1, Math.round(ms / frameDurationMs));
+      return `${count}f`;
+    }
+    if (ms >= 60000 && ms % 60000 === 0) {
+      return `${ms / 60000}m`;
+    }
+    if (ms >= 1000 && ms % 1000 === 0) {
+      return `${ms / 1000}s`;
+    }
+    if (ms < 1000) {
+      const count = Math.max(1, Math.round(ms / frameDurationMs));
+      return `${count}f`;
+    }
+    return `${(ms / 1000).toFixed(2)}s`;
+  };
+
+  const getSliderValueFromMs = (ms: number): number => {
+    if (scrubSpeedMode === "time" || ms >= 1000) {
+      const sec = ms / 1000;
+      const val = Math.round((sec - 1) * 10 + 300);
+      return Math.max(301, Math.min(890, val));
+    } else {
+      const frames = Math.max(1, Math.round(ms / frameDurationMs));
+      const val = Math.round((frames / 30) * 300);
+      return Math.max(1, Math.min(300, val));
+    }
+  };
+
+  // Calculate continuous timeline map
+  const continuousMap = useMemo(() => {
+    let accumulated = 0;
+    const blocks = sortedVideos.map((v) => {
+      const start = accumulated;
+      const durationMsLocal = v.duration * 1000;
+      accumulated += durationMsLocal;
+      return {
+        ...v,
+        contigStart: start,
+        contigEnd: accumulated,
+      };
+    });
+    return { blocks, totalContig: accumulated };
+  }, [sortedVideos]);
+
+  const getCurrentContigTimeMs = useCallback(() => {
+    if (continuousMap.totalContig === 0) return 0;
+    if (activeVideo) {
+      const block = continuousMap.blocks.find((b) => b.id === activeVideo.id);
+      if (block) {
+        let timeInside = currentTimestamp - block.startTime;
+        timeInside = Math.max(0, Math.min(timeInside, block.duration * 1000));
+        return block.contigStart + timeInside;
+      }
+    }
+    return 0;
+  }, [continuousMap, activeVideo, currentTimestamp]);
+
+  const getGlobalTimeFromContig = useCallback((targetContig: number) => {
+    let block = continuousMap.blocks.find(b => b.contigStart <= targetContig && b.contigEnd > targetContig);
+    if (!block) {
+      if (targetContig <= 0 && continuousMap.blocks.length > 0) block = continuousMap.blocks[0];
+      else if (continuousMap.blocks.length > 0) block = continuousMap.blocks[continuousMap.blocks.length - 1];
+      else return null;
+    }
+    const timeInside = targetContig - block.contigStart;
+    return block.startTime + timeInside;
+  }, [continuousMap]);
+
+  const lastManualScrubTimeRef = useRef<number | null>(null);
+  const lastManualScrubSetTimeRef = useRef<number>(0);
+  const pendingManualSeekRef = useRef<boolean>(false);
+  const isWheelScrubbingActiveRef = useRef<boolean>(false);
+  const wheelScrubTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  const pendingJumpRef = useRef<{
+    timestamp: number;
+    videoId?: string;
+    videoName?: string;
+    offsetSec?: number;
+    reqId: string | number;
+    requestedAt: number;
+    autoPlay?: boolean;
+    fromSearch?: boolean;
+  } | null>(null);
+
+  const pendingVideoSeekRef = useRef<{
+    videoId: string;
+    targetTime: number;
+    reqId: string | number;
+    autoPlay: boolean;
+    applied: boolean;
+  } | null>(null);
+
+  const seekVerificationTimerRef = useRef<any>(null);
+  const searchPlaybackRef = useRef<{ active: boolean; videoId: string } | null>(null);
+
+  // Watch History Tracking (> 2 seconds of actual playback)
+  const watchPlaybackMsRef = useRef<number>(0);
+  const watchRecordedRef = useRef<boolean>(false);
+  const currentWatchCandidateRef = useRef<{
+    video: VideoFile;
+    timestamp: number;
+    fromSearch?: boolean;
+  } | null>(null);
+
+  const setLastManualScrubTime = useCallback((time: number | null) => {
+    lastManualScrubTimeRef.current = time;
+    lastManualScrubSetTimeRef.current = time !== null ? performance.now() : 0;
+    if (time !== null) {
+      searchPlaybackRef.current = null;
+      pendingManualSeekRef.current = true;
+      pendingVideoSeekRef.current = null;
+      pendingJumpRef.current = null;
+      if (seekVerificationTimerRef.current) {
+        clearTimeout(seekVerificationTimerRef.current);
+        seekVerificationTimerRef.current = null;
+      }
+      watchPlaybackMsRef.current = 0;
+      watchRecordedRef.current = false;
+      if (currentWatchCandidateRef.current) {
+        currentWatchCandidateRef.current.timestamp = time;
+      }
+    }
+  }, []);
+
+  const [engineOptionsSeq, setEngineOptionsSeq] = useState(0);
+  useEffect(() => {
+    const handleUpdate = () => setEngineOptionsSeq((prev) => prev + 1);
+    window.addEventListener("engine-options-changed", handleUpdate);
+    return () =>
+      window.removeEventListener("engine-options-changed", handleUpdate);
+  }, []);
+
+  const coreTimelineConstruction = useMemo(() => {
+    return safeLocalStorage.getItem("stitch_dvr_core_timeline") !== "false";
+  }, [engineOptionsSeq]);
+
+  const corePlaybackSyncing = useMemo(() => {
+    return safeLocalStorage.getItem("stitch_dvr_core_sync") !== "false";
+  }, [engineOptionsSeq]);
+
+  const hoverPreviewEn = useMemo(() => {
+    return safeLocalStorage.getItem("stitch_dvr_hover_preview_en") !== "false";
+  }, [engineOptionsSeq]);
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const isPlayingRef = useRef<boolean>(false);
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
+  const [playbackIndicator, setPlaybackIndicator] = useState<"play" | "pause" | null>(null);
+  const playbackIndicatorTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const prevIsPlayingRef = useRef(isPlaying);
+  const [isRepeatingActiveVideo, setIsRepeatingActiveVideo] = useState(false);
+  const wasPlayingRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!isActive) {
+      wasPlayingRef.current = isPlaying;
+      setIsPlaying(false);
+      if (videoRef1.current) {
+        try {
+          videoRef1.current.pause();
+        } catch (e) {}
+      }
+      if (videoRef2.current) {
+        try {
+          videoRef2.current.pause();
+        } catch (e) {}
+      }
+      if (swapTimeoutRef.current) {
+        clearTimeout(swapTimeoutRef.current);
+        swapTimeoutRef.current = null;
+      }
+    } else {
+      // Resuming or returning to Player view
+      if (activeVideo && !isPhoto(activeVideo.file as any)) {
+        const activeEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
+        if (activeEl && activeEl.dataset.videoId === activeVideo.id && activeEl.readyState >= 1) {
+          const baseOffset = (activeVideo as any).flagStartOffsetSec || 0;
+          const expectedOffsetSec = baseOffset + Math.max(0, (currentTimestamp - activeVideo.startTime) / 1000);
+          if (Math.abs(activeEl.currentTime - expectedOffsetSec) > 0.25) {
+            activeEl.currentTime = expectedOffsetSec;
+          }
+        }
+      }
+      if (wasPlayingRef.current) {
+        setIsPlaying(true);
+        wasPlayingRef.current = false;
+        const activeEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
+        if (activeEl && activeEl.dataset.videoId === activeVideo?.id) {
+          activeEl.play().catch(() => {});
+        }
+      }
+    }
+  }, [isActive]);
+
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [internalVolume, setInternalVolume] = useState(() => {
+    return externalVolume !== undefined ? externalVolume : 1;
+  });
+  const volume = externalVolume !== undefined ? externalVolume : internalVolume;
+
+  const setVolume = useCallback(
+    (action: number | ((prev: number) => number)) => {
+      const nextVol =
+        typeof action === "function" ? action(volume) : action;
+      const clamped = Math.max(0, Math.min(1, nextVol));
+      setInternalVolume(clamped);
+      if (onVolumeChange) {
+        onVolumeChange(clamped);
+      }
+    },
+    [volume, onVolumeChange],
+  );
+  const [rotation, setRotation] = useState(0);
+  const [codecWarning, setCodecWarning] = useState<boolean>(false);
+  const [streamProbeInfo, setStreamProbeInfo] = useState<VideoStreamProbeResult | null>(null);
+  const activeStreamProbeRef = useRef<{ videoId: string; probe: VideoStreamProbeResult | null } | null>(null);
+  const [streamHealthWarning, setStreamHealthWarning] = useState<{
+    videoId: string;
+    title: string;
+    details: string;
+    probe: VideoStreamProbeResult | null;
+  } | null>(null);
+  const [webglSurfaceBypassed, setWebglSurfaceBypassed] = useState<boolean>(false);
+  const streamRetryAttemptRef = useRef<{ videoId: string; attempt: number }>({ videoId: "", attempt: 0 });
+  const hasVerifiedVideoFramesRef = useRef<boolean>(false);
+  const zeroFrameCheckStartRef = useRef<{ videoId: string; mediaTime: number; wallTime: number }>({
+    videoId: "",
+    mediaTime: -1,
+    wallTime: 0,
+  });
+  const streamVerifyTimerRef = useRef<NodeJS.Timeout | null>(null);
+
+  // Real-time WebGL Picture Mode & Video Adjustments State
+  const initialPictureState = useMemo(() => loadPictureModesState(), []);
+  const [picturePresets, setPicturePresets] = useState<PictureModePreset[]>(
+    initialPictureState.presets,
+  );
+  const [activePictureModeId, setActivePictureModeId] = useState<string>(
+    initialPictureState.activeModeId,
+  );
+  const [splitScreen, setSplitScreen] = useState<SplitScreenState>(() =>
+    loadSplitScreenState(),
+  );
+  const [isPicturePopoverOpen, setIsPicturePopoverOpen] = useState(false);
+  const [isAdvancedStudioOpen, setIsAdvancedStudioOpen] = useState(false);
+  const [isOriginalBypass, setIsOriginalBypass] = useState(false);
+  const [webglAvailable, setWebglAvailable] = useState(true);
+  const photoImgRef = useRef<HTMLImageElement | null>(null);
+  const [, setMediaMountTick] = useState(0);
+
+  const assignPhotoImgRef = useCallback((el: HTMLImageElement | null) => {
+    const wasNull = !photoImgRef.current;
+    photoImgRef.current = el;
+    if (el && wasNull) setMediaMountTick((t) => t + 1);
+  }, []);
+
+  const assignVideoRef1 = useCallback((el: HTMLVideoElement | null) => {
+    const wasNull = !videoRef1.current;
+    videoRef1.current = el;
+    if (el && wasNull) setMediaMountTick((t) => t + 1);
+  }, []);
+
+  const assignVideoRef2 = useCallback((el: HTMLVideoElement | null) => {
+    const wasNull = !videoRef2.current;
+    videoRef2.current = el;
+    if (el && wasNull) setMediaMountTick((t) => t + 1);
+  }, []);
+
+  const activePicturePreset = useMemo(() => {
+    return (
+      picturePresets.find((p) => p.id === activePictureModeId) ||
+      picturePresets[0] ||
+      createFactoryBuiltInPresets()[0]
+    );
+  }, [picturePresets, activePictureModeId]);
+
+  const activeShaderSettings = activePicturePreset.settings;
+  const isPictureAdjustmentActive = !areSettingsNeutral(activeShaderSettings);
+
+  const persistPictureModes = useCallback(
+    (nextPresets: PictureModePreset[], nextActiveId: string) => {
+      savePictureModesState(nextPresets, nextActiveId);
+    },
+    [],
+  );
+
+  const handleSelectPicturePreset = useCallback(
+    (id: string) => {
+      setActivePictureModeId(id);
+      setIsOriginalBypass(false);
+      persistPictureModes(picturePresets, id);
+    },
+    [picturePresets, persistPictureModes],
+  );
+
+  const handleUpdateSplitScreen = useCallback(
+    (patch: Partial<SplitScreenState>) => {
+      setSplitScreen((prev) => {
+        const next: SplitScreenState = {
+          enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : prev.enabled,
+          orientation:
+            patch.orientation !== undefined ? patch.orientation : prev.orientation,
+          pos:
+            patch.pos !== undefined
+              ? Math.max(0.05, Math.min(0.95, patch.pos))
+              : prev.pos,
+        };
+        saveSplitScreenState(next);
+        return next;
+      });
+    },
+    [],
+  );
+
+  const handleUpdateShaderSettings = useCallback(
+    (patch: Partial<VideoShaderSettings>) => {
+      setPicturePresets((prev) => {
+        const next = prev.map((p) =>
+          p.id === activePicturePreset.id
+            ? { ...p, settings: { ...p.settings, ...patch } }
+            : p,
+        );
+        persistPictureModes(next, activePicturePreset.id);
+        return next;
+      });
+    },
+    [activePicturePreset.id, persistPictureModes],
+  );
+
+  const handleAddCustomMode = useCallback(() => {
+    const existingCustomCount = picturePresets.filter((p) => !p.isBuiltIn).length;
+    const newId = `custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const newPreset: PictureModePreset = {
+      id: newId,
+      name: `Custom ${existingCustomCount + 1}`,
+      isBuiltIn: false,
+      description: "User-defined custom picture profile",
+      settings: { ...NEUTRAL_SHADER_SETTINGS },
+    };
+    const nextPresets = [...picturePresets, newPreset];
+    setPicturePresets(nextPresets);
+    setActivePictureModeId(newId);
+    setIsOriginalBypass(false);
+    persistPictureModes(nextPresets, newId);
+    setIsAdvancedStudioOpen(true);
+  }, [picturePresets, persistPictureModes]);
+
+  const handleSaveAsCustom = useCallback(
+    (sourcePreset: PictureModePreset) => {
+      const existingCustomCount = picturePresets.filter((p) => !p.isBuiltIn).length;
+      const newId = `custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const clonedSettings = { ...sourcePreset.settings };
+      const newPreset: PictureModePreset = {
+        id: newId,
+        name: sourcePreset.isBuiltIn
+          ? `${sourcePreset.name} Custom`
+          : `${sourcePreset.name} Copy`,
+        isBuiltIn: false,
+        description: `Saved from ${sourcePreset.name}`,
+        settings: clonedSettings,
+      };
+      // If duplicating a tweaked built-in mode (except 'custom'), restore the built-in slot cleanly or keep nextPresets clean
+      let nextPresets = [...picturePresets, newPreset];
+      if (sourcePreset.isBuiltIn && sourcePreset.factoryKey && sourcePreset.factoryKey !== "custom") {
+        nextPresets = nextPresets.map((p) =>
+          p.id === sourcePreset.id
+            ? { ...p, settings: getFactorySettingsForKey(sourcePreset.factoryKey) }
+            : p,
+        );
+      }
+      setPicturePresets(nextPresets);
+      setActivePictureModeId(newId);
+      persistPictureModes(nextPresets, newId);
+      void existingCustomCount;
+    },
+    [picturePresets, persistPictureModes],
+  );
+
+  const handleRenamePicturePreset = useCallback(
+    (id: string, name: string) => {
+      setPicturePresets((prev) => {
+        const next = prev.map((p) => (p.id === id ? { ...p, name } : p));
+        persistPictureModes(next, activePicturePreset.id);
+        return next;
+      });
+    },
+    [activePicturePreset.id, persistPictureModes],
+  );
+
+  const handleDeletePicturePreset = useCallback(
+    (id: string) => {
+      setPicturePresets((prev) => {
+        if (prev.length <= 1) return prev;
+        const next = prev.filter((p) => p.id !== id);
+        const nextActiveId =
+          activePicturePreset.id === id
+            ? (next.find((p) => p.factoryKey === "default") || next[0]).id
+            : activePicturePreset.id;
+        setActivePictureModeId(nextActiveId);
+        persistPictureModes(next, nextActiveId);
+        return next;
+      });
+    },
+    [activePicturePreset.id, persistPictureModes],
+  );
+
+  const handleResetActivePreset = useCallback(() => {
+    setIsOriginalBypass(false);
+    setPicturePresets((prev) => {
+      const next = prev.map((p) => {
+        if (p.id !== activePicturePreset.id) return p;
+        return {
+          ...p,
+          settings: p.isBuiltIn
+            ? getFactorySettingsForKey(p.factoryKey)
+            : { ...NEUTRAL_SHADER_SETTINGS },
+        };
+      });
+      persistPictureModes(next, activePicturePreset.id);
+      return next;
+    });
+  }, [activePicturePreset.id, persistPictureModes]);
+
+  const handleRestoreAllBuiltIns = useCallback(() => {
+    setIsOriginalBypass(false);
+    const factory = createFactoryBuiltInPresets();
+    setPicturePresets((prev) => {
+      const customOnes = prev.filter((p) => !p.isBuiltIn);
+      const next = [...factory, ...customOnes];
+      const stillExists = next.some((p) => p.id === activePictureModeId);
+      const nextActiveId = stillExists ? activePictureModeId : factory[0].id;
+      setActivePictureModeId(nextActiveId);
+      persistPictureModes(next, nextActiveId);
+      return next;
+    });
+  }, [activePictureModeId, persistPictureModes]);
+
+  const handleImportStudioPresets = useCallback(
+    (importedState: StoredPictureModesState) => {
+      setIsOriginalBypass(false);
+      setPicturePresets(importedState.presets);
+      setActivePictureModeId(importedState.activeModeId);
+      persistPictureModes(importedState.presets, importedState.activeModeId);
+    },
+    [persistPictureModes],
+  );
+  const [missingFileError, setMissingFileError] = useState<{
+    video: VideoFile;
+    message?: string;
+  } | null>(null);
+  const fileRelinkInputRef = useRef<HTMLInputElement>(null);
+
+  const handleIgnoreMissingFile = () => {
+    if (missingFileError?.video && onToggleExclude) {
+      onToggleExclude(missingFileError.video);
+    }
+    const curStart = missingFileError?.video.startTime || currentTimestamp;
+    setMissingFileError(null);
+    const nextVid = sortedVideos.find(
+      (v) => v.startTime > curStart && v.id !== missingFileError?.video.id && !v.excluded,
+    );
+    if (nextVid) {
+      setCurrentTimestamp(nextVid.startTime);
+    }
+  };
+
+  const handleSkipMissingFile = () => {
+    const curStart = activeVideo?.startTime || currentTimestamp;
+    setMissingFileError(null);
+    const nextVid = sortedVideos.find(
+      (v) => v.startTime > curStart && v.id !== activeVideo?.id && !v.excluded,
+    );
+    if (nextVid) {
+      setCurrentTimestamp(nextVid.startTime);
+    }
+  };
+
+  const handleLocateFileClick = () => {
+    fileRelinkInputRef.current?.click();
+  };
+
+  const handleFileRelinked = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selectedFile = e.target.files?.[0];
+    if (selectedFile && missingFileError?.video) {
+      const vidId = missingFileError.video.id;
+      if (onRelinkVideo) {
+        onRelinkVideo(vidId, selectedFile);
+      } else {
+        missingFileError.video.file = selectedFile;
+        missingFileError.video.name = selectedFile.name;
+        missingFileError.video.size = selectedFile.size;
+      }
+      setMissingFileError(null);
+      setCodecWarning(false);
+      try {
+        const newUrl = URL.createObjectURL(selectedFile);
+        if (activeVideoIndex === 1 && videoRef1.current) {
+          videoRef1.current.src = newUrl;
+          videoRef1.current.load();
+        } else if (videoRef2.current) {
+          videoRef2.current.src = newUrl;
+          videoRef2.current.load();
+        }
+      } catch (err) {}
+    }
+    if (e.target) e.target.value = "";
+  };
+
+  const attemptStreamMimeFallbackOrFail = useCallback(
+    (videoEl: HTMLVideoElement | null, vid: VideoFile, reason: string): boolean => {
+      if (!vid || !vid.file) return false;
+      if (streamRetryAttemptRef.current.videoId !== vid.id) {
+        streamRetryAttemptRef.current = { videoId: vid.id, attempt: 0 };
+      }
+
+      const nextAttempt = streamRetryAttemptRef.current.attempt + 1;
+      const candidate = buildFallbackMimeCandidate(vid.file, nextAttempt);
+      if (candidate && videoEl) {
+        streamRetryAttemptRef.current = { videoId: vid.id, attempt: nextAttempt };
+        hasVerifiedVideoFramesRef.current = false;
+        zeroFrameCheckStartRef.current = { videoId: vid.id, mediaTime: -1, wallTime: 0 };
+
+        reportDiagnostic(
+          "WARN",
+          "STREAM",
+          `[STREAM-RECOVERY] "${vid.name}": ${reason}. Retrying with ${candidate.label} (attempt #${nextAttempt}).`,
+        );
+
+        try {
+          const prevTime = isFinite(videoEl.currentTime) && videoEl.currentTime > 0 ? videoEl.currentTime : 0;
+          const wasPlaying = !videoEl.paused || isPlaying;
+          const retryUrl = URL.createObjectURL(candidate.file);
+          const targetIdx = videoEl === videoRef2.current ? 2 : 1;
+          if (targetIdx === 1) {
+            if (objectUrl1Ref.current) URL.revokeObjectURL(objectUrl1Ref.current);
+            objectUrl1Ref.current = retryUrl;
+          } else {
+            if (objectUrl2Ref.current) URL.revokeObjectURL(objectUrl2Ref.current);
+            objectUrl2Ref.current = retryUrl;
+          }
+          if (prevTime > 0.05) {
+            pendingVideoSeekRef.current = {
+              videoId: vid.id,
+              targetTime: prevTime,
+              reqId: Date.now() + Math.random(),
+              autoPlay: wasPlaying,
+              applied: false,
+            };
+            lastJumpTimeRef.current = performance.now();
+          }
+          videoEl.dataset.videoId = vid.id;
+          videoEl.src = retryUrl;
+          videoEl.load();
+          return true;
+        } catch {}
+      }
+
+      const probe =
+        activeStreamProbeRef.current?.videoId === vid.id
+          ? activeStreamProbeRef.current.probe
+          : null;
+
+      let title = "Video Stream Cannot Be Decoded";
+      if (probe?.isDolbyVision) {
+        title = "Dolby Vision / HEVC Video Stream Not Rendering";
+      } else if (probe?.isHevc) {
+        title = "Unsupported Video Format (H.265 / HEVC)";
+      }
+
+      const details = probe
+        ? `${probe.summary}. ${reason}.`
+        : reason;
+
+      reportDiagnostic(
+        "ERROR",
+        "STREAM",
+        `[STREAM-FAILED] "${vid.name}": ${details}`,
+      );
+      setCodecWarning(true);
+      setStreamHealthWarning({
+        videoId: vid.id,
+        title,
+        details,
+        probe,
+      });
+      setMissingFileError(null);
+      return false;
+    },
+    [isPlaying],
+  );
+
+  const checkStreamHealthForElement = useCallback(
+    (videoEl: HTMLVideoElement | null, vid: VideoFile | null | undefined, _phase: string) => {
+      if (!videoEl || !vid || isPhoto(vid.file as unknown as File)) return;
+      if (videoEl.dataset.videoId !== vid.id) return;
+      if (hasVerifiedVideoFramesRef.current) return;
+
+      const snap = getStreamHealthSnapshot(videoEl);
+      if (snap.errorCode !== null) {
+        attemptStreamMimeFallbackOrFail(
+          videoEl,
+          vid,
+          `Media error code ${snap.errorCode}${snap.errorMessage ? ` (${snap.errorMessage})` : ""}`,
+        );
+        return;
+      }
+
+      if (snap.hasVideoDimensions) {
+        if (snap.totalVideoFrames === null) {
+          hasVerifiedVideoFramesRef.current = true;
+          setCodecWarning(false);
+          setStreamHealthWarning(null);
+          return;
+        }
+        if (snap.totalVideoFrames > 0) {
+          hasVerifiedVideoFramesRef.current = true;
+          setCodecWarning(false);
+          setStreamHealthWarning(null);
+          return;
+        }
+        // videoWidth > 0 yet totalVideoFrames === 0
+        if (!snap.paused && !snap.seeking && snap.readyState >= 2) {
+          if (
+            zeroFrameCheckStartRef.current.videoId !== vid.id ||
+            zeroFrameCheckStartRef.current.mediaTime < 0
+          ) {
+            zeroFrameCheckStartRef.current = {
+              videoId: vid.id,
+              mediaTime: snap.currentTime,
+              wallTime: performance.now(),
+            };
+          } else {
+            const mediaAdv = snap.currentTime - zeroFrameCheckStartRef.current.mediaTime;
+            const wallAdv = performance.now() - zeroFrameCheckStartRef.current.wallTime;
+            if (mediaAdv >= 1.2 || wallAdv >= 2000) {
+              attemptStreamMimeFallbackOrFail(
+                videoEl,
+                vid,
+                `Playback reached ${snap.currentTime.toFixed(1)}s (${snap.videoWidth}×${snap.videoHeight}) with 0 decoded video frames`,
+              );
+            }
+          }
+        }
+        return;
+      }
+
+      // No video dimensions (videoWidth === 0 || videoHeight === 0)
+      if (snap.readyState >= 2) {
+        if (
+          zeroFrameCheckStartRef.current.videoId !== vid.id ||
+          zeroFrameCheckStartRef.current.wallTime === 0
+        ) {
+          zeroFrameCheckStartRef.current = {
+            videoId: vid.id,
+            mediaTime: snap.currentTime,
+            wallTime: performance.now(),
+          };
+        } else {
+          const wallAdv = performance.now() - zeroFrameCheckStartRef.current.wallTime;
+          if (wallAdv >= 1300 || (!snap.paused && snap.currentTime >= 0.8)) {
+            attemptStreamMimeFallbackOrFail(
+              videoEl,
+              vid,
+              `Container/audio loaded (readyState=${snap.readyState}, videoTracks=${snap.videoTrackCount ?? "?"}, audioTracks=${snap.audioTrackCount ?? "?"}) with videoWidth=0 (no decodable video stream)`,
+            );
+          }
+        }
+      }
+    },
+    [attemptStreamMimeFallbackOrFail],
+  );
+
+  const scheduleDelayedStreamCheck = useCallback(
+    (index: 1 | 2, vidId: string) => {
+      if (streamVerifyTimerRef.current) {
+        clearTimeout(streamVerifyTimerRef.current);
+      }
+      streamVerifyTimerRef.current = setTimeout(() => {
+        streamVerifyTimerRef.current = null;
+        const el = index === 1 ? videoRef1.current : videoRef2.current;
+        const vid = activeVideoRef.current;
+        if (el && vid && vid.id === vidId) {
+          checkStreamHealthForElement(el, vid, "delayed-timer");
+        }
+      }, 1350);
+    },
+    [checkStreamHealthForElement],
+  );
+
+  const handleVideoError = (index: 1 | 2) => {
+    if (!activeVideo || !activeVideo.file) {
+      setMissingFileError({
+        video: activeVideo || ({} as any),
+        message: "Video file record is missing or inaccessible in memory.",
+      });
+      return;
+    }
+
+    const el = index === 1 ? videoRef1.current : videoRef2.current;
+
+    try {
+      const reader = new FileReader();
+      reader.onerror = () => {
+        // Disk read failed - file moved or renamed!
+        setMissingFileError({
+          video: activeVideo,
+          message: `File "${activeVideo.name}" cannot be found on disk. It may have been renamed or moved after scanning.`,
+        });
+        setCodecWarning(false);
+        setStreamHealthWarning(null);
+      };
+      reader.onload = () => {
+        // File slice was read successfully -> decoding / codec / MIME wrapper issue
+        const errCode = el?.error?.code ?? "unknown";
+        const errMsg = el?.error?.message ? ` (${el.error.message})` : "";
+        attemptStreamMimeFallbackOrFail(
+          el,
+          activeVideo,
+          `Video element decode error code ${errCode}${errMsg}`,
+        );
+      };
+      reader.readAsArrayBuffer(activeVideo.file.slice(0, 32));
+    } catch (err: any) {
+      setMissingFileError({
+        video: activeVideo,
+        message: `File "${activeVideo.name}" cannot be accessed: ${err?.message || "File not found"}`,
+      });
+      setCodecWarning(false);
+      setStreamHealthWarning(null);
+    }
+  };
+
+  // Google Chromecast & Apple AirPlay states
+  const [castStatus, setCastStatus] = useState<
+    "idle" | "connecting" | "connected" | "error"
+  >("idle");
+  const [currentCastDevice, setCurrentCastDevice] = useState<string>("");
+  const [showCastDashboard, setShowCastDashboard] = useState<boolean>(false);
+  const [castServiceType, setCastServiceType] = useState<
+    "Chromecast" | "AirPlay" | null
+  >(null);
+  const [castErrorMsg, setCastErrorMsg] = useState<string>("");
+  const [showSimulatedDevices, setShowSimulatedDevices] =
+    useState<boolean>(false);
+
+  const [isInfoPanelOpen, setIsInfoPanelOpen] = useState(() => {
+    const saved = safeSessionStorage.getItem("isInfoPanelOpen");
+    return saved === "true";
+  });
+
+  const handleToggleInfoPanel = (open: boolean) => {
+    setIsInfoPanelOpen(open);
+    if (open) {
+      setInfoViewMode("basic");
+    }
+    safeSessionStorage.setItem("isInfoPanelOpen", String(open));
+  };
+
+  const [isBasicInfoPinned, setIsBasicInfoPinned] = useState(() => {
+    return safeLocalStorage.getItem("stitch_dvr_basic_info_pinned") === "true";
+  });
+  const [basicInfoPos, setBasicInfoPos] = useState(() => {
+    const saved = safeLocalStorage.getItem("stitch_dvr_basic_info_pos");
+    return (() => {
+      try {
+        return saved ? JSON.parse(saved) : { x: 16, y: 16 };
+      } catch (e) {
+        return { x: 16, y: 16 };
+      }
+    })();
+  });
+  const [basicInfoSize, setBasicInfoSize] = useState(() => {
+    const saved = safeLocalStorage.getItem("stitch_dvr_basic_info_size");
+    return (() => {
+      try {
+        return saved ? JSON.parse(saved) : { w: 290, h: null };
+      } catch (e) {
+        return { w: 290, h: null };
+      }
+    })();
+  });
+
+  useEffect(() => {
+    safeLocalStorage.setItem(
+      "stitch_dvr_basic_info_pinned",
+      String(isBasicInfoPinned),
+    );
+  }, [isBasicInfoPinned]);
+  useEffect(() => {
+    safeLocalStorage.setItem(
+      "stitch_dvr_basic_info_pos",
+      JSON.stringify(basicInfoPos),
+    );
+  }, [basicInfoPos]);
+  useEffect(() => {
+    safeLocalStorage.setItem(
+      "stitch_dvr_basic_info_size",
+      JSON.stringify(basicInfoSize),
+    );
+  }, [basicInfoSize]);
+
+  // Detailed Info settings
+  const [isDetailedInfoPinned, setIsDetailedInfoPinned] = useState(() => {
+    return (
+      safeLocalStorage.getItem("stitch_dvr_detailed_info_pinned") === "true"
+    );
+  });
+  const [detailedInfoPos, setDetailedInfoPos] = useState(() => {
+    const saved = safeLocalStorage.getItem("stitch_dvr_detailed_info_pos");
+    return (() => {
+      try {
+        const parsed = saved ? JSON.parse(saved) : null;
+        if (parsed && typeof parsed.x === "number" && typeof parsed.y === "number" && parsed.x !== 320) {
+          return parsed;
+        }
+        return { x: 16, y: 16 };
+      } catch (e) {
+        return { x: 16, y: 16 };
+      }
+    })();
+  });
+  const [detailedInfoSize, setDetailedInfoSize] = useState(() => {
+    const saved = safeLocalStorage.getItem("stitch_dvr_detailed_info_size");
+    return (() => {
+      try {
+        return saved ? JSON.parse(saved) : { w: 400, h: null };
+      } catch (e) {
+        return { w: 400, h: null };
+      }
+    })();
+  });
+
+  // Clock / Date & Time HUD overlay state
+  const [isClockOverlayOpen, setIsClockOverlayOpen] = useState(() => {
+    return safeLocalStorage.getItem("stitch_dvr_clock_overlay_open") === "true";
+  });
+  useEffect(() => {
+    safeLocalStorage.setItem(
+      "stitch_dvr_clock_overlay_open",
+      String(isClockOverlayOpen),
+    );
+  }, [isClockOverlayOpen]);
+
+  // Age Clock HUD overlay state
+  const [isAgeClockOverlayOpen, setIsAgeClockOverlayOpen] = useState(() => {
+    return safeLocalStorage.getItem("stitch_dvr_age_clock_overlay_open") === "true";
+  });
+  useEffect(() => {
+    safeLocalStorage.setItem(
+      "stitch_dvr_age_clock_overlay_open",
+      String(isAgeClockOverlayOpen),
+    );
+  }, [isAgeClockOverlayOpen]);
+
+  // Stopwatch / Lab Timer HUD overlay state
+  const [isStopwatchOverlayOpen, setIsStopwatchOverlayOpen] = useState(() => {
+    return safeLocalStorage.getItem("stitch_dvr_stopwatch_overlay_open") === "true";
+  });
+  useEffect(() => {
+    safeLocalStorage.setItem(
+      "stitch_dvr_stopwatch_overlay_open",
+      String(isStopwatchOverlayOpen),
+    );
+  }, [isStopwatchOverlayOpen]);
+
+  // Growth Chart HUD overlay state
+  const [isGrowthChartOverlayOpen, setIsGrowthChartOverlayOpen] = useState(() => {
+    return safeLocalStorage.getItem("stitch_dvr_growth_chart_overlay_open") === "true";
+  });
+  useEffect(() => {
+    safeLocalStorage.setItem(
+      "stitch_dvr_growth_chart_overlay_open",
+      String(isGrowthChartOverlayOpen),
+    );
+  }, [isGrowthChartOverlayOpen]);
+
+  // Synchronize with external toggles (e.g. from Age Clock Style menu)
+  useEffect(() => {
+    const handleGrowthToggle = (e: any) => {
+      if (e?.detail?.open !== undefined) {
+        setIsGrowthChartOverlayOpen(Boolean(e.detail.open));
+      }
+    };
+    window.addEventListener("stitch-growth-overlay-toggled", handleGrowthToggle);
+    return () => window.removeEventListener("stitch-growth-overlay-toggled", handleGrowthToggle);
+  }, []);
+
+  const triggerPlayerActivityRef = useRef<() => void>(() => {});
+
+  // Keep player transport & scrub bars visible during overlay activity (growth charts, clocks, etc.)
+  useEffect(() => {
+    const handleActivity = () => {
+      triggerPlayerActivityRef.current();
+    };
+    window.addEventListener("stitch-player-activity", handleActivity);
+    return () => window.removeEventListener("stitch-player-activity", handleActivity);
+  }, []);
+
+  // Dynamic bounds tracking for HUD Clock, Age Clock, Stopwatch, and Growth Chart
+  const [clockBounds, setClockBounds] = useState<OverlayBounds | null>(null);
+  const [ageClockBounds, setAgeClockBounds] = useState<OverlayBounds | null>(null);
+  const [stopwatchBounds, setStopwatchBounds] = useState<OverlayBounds | null>(null);
+  const [growthChartBounds, setGrowthChartBounds] = useState<OverlayBounds | null>(null);
+  const [isClockMenuOpen, setIsClockMenuOpen] = useState(false);
+  const [isAgeClockMenuOpen, setIsAgeClockMenuOpen] = useState(false);
+  const [isStopwatchMenuOpen, setIsStopwatchMenuOpen] = useState(false);
+  const [isGrowthChartMenuOpen, setIsGrowthChartMenuOpen] = useState(false);
+
+  // Read active member for Growth Tracking
+  const [activeGrowthSubject, setActiveGrowthSubject] = useState<any>(() => {
+    try {
+      const savedMembers = safeLocalStorage.getItem("stitch_dvr_age_clock_members");
+      const activeId = safeLocalStorage.getItem("stitch_dvr_age_clock_active_subject");
+      if (savedMembers) {
+        const list = JSON.parse(savedMembers);
+        if (Array.isArray(list) && list.length > 0) {
+          const found = list.find((s: any) => s.id === activeId);
+          return found || list[0];
+        }
+      }
+    } catch {}
+    return null;
+  });
+
+  useEffect(() => {
+    const syncMember = () => {
+      try {
+        const savedMembers = safeLocalStorage.getItem("stitch_dvr_age_clock_members");
+        const activeId = safeLocalStorage.getItem("stitch_dvr_age_clock_active_subject");
+        if (savedMembers) {
+          const list = JSON.parse(savedMembers);
+          if (Array.isArray(list) && list.length > 0) {
+            const found = list.find((s: any) => s.id === activeId);
+            setActiveGrowthSubject(found || list[0]);
+          }
+        }
+      } catch {}
+    };
+    window.addEventListener("stitch-dvr-age-clock-updated", syncMember);
+    window.addEventListener("storage", syncMember);
+    return () => {
+      window.removeEventListener("stitch-dvr-age-clock-updated", syncMember);
+      window.removeEventListener("storage", syncMember);
+    };
+  }, []);
+
+  const lastPlaybackStateUpdateTsRef = useRef<number>(0);
+  const lastPlaybackFocusDispatchMsRef = useRef<number>(0);
+
+  useEffect(() => {
+    safeLocalStorage.setItem(
+      "stitch_dvr_detailed_info_pinned",
+      String(isDetailedInfoPinned),
+    );
+  }, [isDetailedInfoPinned]);
+  useEffect(() => {
+    safeLocalStorage.setItem(
+      "stitch_dvr_detailed_info_pos",
+      JSON.stringify(detailedInfoPos),
+    );
+  }, [detailedInfoPos]);
+  useEffect(() => {
+    safeLocalStorage.setItem(
+      "stitch_dvr_detailed_info_size",
+      JSON.stringify(detailedInfoSize),
+    );
+  }, [detailedInfoSize]);
+
+  const [isDraggingInfo, setIsDraggingInfo] = useState(false);
+  const infoPanelRef = useRef<HTMLDivElement>(null);
+  const [infoPanelRect, setInfoPanelRect] = useState<{ w: number; h: number } | null>(null);
+  const infoDragRef = useRef<{
+    startX: number;
+    startY: number;
+    startPosX: number;
+    startPosY: number;
+  } | null>(null);
+
+  const [isResizingInfo, setIsResizingInfo] = useState(false);
+  const infoResizeRef = useRef<{
+    startX: number;
+    startY: number;
+    startWidth: number;
+    startHeight: number;
+  } | null>(null);
+
+  const [wheelActionOverride, setWheelActionOverride] = useState<
+    "scrub" | "zoom"
+  >("scrub");
+  const [isRenderingAll, setIsRenderingAll] = useState(false);
+
+  const handleRenderAllThumbnails = useCallback(() => {
+    if (isRenderingAll) {
+      ThumbnailPrioritization.forceRenderAllActive = false;
+      setIsRenderingAll(false);
+      return;
+    }
+    setIsRenderingAll(true);
+    const targetVideos = ThumbnailPrioritization.visibleVideos || [];
+
+    for (const v of targetVideos) {
+      if (v?.id && (thumbnailCache.get(v.id) === "error" || !thumbnailCache.has(v.id))) {
+        thumbnailCache.delete(v.id);
+        thumbnailStageMap.delete(v.id);
+      }
+    }
+    ThumbnailPrioritization.forceRenderAllVisible(targetVideos);
+  }, [isRenderingAll]);
+
+  useEffect(() => {
+    const handleStart = () => setIsRenderingAll(true);
+    const handleComplete = () => setIsRenderingAll(false);
+
+    window.addEventListener("force-render-start", handleStart);
+    window.addEventListener("force-render-complete", handleComplete);
+
+    return () => {
+      window.removeEventListener("force-render-start", handleStart);
+      window.removeEventListener("force-render-complete", handleComplete);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isRenderingAll) return;
+    const checkCompletion = () => {
+      if (!ThumbnailPrioritization.forceRenderAllActive) {
+        setIsRenderingAll(false);
+        return;
+      }
+      const visible = ThumbnailPrioritization.visibleVideos || [];
+      let ungenerated = 0;
+      for (const v of visible) {
+        if (v?.id && !thumbnailCache.has(v.id)) {
+          ungenerated++;
+        }
+      }
+      if (ungenerated === 0 && visible.length > 0) {
+        ThumbnailPrioritization.forceRenderAllActive = false;
+        setIsRenderingAll(false);
+      }
+    };
+
+    window.addEventListener("thumb-generated", checkCompletion);
+    const interval = setInterval(checkCompletion, 500);
+    return () => {
+      window.removeEventListener("thumb-generated", checkCompletion);
+      clearInterval(interval);
+    };
+  }, [isRenderingAll]);
+  const [isWheelScrolling, setIsWheelScrolling] = useState(false);
+  const wheelScrollAnimTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const [wheelScrubOverlay, setWheelScrubOverlay] = useState<{ accumulatedMs: number, visible: boolean }>({ accumulatedMs: 0, visible: false });
+  const wheelScrubAccumulatorRef = useRef<{ ms: number, lastEventTime: number }>({ ms: 0, lastEventTime: 0 });
+  const wheelScrubOverlayTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const [wheelZoomOverlay, setWheelZoomOverlay] = useState<{ dir: number, zoomLevel: number, visible: boolean }>({ dir: 0, zoomLevel: 1, visible: false });
+  const wheelZoomOverlayTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const [videoZoom, setVideoZoom] = useState(1);
+  const [videoPan, setVideoPan] = useState<{ x: number; y: number }>({
+    x: 0,
+    y: 0,
+  });
+  const [isPanningVideo, setIsPanningVideo] = useState(false);
+  const videoPanRef = useRef<{
+    startX: number;
+    startY: number;
+    startPanX: number;
+    startPanY: number;
+  } | null>(null);
+
+  const [isDraggingLowerPanel, setIsDraggingLowerPanel] = useState(false);
+  const lowerPanelDragRef = useRef<{
+    startY: number;
+    startScale: number;
+    startCurrentScale: number;
+    startFootageScale: number;
+    startAlbumScale: number;
+  } | null>(null);
+
+  const [activeGripResize, setActiveGripResize] = useState<"current" | "footage" | "album" | null>(null);
+  const gripResizeRef = useRef<{
+    bar: "current" | "footage" | "album";
+    startY: number;
+    startScale: number;
+  } | null>(null);
+
+  const handleStartGripResize = (e: React.MouseEvent, bar: "current" | "footage" | "album") => {
+    e.preventDefault();
+    e.stopPropagation();
+    setActiveGripResize(bar);
+    const startScale =
+      bar === "current"
+        ? currentFootageScale
+        : bar === "footage"
+          ? footageScrubScale
+          : albumScrubScale;
+    gripResizeRef.current = {
+      bar,
+      startY: e.clientY,
+      startScale,
+    };
+  };
+
+  const zoomPivotRef = useRef<{ vx: number; vy: number }>({ vx: 0, vy: 0 });
+  const hoverPosRef = useRef<{ clientX: number; clientY: number } | null>(null);
+  const hasActivelyPannedRef = useRef<boolean>(false);
+
+  const handleZoomChange = useCallback(
+    (newZoomRaw: number | ((prev: number) => number)) => {
+      // Before zooming, check if we have a live hover position, and update pivot if so
+      if (hoverPosRef.current && videoViewportRef.current) {
+        const rect = videoViewportRef.current.getBoundingClientRect();
+        const centerX = rect.left + rect.width / 2;
+        const centerY = rect.top + rect.height / 2;
+        // We must read the CURRENT pan state, but we only have it via state.
+        // To strictly use the latest, we will calculate the pivot using state pan variables inside setVideoZoom below.
+      }
+
+      setVideoZoom((prevZoom) => {
+        const nextZoom =
+          typeof newZoomRaw === "function" ? newZoomRaw(prevZoom) : newZoomRaw;
+        const clampedZoom = Math.max(1, Math.min(10, nextZoom));
+        if (clampedZoom !== prevZoom) {
+          setVideoPan((prevPan) => {
+            if (clampedZoom === 1) {
+              return { x: 0, y: 0 };
+            }
+
+            let vx = zoomPivotRef.current.vx;
+            let vy = zoomPivotRef.current.vy;
+
+            if (hoverPosRef.current && videoViewportRef.current) {
+              const rect = videoViewportRef.current.getBoundingClientRect();
+              const centerX = rect.left + rect.width / 2;
+              const centerY = rect.top + rect.height / 2;
+              vx =
+                (hoverPosRef.current.clientX - centerX - prevPan.x) / prevZoom;
+              vy =
+                (hoverPosRef.current.clientY - centerY - prevPan.y) / prevZoom;
+              zoomPivotRef.current = { vx, vy }; // update it too
+            }
+
+            return {
+              x: prevPan.x + vx * (prevZoom - clampedZoom),
+              y: prevPan.y + vy * (prevZoom - clampedZoom),
+            };
+          });
+        }
+        return clampedZoom;
+      });
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (videoZoom === 1) {
+      setVideoPan({ x: 0, y: 0 });
+    }
+  }, [videoZoom]);
+
+  useEffect(() => {
+    if (prevIsPlayingRef.current !== isPlaying) {
+      setPlaybackIndicator(isPlaying ? "play" : "pause");
+      if (playbackIndicatorTimeoutRef.current) {
+        clearTimeout(playbackIndicatorTimeoutRef.current);
+      }
+      playbackIndicatorTimeoutRef.current = setTimeout(() => {
+        setPlaybackIndicator(null);
+      }, 600);
+      prevIsPlayingRef.current = isPlaying;
+    }
+  }, [isPlaying]);
+
+  useEffect(() => {
+    if (
+      !isDraggingInfo &&
+      !isResizingInfo &&
+      !isDraggingLowerPanel &&
+      !isPanningVideo &&
+      !activeGripResize
+    )
+      return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      if (isDraggingInfo && infoDragRef.current) {
+        const dx = e.clientX - infoDragRef.current.startX;
+        const dy = e.clientY - infoDragRef.current.startY;
+        const vpW = videoViewportRef.current?.clientWidth || window.innerWidth;
+        const vpH = videoViewportRef.current?.clientHeight || window.innerHeight;
+        const panelW = infoPanelRef.current?.offsetWidth || (infoViewMode === "basic" ? basicInfoSize.w : detailedInfoSize.w) || 290;
+        const maxX = Math.max(0, vpW - Math.min(panelW, 140));
+        const maxY = Math.max(0, vpH - 48);
+        const clampedX = Math.max(0, Math.min(maxX, infoDragRef.current.startPosX + dx));
+        const clampedY = Math.max(0, Math.min(maxY, infoDragRef.current.startPosY + dy));
+        if (infoViewMode === "basic") {
+          setBasicInfoPos({
+            x: clampedX,
+            y: clampedY,
+          });
+        } else if (infoViewMode === "full") {
+          setDetailedInfoPos({
+            x: clampedX,
+            y: clampedY,
+          });
+        }
+      }
+      if (isResizingInfo && infoResizeRef.current) {
+        const dx = e.clientX - infoResizeRef.current.startX;
+        const scaleChange = dx / infoResizeRef.current.startWidth;
+        const newScale = Math.max(0.5, 1 + scaleChange);
+
+        if (infoViewMode === "basic") {
+          setBasicInfoSize((prev) => ({
+            ...prev,
+            w: Math.max(150, infoResizeRef.current!.startWidth * newScale),
+          }));
+        } else if (infoViewMode === "full") {
+          setDetailedInfoSize((prev) => ({
+            ...prev,
+            w: Math.max(200, infoResizeRef.current!.startWidth * newScale),
+          }));
+        }
+      }
+      if (isPanningVideo && videoPanRef.current) {
+        const dx = e.clientX - videoPanRef.current.startX;
+        const dy = e.clientY - videoPanRef.current.startY;
+        if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+          hasActivelyPannedRef.current = true;
+        }
+        setVideoPan({
+          x: videoPanRef.current.startPanX + dx,
+          y: videoPanRef.current.startPanY + dy,
+        });
+      }
+      if (activeGripResize && gripResizeRef.current) {
+        const dy = e.clientY - gripResizeRef.current.startY;
+        // Dragging up (negative dy) increases height, dragging down (positive dy) decreases height
+        let newScale = gripResizeRef.current.startScale - dy / 26;
+        newScale = Math.max(0.6, Math.min(10.0, Number(newScale.toFixed(2))));
+        if (gripResizeRef.current.bar === "current") {
+          setCurrentFootageScale?.(newScale);
+        } else if (gripResizeRef.current.bar === "footage") {
+          setFootageScrubScale?.(newScale);
+        } else if (gripResizeRef.current.bar === "album") {
+          setAlbumScrubScale?.(newScale);
+        }
+      }
+      if (
+        isDraggingLowerPanel &&
+        lowerPanelDragRef.current &&
+        setThumbnailScale
+      ) {
+        const dy = e.clientY - lowerPanelDragRef.current.startY;
+        // Dragging up (negative dy) increases scale.
+        let newScale = lowerPanelDragRef.current.startScale - dy / 52;
+        newScale = Math.max(0.6, Math.min(10.0, newScale));
+        setThumbnailScale(newScale);
+
+        // Proportionally scale the 3 individual scrub bars, keeping exact ratios
+        const ratio = newScale / Math.max(0.01, lowerPanelDragRef.current.startScale);
+        const newCurrent = Math.max(0.6, Math.min(10.0, Number((lowerPanelDragRef.current.startCurrentScale * ratio).toFixed(2))));
+        const newFootage = Math.max(0.6, Math.min(10.0, Number((lowerPanelDragRef.current.startFootageScale * ratio).toFixed(2))));
+        const newAlbum = Math.max(0.6, Math.min(10.0, Number((lowerPanelDragRef.current.startAlbumScale * ratio).toFixed(2))));
+
+        setCurrentFootageScale?.(newCurrent);
+        setFootageScrubScale?.(newFootage);
+        setAlbumScrubScale?.(newAlbum);
+      }
+    };
+
+    const handleMouseUp = () => {
+      setIsDraggingInfo(false);
+      setIsResizingInfo(false);
+      setIsDraggingLowerPanel(false);
+      setIsPanningVideo(false);
+      setActiveGripResize(null);
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (e.touches && e.touches.length > 0) {
+        handleMouseMove({ clientX: e.touches[0].clientX, clientY: e.touches[0].clientY } as MouseEvent);
+      }
+    };
+
+    const handleTouchEnd = () => {
+      handleMouseUp();
+    };
+
+    document.addEventListener("mousemove", handleMouseMove);
+    document.addEventListener("mouseup", handleMouseUp);
+    document.addEventListener("touchmove", handleTouchMove, { passive: true });
+    document.addEventListener("touchend", handleTouchEnd);
+    document.addEventListener("touchcancel", handleTouchEnd);
+    return () => {
+      document.removeEventListener("mousemove", handleMouseMove);
+      document.removeEventListener("mouseup", handleMouseUp);
+      document.removeEventListener("touchmove", handleTouchMove);
+      document.removeEventListener("touchend", handleTouchEnd);
+      document.removeEventListener("touchcancel", handleTouchEnd);
+    };
+  }, [
+    isDraggingInfo,
+    isResizingInfo,
+    isDraggingLowerPanel,
+    isPanningVideo,
+    activeGripResize,
+    currentFootageScale,
+    footageScrubScale,
+    albumScrubScale,
+    setThumbnailScale,
+    setCurrentFootageScale,
+    setFootageScrubScale,
+    setAlbumScrubScale,
+  ]);
+  const [copiedStatus, setCopiedStatus] = useState<"dir" | "file" | null>(null);
+  const [acknowledgedLimit, setAcknowledgedLimit] = useState(false);
+  const [currentLimitHit, setCurrentLimitHit] = useState(false);
+  const [scrubBarModeState, setScrubBarMode] = useState<"detailed" | "basic" | "compact" | "minimal">(() => {
+    const saved = safeLocalStorage.getItem("stitch_dvr_scrub_bar_mode");
+    if (saved === "basic" || saved === "compact" || saved === "minimal" || saved === "detailed") {
+      return saved;
+    }
+    if (saved === "advanced") {
+      return "detailed";
+    }
+    return "detailed";
+  });
+  const scrubBarMode = isMobileView ? "basic" : scrubBarModeState;
+
+  useEffect(() => {
+    safeLocalStorage.setItem("stitch_dvr_scrub_bar_mode", scrubBarModeState);
+  }, [scrubBarModeState]);
+
+  const globalScrubRef = useRef<HTMLDivElement>(null);
+  const [globalWidth, setGlobalWidth] = useState<number>(600);
+  const clickTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  const [zoomSlider, setZoomSlider] = useState<number>(0);
+  const [continuousZoomState, setContinuousZoomState] = useState<{ startContig: number; endContig: number; spanContig: number; centerContig: number } | null>(null);
+  const continuousZoomStateRef = useRef<{ startContig: number; endContig: number; spanContig: number; centerContig: number } | null>(null);
+  const isZoomingRef = useRef(false);
+  const [zoomPlaybackMode, setZoomPlaybackMode] = useState<"loop" | "continuous">("continuous");
+  const zoomPlaybackModeRef = useRef<"loop" | "continuous">("continuous");
+  const zoomSliderRef = useRef<number>(0);
+
+  useEffect(() => {
+    zoomSliderRef.current = zoomSlider;
+  }, [zoomSlider]);
+
+  const handleSetZoomPlaybackMode = (mode: "loop" | "continuous") => {
+    setZoomPlaybackMode(mode);
+    zoomPlaybackModeRef.current = mode;
+  };
+
+  useEffect(() => {
+    if (!isZoomingRef.current) {
+      setZoomSlider(0);
+      setContinuousZoomState(null);
+      continuousZoomStateRef.current = null;
+    }
+    isZoomingRef.current = false;
+  }, [timeRangeStart, timeRangeEnd, daypartFilter]);
+
+  const handleZoomPointerDown = () => {
+    isZoomingRef.current = true;
+  };
+
+  const handleZoomPointerUp = () => {
+    isZoomingRef.current = false;
+  };
+
+  const handleTimelineZoomChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = Number(e.target.value);
+    setZoomSlider(val);
+
+    if (val === 0) {
+      setContinuousZoomState(null);
+      continuousZoomStateRef.current = null;
+      return;
+    }
+
+    const baseSpan = Math.max(1000, continuousMap.totalContig);
+    const currentFps = (activeVideo?.fps && activeVideo.fps > 0) ? activeVideo.fps : (activeFpsRef.current || 30);
+    const frameMs = 1000 / currentFps;
+    // Minimum zoom span down to approximately 15 frames
+    const targetSpan = Math.max(frameMs, Math.round(15 * frameMs));
+
+    if (baseSpan <= targetSpan) {
+      setContinuousZoomState(null);
+      continuousZoomStateRef.current = null;
+      return;
+    }
+
+    // Smooth logarithmic mapping across 0-1000 slider range
+    const t = Math.max(0, Math.min(1, val / 1000));
+    const zoomedSpan = Math.exp(
+      Math.log(baseSpan) + (Math.log(targetSpan) - Math.log(baseSpan)) * t
+    );
+
+    // Active scrub position: keep active playhead directly centered
+    const center = getCurrentContigTimeMs();
+    const halfSpan = zoomedSpan / 2;
+
+    let startContig = center - halfSpan;
+    if (startContig < 0) {
+      startContig = 0;
+    }
+    let endContig = startContig + zoomedSpan;
+    if (endContig > baseSpan) {
+      endContig = baseSpan;
+      startContig = Math.max(0, endContig - zoomedSpan);
+    }
+
+    const newState = { startContig, endContig, spanContig: zoomedSpan, centerContig: center };
+    setContinuousZoomState(newState);
+    continuousZoomStateRef.current = newState;
+  };
+
+  const [showCustomRangeModal, setShowCustomRangeModal] = useState(false);
+  const [customStartStr, setCustomStartStr] = useState("");
+  const [customEndStr, setCustomEndStr] = useState("");
+
+  const openCustomModal = () => {
+    const toDatetimeLocal = (ts: number) => {
+      const d = new Date(ts);
+      d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+      return d.toISOString().slice(0, 19);
+    };
+    setCustomStartStr(toDatetimeLocal(timeRangeStart));
+    setCustomEndStr(toDatetimeLocal(timeRangeEnd));
+    setShowCustomRangeModal(true);
+  };
+
+  const handleApplyCustomRange = () => {
+    const startTs = new Date(customStartStr).getTime();
+    const endTs = new Date(customEndStr).getTime();
+    if (!isNaN(startTs) && !isNaN(endTs) && startTs < endTs && onChangeTimeRange) {
+      onChangeTimeRange(startTs, endTs);
+    }
+    setShowCustomRangeModal(false);
+  };
+
+  useEffect(() => {
+    if (!globalScrubRef.current) return;
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        setGlobalWidth(entry.contentRect.width);
+      }
+    });
+    observer.observe(globalScrubRef.current);
+    return () => observer.disconnect();
+  }, [scrubBarMode]);
+
+  const renderableGlobalBlocks = useMemo(() => {
+    if (!durationMs || durationMs === 0) return [];
+
+    const gw = Math.max(globalWidth || 600, 100);
+    const maxBlocks = thumbnailLimit;
+    const baseMinPct = (minScrubThumbnailSize / gw) * 100;
+    const adaptiveMinPct = Math.max(baseMinPct, (1 / maxBlocks) * 100);
+
+    const renderBlocks: any[] = [];
+    let currentCluster: any = null;
+
+    const sorted = sortedVideos;
+
+    for (let i = 0; i < sorted.length; i++) {
+      const v = sorted[i];
+      const startPct = ((v.startTime - timeRangeStart) / durationMs) * 100;
+      const widthPct = ((v.duration * 1000) / durationMs) * 100;
+
+      if (startPct > 100 || startPct + widthPct < 0) continue; // Out of bounds entirely
+
+      if (widthPct < adaptiveMinPct) {
+        if (!currentCluster) {
+          currentCluster = {
+            ...v,
+            startPct,
+            widthPct,
+            clusterCount: 1,
+            clusterVideos: [v],
+          };
+          renderBlocks.push(currentCluster);
+        } else {
+          // Extend cluster end
+          const clusterEndPct = Math.max(
+            currentCluster.startPct + currentCluster.widthPct,
+            startPct + widthPct,
+          );
+          currentCluster.widthPct = clusterEndPct - currentCluster.startPct;
+          currentCluster.clusterCount += 1;
+          currentCluster.clusterVideos.push(v);
+
+          if (currentCluster.widthPct >= adaptiveMinPct) {
+            // midpoint in global percentages
+            const midpointPct =
+              currentCluster.startPct + currentCluster.widthPct / 2;
+            let closest = currentCluster.clusterVideos[0];
+            let minDiff = Infinity;
+            for (const cv of currentCluster.clusterVideos) {
+              const cvStartPct =
+                ((cv.startTime - timeRangeStart) / durationMs) * 100;
+              const cvWidthPct = ((cv.duration * 1000) / durationMs) * 100;
+              const cvMidPct = cvStartPct + cvWidthPct / 2;
+              const diff = Math.abs(cvMidPct - midpointPct);
+              if (diff < minDiff) {
+                minDiff = diff;
+                closest = cv;
+              }
+            }
+            currentCluster.id = closest.id;
+            currentCluster.file = closest.file;
+            currentCluster = null;
+          }
+        }
+      } else {
+        currentCluster = null;
+        renderBlocks.push({ ...v, startPct, widthPct });
+      }
+    }
+
+    if (currentCluster) {
+      const midpointPct = currentCluster.startPct + currentCluster.widthPct / 2;
+      let closest = currentCluster.clusterVideos[0];
+      let minDiff = Infinity;
+      for (const cv of currentCluster.clusterVideos) {
+        const cvStartPct = ((cv.startTime - timeRangeStart) / durationMs) * 100;
+        const cvWidthPct = ((cv.duration * 1000) / durationMs) * 100;
+        const cvMidPct = cvStartPct + cvWidthPct / 2;
+        const diff = Math.abs(cvMidPct - midpointPct);
+        if (diff < minDiff) {
+          minDiff = diff;
+          closest = cv;
+        }
+      }
+      currentCluster.id = closest.id;
+      currentCluster.file = closest.file;
+    }
+
+    return renderBlocks;
+  }, [
+    sortedVideos,
+    timeRangeStart,
+    durationMs,
+    minScrubThumbnailSize,
+    globalWidth,
+  ]);
+
+  const timelineTicks = useMemo(() => {
+    const ticks: { pct: number; label: string; timestamp: number }[] = [];
+    if (globalWidth === 0 || durationMs === 0) return ticks;
+
+    const maxTicks = Math.max(2, Math.floor(globalWidth / 100));
+    const rangeDays = (timeRangeEnd - timeRangeStart) / 86400000;
+
+    if (rangeDays <= 1.1) {
+      // Day view: 24h
+      const candidateIntervals = [1, 2, 3, 4, 6, 8, 12];
+      let chosenInterval = 12;
+      for (const inv of candidateIntervals) {
+        if (24 / inv <= maxTicks) {
+          chosenInterval = inv;
+          break;
+        }
+      }
+      const startDt = new Date(timeRangeStart);
+      startDt.setMinutes(0, 0, 0);
+      let curTs = startDt.getTime();
+      let iterSafety = 0;
+      while (curTs <= timeRangeEnd && iterSafety++ < 200) {
+        if (curTs >= timeRangeStart) {
+          const d = new Date(curTs);
+          ticks.push({
+            pct: ((curTs - timeRangeStart) / durationMs) * 100,
+            label: d.toLocaleTimeString([], {
+              hour: "numeric",
+              minute: "2-digit",
+            }),
+            timestamp: curTs,
+          });
+        }
+        curTs += Math.max(1, chosenInterval) * 60 * 60 * 1000;
+      }
+    } else if (rangeDays <= 8) {
+      // Week view
+      const candidateIntervals = [1, 2, 3];
+      let chosenInterval = 3;
+      for (const inv of candidateIntervals) {
+        if (rangeDays / inv <= maxTicks) {
+          chosenInterval = inv;
+          break;
+        }
+      }
+      const startDt = new Date(timeRangeStart);
+      startDt.setHours(0, 0, 0, 0);
+      let curTs = startDt.getTime();
+      let iterSafety = 0;
+      while (curTs <= timeRangeEnd && iterSafety++ < 200) {
+        if (curTs >= timeRangeStart) {
+          const d = new Date(curTs);
+          ticks.push({
+            pct: ((curTs - timeRangeStart) / durationMs) * 100,
+            label: d.toLocaleDateString([], { month: "short", day: "numeric" }),
+            timestamp: curTs,
+          });
+        }
+        curTs += Math.max(1, chosenInterval) * 24 * 60 * 60 * 1000;
+      }
+    } else if (rangeDays <= 32) {
+      // Month view
+      const candidateIntervals = [1, 2, 3, 4, 5, 7, 10, 15];
+      let chosenInterval = 15;
+      for (const inv of candidateIntervals) {
+        if (rangeDays / inv <= maxTicks) {
+          chosenInterval = inv;
+          break;
+        }
+      }
+      const startDt = new Date(timeRangeStart);
+      startDt.setHours(0, 0, 0, 0);
+      let curTs = startDt.getTime();
+      let iterSafety = 0;
+      while (curTs <= timeRangeEnd && iterSafety++ < 200) {
+        if (curTs >= timeRangeStart) {
+          const d = new Date(curTs);
+          ticks.push({
+            pct: ((curTs - timeRangeStart) / durationMs) * 100,
+            label: d.toLocaleDateString([], { month: "short", day: "numeric" }),
+            timestamp: curTs,
+          });
+        }
+        const next = new Date(curTs);
+        next.setDate(next.getDate() + Math.max(1, chosenInterval));
+        curTs = next.getTime();
+      }
+    } else {
+      // Year view & Multi-year large albums
+      const candidateIntervals = [1, 2, 3, 4, 6, 12];
+      let chosenInterval = 12;
+      for (const inv of candidateIntervals) {
+        if (rangeDays / 30 / inv <= maxTicks) {
+          chosenInterval = inv;
+          break;
+        }
+      }
+      // For very large albums (multiple years), scale interval so we never freeze or create thousands of ticks
+      if (chosenInterval === 12 && rangeDays / 30 / 12 > maxTicks) {
+        chosenInterval = Math.max(12, Math.ceil((rangeDays / 30) / Math.max(2, maxTicks) / 12) * 12);
+      }
+      const startDt = new Date(timeRangeStart);
+      startDt.setDate(1);
+      startDt.setHours(0, 0, 0, 0);
+      let curTs = startDt.getTime();
+      let iterSafety = 0;
+      while (curTs <= timeRangeEnd && iterSafety++ < 200) {
+        if (curTs >= timeRangeStart) {
+          const d = new Date(curTs);
+          ticks.push({
+            pct: ((curTs - timeRangeStart) / durationMs) * 100,
+            label: d.toLocaleDateString([], {
+              month: "short",
+              year: "numeric",
+            }),
+            timestamp: curTs,
+          });
+        }
+        const next = new Date(curTs);
+        next.setMonth(next.getMonth() + Math.max(1, chosenInterval));
+        curTs = next.getTime();
+      }
+
+      // Explicitly guarantee Beginning (0%) and End Point (100%) ticks for Custom View
+      const startLabel = new Date(timeRangeStart).toLocaleDateString([], { month: "short", year: "numeric" });
+      const endLabel = new Date(timeRangeEnd).toLocaleDateString([], { month: "short", year: "numeric" });
+      if (!ticks.some((t) => t.pct <= 3)) {
+        ticks.unshift({ pct: 0, label: startLabel, timestamp: timeRangeStart });
+      }
+      if (!ticks.some((t) => t.pct >= 97)) {
+        ticks.push({ pct: 100, label: endLabel, timestamp: timeRangeEnd });
+      }
+    }
+
+    return ticks;
+  }, [globalWidth, timeRangeStart, timeRangeEnd, durationMs]);
+
+  const formatBytes = (bytes: number) => {
+    if (bytes >= 1048576) {
+      return (bytes / 1048576).toFixed(2) + " MB";
+    }
+    return (bytes / 1024).toFixed(1) + " KB";
+  };
+
+  const getCodecInfo = (video: VideoFile) => {
+    if (!video) return "Unknown";
+    if (isPhoto(video.file as unknown as File)) return "Image (JPEG/PNG)";
+    if (activeStreamProbeRef.current?.videoId === video.id && activeStreamProbeRef.current.probe) {
+      return activeStreamProbeRef.current.probe.summary;
+    }
+    if (codecWarning) return "H.265 / HEVC (Unsupported)";
+    const ext = video.name.split(".").pop()?.toLowerCase();
+    if (ext === "mov") return "ProRes / HEVC (QuickTime)";
+    if (ext === "mkv") return "MKV (Matroska)";
+    if (ext === "avi") return "MPEG-4 (AVI)";
+    return "H.264 / AVC (MP4)";
+  };
+
+  const getBitrateInfo = (video: VideoFile) => {
+    if (!video) return "Unknown";
+    if (isPhoto(video.file as unknown as File)) return "N/A";
+    if (!video.duration || !video.size) return "Unknown";
+    const kbps = Math.round((video.size * 8) / video.duration / 1000);
+    if (kbps >= 1000) {
+      return (kbps / 1000).toFixed(2) + " Mbps";
+    }
+    return kbps + " Kbps";
+  };
+
+  const getDirectoryPath = (video: VideoFile) => {
+    const fullPath = video.absolutePath || video.file?.webkitRelativePath || "";
+    if (!fullPath) return "/";
+    const lastSlashIdx = Math.max(
+      fullPath.lastIndexOf("/"),
+      fullPath.lastIndexOf("\\"),
+    );
+    if (lastSlashIdx !== -1) {
+      return fullPath.substring(0, lastSlashIdx) || "/";
+    }
+    return "/";
+  };
+
+  const getDeterministicGPS = (name: string) => {
+    let hash = 0;
+    for (let i = 0; i < name.length; i++) {
+      hash = (hash << 5) - hash + name.charCodeAt(i);
+      hash |= 0;
+    }
+    const absHash = Math.abs(hash);
+    const cities = [
+      { name: "San Francisco, CA", lat: 37.7749, lng: -122.4194 },
+      { name: "Los Angeles, CA", lat: 34.0522, lng: -118.2437 },
+      { name: "New York, NY", lat: 40.7128, lng: -74.006 },
+      { name: "Seattle, WA", lat: 47.6062, lng: -122.3321 },
+      { name: "Chicago, IL", lat: 41.8781, lng: -87.6298 },
+      { name: "Austin, TX", lat: 30.2672, lng: -97.7431 },
+      { name: "Denver, CO", lat: 39.7392, lng: -104.9903 },
+      { name: "Miami, FL", lat: 25.7617, lng: -80.1918 },
+    ];
+    const city = cities[absHash % cities.length];
+    const latOffset = (absHash % 100) / 1000 - 0.05;
+    const lngOffset = ((absHash >> 2) % 100) / 1000 - 0.05;
+    return {
+      city: city.name,
+      coords: `${(city.lat + latOffset).toFixed(4)}, ${(city.lng + lngOffset).toFixed(4)}`,
+    };
+  };
+
+  const [scrubState, setScrubState] = useState<{
+    barType: "active" | "continuous" | "global";
+    rect: DOMRect;
+    lastX: number;
+    currentPct: number;
+    wasPlaying: boolean;
+    slowScrubFactor: number;
+    maxSlowScrubFactor: number;
+    holdEngaged: boolean;
+  } | null>(null);
+
+  const [scrubHoldMessage, setScrubHoldMessage] = useState<string | null>(null);
+
+  const [hoverState, setHoverState] = useState<{
+    clientX: number;
+    clientY: number;
+    time: number;
+    video: VideoFile | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (hoverState && hoverState.video) {
+      ThumbnailPrioritization.hoveredVideo = hoverState.video;
+      ThumbnailPrioritization.hoveredTime = Date.now();
+      ThumbnailPrioritization.tagPriorityId(hoverState.video.id);
+    } else {
+      ThumbnailPrioritization.hoveredVideo = null;
+    }
+  }, [hoverState]);
+
+  const prevIsPlayingForCoordRef = useRef(false);
+  useEffect(() => {
+    const isScrubbingNow = scrubState !== null;
+    ThumbnailPrioritization.isScrubbing = isScrubbingNow;
+    ThumbnailPrioritization.isPlaying = isPlaying;
+
+    if (isScrubbingNow) {
+      markUiActivity(400);
+    }
+
+    const wasPlaying = prevIsPlayingForCoordRef.current;
+    prevIsPlayingForCoordRef.current = isPlaying;
+
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
+    if (isPlaying && !wasPlaying) {
+      notifyPlaybackTransition(650);
+      settleTimer = setTimeout(() => {
+        processFilmstripQueue();
+      }, 680);
+    } else if (!isPlaying && wasPlaying) {
+      processFilmstripQueue();
+      pumpVideoThumbQueue();
+    }
+
+    if (wasPlaying !== isPlaying) {
+      window.dispatchEvent(
+        new CustomEvent("playback-state-change", { detail: { isPlaying } })
+      );
+    }
+
+    return () => {
+      if (settleTimer) clearTimeout(settleTimer);
+    };
+  }, [scrubState, isPlaying]);
+
+  const hoverVideoRef = useRef<HTMLVideoElement>(null);
+  const [hoverVideoLoading, setHoverVideoLoading] = useState(true);
+  const objectUrlCacheRef = useRef<Map<File, string>>(new Map());
+  const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
+  const [filmstrips, setFilmstrips] = useState<Record<string, string>>({});
+  const [activeFilmstrip, setActiveFilmstrip] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    video: VideoFile;
+    targetBlock?: any;
+  } | null>(null);
+
+  // Thumbnail Regenerator Modal Target State
+  const [regenModalVideo, setRegenModalVideo] = useState<VideoFile | null>(null);
+  const [regenModalBlock, setRegenModalBlock] = useState<any | null>(null);
+
+  useEffect(() => {
+    const closeMenu = (e: MouseEvent | PointerEvent) => {
+      const menuEl = document.getElementById("footage-context-menu");
+      if (menuEl && e.target && menuEl.contains(e.target as Node)) {
+        return;
+      }
+      setContextMenu(null);
+    };
+    if (contextMenu) {
+      window.addEventListener("pointerdown", closeMenu);
+      window.addEventListener("scroll", () => setContextMenu(null), { passive: true });
+    }
+    return () => {
+      window.removeEventListener("pointerdown", closeMenu);
+      window.removeEventListener("scroll", () => setContextMenu(null));
+    };
+  }, [contextMenu]);
+
+  const rootDriveLetter = useMemo(() => {
+    for (const v of videos) {
+      const abs = v.absolutePath || (v.file as any)?.absolutePath;
+      if (abs) {
+        const m = abs.match(/^([a-zA-Z]):/);
+        if (m) return `${m[1].toUpperCase()}:`;
+      }
+    }
+    return "E:";
+  }, [videos]);
+
+  const getFullFilePath = (video: VideoFile) => {
+    if (video.absolutePath) {
+      return video.absolutePath.replace(/\//g, "\\");
+    }
+    const rel = (video.relativePath || video.file?.webkitRelativePath || "").replace(/\//g, "\\");
+    if (rel) {
+      if (rel.match(/^[a-zA-Z]:/) || rel.startsWith("\\\\")) {
+        return rel;
+      }
+      return `${rootDriveLetter}\\${rel.replace(/^[\\\/]+/, "")}`;
+    }
+    return `${rootDriveLetter}\\${video.name}`;
+  };
+
+  const getParentDirectory = (video: VideoFile) => {
+    const full = getFullFilePath(video);
+    if (full.includes("\\")) {
+      const parts = full.split("\\");
+      parts.pop();
+      const dir = parts.join("\\");
+      return dir.endsWith("\\") ? dir : `${dir}\\`;
+    }
+    return `${rootDriveLetter}\\`;
+  };
+
+  const videoRef1 = useRef<HTMLVideoElement>(null);
+  const videoRef2 = useRef<HTMLVideoElement>(null);
+  const [activeVideoIndex, setActiveVideoIndex] = useState<1 | 2>(1);
+
+  const videoRef = {
+    get current() {
+      return activeVideoIndex === 1 ? videoRef1.current : videoRef2.current;
+    },
+  };
+
+  const playerContainerRef = useRef<HTMLDivElement>(null);
+  const lowerPanelRef = useRef<HTMLDivElement>(null);
+  const [lowerPanelHeight, setLowerPanelHeight] = useState(0);
+
+  useEffect(() => {
+    if (!lowerPanelRef.current) return;
+    const observer = new ResizeObserver((entries) => {
+      setLowerPanelHeight(entries[0].contentRect.height);
+    });
+    observer.observe(lowerPanelRef.current);
+    return () => observer.disconnect();
+  }, []);
+
+  const videoViewportRef = useRef<HTMLDivElement>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isFullWindow, setIsFullWindow] = useState(false);
+  const [isFullViewport, setIsFullViewport] = useState<boolean>(() => {
+    return safeLocalStorage.getItem("stitch_dvr_full_viewport") === "true";
+  });
+  const isExpandedMode = isFullViewport;
+
+  useEffect(() => {
+    safeLocalStorage.setItem("stitch_dvr_full_viewport", String(isFullViewport));
+  }, [isFullViewport]);
+
+  const [playheadConfig, setPlayheadConfig] = useState<PlayheadConfig>(() => getPlayheadConfig());
+  const [scrubHudConfig, setScrubHudConfig] = useState<ScrubHudConfig>(() => getScrubHudConfig());
+
+  // Auto-dismiss Large Scrubbing HUD after 1 minute (60,000ms) total visible exposure unless latched by user preference
+  useEffect(() => {
+    let timer: any = null;
+    const isHudVisible = scrubHudConfig.showLargeHud && (Boolean(scrubState) || Boolean(scrubHoldMessage)) && !scrubHudConfig.hudUserLatched;
+
+    if (isHudVisible) {
+      timer = setInterval(() => {
+        setScrubHudConfig(prev => {
+          const currentMs = prev.hudVisibleDurationMs || 0;
+          const nextMs = currentMs + 1000;
+          if (nextMs >= 60000 && !prev.hudUserLatched) {
+            // Auto-turn off large HUD after 1 minute total exposure
+            const updated: ScrubHudConfig = {
+              ...prev,
+              showLargeHud: false,
+              hudVisibleDurationMs: nextMs,
+            };
+            saveScrubHudConfig(updated);
+            return updated;
+          }
+          const updated: ScrubHudConfig = { ...prev, hudVisibleDurationMs: nextMs };
+          saveScrubHudConfig(updated);
+          return updated;
+        });
+      }, 1000);
+    }
+
+    return () => {
+      if (timer) clearInterval(timer);
+    };
+  }, [Boolean(scrubState), Boolean(scrubHoldMessage), scrubHudConfig.showLargeHud, scrubHudConfig.hudUserLatched]);
+
+  useEffect(() => {
+    const handlePlayheadChange = (e: any) => {
+      if (e.detail) {
+        setPlayheadConfig({ ...DEFAULT_PLAYHEAD_CONFIG, ...e.detail });
+      } else {
+        setPlayheadConfig(getPlayheadConfig());
+      }
+    };
+    const handleHudChange = () => {
+      setScrubHudConfig(getScrubHudConfig());
+    };
+    window.addEventListener("stitch-playhead-config-changed" as any, handlePlayheadChange);
+    window.addEventListener("stitch-scrub-hud-config-changed" as any, handleHudChange);
+    window.addEventListener("stitch-appearance-changed" as any, handlePlayheadChange);
+    return () => {
+      window.removeEventListener("stitch-playhead-config-changed" as any, handlePlayheadChange);
+      window.removeEventListener("stitch-scrub-hud-config-changed" as any, handleHudChange);
+      window.removeEventListener("stitch-appearance-changed" as any, handleHudChange);
+    };
+  }, []);
+
+  const renderPlayhead = useCallback(
+    (pct: number, defaultColor: string, isMinimal: boolean = false) => {
+      const activeColor = playheadConfig.useCustomColor ? playheadConfig.customColor : defaultColor;
+      const activeGlow = playheadConfig.glowColor || activeColor;
+      const glowSize = playheadConfig.glowSize ?? 10;
+      const pulseEnabled = playheadConfig.pulseEnabled;
+      const pulseSpeed = playheadConfig.pulseSpeed ?? 1.5;
+      const style = playheadConfig.style || "diamond";
+
+      const showTop = style !== "line" && playheadConfig.showTopCap !== false;
+      const showBottom = style !== "line" && playheadConfig.showBottomCap !== false;
+
+      // Minimal mode or dual-cap mode extends past the scrub bar, whereas single line stays flush
+      const topOffsetClass = showTop ? (isMinimal ? "-top-3.5" : "-top-2") : "top-0";
+      const bottomOffsetClass = showBottom ? (isMinimal ? "-bottom-3.5" : "-bottom-2") : "bottom-0";
+      const barWidthClass = isMinimal ? "w-[3.5px]" : "w-[2px]";
+      const handleSize = isMinimal ? { w: "w-3.5", h: "h-3.5" } : { w: "w-2.5", h: "h-2.5" };
+
+      return (
+        <div
+          className={`absolute ${topOffsetClass} ${bottomOffsetClass} ${barWidthClass} -translate-x-1/2 z-20 pointer-events-none transition-all`}
+          style={{
+            left: `${pct}%`,
+            backgroundColor: activeColor,
+            boxShadow: `0 0 ${glowSize}px ${activeGlow}, 0 0 ${Math.max(2, glowSize * 0.4)}px ${activeGlow}`,
+            animation: pulseEnabled
+              ? `stitchPlayheadPulse ${pulseSpeed}s infinite ease-in-out`
+              : "none",
+            // @ts-ignore
+            "--playhead-glow-size": `${glowSize}px`,
+            "--playhead-glow-color": activeGlow,
+          }}
+        >
+          {showTop && (
+            <>
+              {style === "diamond" && (
+                <div
+                  className={`absolute ${isMinimal ? "-top-3" : "-top-1.5"} left-1/2 -translate-x-1/2 ${handleSize.w} ${handleSize.h} rotate-45 ${isMinimal ? "border-2" : "border"} border-white rounded-xs shadow-md`}
+                  style={{ backgroundColor: activeColor }}
+                />
+              )}
+              {style === "circle" && (
+                <div
+                  className={`absolute ${isMinimal ? "-top-3" : "-top-1.5"} left-1/2 -translate-x-1/2 ${handleSize.w} ${handleSize.h} rounded-full ${isMinimal ? "border-2" : "border"} border-white shadow-md`}
+                  style={{ backgroundColor: activeColor }}
+                />
+              )}
+              {style === "arrow" && (
+                <div
+                  className={`absolute ${isMinimal ? "-top-3.5" : "-top-2"} left-1/2 -translate-x-1/2 w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-t-[7px] border-t-white drop-shadow-md`}
+                />
+              )}
+              {style === "pill" && (
+                <div
+                  className={`absolute ${isMinimal ? "-top-2.5" : "-top-1.5"} left-1/2 -translate-x-1/2 w-4 h-2 rounded-full border border-white shadow-md`}
+                  style={{ backgroundColor: activeColor }}
+                />
+              )}
+              {style === "wedge" && (
+                <div
+                  className={`absolute ${isMinimal ? "-top-3" : "-top-1.5"} left-1/2 -translate-x-1/2 w-3.5 h-2.5 [clip-path:polygon(0%_0%,100%_0%,50%_100%)] border border-white shadow-md`}
+                  style={{ backgroundColor: activeColor }}
+                />
+              )}
+            </>
+          )}
+
+          {showBottom && (
+            <>
+              {style === "diamond" && (
+                <div
+                  className={`absolute ${isMinimal ? "-bottom-3" : "-bottom-1.5"} left-1/2 -translate-x-1/2 ${handleSize.w} ${handleSize.h} rotate-45 ${isMinimal ? "border-2" : "border"} border-white rounded-xs shadow-md`}
+                  style={{ backgroundColor: activeColor }}
+                />
+              )}
+              {style === "circle" && (
+                <div
+                  className={`absolute ${isMinimal ? "-bottom-3" : "-bottom-1.5"} left-1/2 -translate-x-1/2 ${handleSize.w} ${handleSize.h} rounded-full ${isMinimal ? "border-2" : "border"} border-white shadow-md`}
+                  style={{ backgroundColor: activeColor }}
+                />
+              )}
+              {style === "arrow" && (
+                <div
+                  className={`absolute ${isMinimal ? "-bottom-3.5" : "-bottom-2"} left-1/2 -translate-x-1/2 w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-b-[7px] border-b-white drop-shadow-md`}
+                />
+              )}
+              {style === "pill" && (
+                <div
+                  className={`absolute ${isMinimal ? "-bottom-2.5" : "-bottom-1.5"} left-1/2 -translate-x-1/2 w-4 h-2 rounded-full border border-white shadow-md`}
+                  style={{ backgroundColor: activeColor }}
+                />
+              )}
+              {style === "wedge" && (
+                <div
+                  className={`absolute ${isMinimal ? "-bottom-3" : "-bottom-1.5"} left-1/2 -translate-x-1/2 w-3.5 h-2.5 [clip-path:polygon(50%_0%,100%_100%,0%_100%)] border border-white shadow-md`}
+                  style={{ backgroundColor: activeColor }}
+                />
+              )}
+            </>
+          )}
+        </div>
+      );
+    },
+    [playheadConfig]
+  );
+
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent("stitch-fullwindow-change", {
+        detail: { isFullWindow },
+      }),
+    );
+  }, [isFullWindow]);
+  const [isMouseMovingFullscreen, setIsMouseMovingFullscreen] = useState(true);
+  const [isScrubBarPinned, setIsScrubBarPinned] = useState<boolean>(() => {
+    return safeLocalStorage.getItem("stitch_dvr_scrub_bar_pinned") === "true";
+  });
+  useEffect(() => {
+    safeLocalStorage.setItem("stitch_dvr_scrub_bar_pinned", String(isScrubBarPinned));
+  }, [isScrubBarPinned]);
+  const [infoViewMode, setInfoViewMode] = useState<"basic" | "full">("basic");
+  const mouseMoveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
+  const isDraggingLowerPanelRef = useRef<boolean>(false);
+  const activeGripResizeRef = useRef<"current" | "footage" | "album" | null>(null);
+  const hasActivePlayerMenuRef = useRef<boolean>(false);
+  const objectUrl1Ref = useRef<string | null>(null);
+  const objectUrl2Ref = useRef<string | null>(null);
+
+  // Player Control Lock State
+  const [isPlayerLocked, setIsPlayerLocked] = useState(false);
+  const [lockPin, setLockPin] = useState<string>("");
+  const [showLockSetupModal, setShowLockSetupModal] = useState(false);
+  const [showUnlockPinModal, setShowUnlockPinModal] = useState(false);
+  const [isUnlockButtonVisible, setIsUnlockButtonVisible] = useState(false);
+  const [lockBannerMessage, setLockBannerMessage] = useState<{ title: string; subtitle?: string } | null>(null);
+  const unlockHideTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const lockBannerTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const lastUKeyTimeRef = useRef<number>(0);
+
+  const showLockNoticeBanner = useCallback((title: string, subtitle?: string, durationMs = 3000) => {
+    if (lockBannerTimerRef.current) clearTimeout(lockBannerTimerRef.current);
+    setLockBannerMessage({ title, subtitle });
+    lockBannerTimerRef.current = setTimeout(() => {
+      setLockBannerMessage(null);
+    }, durationMs);
+  }, []);
+
+  const handleEngageLock = useCallback((enteredPin: string) => {
+    setLockPin(enteredPin);
+    setIsPlayerLocked(true);
+    setIsUnlockButtonVisible(true);
+    setIsClockMenuOpen(false);
+    setIsAgeClockMenuOpen(false);
+    setIsStopwatchMenuOpen(false);
+    setIsGrowthChartMenuOpen(false);
+    if (enteredPin && enteredPin.length > 0) {
+      showLockNoticeBanner(
+        `Pin required to unlock: ${enteredPin}`,
+        "Click Unlock button or press 'U' to restore controls",
+        3000
+      );
+    } else {
+      showLockNoticeBanner(
+        "Player Controls Locked",
+        "Click Unlock button or press 'U' to restore controls",
+        3000
+      );
+    }
+  }, [showLockNoticeBanner]);
+
+  const triggerUnlockRequest = useCallback(() => {
+    if (!lockPin || lockPin.length === 0) {
+      setIsPlayerLocked(false);
+      setIsUnlockButtonVisible(false);
+      showLockNoticeBanner("Player Unlocked", "Controls restored", 2000);
+    } else {
+      setShowUnlockPinModal(true);
+    }
+  }, [lockPin, showLockNoticeBanner]);
+
+  const handleUnlockSuccess = useCallback(() => {
+    setIsPlayerLocked(false);
+    setLockPin("");
+    setIsUnlockButtonVisible(false);
+    setShowUnlockPinModal(false);
+    showLockNoticeBanner("Player Unlocked", "Controls restored", 2000);
+  }, [showLockNoticeBanner]);
+
+  const handleLockedMouseMove = useCallback(() => {
+    if (!isPlayerLocked) return;
+    setIsUnlockButtonVisible(true);
+  }, [isPlayerLocked]);
+
+  useEffect(() => {
+    if (startFullscreen && playerContainerRef.current) {
+      const enterFs = () => {
+        if (!isDomFullscreenSupported()) {
+          setIsFullWindow(true);
+          if (onFullscreenHandled) onFullscreenHandled();
+          return;
+        }
+        playerContainerRef.current
+          ?.requestFullscreen()
+          .then(() => {
+            if (onFullscreenHandled) onFullscreenHandled();
+          })
+          .catch((err) => {
+            console.warn(
+              "Fullscreen request failed via startFullscreen prop:",
+              err,
+            );
+            setIsFullWindow(true);
+            if (onFullscreenHandled) onFullscreenHandled();
+          });
+      };
+      const timer = setTimeout(enterFs, 200);
+      return () => clearTimeout(timer);
+    }
+  }, [startFullscreen, onFullscreenHandled]);
+
+  const speedSliderWrapperRef = useRef<HTMLDivElement>(null);
+
+  const renderableContinuousBlocks = useMemo(() => {
+    // Determine the minPct based on minScrubThumbnailSize and globalWidth.
+    // Ensure we have a reasonable fallback if globalWidth is very small.
+    const gw = Math.max(globalWidth || 600, 100);
+    const maxBlocks = thumbnailLimit;
+    const baseMinPct = (minScrubThumbnailSize / gw) * 100;
+    const adaptiveMinPct = Math.max(baseMinPct, (1 / maxBlocks) * 100);
+
+    const isZoomed = continuousZoomState !== null;
+    const viewContigStart = isZoomed ? continuousZoomState.startContig : 0;
+    const viewContigSpan = isZoomed ? continuousZoomState.spanContig : continuousMap.totalContig;
+    const viewContigEnd = viewContigStart + viewContigSpan;
+    const rowSpan = Math.max(1, viewContigSpan / Math.max(1, footageScrubRows));
+
+    // Only process blocks that intersect the visible range
+    const visibleBlocks = continuousMap.blocks.filter(
+      (b) => b.contigEnd > viewContigStart && b.contigStart < viewContigEnd
+    );
+
+    const renderBlocks: any[] = [];
+    let currentCluster: any = null;
+
+    for (let i = 0; i < visibleBlocks.length; i++) {
+      const v = visibleBlocks[i];
+      const vVisStart = Math.max(v.contigStart, viewContigStart);
+      const vVisEnd = Math.min(v.contigEnd, viewContigEnd);
+      const vVisSpan = Math.max(0, vVisEnd - vVisStart);
+      const widthPct = (vVisSpan / rowSpan) * 100;
+
+      if (widthPct < adaptiveMinPct) {
+        if (!currentCluster) {
+          currentCluster = {
+            ...v,
+            isCluster: true,
+            clusterCount: 1,
+            originalId: v.id,
+            clusterVideos: [v],
+          };
+          renderBlocks.push(currentCluster);
+        } else {
+          currentCluster.contigEnd = v.contigEnd;
+          currentCluster.clusterCount += 1;
+          currentCluster.clusterVideos.push(v);
+
+          // Ensure the width of the cluster eventually breaches adaptiveMinPct so it stops clustering
+          const clusterWidthPct =
+            ((currentCluster.contigEnd - currentCluster.contigStart) / rowSpan) * 100;
+          if (clusterWidthPct >= adaptiveMinPct) {
+            // Calculate the midpoint of the cluster
+            const midpointContigTime =
+              currentCluster.contigStart +
+              (currentCluster.contigEnd - currentCluster.contigStart) / 2;
+            // Find the video that contains or is closest to this midpoint
+            let closest = currentCluster.clusterVideos[0];
+            let minDiff = Infinity;
+            for (const cv of currentCluster.clusterVideos) {
+              const mid = cv.contigStart + (cv.contigEnd - cv.contigStart) / 2;
+              const diff = Math.abs(mid - midpointContigTime);
+              if (diff < minDiff) {
+                minDiff = diff;
+                closest = cv;
+              }
+            }
+            // Override the cluster's representation to be the midpoint video
+            currentCluster.id = closest.id;
+            currentCluster.file = closest.file;
+            currentCluster.originalId = closest.id;
+            currentCluster.originalVideo = closest;
+            currentCluster = null;
+          }
+        }
+      } else if (isZoomed && widthPct > 1.8 * adaptiveMinPct && v.file) {
+        // In Zoom mode: if a single video occupies multiple thumbnail slots in width, divide its visible portion into distinct thumbnail slices
+        currentCluster = null;
+        const numSlices = Math.min(
+          maxBlocks,
+          Math.max(2, Math.floor(widthPct / adaptiveMinPct))
+        );
+        const sliceSpan = vVisSpan / numSlices;
+        for (let sIdx = 0; sIdx < numSlices; sIdx++) {
+          const sliceStartContig = vVisStart + sIdx * sliceSpan;
+          const sliceEndContig = vVisStart + (sIdx + 1) * sliceSpan;
+          const sliceMidContig = sliceStartContig + sliceSpan / 2;
+          const seekTimeSeconds = Math.max(0, (sliceMidContig - v.contigStart) / 1000);
+          const sliceId = `${v.id}_zoom_${Math.round(sliceStartContig)}_${Math.round(sliceEndContig)}`;
+
+          renderBlocks.push({
+            ...v,
+            id: sliceId,
+            originalId: v.id,
+            originalVideo: v,
+            isSlice: true,
+            sliceIndex: sIdx,
+            totalSlices: numSlices,
+            contigStart: sliceStartContig,
+            contigEnd: sliceEndContig,
+            seekTimeSeconds,
+            startTime: v.startTime + Math.max(0, sliceStartContig - v.contigStart),
+            duration: sliceSpan / 1000,
+          });
+        }
+      } else {
+        currentCluster = null;
+        renderBlocks.push(v);
+      }
+    }
+
+    // In case the last cluster never breached adaptiveMinPct, assign its midpoint representation too
+    if (currentCluster) {
+      const midpointContigTime =
+        currentCluster.contigStart +
+        (currentCluster.contigEnd - currentCluster.contigStart) / 2;
+      let closest = currentCluster.clusterVideos[0];
+      let minDiff = Infinity;
+      for (const cv of currentCluster.clusterVideos) {
+        const mid = cv.contigStart + (cv.contigEnd - cv.contigStart) / 2;
+        const diff = Math.abs(mid - midpointContigTime);
+        if (diff < minDiff) {
+          minDiff = diff;
+          closest = cv;
+        }
+      }
+      currentCluster.id = closest.id;
+      currentCluster.file = closest.file;
+      currentCluster.originalId = closest.id;
+      currentCluster.originalVideo = closest;
+    }
+
+    return renderBlocks;
+  }, [continuousMap, minScrubThumbnailSize, globalWidth, continuousZoomState, footageScrubRows, thumbnailLimit]);
+
+  const continuousTicksByRow = useMemo(() => {
+    const rows: { pct: number; label: string; blockId?: string }[][] = Array.from({ length: footageScrubRows }).map(() => []);
+    if (globalWidth === 0 || continuousMap.totalContig === 0) return rows;
+
+    const isZoomed = continuousZoomState !== null;
+    const viewContigStart = isZoomed ? continuousZoomState.startContig : 0;
+    const viewContigSpan = isZoomed ? continuousZoomState.spanContig : continuousMap.totalContig;
+    const rowDuration = viewContigSpan / footageScrubRows;
+
+    // Show at least 5 ticks across minimum, scaling with available screen width
+    const ticksCountPerRow = Math.max(5, Math.min(10, Math.floor(globalWidth / 130)));
+
+    const firstBlock = continuousMap.blocks[0];
+    const lastBlock = continuousMap.blocks[continuousMap.blocks.length - 1];
+    const isMultiDayFootage =
+      continuousMap.blocks.length > 1 &&
+      firstBlock &&
+      lastBlock &&
+      new Date(firstBlock.startTime).toDateString() !==
+        new Date(lastBlock.startTime).toDateString();
+
+    for (let r = 0; r < footageScrubRows; r++) {
+      const rowStart = viewContigStart + r * rowDuration;
+
+      for (let i = 0; i < ticksCountPerRow; i++) {
+        const pct = (i / (ticksCountPerRow - 1)) * 100;
+        const targetContig = rowStart + (pct / 100) * rowDuration;
+
+        let block: any = null;
+        let low = 0;
+        let high = continuousMap.blocks.length - 1;
+        let bsIter = 0;
+        while (low <= high && bsIter++ < 100) {
+          const mid = Math.floor((low + high) / 2);
+          const b = continuousMap.blocks[mid];
+          if (targetContig >= b.contigStart && targetContig <= b.contigEnd) {
+            block = b;
+            break;
+          } else if (targetContig < b.contigStart) {
+            high = mid - 1;
+          } else {
+            low = mid + 1;
+          }
+        }
+
+        if (!block && continuousMap.blocks.length > 0) {
+          if (high < 0) block = continuousMap.blocks[0];
+          else if (low >= continuousMap.blocks.length) block = continuousMap.blocks[continuousMap.blocks.length - 1];
+          else block = continuousMap.blocks[Math.max(0, Math.min(continuousMap.blocks.length - 1, high))];
+        }
+
+        if (block) {
+          const timeInsideBlock = Math.max(0, Math.min(targetContig - block.contigStart, block.duration * 1000));
+          const realTime = block.startTime + timeInsideBlock;
+          const d = new Date(realTime);
+
+          let label = "";
+          if (rowDuration <= 10000) {
+            // Very tight zoom (<= 10s): show time with seconds + frame index
+            const tickFps = activeVideo?.fps && activeVideo.fps > 0 ? activeVideo.fps : (activeFps || 30);
+            const frameNum = getFrameWithinSecond(realTime, tickFps);
+            const frameStr = `(${String(frameNum).padStart(tickFps >= 100 ? 3 : 2, "\u00A0")}f)`;
+            const timePart = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }).replace(/[\s\u202F]+(AM|PM)/i, `${frameStr}$1`);
+            label = isMultiDayFootage
+              ? `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${timePart}`
+              : timePart;
+          } else if (isMultiDayFootage || rowDuration < 60 * 60 * 1000) {
+            // Multi-day clips or under 60 minutes: explicitly show Date and Time (Month Day, Time)
+            label = `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+          } else if (rowDuration < 24 * 60 * 60 * 1000) {
+            // Less than 24 hours: show Date & Hour:min AM/PM
+            label = `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+          } else if (rowDuration < 30 * 24 * 60 * 60 * 1000) {
+            // Less than 30 days: show days (with time if <= 3 days for distinction)
+            if (rowDuration <= 3 * 24 * 60 * 60 * 1000) {
+              label = `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+            } else {
+              label = d.toLocaleDateString([], { month: "short", day: "numeric" });
+            }
+          } else if (rowDuration < 365 * 24 * 60 * 60 * 1000) {
+            // Months view (< 1 year): show Month & Day
+            label = d.toLocaleDateString([], { month: "short", day: "numeric" });
+          } else {
+            // Multi-year view: show Month & Year
+            label = d.toLocaleDateString([], { month: "short", year: "numeric" });
+          }
+
+          rows[r].push({
+            pct,
+            label,
+            blockId: block?.id,
+          });
+        }
+      }
+    }
+
+    // Allow date/time to be shown multiple times for distinct videos (e.g. multi-camera views, re-encoded files)
+    const uniqueRows = rows.map((ticks) => {
+      const uniqueTicks: { pct: number; label: string; blockId?: string }[] = [];
+      for (const t of ticks) {
+        const last = uniqueTicks[uniqueTicks.length - 1];
+        if (
+          !last ||
+          last.blockId !== t.blockId ||
+          (last.label !== t.label && Math.abs(last.pct - t.pct) >= 4)
+        ) {
+          uniqueTicks.push(t);
+        }
+      }
+      return uniqueTicks;
+    });
+
+    return uniqueRows;
+  }, [continuousMap, globalWidth, footageScrubRows, continuousZoomState, activeVideo, activeFps]);
+
+  const lastActiveVideoIdRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (onActiveVideoChange) {
+      const currentId = activeVideo?.id;
+      if (currentId !== lastActiveVideoIdRef.current) {
+        lastActiveVideoIdRef.current = currentId;
+        onActiveVideoChange(activeVideo || null);
+      }
+    }
+  }, [activeVideo, onActiveVideoChange]);
+
+  const resolveVideoFile = useCallback((vid: any): VideoFile | null => {
+    if (!vid) return null;
+    if (vid.originalVideo && vid.originalVideo.file) return vid.originalVideo as VideoFile;
+    if (vid.file) return vid as VideoFile;
+    if (vid.clusterVideos && vid.clusterVideos[0]?.file) return vid.clusterVideos[0];
+    const foundAll =
+      allVideosIndex.byId.get(vid.id) ||
+      (vid.originalId ? allVideosIndex.byId.get(vid.originalId) : undefined);
+    if (foundAll && foundAll.file) return foundAll;
+    const foundVid =
+      sortedVideosById.get(vid.id) ||
+      (vid.originalId ? sortedVideosById.get(vid.originalId) : undefined);
+    if (foundVid && foundVid.file) return foundVid;
+    if (activeVideo && (activeVideo.id === vid.id || activeVideo.id === vid.originalId)) return activeVideo;
+    return vid as VideoFile;
+  }, [allVideosIndex, sortedVideosById, activeVideo]);
+
+  const renderableContinuousBlocksRef = useRef(renderableContinuousBlocks);
+  useEffect(() => {
+    renderableContinuousBlocksRef.current = renderableContinuousBlocks;
+  }, [renderableContinuousBlocks]);
+
+  const handleStartRegenerateModal = useCallback((targetVideo: any, block?: any) => {
+    const realVid = resolveVideoFile(targetVideo);
+    if (realVid) {
+      if (block) setRegenModalBlock(block);
+      else setRegenModalBlock(targetVideo);
+      setRegenModalVideo(realVid);
+    }
+  }, [resolveVideoFile]);
+
+  const handleApplyCurrentVideoToAlbumThumbnail = useCallback(() => {
+    if (!activeAlbum) return;
+    if (isPlaying) {
+      setIsPlaying(false);
+      try { videoRef1.current?.pause(); } catch(e) {}
+      try { videoRef2.current?.pause(); } catch(e) {}
+    }
+    const activeEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
+    let thumbUrl = "";
+    if (activeEl && activeEl.videoWidth && activeEl.videoHeight) {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.min(activeEl.videoWidth, 640);
+        canvas.height = Math.round(canvas.width * (activeEl.videoHeight / activeEl.videoWidth));
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(activeEl, 0, 0, canvas.width, canvas.height);
+          thumbUrl = canvas.toDataURL("image/jpeg", 0.85);
+        }
+      } catch (err) {
+        console.warn("Failed to capture video frame for album thumbnail:", err);
+      }
+    }
+    if (!thumbUrl && activeVideo) {
+      if (isPhoto(activeVideo.file as any)) {
+        try {
+          thumbUrl = URL.createObjectURL(activeVideo.file);
+        } catch (e) {}
+      }
+    }
+
+    if (thumbUrl) {
+      if (onSetAlbumThumbnail) {
+        onSetAlbumThumbnail(activeAlbum.id, thumbUrl);
+      }
+      safeLocalStorage.setItem(`stitch_album_thumb_${activeAlbum.id}`, thumbUrl);
+      safeAlert(`Applied current video frame to Album Thumbnail for "${activeAlbum.name}"!`);
+    } else {
+      safeAlert("Could not capture video frame. Please ensure video is active.");
+    }
+  }, [activeAlbum, isPlaying, activeVideo, onSetAlbumThumbnail]);
+
+  const zoomRebuildTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const hoveredZoomIndexRef = useRef<number | null>(null);
+  const zoomGenerationRunIdRef = useRef<number>(0);
+  const generatingThumbIdsRef = useRef<Set<string>>(new Set());
+  const pendingThumbBatchRef = useRef<Record<string, string>>({});
+  const thumbFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const queueThumbStateUpdate = useCallback((entries: Record<string, string>) => {
+    Object.assign(pendingThumbBatchRef.current, entries);
+    if (thumbFlushTimerRef.current !== null) return;
+    thumbFlushTimerRef.current = setTimeout(() => {
+      thumbFlushTimerRef.current = null;
+      const batch = pendingThumbBatchRef.current;
+      pendingThumbBatchRef.current = {};
+      if (Object.keys(batch).length > 0) {
+        setThumbnails((prev) => ({ ...prev, ...batch }));
+      }
+    }, 80);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (thumbFlushTimerRef.current !== null) {
+        clearTimeout(thumbFlushTimerRef.current);
+        thumbFlushTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const getBlockThumbnail = useCallback((b: any): string | null => {
+    if (!b) return null;
+    if (thumbnails[b.id] && thumbnails[b.id] !== "error") return thumbnails[b.id];
+    const c1 = thumbnailCache.get(b.id);
+    if (c1 && c1 !== "error") return c1;
+
+    if (b.originalId) {
+      if (thumbnails[b.originalId] && thumbnails[b.originalId] !== "error") return thumbnails[b.originalId];
+      const c2 = thumbnailCache.get(b.originalId);
+      if (c2 && c2 !== "error") return c2;
+    }
+
+    if (b.clusterVideos && Array.isArray(b.clusterVideos)) {
+      for (const cv of b.clusterVideos) {
+        if (cv?.id) {
+          if (thumbnails[cv.id] && thumbnails[cv.id] !== "error") return thumbnails[cv.id];
+          const c3 = thumbnailCache.get(cv.id);
+          if (c3 && c3 !== "error") return c3;
+        }
+      }
+    }
+
+    const resolved = resolveVideoFile(b);
+    if (resolved && resolved.id && resolved.id !== b.id && resolved.id !== b.originalId) {
+      if (thumbnails[resolved.id] && thumbnails[resolved.id] !== "error") return thumbnails[resolved.id];
+      const c4 = thumbnailCache.get(resolved.id);
+      if (c4 && c4 !== "error") return c4;
+    }
+
+    return null;
+  }, [thumbnails, resolveVideoFile]);
+
+  const getBlockFilmstrip = useCallback((b: any): string | null => {
+    if (!b) return null;
+    if (filmstrips[b.id] && filmstrips[b.id] !== "error") return filmstrips[b.id];
+    const c1 = filmstripCache.get(b.id);
+    if (c1 && c1 !== "error") return c1;
+
+    if (b.originalId) {
+      if (filmstrips[b.originalId] && filmstrips[b.originalId] !== "error") return filmstrips[b.originalId];
+      const c2 = filmstripCache.get(b.originalId);
+      if (c2 && c2 !== "error") return c2;
+    }
+
+    if (b.clusterVideos && Array.isArray(b.clusterVideos)) {
+      for (const cv of b.clusterVideos) {
+        if (cv?.id) {
+          if (filmstrips[cv.id] && filmstrips[cv.id] !== "error") return filmstrips[cv.id];
+          const c3 = filmstripCache.get(cv.id);
+          if (c3 && c3 !== "error") return c3;
+        }
+      }
+    }
+
+    const resolved = resolveVideoFile(b);
+    if (resolved && resolved.id && resolved.id !== b.id && resolved.id !== b.originalId) {
+      if (filmstrips[resolved.id] && filmstrips[resolved.id] !== "error") return filmstrips[resolved.id];
+      const c4 = filmstripCache.get(resolved.id);
+      if (c4 && c4 !== "error") return c4;
+    }
+
+    return null;
+  }, [filmstrips, resolveVideoFile]);
+
+  const ensureBlockThumbnail = useCallback((b: any) => {
+    if (!b) return;
+    const currentThumb = getBlockThumbnail(b);
+    if (currentThumb) return;
+
+    const targetId = b.id || b.originalId;
+    if (!targetId || generatingThumbIdsRef.current.has(targetId) || (b.id && generatingThumbIdsRef.current.has(b.id))) return;
+
+    const resolved = resolveVideoFile(b);
+    const targetFile = b.file || b.originalVideo?.file || (b.clusterVideos && b.clusterVideos.find((cv: any) => cv?.file)?.file) || resolved?.file;
+    if (!targetFile) return;
+
+    // Playback and UI interactions take strict priority over background block thumbnails
+    if ((isPlayingRef.current || scrubStateRef.current !== null) && !isPhoto(targetFile)) {
+      return;
+    }
+
+    generatingThumbIdsRef.current.add(targetId);
+    if (b.id) generatingThumbIdsRef.current.add(b.id);
+    ThumbnailPrioritization.userPriorityIds.add(targetId);
+    if (b.id) ThumbnailPrioritization.userPriorityIds.add(b.id);
+    if (b.originalId) ThumbnailPrioritization.userPriorityIds.add(b.originalId);
+    if (resolved?.id) ThumbnailPrioritization.userPriorityIds.add(resolved.id);
+
+    const seekSec = b.seekTimeSeconds !== undefined ? b.seekTimeSeconds : 0.2;
+    generateThumb(targetFile, 1, seekSec, "visible")
+      .then((dataUrl) => {
+        generatingThumbIdsRef.current.delete(targetId);
+        if (b.id) generatingThumbIdsRef.current.delete(b.id);
+        if (dataUrl && dataUrl.length > 20) {
+          thumbnailCache.set(targetId, dataUrl);
+          if (b.id) thumbnailCache.set(b.id, dataUrl);
+          if (b.originalId) thumbnailCache.set(b.originalId, dataUrl);
+          if (resolved?.id) thumbnailCache.set(resolved.id, dataUrl);
+          thumbnailStageMap.set(targetId, 1);
+          if (b.id) thumbnailStageMap.set(b.id, 1);
+          if (b.originalId) thumbnailStageMap.set(b.originalId, 1);
+          if (resolved?.id) thumbnailStageMap.set(resolved.id, 1);
+          thumbnailFailCountMap.delete(targetId);
+          if (b.id) thumbnailFailCountMap.delete(b.id);
+          if (b.originalId) thumbnailFailCountMap.delete(b.originalId);
+          if (resolved?.id) thumbnailFailCountMap.delete(resolved.id);
+          invalidateThumbnailCount();
+
+          const batch: Record<string, string> = { [targetId]: dataUrl };
+          if (b.id) batch[b.id] = dataUrl;
+          if (b.originalId) batch[b.originalId] = dataUrl;
+          if (resolved?.id) batch[resolved.id] = dataUrl;
+          queueThumbStateUpdate(batch);
+
+          window.dispatchEvent(
+            new CustomEvent("thumb-generated", {
+              detail: { id: targetId, videoId: targetId, url: dataUrl },
+            })
+          );
+          if (b.id && b.id !== targetId) {
+            window.dispatchEvent(
+              new CustomEvent("thumb-generated", {
+                detail: { id: b.id, videoId: b.id, url: dataUrl },
+              })
+            );
+          }
+        }
+      })
+      .catch(() => {
+        generatingThumbIdsRef.current.delete(targetId);
+        if (b.id) generatingThumbIdsRef.current.delete(b.id);
+      });
+  }, [getBlockThumbnail, resolveVideoFile, queueThumbStateUpdate]);
+
+  // Synchronize prioritization queues on block layout update
+  useEffect(() => {
+    const visibleMap = new Map<string, any>();
+    renderableContinuousBlocks.forEach((b) => {
+      if (b.id) visibleMap.set(b.id, b);
+      if (b.originalId) ThumbnailPrioritization.userPriorityIds.add(b.originalId);
+      if (b.id) ThumbnailPrioritization.userPriorityIds.add(b.id);
+      if (b.clusterVideos && Array.isArray(b.clusterVideos)) {
+        b.clusterVideos.forEach((cv: any) => {
+          if (cv.id) ThumbnailPrioritization.userPriorityIds.add(cv.id);
+        });
+      }
+      if (!isPlaying && scrubStateRef.current === null) {
+        ensureBlockThumbnail(b);
+      }
+    });
+    renderableGlobalBlocks.forEach((b) => {
+      if (b.id) visibleMap.set(b.id, b);
+      if (b.id) ThumbnailPrioritization.userPriorityIds.add(b.id);
+    });
+    if (activeVideo && activeVideo.id) {
+      visibleMap.set(activeVideo.id, activeVideo);
+      ThumbnailPrioritization.userPriorityIds.add(activeVideo.id);
+    }
+    const visibleArr = Array.from(visibleMap.values());
+    ThumbnailPrioritization.visibleVideos = visibleArr;
+    ThumbnailPrioritization.activeVideo = activeVideo;
+
+    // Clear any previous debounce timer for zoom slices
+    if (zoomRebuildTimerRef.current) {
+      clearTimeout(zoomRebuildTimerRef.current);
+      zoomRebuildTimerRef.current = null;
+    }
+
+    const currentZoom = continuousZoomStateRef.current;
+    const isZoomed = currentZoom !== null && zoomSliderRef.current > 0;
+
+    if (isZoomed && renderableContinuousBlocks.length > 0 && !isPlaying) {
+      zoomRebuildTimerRef.current = setTimeout(() => {
+        if (isPlayingRef.current || scrubStateRef.current !== null) {
+          return;
+        }
+        const currentRunId = ++zoomGenerationRunIdRef.current;
+        const fileMap = new Map<File, ZoomThumbTarget[]>();
+
+        for (let idx = 0; idx < renderableContinuousBlocks.length; idx++) {
+          const b = renderableContinuousBlocks[idx];
+          const fileToPlay = b.file || b.originalVideo?.file;
+          if (!fileToPlay) continue;
+
+          const cached = thumbnailCache.get(b.id);
+          if (!cached || cached === "error") {
+            const seekSec = b.seekTimeSeconds !== undefined ? b.seekTimeSeconds : 0.2;
+            if (!fileMap.has(fileToPlay)) {
+              fileMap.set(fileToPlay, []);
+            }
+            fileMap.get(fileToPlay)!.push({
+              id: b.id,
+              seekSec,
+              blockIndex: idx,
+              randomRank: Math.random(),
+            });
+          }
+        }
+
+        fileMap.forEach((targets, file) => {
+          generateMultipleThumbsForFile(
+            file,
+            targets,
+            (id, dataUrl) => {
+              if (dataUrl && dataUrl.length > 20) {
+                thumbnailCache.set(id, dataUrl);
+                thumbnailStageMap.set(id, 1);
+                invalidateThumbnailCount();
+                queueThumbStateUpdate({ [id]: dataUrl });
+                window.dispatchEvent(new CustomEvent("thumb-generated", { detail: { id, videoId: id, url: dataUrl } }));
+              }
+            },
+            () => hoveredZoomIndexRef.current,
+            () => zoomGenerationRunIdRef.current !== currentRunId || isPlayingRef.current || scrubStateRef.current !== null
+          ).catch(() => {});
+        });
+      }, 450);
+    }
+
+    return () => {
+      if (zoomRebuildTimerRef.current) {
+        clearTimeout(zoomRebuildTimerRef.current);
+      }
+    };
+  }, [continuousZoomState, zoomSlider, renderableContinuousBlocks, renderableGlobalBlocks, activeVideo, ensureBlockThumbnail, isPlaying, queueThumbStateUpdate]);
+
+  const navigationTargets = useMemo(() => {
+    const list = allVideos || videos;
+    const d = (timeRangeEnd - timeRangeStart) / 86400000;
+
+    let currentStart = timeRangeStart;
+    let getPeriodStart: (ts: number) => number;
+    let getPeriodEnd: (ts: number) => number;
+
+    if (d <= 1) {
+      currentStart = getStartOfDay(timeRangeStart);
+      getPeriodStart = getStartOfDay;
+      getPeriodEnd = getEndOfDay;
+    } else if (d <= 7) {
+      currentStart = getStartOfWeek(timeRangeStart);
+      getPeriodStart = getStartOfWeek;
+      getPeriodEnd = getEndOfWeek;
+    } else if (d <= 32) {
+      currentStart = getStartOfMonth(timeRangeStart);
+      getPeriodStart = getStartOfMonth;
+      getPeriodEnd = getEndOfMonth;
+    } else {
+      currentStart = getStartOfYear(timeRangeStart);
+      getPeriodStart = getStartOfYear;
+      getPeriodEnd = getEndOfYear;
+    }
+
+    // Capture all unique starting positions of the periods that actually contain videos
+    const periodStartsSet = new Set<number>();
+    list.forEach((v) => {
+      periodStartsSet.add(getPeriodStart(v.startTime));
+    });
+    const sortedStarts = Array.from(periodStartsSet).sort((a, b) => a - b);
+
+    let prevStart: number | null = null;
+    for (let i = sortedStarts.length - 1; i >= 0; i--) {
+      if (sortedStarts[i] < currentStart) {
+        prevStart = sortedStarts[i];
+        break;
+      }
+    }
+
+    let nextStart: number | null = null;
+    for (let i = 0; i < sortedStarts.length; i++) {
+      if (sortedStarts[i] > currentStart) {
+        nextStart = sortedStarts[i];
+        break;
+      }
+    }
+
+    return {
+      hasPrev: prevStart !== null,
+      hasNext: nextStart !== null,
+      prevStart,
+      prevEnd: prevStart !== null ? getPeriodEnd(prevStart) : null,
+      nextStart,
+      nextEnd: nextStart !== null ? getPeriodEnd(nextStart) : null,
+    };
+  }, [allVideos, videos, timeRangeStart, timeRangeEnd]);
+
+  const handleNavigate = useCallback(
+    (direction: "backward" | "forward") => {
+      if (!onChangeTimeRange) return;
+      if (
+        direction === "backward" &&
+        navigationTargets.hasPrev &&
+        navigationTargets.prevStart !== null &&
+        navigationTargets.prevEnd !== null
+      ) {
+        onChangeTimeRange(
+          navigationTargets.prevStart,
+          navigationTargets.prevEnd,
+        );
+      } else if (
+        direction === "forward" &&
+        navigationTargets.hasNext &&
+        navigationTargets.nextStart !== null &&
+        navigationTargets.nextEnd !== null
+      ) {
+        onChangeTimeRange(
+          navigationTargets.nextStart,
+          navigationTargets.nextEnd,
+        );
+      }
+    },
+    [navigationTargets, onChangeTimeRange],
+  );
+
+  const getClosestVideoBinarySearch = useCallback(
+    (targetTime: number): VideoFile | undefined => {
+      if (sortedVideos.length === 0) return undefined;
+
+      let low = 0;
+      let high = sortedVideos.length - 1;
+      let closest: VideoFile = sortedVideos[0];
+      let minDiff = Infinity;
+      let bsIter = 0;
+
+      while (low <= high && bsIter++ < 100) {
+        const mid = Math.floor((low + high) / 2);
+        const v = sortedVideos[mid];
+        const vEnd = v.startTime + v.duration * 1000;
+
+        if (targetTime >= v.startTime && targetTime <= vEnd) {
+          return v;
+        }
+
+        const distToStart = Math.abs(targetTime - v.startTime);
+        const distToEnd = Math.abs(targetTime - vEnd);
+        const dist = Math.min(distToStart, distToEnd);
+
+        if (dist < minDiff) {
+          minDiff = dist;
+          closest = v;
+        }
+
+        if (targetTime < v.startTime) {
+          high = mid - 1;
+        } else {
+          low = mid + 1;
+        }
+      }
+
+      return closest;
+    },
+    [sortedVideos],
+  );
+
+  const getClosestValidTimestamp = useCallback(
+    (targetTime: number): number => {
+      if (sortedVideos.length === 0) return targetTime;
+
+      const closest = getClosestVideoBinarySearch(targetTime);
+      if (!closest) return targetTime;
+
+      if (
+        targetTime >= closest.startTime &&
+        targetTime <= closest.startTime + closest.duration * 1000
+      ) {
+        return targetTime;
+      }
+
+      if (targetTime < closest.startTime) {
+        return closest.startTime;
+      } else {
+        return closest.startTime + closest.duration * 1000 - 1;
+      }
+    },
+    [sortedVideos, getClosestVideoBinarySearch],
+  );
+
+  const applyScrubTime = useCallback(
+    (barType: "active" | "continuous" | "global", pct: number) => {
+      // Clear any pending jump seek verification immediately when user scrubs
+      pendingVideoSeekRef.current = null;
+      pendingJumpRef.current = null;
+      if (seekVerificationTimerRef.current) {
+        clearTimeout(seekVerificationTimerRef.current);
+        seekVerificationTimerRef.current = null;
+      }
+
+      if (barType === "active" && activeVideo) {
+        const quantizedPct = Math.round(pct * 4000) / 4000;
+        const isFlag = (activeVideo as any).flagId !== undefined;
+        if (isFlag) {
+          const flagId = (activeVideo as any).flagId;
+          const flagSegments = sortedVideos.filter((v: any) => v.flagId === flagId);
+          const flagDurSec = (activeVideo as any).flagDuration || flagSegments.reduce((acc, v) => acc + v.duration, 0) || activeVideo.duration;
+          const targetFlagSec = Math.max(0, Math.min(flagDurSec, quantizedPct * flagDurSec));
+
+          let accumSec = 0;
+          let matchedSeg = flagSegments[0] || activeVideo;
+          let offsetInSegSec = 0;
+          for (const seg of flagSegments) {
+            if (targetFlagSec <= accumSec + seg.duration) {
+              matchedSeg = seg;
+              offsetInSegSec = targetFlagSec - accumSec;
+              break;
+            }
+            accumSec += seg.duration;
+          }
+          if (targetFlagSec >= accumSec && flagSegments.length > 0) {
+            matchedSeg = flagSegments[flagSegments.length - 1];
+            offsetInSegSec = Math.max(0, matchedSeg.duration - 0.05);
+          }
+
+          if (matchedSeg.id !== activeVideo.id) {
+            setActiveVideoId(matchedSeg.id);
+          }
+          const targetTime = matchedSeg.startTime + offsetInSegSec * 1000;
+          currentTimestampRef.current = targetTime;
+          setLastManualScrubTime(targetTime);
+          setCurrentTimestamp(targetTime);
+          setGlobalFocusTime(targetTime);
+
+          const baseOffset = (matchedSeg as any)?.flagStartOffsetSec || 0;
+          const desiredSec = baseOffset + offsetInSegSec;
+          if (videoRef.current && videoRef.current.dataset.videoId === matchedSeg.id && videoRef.current.readyState >= 1) {
+            if (Math.abs(videoRef.current.currentTime - desiredSec) > 0.005) {
+              videoRef.current.currentTime = desiredSec;
+            }
+          }
+        } else {
+          const maxOffsetMs = Math.max(0, activeVideo.duration * 1000 - 150);
+          const targetOffsetMs = Math.max(
+            0,
+            Math.min(maxOffsetMs, quantizedPct * activeVideo.duration * 1000),
+          );
+          const targetTime = activeVideo.startTime + targetOffsetMs;
+          currentTimestampRef.current = targetTime;
+          setLastManualScrubTime(targetTime);
+          setCurrentTimestamp(targetTime);
+          setGlobalFocusTime(targetTime);
+
+          const baseOffset = (activeVideo as any)?.flagStartOffsetSec || 0;
+          const desiredSec = baseOffset + targetOffsetMs / 1000;
+          if (videoRef.current && videoRef.current.dataset.videoId === activeVideo.id && videoRef.current.readyState >= 1) {
+            if (Math.abs(videoRef.current.currentTime - desiredSec) > 0.005) {
+              videoRef.current.currentTime = desiredSec;
+            }
+          }
+        }
+      } else if (barType === "continuous") {
+        const quantizedPct = Math.round(pct * 4000) / 4000;
+        const viewContigStart = continuousZoomStateRef.current ? continuousZoomStateRef.current.startContig : 0;
+        const viewContigSpan = continuousZoomStateRef.current ? continuousZoomStateRef.current.spanContig : continuousMap.totalContig;
+        const targetContigTime = Math.max(0, Math.min(continuousMap.totalContig, viewContigStart + Math.max(0, Math.min(1, quantizedPct)) * viewContigSpan));
+        // Binary search for block in continuousMap.blocks
+        let block: any = null;
+        let low = 0;
+        let high = continuousMap.blocks.length - 1;
+        let bsIter = 0;
+        while (low <= high && bsIter++ < 100) {
+          const mid = Math.floor((low + high) / 2);
+          const b = continuousMap.blocks[mid];
+          if (
+            targetContigTime >= b.contigStart &&
+            targetContigTime <= b.contigEnd
+          ) {
+            block = b;
+            break;
+          } else if (targetContigTime < b.contigStart) {
+            high = mid - 1;
+          } else {
+            low = mid + 1;
+          }
+        }
+        if (!block && continuousMap.blocks.length > 0) {
+          if (high < 0) block = continuousMap.blocks[0];
+          else if (low >= continuousMap.blocks.length) block = continuousMap.blocks[continuousMap.blocks.length - 1];
+          else block = continuousMap.blocks[Math.max(0, Math.min(continuousMap.blocks.length - 1, high))];
+        }
+
+        if (block) {
+          const offset = Math.max(0, targetContigTime - block.contigStart);
+          const videoDurationMs = block.duration * 1000;
+          let safeOffset = Math.max(0, Math.min(Math.max(0, videoDurationMs - 150), offset));
+          const targetTime = block.startTime + safeOffset;
+          setActiveVideoId(block.id);
+          currentTimestampRef.current = targetTime;
+          setLastManualScrubTime(targetTime);
+          setCurrentTimestamp(targetTime);
+          setGlobalFocusTime(targetTime);
+
+          const baseOffset = (block as any)?.flagStartOffsetSec || 0;
+          const desiredSec = baseOffset + safeOffset / 1000;
+          if (videoRef.current && videoRef.current.dataset.videoId === block.id && videoRef.current.readyState >= 1) {
+            if (Math.abs(videoRef.current.currentTime - desiredSec) > 0.005) {
+              videoRef.current.currentTime = desiredSec;
+            }
+          }
+        }
+      } else if (barType === "global") {
+        const quantizedPct = Math.round(pct * 4000) / 4000;
+        const targetTime = timeRangeStart + quantizedPct * durationMs;
+        const snappedTime = getClosestValidTimestamp(targetTime);
+        currentTimestampRef.current = snappedTime;
+        setLastManualScrubTime(snappedTime);
+        setCurrentTimestamp(snappedTime);
+        setGlobalFocusTime(snappedTime);
+
+        const snappedVid = getClosestVideoBinarySearch(snappedTime);
+        if (snappedVid) {
+          setActiveVideoId(snappedVid.id);
+          const baseOffset = (snappedVid as any)?.flagStartOffsetSec || 0;
+          const desiredSec = Math.max(0, baseOffset + (snappedTime - snappedVid.startTime) / 1000);
+          if (videoRef.current && videoRef.current.dataset.videoId === snappedVid.id && videoRef.current.readyState >= 1) {
+            if (Math.abs(videoRef.current.currentTime - desiredSec) > 0.005) {
+              videoRef.current.currentTime = desiredSec;
+            }
+          }
+        }
+      }
+    },
+    [
+      activeVideo,
+      continuousMap,
+      timeRangeStart,
+      durationMs,
+      setLastManualScrubTime,
+      getClosestValidTimestamp,
+      getClosestVideoBinarySearch,
+    ],
+  );
+
+  const handleScrubPointerDown = (
+    e: React.PointerEvent<HTMLDivElement>,
+    barType: "active" | "continuous" | "global",
+    rowIndex: number = 0
+  ) => {
+    // Clear any pending jump seek verification immediately when pointer down on scrub bar
+    pendingVideoSeekRef.current = null;
+    pendingJumpRef.current = null;
+    if (seekVerificationTimerRef.current) {
+      clearTimeout(seekVerificationTimerRef.current);
+      seekVerificationTimerRef.current = null;
+    }
+
+    if (!corePlaybackSyncing) {
+      setScrubHoldMessage(
+        "Playback Position Syncing is disabled in Engine Options",
+      );
+      setTimeout(() => setScrubHoldMessage(null), 2500);
+      return;
+    }
+
+    if (scrubState && scrubState.holdEngaged) {
+      setScrubState(null);
+      setScrubHoldMessage("Scrub Hold Disengaged");
+      setTimeout(() => setScrubHoldMessage(null), 2000);
+      return;
+    }
+
+    // Prevent default browser drag-and-drop, text selection, and Edge-specific contextual popup menus
+    e.preventDefault();
+
+    e.currentTarget.setPointerCapture(e.pointerId);
+
+    const wasPlaying = isPlaying;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const rawPct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    
+    // Adjust pct based on row index and total rows if continuous
+    let pct = rawPct;
+    if (barType === "continuous") {
+       pct = (rowIndex + rawPct) / footageScrubRows;
+    }
+
+    let relevantDurationMs = 0;
+    if (barType === "global") relevantDurationMs = durationMs;
+    else if (barType === "continuous")
+      relevantDurationMs = continuousZoomStateRef.current ? continuousZoomStateRef.current.spanContig : continuousMap.totalContig;
+    else if (barType === "active") {
+      const isFlag = (activeVideo as any)?.flagId !== undefined;
+      if (isFlag) {
+        const flagSegments = sortedVideos.filter((v: any) => v.flagId === (activeVideo as any).flagId);
+        const flagDurSec = (activeVideo as any).flagDuration || flagSegments.reduce((acc, v) => acc + v.duration, 0) || activeVideo.duration;
+        relevantDurationMs = flagDurSec * 1000;
+      } else {
+        relevantDurationMs = activeVideo?.duration
+          ? activeVideo.duration * 1000
+          : 0;
+      }
+    }
+
+    const hours = relevantDurationMs / 3600000;
+    const maxFac = Math.max(10, Math.pow(hours || 1, 1.25) * 10);
+
+    setIsMouseMovingFullscreen(true);
+    setScrubState({
+      barType,
+      rect,
+      lastX: e.clientX,
+      currentPct: pct,
+      wasPlaying,
+      slowScrubFactor: 1,
+      maxSlowScrubFactor: maxFac,
+      holdEngaged: false,
+    });
+
+    // Tag clicked video and 3 in front (+3) and 3 behind (-3) for priority thumbnail generation
+    let clickedVid: VideoFile | null = hoverState?.video || null;
+    if (!clickedVid) {
+      if (barType === "active") clickedVid = activeVideo;
+      else if (barType === "continuous") {
+        const viewContigStart = continuousZoomStateRef.current ? continuousZoomStateRef.current.startContig : 0;
+        const viewContigSpan = continuousZoomStateRef.current ? continuousZoomStateRef.current.spanContig : continuousMap.totalContig;
+        const targetContigTime = Math.max(0, viewContigStart + pct * viewContigSpan);
+        const block = continuousMap.blocks.find(b => targetContigTime >= b.contigStart && targetContigTime <= b.contigEnd);
+        if (block) clickedVid = block as VideoFile;
+      } else if (barType === "global") {
+        const targetTime = timeRangeStart + pct * durationMs;
+        clickedVid = getClosestVideoBinarySearch(targetTime);
+      }
+    }
+    if (clickedVid && videos && videos.length > 0) {
+      ThumbnailPrioritization.tagPriorityRange(videos, clickedVid, 3);
+    }
+
+    applyScrubTime(barType, pct);
+  };
+
+  const scrubStateRef = useRef(scrubState);
+  useEffect(() => {
+    scrubStateRef.current = scrubState;
+  }, [scrubState]);
+
+  useEffect(() => {
+    const handleMove = (e: PointerEvent) => {
+      const state = scrubStateRef.current;
+      if (!state) return;
+
+      const screenH = window.innerHeight;
+      let newHoldEngaged = state.holdEngaged;
+
+      // drag down below scrub bar by 30px to engage hold
+      if (
+        !newHoldEngaged &&
+        e.buttons !== 0 &&
+        e.clientY > state.rect.bottom + 30
+      ) {
+        newHoldEngaged = true;
+        setScrubHoldMessage("Scrub Hold Engaged");
+      }
+
+      let factor = 1;
+      if (videoViewportRef.current) {
+        const viewportRect = videoViewportRef.current.getBoundingClientRect();
+
+        if (
+          e.clientX >= viewportRect.left &&
+          e.clientX <= viewportRect.right &&
+          e.clientY >= viewportRect.top &&
+          e.clientY <= state.rect.top - 100
+        ) {
+          const minSlowY = state.rect.top - 100;
+          const maxSlowY = viewportRect.top;
+          const totalDist = minSlowY - maxSlowY;
+
+          if (totalDist > 0) {
+            const progress = Math.max(
+              0,
+              Math.min(1, (minSlowY - e.clientY) / totalDist),
+            );
+
+            let relevantDurationMs = 0;
+            if (state.barType === "global") relevantDurationMs = durationMs;
+            else if (state.barType === "continuous")
+              relevantDurationMs = continuousMap.totalContig;
+            else if (state.barType === "active")
+              relevantDurationMs = activeVideo?.duration
+                ? activeVideo.duration * 1000
+                : 0;
+
+            const hours = relevantDurationMs / 3600000;
+            let maxFactor = slowScrub1h;
+            if (hours <= 1) {
+              maxFactor = slowScrub1h;
+            } else if (hours <= 4) {
+              const progressHours = (hours - 1) / 3;
+              maxFactor =
+                slowScrub1h + progressHours * (slowScrub4h - slowScrub1h);
+            } else {
+              const progressHours = Math.min(1, (hours - 4) / 8);
+              maxFactor =
+                slowScrub4h + progressHours * (slowScrub12h - slowScrub4h);
+              if (hours > 12) {
+                maxFactor += (hours - 12) * ((slowScrub12h - slowScrub4h) / 8);
+              }
+            }
+
+            factor = Math.round(2 + progress * (maxFactor - 2));
+          }
+        }
+      }
+
+      const dx = e.clientX - state.lastX;
+      let deltaPct = dx / state.rect.width / factor;
+      if (state.barType === "continuous") {
+        deltaPct = deltaPct / footageScrubRows;
+      }
+      const newPct = Math.max(0, Math.min(1, state.currentPct + deltaPct));
+
+      if (
+        dx !== 0 ||
+        factor !== state.slowScrubFactor ||
+        newHoldEngaged !== state.holdEngaged
+      ) {
+        const newState = {
+          ...state,
+          lastX: e.clientX,
+          currentPct: newPct,
+          slowScrubFactor: Math.round(factor * 10) / 10,
+          holdEngaged: newHoldEngaged,
+        };
+        scrubStateRef.current = newState;
+        setScrubState(newState);
+        setIsMouseMovingFullscreen(true);
+        applyScrubTime(state.barType, newPct);
+        if (typeof setGlobalFocusTime === "function") {
+          setGlobalFocusTime(currentTimestamp);
+        }
+      }
+    };
+
+    const handleUp = (e: PointerEvent) => {
+      const state = scrubStateRef.current;
+      if (!state) return;
+      if (!state.holdEngaged) {
+        // Immediately release manual scrub override so video playback owns progression
+        setLastManualScrubTime(null);
+        pendingManualSeekRef.current = false;
+        scrubStateRef.current = null;
+        setScrubState(null);
+        if (state.wasPlaying) {
+          setIsPlaying(true);
+          const el = videoRef.current;
+          if (el && el.readyState >= 2 && el.paused && !el.ended) {
+            el.play().catch(() => {});
+          }
+        }
+      }
+    };
+
+    if (scrubState !== null) {
+      window.addEventListener("pointermove", handleMove);
+      window.addEventListener("pointerup", handleUp);
+      return () => {
+        window.removeEventListener("pointermove", handleMove);
+        window.removeEventListener("pointerup", handleUp);
+      };
+    }
+  }, [scrubState !== null, applyScrubTime, currentTimestamp]);
+
+  const handleScrubPointerMove = (
+    e: React.PointerEvent<HTMLDivElement>,
+    barType: "active" | "continuous" | "global",
+    rowIndex: number = 0
+  ) => {
+    if (!hoverPreviewEn) {
+      if (hoverState !== null) setHoverState(null);
+      return;
+    }
+
+    if (scrubState && scrubState.barType === barType) return; // handled by global event
+
+    const rect = e.currentTarget.getBoundingClientRect();
+    const rawPct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    
+    // Adjust pct based on row index and total rows if continuous
+    let pct = rawPct;
+    if (barType === "continuous") {
+       pct = (rowIndex + rawPct) / footageScrubRows;
+    }
+
+    if (barType === "continuous") {
+      const viewContigStart = continuousZoomStateRef.current ? continuousZoomStateRef.current.startContig : 0;
+      const viewContigSpan = continuousZoomStateRef.current ? continuousZoomStateRef.current.spanContig : continuousMap.totalContig;
+      const targetContigTime = Math.max(0, viewContigStart + pct * viewContigSpan);
+
+      const foundIdx = renderableContinuousBlocks.findIndex(
+        (b) => targetContigTime >= b.contigStart && targetContigTime <= b.contigEnd
+      );
+      if (foundIdx !== -1) {
+        hoveredZoomIndexRef.current = foundIdx;
+      }
+
+      const block = continuousMap.blocks.find(
+        (b) =>
+          targetContigTime >= b.contigStart && targetContigTime <= b.contigEnd,
+      );
+      if (block) {
+        const offset = targetContigTime - block.contigStart;
+        setHoverState({
+          clientX: e.clientX,
+          clientY: e.clientY,
+          time: block.startTime + offset,
+          video: block as VideoFile,
+        });
+        setGlobalFocusTime(block.startTime + offset);
+      } else {
+        setHoverState(null);
+      }
+    } else if (barType === "global") {
+      const hoverTime = timeRangeStart + pct * durationMs;
+      const hoverVideo = getClosestVideoBinarySearch(hoverTime);
+      if (hoverVideo) {
+        setHoverState({
+          clientX: e.clientX,
+          clientY: e.clientY,
+          time: hoverTime,
+          video: hoverVideo,
+        });
+        setGlobalFocusTime(hoverTime);
+      } else {
+        setHoverState(null);
+      }
+    } else if (barType === "active" && activeVideo) {
+      const isFlag = (activeVideo as any)?.flagId !== undefined;
+      if (isFlag) {
+        const flagSegments = sortedVideos.filter((v: any) => v.flagId === (activeVideo as any).flagId);
+        const flagDurSec = (activeVideo as any).flagDuration || flagSegments.reduce((acc, v) => acc + v.duration, 0) || activeVideo.duration;
+        const targetFlagSec = Math.max(0, Math.min(flagDurSec, pct * flagDurSec));
+        let accumSec = 0;
+        let matchedSeg = flagSegments[0] || activeVideo;
+        let offsetInSegSec = 0;
+        for (const seg of flagSegments) {
+          if (targetFlagSec <= accumSec + seg.duration) {
+            matchedSeg = seg;
+            offsetInSegSec = targetFlagSec - accumSec;
+            break;
+          }
+          accumSec += seg.duration;
+        }
+        const hoverTime = matchedSeg.startTime + offsetInSegSec * 1000;
+        setHoverState({
+          clientX: e.clientX,
+          clientY: e.clientY,
+          time: hoverTime,
+          video: matchedSeg,
+        });
+        setGlobalFocusTime(hoverTime);
+      } else {
+        const hoverTime =
+          activeVideo.startTime + pct * activeVideo.duration * 1000;
+        setHoverState({
+          clientX: e.clientX,
+          clientY: e.clientY,
+          time: hoverTime,
+          video: activeVideo,
+        });
+        setGlobalFocusTime(hoverTime);
+      }
+    }
+  };
+
+  const handleScrubPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.currentTarget.releasePointerCapture(e.pointerId);
+  };
+
+  const handleVideoDragStart = (
+    e: React.DragEvent,
+    video?: VideoFile | null,
+  ) => {
+    if (!video) return;
+    const url = getFileUrl(video.file);
+    const fileUri = video.absolutePath
+      ? `file:///${video.absolutePath.replace(/\\/g, "/")}`
+      : url;
+
+    e.dataTransfer.setData(
+      "DownloadURL",
+      `application/octet-stream:${video.name}:${fileUri}`,
+    );
+    e.dataTransfer.setData("text/uri-list", fileUri);
+    e.dataTransfer.setData("text/plain", video.absolutePath || video.name);
+    try {
+      // @ts-ignore
+      e.dataTransfer.items.add(video.file);
+    } catch (err) {}
+    e.dataTransfer.effectAllowed = "copy";
+  };
+
+  const currentTimestampRef = useRef(currentTimestamp);
+  useEffect(() => {
+    currentTimestampRef.current = currentTimestamp;
+  }, [currentTimestamp]);
+
+  const prevActiveVideoIdRef = useRef<string | null>(null);
+  const prevActiveStartTimeRef = useRef<number | null>(null);
+  const prevActiveOffsetMsRef = useRef<number>(0);
+
+  const activeVideoIndexRef = useRef<1 | 2>(1);
+  useEffect(() => {
+    activeVideoIndexRef.current = activeVideoIndex;
+  }, [activeVideoIndex]);
+
+  const lastJumpTimeRef = useRef<number>(0);
+
+  // Update refs on change to track our exact offset inside the active video
+  useEffect(() => {
+    if (activeVideo) {
+      prevActiveVideoIdRef.current = activeVideo.id;
+      prevActiveStartTimeRef.current = activeVideo.startTime;
+      prevActiveOffsetMsRef.current = Math.max(
+        0,
+        currentTimestampRef.current - activeVideo.startTime,
+      );
+    } else {
+      prevActiveVideoIdRef.current = null;
+      prevActiveStartTimeRef.current = null;
+      prevActiveOffsetMsRef.current = 0;
+    }
+  }, [activeVideo?.id, activeVideo?.startTime, currentTimestamp]);
+
+  // Execute or resolve jump request
+  const executeJump = useCallback((source: string = "direct") => {
+    const pending = pendingJumpRef.current;
+    if (!pending) return false;
+
+    // If videos are not loaded yet into the player, keep pending so it executes as soon as sortedVideos has items
+    if (!sortedVideos || sortedVideos.length === 0) {
+      reportDiagnostic("INFO", "JUMP", `[JUMP-QUEUED] Timeline not populated yet. Jump to ${new Date(pending.timestamp).toLocaleTimeString()} queued pending media load.`, {
+        source,
+        targetTime: pending.timestamp,
+        videoId: pending.videoId,
+      });
+      return false;
+    }
+
+    let targetVideo: VideoFile | null = null;
+    let targetTime = pending.timestamp;
+
+    // 1. Direct match by videoId if present
+    if (pending.videoId) {
+      targetVideo = sortedVideos.find((v) => v.id === pending.videoId) || null;
+      if (targetVideo) {
+        // Determine the target offset in seconds within this specific video segment
+        const isFlagSegment = (targetVideo as any).flagId !== undefined || (targetVideo as any).flagStartOffsetSec !== undefined;
+        const baseOffset = (targetVideo as any).flagStartOffsetSec || 0;
+
+        let offsetWithinSegment = 0;
+        if (typeof pending.offsetSec === "number" && !isNaN(pending.offsetSec)) {
+          if (isFlagSegment && baseOffset > 0 && pending.offsetSec >= baseOffset) {
+            // Absolute file offset passed in; normalize to segment-relative offset
+            offsetWithinSegment = Math.max(0, pending.offsetSec - baseOffset);
+          } else {
+            offsetWithinSegment = Math.max(0, pending.offsetSec);
+          }
+        } else {
+          // If no explicit offsetSec, derive from difference between pending.timestamp and raw video's original startTime
+          const rawVid = allVideos?.find((v) => v.id === targetVideo.id) || videos.find((v) => v.id === targetVideo.id) || targetVideo;
+          offsetWithinSegment = Math.max(0, (pending.timestamp - rawVid.startTime) / 1000);
+        }
+
+        const effDur = targetVideo.duration > 0 ? targetVideo.duration : 0;
+        let clampedOffsetSec = offsetWithinSegment;
+        if (effDur > 0) {
+          if (offsetWithinSegment >= effDur) {
+            // Fail-safe: Offset is past the end of this segment
+            clampedOffsetSec = 0;
+          } else {
+            const maxAllowedOffset = Math.max(0, effDur - 0.05);
+            clampedOffsetSec = Math.min(offsetWithinSegment, maxAllowedOffset);
+          }
+        }
+
+        // Crucial: Set targetTime relative to targetVideo's actual position in sortedVideos!
+        // This ensures duplicate/coincident recording times (e.g. front A & rear B) resolve to the exact unique timeline segment of that file!
+        targetTime = targetVideo.startTime + Math.round(clampedOffsetSec * 1000);
+      } else {
+        // If the video exists in allVideos, sortedVideos has not synchronized to the target day yet.
+        // Keep pendingJumpRef queued so it executes as soon as sortedVideos updates.
+        const existsInAll = allVideos?.some((v) => v.id === pending.videoId);
+        if (existsInAll) {
+          reportDiagnostic("INFO", "JUMP", `[JUMP-QUEUED] Video "${pending.videoId}" exists in album but timeline is synchronizing. Jump will execute as soon as media window updates.`, {
+            source,
+            targetTime: pending.timestamp,
+            videoId: pending.videoId,
+          });
+          return false;
+        }
+      }
+    }
+
+    // 2. Interval match via binary search (if no direct videoId match)
+    if (!targetVideo) {
+      let low = 0;
+      let high = sortedVideos.length - 1;
+      let bsIter = 0;
+      while (low <= high && bsIter++ < 100) {
+        const mid = Math.floor((low + high) / 2);
+        const v = sortedVideos[mid];
+        const effDuration = getEffectiveDurationSec(v);
+        const vEnd = v.startTime + Math.max(0.05, effDuration) * 1000;
+        if (targetTime >= v.startTime && targetTime < vEnd) {
+          targetVideo = v;
+          break;
+        } else if (targetTime < v.startTime) {
+          high = mid - 1;
+        } else {
+          low = mid + 1;
+        }
+      }
+    }
+
+    // 3. Fail-safe nearest-neighbor fallback
+    // "if it hasn't, you should jump to the nearest instead of silently failing or crashing the program"
+    if (!targetVideo) {
+      // If targetTime is outside sortedVideos range but allVideos contains media matching targetTime,
+      // sortedVideos is likely still updating (e.g. timeRange transitioning across days). Keep queued!
+      if (sortedVideos.length > 0 && allVideos && allVideos.length > sortedVideos.length) {
+        const minSorted = sortedVideos[0].startTime;
+        const maxSorted = sortedVideos[sortedVideos.length - 1].startTime + getEffectiveDurationSec(sortedVideos[sortedVideos.length - 1]) * 1000;
+        if (targetTime < minSorted || targetTime > maxSorted) {
+          const hasMatchInAll = allVideos.some((v) => {
+            const end = v.startTime + getEffectiveDurationSec(v) * 1000;
+            return targetTime >= v.startTime && targetTime <= end;
+          });
+          if (hasMatchInAll) {
+            reportDiagnostic("INFO", "JUMP", `[JUMP-QUEUED] Target time is outside active day window, waiting for media range update.`, {
+              source,
+              targetTime,
+            });
+            return false;
+          }
+        }
+      }
+
+      let closest: VideoFile = sortedVideos[0];
+      let minDiff = Infinity;
+      for (let i = 0; i < sortedVideos.length; i++) {
+        const v = sortedVideos[i];
+        const vEnd = v.startTime + getEffectiveDurationSec(v) * 1000;
+        const diff = Math.min(
+          Math.abs(v.startTime - targetTime),
+          Math.abs(vEnd - targetTime)
+        );
+        if (diff < minDiff) {
+          minDiff = diff;
+          closest = v;
+        }
+      }
+
+      targetVideo = closest;
+      targetTime = closest.startTime;
+
+      reportDiagnostic("WARN", "JUMP", `[JUMP-NEAREST] Target time (${new Date(pending.timestamp).toLocaleTimeString()}) unavailable in current interval. Jumped to nearest media: "${closest.name}" at ${new Date(closest.startTime).toLocaleTimeString()}`, {
+        source,
+        requestedTimestamp: pending.timestamp,
+        resolvedTimestamp: targetTime,
+        videoName: closest.name,
+        videoId: closest.id,
+        differenceSeconds: Math.round(minDiff / 1000),
+      });
+    } else {
+      reportDiagnostic("SUCCESS", "JUMP", `[JUMP-RESOLVED] Jumped to video "${targetVideo.name}" at ${new Date(targetTime).toLocaleTimeString()}`, {
+        source,
+        targetTime,
+        videoId: targetVideo.id,
+      });
+    }
+
+    if (targetVideo) {
+      setActiveVideoId(targetVideo.id);
+      currentTimestampRef.current = targetTime;
+      setCurrentTimestamp(targetTime);
+      setGlobalFocusTime(targetTime);
+      setLastManualScrubTime(null);
+      lastJumpTimeRef.current = performance.now();
+      prevActiveVideoIdRef.current = targetVideo.id;
+
+      const isFlagSegment = (targetVideo as any).flagId !== undefined || (targetVideo as any).flagStartOffsetSec !== undefined;
+      const baseOffset = (targetVideo as any).flagStartOffsetSec || 0;
+      const offsetWithinSegment = Math.max(0, (targetTime - targetVideo.startTime) / 1000);
+      let targetOffsetWithinSegment = offsetWithinSegment;
+
+      if (typeof pending.offsetSec === "number" && !isNaN(pending.offsetSec)) {
+        if (isFlagSegment && baseOffset > 0 && pending.offsetSec >= baseOffset) {
+          targetOffsetWithinSegment = Math.max(0, pending.offsetSec - baseOffset);
+        } else {
+          targetOffsetWithinSegment = Math.max(0, pending.offsetSec);
+        }
+      }
+
+      if (targetVideo.duration > 0) {
+        targetOffsetWithinSegment = Math.min(targetOffsetWithinSegment, Math.max(0, targetVideo.duration - 0.05));
+      }
+
+      const fileSeekTime = baseOffset + targetOffsetWithinSegment;
+      prevActiveOffsetMsRef.current = targetOffsetWithinSegment * 1000;
+      
+      const shouldAutoPlay = isActive && (pending.autoPlay !== undefined ? pending.autoPlay : !startPaused);
+      markUiActivity(300);
+      if (shouldAutoPlay) {
+        notifyPlaybackTransition(650);
+      }
+      setIsPlaying(shouldAutoPlay);
+
+      reportAdvancedDiagnostic("INFO", "SEEK", `[JUMP-EXECUTE] Source: "${source}". Target Time: ${new Date(targetTime).toLocaleTimeString()} (${targetTime}ms), Video: "${targetVideo.name}" (ID: ${targetVideo.id}), OffsetSec: ${targetOffsetWithinSegment.toFixed(2)}s, FileSeek: ${fileSeekTime.toFixed(2)}s, AutoPlay: ${shouldAutoPlay}.`);
+
+      // Register pending hardware video seek request to guarantee seeking on single click even while video is still decoding metadata!
+      pendingVideoSeekRef.current = {
+        videoId: targetVideo.id,
+        targetTime: fileSeekTime,
+        reqId: pending.reqId,
+        autoPlay: shouldAutoPlay,
+        applied: false,
+      };
+
+      // Seek target video element immediately if already mounted and matching
+      const el1 = videoRef1.current;
+      const el2 = videoRef2.current;
+      const activeEl =
+        el1?.dataset.videoId === targetVideo.id
+          ? el1
+          : el2?.dataset.videoId === targetVideo.id
+          ? el2
+          : (videoRef.current?.dataset.videoId === targetVideo.id ? videoRef.current : null);
+
+      if (activeEl && activeEl.dataset.videoId === targetVideo.id && activeEl.readyState >= 1) {
+        const safeDesired = Math.max(0, fileSeekTime);
+        if (Math.abs(activeEl.currentTime - safeDesired) > 0.03) {
+          activeEl.currentTime = safeDesired;
+        }
+        pendingVideoSeekRef.current.applied = true;
+        if (!activeEl.seeking && Math.abs(activeEl.currentTime - safeDesired) <= 0.08) {
+          pendingVideoSeekRef.current = null;
+        }
+        if (shouldAutoPlay) {
+          activeEl.play().catch(() => {});
+        } else {
+          activeEl.pause();
+        }
+      }
+
+      // Schedule fail-safe retries to ensure seeking directly to action time after HTML video loads,
+      // without interrupting or re-seeking an in-flight seek or already playing media!
+      const verifyAndSeek = (attempt = 1) => {
+        const currentTarget = pendingVideoSeekRef.current;
+        if (!currentTarget || currentTarget.reqId !== pending.reqId) return;
+
+        // Abort immediately if the user started scrubbing, dragging, or clicked elsewhere
+        if (scrubStateRef.current !== null || (performance.now() - lastJumpTimeRef.current) > 2500) {
+          pendingVideoSeekRef.current = null;
+          return;
+        }
+        
+        const currentActive = activeVideoIndexRef.current === 2 ? videoRef2.current : videoRef1.current;
+        const checkEl = (currentActive?.dataset.videoId === targetVideo.id) 
+          ? currentActive 
+          : (videoRef1.current?.dataset.videoId === targetVideo.id ? videoRef1.current : (videoRef2.current?.dataset.videoId === targetVideo.id ? videoRef2.current : null));
+          
+        if (checkEl && checkEl.readyState >= 1) {
+          // Wait quietly if hardware decoder is actively seeking (onSeeked will finalize!)
+          if (checkEl.seeking) {
+            if (attempt < 4 && pendingVideoSeekRef.current) {
+              seekVerificationTimerRef.current = setTimeout(
+                () => verifyAndSeek(attempt + 1),
+                attempt === 1 ? 80 : attempt === 2 ? 180 : 350
+              );
+            }
+            return;
+          }
+
+          // If seek was applied and currentTime is at or progressing past target, we are DONE!
+          if (currentTarget.applied && checkEl.currentTime >= fileSeekTime - 0.15) {
+            pendingVideoSeekRef.current = null;
+            if (shouldAutoPlay && checkEl.paused) {
+              checkEl.play().catch(() => {});
+            }
+            return;
+          }
+
+          const diff = Math.abs(checkEl.currentTime - fileSeekTime);
+          if (diff <= 0.08) {
+            currentTarget.applied = true;
+            pendingVideoSeekRef.current = null;
+            if (shouldAutoPlay && checkEl.paused) {
+              checkEl.play().catch(() => {});
+            }
+            return;
+          }
+
+          // Only apply initial seek if it has NOT been applied yet (or was clamped/ignored by decoder before ready)
+          if (!currentTarget.applied) {
+            checkEl.currentTime = fileSeekTime;
+            currentTarget.applied = true;
+            if (shouldAutoPlay && checkEl.paused) {
+              checkEl.play().catch(() => {});
+            }
+          }
+        }
+        if (attempt < 4 && pendingVideoSeekRef.current) {
+          seekVerificationTimerRef.current = setTimeout(
+            () => verifyAndSeek(attempt + 1),
+            attempt === 1 ? 60 : attempt === 2 ? 150 : 300
+          );
+        } else {
+          if (pendingVideoSeekRef.current?.reqId === pending.reqId) {
+            pendingVideoSeekRef.current = null;
+          }
+        }
+      };
+
+      if (seekVerificationTimerRef.current) {
+        clearTimeout(seekVerificationTimerRef.current);
+      }
+      seekVerificationTimerRef.current = setTimeout(() => verifyAndSeek(1), 40);
+
+      setTimeout(() => {
+        if (pendingVideoSeekRef.current?.reqId === pending.reqId) {
+          pendingVideoSeekRef.current = null;
+        }
+      }, 2500);
+
+      // Track whether this playback session was triggered by a search match
+      searchPlaybackRef.current = pending.fromSearch
+        ? { active: true, videoId: targetVideo.id }
+        : null;
+
+      // Initialize candidate for watch history tracking (> 2 seconds of playback)
+      currentWatchCandidateRef.current = {
+        video: targetVideo,
+        timestamp: targetTime,
+        fromSearch: pending.fromSearch ?? true,
+      };
+      watchPlaybackMsRef.current = 0;
+      watchRecordedRef.current = false;
+
+      pendingJumpRef.current = null;
+      return true;
+    }
+
+    return false;
+  }, [sortedVideos, startPaused, isActive, setLastManualScrubTime, allVideos, videos]);
+
+  // Handler for when playback of a video selected from search results finishes
+  const handleSearchVideoEnded = useCallback((endedVideoId?: string) => {
+    if (!searchPlaybackRef.current?.active) return false;
+    const targetVideoId = endedVideoId || searchPlaybackRef.current.videoId;
+    if (!targetVideoId) return false;
+
+    const searchCfg = getSearchEngineConfig();
+    if (!searchCfg.autoAdvanceNextSearchResult) {
+      // Auto Advance is OFF: Pause at the end of the single selected search video
+      setIsPlaying(false);
+      const el = videoRef.current;
+      if (el) el.pause();
+      searchPlaybackRef.current = null;
+      reportDiagnostic(
+        "INFO",
+        "SEARCH",
+        `[SEARCH-PLAYBACK] Single search video playback finished for "${activeVideo?.name || targetVideoId}". Stopping playback (Auto-Advance Next Search Result is OFF).`
+      );
+      return true;
+    } else {
+      // Auto Advance is ON: find the next matching video in the search results
+      const sourceList = allVideos && allVideos.length > 0 ? allVideos : videos;
+      const defaultScope: SearchScope = { includeFolders: true, includeFiles: true };
+      const matches = sourceList
+        .filter((v) => !v.excluded && isVideoMatchingSearch(v, searchQuery || "", defaultScope, searchCfg).matches)
+        .sort((a, b) => a.startTime - b.startTime);
+      const curIdx = matches.findIndex((v) => v.id === targetVideoId);
+      if (curIdx !== -1 && curIdx + 1 < matches.length) {
+        const nextVid = matches[curIdx + 1];
+        const matchResult = isVideoMatchingSearch(nextVid, searchQuery || "", defaultScope, searchCfg);
+        const targetTime = matchResult.actionTime
+          ? nextVid.startTime + matchResult.actionTime.jumpSeconds * 1000
+          : nextVid.startTime;
+
+        if (onChangeTimeRange && (targetTime < timeRangeStart || targetTime > timeRangeEnd)) {
+          onChangeTimeRange(getStartOfDay(targetTime), getEndOfDay(targetTime));
+        }
+
+        pendingJumpRef.current = {
+          timestamp: targetTime,
+          videoId: nextVid.id,
+          reqId: Date.now() + Math.random(),
+          requestedAt: Date.now(),
+          autoPlay: true,
+          fromSearch: true,
+        };
+        searchPlaybackRef.current = {
+          active: true,
+          videoId: nextVid.id,
+        };
+        reportDiagnostic(
+          "INFO",
+          "SEARCH",
+          `[AUTO-ADVANCE] Advancing to next search result (${curIdx + 2} of ${matches.length}): "${nextVid.name}"`
+        );
+        executeJump("auto-advance-search-result");
+        return true;
+      } else {
+        // Reached the end of all search matches
+        setIsPlaying(false);
+        const el = videoRef.current;
+        if (el) el.pause();
+        searchPlaybackRef.current = null;
+        reportDiagnostic(
+          "INFO",
+          "SEARCH",
+          `[SEARCH-PLAYBACK] Reached end of search matches (${matches.length} matches). Halting playback.`
+        );
+        return true;
+      }
+    }
+  }, [activeVideo, allVideos, videos, searchQuery, timeRangeStart, timeRangeEnd, onChangeTimeRange, executeJump]);
+
+  // Extract jump parameters whenever jumpToTime changes
+  const jumpTimestamp: number | null =
+    typeof jumpToTime === "object" && jumpToTime !== null
+      ? jumpToTime.timestamp
+      : typeof jumpToTime === "number"
+      ? jumpToTime
+      : null;
+  const jumpVideoId: string | undefined =
+    typeof jumpToTime === "object" && jumpToTime !== null
+      ? jumpToTime.videoId
+      : undefined;
+  const jumpVideoName: string | undefined =
+    typeof jumpToTime === "object" && jumpToTime !== null
+      ? jumpToTime.videoName
+      : undefined;
+  const jumpOffsetSec: number | undefined =
+    typeof jumpToTime === "object" && jumpToTime !== null
+      ? jumpToTime.offsetSec
+      : undefined;
+  const jumpReqId: number | string | null =
+    typeof jumpToTime === "object" && jumpToTime !== null
+      ? jumpToTime.reqId
+      : typeof jumpToTime === "number"
+      ? jumpToTime
+      : null;
+  const jumpAutoPlay: boolean | undefined =
+    typeof jumpToTime === "object" && jumpToTime !== null
+      ? jumpToTime.autoPlay
+      : undefined;
+  const jumpFromSearch: boolean | undefined =
+    typeof jumpToTime === "object" && jumpToTime !== null
+      ? jumpToTime.fromSearch
+      : undefined;
+
+  const lastHandledJumpReqIdRef = useRef<number | string | null>(null);
+
+  useEffect(() => {
+    if (jumpToTime === null) {
+      lastHandledJumpReqIdRef.current = null;
+      return;
+    }
+    if (jumpTimestamp !== null && !isNaN(jumpTimestamp) && jumpReqId !== null) {
+      if (lastHandledJumpReqIdRef.current === jumpReqId) {
+        // Already executed this jump request! Do NOT re-execute when dependencies update
+        return;
+      }
+      lastHandledJumpReqIdRef.current = jumpReqId;
+
+      pendingJumpRef.current = {
+        timestamp: jumpTimestamp,
+        videoId: jumpVideoId,
+        videoName: jumpVideoName,
+        offsetSec: jumpOffsetSec,
+        reqId: jumpReqId,
+        requestedAt: Date.now(),
+        autoPlay: jumpAutoPlay !== undefined
+          ? jumpAutoPlay
+          : (jumpFromSearch ? getSearchEngineConfig().autoPlayOnJump : true),
+        fromSearch: jumpFromSearch !== undefined ? jumpFromSearch : true,
+      };
+      lastJumpTimeRef.current = performance.now();
+      prevActiveVideoIdRef.current = null;
+      prevActiveOffsetMsRef.current = 0;
+      executeJump("jumpToTime-prop");
+    }
+  }, [jumpReqId, jumpTimestamp, jumpVideoId, jumpVideoName, jumpOffsetSec, jumpAutoPlay, jumpFromSearch, executeJump, jumpToTime]);
+
+  const lastTimeRangeRef = useRef({ start: timeRangeStart, end: timeRangeEnd });
+  const lastVideosRef = useRef<VideoFile[]>(videos);
+
+  useEffect(() => {
+    lastTimeRangeRef.current = { start: timeRangeStart, end: timeRangeEnd };
+
+    // If a jump was queued while timeline was empty/loading, execute it now!
+    if (pendingJumpRef.current) {
+      const handled = executeJump("sortedVideos-update");
+      if (handled) {
+        lastVideosRef.current = videos;
+        return;
+      }
+    }
+
+    const isRecentlyJumped = performance.now() - lastJumpTimeRef.current < 2500;
+
+    if (sortedVideos.length > 0) {
+      const currentVal = currentTimestampRef.current;
+
+      // Stability preservation: ONLY re-align playhead if active video's startTime actually shifted
+      // in background (avoid snapping back to stale offset during smooth active playback).
+      if (
+        lastVideosRef.current !== videos &&
+        prevActiveVideoIdRef.current &&
+        prevActiveStartTimeRef.current !== null &&
+        !pendingJumpRef.current
+      ) {
+        const prevId = prevActiveVideoIdRef.current;
+        const prevStart = prevActiveStartTimeRef.current;
+        let found: VideoFile | null = null;
+        for (let i = 0; i < sortedVideos.length; i++) {
+          if (sortedVideos[i].id === prevId) {
+            found = sortedVideos[i];
+            break;
+          }
+        }
+        if (found && Math.abs(found.startTime - prevStart) > 5) {
+          const delta = found.startTime - prevStart;
+          const nextTimestamp = currentVal + delta;
+          prevActiveStartTimeRef.current = found.startTime;
+          currentTimestampRef.current = nextTimestamp;
+          setCurrentTimestamp(nextTimestamp);
+          lastVideosRef.current = videos;
+          return;
+        }
+      }
+
+      // Normal check: Ensure timestamp points to a valid part of the timeline
+      let active = null;
+      let low = 0;
+      let high = sortedVideos.length - 1;
+      let bsIter = 0;
+      while (low <= high && bsIter++ < 100) {
+        let mid = Math.floor((low + high) / 2);
+        let v = sortedVideos[mid];
+        const vEnd = v.startTime + getEffectiveDurationSec(v) * 1000;
+        if (
+          currentVal >= v.startTime &&
+          currentVal < vEnd
+        ) {
+          active = v;
+          break;
+        } else if (currentVal < v.startTime) {
+          high = mid - 1;
+        } else {
+          low = mid + 1;
+        }
+      }
+
+      if (!active && !isPlayingRef.current && !isRecentlyJumped && !pendingJumpRef.current && scrubStateRef.current === null) {
+        // Only clamp if currentVal is strictly before or after all media
+        const firstVideoStart = sortedVideos[0].startTime;
+        const lastVideo = sortedVideos[sortedVideos.length - 1];
+        const lastVideoEnd =
+          lastVideo.startTime +
+          getEffectiveDurationSec(lastVideo) * 1000;
+        if (currentVal < firstVideoStart) {
+          currentTimestampRef.current = firstVideoStart;
+          setCurrentTimestamp(firstVideoStart);
+        } else if (currentVal > lastVideoEnd) {
+          currentTimestampRef.current = lastVideoEnd;
+          setCurrentTimestamp(lastVideoEnd);
+        }
+      }
+    } else {
+      const currentVal = currentTimestampRef.current;
+      if (timeRangeEnd > 0 && (currentVal < timeRangeStart || currentVal > timeRangeEnd)) {
+        currentTimestampRef.current = timeRangeStart;
+        setCurrentTimestamp(timeRangeStart);
+      }
+    }
+    lastVideosRef.current = videos;
+  }, [timeRangeStart, timeRangeEnd, videos, sortedVideos, executeJump]);
+
+  useEffect(() => {
+    setGlobalFocusTime(currentTimestamp);
+  }, [currentTimestamp]);
+
+  useEffect(() => {
+    // We removed the forced isPlaying=true here so the user can pause.
+    // forceContinuousPlay now purely means "loop to start on end".
+  }, [forceContinuousPlay]);
+
+  const handleTogglePlayLoop = useCallback(() => {
+    if (!setForceContinuousPlay) return;
+    const nextVal = !forceContinuousPlay;
+    setForceContinuousPlay(nextVal);
+    if (nextVal) {
+      if (!isPlaying) {
+        setIsPlaying(true);
+      }
+      const activeEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
+      if (activeEl && activeEl.paused) {
+        activeEl.play().catch(() => {});
+      }
+    }
+  }, [setForceContinuousPlay, forceContinuousPlay, isPlaying]);
+
+  const handleSliderChange = (val: number) => {
+    const isSec = val > 300;
+    if (isSec) {
+      const ms = Math.floor((val - 300) / 10 + 1) * 1000;
+      setScrubSpeedMode("time");
+      setScrubSpeedMs(ms);
+      setSpeedInputText(formatSpeedMs(ms, "time", 1));
+    } else {
+      const frames = Math.max(1, Math.floor(val / 10 + 1));
+      setScrubSpeedMode("frame");
+      setScrubFrameCount(frames);
+      const ms = frames * frameDurationMs;
+      setScrubSpeedMs(ms);
+      setSpeedInputText(`${frames}f`);
+    }
+  };
+
+  useEffect(() => {
+    const el = speedSliderWrapperRef.current;
+    if (!el) return;
+
+    const handleSpeedWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      triggerPlayerActivityRef.current();
+      setIsWheelScrolling(true);
+      if (wheelScrollAnimTimeoutRef.current)
+        clearTimeout(wheelScrollAnimTimeoutRef.current);
+      wheelScrollAnimTimeoutRef.current = setTimeout(() => {
+        setIsWheelScrolling(false);
+      }, 250);
+      const dir = Math.sign(e.deltaY);
+
+      if (dir > 0) {
+        // Scroll DOWN: Increase per-click setting
+        if (scrubSpeedMode === "frame") {
+          const nextFrames = scrubFrameCount + 1;
+          if (nextFrames * frameDurationMs >= 1000) {
+            setScrubSpeedMode("time");
+            setScrubSpeedMs(1000);
+            setSpeedInputText("1s");
+          } else {
+            setScrubFrameCount(nextFrames);
+            setScrubSpeedMs(nextFrames * frameDurationMs);
+            setSpeedInputText(`${nextFrames}f`);
+          }
+        } else {
+          setScrubSpeedMs((p) => {
+            if (p < 10000) return p + 1000;
+            if (p < 60000) return Math.min(60000, p + 5000);
+            return 60000;
+          });
+        }
+      } else if (dir < 0) {
+        // Scroll UP: Decrease per-click setting
+        if (scrubSpeedMode === "time") {
+          setScrubSpeedMs((p) => {
+            if (p <= 1000) {
+              setScrubSpeedMode("frame");
+              const maxF = Math.max(1, Math.floor(1000 / frameDurationMs) - 1);
+              setScrubFrameCount(maxF);
+              setSpeedInputText(`${maxF}f`);
+              return maxF * frameDurationMs;
+            } else if (p <= 10000) {
+              return Math.max(1000, p - 1000);
+            } else {
+              return Math.max(10000, p - 5000);
+            }
+          });
+        } else {
+          const nextFrames = Math.max(1, scrubFrameCount - 1);
+          setScrubFrameCount(nextFrames);
+          setScrubSpeedMs(nextFrames * frameDurationMs);
+          setSpeedInputText(`${nextFrames}f`);
+        }
+      }
+    };
+
+    el.addEventListener("wheel", handleSpeedWheel, { passive: false });
+    return () => {
+      el.removeEventListener("wheel", handleSpeedWheel);
+    };
+  }, [scrubSpeedMode, scrubFrameCount, frameDurationMs]);
+
+  const getCurrentContigPct = () => {
+    if (continuousMap.totalContig === 0) return 0;
+    if (activeVideo) {
+      const block = continuousMap.blocks.find((b) => b.id === activeVideo.id);
+      if (block) {
+        let timeInside = currentTimestamp - block.startTime;
+        timeInside = Math.max(0, Math.min(timeInside, block.duration * 1000));
+        const cTime = block.contigStart + timeInside;
+        return (cTime / continuousMap.totalContig) * 100;
+      }
+    }
+    return 0;
+  };
+
+  interface QueuedWheelSeek {
+    videoId: string;
+    targetSec: number;
+    dir: 1 | -1;
+  }
+  const wheelSeekQueueRef = useRef<QueuedWheelSeek[]>([]);
+  const wheelSeekRafRef = useRef<number | null>(null);
+
+  const clearWheelSeekQueue = useCallback(() => {
+    wheelSeekQueueRef.current = [];
+    if (wheelSeekRafRef.current !== null) {
+      cancelAnimationFrame(wheelSeekRafRef.current);
+      wheelSeekRafRef.current = null;
+    }
+  }, []);
+
+  const performFastVideoSeek = useCallback(
+    (targetSec: number, targetVideoId?: string, dir: 1 | -1 = 1) => {
+      const el = videoRef.current;
+      if (!el) return;
+      const vidId = targetVideoId || el.dataset.videoId || "";
+      if (el.dataset.videoId && vidId && el.dataset.videoId !== vidId) return;
+
+      if (!el.seeking && wheelSeekQueueRef.current.length === 0) {
+        el.currentTime = targetSec;
+        return;
+      }
+
+      // Keep queued seeks for the current video; if scroll direction reverses mid-scrub,
+      // discard stale opposite-direction targets so reversal feels instantaneous.
+      const prevQueue = wheelSeekQueueRef.current.filter((item) => item.videoId === vidId);
+      const lastItem = prevQueue[prevQueue.length - 1];
+      if (lastItem && lastItem.dir !== dir) {
+        wheelSeekQueueRef.current = [{ videoId: vidId, targetSec, dir }];
+        return;
+      }
+
+      // Avoid duplicate trailing seek to the exact same timestamp
+      if (lastItem && Math.abs(lastItem.targetSec - targetSec) < 0.0005) {
+        return;
+      }
+
+      prevQueue.push({ videoId: vidId, targetSec, dir });
+
+      // Cap backlog cleanly at 6 items by thinning middle frames on slow decoders/fast spins,
+      // showing as many intermediate frames as smoothly as possible while always landing on the exact final frame.
+      const MAX_WHEEL_SEEK_QUEUE = 6;
+      while (prevQueue.length > MAX_WHEEL_SEEK_QUEUE) {
+        // Drop the earliest queued intermediate frame (index 1) while preserving index 0 (next immediate) and the final target
+        prevQueue.splice(1, 1);
+      }
+
+      wheelSeekQueueRef.current = prevQueue;
+    },
+    [],
+  );
+
+  const stepFrame = useCallback((dir: 1 | -1, customFrames?: number) => {
+    if (!activeVideo) return;
+    if (isPlaying) {
+      setIsPlaying(false);
+    }
+
+    const currentFps = activeVideo.fps && activeVideo.fps > 0 ? activeVideo.fps : (activeFpsRef.current || 30);
+    const frameMs = 1000 / currentFps;
+    const framesToStep = typeof customFrames === "number" && customFrames > 0
+      ? customFrames
+      : (scrubSpeedMode === "frame" ? scrubFrameCount : 1);
+
+    // Use currentTimestampRef.current to prevent stale state closures during rapid steps or wheel clicks
+    const baseTimestamp = currentTimestampRef.current;
+    const currentVideoOffsetSec = Math.max(0, (baseTimestamp - activeVideo.startTime) / 1000);
+    const currentFrameIndex = Math.round(currentVideoOffsetSec * currentFps);
+    const targetFrameIndex = currentFrameIndex + dir * framesToStep;
+
+    const maxSec = Math.max(0, activeVideo.duration - 0.02);
+    // Seek to midpoint of the frame (+0.45 frame duration) so browser decoder solidly renders the visual frame
+    const targetOffsetSec = Math.min(maxSec, Math.max(0, (targetFrameIndex + 0.45) / currentFps));
+    const targetTime = activeVideo.startTime + Math.min(
+      Math.max(0, activeVideo.duration * 1000 - 50),
+      Math.max(0, Math.round((targetFrameIndex / currentFps) * 1000))
+    );
+
+    // If within current active video bounds:
+    if (targetFrameIndex >= 0 && (targetFrameIndex / currentFps) < activeVideo.duration) {
+      const baseOffset = (activeVideo as any)?.flagStartOffsetSec || 0;
+      performFastVideoSeek(baseOffset + targetOffsetSec, activeVideo.id, dir);
+      currentTimestampRef.current = targetTime;
+      setLastManualScrubTime(targetTime);
+      setCurrentTimestamp(targetTime);
+      setGlobalFocusTime(targetTime);
+
+      const block = continuousMap.blocks.find((b) => b.id === activeVideo.id);
+      if (block && continuousZoomStateRef.current) {
+        const timeInside = Math.max(0, Math.min(targetTime - block.startTime, block.duration * 1000));
+        const newContig = block.contigStart + timeInside;
+        const { startContig, endContig, spanContig } = continuousZoomStateRef.current;
+        const margin = spanContig * 0.05;
+        if (newContig < startContig + margin || newContig > endContig - margin) {
+          const newStart = newContig - spanContig / 2;
+          const newEnd = newContig + spanContig / 2;
+          const updated = { startContig: newStart, endContig: newEnd, spanContig, centerContig: newContig };
+          setContinuousZoomState(updated);
+          continuousZoomStateRef.current = updated;
+        }
+      }
+    } else {
+      // Cross boundary step using continuous map
+      const currentContig = getCurrentContigTimeMs();
+      const targetContig = Math.max(0, Math.min(continuousMap.totalContig, currentContig + frameMs * dir * framesToStep));
+      const block = continuousMap.blocks.find(
+        (b) => targetContig >= b.contigStart && targetContig <= b.contigEnd,
+      );
+      if (block) {
+        const offset = targetContig - block.contigStart;
+        const safeOffset = Math.max(0, Math.min(block.duration * 1000 - 150, offset));
+        const newTime = block.startTime + safeOffset;
+        setActiveVideoId(block.id);
+        currentTimestampRef.current = newTime;
+        setLastManualScrubTime(newTime);
+        setCurrentTimestamp(newTime);
+        setGlobalFocusTime(newTime);
+
+        if (continuousZoomStateRef.current) {
+          const { startContig, endContig, spanContig } = continuousZoomStateRef.current;
+          const margin = spanContig * 0.05;
+          if (targetContig < startContig + margin || targetContig > endContig - margin) {
+            const newStart = targetContig - spanContig / 2;
+            const newEnd = targetContig + spanContig / 2;
+            const updated = { startContig: newStart, endContig: newEnd, spanContig, centerContig: targetContig };
+            setContinuousZoomState(updated);
+            continuousZoomStateRef.current = updated;
+          }
+        }
+      }
+    }
+  }, [activeVideo, isPlaying, continuousMap, getCurrentContigTimeMs, setLastManualScrubTime, scrubSpeedMode, scrubFrameCount]);
+
+  const handleSkip = (dir: 1 | -1) => {
+    if (!activeVideo) return;
+    const currentIndex = videos.findIndex((v) => v.id === activeVideo.id);
+    if (currentIndex === -1) return;
+
+    let targetTime = 0;
+    if (dir === 1) {
+      if (currentIndex < videos.length - 1) {
+        const nextV = videos[currentIndex + 1];
+        setActiveVideoId(nextV.id);
+        targetTime = nextV.startTime;
+      } else {
+        targetTime = videos[currentIndex].startTime + videos[currentIndex].duration * 1000 - 1;
+      }
+    } else {
+      if (currentTimestamp > activeVideo.startTime + 2000) {
+        targetTime = activeVideo.startTime;
+      } else if (currentIndex > 0) {
+        const prevVideo = videos[currentIndex - 1];
+        setActiveVideoId(prevVideo.id);
+        targetTime = Math.max(prevVideo.startTime, prevVideo.startTime + prevVideo.duration * 1000 - 10000);
+      } else {
+        targetTime = videos[0].startTime;
+      }
+    }
+    setCurrentTimestamp(targetTime);
+
+    if (continuousZoomStateRef.current) {
+      const block = continuousMap.blocks.find(
+        (b) => targetTime >= b.startTime && targetTime <= b.startTime + b.duration * 1000
+      );
+      if (block) {
+        const offset = Math.max(0, Math.min(targetTime - block.startTime, block.duration * 1000));
+        const newContig = block.contigStart + offset;
+        const { spanContig } = continuousZoomStateRef.current;
+        const newStart = newContig - spanContig / 2;
+        const newEnd = newContig + spanContig / 2;
+        const updated = { startContig: newStart, endContig: newEnd, spanContig, centerContig: newContig };
+        setContinuousZoomState(updated);
+        continuousZoomStateRef.current = updated;
+      }
+    }
+  };
+
+  const handleVideoMouseDown = (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    hasActivelyPannedRef.current = false;
+
+    // Always update the pivot point so we know where to zoom into
+    if (videoViewportRef.current) {
+      const rect = videoViewportRef.current.getBoundingClientRect();
+      const centerX = rect.left + rect.width / 2;
+      const centerY = rect.top + rect.height / 2;
+      zoomPivotRef.current = {
+        vx: (e.clientX - centerX - videoPan.x) / videoZoom,
+        vy: (e.clientY - centerY - videoPan.y) / videoZoom,
+      };
+    }
+
+    if (videoZoom > 1) {
+      e.preventDefault();
+      setIsPanningVideo(true);
+      videoPanRef.current = {
+        startX: e.clientX,
+        startY: e.clientY,
+        startPanX: videoPan.x,
+        startPanY: videoPan.y,
+      };
+    }
+  };
+
+  const wheelDeltaAccumulatorRef = useRef<number>(0);
+  const lastWheelEventTimeRef = useRef<number>(0);
+
+  const handleWheelScrub = useCallback(
+    (e: React.WheelEvent | WheelEvent) => {
+      if (e.cancelable && typeof e.preventDefault === "function") {
+        e.preventDefault();
+      }
+      triggerPlayerActivityRef.current();
+      isWheelScrubbingActiveRef.current = true;
+      setIsWheelScrolling(true);
+      if (wheelScrollAnimTimeoutRef.current)
+        clearTimeout(wheelScrollAnimTimeoutRef.current);
+      wheelScrollAnimTimeoutRef.current = setTimeout(() => {
+        setIsWheelScrolling(false);
+      }, 250);
+
+      if (wheelScrubTimeoutRef.current)
+        clearTimeout(wheelScrubTimeoutRef.current);
+      wheelScrubTimeoutRef.current = setTimeout(() => {
+        isWheelScrubbingActiveRef.current = false;
+      }, wheelScrubDelay);
+
+      if (wheelActionOverride === "zoom") {
+        const dir = Math.sign(e.deltaY);
+        if (dir !== 0) {
+          const nextZoomRaw = videoZoom + dir * 0.45;
+          const nextZoom = Math.max(1, Math.min(10, nextZoomRaw));
+          setWheelZoomOverlay({ dir: dir, zoomLevel: nextZoom, visible: true });
+          if (wheelZoomOverlayTimeoutRef.current) {
+            clearTimeout(wheelZoomOverlayTimeoutRef.current);
+          }
+          wheelZoomOverlayTimeoutRef.current = setTimeout(() => {
+            setWheelZoomOverlay((prev) => ({ ...prev, visible: false }));
+          }, 500);
+          handleZoomChange(nextZoomRaw); // scroll down = zoom in
+        }
+        return;
+      }
+
+      // Normalize delta across input devices and browsers so 1 physical wheel notch = exact 1 step
+      const now = performance.now();
+      const timeSinceLast = now - lastWheelEventTimeRef.current;
+      lastWheelEventTimeRef.current = now;
+
+      let stepCount = 0;
+      let dir: 1 | -1 = 1;
+
+      if (e.deltaMode === 1 || e.deltaMode === 2) {
+        // DOM_DELTA_LINE / DOM_DELTA_PAGE (e.g. Firefox notched wheel): each non-zero event is 1 discrete notch
+        if (e.deltaY === 0) return;
+        dir = (e.deltaY > 0 ? 1 : -1) as 1 | -1;
+        stepCount = 1;
+        wheelDeltaAccumulatorRef.current = 0;
+      } else {
+        const delta = e.deltaY;
+        const absDelta = Math.abs(delta);
+        if (absDelta === 0) return;
+
+        // Clear leftover accumulator on idle pause or direction reversal
+        if (
+          timeSinceLast > 150 ||
+          (wheelDeltaAccumulatorRef.current !== 0 &&
+            Math.sign(delta) !== Math.sign(wheelDeltaAccumulatorRef.current))
+        ) {
+          wheelDeltaAccumulatorRef.current = 0;
+        }
+
+        if (absDelta >= 40 && absDelta <= 180) {
+          // Standard discrete mouse wheel click across Windows/Chrome/Edge (e.g. 53px, 67px, 100px, 120px, 133px)
+          dir = (delta > 0 ? 1 : -1) as 1 | -1;
+          stepCount = 1;
+          wheelDeltaAccumulatorRef.current = 0;
+        } else if (absDelta > 180) {
+          // Coalesced fast multi-notch wheel burst
+          dir = (delta > 0 ? 1 : -1) as 1 | -1;
+          stepCount = Math.max(1, Math.round(absDelta / 100));
+          wheelDeltaAccumulatorRef.current = 0;
+        } else if (absDelta >= 10 && timeSinceLast > 45) {
+          // Isolated low-line mouse wheel click (e.g. Windows 1-line 20-39px): respond immediately with 1 step
+          dir = (delta > 0 ? 1 : -1) as 1 | -1;
+          stepCount = 1;
+          wheelDeltaAccumulatorRef.current = 0;
+        } else {
+          // High-precision trackpad or continuous free-spin wheel stream
+          wheelDeltaAccumulatorRef.current += delta;
+          const WHEEL_STREAM_STEP_PX = 40;
+          if (Math.abs(wheelDeltaAccumulatorRef.current) < WHEEL_STREAM_STEP_PX) {
+            return;
+          }
+          const steps = Math.trunc(wheelDeltaAccumulatorRef.current / WHEEL_STREAM_STEP_PX);
+          wheelDeltaAccumulatorRef.current -= steps * WHEEL_STREAM_STEP_PX;
+          dir = (steps > 0 ? 1 : -1) as 1 | -1;
+          stepCount = Math.abs(steps);
+        }
+      }
+
+      if (continuousMap.totalContig > 0) {
+        const currentFps = activeVideo?.fps && activeVideo.fps > 0 ? activeVideo.fps : (activeFpsRef.current || 30);
+        const currentFrameMs = 1000 / currentFps;
+        const isFrameScrub = scrubSpeedMode === "frame" || scrubSpeedMs <= currentFrameMs * 1.5;
+
+        // Overlay update
+        const overlayStepMs = isFrameScrub
+          ? (scrubFrameCount * currentFrameMs * stepCount * dir)
+          : (scrubSpeedMs * stepCount * dir);
+
+        if (now - wheelScrubAccumulatorRef.current.lastEventTime > 500) {
+          wheelScrubAccumulatorRef.current.ms = 0;
+        }
+        wheelScrubAccumulatorRef.current.ms += overlayStepMs;
+        wheelScrubAccumulatorRef.current.lastEventTime = now;
+
+        setWheelScrubOverlay({ accumulatedMs: wheelScrubAccumulatorRef.current.ms, visible: true });
+
+        if (wheelScrubOverlayTimeoutRef.current) {
+          clearTimeout(wheelScrubOverlayTimeoutRef.current);
+        }
+        wheelScrubOverlayTimeoutRef.current = setTimeout(() => {
+          setWheelScrubOverlay((prev) => ({ ...prev, visible: false }));
+        }, 500);
+
+        if (isFrameScrub) {
+          // Precise frame stepping: exactly scrubFrameCount * stepCount frames
+          const framesToJump = scrubFrameCount * stepCount;
+          stepFrame(dir, framesToJump);
+          return;
+        }
+
+        // Time scrubbing
+        const currentContig = getCurrentContigTimeMs();
+        let targetContig = currentContig + scrubSpeedMs * dir * stepCount;
+
+        if (targetContig < 0) {
+          targetContig = 0;
+        }
+        if (targetContig > continuousMap.totalContig) {
+          targetContig = continuousMap.totalContig;
+        }
+
+        const block = continuousMap.blocks.find(
+          (b) => targetContig >= b.contigStart && targetContig <= b.contigEnd,
+        );
+        if (block) {
+          const offset = targetContig - block.contigStart;
+          const videoDurationMs = block.duration * 1000;
+          const safeOffset = Math.max(0, Math.min(videoDurationMs - 150, offset));
+          const targetTime = block.startTime + safeOffset;
+
+          if (isPlaying) {
+            setIsPlaying(false);
+          }
+          setActiveVideoId(block.id);
+
+          // Lightning-fast immediate seek on active video element
+          if (block.id === activeVideo?.id && videoRef.current) {
+            const baseOffset = (block as any)?.flagStartOffsetSec || 0;
+            performFastVideoSeek(baseOffset + safeOffset / 1000, block.id, dir);
+          }
+
+          currentTimestampRef.current = targetTime;
+          setCurrentTimestamp(targetTime);
+          setLastManualScrubTime(targetTime);
+          setGlobalFocusTime(targetTime);
+
+          if (continuousZoomStateRef.current) {
+            const { startContig, endContig, spanContig } = continuousZoomStateRef.current;
+            const margin = spanContig * 0.05;
+            if (targetContig < startContig + margin || targetContig > endContig - margin) {
+              const newStart = targetContig - spanContig / 2;
+              const newEnd = targetContig + spanContig / 2;
+              const updated = { startContig: newStart, endContig: newEnd, spanContig, centerContig: targetContig };
+              setContinuousZoomState(updated);
+              continuousZoomStateRef.current = updated;
+            }
+          }
+        } else {
+          if (targetContig <= 0) {
+            if (continuousMap.blocks.length > 0) {
+              const firstBlock = continuousMap.blocks[0];
+              currentTimestampRef.current = firstBlock.startTime;
+              setCurrentTimestamp(firstBlock.startTime);
+              setLastManualScrubTime(firstBlock.startTime);
+              setGlobalFocusTime(firstBlock.startTime);
+            }
+          } else if (targetContig >= continuousMap.totalContig) {
+            if (continuousMap.blocks.length > 0) {
+              const lastBlock = continuousMap.blocks[continuousMap.blocks.length - 1];
+              const lastSafe = lastBlock.startTime + Math.max(0, lastBlock.duration * 1000 - 150);
+              currentTimestampRef.current = lastSafe;
+              setCurrentTimestamp(lastSafe);
+              setLastManualScrubTime(lastSafe);
+              setGlobalFocusTime(lastSafe);
+            }
+          }
+        }
+      }
+    },
+    [
+      wheelActionOverride,
+      scrubSpeedMs,
+      scrubSpeedMode,
+      scrubFrameCount,
+      activeVideo,
+      stepFrame,
+      continuousMap,
+      getCurrentContigTimeMs,
+      setLastManualScrubTime,
+      videoZoom,
+      handleZoomChange,
+      wheelScrubDelay,
+      performFastVideoSeek,
+      isPlaying,
+    ]
+  );
+
+  const toggleFullscreen = useCallback(async () => {
+    await toggleFullscreenNative();
+  }, []);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (isPlayerLocked) {
+        if (e.key === "u" || e.key === "U") {
+          e.preventDefault();
+          e.stopPropagation();
+          triggerUnlockRequest();
+        } else {
+          // Strictly lock all other keyboard input
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        return;
+      }
+
+      const target = e.target as HTMLElement;
+      const tagName = target?.tagName?.toLowerCase();
+      const isTextInput =
+        tagName === "input" ||
+        tagName === "textarea" ||
+        target?.isContentEditable ||
+        Boolean(target?.closest?.('input, textarea, [contenteditable="true"]'));
+      if (isTextInput) {
+        return; // Ignore all hotkeys while typing into any text box in the entire app!
+      }
+
+      if (e.key === "Escape") {
+        if (isAdvancedStudioOpen) {
+          setIsAdvancedStudioOpen(false);
+          return;
+        }
+        if (isPicturePopoverOpen) {
+          setIsPicturePopoverOpen(false);
+          return;
+        }
+        if (isFullWindow) {
+          setIsFullWindow(false);
+          return;
+        }
+        if (isFullViewport) {
+          setIsFullViewport(false);
+          return;
+        }
+      }
+
+      if (e.code === "Space" || e.key === " " || e.key === "Spacebar") {
+        e.preventDefault();
+        setIsPlaying((prev) => !prev);
+      } else if (e.key === "," || e.key === "<") {
+        e.preventDefault();
+        stepFrame(-1);
+      } else if (e.key === "." || e.key === ">") {
+        e.preventDefault();
+        stepFrame(1);
+      } else if (e.key === "ArrowLeft" && !isPlaying) {
+        e.preventDefault();
+        if (e.shiftKey) {
+          handleSkip(-1);
+        } else {
+          stepFrame(-1);
+        }
+      } else if (e.key === "ArrowRight" && !isPlaying) {
+        e.preventDefault();
+        if (e.shiftKey) {
+          handleSkip(1);
+        } else {
+          stepFrame(1);
+        }
+      }
+      if (e.code === "Enter" && e.altKey) {
+        e.preventDefault();
+        toggleFullscreen();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [forceContinuousPlay, toggleFullscreen, isFullWindow, isFullViewport, isAdvancedStudioOpen, isPicturePopoverOpen, isPlaying, stepFrame, handleSkip, isPlayerLocked, triggerUnlockRequest]);
+
+  const hasActivePlayerMenu =
+    isPicturePopoverOpen ||
+    isAdvancedStudioOpen ||
+    isNewFlagModalOpen ||
+    showCustomRangeModal ||
+    contextMenu !== null ||
+    showCastDashboard ||
+    showLockSetupModal ||
+    isClockMenuOpen ||
+    isAgeClockMenuOpen ||
+    isStopwatchMenuOpen ||
+    isGrowthChartMenuOpen;
+
+  hasActivePlayerMenuRef.current = hasActivePlayerMenu;
+  isDraggingLowerPanelRef.current = isDraggingLowerPanel;
+  activeGripResizeRef.current = activeGripResize;
+
+  const shouldAutoHideControls =
+    !isMobileView &&
+    !isScrubBarPinned &&
+    !isMouseMovingFullscreen &&
+    scrubState === null &&
+    !isDraggingLowerPanel &&
+    activeGripResize === null &&
+    !isGrowthChartOverlayOpen &&
+    !hasActivePlayerMenu;
+
+  const registerPlayerActivity = useCallback(() => {
+    if (isPlayerLocked) {
+      setIsMouseMovingFullscreen(true);
+      handleLockedMouseMove();
+      return;
+    }
+    setIsMouseMovingFullscreen(true);
+    if (mouseMoveTimeoutRef.current) {
+      clearTimeout(mouseMoveTimeoutRef.current);
+      mouseMoveTimeoutRef.current = null;
+    }
+    if (isMobileView || isScrubBarPinned) return;
+    mouseMoveTimeoutRef.current = setTimeout(() => {
+      if (
+        scrubStateRef.current !== null ||
+        isWheelScrubbingActiveRef.current ||
+        isDraggingLowerPanelRef.current ||
+        activeGripResizeRef.current !== null ||
+        hasActivePlayerMenuRef.current
+      ) {
+        triggerPlayerActivityRef.current();
+        return;
+      }
+      setIsMouseMovingFullscreen(false);
+    }, 2500);
+  }, [isPlayerLocked, handleLockedMouseMove, isMobileView, isScrubBarPinned]);
+
+  useEffect(() => {
+    triggerPlayerActivityRef.current = registerPlayerActivity;
+  }, [registerPlayerActivity]);
+
+  useEffect(() => {
+    if (isMobileView || isScrubBarPinned) {
+      if (mouseMoveTimeoutRef.current) {
+        clearTimeout(mouseMoveTimeoutRef.current);
+        mouseMoveTimeoutRef.current = null;
+      }
+      setIsMouseMovingFullscreen(true);
+      return;
+    }
+    registerPlayerActivity();
+    return () => {
+      if (mouseMoveTimeoutRef.current) {
+        clearTimeout(mouseMoveTimeoutRef.current);
+        mouseMoveTimeoutRef.current = null;
+      }
+    };
+  }, [isMobileView, isScrubBarPinned, scrubBarMode, isExpandedMode, registerPlayerActivity]);
+
+  useEffect(() => {
+    const onFullscreenChange = async () => {
+      const active = await isFullscreenActive();
+      setIsFullscreen(active);
+      if (!active) {
+        registerPlayerActivity();
+      } else if (isMobileView) {
+        setIsMouseMovingFullscreen(true);
+      }
+    };
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    document.addEventListener("webkitfullscreenchange", onFullscreenChange);
+    window.addEventListener("stitch-fullscreen-change", onFullscreenChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
+      document.removeEventListener("webkitfullscreenchange", onFullscreenChange);
+      window.removeEventListener("stitch-fullscreen-change", onFullscreenChange);
+    };
+  }, [isMobileView, registerPlayerActivity]);
+
+  const handleFullscreenMouseMove = useCallback(
+    (e?: React.MouseEvent | MouseEvent) => {
+      if (e && typeof e.clientX === "number" && typeof e.clientY === "number") {
+        const prev = lastPointerPosRef.current;
+        if (prev && prev.x === e.clientX && prev.y === e.clientY) {
+          return;
+        }
+        lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
+      }
+      registerPlayerActivity();
+    },
+    [registerPlayerActivity],
+  );
+
+  const currentVideoIdRef = useRef<string | null>(null);
+  const lastWarmedVideoIdRef = useRef<string | null>(null);
+
+  // Priority 2: Build the active video's filmstrip quickly once UI/playback settles.
+  // Priority 3+: Neighbor filmstrips only warm when paused.
+  useEffect(() => {
+    if (!activeVideo) return;
+
+    if (filmstripCache.has(activeVideo.id)) {
+      setActiveFilmstrip(filmstripCache.get(activeVideo.id)!);
+    } else {
+      setActiveFilmstrip(null);
+    }
+
+    const rawPlaybackPrio = safeLocalStorage.getItem("stitch_dvr_playback_priority");
+    const playbackPrio = rawPlaybackPrio && rawPlaybackPrio !== "default" ? rawPlaybackPrio : "high";
+    if (isPlaying && playbackPrio === "ultra") {
+      return;
+    }
+
+    const isVideoSwitch = lastWarmedVideoIdRef.current !== activeVideo.id;
+    lastWarmedVideoIdRef.current = activeVideo.id;
+
+    if (isVideoSwitch) {
+      setGlobalFocusTime(activeVideo.startTime);
+      if (isPlaying) {
+        notifyPlaybackTransition(550);
+      }
+    }
+
+    let cancelled = false;
+    const settleDelayMs = isPlaying ? 380 : 40;
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+
+      const currentPrio = safeLocalStorage.getItem("stitch_dvr_playback_priority") || "high";
+      if (isPlayingRef.current && currentPrio === "ultra") return;
+
+      if (!filmstripCache.has(activeVideo.id) && !isPhoto(activeVideo.file as any)) {
+        generateFilmstrip(
+          activeVideo.file,
+          8,
+          activeVideo.startTime,
+          undefined,
+          undefined,
+          true
+        ).then((u) => {
+          if (u) {
+            filmstripCache.set(activeVideo.id, u);
+            invalidateThumbnailCount();
+            if (!cancelled && activeVideoRef.current?.id === activeVideo.id) {
+              setActiveFilmstrip(u);
+            }
+            window.dispatchEvent(
+              new CustomEvent("filmstrip-generated", {
+                detail: { id: activeVideo.id },
+              }),
+            );
+          }
+        }).catch(() => {});
+      }
+
+      // Neighbor filmstrips belong on the back burner (paused only)
+      if (!isPlayingRef.current) {
+        const actIdx = videosRef.current.indexOf(activeVideo);
+        const resolvedIdx = actIdx !== -1 ? actIdx : videosRef.current.findIndex((v) => v.id === activeVideo.id);
+        if (resolvedIdx !== -1) {
+          const surroundingIndices = [resolvedIdx - 1, resolvedIdx + 1];
+          for (const sIdx of surroundingIndices) {
+            if (sIdx >= 0 && sIdx < videosRef.current.length) {
+              const sv = videosRef.current[sIdx];
+              if (!filmstripCache.has(sv.id) && !isPhoto(sv.file as any)) {
+                generateFilmstrip(
+                  sv.file,
+                  6,
+                  sv.startTime,
+                  undefined,
+                  undefined,
+                  false
+                ).then((u) => {
+                  if (u) {
+                    filmstripCache.set(sv.id, u);
+                    invalidateThumbnailCount();
+                    window.dispatchEvent(
+                      new CustomEvent("filmstrip-generated", {
+                        detail: { id: sv.id },
+                      }),
+                    );
+                  }
+                }).catch(() => {});
+              }
+            }
+          }
+        }
+      }
+    }, settleDelayMs);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [activeVideo?.id, isPlaying]);
+
+  // Sync cached thumbnails/filmstrips only when the video list changes (never on clip boundary switches)
+  useEffect(() => {
+    const initialThumbs: Record<string, string> = {};
+    const initialFilmstrips: Record<string, string> = {};
+    for (let i = 0; i < videos.length; i++) {
+      const v = videos[i];
+      const t = thumbnailCache.get(v.id);
+      if (t) initialThumbs[v.id] = t;
+      const f = filmstripCache.get(v.id);
+      if (f) initialFilmstrips[v.id] = f;
+    }
+    const blocks = renderableContinuousBlocksRef.current || [];
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i];
+      if (b.originalId) {
+        const f = filmstripCache.get(b.originalId);
+        if (f) initialFilmstrips[b.id] = f;
+        const t = thumbnailCache.get(b.originalId);
+        if (t) initialThumbs[b.id] = t;
+      }
+    }
+    setThumbnails(initialThumbs);
+    setFilmstrips(initialFilmstrips);
+  }, [videos]);
+
+  // Thumbnail & filmstrip listener with micro-batched UI updates
+  useEffect(() => {
+    const handleThumbGen = (e: CustomEvent) => {
+      const id = e.detail?.id || e.detail?.videoId;
+      const url = e.detail?.url;
+      if (id && (url || thumbnailCache.has(id))) {
+        const thumbVal = url || thumbnailCache.get(id)!;
+        const batch: Record<string, string> = { [id]: thumbVal };
+        const blocks = renderableContinuousBlocksRef.current || [];
+        for (let i = 0; i < blocks.length; i++) {
+          const b = blocks[i];
+          if (
+            b.id === id ||
+            b.originalId === id ||
+            (b.clusterVideos && b.clusterVideos.some((cv: any) => cv.id === id))
+          ) {
+            batch[b.id] = thumbVal;
+          }
+        }
+        queueThumbStateUpdate(batch);
+      } else if (!id) {
+        const next: Record<string, string> = {};
+        for (const [k, val] of thumbnailCache.entries()) {
+          next[k] = val;
+        }
+        setThumbnails(next);
+      }
+    };
+
+    const handleFilmstripGen = (e: CustomEvent) => {
+      const id = e.detail?.id;
+      if (id && filmstripCache.has(id)) {
+        const u = filmstripCache.get(id)!;
+        setFilmstrips((prev) => {
+          const next = { ...prev, [id]: u };
+          const blocks = renderableContinuousBlocksRef.current || [];
+          for (let i = 0; i < blocks.length; i++) {
+            const b = blocks[i];
+            if (
+              b.id === id ||
+              b.originalId === id ||
+              (b.clusterVideos && b.clusterVideos.some((cv: any) => cv.id === id))
+            ) {
+              next[b.id] = u;
+            }
+          }
+          return next;
+        });
+        const curActive = activeVideoRef.current;
+        if (curActive && (id === curActive.id || id === (curActive as any).originalId)) {
+          setActiveFilmstrip(u);
+        }
+        invalidateThumbnailCount();
+      }
+    };
+
+    window.addEventListener("thumb-generated", handleThumbGen as EventListener);
+    window.addEventListener(
+      "filmstrip-generated",
+      handleFilmstripGen as EventListener,
+    );
+    return () => {
+      window.removeEventListener("thumb-generated", handleThumbGen as EventListener);
+      window.removeEventListener("filmstrip-generated", handleFilmstripGen as EventListener);
+    };
+  }, [queueThumbStateUpdate]);
+
+  // Background Memory Cache Pruner (strictly governed by Thumbnail Generation Threshold)
+  useEffect(() => {
+    const prunerInterval = setInterval(() => {
+      if (
+        safeLocalStorage.getItem("engine_task_cache_pruner_enabled") === "false" ||
+        safeLocalStorage.getItem("engine_task_cache_pruner_paused") === "true" ||
+        ThumbnailPrioritization.isPlaying ||
+        isUiBusy()
+      ) {
+        return;
+      }
+
+      // Check current master threshold from Engine Options
+      const threshold = getThumbnailLimit();
+
+      // Count ALL thumbnails across filmstrips, footage scrub, date scrub, album scrub, and list view
+      const totalThumbs = getTotalGeneratedThumbnailCount();
+
+      // STRICT REQUIREMENT: Only activate pruning if total count exceeds the Thumbnail Generation Threshold!
+      if (totalThumbs <= threshold) {
+        // Do NOT delete anything if under threshold!
+        return;
+      }
+
+      const excessToPrune = Math.max(0, totalThumbs - threshold);
+      if (excessToPrune <= 0) {
+        return;
+      }
+
+      let pruned = 0;
+
+      const visibleIds = new Set([
+        ...(ThumbnailPrioritization.visibleVideos?.flatMap((v: any) => [
+          v.id,
+          v.originalId,
+          ...(v.clusterVideos?.map((cv: any) => cv.id) || [])
+        ]) || []),
+        ThumbnailPrioritization.hoveredVideo?.id,
+        ThumbnailPrioritization.activeVideo?.id,
+        activeVideo?.id,
+        ...Array.from(ThumbnailPrioritization.userPriorityIds),
+        ...(ThumbnailPrioritization.lastInteractedId ? [ThumbnailPrioritization.lastInteractedId] : [])
+      ].filter(Boolean) as string[]);
+
+      // Prune oldest out-of-view filmstrips first if excess
+      for (const [id, url] of filmstripCache.entries()) {
+        if (pruned >= excessToPrune) break;
+        if (!visibleIds.has(id)) {
+          filmstripCache.delete(id);
+          if (url && url.startsWith("blob:")) URL.revokeObjectURL(url);
+          pruned++;
+        }
+      }
+
+      // If still excess, prune oldest out-of-view thumbnails
+      for (const [id, url] of thumbnailCache.entries()) {
+        if (pruned >= excessToPrune) break;
+        if (!visibleIds.has(id)) {
+          thumbnailCache.delete(id);
+          thumbnailStageMap.delete(id);
+          if (url && url.startsWith("blob:")) URL.revokeObjectURL(url);
+          pruned++;
+        }
+      }
+
+      // Clean up dead object URLs if excess
+      for (const [file, url] of objectUrlCacheRef.current.entries()) {
+        if (pruned >= excessToPrune) break;
+        const matchingVideo = videos.find((v) => v.file === file);
+        if (matchingVideo) {
+          if (!visibleIds.has(matchingVideo.id) && currentVideoIdRef.current !== matchingVideo.id) {
+            URL.revokeObjectURL(url);
+            objectUrlCacheRef.current.delete(file);
+            pruned++;
+          }
+        } else {
+          URL.revokeObjectURL(url);
+          objectUrlCacheRef.current.delete(file);
+          pruned++;
+        }
+      }
+
+      if (pruned > 0) {
+        setThumbnails((prev) => {
+          const next = { ...prev };
+          for (const id in next) {
+            if (!thumbnailCache.has(id)) delete next[id];
+          }
+          return next;
+        });
+
+        setFilmstrips((prev) => {
+          const next = { ...prev };
+          for (const id in next) {
+            if (!filmstripCache.has(id)) delete next[id];
+          }
+          return next;
+        });
+
+        const newCount = getTotalGeneratedThumbnailCount();
+        window.dispatchEvent(new CustomEvent("thumbnail_count_change", { detail: newCount }));
+        window.dispatchEvent(
+          new CustomEvent("terminal-log", {
+            detail: `[CACHE] Pruner cleared ${pruned} off-screen thumbnails/filmstrips to enforce threshold (${newCount}/${threshold}).`,
+          }),
+        );
+      }
+    }, 15000);
+    return () => clearInterval(prunerInterval);
+  }, [videos, activeVideo, thumbnailLimit]);
+
+  // Helper to get cached object URLs securely
+  const getFileUrl = useCallback((file?: File | null) => {
+    if (!file) return "";
+    if (!objectUrlCacheRef.current.has(file)) {
+      const fileToPlay = getPlayableFile(file);
+      if (!fileToPlay) return "";
+      try {
+        const newUrl = URL.createObjectURL(fileToPlay);
+        objectUrlCacheRef.current.set(file, newUrl);
+      } catch (e) {
+        return "";
+      }
+    }
+    return objectUrlCacheRef.current.get(file)!;
+  }, []);
+
+  // --- Photo Buffer System ---
+  const photoBufferSizeRef = useRef(6);
+  const loadedPhotosRef = useRef(new Set<any>());
+  const loadingPhotosRef = useRef(new Set<any>());
+  const photoUnderrunCountRef = useRef(0);
+  const lastPhotoUnderrunTimeRef = useRef(0);
+
+  useEffect(() => {
+    if (!isPlaying) return;
+    const isPhotoMode = activeVideo ? (isPhoto(activeVideo.file as any) || isPhoto(activeVideo.name)) : false;
+    if (!isPhotoMode) return;
+
+    // Find the current video index in sortedVideos
+    const currentIndex = sortedVideos.findIndex(v => v.id === activeVideo?.id);
+    if (currentIndex === -1) return;
+
+    const bufferSize = photoBufferSizeRef.current;
+    for (let i = currentIndex; i < Math.min(sortedVideos.length, currentIndex + bufferSize + 1); i++) {
+      const v = sortedVideos[i];
+      if (isPhoto(v.file as any) || isPhoto(v.name)) {
+         const fileKey = v.id || v.name || (v.file as any);
+         if (!loadedPhotosRef.current.has(fileKey) && !loadingPhotosRef.current.has(fileKey)) {
+            loadingPhotosRef.current.add(fileKey);
+            const loadStartTime = performance.now();
+            const img = new Image();
+            img.onload = () => {
+               const loadDuration = performance.now() - loadStartTime;
+               recordPhotoLoadDuration(loadDuration);
+               if (img.decode) {
+                 img.decode().catch(() => {}).finally(() => {
+                   loadedPhotosRef.current.add(fileKey);
+                   if (v.file) loadedPhotosRef.current.add(v.file as any);
+                   loadingPhotosRef.current.delete(fileKey);
+                 });
+               } else {
+                 loadedPhotosRef.current.add(fileKey);
+                 if (v.file) loadedPhotosRef.current.add(v.file as any);
+                 loadingPhotosRef.current.delete(fileKey);
+               }
+            };
+            img.onerror = () => {
+               loadedPhotosRef.current.add(fileKey); // mark as loaded anyway to prevent stuck playback
+               if (v.file) loadedPhotosRef.current.add(v.file as any);
+               loadingPhotosRef.current.delete(fileKey);
+            };
+            img.src = getFileUrl(v.file as any);
+         }
+      } else {
+         break;
+      }
+    }
+  }, [currentTimestamp, activeVideo, sortedVideos, isPlaying, getFileUrl]);
+  // ---------------------------
+
+  // Setup remote playback capability listeners for Chromecast / AirPlay
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    if (video.remote) {
+      const handleStateChange = () => {
+        if (video.remote.state === "connected") {
+          setCastStatus("connected");
+          if (!currentCastDevice) {
+            setCurrentCastDevice("TV / External Display");
+          }
+        } else if (video.remote.state === "connecting") {
+          setCastStatus("connecting");
+        } else {
+          setCastStatus("idle");
+        }
+      };
+
+      video.remote.addEventListener("connect", handleStateChange);
+      video.remote.addEventListener("connecting", handleStateChange);
+      video.remote.addEventListener("disconnect", handleStateChange);
+
+      return () => {
+        video.remote.removeEventListener("connect", handleStateChange);
+        video.remote.removeEventListener("connecting", handleStateChange);
+        video.remote.removeEventListener("disconnect", handleStateChange);
+      };
+    }
+  }, [activeVideo, currentCastDevice, activeVideoIndex]);
+
+  const handleGoogleCast = async () => {
+    setCastServiceType("Chromecast");
+    setShowCastDashboard(true);
+
+    const video = videoRef.current;
+    if (!video) return;
+
+    try {
+      if (video.remote) {
+        setCastStatus("connecting");
+        await video.remote.prompt();
+      }
+    } catch (err: any) {
+      console.warn(
+        "Native Chromecast prompt is restricted inside the current iframe sandbox context:",
+        err,
+      );
+    }
+  };
+
+  const handleAppleAirPlay = async () => {
+    setCastServiceType("AirPlay");
+    setShowCastDashboard(true);
+
+    const video = videoRef.current;
+    if (!video) return;
+
+    try {
+      if ((video as any).webkitShowPlaybackTargetPicker) {
+        setCastStatus("connecting");
+        (video as any).webkitShowPlaybackTargetPicker();
+      } else if (video.remote) {
+        setCastStatus("connecting");
+        await video.remote.prompt();
+      }
+    } catch (err: any) {
+      console.warn(
+        "Native AirPlay target selector is restricted inside the current sandbox context:",
+        err,
+      );
+    }
+  };
+
+  const handleSelectSimulatedDevice = (deviceName: string) => {
+    setCurrentCastDevice(deviceName);
+    setCastStatus("connecting");
+    setTimeout(() => {
+      setCastStatus("connected");
+    }, 1200);
+  };
+
+  const handleDisconnectCast = () => {
+    setCastStatus("idle");
+    setCurrentCastDevice("");
+    setShowCastDashboard(false);
+  };
+
+  // Manage hover video loading and seeking
+  useEffect(() => {
+    if (
+      hoverState &&
+      hoverVideoRef.current &&
+      hoverState.video &&
+      hoverState.video.duration > 0
+    ) {
+      const videoEl = hoverVideoRef.current;
+      if (videoEl.dataset.videoId !== hoverState.video.id) {
+        videoEl.src = getFileUrl(hoverState.video.file);
+        videoEl.dataset.videoId = hoverState.video.id;
+      }
+      const baseOffset = (hoverState.video as any)?.flagStartOffsetSec || 0;
+      const offset = baseOffset + (hoverState.time - hoverState.video.startTime) / 1000;
+
+      // Optimization: only seek if difference is large enough
+      if (Math.abs(videoEl.currentTime - offset) > 0.5) {
+        videoEl.currentTime = offset;
+      }
+    }
+  }, [hoverState, getFileUrl]);
+
+  // Manage main video loading and source switching
+  useEffect(() => {
+    if (activeVideo) {
+      const isPhotoMode = isPhoto(activeVideo.file as unknown as File);
+      if (
+        currentVideoIdRef.current !== activeVideo.id ||
+        (!isPhotoMode && videoRef.current && !videoRef.current.src)
+      ) {
+        // Source changed
+        currentVideoIdRef.current = activeVideo.id;
+        setCodecWarning(false); // Reset warning on new video
+        setStreamHealthWarning(null);
+        setWebglSurfaceBypassed(false);
+        streamRetryAttemptRef.current = { videoId: activeVideo.id, attempt: 0 };
+        hasVerifiedVideoFramesRef.current = false;
+        zeroFrameCheckStartRef.current = { videoId: activeVideo.id, mediaTime: -1, wallTime: 0 };
+        if (streamVerifyTimerRef.current) {
+          clearTimeout(streamVerifyTimerRef.current);
+          streamVerifyTimerRef.current = null;
+        }
+
+        if (!isPhotoMode) {
+          const probeVidId = activeVideo.id;
+          probeVideoStreamInfo(activeVideo.file)
+            .then((probe) => {
+              if (currentVideoIdRef.current !== probeVidId) return;
+              activeStreamProbeRef.current = { videoId: probeVidId, probe };
+              setStreamProbeInfo(probe);
+              if (probe) {
+                reportAdvancedDiagnostic(
+                  "INFO",
+                  "STREAM",
+                  `[STREAM-PROBE] "${activeVideo.name}": ${probe.summary}`,
+                );
+              }
+            })
+            .catch(() => {});
+
+          try {
+            const fileToPlay = getPlayableFile(activeVideo.file);
+            if (!fileToPlay) {
+              setMissingFileError({
+                video: activeVideo,
+                message: `File "${activeVideo.name}" is inaccessible or missing.`,
+              });
+              return;
+            }
+            const newUrl = URL.createObjectURL(fileToPlay);
+            setMissingFileError(null);
+
+            const activeEl =
+              activeVideoIndex === 1 ? videoRef1.current : videoRef2.current;
+            const inactiveEl =
+              activeVideoIndex === 1 ? videoRef2.current : videoRef1.current;
+            const inactiveIndex = activeVideoIndex === 1 ? 2 : 1;
+
+            if (activeEl && activeEl.src && activeEl.readyState >= 1) {
+              // Smooth ping-pong switch: load on inactiveEl
+              // Pause activeEl so it does not continue playing previous audio/video in the background
+              activeEl.pause();
+
+              if (inactiveIndex === 1) {
+                if (objectUrl1Ref.current)
+                  URL.revokeObjectURL(objectUrl1Ref.current);
+                objectUrl1Ref.current = newUrl;
+              } else {
+                if (objectUrl2Ref.current)
+                  URL.revokeObjectURL(objectUrl2Ref.current);
+                objectUrl2Ref.current = newUrl;
+              }
+
+              if (inactiveEl) {
+                inactiveEl.dataset.videoId = activeVideo.id;
+                inactiveEl.src = newUrl;
+                inactiveEl.load();
+                reportAdvancedDiagnostic("INFO", "BUFFER", `[PINGPONG-LOAD-INACTIVE] Loading source on videoRef${inactiveIndex} for active item "${activeVideo.name}" (${activeVideo.id}). ActiveIndex is videoRef${activeVideoIndex}.`);
+              }
+            } else {
+              // First load or starting from a gap: load directly on activeEl
+              if (activeVideoIndex === 1) {
+                if (objectUrl1Ref.current)
+                  URL.revokeObjectURL(objectUrl1Ref.current);
+                objectUrl1Ref.current = newUrl;
+              } else {
+                if (objectUrl2Ref.current)
+                  URL.revokeObjectURL(objectUrl2Ref.current);
+                objectUrl2Ref.current = newUrl;
+              }
+
+              if (activeEl) {
+                activeEl.dataset.videoId = activeVideo.id;
+                activeEl.src = newUrl;
+                activeEl.load();
+                reportAdvancedDiagnostic("INFO", "BUFFER", `[PINGPONG-LOAD-ACTIVE] Loading source directly on active videoRef${activeVideoIndex} for item "${activeVideo.name}" (${activeVideo.id}).`);
+              }
+            }
+          } catch (err: any) {
+            setMissingFileError({
+              video: activeVideo,
+              message: `Failed to open "${activeVideo.name}". If this file was renamed or moved, you can locate it manually.`,
+            });
+          }
+        } else {
+          setStreamProbeInfo(null);
+          if (videoRef1.current && !videoRef1.current.paused) videoRef1.current.pause();
+          if (videoRef2.current && !videoRef2.current.paused) videoRef2.current.pause();
+          reportAdvancedDiagnostic("INFO", "PHOTO", `[PHOTO-ACTIVE] Active item is photo "${activeVideo.name}" (${activeVideo.id}). Paused videoRef1 and videoRef2 elements.`);
+        }
+      }
+    } else {
+      // In a gap
+      currentVideoIdRef.current = null;
+      clearWheelSeekQueue();
+      setCodecWarning(false);
+      setStreamHealthWarning(null);
+      setStreamProbeInfo(null);
+      setWebglSurfaceBypassed(false);
+      if (streamVerifyTimerRef.current) {
+        clearTimeout(streamVerifyTimerRef.current);
+        streamVerifyTimerRef.current = null;
+      }
+
+      if (objectUrl1Ref.current) {
+        URL.revokeObjectURL(objectUrl1Ref.current);
+        objectUrl1Ref.current = null;
+      }
+      if (objectUrl2Ref.current) {
+        URL.revokeObjectURL(objectUrl2Ref.current);
+        objectUrl2Ref.current = null;
+      }
+
+      if (videoRef1.current) {
+        videoRef1.current.removeAttribute("src");
+        videoRef1.current.load();
+      }
+      if (videoRef2.current) {
+        videoRef2.current.removeAttribute("src");
+        videoRef2.current.load();
+      }
+    }
+  }, [activeVideo, activeVideoIndex, clearWheelSeekQueue]);
+
+  // Clean up object URLs on unmount
+  useEffect(() => {
+    return () => {
+      clearWheelSeekQueue();
+      if (objectUrl1Ref.current) URL.revokeObjectURL(objectUrl1Ref.current);
+      if (objectUrl2Ref.current) URL.revokeObjectURL(objectUrl2Ref.current);
+    };
+  }, [clearWheelSeekQueue]);
+
+  // Sync video position only when paused or actively dragging a scrub bar.
+  // Once the user releases the scrubber and playback is active, <video>.currentTime owns timeline progression (one-way sync).
+  useEffect(() => {
+    if (isWheelScrubbingActiveRef.current) return;
+    if (isPlaying && scrubStateRef.current === null) {
+      pendingManualSeekRef.current = false;
+      return;
+    }
+    if (activeVideo && videoRef.current && videoRef.current.readyState >= 1) {
+      if (videoRef.current.dataset.videoId !== activeVideo.id) return; // Wait for active index to swap
+      if (videoRef.current.seeking && scrubStateRef.current === null) return;
+      const isManual = lastManualScrubTimeRef.current !== null || scrubStateRef.current !== null;
+
+      const currentFps = (activeVideo.fps && activeVideo.fps > 0) ? activeVideo.fps : (activeFpsRef.current || 30);
+      const frameSec = 1 / currentFps;
+      const baseOffset = (activeVideo as any).flagStartOffsetSec || 0;
+      const isFlagSegment = (activeVideo as any).flagId !== undefined || baseOffset > 0;
+      const tsForSeek = isManual ? currentTimestamp : currentTimestampRef.current;
+      const rawDesiredTime = baseOffset + (tsForSeek - activeVideo.startTime) / 1000;
+      const effDuration = activeVideo.duration > 0 ? activeVideo.duration : (videoRef.current.duration > 0 ? videoRef.current.duration : 0);
+      const minAllowed = isFlagSegment ? baseOffset : 0;
+      const maxAllowed = isFlagSegment
+        ? (baseOffset + effDuration - 0.02)
+        : (effDuration > 0 ? Math.max(0, effDuration - 0.02) : Infinity);
+
+      // Position at +0.45 frame duration so the browser decoder firmly displays this exact frame
+      const desiredTime = Math.max(
+        minAllowed,
+        Math.min(maxAllowed, rawDesiredTime + 0.45 * frameSec),
+      );
+      const diff = Math.abs(videoRef.current.currentTime - desiredTime);
+
+      if (diff > frameSec * 0.5) {
+        videoRef.current.currentTime = desiredTime;
+      }
+      
+      if (isManual) {
+        pendingManualSeekRef.current = false;
+      }
+    }
+  }, [currentTimestamp, isPlaying, activeVideo, activeVideoIndex]);
+
+  // Handle volume changes
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.volume = volume;
+      videoRef.current.muted = volume === 0;
+    }
+    if (videoRef1.current && activeVideoIndex === 1) {
+      videoRef1.current.volume = volume;
+      videoRef1.current.muted = volume === 0;
+    }
+    if (videoRef2.current && activeVideoIndex === 2) {
+      videoRef2.current.volume = volume;
+      videoRef2.current.muted = volume === 0;
+    }
+  }, [volume, activeVideoIndex, isActive]);
+
+  const swapTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const pendingSwapIndexRef = useRef<number | null>(null);
+
+  // Handle swap to make loaded background player active
+  const swapToActiveIndex = useCallback(
+    (index: number, immediate = false) => {
+      if (index !== activeVideoIndex) {
+        // If a swap to this target index is already pending with a timer and not forced immediate,
+        // do not cancel and reschedule on every 16ms animation frame!
+        if (pendingSwapIndexRef.current === index && swapTimeoutRef.current && !immediate) {
+          return;
+        }
+
+        if (swapTimeoutRef.current) {
+          clearTimeout(swapTimeoutRef.current);
+          swapTimeoutRef.current = null;
+        }
+
+        const executeSwap = () => {
+          pendingSwapIndexRef.current = null;
+          swapTimeoutRef.current = null;
+          activeVideoIndexRef.current = index as 1 | 2;
+          setActiveVideoIndex(index as 1 | 2);
+          reportAdvancedDiagnostic("INFO", "BUFFER", `[PINGPONG-SWAP] Swapped active video player index -> videoRef${index} for item "${activeVideo?.name}" (${activeVideo?.id}).`);
+
+          const oldActiveEl =
+            index === 1 ? videoRef2.current : videoRef1.current;
+          const newActiveEl =
+            index === 1 ? videoRef1.current : videoRef2.current;
+
+          let wasPip = false;
+          if (oldActiveEl) {
+            if (document.pictureInPictureElement === oldActiveEl) {
+              wasPip = true;
+            }
+            oldActiveEl.pause();
+            oldActiveEl.muted = true;
+          }
+          if (newActiveEl) {
+            newActiveEl.muted = volume === 0;
+            newActiveEl.volume = volume;
+            if (isPlaying) {
+              newActiveEl
+                .play()
+                .then(() => {
+                  if (wasPip) {
+                    newActiveEl
+                      .requestPictureInPicture()
+                      .catch((e) => console.error("Swap PIP error", e));
+                  }
+                })
+                .catch((e) => console.error("Swap play error", e));
+            } else {
+              if (wasPip) {
+                newActiveEl
+                  .requestPictureInPicture()
+                  .catch((e) => console.error("Swap PIP error", e));
+              }
+            }
+          }
+        };
+
+        const oldActiveEl = index === 1 ? videoRef2.current : videoRef1.current;
+        const isOldEnded = oldActiveEl
+          ? oldActiveEl.ended ||
+            (oldActiveEl.duration > 0 &&
+              oldActiveEl.currentTime >= oldActiveEl.duration - 0.08)
+          : false;
+
+        const isJumpRecent = performance.now() - lastJumpTimeRef.current < 2500;
+        if (isOldEnded) {
+          if (oldActiveEl) {
+            oldActiveEl.pause();
+            oldActiveEl.muted = true;
+          }
+          executeSwap();
+        } else if (!immediate && transitionDelay > 0 && isPlaying && !isJumpRecent) {
+          pendingSwapIndexRef.current = index;
+          swapTimeoutRef.current = setTimeout(executeSwap, transitionDelay);
+        } else {
+          executeSwap();
+        }
+      } else {
+        pendingSwapIndexRef.current = null;
+      }
+    },
+    [activeVideoIndex, isPlaying, volume, transitionDelay],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (swapTimeoutRef.current) {
+        clearTimeout(swapTimeoutRef.current);
+        swapTimeoutRef.current = null;
+        pendingSwapIndexRef.current = null;
+      }
+    };
+  }, []);
+
+  const handlePlayingForIndex = useCallback(
+    (index: number) => {
+      if (index !== activeVideoIndex) {
+        swapToActiveIndex(index);
+      }
+    },
+    [activeVideoIndex, swapToActiveIndex],
+  );
+
+  const handleSeekedForIndex = useCallback(
+    (index: number) => {
+      if (index !== activeVideoIndex) {
+        swapToActiveIndex(index);
+      }
+      const el = index === 1 ? videoRef1.current : videoRef2.current;
+      if (el && wheelSeekQueueRef.current.length > 0) {
+        const activeVidId = el.dataset.videoId || "";
+        // Drop any queued seeks that belonged to a previous video
+        wheelSeekQueueRef.current = wheelSeekQueueRef.current.filter(
+          (item) => !item.videoId || item.videoId === activeVidId,
+        );
+        const nextItem = wheelSeekQueueRef.current.shift();
+        if (nextItem) {
+          // Wait one animation frame so the browser paints/renders the just-decoded frame
+          // (on both the video surface and WebGL shader canvas) before issuing the next seek.
+          if (wheelSeekRafRef.current !== null) {
+            cancelAnimationFrame(wheelSeekRafRef.current);
+          }
+          wheelSeekRafRef.current = requestAnimationFrame(() => {
+            wheelSeekRafRef.current = null;
+            const latestEl = index === 1 ? videoRef1.current : videoRef2.current;
+            if (
+              latestEl &&
+              (!nextItem.videoId || latestEl.dataset.videoId === nextItem.videoId) &&
+              latestEl.readyState >= 1
+            ) {
+              latestEl.currentTime = nextItem.targetSec;
+            }
+          });
+        }
+      }
+      // If this seek was for a pending jump, mark it cleanly fulfilled on the 1st frame!
+      if (pendingVideoSeekRef.current && el && el.dataset.videoId === pendingVideoSeekRef.current.videoId) {
+        const shouldPlay = pendingVideoSeekRef.current.autoPlay;
+        pendingVideoSeekRef.current = null;
+        if (seekVerificationTimerRef.current) {
+          clearTimeout(seekVerificationTimerRef.current);
+          seekVerificationTimerRef.current = null;
+        }
+        if (shouldPlay && el.paused && isPlaying) {
+          el.play().catch(() => {});
+        }
+      }
+    },
+    [activeVideoIndex, swapToActiveIndex, isPlaying],
+  );
+
+  const handleResizeForIndex = useCallback((index: number) => {
+    const videoEl = index === 1 ? videoRef1.current : videoRef2.current;
+    if (videoEl && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+      setCodecWarning(false);
+      setStreamHealthWarning(null);
+    }
+  }, []);
+
+  const handleLoadedDataForIndex = useCallback(
+    (index: number) => {
+      const videoEl = index === 1 ? videoRef1.current : videoRef2.current;
+      if (videoEl && videoEl.dataset.videoId === activeVideo?.id) {
+        if (index !== activeVideoIndex) {
+          swapToActiveIndex(index);
+        }
+        if (videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+          const q = typeof videoEl.getVideoPlaybackQuality === "function"
+            ? videoEl.getVideoPlaybackQuality()
+            : null;
+          if (!q || q.totalVideoFrames > 0) {
+            hasVerifiedVideoFramesRef.current = true;
+            setCodecWarning(false);
+            setStreamHealthWarning(null);
+          } else {
+            scheduleDelayedStreamCheck(index as 1 | 2, activeVideo.id);
+          }
+        } else {
+          scheduleDelayedStreamCheck(index as 1 | 2, activeVideo.id);
+        }
+        const isJumpRecent = (performance.now() - lastJumpTimeRef.current) <= 2500;
+        const pendingSeek = isJumpRecent && scrubStateRef.current === null ? pendingVideoSeekRef.current : null;
+        if (pendingSeek && pendingSeek.videoId === activeVideo?.id && videoEl.readyState >= 1) {
+          // If already applied and playing forward, do NOT re-seek!
+          if (pendingSeek.applied && !videoEl.paused && videoEl.currentTime >= pendingSeek.targetTime - 0.05) {
+            pendingVideoSeekRef.current = null;
+            return;
+          }
+          let seekTarget = pendingSeek.targetTime;
+          if (!pendingSeek.applied && Math.abs(videoEl.currentTime - seekTarget) > 0.08) {
+            videoEl.currentTime = seekTarget;
+            pendingSeek.applied = true;
+          }
+        }
+      }
+    },
+    [activeVideo, activeVideoIndex, swapToActiveIndex, scheduleDelayedStreamCheck],
+  );
+
+  // Handle loaded metadata (when new video loads)
+  const handleLoadedMetadataForIndex = useCallback(
+    (index: number) => {
+      const videoEl = index === 1 ? videoRef1.current : videoRef2.current;
+      if (videoEl) {
+        const targetVideoId = videoEl.dataset.videoId;
+        const vid =
+          allVideos?.find((v) => v.id === targetVideoId) ||
+          videos.find((v) => v.id === targetVideoId);
+        if (!vid) return;
+
+        // Edge HEVC/DV extensions may defer videoWidth until loadeddata/resize; schedule delayed stream health verification
+        if (videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+          setCodecWarning(false);
+          setStreamHealthWarning(null);
+        } else if (targetVideoId) {
+          scheduleDelayedStreamCheck(index as 1 | 2, targetVideoId);
+        }
+
+        const vidInSorted = sortedVideos.find((v) => v.id === targetVideoId) || activeVideo;
+
+        const detectedFps = detectFpsFromVideoElement(videoEl);
+        if (detectedFps && detectedFps > 0 && detectedFps <= 240) {
+          vid.fps = detectedFps;
+          if (vidInSorted) vidInSorted.fps = detectedFps;
+          if (activeVideo?.id === targetVideoId) {
+            setActiveFps(detectedFps);
+          }
+        } else if (!vid.fps && vid.file) {
+          getFastVideoMetadata(vid.file).then((meta) => {
+            if (meta.fps) {
+              vid.fps = meta.fps;
+              if (vidInSorted) vidInSorted.fps = meta.fps;
+              if (activeVideo?.id === targetVideoId) {
+                setActiveFps(meta.fps);
+              }
+            }
+          }).catch(() => {});
+        }
+
+        // Immediately adopt and broadcast true video element duration if unrefined or inaccurate
+        // Never overwrite flag segment durations with the full underlying source video file duration!
+        const isFlagSegment = (vid as any)?.flagId !== undefined || (vid as any)?.flagStartOffsetSec !== undefined || (vidInSorted as any)?.flagId !== undefined || (vidInSorted as any)?.flagStartOffsetSec !== undefined;
+        if (!isFlagSegment && videoEl.duration > 0 && isFinite(videoEl.duration)) {
+          const realDur = videoEl.duration;
+          if (!vid.refined || Math.abs(vid.duration - realDur) > 0.5) {
+            vid.duration = realDur;
+            vid.refined = true;
+            if (vidInSorted) {
+              vidInSorted.duration = realDur;
+              vidInSorted.refined = true;
+            }
+            updateCachedMetadata(vid.id, { duration: realDur, refined: true });
+            window.dispatchEvent(
+              new CustomEvent("duration-refined", {
+                detail: { id: vid.id, duration: realDur, video: vid },
+              }),
+            );
+          }
+        }
+
+        const baseOffset = (vidInSorted as any)?.flagStartOffsetSec || 0;
+        const targetStart = vidInSorted ? vidInSorted.startTime : (vid?.startTime ?? 0);
+        const effectiveTimestamp = currentTimestampRef.current;
+        
+        let desiredTime = baseOffset + Math.max(0, (effectiveTimestamp - targetStart) / 1000);
+        const isJumpRecent = (performance.now() - lastJumpTimeRef.current) <= 2500;
+        const pendingSeek = isJumpRecent && scrubStateRef.current === null ? pendingVideoSeekRef.current : null;
+        if (pendingSeek && pendingSeek.videoId === targetVideoId) {
+          desiredTime = pendingSeek.targetTime;
+        }
+
+        const effDuration = (vidInSorted?.duration && vidInSorted.duration > 0)
+          ? vidInSorted.duration
+          : (vid.duration > 0 ? vid.duration : (videoEl.duration > 0 ? videoEl.duration : 0));
+        
+        let finalDesired = desiredTime;
+        if (!isFlagSegment && effDuration > 0 && baseOffset === 0) {
+          if (desiredTime >= effDuration) {
+            // Video is shorter than requested jump time (cut clip): fail-safe start from 0s!
+            finalDesired = 0;
+          } else {
+            const maxAllowed = Math.max(0, effDuration - 0.15);
+            finalDesired = Math.max(0, Math.min(maxAllowed, desiredTime));
+          }
+        } else if (isFlagSegment) {
+          const maxAllowed = baseOffset + effDuration;
+          finalDesired = Math.max(baseOffset, Math.min(maxAllowed, desiredTime));
+        } else {
+          finalDesired = Math.max(0, desiredTime);
+        }
+
+        const alreadyPlayingPastTarget = !videoEl.paused && videoEl.readyState >= 2 && videoEl.currentTime >= finalDesired - 0.15;
+        if (!alreadyPlayingPastTarget && Math.abs(videoEl.currentTime - finalDesired) > 0.03) {
+          videoEl.currentTime = finalDesired;
+        }
+        if (pendingSeek && pendingSeek.videoId === targetVideoId) {
+          pendingSeek.applied = true;
+        }
+        videoEl.volume = index === activeVideoIndex ? volume : 0;
+        videoEl.muted = index === activeVideoIndex ? volume === 0 : true;
+        videoEl.playbackRate = playbackRate;
+
+        // If this loaded metadata is for the target activeVideo, make sure this element becomes active!
+        const didTriggerSwap = index !== activeVideoIndex && targetVideoId === activeVideo?.id;
+        if (didTriggerSwap) {
+          swapToActiveIndex(index);
+        }
+        if (isPlaying && !didTriggerSwap && index === activeVideoIndex && videoEl.paused) {
+          videoEl.volume = volume;
+          videoEl.muted = volume === 0;
+          videoEl.play().catch((e) => {
+            console.error("Play error", e);
+            if (!forceContinuousPlay) {
+              setIsPlaying(false);
+            }
+          });
+        }
+      }
+    },
+    [
+      videos,
+      allVideos,
+      sortedVideos,
+      activeVideo,
+      isPlaying,
+      volume,
+      playbackRate,
+      activeVideoIndex,
+      forceContinuousPlay,
+      swapToActiveIndex,
+      scheduleDelayedStreamCheck,
+    ],
+  );
+
+  // Handle Play/Pause explicit changes
+  useEffect(() => {
+    if (!activeVideo) return;
+    const isPhotoMode = isPhoto(activeVideo.file as unknown as File);
+    if (isPhotoMode) return;
+
+    const el1 = videoRef1.current;
+    const el2 = videoRef2.current;
+    const matchingEl =
+      el1?.dataset.videoId === activeVideo.id
+        ? el1
+        : el2?.dataset.videoId === activeVideo.id
+        ? el2
+        : null;
+
+    if (matchingEl && matchingEl.readyState >= 1) {
+      const matchingIndex = matchingEl === el1 ? 1 : 2;
+      if (matchingIndex !== activeVideoIndex) {
+        swapToActiveIndex(matchingIndex);
+      }
+
+      if (isPlaying) {
+        if (matchingEl.paused) {
+          matchingEl.play().catch((err) => {
+            console.error("Play error on matching video element", err);
+            if (!forceContinuousPlay) {
+              setIsPlaying(false);
+            }
+          });
+        }
+      } else {
+        if (!forceContinuousPlay) {
+          if (!matchingEl.paused) {
+            matchingEl.pause();
+          }
+        } else {
+          setIsPlaying(true);
+        }
+      }
+    }
+  }, [isPlaying, activeVideo, forceContinuousPlay, activeVideoIndex, swapToActiveIndex]);
+
+  useEffect(() => {
+    if (videoRef.current) {
+      if (activeVideo && videoRef.current.dataset.videoId !== activeVideo.id)
+        return;
+      videoRef.current.playbackRate = playbackRate;
+    }
+  }, [playbackRate, activeVideo, activeVideoIndex]);
+
+  // Playback keep-in-view / loop handling for continuous zoom
+  useEffect(() => {
+    if (continuousZoomStateRef.current && isPlaying && zoomSliderRef.current > 0) {
+      const ct = getCurrentContigTimeMs();
+      const { startContig, endContig, spanContig } = continuousZoomStateRef.current;
+
+      if (zoomPlaybackMode === "loop") {
+        // In Loop mode: repeat playback within the magnified zoom window
+        if (ct >= endContig - 40 || ct < startContig - 200) {
+          const loopStartTime = getGlobalTimeFromContig(Math.max(0, startContig));
+          if (loopStartTime !== null) {
+            const startBlock = continuousMap.blocks.find(
+              (b) => b.startTime <= loopStartTime && b.startTime + b.duration * 1000 > loopStartTime
+            ) || continuousMap.blocks[0];
+
+            const targetOffsetSec = startBlock ? Math.max(0, (loopStartTime - startBlock.startTime) / 1000) : 0;
+            setLastManualScrubTime(null);
+            currentTimestampRef.current = loopStartTime;
+            setCurrentTimestamp(loopStartTime);
+            setGlobalFocusTime(loopStartTime);
+
+            if (startBlock) {
+              const activeEl = videoRef.current;
+              if (activeEl && activeEl.dataset.videoId === startBlock.id && activeEl.readyState >= 1) {
+                activeEl.currentTime = targetOffsetSec;
+                activeEl.play().catch(() => {});
+              } else {
+                pendingJumpRef.current = {
+                  timestamp: loopStartTime,
+                  videoId: startBlock.id,
+                  offsetSec: targetOffsetSec,
+                  reqId: Date.now() + Math.random(),
+                  requestedAt: Date.now(),
+                  autoPlay: true,
+                  fromSearch: false,
+                };
+                lastJumpTimeRef.current = performance.now();
+                executeJump("zoom-loop-effect");
+              }
+            }
+          }
+        }
+      } else {
+        // In Continuous mode: if playhead approaches within 12% of the right edge or passes outside, pan window forward
+        if (ct >= endContig - spanContig * 0.12 || ct < startContig) {
+          let newStart = ct - spanContig * 0.35;
+          if (newStart < 0) newStart = 0;
+          if (newStart + spanContig > continuousMap.totalContig) {
+            newStart = Math.max(0, continuousMap.totalContig - spanContig);
+          }
+          const newEnd = newStart + spanContig;
+          const updated = { startContig: newStart, endContig: newEnd, spanContig, centerContig: ct };
+          setContinuousZoomState(updated);
+          continuousZoomStateRef.current = updated;
+        }
+      }
+    }
+  }, [currentTimestamp, isPlaying, getCurrentContigTimeMs, zoomPlaybackMode, getGlobalTimeFromContig, continuousMap.blocks, executeJump]);
+
+  const lastDiagTickTimeRef = useRef<number>(0);
+  const lastDiagActiveIdRef = useRef<string | null>(null);
+  const lastDiagTimestampRef = useRef<number>(0);
+  const lastPlayRetryTimeRef = useRef<number>(0);
+
+  const continuousMapRef = useRef(continuousMap);
+  continuousMapRef.current = continuousMap;
+  const getGlobalTimeFromContigRef = useRef(getGlobalTimeFromContig);
+  getGlobalTimeFromContigRef.current = getGlobalTimeFromContig;
+  const isRepeatingActiveVideoRef = useRef(isRepeatingActiveVideo);
+  isRepeatingActiveVideoRef.current = isRepeatingActiveVideo;
+  const codecWarningRef = useRef(codecWarning);
+  codecWarningRef.current = codecWarning;
+  const executeJumpRef = useRef(executeJump);
+  executeJumpRef.current = executeJump;
+  const handleSearchVideoEndedRef = useRef(handleSearchVideoEnded);
+  handleSearchVideoEndedRef.current = handleSearchVideoEnded;
+  const checkStreamHealthForElementRef = useRef(checkStreamHealthForElement);
+  checkStreamHealthForElementRef.current = checkStreamHealthForElement;
+
+  // Playback loop
+  useEffect(() => {
+    let animationFrameId: number;
+    let lastTime = performance.now();
+
+    const loop = (now: number) => {
+      if (!isActive) {
+        return;
+      }
+
+      const dt = now - lastTime;
+      lastTime = now;
+
+      const curActiveVideo = activeVideoRef.current;
+      const curSortedVideos = sortedVideosRef.current;
+      const curActiveVideoIndex = activeVideoIndexRef.current;
+      const curContinuousMap = continuousMapRef.current;
+      const curTs = currentTimestampRef.current;
+
+      if (isAdvancedDiagEnabled()) {
+        // 1. Detect media item handoff
+        if (curActiveVideo && lastDiagActiveIdRef.current !== curActiveVideo.id) {
+          reportAdvancedDiagnostic("INFO", "TRANSITION", `[HANDOFF-ITEM-CHANGED] Media item switched: "${lastDiagActiveIdRef.current || "none"}" -> "${curActiveVideo.id}" (${curActiveVideo.name}, type=${isPhoto(curActiveVideo.file as any) ? "PHOTO" : "VIDEO"}, duration=${curActiveVideo.duration}s, start=${new Date(curActiveVideo.startTime).toLocaleTimeString()}). Playhead: ${new Date(curTs).toLocaleTimeString()}`);
+          lastDiagActiveIdRef.current = curActiveVideo.id;
+        }
+
+        // 2. Detect unexpected backward jump or revert in playhead
+        if (lastDiagTimestampRef.current > 0 && curTs < lastDiagTimestampRef.current - 500 && lastManualScrubTimeRef.current === null && scrubStateRef.current === null) {
+          reportAdvancedDiagnostic("WARN", "JUMP", `[PLAYBACK-REVERT-DETECTED] Playhead jumped backward by ${Math.round(lastDiagTimestampRef.current - curTs)}ms! From ${new Date(lastDiagTimestampRef.current).toLocaleTimeString()} -> ${new Date(curTs).toLocaleTimeString()}. Active item: "${curActiveVideo?.name}" (${curActiveVideo?.id}). Video1 time: ${videoRef1.current?.currentTime?.toFixed(2)}s, Video2 time: ${videoRef2.current?.currentTime?.toFixed(2)}s, ActiveIndex: ${curActiveVideoIndex}`);
+        }
+        lastDiagTimestampRef.current = curTs;
+
+        // 3. Periodic high-resolution telemetry tick (every 1000ms)
+        if (now - lastDiagTickTimeRef.current > 1000) {
+          lastDiagTickTimeRef.current = now;
+          const el1 = videoRef1.current;
+          const el2 = videoRef2.current;
+          reportAdvancedDiagnostic("INFO", "PLAYER", `[PLAYBACK-TICK] Playhead: ${new Date(curTs).toLocaleTimeString()} (${curTs}ms). Active: "${curActiveVideo?.name}" (${curActiveVideo?.id}, isPhoto=${curActiveVideo ? isPhoto(curActiveVideo.file as any) : false}, dur=${curActiveVideo?.duration}s). Video1: [id=${el1?.dataset.videoId}, time=${el1?.currentTime?.toFixed(2)}s, paused=${el1?.paused}, state=${el1?.readyState}]. Video2: [id=${el2?.dataset.videoId}, time=${el2?.currentTime?.toFixed(2)}s, paused=${el2?.paused}, state=${el2?.readyState}]. ActiveIndex=${curActiveVideoIndex}`);
+        }
+      }
+
+      if (isWheelScrubbingActiveRef.current || scrubStateRef.current !== null) {
+        // Halt timeline advancement while user is wheel-scrubbing or actively dragging a scrub bar. Pending seeks take priority.
+        animationFrameId = requestAnimationFrame(loop);
+        return;
+      }
+
+      if (isPlaying) {
+        const isPhotoMode = curActiveVideo ? isPhoto(curActiveVideo.file as unknown as File) : false;
+
+        const el1 = videoRef1.current;
+        const el2 = videoRef2.current;
+        let activeEl = videoRef.current;
+        if (
+          !isPhotoMode &&
+          curActiveVideo &&
+          (!activeEl || activeEl.paused || activeEl.dataset.videoId !== curActiveVideo.id)
+        ) {
+          const altEl = curActiveVideoIndex === 1 ? el2 : el1;
+          if (altEl && altEl.dataset.videoId === curActiveVideo.id) {
+            activeEl = altEl;
+            if (curActiveVideoIndex !== (altEl === el1 ? 1 : 2)) {
+              swapToActiveIndex(altEl === el1 ? 1 : 2);
+            }
+          }
+        }
+
+        const pendingSeekForActive =
+          pendingVideoSeekRef.current && curActiveVideo && pendingVideoSeekRef.current.videoId === curActiveVideo.id
+            ? pendingVideoSeekRef.current
+            : null;
+        const isSeekSettled =
+          !pendingSeekForActive ||
+          (pendingSeekForActive.applied &&
+            activeEl !== null &&
+            Math.abs(activeEl.currentTime - pendingSeekForActive.targetTime) < 0.75);
+
+        if (
+          !isPhotoMode &&
+          curActiveVideo &&
+          activeEl &&
+          activeEl.dataset.videoId === curActiveVideo.id &&
+          !activeEl.paused &&
+          !activeEl.ended &&
+          !activeEl.seeking &&
+          !pendingJumpRef.current &&
+          isSeekSettled
+        ) {
+          if (pendingSeekForActive) {
+            pendingVideoSeekRef.current = null;
+          }
+
+          const baseOffset = (curActiveVideo as any).flagStartOffsetSec || 0;
+          const videoTimeMs =
+            curActiveVideo.startTime + (activeEl.currentTime - baseOffset) * 1000;
+
+          // If playing a video selected from search results, check if we reached the clip boundary
+          if (
+            searchPlaybackRef.current?.active &&
+            searchPlaybackRef.current.videoId === curActiveVideo.id &&
+            curActiveVideo.duration > 0 &&
+            activeEl.currentTime >= curActiveVideo.duration - 0.15
+          ) {
+            handleSearchVideoEndedRef.current(curActiveVideo.id);
+            return;
+          }
+
+          // Stitched Flag Playback Boundary: Play ONLY the specified ranges for flags and advance smoothly
+          const isFlagSegment = (curActiveVideo as any).flagId !== undefined || (curActiveVideo as any).flagStartOffsetSec !== undefined;
+          const flagEndLimitSec = (curActiveVideo as any).flagEndOffsetSec !== undefined
+            ? (curActiveVideo as any).flagEndOffsetSec
+            : (isFlagSegment ? baseOffset + curActiveVideo.duration : undefined);
+
+          if (isFlagSegment && flagEndLimitSec !== undefined && activeEl.currentTime >= flagEndLimitSec - 0.05) {
+            const curIdx = curSortedVideos.findIndex((v) => v.id === curActiveVideo.id);
+            if (curIdx !== -1 && curIdx + 1 < curSortedVideos.length) {
+              const nextSegment = curSortedVideos[curIdx + 1];
+              setActiveVideoId(nextSegment.id);
+              currentTimestampRef.current = nextSegment.startTime;
+              setCurrentTimestamp(nextSegment.startTime);
+              setGlobalFocusTime(nextSegment.startTime);
+              pendingJumpRef.current = {
+                timestamp: nextSegment.startTime,
+                videoId: nextSegment.id,
+                offsetSec: 0,
+                reqId: Date.now() + Math.random(),
+                requestedAt: Date.now(),
+                autoPlay: true,
+                fromSearch: false,
+              };
+              lastJumpTimeRef.current = performance.now();
+              executeJumpRef.current("stitched-flag-advance");
+              return;
+            } else {
+              if (forceContinuousPlay && curSortedVideos.length > 0) {
+                const firstSegment = curSortedVideos[0];
+                setActiveVideoId(firstSegment.id);
+                currentTimestampRef.current = firstSegment.startTime;
+                setCurrentTimestamp(firstSegment.startTime);
+                setGlobalFocusTime(firstSegment.startTime);
+                pendingJumpRef.current = {
+                  timestamp: firstSegment.startTime,
+                  videoId: firstSegment.id,
+                  offsetSec: 0,
+                  reqId: Date.now() + Math.random(),
+                  requestedAt: Date.now(),
+                  autoPlay: true,
+                  fromSearch: false,
+                };
+                lastJumpTimeRef.current = performance.now();
+                executeJumpRef.current("stitched-flag-loop");
+                return;
+              } else {
+                setIsPlaying(false);
+                activeEl.pause();
+                const finalEndMs = curActiveVideo.startTime + curActiveVideo.duration * 1000;
+                currentTimestampRef.current = finalEndMs;
+                setCurrentTimestamp(finalEndMs);
+                setGlobalFocusTime(finalEndMs);
+                return;
+              }
+            }
+          }
+
+          // Zoom Playback Handling: Keep playback strictly inside the zoomed Footage Scrub bar timeline
+          if (
+            continuousZoomStateRef.current &&
+            zoomSliderRef.current > 0
+          ) {
+            const { startContig, endContig, spanContig } = continuousZoomStateRef.current;
+            let currentContig = 0;
+            const currentBlock = curContinuousMap.blocks.find((b) => b.id === curActiveVideo.id);
+            if (currentBlock) {
+              const timeInBlock = Math.max(0, Math.min(videoTimeMs - currentBlock.startTime, currentBlock.duration * 1000));
+              currentContig = currentBlock.contigStart + timeInBlock;
+            }
+
+            if (zoomPlaybackModeRef.current === "loop") {
+              // In Loop mode: when playhead reaches the end of the zoomed range (or falls outside), loop back to beginning
+              if (currentContig >= endContig - 40 || currentContig < startContig - 200) {
+                const loopStartTime = getGlobalTimeFromContigRef.current(Math.max(0, startContig));
+                if (loopStartTime !== null) {
+                  const startBlock = curContinuousMap.blocks.find(
+                    (b) => b.startTime <= loopStartTime && b.startTime + b.duration * 1000 > loopStartTime
+                  ) || curContinuousMap.blocks[0];
+
+                  const targetOffsetSec = startBlock ? Math.max(0, (loopStartTime - startBlock.startTime) / 1000) : 0;
+                  setLastManualScrubTime(null);
+                  currentTimestampRef.current = loopStartTime;
+                  setCurrentTimestamp(loopStartTime);
+                  setGlobalFocusTime(loopStartTime);
+
+                  if (startBlock) {
+                    if (activeEl && activeEl.dataset.videoId === startBlock.id && activeEl.readyState >= 1) {
+                      activeEl.currentTime = targetOffsetSec;
+                      activeEl.play().catch(() => {});
+                    } else {
+                      pendingJumpRef.current = {
+                        timestamp: loopStartTime,
+                        videoId: startBlock.id,
+                        offsetSec: targetOffsetSec,
+                        reqId: Date.now() + Math.random(),
+                        requestedAt: Date.now(),
+                        autoPlay: true,
+                        fromSearch: false,
+                      };
+                      lastJumpTimeRef.current = performance.now();
+                      executeJumpRef.current("zoom-loop");
+                    }
+                  }
+                  return;
+                }
+              }
+            } else {
+              // In Continuous mode: if playhead approaches within 12% of the right edge, pan window forward smoothly
+              if (currentContig >= endContig - spanContig * 0.12 || currentContig < startContig) {
+                let newStart = currentContig - spanContig * 0.35;
+                if (newStart < 0) newStart = 0;
+                if (newStart + spanContig > curContinuousMap.totalContig) {
+                  newStart = Math.max(0, curContinuousMap.totalContig - spanContig);
+                }
+                const newEnd = newStart + spanContig;
+                const updated = { startContig: newStart, endContig: newEnd, spanContig, centerContig: currentContig };
+                setContinuousZoomState(updated);
+                continuousZoomStateRef.current = updated;
+              }
+            }
+          }
+
+          // Flag Range / Time Range Enforced Boundary & Continuous Loop
+          if (timeRangeEnd > 0 && videoTimeMs >= timeRangeEnd) {
+            if (forceContinuousPlay) {
+              const loopTargetTime = timeRangeStart > 0 ? timeRangeStart : (curSortedVideos[0]?.startTime || 0);
+              const targetBlock = curSortedVideos.find(
+                (v) => v.startTime <= loopTargetTime && v.startTime + v.duration * 1000 > loopTargetTime
+              ) || curSortedVideos[0];
+
+              const targetBaseOffset = (targetBlock as any)?.flagStartOffsetSec || 0;
+              const targetOffsetWithinSegment = targetBlock ? Math.max(0, (loopTargetTime - targetBlock.startTime) / 1000) : 0;
+              const targetFileSeek = targetBaseOffset + targetOffsetWithinSegment;
+
+              setLastManualScrubTime(null);
+              currentTimestampRef.current = loopTargetTime;
+              setCurrentTimestamp(loopTargetTime);
+              setGlobalFocusTime(loopTargetTime);
+
+              if (targetBlock) {
+                if (activeEl && activeEl.dataset.videoId === targetBlock.id && activeEl.readyState >= 1) {
+                  activeEl.currentTime = targetFileSeek;
+                  activeEl.play().catch(() => {});
+                } else {
+                  pendingJumpRef.current = {
+                    timestamp: loopTargetTime,
+                    videoId: targetBlock.id,
+                    offsetSec: targetOffsetWithinSegment,
+                    reqId: Date.now() + Math.random(),
+                    requestedAt: Date.now(),
+                    autoPlay: true,
+                    fromSearch: false,
+                  };
+                  lastJumpTimeRef.current = performance.now();
+                  executeJumpRef.current("range-loop");
+                }
+              }
+              return;
+            } else {
+              setIsPlaying(false);
+              if (activeEl && !activeEl.paused) {
+                activeEl.pause();
+              }
+              currentTimestampRef.current = timeRangeEnd;
+              setCurrentTimestamp(timeRangeEnd);
+              setGlobalFocusTime(timeRangeEnd);
+              return;
+            }
+          }
+
+          currentTimestampRef.current = videoTimeMs;
+
+          if (lastManualScrubTimeRef.current !== null) {
+            const diff = Math.abs(videoTimeMs - lastManualScrubTimeRef.current);
+            const elapsed = now - lastManualScrubSetTimeRef.current;
+            if (diff > 800 && elapsed < 1500) {
+              // Video hasn't caught up to the scrub/wheel time yet, hold display
+            } else {
+              setLastManualScrubTime(null);
+              if (!pendingJumpRef.current) {
+                if (Math.abs(videoTimeMs - lastPlaybackStateUpdateTsRef.current) >= 15 || now - lastPlaybackStateUpdateTsRef.current > 40) {
+                  lastPlaybackStateUpdateTsRef.current = videoTimeMs;
+                  setCurrentTimestamp(videoTimeMs);
+                }
+                if (now - lastPlaybackFocusDispatchMsRef.current > 100) {
+                  lastPlaybackFocusDispatchMsRef.current = now;
+                  setGlobalFocusTime(videoTimeMs);
+                }
+              }
+            }
+          } else if (!pendingJumpRef.current) {
+            // Smooth Playback Optimization: Update currentTimestampRef instantly, throttle React state updates
+            if (Math.abs(videoTimeMs - lastPlaybackStateUpdateTsRef.current) >= 15 || now - lastPlaybackStateUpdateTsRef.current > 40) {
+              lastPlaybackStateUpdateTsRef.current = videoTimeMs;
+              setCurrentTimestamp(videoTimeMs);
+            }
+            if (now - lastPlaybackFocusDispatchMsRef.current > 100) {
+              lastPlaybackFocusDispatchMsRef.current = now;
+              setGlobalFocusTime(videoTimeMs);
+            }
+          }
+
+          // Watch History Tracking (> 2 seconds of actual playback)
+          if (curActiveVideo) {
+            if (
+              !currentWatchCandidateRef.current ||
+              currentWatchCandidateRef.current.video.id !== curActiveVideo.id
+            ) {
+              currentWatchCandidateRef.current = {
+                video: curActiveVideo,
+                timestamp: videoTimeMs,
+                fromSearch: false,
+              };
+              watchPlaybackMsRef.current = 0;
+              watchRecordedRef.current = false;
+            } else if (!watchRecordedRef.current) {
+              watchPlaybackMsRef.current += Math.min(dt, 200);
+              if (watchPlaybackMsRef.current >= 2000) {
+                watchRecordedRef.current = true;
+                const cand = currentWatchCandidateRef.current;
+                addWatchHistoryPoint({
+                  videoId: cand.video.id,
+                  videoName: cand.video.name,
+                  folderPath:
+                    getCleanFolderPath(cand.video) ||
+                    (cand.video.file as any)?.webkitRelativePath ||
+                    "",
+                  timestamp: cand.timestamp,
+                  dateFormatted: new Date(
+                    cand.video.startTime,
+                  ).toLocaleDateString(undefined, {
+                    month: "short",
+                    day: "numeric",
+                    year: "numeric",
+                  }),
+                  durationSec: Math.round(cand.video.duration || 0),
+                  thumbnailUrl: thumbnailCache.get(cand.video.id) || undefined,
+                });
+                reportDiagnostic(
+                  "INFO",
+                  "PLAYER",
+                  `Recorded watch history for "${cand.video.name}" after 2s playback at ${new Date(
+                    cand.timestamp,
+                  ).toLocaleTimeString()}`,
+                );
+              }
+            }
+
+            // Active stream health check: verify video frames are actually decoding during playback
+            if (!hasVerifiedVideoFramesRef.current) {
+              checkStreamHealthForElementRef.current(activeEl, curActiveVideo, "playback-loop");
+            }
+          }
+        } else {
+          // Video is seeking, loading, starting, or we are playing a photo / gap.
+          if (!isPhotoMode && activeEl && activeEl.seeking) {
+            // Let hardware seek finish; hold playhead steady without synthetic advancement
+          } else if (lastManualScrubTimeRef.current !== null) {
+            const elapsed = now - lastManualScrubSetTimeRef.current;
+            if (elapsed >= 1500) {
+              setLastManualScrubTime(null);
+            }
+          } else {
+            const computeNextTimestamp = (prev: number): number => {
+              if (curActiveVideo && !isPhotoMode) {
+                const effDur = getEffectiveDurationSec(curActiveVideo);
+                const end = curActiveVideo.startTime + effDur * 1000;
+
+                // If video is unsupported due to H265 or codec errors, skip cleanly so playback does not stall
+                const isCodecUnsupported = codecWarningRef.current || (activeEl && activeEl.error !== null);
+                if (isCodecUnsupported) {
+                  const currentIdx = curSortedVideos.findIndex((v) => v.id === curActiveVideo.id);
+                  const nextItem = currentIdx !== -1 && currentIdx + 1 < curSortedVideos.length ? curSortedVideos[currentIdx + 1] : undefined;
+                  if (nextItem) {
+                    reportAdvancedDiagnostic("WARN", "PLAYER", `[CODEC-UNSUPPORTED] Video "${curActiveVideo.name}" cannot be decoded. Auto-skipping to "${nextItem.name}" to prevent player lockup.`);
+                    setActiveVideoId(nextItem.id);
+                    return nextItem.startTime;
+                  } else {
+                    setIsPlaying(false);
+                    return prev;
+                  }
+                }
+
+                // Wait for pending jump / seek / metadata load / async play() start instead of drifting synthetically
+                if (pendingJumpRef.current || pendingVideoSeekRef.current) {
+                  return prev;
+                }
+
+                if (activeEl && activeEl.dataset.videoId === curActiveVideo.id) {
+                  const reachedEnd =
+                    activeEl.ended ||
+                    (activeEl.duration > 0 && effDur > 0 && activeEl.currentTime >= Math.min(activeEl.duration, effDur) - 0.08);
+                  if (!reachedEnd) {
+                    if (activeEl.paused && activeEl.readyState >= 2 && !activeEl.seeking && now - lastPlayRetryTimeRef.current > 200) {
+                      lastPlayRetryTimeRef.current = now;
+                      activeEl.play().catch(() => {});
+                    }
+                    // Hold current timestamp steady while active video buffers/starts/seeks
+                    if (prev >= curActiveVideo.startTime - 100 && prev <= end + 200) {
+                      return prev;
+                    }
+                  }
+                } else if (prev >= curActiveVideo.startTime - 100 && prev < end - 50) {
+                  // Waiting for DOM element to bind to curActiveVideo
+                  return prev;
+                }
+              }
+
+              let isPhotoBuffering = false;
+              if (curActiveVideo && isPhotoMode) {
+                 const currentIndex = curSortedVideos.findIndex(v => v.id === curActiveVideo.id);
+                 if (currentIndex !== -1) {
+                    const currentKey = curActiveVideo.id || curActiveVideo.name || (curActiveVideo.file as any);
+                    const nextPhotoVid = curSortedVideos[currentIndex + 1];
+                    const nextKey = nextPhotoVid ? (nextPhotoVid.id || nextPhotoVid.name || (nextPhotoVid.file as any)) : "";
+
+                    const isCurrentLoaded = loadedPhotosRef.current.has(currentKey);
+                    const isNextLoaded = !nextPhotoVid || !(isPhoto(nextPhotoVid.file as any) || isPhoto(nextPhotoVid.name)) || loadedPhotosRef.current.has(nextKey);
+
+                    const effDur = getEffectiveDurationSec(curActiveVideo);
+                    const photoEndTime = curActiveVideo.startTime + effDur * 1000;
+                    const timeRemaining = photoEndTime - prev;
+
+                    if (timeRemaining > 20) {
+                      isPhotoBuffering = false;
+                    } else if (!isCurrentLoaded) {
+                      isPhotoBuffering = true;
+                    } else if (!isNextLoaded && timeRemaining <= 0) {
+                      const nowTime = performance.now();
+                      if (lastPhotoUnderrunTimeRef.current === 0) {
+                        lastPhotoUnderrunTimeRef.current = nowTime;
+                      }
+                      if (nowTime - lastPhotoUnderrunTimeRef.current < 350) {
+                        isPhotoBuffering = true;
+                      } else {
+                        isPhotoBuffering = false;
+                      }
+                    }
+                 }
+              }
+
+              if (isPhotoBuffering) {
+                return prev;
+              } else if (isPhotoMode) {
+                 lastPhotoUnderrunTimeRef.current = 0;
+                 photoUnderrunCountRef.current = 0;
+
+                 if (curActiveVideo) {
+                   if (
+                     !currentWatchCandidateRef.current ||
+                     currentWatchCandidateRef.current.video.id !== curActiveVideo.id
+                   ) {
+                     currentWatchCandidateRef.current = {
+                       video: curActiveVideo,
+                       timestamp: prev,
+                       fromSearch: false,
+                     };
+                     watchPlaybackMsRef.current = 0;
+                     watchRecordedRef.current = false;
+                   } else if (!watchRecordedRef.current) {
+                     watchPlaybackMsRef.current += Math.min(dt, 200);
+                     if (watchPlaybackMsRef.current >= 2000) {
+                       watchRecordedRef.current = true;
+                       const cand = currentWatchCandidateRef.current;
+                       addWatchHistoryPoint({
+                         videoId: cand.video.id,
+                         videoName: cand.video.name,
+                         folderPath:
+                           getCleanFolderPath(cand.video) ||
+                           (cand.video.file as any)?.webkitRelativePath ||
+                           "",
+                         timestamp: cand.timestamp,
+                         dateFormatted: new Date(
+                           cand.video.startTime,
+                         ).toLocaleDateString(undefined, {
+                           month: "short",
+                           day: "numeric",
+                           year: "numeric",
+                         }),
+                         durationSec: Math.round(cand.video.duration || 0),
+                         thumbnailUrl: thumbnailCache.get(cand.video.id) || undefined,
+                       });
+                     }
+                   }
+                 }
+              }
+
+              let next = prev + dt * playbackRate;
+
+              // Gap skipping logic
+              let currentVid: VideoFile | undefined = undefined;
+              let bLow = 0,
+                bHigh = curSortedVideos.length - 1;
+              let bIter = 0;
+              while (bLow <= bHigh && bIter++ < 100) {
+                const mid = Math.floor((bLow + bHigh) / 2);
+                const v = curSortedVideos[mid];
+                const effDur = getEffectiveDurationSec(v);
+                const end = v.startTime + effDur * 1000;
+                if (next >= v.startTime && next < end) {
+                  currentVid = v;
+                  break;
+                } else if (next < v.startTime) {
+                  bHigh = mid - 1;
+                } else {
+                  bLow = mid + 1;
+                }
+              }
+              if (
+                searchPlaybackRef.current?.active &&
+                (!currentVid || (currentVid && currentVid.id !== searchPlaybackRef.current.videoId))
+              ) {
+                const handled = handleSearchVideoEndedRef.current(searchPlaybackRef.current.videoId);
+                if (handled) {
+                  const endPos = curActiveVideo
+                    ? curActiveVideo.startTime + Math.max(0, curActiveVideo.duration * 1000 - 150)
+                    : prev;
+                  return endPos;
+                }
+              }
+
+              if (!currentVid) {
+                if (isRepeatingActiveVideoRef.current && curActiveVideo) {
+                  next = curActiveVideo.startTime;
+                  if (videoRef.current && videoRef.current.dataset.videoId === curActiveVideo.id) {
+                    const baseOffset = (curActiveVideo as any)?.flagStartOffsetSec || 0;
+                    videoRef.current.currentTime = baseOffset;
+                    videoRef.current.play().catch(() => {});
+                  }
+                } else if (
+                  continuousZoomStateRef.current &&
+                  zoomSliderRef.current > 0 &&
+                  zoomPlaybackModeRef.current === "loop"
+                ) {
+                  const loopStartTime = getGlobalTimeFromContigRef.current(
+                    Math.max(0, continuousZoomStateRef.current.startContig)
+                  );
+                  if (loopStartTime !== null) {
+                    next = loopStartTime;
+                  }
+                } else {
+                  const currentIdx = curActiveVideo ? curSortedVideos.findIndex(v => v.id === curActiveVideo.id) : -1;
+                  let nextVid: VideoFile | undefined = undefined;
+
+                  if (currentIdx !== -1 && currentIdx + 1 < curSortedVideos.length) {
+                    nextVid = curSortedVideos[currentIdx + 1];
+                  }
+
+                  if (!nextVid && curSortedVideos.length > 0) {
+                    const curStart = curActiveVideo ? curActiveVideo.startTime : prev;
+                    nextVid = curSortedVideos.find(v => v.startTime > curStart);
+                  }
+
+                  if (nextVid) {
+                    setActiveVideoId(nextVid.id);
+                    const targetTime = nextVid.startTime;
+                    next = targetTime;
+                    const nextIsPhoto = isPhoto(nextVid.file as any) || isPhoto(nextVid.name);
+                    if (nextIsPhoto) {
+                      pendingJumpRef.current = null;
+                    } else {
+                      pendingJumpRef.current = {
+                        timestamp: targetTime,
+                        videoId: nextVid.id,
+                        offsetSec: 0,
+                        reqId: Date.now() + Math.random(),
+                        requestedAt: Date.now(),
+                        autoPlay: true,
+                        fromSearch: false,
+                      };
+                    }
+                    lastJumpTimeRef.current = performance.now();
+                    reportAdvancedDiagnostic("INFO", "TRANSITION", `[AUTO-ADVANCE] End of item "${curActiveVideo?.name}" reached. Advancing playhead to next item "${nextVid.name}" (${nextVid.id}, target=${new Date(targetTime).toLocaleTimeString()}, start=${new Date(nextVid.startTime).toLocaleTimeString()}, duration=${getEffectiveDurationSec(nextVid)}s, isPhoto=${nextIsPhoto}).`);
+                  } else {
+                    if (
+                      continuousZoomStateRef.current &&
+                      zoomSliderRef.current > 0 &&
+                      zoomPlaybackModeRef.current === "loop"
+                    ) {
+                      const loopStartTime = getGlobalTimeFromContigRef.current(
+                        Math.max(0, continuousZoomStateRef.current.startContig)
+                      );
+                      if (loopStartTime !== null) {
+                        next = loopStartTime;
+                      } else {
+                        setIsPlaying(false);
+                        const lastV = curSortedVideos[curSortedVideos.length - 1];
+                        return lastV
+                          ? lastV.startTime + lastV.duration * 1000 - 150
+                          : prev;
+                      }
+                    } else if (forceContinuousPlay && curSortedVideos.length > 0) {
+                      next = curSortedVideos[0].startTime;
+                    } else {
+                      setIsPlaying(false);
+                      const lastV = curSortedVideos[curSortedVideos.length - 1];
+                      return lastV
+                        ? lastV.startTime + lastV.duration * 1000 - 150
+                        : prev;
+                    }
+                  }
+                }
+              }
+
+              if (timeRangeEnd > 0 && next > timeRangeEnd) {
+                if (
+                  continuousZoomStateRef.current &&
+                  zoomSliderRef.current > 0 &&
+                  zoomPlaybackModeRef.current === "loop"
+                ) {
+                  const loopStartTime = getGlobalTimeFromContigRef.current(
+                    Math.max(0, continuousZoomStateRef.current.startContig)
+                  );
+                  if (loopStartTime !== null) {
+                    return loopStartTime;
+                  }
+                }
+                if (forceContinuousPlay && curSortedVideos.length > 0) {
+                  const loopTargetTime = timeRangeStart > 0 ? timeRangeStart : curSortedVideos[0].startTime;
+                  const targetBlock = curSortedVideos.find(
+                    (v) => v.startTime <= loopTargetTime && v.startTime + v.duration * 1000 > loopTargetTime
+                  ) || curSortedVideos[0];
+                  if (targetBlock && targetBlock.id !== curActiveVideo?.id) {
+                    setActiveVideoId(targetBlock.id);
+                  }
+                  return loopTargetTime;
+                } else {
+                  setIsPlaying(false);
+                  const lastV = curSortedVideos[curSortedVideos.length - 1];
+                  return lastV
+                    ? lastV.startTime + lastV.duration * 1000 - 150
+                    : timeRangeEnd;
+                }
+              }
+              return next;
+            };
+
+            const prev = currentTimestampRef.current;
+            const res = computeNextTimestamp(prev);
+            if (res !== prev) {
+              currentTimestampRef.current = res;
+              setCurrentTimestamp(res);
+            }
+            if (pendingJumpRef.current) {
+              executeJumpRef.current("auto-advance");
+            }
+          }
+        }
+      }
+      animationFrameId = requestAnimationFrame(loop);
+    };
+
+    if (isPlaying && isActive) {
+      lastTime = performance.now();
+      animationFrameId = requestAnimationFrame(loop);
+    }
+
+    return () => cancelAnimationFrame(animationFrameId);
+  }, [
+    isPlaying,
+    isActive,
+    playbackRate,
+    timeRangeStart,
+    timeRangeEnd,
+    forceContinuousPlay,
+    setLastManualScrubTime,
+  ]);
+
+  const handleMouseLeave = () => {
+    hoveredZoomIndexRef.current = null;
+    setHoverState(null);
+  };
+
+  const formatNomenclatureSpan = (ms: number): string => {
+    if (ms <= 0) return "0 Hours";
+    let seconds = Math.floor(ms / 1000);
+    let minutes = Math.floor(seconds / 60);
+    let hours = Math.floor(minutes / 60);
+    let days = Math.floor(hours / 24);
+
+    // Approximate periods
+    const years = Math.floor(days / 365);
+    days = days % 365;
+    const months = Math.floor(days / 30);
+    days = days % 30;
+    hours = hours % 24;
+
+    const parts: string[] = [];
+    if (years > 0) parts.push(`${years} ${years === 1 ? "Year" : "Years"}`);
+    if (months > 0)
+      parts.push(`${months} ${months === 1 ? "Month" : "Months"}`);
+    if (days > 0) parts.push(`${days} ${days === 1 ? "Day" : "Days"}`);
+    if (hours > 0 || parts.length === 0)
+      parts.push(`${hours} ${hours === 1 ? "Hour" : "Hours"}`);
+
+    return parts.join(", ");
+  };
+
+  const isFlagActive = Boolean((activeVideo as any)?.flagId);
+  const activeFlagSegments = useMemo(() => {
+    if (!isFlagActive || !activeVideo) return [];
+    return sortedVideos.filter((v: any) => v.flagId === (activeVideo as any).flagId);
+  }, [isFlagActive, activeVideo, sortedVideos]);
+
+  const activeFlagDurationSec = useMemo(() => {
+    if (!isFlagActive || !activeVideo) return 0;
+    return (activeVideo as any).flagDuration || activeFlagSegments.reduce((acc, v) => acc + v.duration, 0) || activeVideo.duration;
+  }, [isFlagActive, activeVideo, activeFlagSegments]);
+
+  const activeFlagElapsedSec = useMemo(() => {
+    if (!isFlagActive || !activeVideo) return 0;
+    let elapsed = 0;
+    for (const seg of activeFlagSegments) {
+      if (seg.id === activeVideo.id) {
+        const segElapsed = Math.max(0, Math.min(seg.duration, (currentTimestamp - seg.startTime) / 1000));
+        elapsed += segElapsed;
+        break;
+      } else {
+        elapsed += seg.duration;
+      }
+    }
+    return Math.max(0, Math.min(activeFlagDurationSec, elapsed));
+  }, [isFlagActive, activeVideo, activeFlagSegments, activeFlagDurationSec, currentTimestamp]);
+
+  const activeCurrentSec = isFlagActive
+    ? activeFlagElapsedSec
+    : (activeVideo
+      ? Math.max(
+          0,
+          Math.min(
+            activeVideo.duration,
+            (currentTimestamp - activeVideo.startTime) / 1000,
+          ),
+        )
+      : 0);
+  const activeCurrentFormatted = formatDuration(activeCurrentSec);
+  const activeTotalFormatted = isFlagActive
+    ? `${formatDuration(activeFlagDurationSec)} long`
+    : (activeVideo
+      ? `${formatDuration(activeVideo.duration)} long`
+      : "");
+
+  const continuousDurationSec = continuousMap.totalContig / 1000;
+  const continuousCurrentSec = getCurrentContigTimeMs() / 1000;
+  const continuousCurrentFormatted = formatDuration(continuousCurrentSec);
+  const continuousTotalFormatted = formatDuration(continuousDurationSec);
+
+  const globalDurationSec = durationMs / 1000;
+  const globalCurrentSec =
+    Math.max(0, Math.min(durationMs, currentTimestamp - timeRangeStart)) / 1000;
+  const globalCurrentFormatted = formatDuration(globalCurrentSec);
+  const globalTotalFormatted = `${formatDuration(globalDurationSec)} total`;
+
+  const formatTimelineTime = (ts: number) => {
+    const d = new Date(ts);
+    return d.toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+  };
+
+  const currentInfoSize =
+    infoViewMode === "basic" ? basicInfoSize : detailedInfoSize;
+  const currentInfoPos =
+    infoViewMode === "basic" ? basicInfoPos : detailedInfoPos;
+  const currentIsInfoPinned =
+    infoViewMode === "basic" ? isBasicInfoPinned : isDetailedInfoPinned;
+  const toggleInfoPinned = () => {
+    if (infoViewMode === "basic") setIsBasicInfoPinned(!isBasicInfoPinned);
+    else setIsDetailedInfoPinned(!isDetailedInfoPinned);
+  };
+
+  useEffect(() => {
+    const el = infoPanelRef.current;
+    if (!isInfoPanelOpen || !el) {
+      setInfoPanelRect(null);
+      return;
+    }
+    const updateRect = () => {
+      setInfoPanelRect({ w: el.offsetWidth, h: el.offsetHeight });
+    };
+    updateRect();
+    const observer = new ResizeObserver(updateRect);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isInfoPanelOpen, infoViewMode, activeVideo?.id, currentInfoSize.w, currentInfoSize.h]);
+
+  const clockInTopLeft = isClockOverlayOpen && clockBounds?.isOpen && !clockBounds.isRightSide && clockBounds.top < 220 && clockBounds.left < 360;
+  const ageClockInTopLeft = isAgeClockOverlayOpen && ageClockBounds?.isOpen && !ageClockBounds.isRightSide && ageClockBounds.top < 220 && ageClockBounds.left < 360;
+  const stopwatchInTopLeft = isStopwatchOverlayOpen && stopwatchBounds?.isOpen && !stopwatchBounds.isRightSide && stopwatchBounds.top < 220 && stopwatchBounds.left < 360;
+  const growthChartInTopLeft = isGrowthChartOverlayOpen && growthChartBounds?.isOpen && !growthChartBounds.isRightSide && growthChartBounds.top < 260 && growthChartBounds.left < 460;
+
+  // Fallback if bounds are not yet measured on initial mount
+  let fallbackClockTopLeft = false;
+  let fallbackAgeClockTopLeft = false;
+  let fallbackStopwatchTopLeft = false;
+  if (isClockOverlayOpen && !clockBounds) {
+    try {
+      const sc = safeLocalStorage.getItem("stitch_dvr_hud_position");
+      if (sc) {
+        const p = JSON.parse(sc);
+        if (p.xPercent <= 50 && p.yPercent < 30) fallbackClockTopLeft = true;
+      } else {
+        fallbackClockTopLeft = true;
+      }
+    } catch {
+      fallbackClockTopLeft = true;
+    }
+  }
+  if (isAgeClockOverlayOpen && !ageClockBounds) {
+    try {
+      const sa = safeLocalStorage.getItem("stitch_dvr_age_clock_position") || safeLocalStorage.getItem("stitch_dvr_ageclock_position");
+      if (sa) {
+        const p = JSON.parse(sa);
+        if (p.xPercent <= 50 && p.yPercent < 30) fallbackAgeClockTopLeft = true;
+      }
+    } catch {}
+  }
+  if (isStopwatchOverlayOpen && !stopwatchBounds) {
+    try {
+      const ss = safeLocalStorage.getItem("stitch_dvr_stopwatch_position");
+      if (ss) {
+        const p = JSON.parse(ss);
+        if (p.xPercent <= 50 && p.yPercent < 30) fallbackStopwatchTopLeft = true;
+      }
+    } catch {}
+  }
+
+  let topOffsetLeftPx = 16;
+  if (clockInTopLeft && clockBounds) {
+    topOffsetLeftPx = Math.max(topOffsetLeftPx, clockBounds.bottom + 8);
+  } else if (fallbackClockTopLeft) {
+    topOffsetLeftPx = Math.max(topOffsetLeftPx, 84);
+  }
+  if (ageClockInTopLeft && ageClockBounds) {
+    topOffsetLeftPx = Math.max(topOffsetLeftPx, ageClockBounds.bottom + 8);
+  } else if (fallbackAgeClockTopLeft) {
+    topOffsetLeftPx = Math.max(topOffsetLeftPx, 94);
+  }
+  if (stopwatchInTopLeft && stopwatchBounds) {
+    topOffsetLeftPx = Math.max(topOffsetLeftPx, stopwatchBounds.bottom + 8);
+  } else if (fallbackStopwatchTopLeft) {
+    topOffsetLeftPx = Math.max(topOffsetLeftPx, 94);
+  }
+  if (growthChartInTopLeft && growthChartBounds) {
+    topOffsetLeftPx = Math.max(topOffsetLeftPx, growthChartBounds.bottom + 8);
+  }
+
+  let leftOffsetLeftPx = 16;
+  if (isInfoPanelOpen) {
+    const infoW =
+      infoPanelRect?.w ??
+      (infoViewMode === "basic"
+        ? Math.max(290, basicInfoSize.w || 290)
+        : detailedInfoSize.w || 400);
+    const infoH =
+      infoPanelRect?.h ??
+      (infoViewMode === "basic"
+        ? basicInfoSize.h || 180
+        : detailedInfoSize.h || 360);
+    const barW = 224;
+    const barH = 40;
+    const infoLeft = currentInfoPos.x;
+    const infoTop = currentInfoPos.y;
+    const infoRight = infoLeft + infoW;
+    const infoBottom = infoTop + infoH;
+
+    const overlapsHoriz =
+      infoLeft < leftOffsetLeftPx + barW && infoRight > leftOffsetLeftPx - 4;
+    const overlapsVert =
+      infoTop < topOffsetLeftPx + barH && infoBottom > topOffsetLeftPx - 4;
+
+    if (overlapsHoriz && overlapsVert) {
+      const vpWidth =
+        videoViewportRef.current?.clientWidth ||
+        (typeof window !== "undefined" ? window.innerWidth : 1200);
+      const vpHeight =
+        videoViewportRef.current?.clientHeight ||
+        (typeof window !== "undefined" ? window.innerHeight : 720);
+      const shiftedRightX = infoRight + 12;
+      if (shiftedRightX + barW < vpWidth - 240) {
+        leftOffsetLeftPx = shiftedRightX;
+      } else {
+        topOffsetLeftPx = Math.min(Math.max(16, vpHeight - 56), infoBottom + 8);
+      }
+    }
+  }
+
+  const currentScrubRangeText = useMemo(() => {
+    const visibleSpan = continuousZoomState ? continuousZoomState.spanContig : Math.max(1000, continuousMap.totalContig);
+    const curFps = (activeVideo?.fps && activeVideo.fps > 0) ? activeVideo.fps : (activeFpsRef.current || 30);
+    return formatRangeSpan(visibleSpan, curFps);
+  }, [continuousZoomState, continuousMap.totalContig, activeVideo]);
+
+  const gw = Math.max(globalWidth || 600, 100);
+  const baseMinPct = (minScrubThumbnailSize / gw) * 100;
+  const adaptiveMinPct = Math.max(baseMinPct, (1 / thumbnailLimit) * 100);
+  const isLimitHit = adaptiveMinPct > baseMinPct;
+
+  useEffect(() => {
+    if (isLimitHit && !acknowledgedLimit) {
+      setCurrentLimitHit(true);
+    } else if (!isLimitHit) {
+      setCurrentLimitHit(false);
+      setAcknowledgedLimit(false);
+    }
+  }, [isLimitHit, acknowledgedLimit]);
+
+  // V22.7: Calculate real-time Flag & Loop stats for accurate progress bar display and scrubbing
+  const flagLoopStats = useMemo(() => {
+    if (!activeFlagPlayback || !activeFlagPlayback.flags || activeFlagPlayback.flags.length === 0) {
+      return null;
+    }
+    const flags = activeFlagPlayback.flags;
+    const totalFlags = flags.length;
+    const totalLoopDurationSec = flags.reduce((sum, f) => sum + (f.duration || 0), 0);
+
+    const currentFlagId = (activeVideo as any)?.flagId || activeFlagPlayback.activeFlag?.id;
+    let curFlagIndex = flags.findIndex((f) => f.id === currentFlagId);
+    if (curFlagIndex === -1) {
+      curFlagIndex = Math.min(activeFlagPlayback.currentIndex || 0, totalFlags - 1);
+    }
+    const currentFlag = flags[curFlagIndex] || activeFlagPlayback.activeFlag;
+
+    // Calculate elapsed time within current flag
+    const flagSegments = sortedVideos.filter((v) => (v as any).flagId === currentFlag?.id);
+    let flagElapsedSec = 0;
+    if (flagSegments.length > 0) {
+      const curSegIdx = flagSegments.findIndex((v) => v.id === activeVideo?.id);
+      const priorSegsDuration = flagSegments
+        .slice(0, Math.max(0, curSegIdx))
+        .reduce((acc, s) => acc + (s.duration || 0), 0);
+      const segElapsed = activeVideo
+        ? Math.max(0, Math.min(activeVideo.duration || 0, (currentTimestamp - activeVideo.startTime) / 1000))
+        : 0;
+      flagElapsedSec = Math.max(0, Math.min(currentFlag.duration || 0, priorSegsDuration + segElapsed));
+    } else if (currentFlag) {
+      flagElapsedSec = Math.max(0, Math.min(currentFlag.duration || 0, (currentTimestamp - currentFlag.startMs) / 1000));
+    }
+
+    const priorFlagsDuration = flags
+      .slice(0, curFlagIndex)
+      .reduce((sum, f) => sum + (f.duration || 0), 0);
+    const loopElapsedSec = Math.max(0, Math.min(totalLoopDurationSec, priorFlagsDuration + flagElapsedSec));
+    const loopProgress = totalLoopDurationSec > 0 ? loopElapsedSec / totalLoopDurationSec : 0;
+    const flagProgress = (currentFlag?.duration || 0) > 0 ? flagElapsedSec / currentFlag.duration : 0;
+
+    return {
+      totalFlags,
+      curFlagIndex,
+      currentFlag,
+      flagElapsedSec,
+      flagProgress,
+      totalLoopDurationSec,
+      loopElapsedSec,
+      loopProgress,
+    };
+  }, [activeFlagPlayback, activeVideo, sortedVideos, currentTimestamp]);
+
+  useEffect(() => {
+    if (flagLoopStats && onFlagPlaybackProgressChange) {
+      onFlagPlaybackProgressChange({
+        activeFlagId: flagLoopStats.currentFlag.id,
+        flagElapsedSec: flagLoopStats.flagElapsedSec,
+        flagProgress: flagLoopStats.flagProgress,
+        currentIndex: flagLoopStats.curFlagIndex,
+        totalFlags: flagLoopStats.totalFlags,
+        loopElapsedSec: flagLoopStats.loopElapsedSec,
+        loopTotalSec: flagLoopStats.totalLoopDurationSec,
+        loopProgress: flagLoopStats.loopProgress,
+      });
+    }
+  }, [
+    flagLoopStats?.currentFlag?.id,
+    Math.round((flagLoopStats?.flagElapsedSec || 0) * 10),
+    flagLoopStats?.curFlagIndex,
+  ]);
+
+  const handleSeekLoop = useCallback((targetLoopSec: number) => {
+    if (!activeFlagPlayback || !activeFlagPlayback.flags || activeFlagPlayback.flags.length === 0) return;
+    let acc = 0;
+    for (const flag of activeFlagPlayback.flags) {
+      const fDur = flag.duration || 0;
+      if (acc + fDur >= targetLoopSec || flag === activeFlagPlayback.flags[activeFlagPlayback.flags.length - 1]) {
+        const offsetInFlag = Math.max(0, targetLoopSec - acc);
+        const flagSegments = sortedVideos.filter((v) => (v as any).flagId === flag.id);
+        if (flagSegments.length > 0) {
+          let segAcc = 0;
+          let targetSeg = flagSegments[0];
+          let offsetInSeg = 0;
+          for (const seg of flagSegments) {
+            const sDur = seg.duration || 0;
+            if (segAcc + sDur >= offsetInFlag || seg === flagSegments[flagSegments.length - 1]) {
+              targetSeg = seg;
+              offsetInSeg = Math.max(0, offsetInFlag - segAcc);
+              break;
+            }
+            segAcc += sDur;
+          }
+          const targetTs = targetSeg.startTime + offsetInSeg * 1000;
+          setActiveVideoId(targetSeg.id);
+          currentTimestampRef.current = targetTs;
+          setCurrentTimestamp(targetTs);
+          setGlobalFocusTime(targetTs);
+          if (onActiveVideoChange) {
+            onActiveVideoChange(targetSeg);
+          }
+          pendingJumpRef.current = {
+            timestamp: targetTs,
+            videoId: targetSeg.id,
+            offsetSec: offsetInSeg,
+            reqId: Date.now() + Math.random(),
+            requestedAt: Date.now(),
+            autoPlay: isPlaying,
+            fromSearch: false,
+          };
+          lastJumpTimeRef.current = performance.now();
+          executeJump("loop-bar-seek");
+        }
+        break;
+      }
+      acc += fDur;
+    }
+  }, [activeFlagPlayback, sortedVideos, onActiveVideoChange, isPlaying, executeJump]);
+
+  return (
+    <div
+      ref={playerContainerRef}
+      onMouseMoveCapture={handleFullscreenMouseMove}
+      onWheelCapture={registerPlayerActivity}
+      onPointerDownCapture={registerPlayerActivity}
+      onMouseLeave={() => {
+        lastPointerPosRef.current = null;
+      }}
+      onClick={() => {
+        if (isMobileView && isExpandedMode) {
+          setIsMouseMovingFullscreen((prev) => !prev);
+        }
+      }}
+      onWheel={handleWheelScrub}
+      className={`flex flex-col bg-zinc-950 ${
+        (isClockOverlayOpen && isClockMenuOpen) ||
+        (isAgeClockOverlayOpen && isAgeClockMenuOpen) ||
+        (isStopwatchOverlayOpen && isStopwatchMenuOpen) ||
+        (isGrowthChartOverlayOpen && isGrowthChartMenuOpen) ||
+        isGrowthChartOverlayOpen
+          ? "overflow-visible"
+          : "overflow-hidden"
+      } shadow-2xl transition-all ${
+        isFullWindow
+          ? "fixed inset-0 z-[9999] w-screen h-screen rounded-none border-none"
+          : "h-full rounded-2xl border border-zinc-800"
+      } ${
+        !isPlayerLocked && isExpandedMode && shouldAutoHideControls ? "!cursor-none [&_*]:!cursor-none" : ""
+      } ${isPlayerLocked ? "!cursor-default [&_*]:!cursor-default" : ""}`}
+      style={{
+        cursor: isPlayerLocked ? "default" : (!isPlayerLocked && isExpandedMode && shouldAutoHideControls ? "none" : "auto"),
+      }}
+    >
+      {/* V22.7: Loop / Flag Playback Notification Banner (Auto-hides in fullscreen when scrub bars hide) */}
+      {activeFlagPlayback && flagLoopStats && (
+        <div
+          className={`select-none transition-all duration-300 z-[180] ${
+            isExpandedMode
+              ? `absolute top-3 left-1/2 -translate-x-1/2 max-w-3xl w-[94%] bg-red-950/95 border-2 border-red-600 px-4 py-2 rounded-xl shadow-[0_12px_36px_rgba(0,0,0,0.85)] backdrop-blur-md flex items-center justify-between gap-3 text-white ${
+                  shouldAutoHideControls
+                    ? "opacity-0 pointer-events-none -translate-y-2"
+                    : "opacity-100 pointer-events-auto translate-y-0"
+                }`
+              : "shrink-0 w-full bg-red-950/95 border-b-2 border-red-600 px-4 py-2 flex items-center justify-between gap-3 text-white shadow-[0_4px_16px_rgba(220,38,38,0.4)]"
+          }`}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Left: Indicator & Flag Info */}
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <span className="inline-block w-2.5 h-2.5 rounded-full bg-red-500 animate-ping shrink-0" />
+            <span className="text-xs sm:text-sm font-bold text-red-100 truncate">
+              {forceContinuousPlay ? "Loop Playback" : "Flag Playback"}
+              {flagLoopStats.totalFlags > 1 ? ` (Flag ${flagLoopStats.curFlagIndex + 1} of ${flagLoopStats.totalFlags})` : ""}:{" "}
+              <span className="text-white font-extrabold">{flagLoopStats.currentFlag.title}</span>
+            </span>
+          </div>
+
+          {/* Center & Right: Loop Progress Bar + Counters + Cancel */}
+          <div className="flex items-center gap-3 shrink-0">
+            {/* Loop Playback Progress Bar */}
+            <div
+              className="relative w-28 sm:w-44 md:w-56 h-3 bg-red-950/90 rounded-full border border-red-600/80 overflow-hidden shadow-inner cursor-pointer hover:border-red-400 transition-colors"
+              title={`Loop Progress: ${flagLoopStats.loopElapsedSec.toFixed(1)}s / ${flagLoopStats.totalLoopDurationSec.toFixed(1)}s (${Math.round(flagLoopStats.loopProgress * 100)}%) • Click to scrub across loop`}
+              onClick={(e) => {
+                e.stopPropagation();
+                const rect = e.currentTarget.getBoundingClientRect();
+                const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                handleSeekLoop(ratio * flagLoopStats.totalLoopDurationSec);
+              }}
+            >
+              {/* Animated Progress Fill */}
+              <div
+                className="h-full bg-gradient-to-r from-red-500 via-amber-400 to-red-300 transition-all duration-75"
+                style={{ width: `${Math.min(100, Math.max(0, flagLoopStats.loopProgress * 100))}%` }}
+              />
+              {/* Flag boundary ticks for multiple flags */}
+              {flagLoopStats.totalFlags > 1 && (() => {
+                let acc = 0;
+                return activeFlagPlayback.flags.slice(0, -1).map((f: any, idx: number) => {
+                  acc += f.duration || 0;
+                  const pct = (acc / flagLoopStats.totalLoopDurationSec) * 100;
+                  return (
+                    <div
+                      key={`tick_${idx}`}
+                      className="absolute top-0 bottom-0 w-0.5 bg-black/80 pointer-events-none"
+                      style={{ left: `${pct}%` }}
+                    />
+                  );
+                });
+              })()}
+            </div>
+
+            {/* Time Display */}
+            <div className="flex items-center gap-1.5 text-xs font-mono font-bold text-red-200">
+              <span>
+                {flagLoopStats.loopElapsedSec.toFixed(1)}s / {flagLoopStats.totalLoopDurationSec.toFixed(1)}s
+              </span>
+              {flagLoopStats.totalFlags > 1 && (
+                <span className="text-[10px] text-red-300/80 font-normal hidden lg:inline">
+                  (Flag: {flagLoopStats.flagElapsedSec.toFixed(1)}s/{flagLoopStats.currentFlag.duration.toFixed(1)}s)
+                </span>
+              )}
+            </div>
+
+            {/* Cancel Button */}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setIsPlaying(false);
+                const activeEl = activeVideoIndex === 1 ? videoRef1.current : videoRef2.current;
+                if (activeEl && !activeEl.paused) {
+                  activeEl.pause();
+                }
+                if (onCancelFlagPlayback) {
+                  onCancelFlagPlayback();
+                }
+              }}
+              className="px-3 py-1 rounded-md bg-red-600 hover:bg-red-500 active:scale-95 text-white font-bold text-xs uppercase tracking-wider shadow-md transition-all cursor-pointer border border-red-400/50"
+              title="Stop flag playback and return to previous view"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Video Viewport - Default browser context menu preserved for Chromecast / native features */}
+      <div
+        ref={videoViewportRef}
+        className={`flex-grow min-h-0 bg-black relative flex items-center justify-center ${
+          (isClockOverlayOpen && isClockMenuOpen) ||
+          (isAgeClockOverlayOpen && isAgeClockMenuOpen) ||
+          (isStopwatchOverlayOpen && isStopwatchMenuOpen) ||
+          (isGrowthChartOverlayOpen && isGrowthChartMenuOpen) ||
+          isPicturePopoverOpen
+            ? "z-[160] overflow-visible"
+            : isGrowthChartOverlayOpen
+            ? "overflow-visible"
+            : "overflow-hidden"
+        }`}
+        onMouseMove={(e) => {
+          hoverPosRef.current = { clientX: e.clientX, clientY: e.clientY };
+        }}
+        onMouseLeave={() => {
+          hoverPosRef.current = null;
+        }}
+        onClick={(e) => {
+          if (hasActivelyPannedRef.current) return;
+          // Ignore clicks on buttons, inputs, interactive controls, and overlay HUDs (stopwatch, clock, age clock, growth chart)
+          const target = e.target as HTMLElement | null;
+          if (
+            target &&
+            target.closest(
+              "button, input, select, textarea, label, [data-interactive], [data-picture-mode-ui], [data-picture-mode-trigger], [data-stopwatch-interactive], [data-growth-interactive], .no-drag-stopwatch, .stopwatch-hud, .group\\/stopwatch, .no-drag-clock, .group\\/clock, .no-drag-age-clock, .group\\/ageclock, .growth-hud, .group\\/growth"
+            )
+          ) {
+            return;
+          }
+          // Provide a bottom buffer zone of 100px from the bottom container boundary so scrolling/scrubbing
+          // or bottom control actions don't trigger accidental video pause/play toggles.
+          const rect = e.currentTarget.getBoundingClientRect();
+          const clickYFromBottom = rect.bottom - e.clientY;
+          if (clickYFromBottom < 100) {
+            return;
+          }
+          if (e.detail === 1) {
+            clickTimeoutRef.current = setTimeout(() => {
+              if (activeVideo) {
+                setIsPlaying((prev) => !prev);
+              }
+            }, 250);
+          } else if (e.detail === 2) {
+            if (clickTimeoutRef.current) {
+              clearTimeout(clickTimeoutRef.current);
+            }
+            toggleFullscreen();
+          }
+        }}
+      >
+        {(!videos || videos.length === 0) && (
+          <div
+            id="player-idle-container"
+            className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-zinc-950 text-white p-8"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-16 h-16 bg-zinc-900 rounded-full flex items-center justify-center mb-6 border border-zinc-800 shadow-inner">
+              <FolderOpen className="w-8 h-8 text-zinc-500 animate-pulse" />
+            </div>
+            <h1 className="text-xl font-medium tracking-tight mb-2 text-zinc-300">
+              {searchQuery ? `No files matching "${searchQuery}"` : "Stitch DVR Player: Idle"}
+            </h1>
+            <p className="text-zinc-500 text-sm mb-6 leading-relaxed max-w-sm text-center">
+              {searchQuery ? (
+                <>
+                  No media files match your current search query. Try searching for a different keyword or clear the search filter.
+                </>
+              ) : (
+                <>
+                  No files are loaded into the Player. Go to the{" "}
+                  <span className="font-semibold text-zinc-400">Albums</span> tab to
+                  select and open an album, or import a media folder.
+                </>
+              )}
+            </p>
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={handleClearSearch}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-mono font-medium rounded-lg transition-all cursor-pointer shadow-sm active:scale-95"
+              >
+                Clear Search Filter
+              </button>
+            )}
+          </div>
+        )}
+        {playbackIndicator && (
+          <div className="absolute inset-0 z-40 flex items-center justify-center pointer-events-none">
+            <div className="bg-black/40 backdrop-blur-sm p-6 rounded-full flex items-center justify-center animate-pop">
+              {playbackIndicator === "play" ? (
+                <Play className="w-16 h-16 text-white fill-current opacity-90" />
+              ) : (
+                <Pause className="w-16 h-16 text-white fill-current opacity-90" />
+              )}
+            </div>
+          </div>
+        )}
+
+        {castStatus === "connected" && (
+          <div
+            className="absolute inset-0 bg-zinc-950/95 z-20 flex flex-col items-center justify-center text-center p-6 select-none pointer-events-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="relative flex items-center justify-center mb-6">
+              <div
+                className="absolute w-24 h-24 rounded-full border border-blue-500/25 animate-ping"
+                style={{ animationDuration: "3s" }}
+              />
+              <div
+                className="absolute w-16 h-16 rounded-full border border-blue-500/40 animate-ping"
+                style={{ animationDuration: "2s" }}
+              />
+              <div className="w-14 h-14 rounded-full bg-blue-600/10 flex items-center justify-center border border-blue-500/30 shrink-0 shadow-[0_0_20px_rgba(59,130,246,0.2)]">
+                {castServiceType === "AirPlay" ? (
+                  <Airplay className="w-6 h-6 text-orange-400 animate-pulse" />
+                ) : (
+                  <Cast className="w-6 h-6 text-blue-400 animate-pulse" />
+                )}
+              </div>
+            </div>
+
+            <h4 className="text-white text-base sm:text-lg font-bold tracking-tight">
+              Active Casting Stream to Screen
+            </h4>
+            <p className="text-zinc-400 text-xs sm:text-sm mt-1.5 max-w-sm">
+              Playing continuous vacation footage on{" "}
+              <strong className="text-blue-300">
+                {currentCastDevice || "External Display"}
+              </strong>
+              !
+            </p>
+            <div className="mt-4 flex flex-col items-center gap-2">
+              <div className="flex items-center gap-2 bg-zinc-900 border border-zinc-800 px-3 py-1.5 rounded-lg text-[10px] sm:text-xs">
+                <span className="inline-block w-2 h-2 rounded-full bg-green-400 animate-pulse shrink-0" />
+                <span className="text-zinc-300 font-mono">
+                  Connected & Streaming Media Content
+                </span>
+              </div>
+              <button
+                onClick={handleDisconnectCast}
+                className="mt-3 text-red-400 hover:text-red-300 hover:underline font-medium text-xs pointer-events-auto cursor-pointer"
+              >
+                Disconnect cast link
+              </button>
+            </div>
+          </div>
+        )}
+
+        {isMobileView && !isPlaying && activeVideo && !isPhoto(activeVideo.file as unknown as File) && (
+          <div
+            className="absolute inset-0 z-30 flex items-center justify-center bg-black/40"
+            style={{ pointerEvents: "none" }}
+          >
+            <div className="w-16 h-16 bg-white/20 backdrop-blur-sm rounded-full flex items-center justify-center border border-white/30 shadow-[0_0_20px_rgba(0,0,0,0.5)]">
+               <Play className="w-8 h-8 text-white fill-current ml-1" />
+            </div>
+          </div>
+        )}
+
+        {activeVideo ? (
+          <>
+            {isPhoto(activeVideo.file as unknown as File) ? (
+              <img
+                ref={assignPhotoImgRef}
+                src={getFileUrl(activeVideo.file as unknown as File)}
+                className={`w-full h-full object-contain ${videoZoom > 1 ? "cursor-move" : "cursor-grab active:cursor-grabbing"}`}
+                style={{
+                  transform: `translate(${videoPan.x}px, ${videoPan.y}px) scale(${videoZoom}) rotate(${activeVideo?.rotation || 0}deg)`,
+                  filter:
+                    !webglAvailable && !isOriginalBypass && isPictureAdjustmentActive
+                      ? buildCssFilterFallback(activeShaderSettings)
+                      : undefined,
+                  transition: "none",
+                  transitionDuration: "0s",
+                  transitionProperty: "none",
+                }}
+                onLoad={() => setMediaMountTick((t) => t + 1)}
+                draggable={videoZoom === 1}
+                onDragStart={(e) => {
+                  if (videoZoom === 1) handleVideoDragStart(e, activeVideo);
+                  else e.preventDefault();
+                }}
+                onMouseDown={handleVideoMouseDown}
+              />
+            ) : (
+              <div
+                className="absolute inset-0 w-full h-full overflow-hidden"
+              >
+                <video
+                  ref={assignVideoRef1}
+                  className={`absolute inset-0 w-full h-full object-contain ${videoZoom > 1 ? "cursor-move" : "cursor-grab active:cursor-grabbing"} ${codecWarning ? "opacity-0" : ""}`}
+                  style={{
+                    transform: `translate(${videoPan.x}px, ${videoPan.y}px) scale(${videoZoom}) rotate(${activeVideo?.rotation || 0}deg)`,
+                    filter:
+                      (!webglAvailable || webglSurfaceBypassed) &&
+                      !isOriginalBypass &&
+                      isPictureAdjustmentActive
+                        ? buildCssFilterFallback(activeShaderSettings)
+                        : undefined,
+                    transition: "none",
+                    transitionDuration: "0s",
+                    transitionProperty: "none",
+                    visibility: activeVideoIndex === 1 ? "visible" : "hidden",
+                    opacity: activeVideoIndex === 1 ? 1 : 0,
+                    pointerEvents: activeVideoIndex === 1 ? "auto" : "none",
+                    zIndex: activeVideoIndex === 1 ? 10 : 1,
+                  }}
+                  playsInline
+                  draggable={videoZoom === 1}
+                  onDragStart={(e) => {
+                    if (videoZoom === 1) handleVideoDragStart(e, activeVideo);
+                    else e.preventDefault();
+                  }}
+                  onMouseDown={handleVideoMouseDown}
+                  onLoadedMetadata={() => handleLoadedMetadataForIndex(1)}
+                  onLoadedData={() => handleLoadedDataForIndex(1)}
+                  onCanPlay={() => handleLoadedDataForIndex(1)}
+                  onResize={() => handleResizeForIndex(1)}
+                  onError={() => handleVideoError(1)}
+                  onPlaying={() => handlePlayingForIndex(1)}
+                  onSeeked={() => handleSeekedForIndex(1)}
+                  onEnded={() => {
+                    if (searchPlaybackRef.current?.active) {
+                      handleSearchVideoEnded(searchPlaybackRef.current.videoId);
+                    } else if (isPlaying) {
+                      const isFlagSegment = (activeVideo as any)?.flagId !== undefined || (activeVideo as any)?.flagStartOffsetSec !== undefined;
+                      if (isFlagSegment) {
+                        const curIdx = sortedVideos.findIndex((v) => v.id === activeVideo?.id);
+                        if (curIdx !== -1 && curIdx + 1 < sortedVideos.length) {
+                          const nextSegment = sortedVideos[curIdx + 1];
+                          setActiveVideoId(nextSegment.id);
+                          currentTimestampRef.current = nextSegment.startTime;
+                          setCurrentTimestamp(nextSegment.startTime);
+                          setGlobalFocusTime(nextSegment.startTime);
+                          if (onActiveVideoChange) {
+                            onActiveVideoChange(nextSegment);
+                          }
+                          pendingJumpRef.current = {
+                            timestamp: nextSegment.startTime,
+                            videoId: nextSegment.id,
+                            offsetSec: 0,
+                            reqId: Date.now() + Math.random(),
+                            requestedAt: Date.now(),
+                            autoPlay: true,
+                            fromSearch: false,
+                          };
+                          lastJumpTimeRef.current = performance.now();
+                          executeJump("stitched-flag-advance");
+                          return;
+                        } else if (forceContinuousPlay && sortedVideos.length > 0) {
+                          const firstSegment = sortedVideos[0];
+                          setActiveVideoId(firstSegment.id);
+                          currentTimestampRef.current = firstSegment.startTime;
+                          setCurrentTimestamp(firstSegment.startTime);
+                          setGlobalFocusTime(firstSegment.startTime);
+                          if (onActiveVideoChange) {
+                            onActiveVideoChange(firstSegment);
+                          }
+                          pendingJumpRef.current = {
+                            timestamp: firstSegment.startTime,
+                            videoId: firstSegment.id,
+                            offsetSec: 0,
+                            reqId: Date.now() + Math.random(),
+                            requestedAt: Date.now(),
+                            autoPlay: true,
+                            fromSearch: false,
+                          };
+                          lastJumpTimeRef.current = performance.now();
+                          executeJump("stitched-flag-loop");
+                          return;
+                        } else {
+                          // Flag playback sequence ended and loop is OFF: stop at end!
+                          setIsPlaying(false);
+                          if (videoRef1.current && !videoRef1.current.paused) {
+                            videoRef1.current.pause();
+                          }
+                          return;
+                        }
+                      }
+                      const endMs = activeVideo ? activeVideo.startTime + activeVideo.duration * 1000 : 0;
+                      if (endMs > 0) {
+                        reportAdvancedDiagnostic("INFO", "PLAYER", `[NATIVE-ENDED] Video 1 "${activeVideo?.name}" reached native end. Triggering auto-advance.`);
+                        setCurrentTimestamp((prev) => Math.max(prev, endMs + 10));
+                      }
+                    }
+                  }}
+                />
+                <video
+                  ref={assignVideoRef2}
+                  className={`absolute inset-0 w-full h-full object-contain ${videoZoom > 1 ? "cursor-move" : "cursor-grab active:cursor-grabbing"} ${codecWarning || missingFileError ? "opacity-0" : ""}`}
+                  style={{
+                    transform: `translate(${videoPan.x}px, ${videoPan.y}px) scale(${videoZoom}) rotate(${activeVideo?.rotation || 0}deg)`,
+                    filter:
+                      (!webglAvailable || webglSurfaceBypassed) &&
+                      !isOriginalBypass &&
+                      isPictureAdjustmentActive
+                        ? buildCssFilterFallback(activeShaderSettings)
+                        : undefined,
+                    transition: "none",
+                    transitionDuration: "0s",
+                    transitionProperty: "none",
+                    visibility: activeVideoIndex === 2 ? "visible" : "hidden",
+                    opacity: activeVideoIndex === 2 ? 1 : 0,
+                    pointerEvents: activeVideoIndex === 2 ? "auto" : "none",
+                    zIndex: activeVideoIndex === 2 ? 10 : 1,
+                  }}
+                  playsInline
+                  draggable={videoZoom === 1}
+                  onDragStart={(e) => {
+                    if (videoZoom === 1) handleVideoDragStart(e, activeVideo);
+                    else e.preventDefault();
+                  }}
+                  onMouseDown={handleVideoMouseDown}
+                  onLoadedMetadata={() => handleLoadedMetadataForIndex(2)}
+                  onLoadedData={() => handleLoadedDataForIndex(2)}
+                  onCanPlay={() => handleLoadedDataForIndex(2)}
+                  onResize={() => handleResizeForIndex(2)}
+                  onError={() => handleVideoError(2)}
+                  onPlaying={() => handlePlayingForIndex(2)}
+                  onSeeked={() => handleSeekedForIndex(2)}
+                  onEnded={() => {
+                    if (searchPlaybackRef.current?.active) {
+                      handleSearchVideoEnded(searchPlaybackRef.current.videoId);
+                    } else if (isPlaying) {
+                      const isFlagSegment = (activeVideo as any)?.flagId !== undefined || (activeVideo as any)?.flagStartOffsetSec !== undefined;
+                      if (isFlagSegment) {
+                        const curIdx = sortedVideos.findIndex((v) => v.id === activeVideo?.id);
+                        if (curIdx !== -1 && curIdx + 1 < sortedVideos.length) {
+                          const nextSegment = sortedVideos[curIdx + 1];
+                          setActiveVideoId(nextSegment.id);
+                          currentTimestampRef.current = nextSegment.startTime;
+                          setCurrentTimestamp(nextSegment.startTime);
+                          setGlobalFocusTime(nextSegment.startTime);
+                          if (onActiveVideoChange) {
+                            onActiveVideoChange(nextSegment);
+                          }
+                          pendingJumpRef.current = {
+                            timestamp: nextSegment.startTime,
+                            videoId: nextSegment.id,
+                            offsetSec: 0,
+                            reqId: Date.now() + Math.random(),
+                            requestedAt: Date.now(),
+                            autoPlay: true,
+                            fromSearch: false,
+                          };
+                          lastJumpTimeRef.current = performance.now();
+                          executeJump("stitched-flag-advance");
+                          return;
+                        } else if (forceContinuousPlay && sortedVideos.length > 0) {
+                          const firstSegment = sortedVideos[0];
+                          setActiveVideoId(firstSegment.id);
+                          currentTimestampRef.current = firstSegment.startTime;
+                          setCurrentTimestamp(firstSegment.startTime);
+                          setGlobalFocusTime(firstSegment.startTime);
+                          if (onActiveVideoChange) {
+                            onActiveVideoChange(firstSegment);
+                          }
+                          pendingJumpRef.current = {
+                            timestamp: firstSegment.startTime,
+                            videoId: firstSegment.id,
+                            offsetSec: 0,
+                            reqId: Date.now() + Math.random(),
+                            requestedAt: Date.now(),
+                            autoPlay: true,
+                            fromSearch: false,
+                          };
+                          lastJumpTimeRef.current = performance.now();
+                          executeJump("stitched-flag-loop");
+                          return;
+                        } else {
+                          // Flag playback sequence ended and loop is OFF: stop at end!
+                          setIsPlaying(false);
+                          if (videoRef2.current && !videoRef2.current.paused) {
+                            videoRef2.current.pause();
+                          }
+                          return;
+                        }
+                      }
+                      const endMs = activeVideo ? activeVideo.startTime + activeVideo.duration * 1000 : 0;
+                      if (endMs > 0) {
+                        reportAdvancedDiagnostic("INFO", "PLAYER", `[NATIVE-ENDED] Video 2 "${activeVideo?.name}" reached native end. Triggering auto-advance.`);
+                        setCurrentTimestamp((prev) => Math.max(prev, endMs + 10));
+                      }
+                    }
+                  }}
+                />
+              </div>
+            )}
+
+            {/* Real-Time 60fps WebGL Fragment Shader Canvas Overlay */}
+            {!missingFileError && !codecWarning && (
+              <WebGLVideoCanvas
+                sourceElement={
+                  isPhoto(activeVideo.file as unknown as File)
+                    ? photoImgRef.current
+                    : activeVideoIndex === 1
+                      ? videoRef1.current
+                      : videoRef2.current
+                }
+                isPhoto={isPhoto(activeVideo.file as unknown as File)}
+                isPlaying={isPlaying}
+                mediaKey={`${activeVideo.id}_${activeVideoIndex}_${isPhoto(activeVideo.file as unknown as File) ? "img" : "vid"}`}
+                settings={activeShaderSettings}
+                splitScreen={splitScreen}
+                isOriginalBypass={isOriginalBypass}
+                rotation={activeVideo?.rotation || 0}
+                zoom={videoZoom}
+                pan={videoPan}
+                onWebGLStatusChange={setWebglAvailable}
+                onWebGLSurfaceBypassChange={(bypassed, reason) => {
+                  setWebglSurfaceBypassed(bypassed);
+                  if (bypassed && reason && activeVideo) {
+                    reportDiagnostic(
+                      "WARN",
+                      "WEBGL",
+                      `[WEBGL-BYPASS] "${activeVideo.name}": ${reason}`,
+                    );
+                  }
+                }}
+                onChangeSplitPos={(pos) =>
+                  handleUpdateSplitScreen({ pos })
+                }
+              />
+            )}
+
+            {/* Hidden file input for re-linking missing/renamed files */}
+            <input
+              ref={fileRelinkInputRef}
+              type="file"
+              accept="video/*,image/*,.mp4,.mov,.m4v,.mkv,.avi,.webm,.m4s,.jpg,.jpeg,.png,.heic"
+              onChange={handleFileRelinked}
+              className="hidden"
+            />
+
+            {/* Missing or Renamed File Not Found Error Overlay */}
+            {missingFileError && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-zinc-950/90 z-30 select-none animate-fadeIn pointer-events-auto">
+                <div className="w-16 h-16 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center mb-4 text-amber-400 shadow-[0_0_25px_rgba(245,158,11,0.2)]">
+                  <FileQuestion className="w-8 h-8" />
+                </div>
+                <h3 className="text-white text-lg font-semibold mb-1">
+                  File Not Found or Renamed
+                </h3>
+                <p className="text-amber-200/90 text-xs font-mono mb-2 max-w-md bg-zinc-900/90 px-3 py-1.5 rounded-lg border border-zinc-800 break-all">
+                  {missingFileError.video.name}
+                </p>
+                <p className="text-zinc-400 text-xs max-w-md mb-6 leading-relaxed">
+                  {missingFileError.message ||
+                    "This video file could not be opened from disk. If you renamed or moved it after scanning, you can locate it manually or skip it."}
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleLocateFileClick}
+                    className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-medium shadow-md shadow-blue-500/20 transition-all cursor-pointer active:scale-95"
+                    title="Browse disk to re-link renamed or moved file"
+                  >
+                    <FolderSearch className="w-4 h-4" />
+                    <span>Locate File Manually</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSkipMissingFile}
+                    className="flex items-center gap-1.5 px-3.5 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-lg text-xs font-medium border border-zinc-700 transition-all cursor-pointer active:scale-95"
+                    title="Skip to next available video"
+                  >
+                    <StepForward className="w-4 h-4" />
+                    <span>Skip to Next</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleIgnoreMissingFile}
+                    className="flex items-center gap-1.5 px-3.5 py-2 bg-zinc-850 hover:bg-red-950/40 hover:border-red-900/60 hover:text-red-300 text-zinc-400 rounded-lg text-xs font-medium border border-zinc-800 transition-all cursor-pointer active:scale-95"
+                    title="Exclude this file so it will be ignored during playback"
+                  >
+                    <X className="w-4 h-4 text-red-400" />
+                    <span>Ignore & Exclude File</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {codecWarning && !missingFileError && !isPhoto(activeVideo.file as unknown as File) && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center p-8 text-center bg-zinc-900/90 z-20">
+                <AlertTriangle className="w-12 h-12 text-yellow-500 mb-4 animate-bounce" />
+                <h3 className="text-white text-lg font-medium mb-2">
+                  {streamHealthWarning?.videoId === activeVideo.id
+                    ? streamHealthWarning.title
+                    : "Unsupported Video Format (H.265 / HEVC)"}
+                </h3>
+                <p className="text-zinc-400 text-sm max-w-lg mb-3 leading-relaxed">
+                  {streamHealthWarning?.videoId === activeVideo.id
+                    ? streamHealthWarning.details
+                    : "This browser cannot decode this video codec. Use Microsoft Edge with HEVC/Dolby Vision Video Extensions enabled or convert the video."}
+                </p>
+                {streamProbeInfo && activeStreamProbeRef.current?.videoId === activeVideo.id && (
+                  <p className="text-amber-300/90 text-[11px] font-mono bg-zinc-950/80 border border-zinc-800 px-3 py-1.5 rounded-lg mb-5 max-w-lg">
+                    {streamProbeInfo.summary}
+                  </p>
+                )}
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCodecWarning(false);
+                      setStreamHealthWarning(null);
+                      streamRetryAttemptRef.current = { videoId: activeVideo.id, attempt: 0 };
+                      hasVerifiedVideoFramesRef.current = false;
+                      const activeEl = activeVideoIndex === 1 ? videoRef1.current : videoRef2.current;
+                      attemptStreamMimeFallbackOrFail(activeEl, activeVideo, "Manual stream reload");
+                    }}
+                    className="flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-semibold shadow-lg shadow-amber-500/20 transition-all cursor-pointer active:scale-95"
+                  >
+                    <RotateCw className="w-4 h-4" />
+                    <span>Retry Stream</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSkipMissingFile}
+                    className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold shadow-lg shadow-blue-500/25 transition-all cursor-pointer active:scale-95"
+                  >
+                    <StepForward className="w-4 h-4" />
+                    <span>Skip to Next Item</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleIgnoreMissingFile}
+                    className="flex items-center gap-2 px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-xl text-xs font-semibold border border-zinc-700 transition-all cursor-pointer active:scale-95"
+                  >
+                    <X className="w-4 h-4 text-red-400" />
+                    <span>Ignore & Exclude File</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="text-zinc-600 font-mono text-sm flex flex-col items-center">
+            <span className="mb-2 uppercase tracking-widest text-xs opacity-50">
+              Signal Lost
+            </span>
+            No feed available at {formatTimelineTime(currentTimestamp)}
+          </div>
+        )}
+
+        {/* Large Scrubbing HUD Overlay (with mode & drag instructions) */}
+        {scrubHudConfig.showLargeHud && (scrubState || scrubHoldMessage) && (
+          <div
+            className={`absolute ${
+              isExpandedMode
+                ? scrubBarMode === "compact"
+                  ? "bottom-[140px]"
+                  : scrubBarMode === "minimal"
+                  ? "bottom-10"
+                  : scrubBarMode === "basic"
+                  ? "bottom-[250px]"
+                  : "bottom-[420px]"
+                : "bottom-4"
+            } left-1/2 -translate-x-1/2 z-[100] pointer-events-none select-none flex flex-col gap-2.5 border border-white/15 px-4 py-3 rounded-xl shadow-[0_16px_40px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.1)] transition-all duration-300 min-w-[280px]`}
+            style={{
+              backgroundColor: `rgba(0, 0, 0, ${scrubHudConfig.opacity})`,
+              backdropFilter: `blur(${scrubHudConfig.blur}px)`,
+              WebkitBackdropFilter: `blur(${scrubHudConfig.blur}px)`,
+            }}
+          >
+            <div className="flex items-center gap-2.5 w-full">
+              {scrubState && (
+                <span className="relative flex h-2 w-2 shrink-0">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2 bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.8)]"></span>
+                </span>
+              )}
+              <span className="text-zinc-400 text-[10px] font-bold tracking-widest uppercase font-sans">
+                Scrubbing Mode
+              </span>
+              <div className="flex-1 border-b border-white/5 border-dashed" />
+              <span className="text-blue-400 font-mono text-[12px] font-bold flex items-center gap-1.5 whitespace-nowrap">
+                {(() => {
+                  const holdText =
+                    scrubHoldMessage ||
+                    (scrubState?.holdEngaged ? "Hold Engaged" : "");
+                  const speedText =
+                    scrubState?.slowScrubFactor &&
+                    scrubState.slowScrubFactor > 1
+                      ? `Slow x${scrubState.slowScrubFactor}`
+                      : holdText
+                        ? ""
+                        : "Normal Speed";
+                  return [holdText, speedText].filter(Boolean).join(" | ");
+                })()}
+              </span>
+            </div>
+
+            {scrubState && (
+              <div className="flex flex-col gap-2 w-full transition-all duration-300">
+                {/* Visual Bar */}
+                {scrubState.slowScrubFactor > 1 && (
+                  <div className="h-1.5 w-full bg-zinc-800/80 rounded-full overflow-hidden shadow-inner">
+                    <div
+                      className="h-full rounded-full transition-all duration-[50ms] ease-out shadow-[0_0_10px_currentColor]"
+                      style={{
+                        width: `${Math.min(100, Math.max(3, ((scrubState.slowScrubFactor - 1) / Math.max(1, scrubState.maxSlowScrubFactor - 1)) * 100))}%`,
+                        backgroundColor: (() => {
+                          const pct =
+                            (scrubState.slowScrubFactor - 1) /
+                            Math.max(1, scrubState.maxSlowScrubFactor - 1);
+                          if (pct < 0.33) return "#22c55e"; // green-500
+                          if (pct < 0.66) return "#f97316"; // orange-500
+                          return "#ef4444"; // red-500
+                        })(),
+                      }}
+                    />
+                  </div>
+                )}
+
+                {/* Instructions */}
+                {!scrubState.holdEngaged && !scrubHoldMessage && (
+                  <div className="flex flex-col text-[10px] items-center gap-1 mt-1 bg-white/5 rounded-lg border border-white/5 p-2 shadow-inner">
+                    <div className="flex items-center gap-1.5 grayscale opacity-80 hover:grayscale-0 hover:opacity-100 transition-all">
+                      <span className="text-zinc-300 font-bold uppercase tracking-wider">
+                        Drag Up
+                      </span>
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        className="drop-shadow-[0_2px_4px_rgba(0,0,0,0.5)]"
+                      >
+                        <path
+                          d="M12 20V4M12 4L5 11M12 4L19 11"
+                          stroke="currentColor"
+                          strokeWidth="3"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          className="text-blue-400"
+                        />
+                      </svg>
+                      <span className="text-zinc-400 font-medium tracking-wide">
+                        To Slow Scrub
+                      </span>
+                    </div>
+                    <div className="w-4/5 h-px bg-gradient-to-r from-transparent via-white/10 to-transparent"></div>
+                    <div className="flex items-center gap-1.5 opacity-60 hover:opacity-100 transition-all">
+                      <span className="text-zinc-300 font-bold uppercase tracking-wider">
+                        Drag Down
+                      </span>
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        className="drop-shadow-[0_2px_4px_rgba(0,0,0,0.5)]"
+                      >
+                        <path
+                          d="M12 4V20M12 20L5 13M12 20L19 13"
+                          stroke="currentColor"
+                          strokeWidth="3"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          className="text-purple-400"
+                        />
+                      </svg>
+                      <span className="text-zinc-400 font-medium tracking-wide">
+                        For Scrub Hold
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Compact Speed Rate HUD Badge */}
+        {scrubHudConfig.showCompactRateHud && !scrubHudConfig.showLargeHud && (scrubState || scrubHoldMessage) && (
+          <div
+            className={`absolute ${
+              isExpandedMode
+                ? scrubBarMode === "compact"
+                  ? "bottom-[140px]"
+                  : scrubBarMode === "minimal"
+                  ? "bottom-10"
+                  : scrubBarMode === "basic"
+                  ? "bottom-[250px]"
+                  : "bottom-[420px]"
+                : "bottom-4"
+            } left-1/2 -translate-x-1/2 z-[100] pointer-events-none select-none flex items-center gap-2 border border-blue-500/30 px-3.5 py-1.5 rounded-full shadow-[0_12px_32px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.15)] transition-all duration-300 font-mono text-xs font-bold`}
+            style={{
+              backgroundColor: `rgba(0, 0, 0, ${Math.max(0.6, scrubHudConfig.opacity + 0.35)})`,
+              backdropFilter: `blur(${scrubHudConfig.blur}px)`,
+              WebkitBackdropFilter: `blur(${scrubHudConfig.blur}px)`,
+            }}
+          >
+            <span className="relative flex h-2 w-2 shrink-0">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.8)]"></span>
+            </span>
+            <span className="text-zinc-300 text-[11px] uppercase tracking-wider font-semibold">Rate:</span>
+            <span className="text-emerald-400 text-xs font-bold">
+              {(() => {
+                if (scrubState?.slowScrubFactor && scrubState.slowScrubFactor > 1) {
+                  return `1/${scrubState.slowScrubFactor}x Speed`;
+                }
+                if (scrubHoldMessage) return scrubHoldMessage;
+                return "1.0x Speed";
+              })()}
+            </span>
+          </div>
+        )}
+
+        {/* Top Left Icon Controls Bar (ALWAYS Visible, moves around like Top Right buttons) */}
+        <div
+          data-font-group="player_overlays"
+          className="absolute flex items-center gap-2 z-30 transition-all duration-300 font-group-hover-highlight"
+          style={{
+            left: `${leftOffsetLeftPx}px`,
+            top: `${topOffsetLeftPx}px`,
+            opacity:
+              isPlayerLocked || shouldAutoHideControls
+                ? 0
+                : 1,
+            pointerEvents:
+              isPlayerLocked || shouldAutoHideControls
+                ? "none"
+                : "auto",
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            onClick={() => handleToggleInfoPanel(!isInfoPanelOpen)}
+            className={`p-2 rounded backdrop-blur-sm border transition-colors flex items-center justify-center cursor-pointer ${
+              isInfoPanelOpen
+                ? "bg-blue-600/80 border-blue-400 text-white shadow-[0_0_10px_rgba(59,130,246,0.4)]"
+                : "bg-black/60 hover:bg-black/80 text-zinc-300 hover:text-white border-zinc-800"
+            }`}
+            title={isInfoPanelOpen ? "Hide Video Information Panel" : "Show Video Information & Pivot Controls"}
+          >
+            <Info className="w-4 h-4" />
+          </button>
+          <button
+            onClick={() => setIsClockOverlayOpen((prev) => !prev)}
+            className={`p-2 rounded backdrop-blur-sm border transition-colors flex items-center justify-center cursor-pointer ${
+              isClockOverlayOpen
+                ? "bg-blue-600/80 border-blue-400 text-white shadow-[0_0_10px_rgba(59,130,246,0.4)]"
+                : "bg-black/60 hover:bg-black/80 text-zinc-300 hover:text-white border-zinc-800"
+            }`}
+            title={isClockOverlayOpen ? "Hide Date & Time Overlay" : "Show Elegant Date & Time Overlay"}
+          >
+            <Clock className="w-4 h-4" />
+          </button>
+          <button
+            onClick={() => setIsAgeClockOverlayOpen((prev) => !prev)}
+            className={`p-2 rounded backdrop-blur-sm border transition-colors flex items-center justify-center cursor-pointer ${
+              isAgeClockOverlayOpen
+                ? "bg-emerald-600/80 border-emerald-400 text-white shadow-[0_0_10px_rgba(16,185,129,0.4)]"
+                : "bg-black/60 hover:bg-black/80 text-zinc-300 hover:text-white border-zinc-800"
+            }`}
+            title={isAgeClockOverlayOpen ? "Hide Age Clock Overlay" : "Show Age Clock Overlay (Birthdays & Object Ages)"}
+          >
+            <Hourglass className="w-4 h-4 text-emerald-400" />
+          </button>
+          <button
+            onClick={() => {
+              const nextState = !isGrowthChartOverlayOpen;
+              setIsGrowthChartOverlayOpen(nextState);
+              safeLocalStorage.setItem("stitch_dvr_growth_chart_overlay_open", String(nextState));
+
+              if (nextState) {
+                // If unhiding, check if any members are currently configured with showGrowthChart: true
+                try {
+                  const saved = safeLocalStorage.getItem("stitch_dvr_age_clock_members");
+                  const list = saved ? JSON.parse(saved) : DEFAULT_SUBJECTS;
+                  if (Array.isArray(list) && list.length > 0) {
+                    const enabledMembers = list.filter(
+                      (s: any) => (s.category === "person" || s.category === "child") && s.showGrowthChart
+                    );
+                    // If no members are configured yet in clean state, enable first eligible person/child so a graph pops up
+                    if (enabledMembers.length === 0) {
+                      const firstEligible = list.find((s: any) => s.category === "person" || s.category === "child");
+                      if (firstEligible) {
+                        const finalList = list.map((s: any) =>
+                          s.id === firstEligible.id ? { ...s, showGrowthChart: true } : s
+                        );
+                        safeLocalStorage.setItem("stitch_dvr_age_clock_members", JSON.stringify(finalList));
+                        window.dispatchEvent(new CustomEvent("stitch-dvr-age-clock-updated"));
+                      }
+                    }
+                  }
+                } catch {}
+                window.dispatchEvent(new CustomEvent("stitch-growth-overlay-toggled", { detail: { open: true } }));
+              } else {
+                // When hiding, leave the checked on/off configuration in the Member List completely intact!
+                window.dispatchEvent(new CustomEvent("stitch-growth-overlay-toggled", { detail: { open: false } }));
+              }
+            }}
+            className={`p-2 rounded backdrop-blur-sm border transition-colors flex items-center justify-center cursor-pointer ${
+              isGrowthChartOverlayOpen
+                ? "bg-pink-600/80 border-pink-400 text-white shadow-[0_0_10px_rgba(236,72,153,0.4)]"
+                : "bg-black/60 hover:bg-black/80 text-zinc-300 hover:text-white border-zinc-800"
+            }`}
+            title={isGrowthChartOverlayOpen ? "Hide Growth Tracking Graphs (Preserves Member Settings)" : "Show Growth Tracking Graphs (As Configured in Member List)"}
+          >
+            <TrendingUp className="w-4 h-4 text-pink-400" />
+          </button>
+          <button
+            onClick={() => setIsStopwatchOverlayOpen((prev) => !prev)}
+            className={`p-2 rounded backdrop-blur-sm border transition-colors flex items-center justify-center cursor-pointer ${
+              isStopwatchOverlayOpen
+                ? "bg-amber-500/80 border-amber-300 text-black font-bold shadow-[0_0_10px_rgba(245,158,11,0.4)]"
+                : "bg-black/60 hover:bg-black/80 text-zinc-300 hover:text-white border-zinc-800"
+            }`}
+            title={isStopwatchOverlayOpen ? "Hide Stopwatch / Lab Timer Overlay" : "Show Stopwatch / Lab Timer (Precision Experiment & Event Timing)"}
+          >
+            <Timer className="w-4 h-4 text-amber-400" />
+          </button>
+        </div>
+
+        {/* Video Information Panel Overlay */}
+        {isInfoPanelOpen && (
+          <div
+            ref={infoPanelRef}
+            className={`absolute z-[100] font-mono select-none ${isDraggingInfo ? "" : "transition-all duration-300"}`}
+            style={{
+              top: `${currentInfoPos.y}px`,
+              left: `${currentInfoPos.x}px`,
+              opacity:
+                isPlayerLocked ||
+                (shouldAutoHideControls && !currentIsInfoPinned)
+                  ? 0
+                  : 1,
+              pointerEvents:
+                isPlayerLocked ||
+                (shouldAutoHideControls && !currentIsInfoPinned)
+                  ? "none"
+                  : "auto",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {infoViewMode === "basic" ? (
+              <div
+                data-font-group="hud_video_info"
+                className={`flex flex-col relative select-text font-mono leading-relaxed group font-group-hover-highlight ${
+                  shouldAutoHideControls && currentIsInfoPinned
+                    ? "bg-transparent border-transparent pointer-events-none"
+                    : "bg-black/90 rounded-lg border border-zinc-800 backdrop-blur-md shadow-2xl"
+                }`}
+                style={{
+                  width: "max-content",
+                  height: currentInfoSize.h || "auto",
+                  maxHeight: `calc(100% - ${isExpandedMode ? lowerPanelHeight : 0}px - ${currentInfoPos.y}px - 16px)`,
+                  overflowY: "auto",
+                  padding: `${Math.max(14, 14 * (currentInfoSize.w / 290))}px`,
+                  gap: `${Math.max(8, 8 * (currentInfoSize.w / 290))}px`,
+                }}
+              >
+                <div
+                  className={`flex items-center justify-between pb-1.5 flex-row cursor-move ${
+                    shouldAutoHideControls && currentIsInfoPinned
+                      ? "hidden"
+                      : "border-b border-zinc-800/80"
+                  }`}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setIsDraggingInfo(true);
+                    infoDragRef.current = {
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      startPosX: currentInfoPos.x,
+                      startPosY: currentInfoPos.y,
+                    };
+                  }}
+                >
+                  <span className="text-white font-semibold flex items-center gap-1.5 uppercase text-xs">
+                    <Info className="w-3.5 h-3.5 text-blue-400" /> Information
+                  </span>
+                  <div
+                    className="flex items-center gap-1.5 flex-row cursor-auto ml-auto"
+                    onMouseDown={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      onClick={() => {
+                        setDetailedInfoPos(currentInfoPos);
+                        setInfoViewMode("full");
+                      }}
+                      className="flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold bg-blue-500/20 hover:bg-blue-500/35 border border-blue-500/40 text-blue-300 hover:text-white transition-all shadow-sm cursor-pointer"
+                      title="View Advanced Technical Metadata, Codecs & Details"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-blue-400" />
+                      <span>Advanced Info</span>
+                    </button>
+                    <button
+                      onClick={toggleInfoPinned}
+                      className={`${currentIsInfoPinned ? "text-blue-400 bg-blue-500/20" : "text-zinc-500 hover:text-zinc-300"} p-1 rounded transition-all cursor-pointer`}
+                      title="Pin overlay during idle fullscreen"
+                    >
+                      {currentIsInfoPinned ? (
+                        <Pin className="w-3.5 h-3.5" />
+                      ) : (
+                        <PinOff className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                    <button
+                      onClick={() => handleToggleInfoPanel(false)}
+                      className="text-zinc-500 hover:text-white p-1 rounded transition-all hover:bg-white/10 cursor-pointer ml-0.5"
+                      title="Close Information Panel"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+                {activeVideo ? (
+                  <div
+                    className={`flex flex-col gap-1.5 select-text ${
+                      shouldAutoHideControls && currentIsInfoPinned
+                        ? "*:text-shadow-outline"
+                        : ""
+                    }`}
+                  >
+                    <div className="flex flex-col gap-0.5">
+                      <span
+                        className={`font-medium break-all selection:bg-blue-600/30 select-all ${
+                          shouldAutoHideControls && currentIsInfoPinned
+                            ? "text-white drop-shadow-[0_1px_1px_rgba(0,0,0,1)] [-webkit-text-stroke:1px_rgba(0,0,0,0.8)]"
+                            : "text-white"
+                        }`}
+                        style={{
+                          fontSize:
+                            shouldAutoHideControls && currentIsInfoPinned
+                              ? `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${16 * (currentInfoSize.w / 290)}px * var(--stitch-font-scale, 1)))`
+                              : `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${12 * (currentInfoSize.w / 290)}px * var(--stitch-font-scale, 1)))`,
+                        }}
+                        title={activeVideo.name}
+                      >
+                        {activeVideo.name}
+                      </span>
+                    </div>
+                    {getParentDirectory(activeVideo) && (
+                      <div className="leading-tight">
+                        <span
+                          className={`font-medium break-all selection:bg-blue-600/30 select-all ${
+                            shouldAutoHideControls && currentIsInfoPinned
+                              ? "text-white drop-shadow-[0_1px_1px_rgba(0,0,0,1)] [-webkit-text-stroke:1px_rgba(0,0,0,0.8)]"
+                              : "text-zinc-300"
+                          }`}
+                          style={{
+                            fontSize:
+                              shouldAutoHideControls && currentIsInfoPinned
+                                ? `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${16 * (currentInfoSize.w / 290)}px * var(--stitch-font-scale, 1)))`
+                                : `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${12 * (currentInfoSize.w / 290)}px * var(--stitch-font-scale, 1)))`,
+                          }}
+                          title={formatWindowsPath(getParentDirectory(activeVideo))}
+                        >
+                          {formatFolderDisplay(getParentDirectory(activeVideo), 45)}
+                        </span>
+                      </div>
+                    )}
+                    <div
+                      className={`mt-0.5 ${
+                        shouldAutoHideControls && currentIsInfoPinned
+                          ? "text-zinc-200 drop-shadow-[0_1px_1px_rgba(0,0,0,1)] [-webkit-text-stroke:1px_rgba(0,0,0,0.8)]"
+                          : "text-zinc-405"
+                      }`}
+                      style={{
+                        fontSize:
+                          shouldAutoHideControls && currentIsInfoPinned
+                            ? `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${14 * (currentInfoSize.w / 290)}px * var(--stitch-font-scale, 1)))`
+                            : `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * (currentInfoSize.w / 290)}px * var(--stitch-font-scale, 1)))`,
+                      }}
+                    >
+                      {new Date(currentTimestamp).toLocaleString("en-US", {
+                        month: "short",
+                        day: "numeric",
+                        year: "numeric",
+                        hour: "numeric",
+                        minute: "2-digit",
+                        second: "2-digit",
+                        hour12: true,
+                      })}
+                    </div>
+
+                    {/* Resizer Handle */}
+                    {!(shouldAutoHideControls && currentIsInfoPinned) && (
+                      <div
+                        className="absolute bottom-0 right-0 w-4 h-4 cursor-se-resize flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setIsResizingInfo(true);
+                          infoResizeRef.current = {
+                            startX: e.clientX,
+                            startY: e.clientY,
+                            startWidth: currentInfoSize.w,
+                            startHeight: currentInfoSize.h || 0,
+                          };
+                        }}
+                      >
+                        <div className="w-2 h-2 border-r-2 border-b-2 border-zinc-600 rounded-sm" />
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="text-zinc-500 italic">
+                    No media currently loaded
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div
+                data-font-group="hud_video_info"
+                className={`bg-black/90 text-zinc-300 rounded-lg border border-zinc-800 backdrop-blur-md flex flex-col shadow-2xl relative select-text font-mono leading-relaxed group font-group-hover-highlight ${
+                  shouldAutoHideControls && currentIsInfoPinned
+                    ? "bg-transparent border-transparent pointer-events-none"
+                    : ""
+                }`}
+                style={{
+                  width: currentInfoSize.w,
+                  height: currentInfoSize.h || "auto",
+                  maxHeight: `calc(100% - ${isExpandedMode ? lowerPanelHeight : 0}px - ${currentInfoPos.y}px - 16px)`,
+                  overflowY: "auto",
+                  padding: `${Math.max(16, 16 * (currentInfoSize.w / 320))}px`,
+                  gap: `${Math.max(10, 10 * (currentInfoSize.w / 320))}px`,
+                  fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${11 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                }}
+              >
+                <div
+                  className={`flex items-center justify-between pb-1.5 cursor-move ${
+                    shouldAutoHideControls && currentIsInfoPinned
+                      ? "hidden"
+                      : "border-b border-zinc-800"
+                  }`}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setIsDraggingInfo(true);
+                    infoDragRef.current = {
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      startPosX: currentInfoPos.x,
+                      startPosY: currentInfoPos.y,
+                    };
+                  }}
+                >
+                  <span
+                    className={`text-white font-semibold flex items-center gap-1.5 uppercase ${
+                      shouldAutoHideControls && currentIsInfoPinned
+                        ? "hidden"
+                        : ""
+                    }`}
+                    style={{ fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${12 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))` }}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-blue-400" /> Advanced Information
+                  </span>
+                  <div
+                    className="flex items-center gap-1.5 flex-row cursor-auto ml-auto"
+                    onMouseDown={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      onClick={() => {
+                        setBasicInfoPos(currentInfoPos);
+                        setInfoViewMode("basic");
+                      }}
+                      className="flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white border border-zinc-700 transition-all cursor-pointer"
+                      title="Switch to Basic Information View"
+                    >
+                      <Minimize2 className="w-3.5 h-3.5" />
+                      <span>Basic Info</span>
+                    </button>
+                    <button
+                      onClick={toggleInfoPinned}
+                      className={`${currentIsInfoPinned ? "text-blue-400 bg-blue-500/20" : "text-zinc-500 hover:text-zinc-300"} p-1 rounded transition-all cursor-pointer`}
+                      title="Pin overlay during idle fullscreen"
+                    >
+                      {currentIsInfoPinned ? (
+                        <Pin className="w-3.5 h-3.5" />
+                      ) : (
+                        <PinOff className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                    <button
+                      onClick={() => {
+                        handleToggleInfoPanel(false);
+                        setInfoViewMode("basic");
+                      }}
+                      className="text-zinc-500 hover:text-white p-1 rounded transition-all hover:bg-white/10 cursor-pointer ml-0.5"
+                      title="Close Advanced Information Panel"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+              {activeVideo ? (
+                <div
+                  className={`flex flex-col gap-1.5 ${
+                    shouldAutoHideControls && currentIsInfoPinned
+                      ? "*:text-shadow-outline"
+                      : ""
+                  }`}
+                >
+                  <div className="flex flex-col gap-0.5">
+                    <span
+                      className="text-zinc-500 uppercase font-semibold"
+                      style={{
+                        fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                      }}
+                    >
+                      File Name
+                    </span>
+                    <span className="text-white break-all leading-normal select-all">
+                      <EditableText
+                        value={activeVideo.name}
+                        onSave={(val) => {
+                          if (onUpdateVideo) onUpdateVideo({ ...activeVideo, name: val });
+                        }}
+                      />
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 border-t border-zinc-800/50 pt-1.5">
+                    <div>
+                      <span
+                        className="text-zinc-500 uppercase font-semibold block"
+                        style={{
+                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                        }}
+                      >
+                        Duration
+                      </span>
+                      <span className="text-zinc-200">
+                        <EditableText
+                          value={activeVideo.duration.toString()}
+                          displayValue={formatInfoDuration(activeVideo.duration)}
+                          type="number"
+                          onSave={(val) => {
+                            const num = parseFloat(val);
+                            if (!isNaN(num) && onUpdateVideo) onUpdateVideo({ ...activeVideo, duration: num });
+                          }}
+                        />
+                      </span>
+                    </div>
+                    <div>
+                      <span
+                        className="text-zinc-500 uppercase font-semibold block"
+                        style={{
+                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                        }}
+                      >
+                        Size
+                      </span>
+                      <span className="text-zinc-200">
+                        <EditableText
+                          value={(activeVideo.size || (activeVideo.file as any)?.size || 0).toString()}
+                          displayValue={formatInfoSize(activeVideo.size || (activeVideo.file as any)?.size || 0)}
+                          type="number"
+                          onSave={(val) => {
+                            const num = parseInt(val, 10);
+                            if (!isNaN(num) && onUpdateVideo) onUpdateVideo({ ...activeVideo, size: num });
+                          }}
+                        />
+                      </span>
+                    </div>
+                    <div className="col-span-2">
+                      <span
+                        className="text-zinc-500 uppercase font-semibold block"
+                        style={{
+                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                        }}
+                      >
+                        Playback Date
+                      </span>
+                      <span className="text-zinc-200 break-words leading-none">
+                        {new Date(currentTimestamp).toLocaleString("en-US", {
+                          month: "short",
+                          day: "numeric",
+                          year: "numeric",
+                          hour: "numeric",
+                          minute: "2-digit",
+                          second: "2-digit",
+                          hour12: true,
+                        })}
+                      </span>
+                    </div>
+                    <div className="col-span-2">
+                      <span
+                        className="text-zinc-500 uppercase font-semibold block"
+                        style={{
+                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                        }}
+                      >
+                        Created At
+                      </span>
+                      <span className="text-zinc-200 break-words leading-none">
+                        <EditableText
+                          value={new Date(activeVideo.startTime).toISOString().slice(0, 16)}
+                          displayValue={(() => {
+                            const d = new Date(activeVideo.startTime);
+                            const y = d.getFullYear();
+                            const m = String(d.getMonth() + 1).padStart(2, "0");
+                            const day = String(d.getDate()).padStart(2, "0");
+                            const hours = d.getHours();
+                            const ampm = hours >= 12 ? "PM" : "AM";
+                            const h12 = hours % 12 || 12;
+                            const min = String(d.getMinutes()).padStart(2, "0");
+                            const sec = String(d.getSeconds()).padStart(2, "0");
+                            return `${y}-${m}-${day}, ${h12}:${min}:${sec} ${ampm}`;
+                          })()}
+                          type="datetime-local"
+                          onSave={(val) => {
+                            const time = new Date(val).getTime();
+                            if (!isNaN(time) && onUpdateVideo) onUpdateVideo({ ...activeVideo, startTime: time });
+                          }}
+                        />
+                      </span>
+                    </div>
+                    <div className="col-span-2">
+                      <span
+                        className="text-zinc-500 uppercase font-semibold block"
+                        style={{
+                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                        }}
+                      >
+                        Codec
+                      </span>
+                      <span className="text-zinc-200">
+                        {getCodecInfo(activeVideo)}
+                      </span>
+                    </div>
+                    <div>
+                      <span
+                        className="text-zinc-500 uppercase font-semibold block"
+                        style={{
+                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                        }}
+                      >
+                        Bitrate
+                      </span>
+                      <span
+                        className="text-zinc-200"
+                        style={{
+                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${11 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                        }}
+                      >
+                        {getBitrateInfo(activeVideo)}
+                      </span>
+                    </div>
+                    <div>
+                      <span
+                        className="text-zinc-500 uppercase font-semibold block"
+                        style={{
+                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                        }}
+                      >
+                        Framerate
+                      </span>
+                      <span
+                        className="text-zinc-200 font-mono"
+                        style={{
+                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${11 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                        }}
+                      >
+                        {activeVideo.fps && activeVideo.fps > 0
+                          ? `${Math.round(activeVideo.fps * 100) / 100} fps`
+                          : `${Math.round((activeFps || 30) * 100) / 100} fps`}
+                      </span>
+                    </div>
+                    <div className="col-span-2">
+                      <span
+                        className="text-zinc-500 uppercase font-semibold block"
+                        style={{
+                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                        }}
+                      >
+                        GPS Coordinates / City
+                      </span>
+                      <span
+                        className="text-zinc-200 block"
+                        style={{
+                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                        }}
+                      >
+                        {getDeterministicGPS(activeVideo.name).city} (
+                        {getDeterministicGPS(activeVideo.name).coords})
+                      </span>
+                    </div>
+                    <div className="col-span-2">
+                      <span
+                        className="text-zinc-500 uppercase font-semibold block"
+                        style={{
+                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                        }}
+                      >
+                        Playback Time (Clock)
+                      </span>
+                      <span
+                        className="text-blue-400 font-bold"
+                        style={{
+                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10.5 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                        }}
+                      >
+                        {formatTimelineTime(currentTimestamp)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Directory and Copy section */}
+                  <div
+                    className="border-t border-zinc-800/50 flex flex-col pt-1.5"
+                    style={{ gap: `${4 * (currentInfoSize.w / 320)}px` }}
+                  >
+                    <div
+                      className="text-zinc-500 uppercase font-semibold"
+                      style={{ fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))` }}
+                    >
+                      Directory Path
+                    </div>
+                    <div
+                      className="text-zinc-400 break-all bg-zinc-900/60 p-1 rounded border border-zinc-800/55 select-all"
+                      style={{
+                        fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                      }}
+                    >
+                      {getDirectoryPath(activeVideo)}
+                    </div>
+
+                    <div
+                      className="flex"
+                      style={{
+                        gap: `${4 * (currentInfoSize.w / 320)}px`,
+                        marginTop: `${6 * (currentInfoSize.w / 320)}px`,
+                      }}
+                    >
+                      <button
+                        onClick={() => {
+                          const dirPath = getDirectoryPath(activeVideo);
+                          void safeCopyToClipboard(dirPath);
+                          setCopiedStatus("dir");
+                          setTimeout(() => setCopiedStatus(null), 1500);
+                        }}
+                        className="flex-1 py-1 rounded bg-zinc-800 hover:bg-zinc-700 hover:text-white uppercase tracking-wider text-center transition-colors flex items-center justify-center cursor-pointer"
+                        style={{
+                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                          gap: `${4 * (currentInfoSize.w / 320)}px`,
+                        }}
+                        title="Copy parent directory path"
+                      >
+                        <Copy className="w-2.5 h-2.5" />{" "}
+                        {copiedStatus === "dir" ? "Copied Dir!" : "Copy Path"}
+                      </button>
+                      <button
+                        onClick={() => {
+                          void safeCopyToClipboard(activeVideo.name);
+                          setCopiedStatus("file");
+                          setTimeout(() => setCopiedStatus(null), 1500);
+                        }}
+                        className="flex-1 py-1 rounded bg-zinc-800 hover:bg-zinc-700 hover:text-white uppercase tracking-wider text-center transition-colors flex items-center justify-center cursor-pointer"
+                        style={{
+                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                          gap: `${4 * (currentInfoSize.w / 320)}px`,
+                        }}
+                        title="Copy active media filename"
+                      >
+                        <Copy className="w-2.5 h-2.5" />{" "}
+                        {copiedStatus === "file" ? "Copied File!" : "Copy Name"}
+                      </button>
+                      <button
+                        onClick={() => onGoToFolderView?.(activeVideo)}
+                        className="flex-1 py-1 rounded border border-blue-500/30 bg-blue-500/10 hover:bg-blue-500/20 text-blue-400 hover:text-blue-300 uppercase tracking-wider text-center transition-colors flex items-center justify-center cursor-pointer"
+                        style={{
+                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                          gap: `${4 * (currentInfoSize.w / 320)}px`,
+                        }}
+                        title="Go to parent directory list"
+                      >
+                        <FolderOpen className="w-2.5 h-2.5" /> Go Folder
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Pivot zoom section */}
+                  {onChangeTimeRange && (
+                    <div
+                      className="border-t border-zinc-800/50 flex flex-col pt-1.5"
+                      style={{ gap: `${6 * (currentInfoSize.w / 320)}px` }}
+                    >
+                      <span
+                        className="text-zinc-500 uppercase font-semibold"
+                        style={{
+                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                        }}
+                      >
+                        Pivot Timeline Zoom
+                      </span>
+                      <div
+                        className="grid grid-cols-4"
+                        style={{ gap: `${4 * (currentInfoSize.w / 320)}px` }}
+                      >
+                        <button
+                          onClick={() =>
+                            onChangeTimeRange(
+                              getStartOfYear(activeVideo.startTime),
+                              getEndOfYear(activeVideo.startTime),
+                            )
+                          }
+                          className="py-1 rounded bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 hover:text-white text-zinc-300 text-center transition-colors shadow-sm cursor-pointer"
+                          style={{
+                            fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                          }}
+                          title={`Pivot view to Year ${new Date(activeVideo.startTime).getFullYear()}`}
+                        >
+                          Year
+                        </button>
+
+                        <button
+                          onClick={() =>
+                            onChangeTimeRange(
+                              getStartOfMonth(activeVideo.startTime),
+                              getEndOfMonth(activeVideo.startTime),
+                            )
+                          }
+                          className="py-1 rounded bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 hover:text-white text-zinc-300 font-medium text-center transition-colors shadow-sm cursor-pointer"
+                          style={{
+                            fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                          }}
+                          title="Pivot view to Month"
+                        >
+                          Month
+                        </button>
+                        <button
+                          onClick={() =>
+                            onChangeTimeRange(
+                              getStartOfWeek(activeVideo.startTime),
+                              getEndOfWeek(activeVideo.startTime),
+                            )
+                          }
+                          className="py-1 rounded bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 hover:text-white text-zinc-300 font-medium text-center transition-colors shadow-sm cursor-pointer"
+                          style={{
+                            fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                          }}
+                          title="Pivot view to Week"
+                        >
+                          Week
+                        </button>
+                        <button
+                          onClick={() =>
+                            onChangeTimeRange(
+                              getStartOfDay(activeVideo.startTime),
+                              getEndOfDay(activeVideo.startTime),
+                            )
+                          }
+                          className="py-1 rounded bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 hover:text-white text-zinc-300 font-medium text-center transition-colors shadow-sm cursor-pointer"
+                          style={{
+                            fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                          }}
+                          title="Pivot view to Day"
+                        >
+                          Day
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="text-zinc-500 py-4 text-center">
+                  No active media file selected.
+                </div>
+              )}
+
+              {/* Resizer Handle */}
+              {!(shouldAutoHideControls && currentIsInfoPinned) && (
+                <div
+                  className="absolute bottom-0 right-0 w-4 h-4 cursor-se-resize flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setIsResizingInfo(true);
+                    infoResizeRef.current = {
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      startWidth: currentInfoSize.w,
+                      startHeight: currentInfoSize.h || 0,
+                    };
+                  }}
+                >
+                  <svg
+                    className="w-2.5 h-2.5 text-zinc-500 rotate-90"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M4 8h16M4 16h16"
+                    />
+                  </svg>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+          {(scrubState || scrubHoldMessage) && (
+            <div className="bg-black/60 border border-blue-500/30 text-white px-3 py-2 rounded-xl text-xs font-mono backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.6)] font-bold flex flex-col items-center gap-2 shrink-0 select-none min-w-[200px]">
+              <div className="flex items-center gap-2 w-full px-1">
+                {scrubState && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-blue-500 shadow-[0_0_6px_rgba(59,130,246,0.8)] animate-pulse" />
+                )}
+                <span>
+                  {(() => {
+                    const holdText =
+                      scrubHoldMessage ||
+                      (scrubState?.holdEngaged ? "Scrub Hold Engaged" : "");
+                    const speedText =
+                      scrubState?.slowScrubFactor &&
+                      scrubState.slowScrubFactor > 1
+                        ? `x${scrubState.slowScrubFactor}`
+                        : holdText
+                          ? ""
+                          : "Scrubbing";
+                    return [holdText, speedText].filter(Boolean).join(" | ");
+                  })()}
+                </span>
+              </div>
+              {scrubState && scrubState.slowScrubFactor > 1 && (
+                <div className="w-full h-1 bg-zinc-800 rounded-full overflow-hidden overflow-hidden mt-1">
+                  <div
+                    className="h-full rounded-full"
+                    style={{
+                      width: `${Math.min(100, Math.max(5, ((scrubState.slowScrubFactor - 1) / Math.max(1, scrubState.maxSlowScrubFactor - 1)) * 100))}%`,
+                      backgroundColor: (() => {
+                        const pct =
+                          (scrubState.slowScrubFactor - 1) /
+                          Math.max(1, scrubState.maxSlowScrubFactor - 1);
+                        if (pct < 0.33) return "#22c55e";
+                        if (pct < 0.66) return "#f97316";
+                        return "#ef4444";
+                      })(),
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+        {/* Date & Time HUD Overlay (toggled via Clock icon) */}
+        <DateTimeHudOverlay
+          timestamp={currentTimestamp}
+          isOpen={isClockOverlayOpen}
+          onClose={() => setIsClockOverlayOpen(false)}
+          isExpandedMode={isExpandedMode}
+          fps={activeVideo?.fps && activeVideo.fps > 0 ? activeVideo.fps : (activeFps || 30)}
+          onBoundsChange={setClockBounds}
+          onMenuOpenChange={setIsClockMenuOpen}
+          hasActiveVideo={Boolean(activeVideo && currentTimestamp > 0)}
+          videoElapsedSec={activeCurrentSec}
+          videoDurationSec={isFlagActive ? activeFlagDurationSec : (activeVideo?.duration || 0)}
+          videoName={activeVideo?.name}
+          viewElapsedSec={continuousCurrentSec}
+          viewDurationSec={continuousDurationSec}
+          timelineSpanElapsedSec={globalCurrentSec}
+          timelineSpanDurationSec={globalDurationSec}
+        />
+
+        {/* Age Clock HUD Overlay (toggled via Age Clock / Hourglass icon) */}
+        <AgeClockHudOverlay
+          timestamp={currentTimestamp}
+          isOpen={isAgeClockOverlayOpen}
+          onClose={() => setIsAgeClockOverlayOpen(false)}
+          isExpandedMode={isExpandedMode}
+          fps={activeVideo?.fps && activeVideo.fps > 0 ? activeVideo.fps : (activeFps || 30)}
+          onBoundsChange={setAgeClockBounds}
+          onMenuOpenChange={setIsAgeClockMenuOpen}
+        />
+
+        {/* Stopwatch / Lab Timer HUD Overlay (toggled via Timer icon) */}
+        <StopwatchHudOverlay
+          timestamp={currentTimestamp}
+          isPlaying={isPlaying}
+          isOpen={isStopwatchOverlayOpen}
+          onClose={() => setIsStopwatchOverlayOpen(false)}
+          videoStartTime={activeVideo?.startTime || 0}
+          fps={activeVideo?.fps && activeVideo.fps > 0 ? activeVideo.fps : (activeFps || 30)}
+          isExpandedMode={isExpandedMode}
+          onBoundsChange={setStopwatchBounds}
+          onMenuOpenChange={setIsStopwatchMenuOpen}
+        />
+
+        {/* Child Growth Tracking Chart HUD Overlay (toggled via Style menu Display Settings or HUD button) */}
+        <GrowthChartHudOverlay
+          timestamp={currentTimestamp}
+          isOpen={isGrowthChartOverlayOpen}
+          onClose={() => setIsGrowthChartOverlayOpen(false)}
+          isExpandedMode={isExpandedMode}
+          activeSubject={activeGrowthSubject}
+          onBoundsChange={setGrowthChartBounds}
+          onMenuOpenChange={setIsGrowthChartMenuOpen}
+        />
+
+        {/* New Flag / Range Creation Modal */}
+        <NewFlagModal
+          isOpen={isNewFlagModalOpen}
+          onClose={() => setIsNewFlagModalOpen(false)}
+          currentTimestamp={currentTimestamp}
+          activeVideo={activeVideo}
+          videos={sortedVideos}
+          activeAlbum={activeAlbum || null}
+          pictureDuration={pictureDuration}
+          isPlaying={isPlaying}
+          onTogglePlay={() => setIsPlaying((p) => !p)}
+        />
+
+        {(() => {
+          // Actively move down buttons if Clock, Age Clock, Stopwatch, or Growth Chart are placed in top-right
+          const clockInTopRight = isClockOverlayOpen && clockBounds?.isOpen && clockBounds.isRightSide && clockBounds.top < 160 && clockBounds.right < 280;
+          const ageClockInTopRight = isAgeClockOverlayOpen && ageClockBounds?.isOpen && ageClockBounds.isRightSide && ageClockBounds.top < 160 && ageClockBounds.right < 280;
+          const stopwatchInTopRight = isStopwatchOverlayOpen && stopwatchBounds?.isOpen && stopwatchBounds.isRightSide && stopwatchBounds.top < 160 && stopwatchBounds.right < 280;
+          const growthChartInTopRight = isGrowthChartOverlayOpen && growthChartBounds?.isOpen && growthChartBounds.isRightSide && growthChartBounds.top < 260 && growthChartBounds.right < 420;
+
+          // LocalStorage fallback for initial mount before measurement
+          let fallbackClockTopRight = false;
+          let fallbackAgeClockTopRight = false;
+          let fallbackStopwatchTopRight = false;
+          let fallbackGrowthChartTopRight = false;
+          if (!clockBounds && isClockOverlayOpen) {
+            try {
+              const sc = safeLocalStorage.getItem("stitch_dvr_hud_position");
+              if (sc) {
+                const p = JSON.parse(sc);
+                if (p.xPercent > 50 && p.yPercent < 25) fallbackClockTopRight = true;
+              }
+            } catch {}
+          }
+          if (!ageClockBounds && isAgeClockOverlayOpen) {
+            try {
+              const sa = safeLocalStorage.getItem("stitch_dvr_age_clock_position") || safeLocalStorage.getItem("stitch_dvr_ageclock_position");
+              if (sa) {
+                const p = JSON.parse(sa);
+                if (p.xPercent > 50 && p.yPercent < 25) fallbackAgeClockTopRight = true;
+              }
+            } catch {}
+          }
+          if (!stopwatchBounds && isStopwatchOverlayOpen) {
+            try {
+              const ss = safeLocalStorage.getItem("stitch_dvr_stopwatch_position");
+              if (ss) {
+                const p = JSON.parse(ss);
+                if (p.xPercent > 50 && p.yPercent < 25) fallbackStopwatchTopRight = true;
+              }
+            } catch {}
+          }
+          if (!growthChartBounds && isGrowthChartOverlayOpen) {
+            try {
+              const sg = safeLocalStorage.getItem("stitch_dvr_growth_chart_position");
+              if (sg) {
+                const p = JSON.parse(sg);
+                if (p.xPercent > 50 && p.yPercent < 25) fallbackGrowthChartTopRight = true;
+              }
+            } catch {}
+          }
+
+          let topOffsetPx = 16;
+          if (clockInTopRight && clockBounds) {
+            topOffsetPx = Math.max(topOffsetPx, clockBounds.bottom + 8);
+          } else if (fallbackClockTopRight) {
+            topOffsetPx = Math.max(topOffsetPx, 84);
+          }
+
+          if (ageClockInTopRight && ageClockBounds) {
+            topOffsetPx = Math.max(topOffsetPx, ageClockBounds.bottom + 8);
+          } else if (fallbackAgeClockTopRight) {
+            topOffsetPx = Math.max(topOffsetPx, 94);
+          }
+
+          if (stopwatchInTopRight && stopwatchBounds) {
+            topOffsetPx = Math.max(topOffsetPx, stopwatchBounds.bottom + 8);
+          } else if (fallbackStopwatchTopRight) {
+            topOffsetPx = Math.max(topOffsetPx, 94);
+          }
+
+          if (growthChartInTopRight && growthChartBounds) {
+            topOffsetPx = Math.max(topOffsetPx, growthChartBounds.bottom + 8);
+          } else if (fallbackGrowthChartTopRight) {
+            topOffsetPx = Math.max(topOffsetPx, 220);
+          }
+
+          const topOffset = `${topOffsetPx}px`;
+
+          return (
+            <div
+              data-font-group="player_overlays"
+              className="absolute right-4 flex items-center gap-2 z-30 transition-all duration-300 font-group-hover-highlight"
+              style={{
+                top: topOffset,
+                opacity: isPlayerLocked || shouldAutoHideControls ? 0 : 1,
+                pointerEvents:
+                  isPlayerLocked || shouldAutoHideControls ? "none" : "auto",
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Lock Controls Button */}
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowLockSetupModal(true);
+                }}
+                className="bg-black/60 hover:bg-black/80 text-white hover:text-amber-400 p-2 rounded backdrop-blur-sm border border-zinc-800 transition-colors flex items-center justify-center cursor-pointer"
+                title="Lock Player Controls (Double-Click or 'U' to Unlock)"
+              >
+                <Lock className="w-4 h-4" />
+              </button>
+              {/* Full Viewport Button */}
+              <button
+                onClick={() => setIsFullViewport((prev) => !prev)}
+                className={`p-2 rounded backdrop-blur-sm border transition-colors flex items-center justify-center cursor-pointer ${
+                  isFullViewport
+                    ? "bg-cyan-500/30 border-cyan-400 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.3)]"
+                    : "bg-black/60 hover:bg-black/80 text-white border-zinc-800"
+                }`}
+                title={isFullViewport ? "Exit Full Viewport (Esc)" : "Full Viewport (Overlay Translucent Controls on Video)"}
+              >
+                <Layers className="w-4 h-4" />
+              </button>
+              {/* Full Window Button */}
+              <button
+                onClick={() => setIsFullWindow((prev) => !prev)}
+                className={`p-2 rounded backdrop-blur-sm border transition-colors flex items-center justify-center cursor-pointer ${
+                  isFullWindow
+                    ? "bg-amber-500/30 border-amber-400 text-amber-300"
+                    : "bg-black/60 hover:bg-black/80 text-white border-zinc-800"
+                }`}
+                title={isFullWindow ? "Exit Full Window (Esc)" : "Full Window (Maximize to Browser Window)"}
+              >
+                {isFullWindow ? (
+                  <Minimize2 className="w-4 h-4" />
+                ) : (
+                  <Maximize2 className="w-4 h-4" />
+                )}
+              </button>
+              <button
+                onClick={() => {
+                  try {
+                    if (!document.fullscreenElement) {
+                      if (!isDomFullscreenSupported()) {
+                        setIsFullWindow((prev) => !prev);
+                        return;
+                      }
+                      playerContainerRef.current
+                        ?.requestFullscreen()
+                        ?.catch((e) => console.warn("Fullscreen denied:", e));
+                    } else {
+                      document.exitFullscreen?.()?.catch?.(() => {});
+                    }
+                  } catch {}
+                }}
+                className="bg-black/60 hover:bg-black/80 text-white p-2 rounded backdrop-blur-sm border border-zinc-800 transition-colors"
+                title="Toggle Fullscreen (Alt+Enter)"
+              >
+                {isFullscreen ? (
+                  <Minimize className="w-4 h-4" />
+                ) : (
+                  <Maximize className="w-4 h-4" />
+                )}
+              </button>
+              <button
+                type="button"
+                data-picture-mode-trigger="true"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsPicturePopoverOpen((prev) => !prev);
+                }}
+                className={`p-2 rounded backdrop-blur-sm border transition-colors flex items-center gap-1 cursor-pointer ${
+                  isPicturePopoverOpen || isAdvancedStudioOpen || isPictureAdjustmentActive || splitScreen.enabled
+                    ? "bg-blue-600/35 border-blue-400 text-blue-200 shadow-[0_0_12px_rgba(59,130,246,0.35)]"
+                    : "bg-black/60 hover:bg-black/80 text-white border-zinc-800"
+                }`}
+                title={`Picture Mode & Display Adjustments (${activePicturePreset.name}${isOriginalBypass ? " - Original Bypass" : ""}${splitScreen.enabled ? " - Split View" : ""})`}
+              >
+                <SlidersHorizontal className="w-4 h-4" />
+                {isPictureAdjustmentActive && (
+                  <span className="text-[10px] font-mono hidden sm:inline">
+                    {activePicturePreset.name}
+                  </span>
+                )}
+              </button>
+              <button
+                onClick={() => {
+                  if (activeVideo && onUpdateVideo) {
+                    const nextRot = (((activeVideo.rotation || 0) + 90) % 360);
+                    onUpdateVideo({ ...activeVideo, rotation: nextRot });
+                  } else {
+                    setRotation((r) => (r + 90) % 360);
+                  }
+                }}
+                className="bg-black/60 hover:bg-black/80 text-white p-2 rounded backdrop-blur-sm border border-zinc-800 transition-colors flex items-center gap-1 cursor-pointer"
+                title="Rotate Video/Photo (90°)"
+              >
+                <RotateCw className="w-4 h-4" />
+                {activeVideo?.rotation ? <span className="text-[10px] font-mono">{activeVideo.rotation}°</span> : null}
+              </button>
+            </div>
+          );
+        })()}
+
+        {/* Picture Mode Quick Popover (anchored cleanly inside videoViewportRef below top-right cluster) */}
+        <PictureModePopover
+          isOpen={isPicturePopoverOpen && !isPlayerLocked}
+          onClose={() => setIsPicturePopoverOpen(false)}
+          presets={picturePresets}
+          activePreset={activePicturePreset}
+          onSelectPreset={handleSelectPicturePreset}
+          onUpdateSettings={handleUpdateShaderSettings}
+          splitScreen={splitScreen}
+          onUpdateSplitScreen={handleUpdateSplitScreen}
+          onSaveAsCustom={handleSaveAsCustom}
+          onAddCustomMode={handleAddCustomMode}
+          onOpenAdvanced={() => setIsAdvancedStudioOpen(true)}
+          onResetActive={handleResetActivePreset}
+          isOriginalBypass={isOriginalBypass}
+          onSetOriginalBypass={setIsOriginalBypass}
+          webglAvailable={webglAvailable && !webglSurfaceBypassed}
+        />
+
+        {/* Minimal Mode (Full Viewport Overlay): Translucent Play/Pause & Compact Buttons at bottom-left + Gapless Footage Scrub */}
+        {scrubBarMode === "minimal" && isExpandedMode && (
+          <div
+            className={`absolute bottom-0 left-0 right-0 z-[170] p-3 flex items-end gap-3 select-none bg-gradient-to-t from-black/85 via-black/35 to-transparent transition-opacity duration-300 ${
+              isPlayerLocked || shouldAutoHideControls ? "opacity-0 pointer-events-none" : "opacity-100 pointer-events-auto"
+            }`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Bottom-left translucent controls */}
+            <div className="flex flex-col items-center gap-1.5 shrink-0 pointer-events-auto">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsPlaying(!isPlaying);
+                }}
+                className="p-3.5 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/20 text-white shadow-2xl transition-all hover:scale-105 active:scale-95 flex items-center justify-center cursor-pointer"
+                title="Play / Pause (Space)"
+              >
+                {isPlaying ? (
+                  <Pause className="w-4 h-4 fill-current" />
+                ) : (
+                  <Play className="w-4 h-4 fill-current ml-0.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setScrubBarMode("compact");
+                }}
+                className="px-2.5 py-1 rounded bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/20 text-zinc-300 hover:text-white text-[10px] font-bold uppercase tracking-wider transition-all shadow-lg hover:scale-105 active:scale-95 cursor-pointer"
+                title="Switch to Compact View"
+              >
+                Compact
+              </button>
+            </div>
+
+            {/* Gapless Footage Scrub Strip (No times, no text) */}
+            {coreTimelineConstruction && videos.length > 0 && continuousMap.totalContig > 0 && (
+              <div className="flex-1 min-w-0 pointer-events-auto mb-1">
+                <div
+                  className="w-full bg-zinc-900/90 rounded-lg relative cursor-pointer overflow-visible border border-white/20 shadow-2xl backdrop-blur-sm touch-none"
+                  style={{
+                    height: `${Math.max(18, Math.round(26 * thumbnailScale * 0.75))}px`,
+                  }}
+                  onPointerDown={(e) => handleScrubPointerDown(e, "continuous", 0)}
+                  onPointerMove={(e) => handleScrubPointerMove(e, "continuous", 0)}
+                  onPointerUp={handleScrubPointerUp}
+                  onMouseLeave={handleMouseLeave}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const realVid = resolveVideoFile(activeVideo);
+                    if (realVid) {
+                      setContextMenu({
+                        x: e.clientX,
+                        y: e.clientY,
+                        video: realVid,
+                      });
+                    }
+                  }}
+                >
+                  <div className="absolute inset-0 rounded-lg overflow-hidden">
+                    {renderableContinuousBlocks
+                      .map((v, i) => ({ ...v, originalIndex: i }))
+                      .map((v, i) => {
+                        const blockStartInRow = Math.max(0, v.contigStart);
+                        const blockEndInRow = Math.min(continuousMap.totalContig, v.contigEnd);
+                        const startPct = (blockStartInRow / continuousMap.totalContig) * 100;
+                        const widthPct = ((blockEndInRow - blockStartInRow) / continuousMap.totalContig) * 100;
+
+                        const thumbUrl = getBlockThumbnail(v);
+                        const blockFilmstrip = getBlockFilmstrip(v);
+                        const hasValidThumb = !!(thumbUrl && thumbUrl !== "error");
+                        if (!hasValidThumb) {
+                          ensureBlockThumbnail(v);
+                        }
+
+                        return (
+                          <div
+                            key={`minimal_block_${v.id}_${i}`}
+                            className={`absolute h-full border-r border-black/80 transition-all select-none cursor-pointer ${
+                              !hasValidThumb && !blockFilmstrip ? "bg-zinc-800" : ""
+                            }`}
+                            draggable={false}
+                            onDragStart={(e) => e.preventDefault()}
+                            style={{
+                              left: `${startPct}%`,
+                              width: `${widthPct}%`,
+                            }}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              const realVid = resolveVideoFile(v);
+                              if (realVid) {
+                                setContextMenu({
+                                  x: e.clientX,
+                                  y: e.clientY,
+                                  video: realVid,
+                                  targetBlock: v,
+                                });
+                              }
+                            }}
+                          >
+                            {blockFilmstrip ? (
+                              <div
+                                className="w-full h-full brightness-85 hover:brightness-110 transition-all select-none"
+                                draggable={false}
+                                onDragStart={(e) => e.preventDefault()}
+                                style={{
+                                  backgroundImage: `url(${blockFilmstrip})`,
+                                  backgroundSize: "cover",
+                                  backgroundPosition: "left center",
+                                  backgroundRepeat: "no-repeat",
+                                }}
+                              />
+                            ) : hasValidThumb ? (
+                              <div
+                                className="w-full h-full brightness-85 hover:brightness-110 transition-all select-none"
+                                draggable={false}
+                                onDragStart={(e) => e.preventDefault()}
+                                style={{
+                                  backgroundImage: `url(${thumbUrl})`,
+                                  backgroundSize: "cover",
+                                  backgroundPosition: "left center",
+                                  backgroundRepeat: "no-repeat",
+                                }}
+                              />
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center opacity-10">
+                                <ImageIcon className="w-3 h-3 text-white" />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                  </div>
+
+                  {/* Playhead Scrubber */}
+                  {(() => {
+                    const currentContigOffset = getCurrentContigTimeMs();
+                    const rowPct = Math.max(0, Math.min(100, (currentContigOffset / continuousMap.totalContig) * 100));
+                    return renderPlayhead(rowPct, "#FACC15", true);
+                  })()}
+                </div>
+              </div>
+            )}
+
+            {/* Pin / Unpin button for Minimal overlay */}
+            {!isMobileView && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsScrubBarPinned((prev) => !prev);
+                }}
+                className={`p-2 rounded-lg border transition-all cursor-pointer shrink-0 mb-1 flex items-center justify-center shadow-lg ${
+                  isScrubBarPinned
+                    ? "bg-blue-600/35 border-blue-400 text-blue-200 shadow-[0_0_10px_rgba(59,130,246,0.4)]"
+                    : "bg-black/60 hover:bg-black/80 border-white/20 text-zinc-300 hover:text-white"
+                }`}
+                title={isScrubBarPinned ? "Unpin controls (Auto-hide after inactivity)" : "Pin controls (Keep always visible)"}
+                aria-label={isScrubBarPinned ? "Unpin controls" : "Pin controls"}
+              >
+                {isScrubBarPinned ? <Pin className="w-3.5 h-3.5" /> : <PinOff className="w-3.5 h-3.5" />}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Minimal Mode (Standard Windowed Docked Bar): Own solid bottom bar so video never plays behind it */}
+      {scrubBarMode === "minimal" && !isExpandedMode && (
+        <div
+          className="shrink-0 bg-zinc-900 border-t border-zinc-800 px-4 py-2.5 flex items-center gap-3 select-none relative"
+          style={{
+            display: isPlayerLocked || shouldAutoHideControls ? "none" : "flex",
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setIsPlaying(!isPlaying);
+              }}
+              className="p-2.5 rounded-full bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-white shadow-md transition-all hover:scale-105 active:scale-95 flex items-center justify-center cursor-pointer"
+              title="Play / Pause (Space)"
+            >
+              {isPlaying ? (
+                <Pause className="w-4 h-4 fill-current" />
+              ) : (
+                <Play className="w-4 h-4 fill-current ml-0.5" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setScrubBarMode("compact");
+              }}
+              className="px-2.5 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-300 hover:text-white text-[10px] font-bold uppercase tracking-wider transition-all cursor-pointer"
+              title="Switch to Compact View"
+            >
+              Compact
+            </button>
+          </div>
+
+          {coreTimelineConstruction && videos.length > 0 && continuousMap.totalContig > 0 ? (
+            <div className="flex-1 min-w-0">
+              <div
+                className="w-full bg-zinc-800 rounded-lg relative cursor-pointer overflow-visible border border-zinc-700 shadow-inner touch-none"
+                style={{
+                  height: `${Math.max(18, Math.round(26 * thumbnailScale * 0.75))}px`,
+                }}
+                onPointerDown={(e) => handleScrubPointerDown(e, "continuous", 0)}
+                onPointerMove={(e) => handleScrubPointerMove(e, "continuous", 0)}
+                onPointerUp={handleScrubPointerUp}
+                onMouseLeave={handleMouseLeave}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const realVid = resolveVideoFile(activeVideo);
+                  if (realVid) {
+                    setContextMenu({
+                      x: e.clientX,
+                      y: e.clientY,
+                      video: realVid,
+                    });
+                  }
+                }}
+              >
+                <div className="absolute inset-0 rounded-lg overflow-hidden">
+                  {renderableContinuousBlocks
+                    .map((v, i) => ({ ...v, originalIndex: i }))
+                    .map((v, i) => {
+                      const blockStartInRow = Math.max(0, v.contigStart);
+                      const blockEndInRow = Math.min(continuousMap.totalContig, v.contigEnd);
+                      const startPct = (blockStartInRow / continuousMap.totalContig) * 100;
+                      const widthPct = ((blockEndInRow - blockStartInRow) / continuousMap.totalContig) * 100;
+
+                      const thumbUrl = getBlockThumbnail(v);
+                      const blockFilmstrip = getBlockFilmstrip(v);
+                      const hasValidThumb = !!(thumbUrl && thumbUrl !== "error");
+                      if (!hasValidThumb) {
+                        ensureBlockThumbnail(v);
+                      }
+
+                      return (
+                        <div
+                          key={`minimal_docked_block_${v.id}_${i}`}
+                          className={`absolute h-full border-r border-black/80 transition-all select-none cursor-pointer ${
+                            !hasValidThumb && !blockFilmstrip ? "bg-zinc-700" : ""
+                          }`}
+                          draggable={false}
+                          onDragStart={(e) => e.preventDefault()}
+                          style={{
+                            left: `${startPct}%`,
+                            width: `${widthPct}%`,
+                          }}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            const realVid = resolveVideoFile(v);
+                            if (realVid) {
+                              setContextMenu({
+                                x: e.clientX,
+                                y: e.clientY,
+                                video: realVid,
+                                targetBlock: v,
+                              });
+                            }
+                          }}
+                        >
+                          {blockFilmstrip ? (
+                            <div
+                              className="w-full h-full brightness-85 hover:brightness-110 transition-all select-none"
+                              draggable={false}
+                              onDragStart={(e) => e.preventDefault()}
+                              style={{
+                                backgroundImage: `url(${blockFilmstrip})`,
+                                backgroundSize: "cover",
+                                backgroundPosition: "left center",
+                                backgroundRepeat: "no-repeat",
+                              }}
+                            />
+                          ) : hasValidThumb ? (
+                            <div
+                              className="w-full h-full brightness-85 hover:brightness-110 transition-all select-none"
+                              draggable={false}
+                              onDragStart={(e) => e.preventDefault()}
+                              style={{
+                                backgroundImage: `url(${thumbUrl})`,
+                                backgroundSize: "cover",
+                                backgroundPosition: "left center",
+                                backgroundRepeat: "no-repeat",
+                              }}
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center opacity-10">
+                              <ImageIcon className="w-3 h-3 text-white" />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                </div>
+
+                {(() => {
+                  const currentContigOffset = getCurrentContigTimeMs();
+                  const rowPct = Math.max(0, Math.min(100, (currentContigOffset / continuousMap.totalContig) * 100));
+                  return renderPlayhead(rowPct, "#FACC15", true);
+                })()}
+              </div>
+            </div>
+          ) : (
+            <div className="flex-1" />
+          )}
+
+          {!isMobileView && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setIsScrubBarPinned((prev) => !prev);
+              }}
+              className={`p-1.5 rounded-lg border transition-all cursor-pointer shrink-0 flex items-center justify-center shadow-sm ${
+                isScrubBarPinned
+                  ? "bg-blue-600/30 border-blue-400/70 text-blue-300 shadow-[0_0_8px_rgba(59,130,246,0.35)]"
+                  : "bg-zinc-950/90 hover:bg-zinc-800 border-zinc-700/80 text-zinc-400 hover:text-white"
+              }`}
+              title={isScrubBarPinned ? "Unpin controls (Auto-hide after inactivity)" : "Pin controls (Keep always visible)"}
+              aria-label={isScrubBarPinned ? "Unpin controls" : "Pin controls"}
+            >
+              {isScrubBarPinned ? <Pin className="w-3.5 h-3.5" /> : <PinOff className="w-3.5 h-3.5" />}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Playback Controls & Timelines */}
+      <div
+        ref={lowerPanelRef}
+        className={`flex gap-4 select-none ${isMobileView ? "flex-col p-2" : "flex-row"} ${
+          isExpandedMode
+            ? `absolute bottom-0 left-0 right-0 z-[170] p-3 pb-2 bg-gradient-to-t from-black/90 via-black/50 to-transparent pointer-events-auto ${
+                scrubBarMode === "basic" ? "items-end" : "items-center"
+              }`
+            : scrubBarMode === "compact"
+            ? "shrink-0 bg-zinc-900 border-t border-zinc-800 py-2.5 px-4 relative transition-opacity duration-300"
+            : "shrink-0 bg-zinc-900 border-t border-zinc-800 py-2.5 px-4 relative"
+        } font-group-timeline font-group-hover-highlight`}
+        style={{
+          display:
+            isPlayerLocked ||
+            scrubBarMode === "minimal" ||
+            shouldAutoHideControls
+              ? "none"
+              : "flex",
+        }}
+      >
+        {/* Top-Right Pin / Unpin Scrub Bar & HUD Controls Button */}
+        {!isMobileView && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setIsScrubBarPinned((prev) => !prev);
+            }}
+            className={`absolute top-2 right-3 z-40 p-1.5 rounded-lg border transition-all cursor-pointer flex items-center justify-center shadow-sm ${
+              isScrubBarPinned
+                ? "bg-blue-600/30 border-blue-400/70 text-blue-300 shadow-[0_0_8px_rgba(59,130,246,0.35)]"
+                : isExpandedMode
+                ? "bg-black/60 hover:bg-black/80 border-white/15 text-zinc-300 hover:text-white"
+                : "bg-zinc-950/90 hover:bg-zinc-800 border-zinc-700/80 text-zinc-400 hover:text-white"
+            }`}
+            title={
+              isScrubBarPinned
+                ? "Unpin controls (Auto-hide after inactivity)"
+                : "Pin controls (Keep always visible)"
+            }
+            aria-label={isScrubBarPinned ? "Unpin controls" : "Pin controls"}
+          >
+            {isScrubBarPinned ? (
+              <Pin className="w-3.5 h-3.5" />
+            ) : (
+              <PinOff className="w-3.5 h-3.5" />
+            )}
+          </button>
+        )}
+        {/* Wheel Action Overlays */}
+        <div className="absolute bottom-full mb-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 pointer-events-none z-[100]">
+          {wheelScrubOverlay.visible && wheelScrubOverlay.accumulatedMs !== 0 && (
+            <div className="bg-black/60 backdrop-blur-md px-4 py-2 rounded-full flex items-center gap-2 border border-white/10 shadow-xl animate-in fade-in zoom-in-95 duration-150">
+              {wheelScrubOverlay.accumulatedMs < 0 && <FastForward className="w-4 h-4 text-white fill-current transform rotate-180" />}
+              <span className="text-white font-mono font-bold text-sm">
+                {(() => {
+                  const ms = Math.abs(wheelScrubOverlay.accumulatedMs);
+                  const s = Math.floor(ms / 1000);
+                  const m = Math.floor(s / 60);
+                  const h = Math.floor(m / 60);
+                  let formatted = "";
+                  if (h > 0) formatted = `${h}h ${m % 60}m ${s % 60}s`;
+                  else if (m > 0) formatted = `${m}m ${s % 60}s`;
+                  else formatted = `${(ms / 1000).toFixed(1)}s`;
+                  
+                  return wheelScrubOverlay.accumulatedMs > 0 ? `${formatted} ->` : `<- ${formatted}`;
+                })()}
+              </span>
+              {wheelScrubOverlay.accumulatedMs > 0 && <FastForward className="w-4 h-4 text-white fill-current" />}
+            </div>
+          )}
+
+          {wheelZoomOverlay.visible && (
+            <div className="bg-black/60 backdrop-blur-md px-4 py-2 rounded-full flex items-center gap-2 border border-white/10 shadow-xl animate-in fade-in zoom-in-95 duration-150">
+              <span className="text-white font-mono font-bold text-sm">
+                {wheelZoomOverlay.dir > 0 ? "+" : "-"} Zoom: {wheelZoomOverlay.zoomLevel.toFixed(1)}x
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Resize Handle - Drag to change height (thumbnailScale) */}
+        {!isExpandedMode && (
+          <div
+            className="absolute top-0 left-0 right-0 h-1.5 -mt-[1px] hover:bg-blue-500/30 cursor-ns-resize z-50 transition-colors"
+            title="Drag up/down to adjust timeline height (thumbnail size)"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              setIsDraggingLowerPanel(true);
+              lowerPanelDragRef.current = {
+                startY: e.clientY,
+                startScale: thumbnailScale,
+                startCurrentScale: currentFootageScale,
+                startFootageScale: footageScrubScale,
+                startAlbumScale: albumScrubScale,
+              };
+            }}
+          />
+        )}
+
+        {/* Hover Thumbnail Overlay */}
+        {hoverState && !scrubState && (
+          <div
+            data-font-group="scrub_thumbnail_preview"
+            className="fixed z-50 pointer-events-none bg-black border border-zinc-700 rounded-lg shadow-2xl overflow-hidden transform font-group-hover-highlight"
+            style={{
+              left: hoverState.clientX,
+              top: hoverState.clientY,
+              transform: `translate(-50%, calc(-100% - ${hoverThumbnailOffset}px))`,
+            }}
+          >
+            <div
+              className="relative bg-zinc-900"
+              style={{
+                width: 160 * hoverThumbnailScale,
+                height: 96 * hoverThumbnailScale,
+              }}
+            >
+              {hoverState.video &&
+              isPhoto(hoverState.video.file as unknown as File) ? (
+                <img
+                  src={getFileUrl(hoverState.video.file)}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <>
+                  <video
+                    ref={hoverVideoRef}
+                    className={`w-full h-full object-cover absolute inset-0 z-10 transition-opacity duration-150 ${hoverVideoLoading ? "opacity-0" : "opacity-100"}`}
+                    muted
+                    playsInline
+                    onLoadStart={() => setHoverVideoLoading(true)}
+                    onSeeked={() => setHoverVideoLoading(false)}
+                    onLoadedData={(e) => {
+                      if (hoverState && hoverState.video) {
+                        const baseOffset = (hoverState.video as any)?.flagStartOffsetSec || 0;
+                        const offset =
+                          baseOffset + (hoverState.time - hoverState.video.startTime) / 1000;
+                        e.currentTarget.currentTime = offset;
+                      }
+                    }}
+                  />
+                  {hoverState.video &&
+                    (() => {
+                      const v = hoverState.video;
+                      const f = getBlockFilmstrip(v);
+                      const t = getBlockThumbnail(v);
+                      const offsetPct = Math.max(
+                        0,
+                        Math.min(
+                          100,
+                          ((hoverState.time - v.startTime) /
+                            (v.duration * 1000)) *
+                            100,
+                        ),
+                      );
+                      if (f) {
+                        return (
+                          <div
+                            className="absolute inset-0 w-full h-full z-0 pointer-events-none"
+                            style={{
+                              backgroundImage: `url(${f})`,
+                              backgroundSize: "auto 100%",
+                              backgroundPosition: `${offsetPct}% center`,
+                            }}
+                          />
+                        );
+                      } else if (t) {
+                        return (
+                          <div
+                            className="absolute inset-0 w-full h-full z-0 pointer-events-none"
+                            style={{
+                              backgroundImage: `url(${t})`,
+                              backgroundSize: "cover",
+                              backgroundPosition: "center",
+                            }}
+                          />
+                        );
+                      }
+                      return null;
+                    })()}
+                </>
+              )}
+              <div
+                className="absolute bottom-0 left-0 right-0 p-1 bg-gradient-to-t from-black/80 to-transparent text-center text-white font-mono z-20 pointer-events-none"
+                style={{ fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * hoverThumbnailScale}px * var(--stitch-font-scale, 1)))` }}
+              >
+                {formatTimelineTime(hoverState.time)}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Left Side Panel */}
+        <div className={`flex gap-2.5 shrink-0 ${isMobileView ? "flex-row w-full justify-between items-center border-b pb-2" : "flex-col w-auto min-w-[390px] pr-5 border-r"} border-zinc-800 ${
+          isExpandedMode && scrubBarMode === "basic" ? "justify-end pb-0.5" : ""
+        }`}>
+          <div data-font-group="player_transport" className={`flex items-center justify-between gap-2.5 font-group-hover-highlight ${isMobileView ? "flex-1" : ""}`}>
+            <div className={`flex gap-2 ${isMobileView ? "flex-row flex-1 justify-center items-center" : "flex-col flex-1 min-w-0"}`}>
+              <div className="flex items-center justify-center gap-1.5">
+                <button
+                  onClick={() => handleSkip(-1)}
+                  className="p-1.5 bg-zinc-900 border border-zinc-800 text-white rounded-full hover:bg-zinc-800 transition-colors cursor-pointer"
+                  title="Rewind / Skip Back (Shift + Left Arrow)"
+                >
+                  <Rewind className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={() => stepFrame(-1)}
+                  className="p-1.5 bg-zinc-900 border border-zinc-800 text-white rounded-full hover:bg-zinc-800 transition-colors cursor-pointer"
+                  title="Step 1 Frame Back (Key: , or Left Arrow)"
+                >
+                  <StepBack className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={() => {
+                    setIsPlaying(!isPlaying);
+                  }}
+                  className={`p-3 rounded-full transition-all transform flex items-center justify-center shrink-0 bg-white text-black shadow-[0_0_12px_rgba(255,255,255,0.25)] hover:bg-zinc-200 hover:scale-105 active:scale-95 cursor-pointer`}
+                  title="Play / Pause (Space)"
+                >
+                  {isPlaying ? (
+                    <Pause className="w-4 h-4 fill-current" />
+                  ) : (
+                    <Play className="w-4 h-4 fill-current ml-0.5" />
+                  )}
+                </button>
+                <button
+                  onClick={() => stepFrame(1)}
+                  className="p-1.5 bg-zinc-900 border border-zinc-800 text-white rounded-full hover:bg-zinc-800 transition-colors cursor-pointer"
+                  title="Step 1 Frame Forward (Key: . or Right Arrow)"
+                >
+                  <StepForward className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={() => handleSkip(1)}
+                  className="p-1.5 bg-zinc-900 border border-zinc-800 text-white rounded-full hover:bg-zinc-800 transition-colors cursor-pointer"
+                  title="Fast Forward / Skip Forward (Shift + Right Arrow)"
+                >
+                  <FastForward className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div
+                className="flex items-center gap-1.5 px-2 py-1 bg-zinc-950/80 rounded-lg border border-zinc-800/60 shadow-[inset_0_1px_2px_rgba(255,255,255,0.05),0_4px_10px_rgba(0,0,0,0.3)] w-full justify-center"
+                title="Volume"
+                onWheel={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setVolume((v) => {
+                    const next = e.deltaY > 0 ? v - 0.05 : v + 0.05;
+                    return Math.max(0, Math.min(1, next));
+                  });
+                }}
+              >
+                <button onClick={() => setVolume(volume === 0 ? 1 : 0)}>
+                  {volume === 0 ? (
+                    <VolumeX className="w-3.5 h-3.5 text-zinc-400 hover:text-white transition-colors" />
+                  ) : (
+                    <Volume2 className="w-3.5 h-3.5 text-zinc-400 hover:text-white transition-colors" />
+                  )}
+                </button>
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.01"
+                  value={volume}
+                  onChange={(e) => setVolume(parseFloat(e.target.value))}
+                  className="w-full max-w-[100px] accent-white bg-zinc-800 rounded appearance-none h-1.5 outline-none cursor-pointer select-none caret-transparent"
+                />
+              </div>
+            </div>
+
+            {/* Scrub Mode Toggle Buttons: Detailed, Basic, Compact, Minimal (Auto-sizing vertical layout) */}
+            {!isMobileView && (
+              <div className="w-auto min-w-fit shrink-0 flex flex-col rounded-xl overflow-hidden border border-zinc-700/80 bg-gradient-to-b from-zinc-850 via-zinc-900 to-zinc-950 shadow-[0_3px_10px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.12)] divide-y divide-zinc-800/80 select-none">
+                {/* Detailed Button */}
+                <button
+                  onClick={() => setScrubBarMode("detailed")}
+                  className={`relative w-full px-2.5 py-0.5 flex items-center justify-between text-[9px] font-bold uppercase tracking-wider transition-all duration-150 cursor-pointer min-h-[18px] gap-2 whitespace-nowrap ${
+                    scrubBarMode === "detailed" || (scrubBarMode as string) === "advanced"
+                      ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-[inset_0_1px_1px_rgba(255,255,255,0.35),0_0_8px_rgba(59,130,246,0.4)]"
+                      : "text-zinc-300 hover:text-white hover:bg-zinc-800/80 active:bg-zinc-800"
+                  }`}
+                  title="Detailed View: All 3 Scrub Bars (Current Video/Photo, Footage, Album View)"
+                >
+                  <div className="flex flex-col gap-[1.5px] shrink-0 opacity-90">
+                    <div className={`w-2.5 h-[2px] rounded-[0.5px] ${scrubBarMode === "detailed" || (scrubBarMode as string) === "advanced" ? "bg-white shadow-[0_0_2px_#fff]" : "bg-zinc-400"}`} />
+                    <div className={`w-2.5 h-[2px] rounded-[0.5px] ${scrubBarMode === "detailed" || (scrubBarMode as string) === "advanced" ? "bg-white shadow-[0_0_2px_#fff]" : "bg-zinc-400"}`} />
+                    <div className={`w-2.5 h-[2px] rounded-[0.5px] ${scrubBarMode === "detailed" || (scrubBarMode as string) === "advanced" ? "bg-white shadow-[0_0_2px_#fff]" : "bg-zinc-400"}`} />
+                  </div>
+                  <span className="font-mono whitespace-nowrap select-none">Detailed</span>
+                  <div className={`w-1.5 h-1.5 rounded-full shrink-0 ${scrubBarMode === "detailed" || (scrubBarMode as string) === "advanced" ? "bg-cyan-300 shadow-[0_0_4px_#67e8f9]" : "bg-transparent"}`} />
+                </button>
+
+                {/* Basic Button */}
+                <button
+                  onClick={() => setScrubBarMode("basic")}
+                  className={`relative w-full px-2.5 py-0.5 flex items-center justify-between text-[9px] font-bold uppercase tracking-wider transition-all duration-150 cursor-pointer min-h-[18px] gap-2 whitespace-nowrap ${
+                    scrubBarMode === "basic"
+                      ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-[inset_0_1px_1px_rgba(255,255,255,0.35),0_0_8px_rgba(59,130,246,0.4)]"
+                      : "text-zinc-300 hover:text-white hover:bg-zinc-800/80 active:bg-zinc-800"
+                  }`}
+                  title="Basic View: 2 Scrub Bars (Footage Scrub & Album Timeline)"
+                >
+                  <div className="flex flex-col gap-[1.5px] shrink-0 opacity-90">
+                    <div className={`w-2.5 h-[2px] rounded-[0.5px] ${scrubBarMode === "basic" ? "bg-white shadow-[0_0_2px_#fff]" : "bg-zinc-400"}`} />
+                    <div className={`w-2.5 h-[2px] rounded-[0.5px] ${scrubBarMode === "basic" ? "bg-white shadow-[0_0_2px_#fff]" : "bg-zinc-400"}`} />
+                    <div className="w-2.5 h-[2px] opacity-0" />
+                  </div>
+                  <span className="font-mono whitespace-nowrap select-none">Basic</span>
+                  <div className={`w-1.5 h-1.5 rounded-full shrink-0 ${scrubBarMode === "basic" ? "bg-cyan-300 shadow-[0_0_4px_#67e8f9]" : "bg-transparent"}`} />
+                </button>
+
+                {/* Compact Button */}
+                <button
+                  onClick={() => setScrubBarMode("compact")}
+                  className={`relative w-full px-2.5 py-0.5 flex items-center justify-between text-[9px] font-bold uppercase tracking-wider transition-all duration-150 cursor-pointer min-h-[18px] gap-2 whitespace-nowrap ${
+                    scrubBarMode === "compact"
+                      ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-[inset_0_1px_1px_rgba(255,255,255,0.35),0_0_8px_rgba(59,130,246,0.4)]"
+                      : "text-zinc-300 hover:text-white hover:bg-zinc-800/80 active:bg-zinc-800"
+                  }`}
+                  title="Compact View: 1 Scrub Bar (Footage Scrub Only at 50% Height)"
+                >
+                  <div className="flex flex-col gap-[1.5px] shrink-0 opacity-90">
+                    <div className="w-2.5 h-[2px] opacity-0" />
+                    <div className={`w-2.5 h-[2px] rounded-[0.5px] ${scrubBarMode === "compact" ? "bg-white shadow-[0_0_2px_#fff]" : "bg-zinc-400"}`} />
+                    <div className="w-2.5 h-[2px] opacity-0" />
+                  </div>
+                  <span className="font-mono whitespace-nowrap select-none">Compact</span>
+                  <div className={`w-1.5 h-1.5 rounded-full shrink-0 ${scrubBarMode === "compact" ? "bg-cyan-300 shadow-[0_0_4px_#67e8f9]" : "bg-transparent"}`} />
+                </button>
+
+                {/* Minimal Button */}
+                <button
+                  onClick={() => setScrubBarMode("minimal")}
+                  className={`relative w-full px-2.5 py-0.5 flex items-center justify-between text-[9px] font-bold uppercase tracking-wider transition-all duration-150 cursor-pointer min-h-[18px] gap-2 whitespace-nowrap ${
+                    scrubBarMode === "minimal"
+                      ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-[inset_0_1px_1px_rgba(255,255,255,0.35),0_0_8px_rgba(59,130,246,0.4)]"
+                      : "text-zinc-300 hover:text-white hover:bg-zinc-800/80 active:bg-zinc-800"
+                  }`}
+                  title="Minimal View: Clean Video Player with No Scrub Bars"
+                >
+                  <div className="flex items-center justify-center shrink-0 w-2.5 opacity-90">
+                    <div className={`w-2.5 h-2 rounded-[1px] border ${scrubBarMode === "minimal" ? "border-white bg-white/20 shadow-[0_0_2px_#fff]" : "border-zinc-400 bg-transparent"}`} />
+                  </div>
+                  <span className="font-mono whitespace-nowrap select-none">Minimal</span>
+                  <div className={`w-1.5 h-1.5 rounded-full shrink-0 ${scrubBarMode === "minimal" ? "bg-cyan-300 shadow-[0_0_4px_#67e8f9]" : "bg-transparent"}`} />
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div data-font-group="player_play_loop" className="flex flex-col gap-1.5 mt-auto transition-all w-full font-group-hover-highlight">
+            {isMobileView && (
+              <div className="flex items-center justify-between gap-2 bg-zinc-950/80 px-3 py-2 rounded-xl border border-zinc-800/60 shadow-lg mb-2">
+                {/* 3D Play Loop Toggle Controller (Mobile) */}
+                <div
+                  onClick={handleTogglePlayLoop}
+                  className="flex items-center gap-2 cursor-pointer select-none group"
+                  title={
+                    forceContinuousPlay
+                      ? "Play Loop is ACTIVE (Continual looping playback enabled)"
+                      : "Click to enable Play Loop (Keeps looping and playing)"
+                  }
+                >
+                  <button
+                    type="button"
+                    id="toggle-play-loop-btn-mobile"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleTogglePlayLoop();
+                    }}
+                    className="relative inline-flex h-[22px] w-[42px] shrink-0 items-center rounded-full transition-all duration-200 ease-in-out focus:outline-none cursor-pointer"
+                    style={{
+                      background: forceContinuousPlay
+                        ? "linear-gradient(to bottom, #22c55e, #16a34a, #15803d)"
+                        : "linear-gradient(to bottom, #4b5563, #374151, #1f2937)",
+                      borderColor: forceContinuousPlay ? "#4ade80" : "#4b5563",
+                      borderWidth: "1px",
+                      borderStyle: "solid",
+                      boxShadow: forceContinuousPlay
+                        ? "inset 0 2px 4px rgba(0,0,0,0.35), inset 0 1px 1px rgba(0,0,0,0.25), 0 0 12px rgba(34,197,94,0.7), 0 0 24px rgba(34,197,94,0.35)"
+                        : "inset 0 2px 4px rgba(0,0,0,0.6), inset 0 1px 2px rgba(0,0,0,0.4)",
+                    }}
+                  >
+                    <span
+                      className={`pointer-events-none absolute left-[2px] top-[1px] inline-block h-[18px] w-[18px] rounded-full bg-gradient-to-b from-white via-slate-100 to-zinc-300 transition-transform duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${
+                        forceContinuousPlay ? "translate-x-[20px]" : "translate-x-0"
+                      }`}
+                      style={{
+                        boxShadow:
+                          "0 2px 5px rgba(0,0,0,0.45), 0 1px 2px rgba(0,0,0,0.3), inset 0 1px 1px #ffffff, inset 0 -1px 1.5px rgba(0,0,0,0.18)",
+                      }}
+                    />
+                  </button>
+                  <span
+                    className={`text-xs tracking-wide select-none transition-all duration-200 ${
+                      forceContinuousPlay
+                        ? "text-emerald-400 font-extrabold drop-shadow-[0_0_8px_rgba(52,211,153,0.95)] drop-shadow-[0_0_16px_rgba(16,185,129,0.5)]"
+                        : "text-zinc-400 font-bold group-hover:text-zinc-200"
+                    }`}
+                  >
+                    Play Loop
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setIsNewFlagModalOpen(true)}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-black font-bold text-xs flex items-center gap-1 cursor-pointer shadow-sm whitespace-nowrap"
+                    title="Add Flag"
+                  >
+                    <span>Add Flag</span>
+                    <Flag className="w-3 h-3 fill-current" />
+                  </button>
+                </div>
+              </div>
+            )}
+            {!isMobileView && scrubBarMode !== "compact" && (
+              <>
+                <div className="pt-0.5 pb-0.5">
+                  {/* Single Row 3D Toggle Controllers Container */}
+                  <div className="flex flex-row items-center justify-between gap-2 bg-zinc-950/80 px-2 py-1.5 rounded-xl border border-zinc-800/60 shadow-[inset_0_1px_2px_rgba(255,255,255,0.05),0_4px_10px_rgba(0,0,0,0.3)]">
+                    {/* 3D Play Loop Toggle Controller (Desktop) */}
+                    <div
+                      onClick={handleTogglePlayLoop}
+                      className="flex items-center gap-1.5 shrink-0 cursor-pointer select-none group"
+                      title={
+                        forceContinuousPlay
+                          ? "Play Loop is ACTIVE (Continual looping playback enabled)"
+                          : "Click to enable Play Loop (Keeps looping and playing)"
+                      }
+                    >
+                      <button
+                        type="button"
+                        id="toggle-play-loop-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleTogglePlayLoop();
+                        }}
+                        className="relative inline-flex h-[22px] w-[42px] shrink-0 items-center rounded-full transition-all duration-200 ease-in-out focus:outline-none cursor-pointer"
+                        style={{
+                          background: forceContinuousPlay
+                            ? "linear-gradient(to bottom, #22c55e, #16a34a, #15803d)"
+                            : "linear-gradient(to bottom, #4b5563, #374151, #1f2937)",
+                          borderColor: forceContinuousPlay ? "#4ade80" : "#4b5563",
+                          borderWidth: "1px",
+                          borderStyle: "solid",
+                          boxShadow: forceContinuousPlay
+                            ? "inset 0 2px 4px rgba(0,0,0,0.35), inset 0 1px 1px rgba(0,0,0,0.25), 0 0 12px rgba(34,197,94,0.7), 0 0 24px rgba(34,197,94,0.35)"
+                            : "inset 0 2px 4px rgba(0,0,0,0.6), inset 0 1px 2px rgba(0,0,0,0.4)",
+                        }}
+                      >
+                        {/* 3D Tactile Disc Knob */}
+                        <span
+                          className={`pointer-events-none absolute left-[2px] top-[1px] inline-block h-[18px] w-[18px] rounded-full bg-gradient-to-b from-white via-slate-100 to-zinc-300 transition-transform duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${
+                            forceContinuousPlay ? "translate-x-[20px]" : "translate-x-0"
+                          }`}
+                          style={{
+                            boxShadow:
+                              "0 2px 5px rgba(0,0,0,0.45), 0 1px 2px rgba(0,0,0,0.3), inset 0 1px 1px #ffffff, inset 0 -1px 1.5px rgba(0,0,0,0.18)",
+                          }}
+                        />
+                      </button>
+
+                      {/* Text to the right that says 'Play Loop' */}
+                      <span
+                        className={`text-[9.5px] tracking-wide select-none transition-all duration-200 ${
+                          forceContinuousPlay
+                            ? "text-emerald-400 font-extrabold drop-shadow-[0_0_8px_rgba(52,211,153,0.95)] drop-shadow-[0_0_16px_rgba(16,185,129,0.5)]"
+                            : "text-zinc-400 font-bold group-hover:text-zinc-200"
+                        }`}
+                      >
+                        Play Loop
+                      </span>
+                    </div>
+
+                    {/* Divider line vertically */}
+                    <div className="h-4 w-[1px] bg-zinc-800/80 shrink-0" />
+
+                    {/* 3D "Add Flag" Button */}
+                    <div className="flex items-center shrink-0">
+                      <button
+                        id="create-flag-btn"
+                        onClick={() => setIsNewFlagModalOpen(true)}
+                        className="relative px-2 py-0.5 h-4 rounded font-bold text-[9px] tracking-wide transition-all duration-150 flex items-center gap-1 border select-none cursor-pointer whitespace-nowrap bg-gradient-to-t from-emerald-700 to-emerald-500 text-white border-emerald-600 shadow-[0_1px_0_0_#065f46,0_1.5px_3px_-1px_rgba(16,185,129,0.35)] border-b-[1.5px] hover:brightness-110 active:translate-y-0.5 active:border-b-0 active:shadow-[inset_0_0.5px_1.5px_rgba(0,0,0,0.8)] pb-[0.5px]"
+                        title="Add Flag (Point or Range)"
+                      >
+                        <span>Add Flag</span>
+                        <Flag className="w-2.5 h-2.5 fill-current" />
+                      </button>
+                    </div>
+
+                    {/* Divider line vertically */}
+                    {activeVideo && onToggleExclude && (
+                      <div className="h-4 w-[1px] bg-zinc-800/80 shrink-0" />
+                    )}
+
+                    {/* 3D "Exclude Current" Red "X" Toggle Button */}
+                    {activeVideo && onToggleExclude && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span
+                          className="text-[9px] font-bold text-zinc-300 tracking-wide select-none cursor-pointer hover:text-red-400 transition-colors"
+                          onClick={() => onToggleExclude(activeVideo)}
+                          title="Exclude active video from loop playback"
+                        >
+                          Exclude
+                        </span>
+                        <button
+                          id="toggle-exclude-active-btn"
+                          onClick={() => onToggleExclude(activeVideo)}
+                          className={`relative w-4 h-4 rounded font-bold text-[9px] uppercase tracking-wider transition-all duration-150 flex items-center justify-center border select-none cursor-pointer
+                              ${
+                                activeVideo.excluded
+                                  ? "bg-red-950 text-red-500 border-red-900 translate-y-0.5 shadow-[inset_0_0.5px_1.5px_rgba(0,0,0,0.8)] border-b-0 mb-[0.5px]"
+                                  : "bg-gradient-to-t from-red-700 to-red-500 text-white border-red-600 shadow-[0_1px_0_0_#991b1b,0_1.5px_3px_-1px_rgba(239,68,68,0.35)] border-b-[1.5px] hover:brightness-110 active:translate-y-0.5 active:border-b-0 active:shadow-[inset_0_0.5px_1.5px_rgba(0,0,0,0.8)] pb-[0.5px] active:pb-[1px]"
+                              }`}
+                          title={
+                            activeVideo.excluded
+                              ? "Current video is excluded. Click to include back."
+                              : "Exclude Active Video from playback loop"
+                          }
+                        >
+                          <X className="w-2.5 h-2.5 stroke-[3px]" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1.5 mt-auto w-full">
+              {/* Combined Wheel/Slider Box */}
+              <div className="bg-zinc-950/90 border border-zinc-850 rounded-xl p-2 flex items-center gap-2.5">
+                {/* Left Side: Animated Wheel Icon */}
+                <div className="flex flex-col items-center justify-center shrink-0 border-r border-zinc-800/80 pr-2 pl-1 select-none w-10">
+                  <div
+                    className={`p-1 rounded-md bg-zinc-900 border border-zinc-800 ${isWheelScrolling ? "shadow-[0_0_8px_rgba(59,130,246,0.25)]" : ""} transition-all duration-150`}
+                  >
+                    <Mouse
+                      className={`w-3.5 h-3.5 ${
+                        isWheelScrolling
+                          ? wheelActionOverride === "zoom"
+                            ? "text-emerald-400 animate-bounce"
+                            : "text-blue-400 animate-bounce"
+                          : "text-zinc-500"
+                      } transition-colors duration-150`}
+                    />
+                  </div>
+                  <span className="text-[7px] font-mono text-zinc-500 uppercase mt-1 font-bold tracking-wider text-center block">
+                    Wheel
+                  </span>
+                </div>
+
+                {/* Right Side: Two Sliders Rows */}
+                <div className="flex-1 flex flex-col gap-1.5 min-w-0">
+                  {/* Scrub Slider Row */}
+                  <div className="flex items-center gap-2 h-6">
+                    {/* Circular selector button for Scrub */}
+                    <button
+                      type="button"
+                      onClick={() => setWheelActionOverride("scrub")}
+                      className={`w-3.5 h-3.5 rounded-full flex items-center justify-center border transition-all cursor-pointer ${
+                        wheelActionOverride === "scrub"
+                          ? "bg-blue-600 border-blue-400 shadow-[0_0_6px_rgba(59,130,246,0.6)] translate-y-px scale-95 shadow-inner"
+                          : "bg-zinc-900 border-zinc-800 hover:border-zinc-600"
+                      }`}
+                      title="Select mouse wheel for Scrub control"
+                    >
+                      <span
+                        className={`w-1 h-1 rounded-full ${
+                          wheelActionOverride === "scrub"
+                            ? "bg-white scale-110"
+                            : "bg-zinc-700"
+                        }`}
+                      />
+                    </button>
+
+                    {/* Scrub Slider Inner wrapper */}
+                    <div
+                      ref={speedSliderWrapperRef}
+                      className="flex-1 flex items-center gap-1.5 select-none min-w-0"
+                      title="Wheel frame skip scale"
+                      onPointerDown={() => setWheelActionOverride("scrub")}
+                    >
+                      <span
+                        className={`text-[9px] font-semibold shrink-0 select-none ${wheelActionOverride === "scrub" ? "text-blue-400" : "text-zinc-500"}`}
+                      >
+                        Scrub
+                      </span>
+                      <input
+                        type="range"
+                        min="1"
+                        max="890"
+                        step="1"
+                        value={getSliderValueFromMs(scrubSpeedMs)}
+                        onChange={(e) => {
+                          setWheelActionOverride("scrub");
+                          handleSliderChange(parseInt(e.target.value));
+                        }}
+                        className={`flex-1 min-w-0 h-1 bg-zinc-800 outline-none rounded appearance-none cursor-pointer select-none caret-transparent ${wheelActionOverride === "scrub" ? "accent-blue-500" : "accent-zinc-500"}`}
+                      />
+                      <input
+                        type="text"
+                        value={speedInputText}
+                        onChange={(e) => {
+                          setWheelActionOverride("scrub");
+                          const val = e.target.value;
+                          setSpeedInputText(val);
+                          const parsed = parseCustomSpeed(val);
+                          if (parsed !== null) {
+                            setScrubSpeedMs(parsed.ms);
+                            setScrubSpeedMode(parsed.mode);
+                            if (parsed.frames) {
+                              setScrubFrameCount(parsed.frames);
+                            }
+                          }
+                        }}
+                        onBlur={() => {
+                          setSpeedInputText(formatSpeedMs(scrubSpeedMs));
+                        }}
+                        className={`w-10 h-4 px-0.5 bg-zinc-900 border ${wheelActionOverride === "scrub" ? "border-blue-500/50 text-blue-100" : "border-zinc-800 text-zinc-300"} rounded text-[8px] font-mono text-center focus:outline-none shrink-0`}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Zoom Slider Row */}
+                  <div className="flex items-center gap-2 h-6">
+                    {/* Circular selector button for Zoom */}
+                    <button
+                      type="button"
+                      onClick={() => setWheelActionOverride("zoom")}
+                      className={`w-3.5 h-3.5 rounded-full flex items-center justify-center border transition-all cursor-pointer ${
+                        wheelActionOverride === "zoom"
+                          ? "bg-emerald-600 border-emerald-400 shadow-[0_0_6px_rgba(16,185,129,0.6)] translate-y-px scale-95 shadow-inner"
+                          : "bg-zinc-900 border-zinc-800 hover:border-zinc-600"
+                      }`}
+                      title="Select mouse wheel for Zoom control"
+                    >
+                      <span
+                        className={`w-1 h-1 rounded-full ${
+                          wheelActionOverride === "zoom"
+                            ? "bg-white scale-110"
+                            : "bg-zinc-700"
+                        }`}
+                      />
+                    </button>
+
+                    {/* Zoom Slider Inner wrapper */}
+                    <div
+                      className="flex-1 flex items-center gap-1.5 select-none min-w-0"
+                      title="Video zoom pan"
+                      onPointerDown={() => setWheelActionOverride("zoom")}
+                      onWheel={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        registerPlayerActivity();
+                        setWheelActionOverride("zoom");
+                        handleZoomChange(
+                          (prev) => prev + Math.sign(e.deltaY) * 0.45,
+                        );
+                      }}
+                    >
+                      <span
+                        className={`text-[9px] font-semibold shrink-0 select-none ${wheelActionOverride === "zoom" ? "text-emerald-400" : "text-zinc-500"}`}
+                      >
+                        Zoom
+                      </span>
+                      <input
+                        type="range"
+                        min="1"
+                        max="10"
+                        step="0.1"
+                        value={videoZoom}
+                        onChange={(e) => {
+                          setWheelActionOverride("zoom");
+                          handleZoomChange(parseFloat(e.target.value));
+                        }}
+                        className={`flex-1 min-w-0 h-1 bg-zinc-800 outline-none rounded appearance-none cursor-pointer select-none caret-transparent ${wheelActionOverride === "zoom" ? "accent-emerald-500" : "accent-zinc-500"}`}
+                      />
+                      <span
+                        className={`text-[8px] font-mono shrink-0 w-10 text-right ${wheelActionOverride === "zoom" ? "text-emerald-300" : "text-zinc-400"}`}
+                      >
+                        {videoZoom.toFixed(1)}x
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1 bg-zinc-950 p-0.5 rounded border border-zinc-800 flex-1 mt-0.5">
+                <div className="grid grid-cols-7 gap-0.5 flex-1 p-0.5">
+                  {[0.1, 0.5, 1, 2, 4, 8, 16].map((rate) => (
+                    <button
+                      key={rate}
+                      onClick={() => setPlaybackRate(rate)}
+                      className={`py-1 rounded font-mono text-[9px] transition-colors ${
+                        playbackRate === rate
+                          ? "bg-zinc-800 text-white"
+                          : "text-zinc-500 hover:text-zinc-300"
+                      }`}
+                      title={`Set playback speed to ${rate}x`}
+                    >
+                      {rate}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </>
+          )}
+          </div>
+        </div>
+
+        {/* Right Timelines Panel */}
+        <div className={`flex flex-col gap-1 flex-1 relative min-w-0 ${
+          isExpandedMode && scrubBarMode === "basic" ? "justify-end pb-0.5" : "justify-center"
+        }`}>
+          {!coreTimelineConstruction && (
+            <div className="flex flex-col items-center justify-center h-48 bg-zinc-950/85 border border-red-950/80 text-red-400 p-6 rounded-2xl font-mono text-center shadow-inner select-none relative overflow-hidden">
+              <div className="absolute inset-0 bg-[radial-gradient(#991b1b_1px,transparent_1px)] [background-size:16px_16px] opacity-10" />
+              <AlertTriangle className="w-8 h-8 text-red-500 mb-3 animate-pulse" />
+              <span className="text-sm font-bold tracking-wider uppercase text-red-300">
+                Continuous Timeline Disabled
+              </span>
+              <span className="text-xs text-zinc-500 mt-2 max-w-sm leading-relaxed">
+                Core timeline construction is currently deactivated in the
+                Engine Options Settings page. Toggle this option back on to view
+                filmstrip scrubs, segment tracks, and global time spans.
+              </span>
+            </div>
+          )}
+
+          {/* Active Video / Photo Media Scrub (Detailed Mode) */}
+          {coreTimelineConstruction &&
+            activeVideo &&
+            (scrubBarMode === "detailed" || scrubBarMode === "advanced") && (
+              <div
+                className="transition-opacity duration-300"
+                style={{
+                  opacity: shouldAutoHideControls ? 0 : 1,
+                  pointerEvents: shouldAutoHideControls ? "none" : "auto",
+                }}
+              >
+                <div className="relative flex flex-wrap justify-between items-center mb-0.5 mt-0.5 gap-x-4 gap-y-2 pr-10">
+                  <div data-font-group="scrub_video_header" className="flex items-center gap-1.5 text-xs min-w-0 mr-auto shrink max-w-full overflow-hidden font-group-hover-highlight">
+                    <span className="text-xs font-semibold text-zinc-100 capitalize shrink-0 z-10 flex items-center gap-1">
+                      {isFlagActive ? (
+                        <span className="text-amber-400 font-bold flex items-center gap-1">
+                          <Flag className="w-3.5 h-3.5 fill-amber-400" />
+                          <span>Flag Clip Scrub ({activeFlagDurationSec.toFixed(1)}s)</span>
+                        </span>
+                      ) : isPhoto(activeVideo.file as any) ? (
+                        <>
+                          <ImageIcon className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                          <span>Current Photo Scrub</span>
+                        </>
+                      ) : (
+                        <span>Current Video Scrub</span>
+                      )}
+                    </span>
+                    <span className="text-zinc-500 font-mono text-[10px] shrink-0 font-normal">
+                      — Playing:
+                    </span>
+                    <span
+                      className="text-white font-semibold font-mono text-xs select-all shrink-0 max-w-[320px] sm:max-w-[460px] md:max-w-[620px] lg:max-w-none truncate"
+                      title={`File: ${activeVideo.name}`}
+                    >
+                      {activeVideo.name}
+                    </span>
+                    {getParentDirectory(activeVideo) && (
+                      <span
+                        className="text-zinc-400 font-mono text-[10px] select-all truncate hidden sm:inline max-w-[280px] xl:max-w-[480px]"
+                        title={`Folder: ${formatWindowsPath(getParentDirectory(activeVideo))}`}
+                      >
+                        <span className="text-zinc-600 mx-1">•</span>
+                        {formatFolderDisplay(getParentDirectory(activeVideo), 50)}
+                      </span>
+                    )}
+                  </div>
+                  <div data-font-group="scrub_video_badge" className="flex-1 flex justify-center min-w-[250px] font-group-hover-highlight">
+                    <div className="text-[9.5px] font-mono text-zinc-300 flex items-center gap-0.5 whitespace-nowrap bg-zinc-950 px-2 py-0.5 rounded border border-zinc-800 z-10 shadow-lg w-max">
+                      <span className="text-zinc-300 font-medium">
+                        <strong className="text-white font-bold">
+                          {activeCurrentFormatted}
+                        </strong>
+                        <span className="opacity-50 mx-1">/</span>
+                        <span>{activeTotalFormatted}</span>
+                      </span>
+                    {(() => {
+                      const dt = new Date(currentTimestamp);
+                      const dateStr = dt.toLocaleDateString("en-US", {
+                        month: "short",
+                        day: "numeric",
+                        year: "numeric",
+                      });
+                      const hour = dt.getHours();
+                      const ampm = hour >= 12 ? "PM" : "AM";
+                      const hour12 = hour % 12 || 12;
+                      const minuteStr = String(dt.getMinutes()).padStart(
+                        2,
+                        "0",
+                      );
+                      const secondStr = String(dt.getSeconds()).padStart(
+                        2,
+                        "0",
+                      );
+                      const currentFps = activeVideo?.fps && activeVideo.fps > 0 ? activeVideo.fps : (activeFps || 30);
+                      const maxFrame = Math.max(1, Math.round(currentFps) - 1);
+                      const frameNum = getFrameWithinSecond(currentTimestamp, currentFps);
+                      const framePad = maxFrame >= 100 ? 3 : 2;
+                      const frameStr = String(frameNum).padStart(framePad, "\u00A0");
+
+                      return (
+                        <>
+                          <span className="text-zinc-600">,</span>
+                          <span className="text-indigo-400 font-semibold ml-1">
+                            {dateStr}
+                          </span>
+                          <span className="text-zinc-600">,</span>
+                          <span className="text-emerald-400 font-semibold ml-1">
+                            {hour12}:{minuteStr}:{secondStr}
+                          </span>
+                          <span
+                            className="inline-flex items-center justify-center min-w-[38px] px-1 tabular-nums font-mono text-center shrink-0 text-amber-400 font-bold ml-1 select-none py-0.5 rounded bg-amber-400/10 border border-amber-400/20 text-[9.5px]"
+                            title={`Current frame offset (at ${Math.round(currentFps * 100) / 100}fps)`}
+                          >
+                            ({frameStr}f)
+                          </span>
+                          <span className="text-emerald-400 font-semibold ml-1">
+                            {ampm}
+                          </span>
+                        </>
+                      );
+                    })()}
+                  </div>
+                </div>
+                <div className="hidden md:block w-4" /> {/* Spacer for flex layout to balance the title width and keep center timestamp truly centered if possible */}
+              </div>
+
+                {/* Manual Grip for Current Footage Scrub Height */}
+                <div className="w-full flex items-center justify-center -mb-0.5 z-20 select-none">
+                  <div
+                    className="group/grip px-4 py-1 cursor-ns-resize flex items-center justify-center"
+                    title="Drag up/down to adjust Current Footage Scrub height"
+                    onMouseDown={(e) => handleStartGripResize(e, "current")}
+                  >
+                    <div
+                      className={`h-1 rounded-full transition-all duration-150 flex items-center justify-center ${
+                        activeGripResize === "current"
+                          ? "w-16 bg-blue-400 shadow-[0_0_8px_rgba(96,165,250,0.8)] ring-2 ring-blue-500/50"
+                          : "w-10 bg-zinc-600/80 group-hover/grip:w-14 group-hover/grip:bg-blue-400"
+                      }`}
+                    >
+                      <div className="w-3 h-0.5 bg-zinc-300 rounded-full opacity-60" />
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  className="w-full bg-zinc-800 rounded relative cursor-pointer overflow-visible border border-zinc-700 shadow-inner group touch-none mb-1 mt-0.5"
+                  style={{ height: `${isMobileView ? 40 : Math.max(16, Math.round(26 * currentFootageScale))}px` }}
+                  onPointerDown={(e) => handleScrubPointerDown(e, "active")}
+                  onPointerMove={(e) => handleScrubPointerMove(e, "active")}
+                  onPointerUp={handleScrubPointerUp}
+                  onMouseLeave={handleMouseLeave}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const realVid = resolveVideoFile(activeVideo);
+                    if (realVid) {
+                      setContextMenu({
+                        x: e.clientX,
+                        y: e.clientY,
+                        video: realVid,
+                      });
+                    }
+                  }}
+                >
+                  {(() => {
+                    if (isFlagActive && activeFlagSegments.length > 1) {
+                      return (
+                        <div className="absolute inset-0 flex w-full h-full overflow-hidden rounded">
+                          {activeFlagSegments.map((seg: any, idx: number) => {
+                            const segWidthPct = Math.max(1, (seg.duration / Math.max(0.01, activeFlagDurationSec)) * 100);
+                            const segFilmstrip = getBlockFilmstrip(seg) || filmstripCache.get(seg.id);
+                            const segThumb = getBlockThumbnail(seg) || thumbnailCache.get(seg.id);
+                            return (
+                              <div
+                                key={seg.id || idx}
+                                className={`relative h-full overflow-hidden ${idx > 0 ? "border-l border-amber-500/50" : ""}`}
+                                style={{ width: `${segWidthPct}%` }}
+                                title={`Flag Segment ${idx + 1}: ${seg.name} (${seg.duration.toFixed(1)}s)`}
+                              >
+                                {segFilmstrip ? (
+                                  <div
+                                    className="w-full h-full opacity-70 group-hover:opacity-100 transition-opacity"
+                                    style={{
+                                      backgroundImage: `url(${segFilmstrip})`,
+                                      backgroundSize: "cover",
+                                      backgroundPosition: "center",
+                                      backgroundRepeat: "no-repeat",
+                                    }}
+                                  />
+                                ) : segThumb ? (
+                                  <div
+                                    className="w-full h-full opacity-70 group-hover:opacity-100 transition-opacity"
+                                    style={{
+                                      backgroundImage: `url(${segThumb})`,
+                                      backgroundSize: "cover",
+                                      backgroundPosition: "center",
+                                    }}
+                                  />
+                                ) : (
+                                  <div className="w-full h-full bg-zinc-850 flex items-center justify-center text-[9px] text-zinc-400 font-mono">
+                                    {seg.duration.toFixed(1)}s
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    }
+
+                    const isPicture = isPhoto(activeVideo.file as any);
+                    const photoThumb = isPicture ? (getBlockThumbnail(activeVideo) || thumbnailCache.get(activeVideo.id) || getFileUrl(activeVideo.file as unknown as File)) : null;
+
+                    if (isPicture && photoThumb) {
+                      return (
+                        <div
+                          className="absolute inset-0 w-full h-full opacity-90 group-hover:opacity-100 transition-opacity rounded select-none flex items-center justify-center bg-zinc-950 overflow-hidden"
+                          draggable={false}
+                          onDragStart={(e) => e.preventDefault()}
+                        >
+                          <img
+                            src={photoThumb}
+                            alt={activeVideo.name}
+                            className="w-full h-full object-contain pointer-events-none select-none"
+                            draggable={false}
+                          />
+                        </div>
+                      );
+                    }
+
+                    if (activeFilmstrip) {
+                      return (
+                        <div
+                          className="absolute inset-0 w-full h-full opacity-60 group-hover:opacity-100 transition-opacity rounded select-none"
+                          draggable={false}
+                          onDragStart={(e) => e.preventDefault()}
+                          style={{
+                            backgroundImage: `url(${activeFilmstrip})`,
+                            backgroundSize: "cover",
+                            backgroundPosition: "left center",
+                            backgroundRepeat: "no-repeat",
+                          }}
+                        />
+                      );
+                    }
+
+                    return (
+                      <div className="absolute inset-0 flex items-center justify-center opacity-40 text-[10px] text-zinc-400 font-mono">
+                        {isPicture ? "Loading photo..." : "Loading filmstrip..."}
+                      </div>
+                    );
+                  })()}
+
+                  {renderPlayhead(
+                    isFlagActive
+                      ? Math.max(0, Math.min(100, (activeFlagElapsedSec / Math.max(0.01, activeFlagDurationSec)) * 100))
+                      : Math.max(0, Math.min(100, ((currentTimestamp - activeVideo.startTime) / (Math.max(100, (activeVideo.duration || pictureDuration || 3) * 1000))) * 100)),
+                    "#4ADE80",
+                    false
+                  )}
+                  {isRepeatingActiveVideo && (
+                    <div className="absolute -bottom-7 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-red-950/80 border border-red-900/50 rounded-full px-2 py-0.5 z-30 animate-pulse backdrop-blur-sm cursor-default" onClick={(e) => e.stopPropagation()}>
+                        <Repeat className="w-3 h-3 text-red-400" />
+                        <span className="text-[10px] font-bold text-red-400 font-mono tracking-wider">Repeat Active</span>
+                        <button onClick={(e) => { e.stopPropagation(); setIsRepeatingActiveVideo(false); }} className="ml-1 text-[9px] bg-red-900 hover:bg-red-800 text-red-200 px-1.5 py-0.5 rounded cursor-pointer transition-colors active:scale-95">Cancel</button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+          {/* Empty Daypart Filter Notice */}
+          {coreTimelineConstruction &&
+            scrubBarMode !== "minimal" &&
+            videos.length === 0 &&
+            daypartFilter !== "all" && (
+              <div className="mb-1.5 px-3 py-1.5 rounded-lg bg-amber-950/35 border border-amber-500/40 flex items-center justify-between gap-2 text-xs font-mono text-amber-200">
+                <span>
+                  {getDaypartMeta(daypartFilter).icon} No{" "}
+                  <strong>{getDaypartMeta(daypartFilter).label}</strong> (
+                  {getDaypartMeta(daypartFilter).rangeText}) media in this date
+                  range. Select a date bin on the left or switch back to All.
+                </span>
+                {onClearDaypartFilter && (
+                  <button
+                    type="button"
+                    onClick={onClearDaypartFilter}
+                    className="px-2 py-0.5 rounded bg-amber-500 hover:bg-amber-400 text-black font-bold text-[11px] shrink-0 cursor-pointer transition-colors"
+                  >
+                    Show All Hours
+                  </button>
+                )}
+              </div>
+            )}
+
+          {/* Continuous Footage Track */}
+          {coreTimelineConstruction &&
+            scrubBarMode !== "minimal" &&
+            videos.length > 0 &&
+            continuousMap.totalContig > 0 && (
+              <div>
+                <div className="relative flex flex-wrap items-center justify-between mb-0.5 mt-0.5 gap-x-4 gap-y-2 pr-10">
+                  <div data-font-group="scrub_footage_header" className="flex items-center gap-3 shrink-0 flex-wrap z-10 font-group-hover-highlight">
+                    <span className="text-xs font-semibold text-zinc-100 capitalize">
+                      Footage Scrub (Gaps Removed)
+                    </span>
+                    {daypartFilter !== "all" && (
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/50 text-amber-300 text-[10px] font-mono font-semibold">
+                        <span>{getDaypartMeta(daypartFilter).icon}</span>
+                        <span>
+                          {getDaypartMeta(daypartFilter).label}:{" "}
+                          {getDaypartMeta(daypartFilter).rangeText}
+                        </span>
+                        {onClearDaypartFilter && (
+                          <button
+                            type="button"
+                            onClick={onClearDaypartFilter}
+                            className="ml-0.5 text-amber-200 hover:text-white cursor-pointer font-bold"
+                            title="Clear 24h time filter (All)"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </span>
+                    )}
+                    <div className="flex items-center gap-2.5 group/zoom bg-zinc-900/70 px-2.5 py-1 rounded-lg border border-zinc-800/80 shadow-sm">
+                      <ZoomIn className={`w-3.5 h-3.5 transition-colors shrink-0 ${zoomSlider > 0 ? "text-blue-400" : "text-zinc-500 group-hover/zoom:text-blue-400"}`} title="Zoom In (Magnify down to 15 frames)" />
+                      <input 
+                        type="range" 
+                        min="0" 
+                        max="1000" 
+                        step="1"
+                        value={zoomSlider}
+                        onPointerDown={handleZoomPointerDown}
+                        onPointerUp={handleZoomPointerUp}
+                        onChange={handleTimelineZoomChange}
+                        onDoubleClick={() => {
+                          setZoomSlider(0);
+                          setContinuousZoomState(null);
+                          continuousZoomStateRef.current = null;
+                        }}
+                        className="w-44 sm:w-56 md:w-64 lg:w-72 h-1.5 bg-zinc-800 rounded-lg appearance-none select-none outline-none caret-transparent accent-blue-500 cursor-pointer hover:bg-zinc-700/80 transition-colors"
+                        title="Magnify into current footage area down to 15 frames. Double-click to reset."
+                      />
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] font-mono text-zinc-300 bg-zinc-950/90 border border-zinc-800/80 px-2 py-0.5 rounded shadow-inner whitespace-nowrap select-none">
+                          Range: <strong className={zoomSlider > 0 ? "text-amber-400 font-bold" : "text-zinc-200 font-semibold"}>{currentScrubRangeText}</strong>
+                        </span>
+                        {zoomSlider > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setZoomSlider(0);
+                              setContinuousZoomState(null);
+                              continuousZoomStateRef.current = null;
+                            }}
+                            className="text-[9px] font-mono font-medium px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white border border-zinc-700/80 cursor-pointer transition-colors active:scale-95"
+                            title="Reset zoom to fit all footage"
+                          >
+                            Fit
+                          </button>
+                        )}
+                      </div>
+
+                      {zoomSlider > 0 && (
+                        <div className="flex items-center border-l border-zinc-700/70 pl-2 ml-0.5">
+                          <div 
+                            className="inline-flex items-center p-0.5 rounded-md bg-zinc-950/90 border border-zinc-800 shadow-inner"
+                            role="group"
+                            aria-label="Zoom Playback Mode"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => handleSetZoomPlaybackMode("loop")}
+                              className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium transition-all cursor-pointer ${
+                                zoomPlaybackMode === "loop"
+                                  ? "bg-blue-600 text-white shadow-sm font-semibold"
+                                  : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60"
+                              }`}
+                              title="Loop Playback: Continuously repeat the magnified zoom window"
+                            >
+                              <Repeat className="w-3 h-3 shrink-0" />
+                              <span className="whitespace-nowrap">Loop</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSetZoomPlaybackMode("continuous")}
+                              className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium transition-all cursor-pointer ${
+                                zoomPlaybackMode === "continuous"
+                                  ? "bg-blue-600 text-white shadow-sm font-semibold"
+                                  : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60"
+                              }`}
+                              title="Continuous Playback: Keep playing past the zoom window and pan forward"
+                            >
+                              <ArrowRight className="w-3 h-3 shrink-0" />
+                              <span className="whitespace-nowrap">Continuous</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <div data-font-group="scrub_footage_badge" className="flex-1 flex justify-center min-w-[250px] font-group-hover-highlight">
+                    <div className="text-[9.5px] font-mono text-zinc-300 flex items-center gap-1.5 whitespace-nowrap bg-zinc-900/60 px-2 py-0.5 rounded border border-zinc-800/40 z-10 w-max">
+                      <strong className="text-white font-bold">
+                        {continuousCurrentFormatted}
+                      </strong>
+                      <span className="opacity-50 mx-1">/</span>
+                      <span className="text-zinc-400 mr-0.5">
+                        Combined Video:
+                      </span>
+                      <span className="text-zinc-100 font-semibold">
+                        {continuousTotalFormatted}
+                      </span>
+                    {activeVideo &&
+                      (() => {
+                        const dt = new Date(currentTimestamp);
+                        const dateStr = dt.toLocaleDateString("en-US", {
+                          month: "short",
+                          day: "numeric",
+                          year: "numeric",
+                        });
+                        const hour = dt.getHours();
+                        const ampm = hour >= 12 ? "PM" : "AM";
+                        const hour12 = hour % 12 || 12;
+                        const minuteStr = String(dt.getMinutes()).padStart(
+                          2,
+                          "0",
+                        );
+                        const secondStr = String(dt.getSeconds()).padStart(
+                          2,
+                          "0",
+                        );
+                        const currentFps = activeVideo?.fps && activeVideo.fps > 0 ? activeVideo.fps : (activeFps || 30);
+                        const maxFrame = Math.max(1, Math.round(currentFps) - 1);
+                        const frameNum = getFrameWithinSecond(currentTimestamp, currentFps);
+                        const framePad = maxFrame >= 100 ? 3 : 2;
+                        const frameStr = String(frameNum).padStart(framePad, "\u00A0");
+
+                        return (
+                          <>
+                            <span className="text-zinc-600 font-semibold ml-1">
+                              |
+                            </span>
+                            <span className="text-indigo-400 font-semibold ml-1">
+                              {dateStr}
+                            </span>
+                            <span className="text-zinc-600">,</span>
+                            <span className="text-emerald-400 font-semibold ml-1">
+                              {hour12}:{minuteStr}:{secondStr}
+                            </span>
+                            {!isPhoto(activeVideo.file as any) && (
+                              <span
+                                className="inline-flex items-center justify-center min-w-[38px] px-1 tabular-nums font-mono text-center shrink-0 text-amber-400 font-bold ml-1 select-none py-0.5 rounded bg-amber-400/10 border border-amber-400/20 text-[9.5px]"
+                                title={`Current frame offset (at ${Math.round(currentFps * 100) / 100}fps)`}
+                              >
+                                ({frameStr}f)
+                              </span>
+                            )}
+                            <span className="text-emerald-400 font-semibold ml-1">
+                              {ampm}
+                            </span>
+                          </>
+                        );
+                      })()}
+                  </div>
+                </div>
+              </div>
+
+                {/* Manual Grip for Footage Scrub (Gaps Removed) Height */}
+                <div className="w-full flex items-center justify-center -mb-0.5 z-20 select-none">
+                  <div
+                    className="group/grip px-4 py-1 cursor-ns-resize flex items-center justify-center"
+                    title="Drag up/down to adjust Footage Scrub (Gaps Removed) height"
+                    onMouseDown={(e) => handleStartGripResize(e, "footage")}
+                  >
+                    <div
+                      className={`h-1 rounded-full transition-all duration-150 flex items-center justify-center ${
+                        activeGripResize === "footage"
+                          ? "w-16 bg-blue-400 shadow-[0_0_8px_rgba(96,165,250,0.8)] ring-2 ring-blue-500/50"
+                          : "w-10 bg-zinc-600/80 group-hover/grip:w-14 group-hover/grip:bg-blue-400"
+                      }`}
+                    >
+                      <div className="w-3 h-0.5 bg-zinc-300 rounded-full opacity-60" />
+                    </div>
+                  </div>
+                </div>
+
+                {Array.from({ length: footageScrubRows }).map((_, rowIndex) => {
+                  const isZoomed = continuousZoomState !== null;
+                  const viewContigStart = isZoomed ? continuousZoomState.startContig : 0;
+                  const viewContigSpan = isZoomed ? continuousZoomState.spanContig : continuousMap.totalContig;
+                  const rowDuration = viewContigSpan / footageScrubRows;
+                  const rowStart = viewContigStart + rowIndex * rowDuration;
+                  const rowEnd = viewContigStart + (rowIndex + 1) * rowDuration;
+
+                  return (
+                    <React.Fragment key={`scrub-row-fragment-${rowIndex}`}>
+                      <div
+                        className="w-full bg-zinc-800 rounded relative cursor-pointer overflow-visible border border-zinc-700 shadow-inner group touch-none my-1"
+                        style={{
+                          height: `${
+                            isMobileView
+                              ? (scrubBarMode === "compact" ? 20 : 40)
+                              : (scrubBarMode === "compact" ? Math.max(14, Math.round((26 * footageScrubScale) * 0.5)) : Math.max(16, Math.round(26 * footageScrubScale)))
+                          }px`,
+                        }}
+                        onPointerDown={(e) => handleScrubPointerDown(e, "continuous", rowIndex)}
+                        onPointerMove={(e) => handleScrubPointerMove(e, "continuous", rowIndex)}
+                        onPointerUp={handleScrubPointerUp}
+                        onMouseLeave={handleMouseLeave}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const realVid = resolveVideoFile(activeVideo);
+                          if (realVid) {
+                            setContextMenu({
+                              x: e.clientX,
+                              y: e.clientY,
+                              video: realVid,
+                            });
+                          }
+                        }}
+                      >
+                      <div className="absolute inset-0 overflow-hidden rounded">
+                      {renderableContinuousBlocks
+                        .map((v, i) => ({ ...v, originalIndex: i }))
+                        .filter(v => v.contigEnd > rowStart && v.contigStart < rowEnd)
+                        .map((v, i) => {
+                        const blockStartInRow = Math.max(0, v.contigStart - rowStart);
+                        const blockEndInRow = Math.min(rowDuration, v.contigEnd - rowStart);
+                        
+                        const startPct = (blockStartInRow / rowDuration) * 100;
+                        const widthPct = ((blockEndInRow - blockStartInRow) / rowDuration) * 100;
+                        
+                        const thumbUrl = getBlockThumbnail(v);
+                        const blockFilmstrip = getBlockFilmstrip(v);
+                        const hasValidThumb = !!(thumbUrl && thumbUrl !== "error");
+
+                        return (
+                          <div
+                            key={v.isCluster ? `cluster_${v.originalIndex !== undefined ? v.originalIndex : i}_${rowIndex}` : `${v.id}_${v.originalIndex !== undefined ? v.originalIndex : i}_${rowIndex}`}
+                            className={`absolute h-full border-r border-black/80 transition-all select-none cursor-pointer rounded-sm ${!hasValidThumb && !blockFilmstrip ? "bg-zinc-700" : ""}`}
+                            draggable={false}
+                            onDragStart={(e) => e.preventDefault()}
+                            onPointerEnter={() => {
+                              hoveredZoomIndexRef.current = v.originalIndex !== undefined ? v.originalIndex : i;
+                            }}
+                            style={{
+                              left: `${startPct}%`,
+                              width: `${widthPct}%`,
+                            }}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              const realVid = resolveVideoFile(v);
+                              if (realVid) {
+                                setContextMenu({
+                                  x: e.clientX,
+                                  y: e.clientY,
+                                  video: realVid,
+                                  targetBlock: v,
+                                });
+                              }
+                            }}
+                          >
+                            {blockFilmstrip ? (
+                              <div
+                                className="w-full h-full brightness-75 group-hover:brightness-100 transition-all rounded-sm select-none"
+                                draggable={false}
+                                onDragStart={(e) => e.preventDefault()}
+                                style={{
+                                  backgroundImage: `url(${blockFilmstrip})`,
+                                  backgroundSize: "cover",
+                                  backgroundPosition: "left center",
+                                  backgroundRepeat: "no-repeat",
+                                }}
+                              />
+                            ) : hasValidThumb ? (
+                              <div
+                                className="w-full h-full brightness-75 group-hover:brightness-100 transition-all rounded-sm select-none"
+                                draggable={false}
+                                onDragStart={(e) => e.preventDefault()}
+                                style={{
+                                  backgroundImage: `url(${thumbUrl})`,
+                                  backgroundSize: "cover",
+                                  backgroundPosition: "left center",
+                                  backgroundRepeat: "no-repeat",
+                                }}
+                              />
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center opacity-10">
+                                <ImageIcon className="w-4 h-4 text-white" />
+                              </div>
+                            )}
+
+                            {/* Date & Time Representation Badge on Footage Segment (hidden when compact track is thin) */}
+                            {scrubBarMode !== "compact" && widthPct >= 5 && (
+                              <div
+                                className="absolute top-0.5 left-1 z-10 pointer-events-none px-1.5 py-0.2 rounded bg-black/80 border border-white/20 text-[9px] font-mono text-zinc-100 font-semibold shadow pointer-events-none select-none truncate max-w-[92%]"
+                                title={`${new Date(v.startTime).toLocaleString()} • Duration: ${Math.round(v.duration * 10) / 10}s`}
+                              >
+                                {new Date(v.startTime).toLocaleDateString([], { month: "short", day: "numeric" })} {new Date(v.startTime).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                      </div>
+
+                      {/* Scrubber - Only show on the row where the playhead is */}
+                      {(() => {
+                        const currentContigOffset = getCurrentContigTimeMs();
+                        const isSingleRow = footageScrubRows === 1;
+                        const isMatch = isSingleRow
+                          ? (currentContigOffset >= rowStart - 1000 && currentContigOffset <= rowEnd + 1000)
+                          : (currentContigOffset >= rowStart - 0.5 && currentContigOffset <= rowEnd + 0.5);
+                        if (isMatch) {
+                           const rowPct = Math.max(0, Math.min(100, ((currentContigOffset - rowStart) / rowDuration) * 100));
+                           return renderPlayhead(rowPct, "#FACC15", false);
+                        }
+                        return null;
+                      })()}
+                    </div>
+                    {/* Ticks container below the row */}
+                    <div data-font-group="scrub_footage_ticks" className="relative w-full h-6 mt-1.5 select-none pointer-events-none overflow-visible font-group-hover-highlight">
+                      {(continuousTicksByRow[rowIndex] || []).map((tick, idx) => (
+                        <div
+                          key={`tick-${rowIndex}-${idx}`}
+                          className="absolute text-[10px] sm:text-xs text-zinc-500 font-mono transition-all whitespace-nowrap"
+                          style={{
+                            left: `${tick.pct}%`,
+                            transform: `translateX(-${tick.pct}%)`,
+                          }}
+                        >
+                          {tick.label}
+                        </div>
+                      ))}
+                    </div>
+                  </React.Fragment>
+                );
+              })}
+              </div>
+            )}
+
+          {/* Global Timeline Header & Track (Detailed & Basic Only) */}
+          {(scrubBarMode === "detailed" || scrubBarMode === "advanced" || scrubBarMode === "basic") && (
+            <div>
+              <div data-font-group="scrub_album_header" className="relative flex flex-wrap items-center mb-1 mt-0.5 gap-x-4 gap-y-2 min-h-[32px] font-group-hover-highlight">
+              <div className="flex items-center gap-2 md:gap-3 shrink-0 flex-wrap mr-auto z-10">
+                
+                {/* Day/Week/Month/Year Scrub Bar Label (now left-most) */}
+                <div className="shrink-0 pr-1">
+                  <span className="text-xs font-semibold text-zinc-100 capitalize text-left">
+                    {(() => {
+                      const s = new Date(timeRangeStart);
+                      const e = new Date(timeRangeEnd);
+                      const d = (timeRangeEnd - timeRangeStart) / 86400000;
+                      if (d <= 1) {
+                        const dateStr = s.toLocaleDateString("en-US", {
+                          month: "short",
+                          day: "numeric",
+                          year: "numeric",
+                        });
+                        return `Day View: ${dateStr}`;
+                      }
+                      if (d <= 8) {
+                        const sMonth = s.toLocaleDateString("en-US", {
+                          month: "short",
+                        });
+                        const eMonth = e.toLocaleDateString("en-US", {
+                          month: "short",
+                        });
+                        const sYear = s.getFullYear();
+                        const eYear = e.getFullYear();
+                        const sDay = s.getDate();
+                        const eDay = e.getDate();
+
+                        if (sYear === eYear) {
+                          if (sMonth === eMonth) {
+                            return `Week View: ${sMonth} ${sDay} to ${eDay}, ${sYear}`;
+                          } else {
+                            return `Week View: ${sMonth} ${sDay} to ${eMonth} ${eDay}, ${sYear}`;
+                          }
+                        } else {
+                          return `Week View: ${sMonth} ${sDay}, ${sYear} to ${eMonth} ${eDay}, ${eYear}`;
+                        }
+                      }
+                      if (d <= 32) {
+                        const sMonth = s.toLocaleDateString("en-US", {
+                          month: "short",
+                        });
+                        const eMonth = e.toLocaleDateString("en-US", {
+                          month: "short",
+                        });
+                        const sYear = s.getFullYear();
+                        const eYear = e.getFullYear();
+                        const sDay = s.getDate();
+                        const eDay = e.getDate();
+
+                        const isFullMonth =
+                          sDay === 1 &&
+                          eDay ===
+                            new Date(eYear, e.getMonth() + 1, 0).getDate() &&
+                          sMonth === eMonth &&
+                          sYear === eYear;
+
+                        if (isFullMonth) {
+                          return `Month View: ${sMonth} ${sYear}`;
+                        } else if (sYear === eYear && sMonth === eMonth) {
+                          return `Month View: ${sMonth} ${sDay} to ${eDay}, ${sYear}`;
+                        } else if (sYear === eYear) {
+                          return `Month View: ${sMonth} ${sDay} to ${eMonth} ${eDay}, ${sYear}`;
+                        } else {
+                          return `Month View: ${sMonth} ${sDay}, ${sYear} to ${eMonth} ${eDay}, ${eYear}`;
+                        }
+                      }
+                      if (d <= 366) {
+                        const sMonth = s.toLocaleDateString("en-US", {
+                          month: "short",
+                        });
+                        const eMonth = e.toLocaleDateString("en-US", {
+                          month: "short",
+                        });
+                        const sYear = s.getFullYear();
+                        const eYear = e.getFullYear();
+                        const sDay = s.getDate();
+                        const eDay = e.getDate();
+
+                        const isFullYear =
+                          sDay === 1 &&
+                          s.getMonth() === 0 &&
+                          eDay === 31 &&
+                          e.getMonth() === 11 &&
+                          sYear === eYear;
+
+                        if (isFullYear) {
+                          return `Year View: ${sYear}`;
+                        } else if (sYear === eYear && sMonth === eMonth) {
+                          return `Year View: ${sMonth} ${sDay} to ${eDay}, ${sYear}`;
+                        } else if (sYear === eYear) {
+                          return `Year View: ${sMonth} ${sDay} to ${eMonth} ${eDay}, ${sYear}`;
+                        } else {
+                          return `Year View: ${sMonth} ${sDay}, ${sYear} to ${eMonth} ${eDay}, ${eYear}`;
+                        }
+                      }
+                      // Spans multiple years
+                      return `Custom View: ${s.toLocaleDateString("en-US", { month: "short", year: "numeric" })} to ${e.toLocaleDateString("en-US", { month: "short", year: "numeric" })}`;
+                    })()}
+                  </span>
+                </div>
+                {daypartFilter !== "all" && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/50 text-amber-300 text-[10px] font-mono font-semibold shrink-0">
+                    <span>{getDaypartMeta(daypartFilter).icon}</span>
+                    <span>
+                      {getDaypartMeta(daypartFilter).label} (
+                      {getDaypartMeta(daypartFilter).rangeText})
+                    </span>
+                    {onClearDaypartFilter && (
+                      <button
+                        type="button"
+                        onClick={onClearDaypartFilter}
+                        className="ml-0.5 text-amber-200 hover:text-white cursor-pointer font-bold"
+                        title="Clear 24h time filter (All)"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </span>
+                )}
+
+                {/* Day/Week/Month Navigation */}
+                {onChangeTimeRange && (
+                  <div className="flex items-center gap-1.5 pointer-events-auto opacity-70 hover:opacity-100 transition-opacity">
+                    <button
+                      onClick={() => handleNavigate("backward")}
+                      disabled={!navigationTargets.hasPrev}
+                      className={`p-1 rounded border transition-colors cursor-pointer active:scale-95 ${
+                        navigationTargets.hasPrev
+                          ? "bg-zinc-900 border-zinc-800 hover:bg-zinc-800 text-zinc-300"
+                          : "bg-zinc-950 border-zinc-900 text-zinc-650 cursor-not-allowed opacity-40"
+                      }`}
+                      title={
+                        navigationTargets.hasPrev
+                          ? "Navigate to previous period"
+                          : "No previous archive period available"
+                      }
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => handleNavigate("forward")}
+                      disabled={!navigationTargets.hasNext}
+                      className={`p-1 rounded border transition-colors cursor-pointer active:scale-95 ${
+                        navigationTargets.hasNext
+                          ? "bg-zinc-900 border-zinc-800 hover:bg-zinc-800 text-zinc-300"
+                          : "bg-zinc-950 border-zinc-900 text-zinc-650 cursor-not-allowed opacity-40"
+                      }`}
+                      title={
+                        navigationTargets.hasNext
+                          ? "Navigate to next period"
+                          : "No next archive period available"
+                      }
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+
+                {/* Always-active Zoom Switcher */}
+                {onChangeTimeRange && (
+                  <div className="flex flex-col items-end gap-1.5 pointer-events-auto z-10">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] uppercase font-bold text-zinc-500 tracking-wider">
+                        Change View:
+                      </span>
+                      <div className="flex items-center gap-1 bg-zinc-950 p-1 rounded-lg border border-zinc-800 scale-95 origin-left">
+                      {(() => {
+                        let albumStart = 0;
+                        let albumEnd = 0;
+                        const list = allVideos || videos;
+                        if (list && list.length > 0) {
+                          const sorted = [...list].sort((a, b) => a.startTime - b.startTime);
+                          albumStart = getStartOfDay(sorted[0].startTime);
+                          albumEnd = getEndOfDay(sorted[sorted.length - 1].startTime + sorted[sorted.length - 1].duration * 1000);
+                        }
+
+                        const isExactAlbum = timeRangeStart === albumStart && timeRangeEnd === albumEnd;
+                        const isExactDay = getStartOfDay(timeRangeStart) === timeRangeStart && getEndOfDay(timeRangeStart) === timeRangeEnd;
+                        const isExactWeek = getStartOfWeek(timeRangeStart) === timeRangeStart && getEndOfWeek(timeRangeStart) === timeRangeEnd;
+                        const isExactMonth = getStartOfMonth(timeRangeStart) === timeRangeStart && getEndOfMonth(timeRangeStart) === timeRangeEnd;
+                        const isExactYear = getStartOfYear(timeRangeStart) === timeRangeStart && getEndOfYear(timeRangeStart) === timeRangeEnd;
+
+                        let activeView = "Custom";
+                        if (isExactAlbum) activeView = "Album";
+                        else if (isExactYear) activeView = "Year";
+                        else if (isExactMonth) activeView = "Month";
+                        else if (isExactWeek) activeView = "Week";
+                        else if (isExactDay) activeView = "Day";
+
+                        return [
+                          { label: "Day" },
+                          { label: "Week" },
+                          { label: "Month" },
+                          { label: "Year" },
+                          { label: "Album" },
+                          { label: "Custom" },
+                        ].map((btn) => {
+                          const isCurrent = btn.label === activeView;
+
+                          return (
+                            <button
+                              key={btn.label}
+                              type="button"
+                              onClick={() => {
+                                if (btn.label === "Custom") {
+                                  openCustomModal();
+                                } else if (btn.label === "Album") {
+                                  // Entire album view
+                                  const list = allVideos || videos;
+                                  if (list.length === 0) return;
+                                  const sorted = [...list].sort(
+                                    (a, b) => a.startTime - b.startTime,
+                                  );
+                                  const minTime = sorted[0].startTime;
+                                  const maxTime =
+                                    sorted[sorted.length - 1].startTime +
+                                    sorted[sorted.length - 1].duration * 1000;
+                                  onChangeTimeRange(
+                                    getStartOfDay(minTime),
+                                    getEndOfDay(maxTime),
+                                  );
+                                } else {
+                                // Zoom centered around currentTimestamp
+                                if (btn.label === "Day") {
+                                  onChangeTimeRange(
+                                    getStartOfDay(currentTimestamp),
+                                    getEndOfDay(currentTimestamp),
+                                  );
+                                } else if (btn.label === "Week") {
+                                  onChangeTimeRange(
+                                    getStartOfWeek(currentTimestamp),
+                                    getEndOfWeek(currentTimestamp),
+                                  );
+                                } else if (btn.label === "Month") {
+                                  onChangeTimeRange(
+                                    getStartOfMonth(currentTimestamp),
+                                    getEndOfMonth(currentTimestamp),
+                                  );
+                                } else if (btn.label === "Year") {
+                                  onChangeTimeRange(
+                                    getStartOfYear(currentTimestamp),
+                                    getEndOfYear(currentTimestamp),
+                                  );
+                                }
+                              }
+                            }}
+                            className={`px-2 py-0.5 rounded text-[10px] font-mono leading-relaxed transition-all cursor-pointer active:scale-95 ${
+                              isCurrent
+                                ? "bg-emerald-600 text-white font-bold shadow-[0_0_10px_rgba(16,185,129,0.4)] border border-emerald-500"
+                                : "text-zinc-400 hover:text-white hover:bg-zinc-900 font-medium border border-transparent"
+                            }`}
+                          >
+                            {btn.label}
+                          </button>
+                        );
+                      })
+                      })()}
+                    </div>
+                  </div>
+                </div>
+              )}
+              </div>
+
+              <div className="flex-1 flex justify-center min-w-[200px]">
+                <div className="text-[9.5px] font-mono text-zinc-300 flex items-center gap-1.5 whitespace-nowrap bg-zinc-900/60 px-2 py-0.5 rounded border border-zinc-800/40 z-10 w-max">
+                  <strong className="text-white font-bold">
+                    {globalCurrentFormatted}
+                  </strong>
+                  <span className="opacity-50 mx-1">/</span>
+                  <span className="text-zinc-400 mr-0.5">Total Time Span:</span>
+                  <span className="text-zinc-100 font-semibold">
+                    {formatNomenclatureSpan(timeRangeEnd - timeRangeStart)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Photos / Videos / Save Combined Video buttons (Right Justified) */}
+              <div className="flex items-center gap-2.5 ml-auto z-10 shrink-0">
+                {onTogglePhotos && (
+                  <label className="flex items-center gap-1.5 text-zinc-400 cursor-pointer hover:text-zinc-200 text-xs font-medium select-none">
+                    <input
+                      type="checkbox"
+                      checked={includePhotos}
+                      onChange={onTogglePhotos}
+                      className="rounded border-zinc-700 text-blue-500 focus:ring-blue-500 bg-zinc-900 w-3.5 h-3.5 cursor-pointer"
+                    />
+                    <span>Photos</span>
+                  </label>
+                )}
+                {onToggleVideos && (
+                  <label className="flex items-center gap-1.5 text-zinc-400 cursor-pointer hover:text-zinc-200 text-xs font-medium select-none">
+                    <input
+                      type="checkbox"
+                      checked={includeVideos}
+                      onChange={onToggleVideos}
+                      className="rounded border-zinc-700 text-blue-500 focus:ring-blue-500 bg-zinc-900 w-3.5 h-3.5 cursor-pointer"
+                    />
+                    <span>Videos</span>
+                  </label>
+                )}
+                {onSaveCombinedVideo && (
+                  <button
+                    type="button"
+                    onClick={onSaveCombinedVideo}
+                    className="bg-green-600 hover:bg-green-500 text-white text-xs font-medium px-2.5 py-1 rounded-md transition-all border border-green-500 shrink-0 shadow-[0_0_12px_rgba(34,197,94,0.25)] flex items-center gap-1.5 active:scale-95 cursor-pointer select-none"
+                    title="Generate FFmpeg batch script to combine videos in current view"
+                  >
+                    <span>Save Combined Video</span>
+                  </button>
+                )}
+              </div>
+            </div>
+            {(scrubBarMode === "detailed" || scrubBarMode === "advanced") && (
+              <div className="flex items-center gap-2 relative">
+                {onChangeTimeRange && (
+                  <button
+                    onClick={() => handleNavigate("backward")}
+                    disabled={!navigationTargets.hasPrev}
+                    className={`w-7 h-7 rounded border transition-all flex items-center justify-center shrink-0 shadow-md select-none touch-manipulation ${
+                      navigationTargets.hasPrev
+                        ? "bg-zinc-900 border-zinc-850 hover:bg-zinc-800 hover:text-white text-zinc-300 cursor-pointer active:scale-95"
+                        : "bg-zinc-950 border-zinc-900 text-zinc-650 cursor-not-allowed opacity-40"
+                    }`}
+                    title={
+                      navigationTargets.hasPrev
+                        ? "Navigate to previous period"
+                        : "No previous archive period available"
+                    }
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                )}
+
+                <div className="relative flex-1">
+                  {/* Manual Grip for Album Scrub Height */}
+                  <div className="w-full flex items-center justify-center -mb-0.5 z-20 select-none">
+                    <div
+                      className="group/grip px-4 py-1 cursor-ns-resize flex items-center justify-center"
+                      title="Drag up/down to adjust Album Scrub height"
+                      onMouseDown={(e) => handleStartGripResize(e, "album")}
+                    >
+                      <div
+                        className={`h-1 rounded-full transition-all duration-150 flex items-center justify-center ${
+                          activeGripResize === "album"
+                            ? "w-16 bg-blue-400 shadow-[0_0_8px_rgba(96,165,250,0.8)] ring-2 ring-blue-500/50"
+                            : "w-10 bg-zinc-600/80 group-hover/grip:w-14 group-hover/grip:bg-blue-400"
+                        }`}
+                      >
+                        <div className="w-3 h-0.5 bg-zinc-300 rounded-full opacity-60" />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    ref={globalScrubRef}
+                    className="w-full bg-zinc-800 rounded relative cursor-pointer overflow-visible border border-zinc-700/50 touch-none my-1"
+                    style={{ height: `${isMobileView ? 40 : Math.max(16, Math.round(26 * albumScrubScale))}px` }}
+                    onPointerDown={(e) => handleScrubPointerDown(e, "global")}
+                    onPointerMove={(e) => handleScrubPointerMove(e, "global")}
+                    onPointerUp={handleScrubPointerUp}
+                    onMouseLeave={handleMouseLeave}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const realVid = resolveVideoFile(activeVideo);
+                      if (realVid) {
+                        setContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          video: realVid,
+                        });
+                      }
+                    }}
+                  >
+                    {/* Render video blocks */}
+                    {renderableGlobalBlocks.map((v, i) => {
+                      const thumbUrl = getBlockThumbnail(v);
+                      const hasValidThumb = !!(thumbUrl && thumbUrl !== "error");
+                      if (!hasValidThumb) {
+                        ensureBlockThumbnail(v);
+                      }
+
+                      return (
+                        <div
+                          key={v.clusterCount ? `gcluster_${i}` : v.id}
+                          className="absolute h-full bg-blue-500/80 border-r border-black/20 hover:brightness-110 transition-all cursor-pointer select-none overflow-hidden rounded-sm"
+                          draggable={false}
+                          onDragStart={(e) => e.preventDefault()}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            const realVid = resolveVideoFile(v);
+                            if (realVid) {
+                              setContextMenu({
+                                x: e.clientX,
+                                y: e.clientY,
+                                video: realVid,
+                                targetBlock: v,
+                              });
+                            }
+                          }}
+                          style={{
+                            left: `${Math.max(0, v.startPct)}%`,
+                            width: `${Math.min(100, v.widthPct)}%`,
+                          }}
+                          title={`${v.clusterCount ? `${v.clusterCount} Media Files` : formatTimelineTime(v.startTime)}`}
+                        >
+                          {hasValidThumb && v.widthPct >= 5 && (
+                            <div
+                              className="w-full h-full opacity-60 rounded-sm select-none"
+                              draggable={false}
+                              onDragStart={(e) => e.preventDefault()}
+                              style={{
+                                backgroundImage: `url(${thumbUrl})`,
+                                backgroundSize: "cover",
+                                backgroundPosition: "left center",
+                                backgroundRepeat: "no-repeat",
+                              }}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {/* Playhead Scrubber */}
+                    {renderPlayhead(
+                      ((currentTimestamp - timeRangeStart) / durationMs) * 100,
+                      "#EF4444",
+                      false
+                    )}
+                  </div>
+
+                  {/* Ticks container below the scrubber bar */}
+                  <div data-font-group="scrub_album_ticks" className="relative w-full h-6 mt-1.5 select-none pointer-events-none overflow-visible font-group-hover-highlight">
+                    {timelineTicks.map((tick, idx) => (
+                      <div
+                        key={idx}
+                        className="absolute text-[10px] sm:text-xs text-zinc-500 font-mono transition-all whitespace-nowrap"
+                        style={{
+                          left: `${tick.pct}%`,
+                          transform: `translateX(-${tick.pct}%)`,
+                        }}
+                      >
+                        {tick.label}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {onChangeTimeRange && (
+                  <button
+                    onClick={() => handleNavigate("forward")}
+                    disabled={!navigationTargets.hasNext}
+                    className={`w-7 h-7 rounded border transition-all flex items-center justify-center shrink-0 shadow-md select-none touch-manipulation ${
+                      navigationTargets.hasNext
+                        ? "bg-zinc-900 border-zinc-850 hover:bg-zinc-800 hover:text-white text-zinc-300 cursor-pointer active:scale-95"
+                        : "bg-zinc-950 border-zinc-900 text-zinc-650 cursor-not-allowed opacity-40"
+                    }`}
+                    title={
+                      navigationTargets.hasNext
+                        ? "Navigate to next period"
+                        : "No next archive period available"
+                    }
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          )}
+        </div>
+      </div>
+
+      {/* Premium Cast Dashboard Dialog */}
+      {showCastDashboard && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/80 animate-fade-in"
+          onClick={() => setShowCastDashboard(false)}
+        >
+          <div
+            className="w-full max-w-lg bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800 bg-zinc-950">
+              <div className="flex items-center gap-2">
+                {castServiceType === "AirPlay" ? (
+                  <Airplay className="w-5 h-5 text-orange-400" />
+                ) : (
+                  <Cast className="w-5 h-5 text-blue-400" />
+                )}
+                <h3 className="text-white text-sm sm:text-base font-bold font-mono uppercase tracking-wide">
+                  {castServiceType === "AirPlay"
+                    ? "Cast/Airplay Streamer"
+                    : "Google Chromecast Streamer"}
+                </h3>
+              </div>
+              <button
+                onClick={() => setShowCastDashboard(false)}
+                className="text-zinc-400 hover:text-white bg-zinc-900 hover:bg-zinc-800 p-1 rounded-full transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Modal Scrollable Contents */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              {/* Network Status Broadcast badge */}
+              <div className="flex items-center gap-3 px-3.5 py-2.5 bg-zinc-950 rounded-xl border border-zinc-805">
+                <div className="relative flex items-center justify-center">
+                  <span className="absolute w-3 h-3 bg-blue-500/30 rounded-full animate-ping" />
+                  <span className="w-2 h-2 bg-blue-400 rounded-full" />
+                </div>
+                <div className="text-[11px] sm:text-xs">
+                  <span className="text-zinc-300 font-medium">
+                    Wi-Fi Broadcast:{" "}
+                  </span>
+                  <span className="text-blue-300 font-mono font-medium">
+                    Vacation-Casting-SSID
+                  </span>
+                </div>
+              </div>
+
+              {/* Devices Scan Container */}
+              <div>
+                <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-zinc-500 font-semibold mb-2 font-mono">
+                  <span>Detected Cast Screen Targets</span>
+                  <span className="text-blue-400 animate-pulse text-[10px]">
+                    Scanning...
+                  </span>
+                </div>
+
+                {castStatus !== "idle" ? (
+                  <div className="space-y-2">
+                    <div className="bg-blue-600/10 border border-blue-500/30 rounded-xl p-3.5 flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <Tv className="w-5 h-5 text-blue-400 shrink-0" />
+                        <div>
+                          <span className="text-xs sm:text-[13px] font-semibold block text-white">
+                            {currentCastDevice ||
+                              (castServiceType === "AirPlay"
+                                ? "AirPlay Target"
+                                : "Chromecast Target")}
+                          </span>
+                          <span className="text-[10px] text-blue-300 block font-mono mt-0.5">
+                            {castStatus === "connected"
+                              ? "● Active Connected Stream"
+                              : "○ Attempting Connection..."}
+                          </span>
+                        </div>
+                      </div>
+                      <span className="text-[10px] bg-blue-950 border border-blue-800 text-blue-300 px-2.5 py-0.5 rounded-full uppercase font-mono">
+                        {castServiceType}
+                      </span>
+                    </div>
+                  </div>
+                ) : !showSimulatedDevices ? (
+                  <div className="bg-zinc-950/60 border border-zinc-850 rounded-xl p-5 text-center flex flex-col items-center gap-2">
+                    <Wifi className="w-6 h-6 text-zinc-500 animate-pulse" />
+                    <span className="text-xs text-zinc-300 font-semibold block">
+                      Scanning local network...
+                    </span>
+                    <p className="text-[10px] sm:text-xs text-zinc-500 leading-normal max-w-xs mx-auto">
+                      No active cast streams have been detected yet. Tap the{" "}
+                      <b>AirPlay</b> or <b>Chromecast</b> button to let your
+                      phone or browser connect with your flat screen, Apple TV,
+                      or Roku.
+                    </p>
+                  </div>
+                ) : null}
+
+                {showSimulatedDevices && (
+                  <div className="space-y-2 mt-2">
+                    {[
+                      {
+                        name: "Living Room TV",
+                        type: "Chromecast / AirPlay ready",
+                        location: "Living Room",
+                      },
+                      {
+                        name: "Kitchen Nest Hub Max",
+                        type: "Google Cast Display",
+                        location: "Kitchen",
+                      },
+                      {
+                        name: "Family Den Apple TV 4K",
+                        type: "AirPlay Receiver",
+                        location: "Den",
+                      },
+                      {
+                        name: "Master Room Chromecast",
+                        type: "Chromecast V3",
+                        location: "Bedroom",
+                      },
+                    ].map((device) => {
+                      const isSelected = currentCastDevice === device.name;
+                      return (
+                        <button
+                          key={device.name}
+                          onClick={() =>
+                            handleSelectSimulatedDevice(device.name)
+                          }
+                          className={`w-full flex items-center justify-between p-3 rounded-xl border transition-all text-left cursor-pointer ${
+                            isSelected
+                              ? "bg-blue-600/10 border-blue-500 text-white shadow-md"
+                              : "bg-zinc-950/60 hover:bg-zinc-950 border-zinc-850 hover:border-zinc-800 text-zinc-300"
+                          }`}
+                        >
+                          <div className="flex items-center gap-3">
+                            <Tv
+                              className={`w-5 h-5 shrink-0 ${isSelected ? "text-blue-400" : "text-zinc-500"}`}
+                            />
+                            <div>
+                              <span className="text-xs sm:text-[13px] font-semibold block">
+                                {device.name}
+                              </span>
+                              <span className="text-[10px] text-zinc-500 block font-mono mt-0.5">
+                                {device.type}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[10px] bg-zinc-900 border border-zinc-800 text-zinc-400 px-2 py-0.5 rounded-full uppercase font-mono">
+                              {device.location}
+                            </span>
+                            {isSelected && (
+                              <span className="w-2 h-2 rounded-full bg-green-400 animate-pulse shrink-0" />
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end mt-3 border-t border-zinc-850/40 pt-2.5">
+                  <label className="flex items-center gap-1.5 text-[10px] font-mono text-zinc-500 hover:text-zinc-300 cursor-pointer transition-colors">
+                    <input
+                      type="checkbox"
+                      checked={showSimulatedDevices}
+                      onChange={(e) =>
+                        setShowSimulatedDevices(e.target.checked)
+                      }
+                      className="accent-blue-500 rounded bg-zinc-950 border-zinc-800 w-3 h-3"
+                    />
+                    Show Simulated Demo Screens
+                  </label>
+                </div>
+              </div>
+
+              {/* Advanced Step-by-Step Chromecast & AirPlay Integration Tips */}
+              <div className="bg-zinc-950/80 rounded-xl border border-zinc-850 p-4 font-normal text-xs leading-relaxed text-zinc-400 space-y-2.5">
+                <span className="text-zinc-200 font-bold font-mono tracking-wide uppercase text-[10px] block border-b border-zinc-850 pb-1">
+                  💡 Casting Vacation Media Timeline Guide
+                </span>
+                <p>
+                  To broadcast your uninterrupted timeline loop of
+                  high-definition video clips and photos onto a physical
+                  television:
+                </p>
+                <div className="space-y-2 pl-1 select-text">
+                  <div className="flex items-start gap-2">
+                    <span className="text-blue-400 font-bold font-mono tracking-tight shrink-0">
+                      1.
+                    </span>
+                    <p>
+                      Select your preferred receiver display above (e.g.{" "}
+                      <b>Living Room TV</b>) to link the media timeline player
+                      overlay.
+                    </p>
+                  </div>
+                  <div className="flex items-start gap-2">
+                    <span className="text-blue-400 font-bold font-mono tracking-tight shrink-0">
+                      2.
+                    </span>
+                    <p>
+                      Click the <b>Fullscreen</b> button on the media viewport
+                      to scale the viewport to television ratios.
+                    </p>
+                  </div>
+                  <div className="flex items-start gap-2">
+                    <span className="text-blue-400 font-bold font-mono tracking-tight shrink-0">
+                      3.
+                    </span>
+                    <p className="leading-snug">
+                      Right click anywhere, or tap Chrome's{" "}
+                      <b>Menu (⋮) → Cast...</b> (or Safari's{" "}
+                      <b>AirPlay status bar icon</b>) to mirror the full tab
+                      loop directly to your flat screen TV for an everlasting
+                      slideshow!
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Modal Footer Controls */}
+            <div className="px-5 py-4 bg-zinc-950 border-t border-zinc-800 flex items-center justify-between">
+              <div>
+                {castStatus === "connected" ? (
+                  <span className="text-[11px] text-green-400 font-mono font-medium flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse" />
+                    Connected to {currentCastDevice}
+                  </span>
+                ) : castStatus === "connecting" ? (
+                  <span className="text-[11px] text-amber-400 font-mono font-medium flex items-center gap-1.5 animate-pulse">
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-bounce" />
+                    Linking screen receiver...
+                  </span>
+                ) : (
+                  <span className="text-[11px] text-zinc-500 font-mono font-medium">
+                    Ready to stream timeline
+                  </span>
+                )}
+              </div>
+              <div className="flex gap-2">
+                {castStatus !== "idle" && (
+                  <button
+                    onClick={handleDisconnectCast}
+                    className="px-3 py-1.5 rounded-full bg-red-950 text-red-400 border border-red-900/40 hover:bg-red-900 hover:text-white transition-all text-xs font-semibold cursor-pointer active:scale-95 text-center"
+                  >
+                    Disconnect
+                  </button>
+                )}
+                <button
+                  onClick={() => setShowCastDashboard(false)}
+                  className="px-4 py-1.5 rounded-full bg-zinc-800 hover:bg-zinc-700 text-white transition-all text-xs font-semibold cursor-pointer active:scale-95 text-center border border-zinc-700"
+                >
+                  Close Controller
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Right-Click Context Menu on Footage Scrub */}
+      {contextMenu && (
+        <>
+          <div
+            className="fixed inset-0 z-[149] bg-transparent cursor-default"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              setContextMenu(null);
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setContextMenu(null);
+            }}
+          />
+          <div
+            id="footage-context-menu"
+            className="fixed z-[150] w-56 bg-zinc-950/95 border border-zinc-800 rounded-xl shadow-2xl p-1.5 animate-fade-in font-sans text-xs select-none text-zinc-300"
+            style={{
+              left: `${contextMenu.x + 230 > window.innerWidth ? Math.max(10, contextMenu.x - 230) : Math.max(10, contextMenu.x)}px`,
+              top: contextMenu.y + 360 > window.innerHeight
+                ? undefined
+                : `${Math.max(10, contextMenu.y)}px`,
+              bottom: contextMenu.y + 360 > window.innerHeight
+                ? `${Math.max(10, window.innerHeight - contextMenu.y)}px`
+                : undefined,
+              maxHeight: "90vh",
+              overflowY: "auto",
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-2.5 py-1.5 border-b border-zinc-900 mb-1">
+              <span
+                className="block text-[10px] uppercase font-bold text-zinc-550 tracking-wider font-mono truncate"
+                title={contextMenu.video.name}
+              >
+                {contextMenu.video.name}
+              </span>
+            </div>
+
+            <button
+              id="regen-thumb-menu-btn"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const v = resolveVideoFile(contextMenu.video);
+                const block = contextMenu.targetBlock;
+                setContextMenu(null);
+                if (v) {
+                  handleStartRegenerateModal(v, block);
+                }
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-amber-950/40 hover:text-amber-200 rounded-lg transition-colors cursor-pointer text-left font-semibold text-[11px]"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span className="text-amber-300">Regenerate Thumbnail</span>
+            </button>
+
+            {activeAlbum && (
+              <button
+                id="apply-current-video-album-thumb-btn"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleApplyCurrentVideoToAlbumThumbnail();
+                  setContextMenu(null);
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-emerald-950/40 hover:text-emerald-200 rounded-lg transition-colors cursor-pointer text-left font-semibold text-[11px]"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span className="text-emerald-300">Apply Current Video to Album Thumbnail</span>
+              </button>
+            )}
+
+            <button
+              id="view-item-list-menu-btn"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const v = resolveVideoFile(contextMenu.video) || contextMenu.video;
+                setContextMenu(null);
+                if (onGoToFolderView && v) {
+                  onGoToFolderView(v);
+                }
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-blue-950/40 hover:text-blue-200 rounded-lg transition-colors cursor-pointer text-left font-semibold text-[11px]"
+            >
+              <List className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+              <span className="text-blue-300">View Item in List View</span>
+            </button>
+
+            <div className="border-t border-zinc-900 my-1" />
+
+            <button
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const fullPath = getFullFilePath(contextMenu.video);
+                void safeCopyToClipboard(fullPath);
+                setContextMenu(null);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-zinc-900 hover:text-white rounded-lg transition-colors cursor-pointer text-left"
+            >
+              <Copy className="w-3.5 h-3.5 text-zinc-500" />
+              <span>Copy Full Path</span>
+            </button>
+
+            <button
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const dir = getParentDirectory(contextMenu.video);
+                void safeCopyToClipboard(dir);
+                setContextMenu(null);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-zinc-900 hover:text-white rounded-lg transition-colors cursor-pointer text-left"
+            >
+              <Copy className="w-3.5 h-3.5 text-zinc-500" />
+              <span>Copy Directory Path</span>
+            </button>
+
+            <button
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                void safeCopyToClipboard(contextMenu.video.name);
+                setContextMenu(null);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-zinc-900 hover:text-white rounded-lg transition-colors cursor-pointer text-left"
+            >
+              <Copy className="w-3.5 h-3.5 text-zinc-500" />
+              <span>Copy File Name</span>
+            </button>
+
+            <div className="border-t border-zinc-900 my-1" />
+            
+            <button
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsRepeatingActiveVideo(true);
+                setContextMenu(null);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-zinc-900 hover:text-white rounded-lg transition-colors cursor-pointer text-left font-mono text-[10px]"
+            >
+              <Repeat className="w-3.5 h-3.5 text-red-500" />
+              <span className="text-red-400">Repeat Active Video</span>
+            </button>
+
+            <div className="border-t border-zinc-900 my-1" />
+
+            <button
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (onChangeTimeRange) {
+                  onChangeTimeRange(
+                    getStartOfYear(contextMenu.video.startTime),
+                    getEndOfYear(contextMenu.video.startTime),
+                  );
+                }
+                setContextMenu(null);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-zinc-900 hover:text-white rounded-lg transition-colors cursor-pointer text-left font-mono text-[10px]"
+            >
+              <ZoomIn className="w-3.5 h-3.5 text-zinc-500" />
+              <span>Pivot Zoom: Year View</span>
+            </button>
+
+            <button
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (onChangeTimeRange) {
+                  onChangeTimeRange(
+                    getStartOfMonth(contextMenu.video.startTime),
+                    getEndOfMonth(contextMenu.video.startTime),
+                  );
+                }
+                setContextMenu(null);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-zinc-900 hover:text-white rounded-lg transition-colors cursor-pointer text-left font-mono text-[10px]"
+            >
+              <ZoomIn className="w-3.5 h-3.5 text-zinc-500" />
+              <span>Pivot Zoom: Month View</span>
+            </button>
+
+            <button
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (onChangeTimeRange) {
+                  onChangeTimeRange(
+                    getStartOfWeek(contextMenu.video.startTime),
+                    getEndOfWeek(contextMenu.video.startTime),
+                  );
+                }
+                setContextMenu(null);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-zinc-900 hover:text-white rounded-lg transition-colors cursor-pointer text-left font-mono text-[10px]"
+            >
+              <ZoomIn className="w-3.5 h-3.5 text-zinc-500" />
+              <span>Pivot Zoom: Week View</span>
+            </button>
+
+            <button
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (onChangeTimeRange) {
+                  onChangeTimeRange(
+                    getStartOfDay(contextMenu.video.startTime),
+                    getEndOfDay(contextMenu.video.startTime),
+                  );
+                }
+                setContextMenu(null);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-zinc-900 hover:text-white rounded-lg transition-colors cursor-pointer text-left font-mono text-[10px]"
+            >
+              <ZoomIn className="w-3.5 h-3.5 text-zinc-500" />
+              <span>Pivot Zoom: Day View</span>
+            </button>
+
+            <button
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (onChangeTimeRange && videos && videos.length > 0) {
+                  onChangeTimeRange(
+                    videos[0].startTime,
+                    videos[videos.length - 1].startTime + videos[videos.length - 1].duration * 1000
+                  );
+                }
+                setContextMenu(null);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-zinc-900 hover:text-white rounded-lg transition-colors cursor-pointer text-left font-mono text-[10px]"
+            >
+              <ZoomIn className="w-3.5 h-3.5 text-zinc-500" />
+              <span>Pivot Zoom: Album View</span>
+            </button>
+          </div>
+        </>
+      )}
+
+      {/* Custom Range Modal */}
+      {showCustomRangeModal && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4 animate-in fade-in duration-200">
+          <div className="bg-zinc-900 border border-zinc-800 p-6 rounded-xl w-full max-w-md shadow-2xl flex flex-col gap-6">
+            <div className="flex items-center gap-3">
+              <Calendar className="w-6 h-6 text-blue-500" />
+              <h3 className="text-xl font-medium text-white">Custom Date Range</h3>
+            </div>
+            
+            <div className="flex flex-col gap-4">
+              <div>
+                <label className="block text-sm font-medium text-zinc-400 mb-1">Start Date & Time</label>
+                <input
+                  type="datetime-local"
+                  step="1"
+                  value={customStartStr}
+                  onChange={(e) => setCustomStartStr(e.target.value)}
+                  className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono text-sm focus:outline-none focus:border-blue-500 transition-colors"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-zinc-400 mb-1">End Date & Time</label>
+                <input
+                  type="datetime-local"
+                  step="1"
+                  value={customEndStr}
+                  onChange={(e) => setCustomEndStr(e.target.value)}
+                  className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-white font-mono text-sm focus:outline-none focus:border-blue-500 transition-colors"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-3 pt-2 border-t border-zinc-800/50 mt-2">
+              <button
+                onClick={() => setShowCustomRangeModal(false)}
+                className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-lg text-sm font-medium transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleApplyCustomRange}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-sm font-medium transition-colors"
+              >
+                Apply Range
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Threshold Hit Modal */}
+      {currentLimitHit && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/75 p-4 animate-in fade-in duration-200">
+          <div className="bg-zinc-900 border border-yellow-500/50 p-6 rounded-xl w-full max-w-md shadow-2xl flex flex-col gap-6">
+            <div className="flex items-center gap-3">
+              <AlertTriangle className="w-6 h-6 text-yellow-500" />
+              <h3 className="text-xl font-medium text-white">Thumbnail Quantity Threshold Hit</h3>
+            </div>
+            
+            <p className="text-sm text-zinc-300 leading-relaxed">
+              The number of required thumbnails for this view exceeds the current memory safety limit ({thumbnailLimit}). 
+              Thumbnail generation for some items has been clamped to prevent browser crashes.
+            </p>
+
+            <div className="flex flex-col gap-3 pt-2 border-t border-zinc-800/50 mt-2">
+              <button
+                onClick={() => {
+                  setThumbnailLimit?.(thumbnailLimit * 2);
+                  setCurrentLimitHit(false);
+                }}
+                className="w-full px-4 py-2.5 bg-yellow-600 hover:bg-yellow-500 text-white rounded-lg text-sm font-medium transition-colors shadow-lg"
+              >
+                Double Limit to {thumbnailLimit * 2}
+              </button>
+              <button
+                onClick={() => {
+                  setAcknowledgedLimit(true);
+                  setCurrentLimitHit(false);
+                }}
+                className="w-full px-4 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-lg text-sm font-medium transition-colors"
+              >
+                Maintain Threshold (Halt Generation)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Thumbnail Generator Modal */}
+      <ThumbnailGeneratorModal
+        video={regenModalVideo}
+        allVideos={allVideos || videos}
+        isOpen={!!regenModalVideo}
+        onClose={() => {
+          setRegenModalVideo(null);
+          setRegenModalBlock(null);
+        }}
+        onApplyThumbnail={(id, url) => {
+          thumbnailCache.set(id, url);
+          thumbnailStageMap.set(id, 3);
+          thumbnailFailCountMap.delete(id);
+
+          const block = regenModalBlock;
+          if (block) {
+            if (block.id) {
+              thumbnailCache.set(block.id, url);
+              thumbnailStageMap.set(block.id, 3);
+              thumbnailFailCountMap.delete(block.id);
+            }
+            if (block.originalId) {
+              thumbnailCache.set(block.originalId, url);
+              thumbnailStageMap.set(block.originalId, 3);
+              thumbnailFailCountMap.delete(block.originalId);
+            }
+          }
+
+          setThumbnails((prev) => {
+            const next = { ...prev, [id]: url };
+            if (block?.id) next[block.id] = url;
+            if (block?.originalId) next[block.originalId] = url;
+
+            const blocks = renderableContinuousBlocksRef.current || renderableContinuousBlocks;
+            for (const b of blocks) {
+              if (
+                b.id === id || 
+                b.originalId === id || 
+                (block && (b.id === block.id || b.originalId === block.originalId)) ||
+                (b.clusterVideos && b.clusterVideos.some((cv: any) => cv.id === id || (block && (cv.id === block.id || cv.id === block.originalId))))
+              ) {
+                next[b.id] = url;
+                thumbnailCache.set(b.id, url);
+                thumbnailStageMap.set(b.id, 3);
+                thumbnailFailCountMap.delete(b.id);
+              }
+            }
+            return next;
+          });
+
+          window.dispatchEvent(new CustomEvent("thumb-generated", { detail: { id, videoId: id, url } }));
+          if (block?.id && block.id !== id) {
+            window.dispatchEvent(new CustomEvent("thumb-generated", { detail: { id: block.id, videoId: block.id, url } }));
+          }
+          if (block?.originalId && block.originalId !== id && block.originalId !== block.id) {
+            window.dispatchEvent(new CustomEvent("thumb-generated", { detail: { id: block.originalId, videoId: block.originalId, url } }));
+          }
+        }}
+      />
+
+      {/* Locked Mode Click/Event Blocker Layer */}
+      {isPlayerLocked && (
+        <div
+          className="absolute inset-0 z-[150] cursor-default select-none pointer-events-auto"
+          onClick={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            // Mouse clicks are ignored and do NOT bring up the unlock button
+          }}
+          onMouseDown={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+          }}
+          onMouseUp={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+          }}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+          }}
+          onContextMenu={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+          }}
+          onWheel={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+          }}
+          onMouseMove={handleLockedMouseMove}
+        />
+      )}
+
+      {/* Advanced Video Studio (Full-viewport modal inside playerContainerRef) */}
+
+      <AdvancedVideoStudio
+        isOpen={isAdvancedStudioOpen && !isPlayerLocked}
+        onClose={() => setIsAdvancedStudioOpen(false)}
+        presets={picturePresets}
+        activePreset={activePicturePreset}
+        onSelectPreset={handleSelectPicturePreset}
+        onUpdateSettings={handleUpdateShaderSettings}
+        splitScreen={splitScreen}
+        onUpdateSplitScreen={handleUpdateSplitScreen}
+        onRenamePreset={handleRenamePicturePreset}
+        onDeletePreset={handleDeletePicturePreset}
+        onAddCustomMode={handleAddCustomMode}
+        onSaveAsCustom={handleSaveAsCustom}
+        onResetActive={handleResetActivePreset}
+        onRestoreAllBuiltIns={handleRestoreAllBuiltIns}
+        onImportStudioPresets={handleImportStudioPresets}
+        isOriginalBypass={isOriginalBypass}
+        onSetOriginalBypass={setIsOriginalBypass}
+        webglAvailable={webglAvailable}
+      />
+
+      {/* Floating Unlock Button (Always visible during locked mode on top) */}
+      {isPlayerLocked && (
+        <div
+          className="absolute top-4 right-4 z-[200] flex flex-col items-end gap-1.5 select-none animate-in fade-in zoom-in-95 duration-150 pointer-events-auto cursor-default"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              triggerUnlockRequest();
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              triggerUnlockRequest();
+            }}
+            className="px-4 py-2.5 bg-amber-500 hover:bg-amber-400 active:scale-95 text-zinc-950 font-bold rounded-xl shadow-[0_0_25px_rgba(245,158,11,0.6)] flex items-center gap-2 border-2 border-amber-300 cursor-pointer transition-all hover:scale-105"
+            title="Click to Unlock (or press 'U')"
+          >
+            <LockOpen className="w-5 h-5 animate-pulse" />
+            <span className="text-sm font-sans tracking-wide">Unlock Controls</span>
+          </button>
+          <span className="text-[11px] font-mono text-zinc-300 bg-black/90 px-2.5 py-0.5 rounded-md border border-zinc-750 shadow">
+            or Press <kbd className="text-amber-400 font-bold">[U]</kbd> key
+          </span>
+        </div>
+      )}
+
+      {/* Lock HUD Notification Banner */}
+      {lockBannerMessage && (
+        <div className="absolute top-6 left-1/2 -translate-x-1/2 z-[170] select-none pointer-events-none animate-in fade-in slide-in-from-top-4 duration-200">
+          <div className="bg-zinc-950/95 border-2 border-amber-500/80 text-zinc-100 px-6 py-3.5 rounded-2xl shadow-[0_0_30px_rgba(0,0,0,0.8)] flex items-center gap-3.5 max-w-md">
+            <div className="p-2 bg-amber-500/20 text-amber-400 rounded-xl border border-amber-500/30 shrink-0">
+              <Lock className="w-6 h-6 animate-pulse" />
+            </div>
+            <div className="flex flex-col min-w-0">
+              <div className="text-base font-bold text-amber-400 tracking-wide font-sans">
+                {lockBannerMessage.title}
+              </div>
+              {lockBannerMessage.subtitle && (
+                <div className="text-xs text-zinc-300 mt-0.5 font-sans">
+                  {lockBannerMessage.subtitle}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Lock Setup Modal */}
+      <LockPinModal
+        isOpen={showLockSetupModal}
+        mode="lock"
+        onClose={() => setShowLockSetupModal(false)}
+        onLockConfirm={handleEngageLock}
+      />
+
+      {/* Unlock PIN Modal */}
+      <LockPinModal
+        isOpen={showUnlockPinModal}
+        mode="unlock"
+        expectedPin={lockPin}
+        onClose={() => setShowUnlockPinModal(false)}
+        onUnlockSuccess={handleUnlockSuccess}
+      />
+    </div>
+  );
+}

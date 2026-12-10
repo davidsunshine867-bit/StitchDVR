@@ -1,0 +1,9 @@
+{
+  "name": "StitchDVR",
+  "short_name": "StitchDVR",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "description": "A standalone timeline video player to stitch and scrub through collections of personal, vacation, or project videos."
+}
