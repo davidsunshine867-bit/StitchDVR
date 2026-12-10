@@ -34,10 +34,52 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path "src-tauri/binaries" | Out-Null
-          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile "$env:TEMP\ffmpeg.zip"
-          Expand-Archive -Path "$env:TEMP\ffmpeg.zip" -DestinationPath "$env:TEMP\ffmpeg_extracted" -Force
-          $ffmpegExe = Get-ChildItem -Path "$env:TEMP\ffmpeg_extracted" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
-          Copy-Item -Path $ffmpegExe.FullName -Destination "src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe" -Force
+          $dest = "src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe"
+          $archivePath = "$env:TEMP\ffmpeg_archive"
+          $extractDir = "$env:TEMP\ffmpeg_extracted"
+
+          # 5 independent sources (GitHub CDN mirrors first, gyan.dev fallbacks last)
+          $sources = @(
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-win64-gpl-9.1.zip",
+            "https://github.com/ShareX/FFmpeg/releases/download/v8.1.1/ffmpeg-8.1.1-win-x64.zip",
+            "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+            "https://www.gyan.dev/ffmpeg/builds/ffmpeg-git-essentials.7z"
+          )
+
+          $downloaded = $false
+          foreach ($url in $sources) {
+            Write-Host "Trying FFmpeg source: $url"
+            try {
+              Remove-Item -Force -ErrorAction SilentlyContinue $archivePath
+              Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $extractDir
+
+              & curl.exe -fL --retry 3 --retry-delay 5 --connect-timeout 30 "$url" -o "$archivePath"
+              if ($LASTEXITCODE -ne 0 -or !(Test-Path $archivePath) -or ((Get-Item $archivePath).Length -lt 10MB)) {
+                throw "Download failed or returned an invalid file (<10MB) from $url"
+              }
+
+              & 7z x "$archivePath" "-o$extractDir" -y | Out-Null
+              $ffmpegExe = Get-ChildItem -Path $extractDir -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+
+              if ($null -eq $ffmpegExe) {
+                throw "ffmpeg.exe not found inside archive from $url"
+              }
+
+              Copy-Item -Path $ffmpegExe.FullName -Destination $dest -Force
+              Write-Host "Successfully extracted ffmpeg.exe from $url ($([math]::Round((Get-Item $dest).Length / 1MB, 1)) MB)"
+              $downloaded = $true
+              break
+            }
+            catch {
+              Write-Warning "Source failed ($url): $_"
+            }
+          }
+
+          if (-not $downloaded) {
+            Write-Error "All 5 FFmpeg download sources failed."
+            exit 1
+          }
 
       - name: Install frontend dependencies
         run: npm install
