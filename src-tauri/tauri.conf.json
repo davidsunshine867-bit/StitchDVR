@@ -1,6 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "StitchDVR",
+  "version": "../package.json",
   "identifier": "com.ds867.stitchdvr",
   "build": {
     "frontendDist": "../dist",
