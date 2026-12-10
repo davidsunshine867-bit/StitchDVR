@@ -1,0 +1,3565 @@
+import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import { motion } from 'motion/react';
+import { GraphicalFolderPickerModal } from './GraphicalFolderPickerModal';
+import { DriveAuthBar } from './DriveAuthBar';
+import { 
+  Plus, Trash2, Edit3, Save, Download, Upload, Play, Library, FolderClosed, 
+  FolderOpen, FileText, Check, X, AlertCircle, Info, HelpCircle, ChevronRight, 
+  FolderHeart, ListFilter, Sparkles, FolderPlus, HardDrive, RefreshCw, FolderCog, Loader2,
+  ArrowUp, ArrowDown, Flag as FlagIcon,
+  LayoutGrid, List, Grid, Search, Sliders, GripVertical, ChevronDown, Image as ImageIcon,
+  Dices, ArrowUpDown, Eye, Film
+} from 'lucide-react';
+import { VideoFile, Album, AlbumScanStats, Flag, AlbumGroup } from '../types';
+import { isPhoto, formatBytes, formatDuration, safeLocalStorage, safePrompt, safeConfirm, safeAlert, getMobileFiles, saveMobileFiles, getMediaRotations, setMediaRotation, ThumbnailPrioritization, generateConfigExportFilename, exportMediaDatabaseLines, importMediaDatabaseEntry, generateThumb } from '../utils';
+import { ensurePictureModesPersisted } from '../videoAdjustments';
+import { DISPLAY_VERSION } from '../config/version';
+
+interface AlbumManagerProps {
+  albums: Album[];
+  setAlbums: (albums: Album[]) => void;
+  videos: VideoFile[];
+  flags?: Flag[];
+  setFlags?: React.Dispatch<React.SetStateAction<Flag[]>>;
+  albumVideosCache?: Record<string, VideoFile[]>;
+  onPlayAlbum: (album: Album, startVideo?: VideoFile) => void;
+  onOpenAlbum: (album: Album) => void;
+  authorizedDrives?: string[];
+  expiredDrives?: string[];
+  onAuthorizeDrive?: (letter: string) => void;
+  onSplitAlbumSubfolders: (albumId: string, name: string, directoriesText: string) => void;
+  highlightDriveAuth?: boolean;
+  onClearHighlightDriveAuth?: () => void;
+  isMobileView?: boolean;
+  showFlagManager?: boolean;
+  onGoToFlag?: (flag: Flag) => void;
+}
+
+interface SwipeableMobileAlbumProps {
+  album: Album;
+  stats: { count: number; size: number } | undefined;
+  onDelete: () => void;
+  onFileChange: (e: React.ChangeEvent<HTMLInputElement>, albumId: string) => void;
+  onPlayAlbum: () => void;
+  onOpenAlbum: () => void;
+}
+
+const SwipeableMobileAlbum: React.FC<SwipeableMobileAlbumProps> = ({ album, stats, onDelete, onFileChange, onPlayAlbum, onOpenAlbum }) => {
+  const [thumbUrl, setThumbUrl] = useState<string | null>(null);
+  const [translateX, setTranslateX] = useState(0);
+  const touchStartRef = useRef<number | null>(null);
+  const isDraggingRef = useRef(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    const fetchThumb = async () => {
+      try {
+        const files = await getMobileFiles(album.id);
+        if (files && files.length > 0 && active) {
+          // get a random file for thumbnail, or just the first image
+          const pic = files.find(f => f.type.startsWith('image/')) || files[0];
+          if (pic) {
+            setThumbUrl(URL.createObjectURL(pic));
+          }
+        }
+      } catch (e) { }
+    };
+    fetchThumb();
+    return () => { active = false; if (thumbUrl) URL.revokeObjectURL(thumbUrl); };
+  }, [album.id]);
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    touchStartRef.current = e.touches[0].clientX;
+    isDraggingRef.current = true;
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (!isDraggingRef.current || touchStartRef.current === null) return;
+    const diff = e.touches[0].clientX - touchStartRef.current;
+    if (diff < 0) { // Only swipe left
+      setTranslateX(Math.max(-80, diff));
+    } else {
+      setTranslateX(0);
+    }
+  };
+
+  const handleTouchEnd = () => {
+    isDraggingRef.current = false;
+    if (translateX < -40) {
+      setTranslateX(-80); // Snap open
+    } else {
+      setTranslateX(0); // Snap closed
+    }
+    touchStartRef.current = null;
+  };
+
+  return (
+    <div className="relative w-full rounded-2xl overflow-hidden bg-red-600 border border-zinc-800">
+      {/* Delete Background Button */}
+      <div className="absolute inset-y-0 right-0 w-20 flex items-center justify-center">
+        <button
+          onClick={onDelete}
+          className="w-full h-full flex flex-col items-center justify-center text-white"
+        >
+          <Trash2 className="w-5 h-5 mb-1" />
+          <span className="text-[10px] font-bold uppercase">Delete</span>
+        </button>
+      </div>
+      
+      {/* Foreground Card */}
+      <div 
+        className="bg-zinc-900 w-full h-full flex p-3 items-center gap-4 transition-transform ease-out duration-200"
+        style={{ transform: `translateX(${translateX}px)` }}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+      >
+        <div className="w-16 h-16 rounded-xl bg-zinc-800 border border-zinc-700 flex-shrink-0 overflow-hidden relative">
+          {thumbUrl ? (
+            <img src={thumbUrl} alt="thumbnail" className="w-full h-full object-cover" />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center text-zinc-600">
+              <FolderClosed className="w-6 h-6" />
+            </div>
+          )}
+        </div>
+        
+        <div className="flex-1 min-w-0">
+          <h3 className="text-sm font-bold text-white truncate">{album.name}</h3>
+          <p className="text-xs text-zinc-400 mt-0.5">
+            {stats ? `${stats.count} items • ${formatBytes(stats.size)}` : "Empty album"}
+          </p>
+          {stats && stats.count > 0 ? (
+            <div className="flex items-center gap-2 mt-2">
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onPlayAlbum();
+                }}
+                className="flex-1 py-1.5 rounded-lg bg-emerald-600 text-white text-[10px] font-bold border border-emerald-500 flex items-center justify-center gap-1.5 active:scale-95"
+              >
+                <Play className="w-3 h-3 fill-current" />
+                Play
+              </button>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenAlbum();
+                }}
+                className="flex-1 py-1.5 rounded-lg bg-blue-600 text-white text-[10px] font-bold border border-blue-500 flex items-center justify-center gap-1.5 active:scale-95"
+              >
+                <Library className="w-3 h-3" />
+                Player
+              </button>
+            </div>
+          ) : (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                fileInputRef.current?.click();
+              }}
+              className="mt-2 px-3 py-1.5 rounded-lg bg-emerald-950/40 text-emerald-300 text-[10px] font-bold border border-emerald-800/40 flex items-center gap-1.5 active:scale-95 w-max"
+            >
+              <Plus className="w-3 h-3" />
+              Add Media
+            </button>
+          )}
+          <input 
+            type="file"
+            multiple
+            accept="video/*,image/*"
+            ref={fileInputRef}
+            className="hidden"
+            onChange={(e) => onFileChange(e, album.id)}
+          />
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default function AlbumManager({ 
+  albums, 
+  setAlbums, 
+  videos, 
+  albumVideosCache = {},
+  onPlayAlbum,
+  onOpenAlbum,
+  authorizedDrives = [],
+  expiredDrives = [],
+  onAuthorizeDrive,
+  onSplitAlbumSubfolders,
+  highlightDriveAuth = false,
+  onClearHighlightDriveAuth,
+  isMobileView = false,
+  flags = [],
+  setFlags,
+  showFlagManager = false,
+  onGoToFlag,
+}: AlbumManagerProps) {
+  
+  const [newAlbumName, setNewAlbumName] = useState('');
+  const [editingAlbumId, setEditingAlbumId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editDirectoriesText, setEditDirectoriesText] = useState('');
+  const [managingAlbumDirsId, setManagingAlbumDirsId] = useState<string | null>(null);
+  const [managerDirsText, setManagerDirsText] = useState('');
+
+  const [modalSize, setModalSize] = useState<{w?: number, h?: number}>(() => ({
+    w: parseInt(safeLocalStorage.getItem('stitch_dvr_album_mgr_width') || '', 10) || undefined,
+    h: parseInt(safeLocalStorage.getItem('stitch_dvr_album_mgr_height') || '', 10) || undefined
+  }));
+  const [isManualModalResize, setIsManualModalResize] = useState(() => 
+    safeLocalStorage.getItem('stitch_dvr_album_mgr_manual') === 'true'
+  );
+  
+  const [importData, setImportData] = useState<{
+    parsedAlbums: Album[];
+    hasSettings: boolean;
+    parsedFlags?: Flag[];
+    parsedSettings?: Record<string, string>;
+    parsedRotations?: Record<string, number>;
+    parsedMediaDbEntries?: string[];
+  } | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number; startTime: number } | null>(null);
+
+  const modalRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  // View selection mode (Detailed, List, Thumbnail) - v22.4d3
+  const [albumViewMode, setAlbumViewMode] = useState<'detailed' | 'list' | 'thumbnail'>(() => {
+    return (safeLocalStorage.getItem('stitch_album_view_mode') as any) || 'detailed';
+  });
+
+  useEffect(() => {
+    safeLocalStorage.setItem('stitch_album_view_mode', albumViewMode);
+  }, [albumViewMode]);
+
+  // Real-time multi-word search with 1000ms debounce
+  const [albumSearchInput, setAlbumSearchInput] = useState('');
+  const [albumSearchQuery, setAlbumSearchQuery] = useState('');
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setAlbumSearchQuery(albumSearchInput);
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [albumSearchInput]);
+
+  // List View specific options
+  const [listShowFilmstrip, setListShowFilmstrip] = useState<boolean>(() => {
+    return safeLocalStorage.getItem('stitch_list_show_filmstrip') === 'true';
+  });
+  useEffect(() => {
+    safeLocalStorage.setItem('stitch_list_show_filmstrip', String(listShowFilmstrip));
+  }, [listShowFilmstrip]);
+
+  const [listFilmstripHeight, setListFilmstripHeight] = useState<number>(() => {
+    return parseInt(safeLocalStorage.getItem('stitch_list_filmstrip_height') || '56', 10) || 56;
+  });
+  useEffect(() => {
+    safeLocalStorage.setItem('stitch_list_filmstrip_height', String(listFilmstripHeight));
+  }, [listFilmstripHeight]);
+
+  const [listSortKey, setListSortKey] = useState<'name' | 'created' | 'modified' | 'earliest' | 'latest' | 'size' | 'photos' | 'videos'>('name');
+  const [listSortDir, setListSortDir] = useState<'asc' | 'desc'>('asc');
+
+  // Thumbnail View specific options
+  const [thumbCardSize, setThumbCardSize] = useState<number>(() => {
+    return parseInt(safeLocalStorage.getItem('stitch_thumb_card_size') || '210', 10) || 210;
+  });
+  useEffect(() => {
+    safeLocalStorage.setItem('stitch_thumb_card_size', String(thumbCardSize));
+  }, [thumbCardSize]);
+
+  const [thumbCardPadding, setThumbCardPadding] = useState<number>(() => {
+    return parseInt(safeLocalStorage.getItem('stitch_thumb_card_padding') || '14', 10) || 14;
+  });
+  useEffect(() => {
+    safeLocalStorage.setItem('stitch_thumb_card_padding', String(thumbCardPadding));
+  }, [thumbCardPadding]);
+
+  const [thumbAutoSort, setThumbAutoSort] = useState<boolean>(() => {
+    return safeLocalStorage.getItem('stitch_thumb_auto_sort') !== 'false';
+  });
+  useEffect(() => {
+    safeLocalStorage.setItem('stitch_thumb_auto_sort', String(thumbAutoSort));
+  }, [thumbAutoSort]);
+
+  const [thumbSortKey, setThumbSortKey] = useState<'name' | 'created' | 'modified' | 'earliest' | 'latest' | 'size' | 'photos' | 'videos'>('name');
+  const [thumbSortDir, setThumbSortDir] = useState<'asc' | 'desc'>('asc');
+
+  // Custom Groups in Thumbnail View
+  const [albumGroups, setAlbumGroups] = useState<AlbumGroup[]>(() => {
+    try {
+      const saved = safeLocalStorage.getItem('stitch_album_groups');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (e) {}
+    return [{ id: 'group_default', name: 'Main Collection', order: 0 }];
+  });
+
+  const saveAlbumGroups = (groups: AlbumGroup[]) => {
+    setAlbumGroups(groups);
+    safeLocalStorage.setItem('stitch_album_groups', JSON.stringify(groups));
+  };
+
+  // Group drag and drop insertion indicator & state
+  const [draggedGroupId, setDraggedGroupId] = useState<string | null>(null);
+  const [draggedAlbumId, setDraggedAlbumId] = useState<string | null>(null);
+  const [groupDropIndicator, setGroupDropIndicator] = useState<{ targetIndex: number; position: 'before' | 'after' } | null>(null);
+
+  // 20 Candidate Random Thumbnail Generator state
+  const [candidatePickerState, setCandidatePickerState] = useState<{
+    album: Album;
+    candidates: string[];
+    loading: boolean;
+  } | null>(null);
+
+  // Cached generated album cover thumbnails
+  const [albumCoverCache, setAlbumCoverCache] = useState<Record<string, string>>({});
+  // Background filmstrip sprinkled thumbnails (albumId -> array of thumb URLs)
+  const [filmstripCache, setFilmstripCache] = useState<Record<string, string[]>>({});
+
+  // Editing inline group title state
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [editingGroupNameText, setEditingGroupNameText] = useState('');
+
+  // Hold-to-repeat reordering state & refs (v22.4d3 - progressive acceleration with mouse button persistence)
+  const [holdState, setHoldState] = useState<{
+    albumId: string;
+    direction: 'up' | 'down';
+    progress: number;
+    stepCount: number;
+  } | null>(null);
+  const [recentlyPassedId, setRecentlyPassedId] = useState<string | null>(null);
+  const recentlyPassedTimeoutRef = useRef<any>(null);
+
+  const albumCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const isHoldingRef = useRef<boolean>(false);
+  const holdAnimFrameRef = useRef<any>(null);
+  const activeHoldInfoRef = useRef<{
+    albumId: string;
+    direction: 'up' | 'down';
+    lastStepTime: number;
+    stepCount: number;
+  } | null>(null);
+
+  const albumsRef = useRef(albums);
+  albumsRef.current = albums;
+
+  const stopHold = () => {
+    isHoldingRef.current = false;
+    activeHoldInfoRef.current = null;
+    if (holdAnimFrameRef.current) {
+      cancelAnimationFrame(holdAnimFrameRef.current);
+      holdAnimFrameRef.current = null;
+    }
+    setHoldState(null);
+  };
+
+  useEffect(() => {
+    const handleGlobalRelease = (e: MouseEvent | PointerEvent) => {
+      if (e.buttons === 0 || e.button === 0) {
+        stopHold();
+      }
+    };
+    const handleGlobalBlur = () => {
+      stopHold();
+    };
+
+    window.addEventListener('pointerup', handleGlobalRelease, true);
+    window.addEventListener('mouseup', handleGlobalRelease, true);
+    window.addEventListener('pointercancel', handleGlobalRelease, true);
+    window.addEventListener('blur', handleGlobalBlur);
+
+    return () => {
+      window.removeEventListener('pointerup', handleGlobalRelease, true);
+      window.removeEventListener('mouseup', handleGlobalRelease, true);
+      window.removeEventListener('pointercancel', handleGlobalRelease, true);
+      window.removeEventListener('blur', handleGlobalBlur);
+      stopHold();
+    };
+  }, []);
+
+  const centerActiveCard = (albumId: string) => {
+    const container = scrollContainerRef.current;
+    const targetEl = albumCardRefs.current[albumId];
+    if (container && targetEl) {
+      const containerHeight = container.clientHeight;
+      const targetHeight = targetEl.offsetHeight || 220;
+      const targetTop = targetEl.offsetTop;
+      const desiredScrollTop = Math.max(0, targetTop - (containerHeight / 2) + (targetHeight / 2));
+      container.scrollTo({
+        top: desiredScrollTop,
+        behavior: 'smooth'
+      });
+    } else if (targetEl) {
+      targetEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    }
+  };
+
+  const moveAlbumStep = (albumId: string, direction: 'up' | 'down'): boolean => {
+    const currentList = albumsRef.current;
+    const idx = currentList.findIndex((a) => a.id === albumId);
+    if (idx === -1) return false;
+
+    if (direction === 'up') {
+      if (idx > 0) {
+        const passedItem = currentList[idx - 1];
+        const next = [...currentList];
+        [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+        setAlbums(next);
+
+        if (recentlyPassedTimeoutRef.current) clearTimeout(recentlyPassedTimeoutRef.current);
+        setRecentlyPassedId(passedItem.id);
+        recentlyPassedTimeoutRef.current = setTimeout(() => {
+          setRecentlyPassedId(null);
+        }, 450);
+
+        centerActiveCard(albumId);
+        setTimeout(() => {
+          centerActiveCard(albumId);
+        }, 15);
+        return true;
+      }
+      return false;
+    } else {
+      if (idx < currentList.length - 1) {
+        const passedItem = currentList[idx + 1];
+        const next = [...currentList];
+        [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+        setAlbums(next);
+
+        if (recentlyPassedTimeoutRef.current) clearTimeout(recentlyPassedTimeoutRef.current);
+        setRecentlyPassedId(passedItem.id);
+        recentlyPassedTimeoutRef.current = setTimeout(() => {
+          setRecentlyPassedId(null);
+        }, 450);
+
+        centerActiveCard(albumId);
+        setTimeout(() => {
+          centerActiveCard(albumId);
+        }, 15);
+        return true;
+      }
+      return false;
+    }
+  };
+
+  const startHold = (e: React.PointerEvent | React.MouseEvent, albumId: string, direction: 'up' | 'down') => {
+    if ('button' in e && e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    stopHold();
+
+    const currentList = albumsRef.current;
+    const idx = currentList.findIndex((a) => a.id === albumId);
+    if (idx === -1) return;
+    if (direction === 'up' && idx === 0) return;
+    if (direction === 'down' && idx === currentList.length - 1) return;
+
+    // Perform immediate 1-step move on click
+    const moved = moveAlbumStep(albumId, direction);
+    if (!moved) return;
+
+    isHoldingRef.current = true;
+    const startTime = performance.now();
+    activeHoldInfoRef.current = {
+      albumId,
+      direction,
+      lastStepTime: startTime,
+      stepCount: 1,
+    };
+
+    setHoldState({ albumId, direction, progress: 0, stepCount: 1 });
+
+    const getStepDuration = (totalHoldTime: number): number => {
+      if (totalHoldTime >= 3000) return 300; // >= 3000ms: 300ms per step
+      if (totalHoldTime >= 1600) return 500; // >= 1600ms: 500ms per step
+      return 750;                            // < 1600ms: 750ms per step
+    };
+
+    const loop = (now: number) => {
+      if (!isHoldingRef.current || !activeHoldInfoRef.current) return;
+
+      const { albumId: targetId, direction: targetDir, lastStepTime, stepCount } = activeHoldInfoRef.current;
+      const totalHoldTime = now - startTime;
+      const stepDuration = getStepDuration(totalHoldTime);
+
+      const elapsedSinceLastStep = now - lastStepTime;
+      const progress = Math.min(1, elapsedSinceLastStep / stepDuration);
+
+      if (elapsedSinceLastStep >= stepDuration) {
+        // Step time reached! Execute the next move
+        const didMove = moveAlbumStep(targetId, targetDir);
+        if (didMove) {
+          activeHoldInfoRef.current.lastStepTime = now;
+          activeHoldInfoRef.current.stepCount = stepCount + 1;
+          setHoldState({
+            albumId: targetId,
+            direction: targetDir,
+            progress: 0,
+            stepCount: stepCount + 1,
+          });
+          holdAnimFrameRef.current = requestAnimationFrame(loop);
+        } else {
+          // Reached boundary, stop repeating further
+          setHoldState({
+            albumId: targetId,
+            direction: targetDir,
+            progress: 1,
+            stepCount,
+          });
+        }
+      } else {
+        setHoldState({
+          albumId: targetId,
+          direction: targetDir,
+          progress,
+          stepCount,
+        });
+        holdAnimFrameRef.current = requestAnimationFrame(loop);
+      }
+    };
+
+    holdAnimFrameRef.current = requestAnimationFrame(loop);
+  };
+
+  // Auto-resize logic based on content length/lines
+  useEffect(() => {
+    if (!isManualModalResize && managingAlbumDirsId && modalRef.current && textareaRef.current) {
+        // Find longest line
+        const lines = managerDirsText.split('\n');
+        const maxLen = Math.max(...lines.map(l => l.length), 40);
+        const lineCount = Math.max(lines.length, 5);
+
+        // Approximate widths & heights
+        const targetW = Math.min(window.innerWidth * 0.95, Math.max(860, maxLen * 9 + 100));
+        const targetH = Math.min(window.innerHeight * 0.95, Math.max(680, lineCount * 22 + 400));
+        
+        setModalSize({ w: targetW, h: targetH });
+    }
+  }, [managerDirsText, isManualModalResize, managingAlbumDirsId]);
+
+  useEffect(() => {
+    if (modalSize.w) safeLocalStorage.setItem('stitch_dvr_album_mgr_width', modalSize.w.toString());
+    else safeLocalStorage.removeItem('stitch_dvr_album_mgr_width');
+    
+    if (modalSize.h) safeLocalStorage.setItem('stitch_dvr_album_mgr_height', modalSize.h.toString());
+    else safeLocalStorage.removeItem('stitch_dvr_album_mgr_height');
+    
+    safeLocalStorage.setItem('stitch_dvr_album_mgr_manual', isManualModalResize.toString());
+  }, [modalSize, isManualModalResize]);
+
+  useEffect(() => {
+    if (managingAlbumDirsId) {
+      const alb = albums.find(a => a.id === managingAlbumDirsId);
+      if (alb) {
+        setManagerDirsText(alb.directories.join('\n'));
+      }
+    } else {
+      setManagerDirsText('');
+    }
+  }, [managingAlbumDirsId, albums]);
+  
+  // Scrubber hover state tracker
+  const [hoveredAlbumId, setHoveredAlbumId] = useState<string | null>(null);
+  const [scrubPercent, setScrubPercent] = useState<number>(0);
+  const [hoverPosition, setHoverPosition] = useState<{ x: number; y: number } | null>(null);
+  const [hoverValueRef, setHoverValueRef] = useState<VideoFile | null>(null);
+
+  const importFileRef = useRef<HTMLInputElement>(null);
+  const mobileFileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  const [mobileStats, setMobileStats] = useState<Record<string, {count: number, size: number}>>({});
+
+  useEffect(() => {
+    if (isMobileView) {
+      const loadMobileStats = async () => {
+        const stats: Record<string, {count: number, size: number}> = {};
+        for (const album of albums) {
+          try {
+            const files = await getMobileFiles(album.id);
+            if (files && files.length > 0) {
+              const size = files.reduce((acc, f) => acc + f.size, 0);
+              stats[album.id] = { count: files.length, size };
+            }
+          } catch (e) {
+            console.error(e);
+          }
+        }
+        setMobileStats(stats);
+      };
+      loadMobileStats();
+    }
+  }, [isMobileView, albums]);
+
+  const handleMobileFileChange = async (e: React.ChangeEvent<HTMLInputElement>, albumId: string) => {
+    if (!e.target.files) return;
+    const newFiles = Array.from(e.target.files) as File[];
+    if (newFiles.length === 0) return;
+    
+    try {
+      const existing = await getMobileFiles(albumId);
+      
+      setUploadProgress({ current: 0, total: newFiles.length, startTime: Date.now() });
+      
+      const combined = [...existing];
+      const startTime = Date.now();
+      
+      // Process files in small chunks to update progress UI smoothly
+      const chunkSize = Math.max(1, Math.ceil(newFiles.length / 100));
+      for (let i = 0; i < newFiles.length; i++) {
+         combined.push(newFiles[i]);
+         if (i % chunkSize === 0 || i === newFiles.length - 1) {
+             setUploadProgress({ current: i + 1, total: newFiles.length, startTime });
+             await new Promise(r => setTimeout(r, 1)); // yield to event loop
+         }
+      }
+      
+      setUploadProgress({ current: newFiles.length, total: newFiles.length, startTime });
+      await new Promise(r => setTimeout(r, 50)); // let UI render 100%
+
+      await saveMobileFiles(albumId, combined);
+      
+      const size = combined.reduce((acc, f) => acc + f.size, 0);
+      setMobileStats(prev => ({
+        ...prev,
+        [albumId]: { count: combined.length, size }
+      }));
+      setUploadProgress(null);
+      safeAlert(`Added ${newFiles.length} files to album.`);
+    } catch (error: any) {
+      setUploadProgress(null);
+      safeAlert(`Error saving files: ${error.message}`);
+    }
+  };
+
+  // Helper matching function
+  const getAlbumVideos = (album: Album): VideoFile[] => {
+    if (isMobileView) {
+      // In mobile view, we only show stats via mobileStats. We return empty here to avoid dir logic.
+      return [];
+    }
+
+    if (album.directories.length === 0) {
+      // If no directories are explicitly listed, return empty to encourage setup
+      return [];
+    }
+    
+    const albumIncludePhotos = album.includePhotos !== undefined ? album.includePhotos : false;
+    const albumIncludeVideos = album.includeVideos !== undefined ? album.includeVideos : true;
+    
+    const sourceVideos = albumVideosCache[album.id] || videos;
+    
+    return sourceVideos.filter(v => {
+      const isPic = isPhoto(v.file);
+      if (isPic && !albumIncludePhotos) return false;
+      if (!isPic && !albumIncludeVideos) return false;
+
+      const relPath = (v.file.webkitRelativePath || '').replace(/\\/g, '/').toLowerCase();
+      const absPath = (v.absolutePath || '').replace(/\\/g, '/').toLowerCase();
+      const name = v.name.toLowerCase();
+      
+      return album.directories.some(dir => {
+        const normDir = dir.replace(/\\/g, '/').toLowerCase().trim();
+        if (!normDir) return false;
+        
+        // Match base name, absolute path or relative path
+        return relPath.includes(normDir) || absPath.includes(normDir) || name.includes(normDir);
+      });
+    });
+  };
+
+  // Real-time multi-word search (matches ANY word)
+  const searchTerms = useMemo(() => {
+    return albumSearchQuery.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  }, [albumSearchQuery]);
+
+  const isAlbumMatchSearch = useCallback((album: Album) => {
+    if (searchTerms.length === 0) return true;
+    const name = (album.name || '').toLowerCase();
+    const dirs = (album.directories || []).join(' ').toLowerCase();
+    return searchTerms.some(term => name.includes(term) || dirs.includes(term));
+  }, [searchTerms]);
+
+  const filteredAlbums = useMemo(() => {
+    return albums.filter(isAlbumMatchSearch);
+  }, [albums, isAlbumMatchSearch]);
+
+  // Album metrics calculation helper
+  const getAlbumMetrics = useCallback((album: Album) => {
+    const albumVids = getAlbumVideos(album);
+    const sortedVids = [...albumVids].sort((a, b) => a.startTime - b.startTime);
+    const durationTotal = sortedVids.reduce((acc, v) => acc + v.duration, 0);
+    const sizeTotal = sortedVids.reduce((acc, v) => acc + v.size, 0);
+    const photoCount = sortedVids.filter(v => isPhoto(v.file as unknown as File)).length;
+    const videoCount = sortedVids.length - photoCount;
+    const earliest = sortedVids.length > 0 ? sortedVids[0].startTime : null;
+    const latest = sortedVids.length > 0 ? sortedVids[sortedVids.length - 1].startTime : null;
+    return {
+      albumVids,
+      sortedVids,
+      durationTotal,
+      sizeTotal,
+      photoCount,
+      videoCount,
+      earliest,
+      latest,
+    };
+  }, [getAlbumVideos]);
+
+  // Sorting helper for List and Thumbnail views
+  const getSortedAlbumList = useCallback((list: Album[], sortKey: string, sortDir: 'asc' | 'desc') => {
+    return [...list].sort((a, b) => {
+      let diff = 0;
+      const dataA = getAlbumMetrics(a);
+      const dataB = getAlbumMetrics(b);
+      switch (sortKey) {
+        case 'name':
+          diff = a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+          break;
+        case 'created':
+          diff = (a.createdAt || 0) - (b.createdAt || 0);
+          break;
+        case 'modified':
+          diff = (a.lastModified || 0) - (b.lastModified || 0);
+          break;
+        case 'earliest':
+          diff = (dataA.earliest || 0) - (dataB.earliest || 0);
+          break;
+        case 'latest':
+          diff = (dataA.latest || 0) - (dataB.latest || 0);
+          break;
+        case 'size':
+          diff = dataA.sizeTotal - dataB.sizeTotal;
+          break;
+        case 'photos':
+          diff = dataA.photoCount - dataB.photoCount;
+          break;
+        case 'videos':
+          diff = dataA.videoCount - dataB.videoCount;
+          break;
+        default:
+          diff = 0;
+      }
+      return sortDir === 'asc' ? diff : -diff;
+    });
+  }, [getAlbumMetrics]);
+
+  // Album single cover thumbnail
+  const getAlbumCoverUrl = useCallback((album: Album, sortedVids: VideoFile[]) => {
+    if (album.customThumbnail) return album.customThumbnail;
+    const stored = safeLocalStorage.getItem(`stitch_album_thumb_${album.id}`);
+    if (stored) return stored;
+    if (albumCoverCache[album.id]) return albumCoverCache[album.id];
+
+    const firstPhoto = sortedVids.find(v => isPhoto(v.file as unknown as File));
+    if (firstPhoto) {
+      try {
+        return URL.createObjectURL(firstPhoto.file as unknown as File);
+      } catch (e) {}
+    }
+    return null;
+  }, [albumCoverCache]);
+
+  // Background thumbnail generation for single album cover
+  useEffect(() => {
+    let cancelled = false;
+    const generateCovers = async () => {
+      for (const album of albums) {
+        if (cancelled) break;
+        if (album.customThumbnail || safeLocalStorage.getItem(`stitch_album_thumb_${album.id}`) || albumCoverCache[album.id]) {
+          continue;
+        }
+        const vids = getAlbumVideos(album);
+        if (vids.length === 0) continue;
+        const targetVid = vids[0];
+        if (targetVid && targetVid.file) {
+          try {
+            const thumb = await generateThumb(targetVid.file as unknown as File, 2, (targetVid.duration || 2) / 2);
+            if (thumb && !cancelled) {
+              setAlbumCoverCache(prev => ({ ...prev, [album.id]: thumb }));
+            }
+          } catch (e) {}
+        }
+      }
+    };
+    generateCovers();
+    return () => { cancelled = true; };
+  }, [albums, albumCoverCache, getAlbumVideos]);
+
+  // 20 Candidate Random Thumbnail Generator
+  const handleOpen20CandidatePicker = async (album: Album) => {
+    setCandidatePickerState({ album, candidates: [], loading: true });
+    await fetch20CandidatesForAlbum(album);
+  };
+
+  const fetch20CandidatesForAlbum = async (album: Album) => {
+    const vids = getAlbumVideos(album);
+    if (vids.length === 0) {
+      setCandidatePickerState(prev => prev ? { ...prev, candidates: [], loading: false } : null);
+      safeAlert("No media files found in this album to sample thumbnails.");
+      return;
+    }
+
+    const candidateUrls: string[] = [];
+    const maxAttempts = 35;
+    for (let i = 0; i < maxAttempts && candidateUrls.length < 20; i++) {
+      const randomVid = vids[Math.floor(Math.random() * vids.length)];
+      if (!randomVid?.file) continue;
+      try {
+        if (isPhoto(randomVid.file as unknown as File)) {
+          const url = URL.createObjectURL(randomVid.file as unknown as File);
+          candidateUrls.push(url);
+        } else {
+          const dur = randomVid.duration || 3;
+          const seek = dur > 1 ? Math.random() * Math.max(0.5, dur - 0.5) : 0.5;
+          const thumb = await generateThumb(randomVid.file as unknown as File, 2, seek);
+          if (thumb) {
+            candidateUrls.push(thumb);
+          }
+        }
+      } catch (e) {}
+    }
+
+    setCandidatePickerState(prev => prev ? { ...prev, candidates: candidateUrls, loading: false } : null);
+  };
+
+  const handleSelectCoverCandidate = (albumId: string, thumbData: string) => {
+    setAlbums(albums.map(a => a.id === albumId ? { ...a, customThumbnail: thumbData } : a));
+    safeLocalStorage.setItem(`stitch_album_thumb_${albumId}`, thumbData);
+    setCandidatePickerState(null);
+  };
+
+  // Background random thumbnail sprinkler for List view filmstrips (10-20 images per album)
+  useEffect(() => {
+    if (!listShowFilmstrip) return;
+    let cancelled = false;
+    let timerId: any = null;
+
+    const sprinkleStep = async () => {
+      if (cancelled) return;
+      // Find an album in filteredAlbums with fewer than 16 filmstrip thumbs
+      const targetAlbum = filteredAlbums.find((a) => {
+        const cached = filmstripCache[a.id] || [];
+        return cached.length < 16;
+      });
+
+      if (targetAlbum) {
+        const vids = getAlbumVideos(targetAlbum);
+        if (vids.length > 0) {
+          const randVid = vids[Math.floor(Math.random() * vids.length)];
+          if (randVid?.file) {
+            try {
+              let thumb: string | null = null;
+              if (isPhoto(randVid.file as unknown as File)) {
+                thumb = URL.createObjectURL(randVid.file as unknown as File);
+              } else {
+                const dur = randVid.duration || 3;
+                const seekTime = dur > 1 ? Math.random() * Math.max(0.5, dur - 0.5) : 0.5;
+                thumb = await generateThumb(randVid.file as unknown as File, 2, seekTime);
+              }
+              if (thumb && !cancelled) {
+                setFilmstripCache((prev) => {
+                  const existing = prev[targetAlbum.id] || [];
+                  if (existing.length >= 16) return prev;
+                  return { ...prev, [targetAlbum.id]: [...existing, thumb!] };
+                });
+              }
+            } catch (e) {}
+          }
+        }
+      }
+
+      if (!cancelled) {
+        timerId = setTimeout(sprinkleStep, 300);
+      }
+    };
+
+    timerId = setTimeout(sprinkleStep, 200);
+    return () => {
+      cancelled = true;
+      if (timerId) clearTimeout(timerId);
+    };
+  }, [listShowFilmstrip, filteredAlbums, filmstripCache, getAlbumVideos]);
+
+  // Sorted album memos for List & Thumbnail views
+  const sortedListAlbums = useMemo(() => {
+    return getSortedAlbumList(filteredAlbums, listSortKey, listSortDir);
+  }, [filteredAlbums, listSortKey, listSortDir, getSortedAlbumList]);
+
+  const sortedThumbAlbums = useMemo(() => {
+    if (thumbAutoSort) {
+      return getSortedAlbumList(filteredAlbums, thumbSortKey, thumbSortDir);
+    }
+    return filteredAlbums;
+  }, [filteredAlbums, thumbAutoSort, thumbSortKey, thumbSortDir, getSortedAlbumList]);
+
+  // Group Management
+  const handleAddGroup = () => {
+    const name = safePrompt("Enter group title (e.g. Favourites, Vacations, Video Projects, Car DVR):");
+    if (!name || !name.trim()) return;
+    const newGroup: AlbumGroup = {
+      id: `group_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      name: name.trim(),
+      order: albumGroups.length,
+    };
+    saveAlbumGroups([...albumGroups, newGroup]);
+  };
+
+  const handleRenameGroup = (groupId: string, newName: string) => {
+    if (!newName.trim()) return;
+    saveAlbumGroups(albumGroups.map(g => g.id === groupId ? { ...g, name: newName.trim() } : g));
+    setEditingGroupId(null);
+  };
+
+  const handleDeleteGroup = (groupId: string) => {
+    if (groupId === 'group_default' && albumGroups.length === 1) {
+      safeAlert("Cannot delete the only group.");
+      return;
+    }
+    const group = albumGroups.find(g => g.id === groupId);
+    if (!safeConfirm(`Delete group "${group?.name || 'Group'}"? Albums in this group will be moved to the default group.`)) {
+      return;
+    }
+    setAlbums(albums.map(a => a.groupId === groupId ? { ...a, groupId: 'group_default' } : a));
+    const remaining = albumGroups.filter(g => g.id !== groupId).map((g, idx) => ({ ...g, order: idx }));
+    saveAlbumGroups(remaining.length > 0 ? remaining : [{ id: 'group_default', name: 'Main Collection', order: 0 }]);
+  };
+
+  const handleToggleGroupCollapse = (groupId: string) => {
+    saveAlbumGroups(albumGroups.map(g => g.id === groupId ? { ...g, collapsed: !g.collapsed } : g));
+  };
+
+  // Accelerated auto-scroll while dragging (2x base, 4x after 1000ms, 7x after 2000ms)
+  const dragScrollRef = useRef<{
+    direction: 'up' | 'down' | null;
+    zoneStartTime: number;
+    frameId: any;
+  }>({ direction: null, zoneStartTime: 0, frameId: null });
+
+  const handleContainerDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const y = e.clientY - rect.top;
+    const zoneHeight = 90; // Taller auto-scroll zone (90px)
+
+    let newDir: 'up' | 'down' | null = null;
+    if (y < zoneHeight && y >= 0) {
+      newDir = 'up';
+    } else if (y > rect.height - zoneHeight && y <= rect.height) {
+      newDir = 'down';
+    }
+
+    const state = dragScrollRef.current;
+    if (newDir !== state.direction) {
+      state.direction = newDir;
+      state.zoneStartTime = Date.now();
+      if (newDir && !state.frameId) {
+        const step = () => {
+          if (!dragScrollRef.current.direction || !scrollContainerRef.current) {
+            dragScrollRef.current.frameId = null;
+            return;
+          }
+          const elapsed = Date.now() - dragScrollRef.current.zoneStartTime;
+          let speed = 8;
+          if (elapsed > 2000) {
+            speed = 28; // 7x speed
+          } else if (elapsed > 1000) {
+            speed = 16 + Math.round(((elapsed - 1000) / 1000) * 12); // 4x -> 7x
+          } else {
+            speed = 8 + Math.round((elapsed / 1000) * 8); // 2x -> 4x
+          }
+
+          if (dragScrollRef.current.direction === 'up') {
+            scrollContainerRef.current.scrollTop -= speed;
+          } else {
+            scrollContainerRef.current.scrollTop += speed;
+          }
+          dragScrollRef.current.frameId = requestAnimationFrame(step);
+        };
+        state.frameId = requestAnimationFrame(step);
+      }
+    }
+  };
+
+  const handleEndDrag = () => {
+    dragScrollRef.current.direction = null;
+    if (dragScrollRef.current.frameId) {
+      cancelAnimationFrame(dragScrollRef.current.frameId);
+      dragScrollRef.current.frameId = null;
+    }
+    setGroupDropIndicator(null);
+    setDraggedGroupId(null);
+    setDraggedAlbumId(null);
+  };
+
+  const handleGroupDragStart = (e: React.DragEvent, groupId: string) => {
+    e.dataTransfer.setData('text/stitch-group-id', groupId);
+    e.dataTransfer.effectAllowed = 'move';
+    setDraggedGroupId(groupId);
+  };
+
+  const handleGroupHeaderDragOver = (e: React.DragEvent, groupIdx: number) => {
+    e.preventDefault();
+    if (!draggedGroupId) return;
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const relY = e.clientY - rect.top;
+    const position = relY < rect.height / 2 ? 'before' : 'after';
+    setGroupDropIndicator({ targetIndex: groupIdx, position });
+  };
+
+  const handleGroupHeaderDrop = (e: React.DragEvent, groupIdx: number) => {
+    e.preventDefault();
+    if (!draggedGroupId) return;
+    const sourceIdx = albumGroups.findIndex(g => g.id === draggedGroupId);
+    if (sourceIdx < 0) return;
+
+    let targetIdx = groupIdx;
+    if (groupDropIndicator?.position === 'after') {
+      targetIdx += 1;
+    }
+    if (sourceIdx < targetIdx) {
+      targetIdx -= 1;
+    }
+
+    const updated = [...albumGroups];
+    const [moved] = updated.splice(sourceIdx, 1);
+    updated.splice(targetIdx, 0, moved);
+    const reordered = updated.map((g, idx) => ({ ...g, order: idx }));
+    saveAlbumGroups(reordered);
+    handleEndDrag();
+  };
+
+  const handleCardDragStart = (e: React.DragEvent, albumId: string) => {
+    e.dataTransfer.setData('text/stitch-album-id', albumId);
+    e.dataTransfer.effectAllowed = 'move';
+    setDraggedAlbumId(albumId);
+  };
+
+  const handleCardDropOnGroup = (e: React.DragEvent, targetGroupId: string, targetAlbumId?: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const albumId = e.dataTransfer.getData('text/stitch-album-id') || draggedAlbumId;
+    if (!albumId) return;
+
+    // Turn Autosort OFF when manually dragging/dropping cards!
+    setThumbAutoSort(false);
+    safeLocalStorage.setItem('stitch_thumb_auto_sort', 'false');
+
+    const albumObj = albums.find(a => a.id === albumId);
+    if (!albumObj) return;
+    const listWithout = albums.filter(a => a.id !== albumId);
+    const updated = { ...albumObj, groupId: targetGroupId };
+
+    if (targetAlbumId && targetAlbumId !== albumId) {
+      const insertAt = listWithout.findIndex(a => a.id === targetAlbumId);
+      if (insertAt >= 0) {
+        listWithout.splice(insertAt, 0, updated);
+        setAlbums(listWithout);
+        handleEndDrag();
+        return;
+      }
+    }
+    setAlbums([...listWithout, updated]);
+    handleEndDrag();
+  };
+
+  // Create customized album
+  const handleCreateAlbum = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newAlbumName.trim()) return;
+    
+    const newAlbum: Album = {
+      id: `album_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+      name: newAlbumName.trim(),
+      directories: [],
+      includeSubfolders: true
+    };
+    
+    const updated = [newAlbum, ...albums];
+    setAlbums(updated);
+    setNewAlbumName('');
+  };
+
+  // Start editing album folders
+  const startEditing = (album: Album) => {
+    setEditingAlbumId(album.id);
+    setEditName(album.name);
+    setEditDirectoriesText(album.directories.join('\n'));
+  };
+
+  // Save changes
+  const saveAlbumChanges = () => {
+    if (!editingAlbumId) return;
+    
+    const rawList: string[] = editDirectoriesText
+      .split('\n')
+      .map((line: string) => {
+        let trimmed = line.trim();
+        if (/^[a-zA-Z]$/.test(trimmed)) {
+          trimmed = trimmed.toUpperCase() + ":\\";
+        } else if (/^[a-zA-Z]:$/.test(trimmed)) {
+          trimmed = trimmed.toUpperCase() + "\\";
+        }
+        return trimmed;
+      })
+      .filter((line: string) => line.length > 0);
+      
+    const directoryList: string[] = Array.from(new Set(rawList)).sort((a, b) => b.localeCompare(a));
+    
+    const seen = new Set();
+    const duplicates: string[] = [];
+    for (const dir of rawList) {
+      if (seen.has(dir)) {
+        if (!duplicates.includes(dir)) {
+          duplicates.push(dir);
+        }
+      } else {
+        seen.add(dir);
+      }
+    }
+
+    if (duplicates.length > 0) {
+      safeAlert("Duplicate folders were automatically removed:\n\n" + duplicates.map(d => "• " + d).join("\n"));
+    }
+      
+    const updated = albums.map(a => {
+      if (a.id === editingAlbumId) {
+        return {
+          ...a,
+          name: editName.trim() || a.name,
+          directories: directoryList
+        };
+      }
+      return a;
+    });
+    
+    setAlbums(updated);
+    setEditingAlbumId(null);
+  };
+
+  // Delete individual album
+  const handleDeleteAlbum = (id: string, name: string) => {
+    if (safeConfirm(`Are you sure you want to delete the Album "${name}"?`)) {
+      setAlbums(albums.filter(a => a.id !== id));
+      if (editingAlbumId === id) {
+        setEditingAlbumId(null);
+      }
+    }
+  };
+
+  // Move album up or down
+  const handleMoveAlbum = (index: number, direction: 'up' | 'down') => {
+    const newAlbums = [...albums];
+    if (direction === 'up' && index > 0) {
+      [newAlbums[index - 1], newAlbums[index]] = [newAlbums[index], newAlbums[index - 1]];
+    } else if (direction === 'down' && index < newAlbums.length - 1) {
+      [newAlbums[index + 1], newAlbums[index]] = [newAlbums[index], newAlbums[index + 1]];
+    }
+    setAlbums(newAlbums);
+  };
+
+  // Export Album Manager Config to TXT
+  const handleExportConfig = () => {
+    ensurePictureModesPersisted();
+
+    let text = `==================================================\n`;
+    text += `   STITCHDVR CONFIG FILE (${DISPLAY_VERSION})\n`;
+    text += `   Version: StitchDVR ${DISPLAY_VERSION}\n`;
+    text += `   Saved At: ${new Date().toLocaleString()}\n`;
+    text += `==================================================\n\n`;
+
+    // Export Settings
+    text += `[Settings]\n`;
+    
+    // Automatically export all Video Studio, Stitch DVR, player, UI, and engine settings (exclude raw flags string to avoid collisions with [Flags] and exclude large cover thumbnail blobs)
+    const settingsKeys = safeLocalStorage.getKeys().filter(key => 
+      ((key.startsWith('stitch_dvr_') && key !== 'stitch_dvr_flags') ||
+        key.startsWith('stitch_player_') ||
+        key.startsWith('stitch_list_') ||
+        key.startsWith('stitch_thumb_') ||
+        key.startsWith('engine_task_') ||
+        key === 'stitch_album_view_mode' ||
+        key === 'stitch_album_groups' ||
+        key === 'pictureDuration') &&
+      !key.startsWith('stitch_album_thumb_')
+    );
+    
+    settingsKeys.sort().forEach(key => {
+      const val = safeLocalStorage.getItem(key);
+      if (val !== null) {
+        text += `${key}=${val}\n`;
+      }
+    });
+    text += `\n`;
+
+    // Export Flags
+    const allFlags: Flag[] = flags && flags.length > 0 ? flags : (() => {
+      try {
+        const saved = safeLocalStorage.getItem('stitch_dvr_flags');
+        return saved ? JSON.parse(saved) : [];
+      } catch { return []; }
+    })();
+
+    if (allFlags.length > 0) {
+      text += `[Flags]\n`;
+      allFlags.forEach(f => {
+        text += `Flag=${JSON.stringify(f)}\n`;
+      });
+      text += `\n`;
+    }
+
+    // Export Media Rotations
+    const mediaRotations = getMediaRotations();
+    if (Object.keys(mediaRotations).length > 0) {
+      text += `[MediaRotations]\n`;
+      Object.entries(mediaRotations).forEach(([fileKey, rot]) => {
+        if (rot) {
+          text += `${fileKey}=${rot}\n`;
+        }
+      });
+      text += `\n`;
+    }
+
+    // Export Media Database (V22.4d3 Hyper Fast Album Loading & Checksum Cache)
+    const mediaLines = exportMediaDatabaseLines();
+    if (mediaLines.length > 0) {
+      text += `[MediaDatabase]\n`;
+      mediaLines.forEach(line => {
+        text += `${line}\n`;
+      });
+      text += `\n`;
+    }
+    
+    albums.forEach(album => {
+      text += `[Album: ${album.name}]\n`;
+      if (album.includePhotos !== undefined) {
+        text += `IncludePhotos=${album.includePhotos}\n`;
+      }
+      if (album.includeVideos !== undefined) {
+        text += `IncludeVideos=${album.includeVideos}\n`;
+      }
+      if (album.scanStats) {
+        if (album.scanStats.totalFiles !== undefined) text += `ScanStats_TotalFiles=${album.scanStats.totalFiles}\n`;
+        if (album.scanStats.totalVideos !== undefined) text += `ScanStats_TotalVideos=${album.scanStats.totalVideos}\n`;
+        if (album.scanStats.totalPhotos !== undefined) text += `ScanStats_TotalPhotos=${album.scanStats.totalPhotos}\n`;
+        if (album.scanStats.totalFolders !== undefined) text += `ScanStats_TotalFolders=${album.scanStats.totalFolders}\n`;
+        if (album.scanStats.scanDurationMs !== undefined) text += `ScanStats_ScanDurationMs=${album.scanStats.scanDurationMs}\n`;
+        if (album.scanStats.lastScannedTimestamp !== undefined) text += `ScanStats_LastScanned=${album.scanStats.lastScannedTimestamp}\n`;
+      }
+      album.directories.forEach(dir => {
+        text += `${dir}\n`;
+      });
+      text += `\n`;
+    });
+    
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = generateConfigExportFilename(albums, DISPLAY_VERSION);
+    
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Import Album Manager Config from TXT
+  const handleImportConfig = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const text = event.target?.result as string;
+      if (!text) return;
+      
+      const lines = text.split('\n');
+      const parsedAlbums: Album[] = [];
+      const parsedFlags: Flag[] = [];
+      const parsedSettings: Record<string, string> = {};
+      const parsedRotations: Record<string, number> = {};
+      const parsedMediaDbEntries: string[] = [];
+      let currentSection: 'album' | 'settings' | 'rotations' | 'flags' | 'mediadatabase' | null = null;
+      let currentAlbum: {
+        name: string;
+        directories: string[];
+        includePhotos?: boolean;
+        includeVideos?: boolean;
+        scanStats?: AlbumScanStats;
+      } | null = null;
+      let hasSettings = false;
+
+      const pushCurrentAlbum = () => {
+        if (currentAlbum) {
+          parsedAlbums.push({
+            id: `album_${Date.now()}_parsed_${Math.random().toString(36).substring(2, 9)}`,
+            name: currentAlbum.name,
+            directories: Array.from(new Set(currentAlbum.directories)).sort((a, b) => b.localeCompare(a)),
+            includeSubfolders: true,
+            includePhotos: currentAlbum.includePhotos ?? true,
+            includeVideos: currentAlbum.includeVideos ?? true,
+            scanStats: currentAlbum.scanStats,
+          });
+          currentAlbum = null;
+        }
+      };
+      
+      lines.forEach(line => {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('==')) return;
+        
+        // Detect Settings section
+        if (trimmed.match(/^\[Settings\]$/i)) {
+          pushCurrentAlbum();
+          currentSection = 'settings';
+          hasSettings = true;
+          return;
+        }
+
+        // Detect Flags section
+        if (trimmed.match(/^\[Flags\]$/i)) {
+          pushCurrentAlbum();
+          currentSection = 'flags';
+          return;
+        }
+
+        // Detect MediaRotations section
+        if (trimmed.match(/^\[MediaRotations\]$/i)) {
+          pushCurrentAlbum();
+          currentSection = 'rotations';
+          hasSettings = true;
+          return;
+        }
+
+        // Detect MediaDatabase section (V22.4d3)
+        if (trimmed.match(/^\[MediaDatabase\]$/i)) {
+          pushCurrentAlbum();
+          currentSection = 'mediadatabase';
+          hasSettings = true;
+          return;
+        }
+
+        // Detect section header: matches [Album: My Trip] or [My Trip]
+        const albumMatch = trimmed.match(/^\[(?:Album:\s*)?([^\]]+)\]$/i);
+        if (albumMatch) {
+          pushCurrentAlbum();
+          currentSection = 'album';
+          currentAlbum = {
+            name: albumMatch[1].trim(),
+            directories: []
+          };
+        } else if (currentSection === 'album' && currentAlbum) {
+          if (trimmed.toLowerCase().startsWith('includephotos=')) {
+            const val = trimmed.split('=')[1]?.trim();
+            currentAlbum.includePhotos = val?.toLowerCase() === 'true';
+          } else if (trimmed.toLowerCase().startsWith('includevideos=')) {
+            const val = trimmed.split('=')[1]?.trim();
+            currentAlbum.includeVideos = val?.toLowerCase() === 'true';
+          } else if (trimmed.toLowerCase().startsWith('scanstats_totalfiles=')) {
+            const val = parseInt(trimmed.split('=')[1]?.trim(), 10);
+            if (!isNaN(val)) {
+              currentAlbum.scanStats = { ...(currentAlbum.scanStats || {}), totalFiles: val };
+            }
+          } else if (trimmed.toLowerCase().startsWith('scanstats_totalvideos=')) {
+            const val = parseInt(trimmed.split('=')[1]?.trim(), 10);
+            if (!isNaN(val)) {
+              currentAlbum.scanStats = { ...(currentAlbum.scanStats || {}), totalVideos: val };
+            }
+          } else if (trimmed.toLowerCase().startsWith('scanstats_totalphotos=')) {
+            const val = parseInt(trimmed.split('=')[1]?.trim(), 10);
+            if (!isNaN(val)) {
+              currentAlbum.scanStats = { ...(currentAlbum.scanStats || {}), totalPhotos: val };
+            }
+          } else if (trimmed.toLowerCase().startsWith('scanstats_totalfolders=')) {
+            const val = parseInt(trimmed.split('=')[1]?.trim(), 10);
+            if (!isNaN(val)) {
+              currentAlbum.scanStats = { ...(currentAlbum.scanStats || {}), totalFolders: val };
+            }
+          } else if (trimmed.toLowerCase().startsWith('scanstats_scandurationms=')) {
+            const val = parseInt(trimmed.split('=')[1]?.trim(), 10);
+            if (!isNaN(val)) {
+              currentAlbum.scanStats = { ...(currentAlbum.scanStats || {}), scanDurationMs: val };
+            }
+          } else if (trimmed.toLowerCase().startsWith('scanstats_lastscanned=')) {
+            const val = parseInt(trimmed.split('=')[1]?.trim(), 10);
+            if (!isNaN(val)) {
+              currentAlbum.scanStats = { ...(currentAlbum.scanStats || {}), lastScannedTimestamp: val };
+            }
+          } else {
+            let dirPath = trimmed;
+            if (/^[a-zA-Z]$/.test(dirPath)) {
+              dirPath = dirPath.toUpperCase() + ":\\";
+            } else if (/^[a-zA-Z]:$/.test(dirPath)) {
+              dirPath = dirPath.toUpperCase() + "\\";
+            }
+            currentAlbum.directories.push(dirPath);
+          }
+        } else if (currentSection === 'flags') {
+          try {
+            let flagJson = trimmed;
+            if (trimmed.toLowerCase().startsWith('flag=')) {
+              flagJson = trimmed.substring(5).trim();
+            }
+            const parsedFlag = JSON.parse(flagJson) as Flag;
+            if (parsedFlag && parsedFlag.name && typeof parsedFlag.start === 'number') {
+              parsedFlags.push(parsedFlag);
+            }
+          } catch (err) {
+            console.warn("Could not parse flag line:", trimmed, err);
+          }
+        } else if (currentSection === 'settings') {
+          const eqIdx = trimmed.indexOf('=');
+          if (eqIdx !== -1) {
+            const k = trimmed.substring(0, eqIdx).trim();
+            const v = trimmed.substring(eqIdx + 1).trim();
+            if (k) {
+              parsedSettings[k] = v;
+              hasSettings = true;
+            }
+          }
+        } else if (currentSection === 'rotations') {
+          const eqIdx = trimmed.indexOf('=');
+          if (eqIdx !== -1) {
+            const fileKey = trimmed.substring(0, eqIdx).trim();
+            const rotVal = parseInt(trimmed.substring(eqIdx + 1).trim(), 10) || 0;
+            if (fileKey) {
+              parsedRotations[fileKey] = rotVal;
+              hasSettings = true;
+            }
+          }
+        } else if (currentSection === 'mediadatabase') {
+          if (trimmed.startsWith('MediaEntry=')) {
+            const entryJson = trimmed.substring(11).trim();
+            if (entryJson) {
+              parsedMediaDbEntries.push(entryJson);
+              hasSettings = true;
+            }
+          }
+        }
+      });
+      
+      // push final album if exists
+      pushCurrentAlbum();
+      
+      if (parsedAlbums.length > 0 || hasSettings || parsedFlags.length > 0) {
+        setImportData({
+          parsedAlbums,
+          hasSettings,
+          parsedFlags,
+          parsedSettings,
+          parsedRotations,
+          parsedMediaDbEntries,
+        });
+      } else {
+        console.warn("Could not find any album configurations, flags, or settings in the selected TXT file.");
+      }
+    };
+    reader.readAsText(file);
+    // Reset file input
+    if (importFileRef.current) importFileRef.current.value = '';
+  };
+
+  // Scrub timeline timeline calculations
+  const handleScrubMove = (e: React.MouseEvent<HTMLDivElement>, albumId: string, sortedVideos: VideoFile[]) => {
+    if (sortedVideos.length === 0) return;
+    
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const percent = Math.min(Math.max(0, x / rect.width), 1);
+    
+    setHoveredAlbumId(albumId);
+    setScrubPercent(percent);
+    
+    // Find closest file matching this percent
+    const index = Math.min(
+      Math.floor(percent * sortedVideos.length),
+      sortedVideos.length - 1
+    );
+    const matchedFile = sortedVideos[index];
+    setHoverValueRef(matchedFile);
+    if (matchedFile) {
+      ThumbnailPrioritization.tagPriorityId(matchedFile.id);
+    }
+    
+    // Position tooltip nicely above the newly enlarged track bar (~165px tall tooltip)
+    setHoverPosition({
+      x: e.clientX,
+      y: rect.top - 170 // above the track bar
+    });
+  };
+
+  const handleScrubLeave = () => {
+    setHoveredAlbumId(null);
+    setHoverValueRef(null);
+    setHoverPosition(null);
+  };
+
+  return (
+    <div id="album-manager-view" className="flex flex-col h-full overflow-hidden select-none text-zinc-100 bg-zinc-950">
+      
+      {/* Upper Control Bar */}
+      <div data-font-group="modal_headers" className={`flex flex-col gap-4 bg-zinc-900/60 border-b border-zinc-800/80 rounded-t-2xl font-group-hover-highlight ${isMobileView ? "p-3" : "p-5"}`}>
+        {!isMobileView && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 bg-blue-500/10 rounded-lg border border-blue-500/20 shrink-0">
+                <Library className="w-5 h-5 text-blue-400" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-white uppercase tracking-wider font-mono">Stitch DVR Album Library</h3>
+                <p className="text-zinc-400 text-xs mt-0.5 select-text">Manage folders, configure playback timelines, and stream vacation logs.</p>
+              </div>
+            </div>
+            
+            <div className="flex flex-wrap items-center gap-2 font-medium">
+              <button
+                onClick={handleExportConfig}
+                className="flex items-center gap-1.5 py-1.5 px-3 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 text-xs transition-colors cursor-pointer active:scale-95"
+                title="Save current Album directories layout to TXT"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Export Config (TXT)</span>
+              </button>
+
+              <input 
+                type="file" 
+                ref={importFileRef}
+                onChange={handleImportConfig}
+                accept=".txt"
+                className="hidden" 
+              />
+              <button
+                onClick={() => importFileRef.current?.click()}
+                className="flex items-center gap-1.5 py-1.5 px-3 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 text-xs transition-colors cursor-pointer active:scale-95"
+                title="Load directory mapping lists from a TXT file"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Import Config (TXT)</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Creation Input Bar, View Selector, Search & Hard Drive Pre-authorization */}
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+            {!isMobileView ? (
+              <div className="flex flex-wrap items-center gap-3 flex-grow min-w-0">
+                {/* Creation Form */}
+                <form onSubmit={handleCreateAlbum} className="flex gap-2 max-w-xs w-full shrink-0">
+                  <input
+                    type="text"
+                    placeholder="Create album... (e.g. Hawaii Summer 2026)"
+                    value={newAlbumName}
+                    onChange={(e) => setNewAlbumName(e.target.value)}
+                    className="flex-grow bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-blue-500 min-w-0"
+                  />
+                  <button
+                    type="submit"
+                    className="bg-blue-600 hover:bg-blue-500 text-white font-medium text-xs px-3 py-1.5 rounded-lg transition-colors border border-blue-500 flex items-center gap-1 cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Create</span>
+                  </button>
+                </form>
+
+                {/* Dividing Line */}
+                <div className="h-6 w-px bg-zinc-800 shrink-0 mx-0.5" />
+
+                {/* View Selection: Detailed | List | Thumbnail */}
+                <div className="flex items-center bg-zinc-950 p-1 rounded-xl border border-zinc-800 shrink-0 shadow-inner">
+                  <button
+                    type="button"
+                    onClick={() => setAlbumViewMode('detailed')}
+                    className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+                      albumViewMode === 'detailed'
+                        ? 'bg-blue-600 text-white shadow-sm font-semibold'
+                        : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+                    }`}
+                    title="Detailed View (Timeline scrubbers & full action cards)"
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                    <span>Detailed</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAlbumViewMode('list')}
+                    className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+                      albumViewMode === 'list'
+                        ? 'bg-blue-600 text-white shadow-sm font-semibold'
+                        : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+                    }`}
+                    title="List View (Windows Explorer-style detail lines with optional filmstrips)"
+                  >
+                    <List className="w-3.5 h-3.5" />
+                    <span>List</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAlbumViewMode('thumbnail')}
+                    className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+                      albumViewMode === 'thumbnail'
+                        ? 'bg-blue-600 text-white shadow-sm font-semibold'
+                        : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+                    }`}
+                    title="Thumbnail View (Card boxes with groups, custom sorting and size sliders)"
+                  >
+                    <Grid className="w-3.5 h-3.5" />
+                    <span>Thumbnail</span>
+                  </button>
+                </div>
+
+                {/* Dividing Line */}
+                <div className="h-6 w-px bg-zinc-800 shrink-0 mx-0.5" />
+
+                {/* Real-Time Multi-Word Search with Clear Button */}
+                <div className="relative flex items-center min-w-[190px] max-w-xs flex-grow">
+                  <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 pointer-events-none" />
+                  <input
+                    type="text"
+                    placeholder="Search albums... (any words)"
+                    value={albumSearchInput}
+                    onChange={(e) => setAlbumSearchInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        setAlbumSearchQuery(albumSearchInput);
+                      }
+                    }}
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-8 pr-7 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-blue-500 transition-colors"
+                  />
+                  {albumSearchInput && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAlbumSearchInput('');
+                        setAlbumSearchQuery('');
+                      }}
+                      className="absolute right-2 text-zinc-500 hover:text-zinc-300 transition-colors p-0.5 cursor-pointer"
+                      title="Clear search"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <button
+                onClick={() => {
+                  const name = safePrompt("Enter new album name:");
+                  if (name && name.trim()) {
+                    const newAlbum: Album = {
+                      id: `album_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+                      name: name.trim(),
+                      directories: [],
+                      includeSubfolders: true
+                    };
+                    setAlbums([...albums, newAlbum]);
+                  }
+                }}
+                className="bg-blue-600 hover:bg-blue-500 text-white font-medium text-sm w-full py-2.5 rounded-xl transition-colors border border-blue-500 flex items-center justify-center gap-2 cursor-pointer active:scale-95"
+              >
+                <Plus className="w-5 h-5" />
+                <span>Add New Album</span>
+              </button>
+            )}
+
+            {/* Hard Drive Access section positioned directly to the right */}
+            {!isMobileView && (
+              <div className="relative shrink-0">
+                {highlightDriveAuth && (
+                  <div 
+                    className="absolute -top-11 left-1/2 -translate-x-1/2 bg-blue-600 text-white text-[11px] font-bold px-3 py-1 rounded-lg shadow-[0_0_15px_rgba(59,130,246,0.5)] flex items-center gap-1.5 animate-bounce z-10 whitespace-nowrap border border-blue-400 select-none"
+                    onClick={() => onClearHighlightDriveAuth?.()}
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-blue-100 animate-pulse" />
+                    <span>Hint: Authorize Drives Here</span>
+                    <div className="absolute left-1/2 -translate-x-1/2 -bottom-1 w-2.5 h-2.5 bg-blue-600 border-r border-b border-blue-400 rotate-45" />
+                  </div>
+                )}
+                <DriveAuthBar
+                  authorizedDrives={authorizedDrives}
+                  expiredDrives={expiredDrives}
+                  albums={albums}
+                  highlight={highlightDriveAuth}
+                  onAuthorizeDrive={(letter) => onAuthorizeDrive?.(letter)}
+                  onInteract={() => onClearHighlightDriveAuth?.()}
+                  className="self-start lg:self-auto"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Secondary View Controls Bar for List and Thumbnail Views */}
+          {!isMobileView && albumViewMode === 'list' && (
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-zinc-800/60 text-xs">
+              <div className="flex items-center gap-4 flex-wrap">
+                {/* Toggle Filmstrip */}
+                <label className="flex items-center gap-2 cursor-pointer select-none bg-zinc-950 px-3 py-1.5 rounded-lg border border-zinc-800 hover:border-zinc-700 transition-colors">
+                  <input
+                    type="checkbox"
+                    checked={listShowFilmstrip}
+                    onChange={(e) => setListShowFilmstrip(e.target.checked)}
+                    className="rounded border-zinc-700 bg-zinc-900 text-blue-600 focus:ring-0 focus:ring-offset-0 cursor-pointer"
+                  />
+                  <span className="text-zinc-300 font-medium">Show Filmstrip Column</span>
+                </label>
+
+                {/* Filmstrip Height Slider (if ON) */}
+                {listShowFilmstrip && (
+                  <div className="flex items-center gap-2.5 bg-zinc-950 px-3 py-1 rounded-lg border border-zinc-800">
+                    <span className="text-zinc-400 font-mono text-[11px]">Filmstrip Height:</span>
+                    <input
+                      type="range"
+                      min={32}
+                      max={320}
+                      step={8}
+                      value={listFilmstripHeight}
+                      onChange={(e) => setListFilmstripHeight(parseInt(e.target.value, 10))}
+                      className="w-28 accent-blue-500 cursor-pointer"
+                    />
+                    <span className="text-blue-400 font-mono text-[11px] min-w-[42px]">{listFilmstripHeight}px</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Sort Controls */}
+              <div className="flex items-center gap-2 font-mono text-[11px]">
+                <span className="text-zinc-400">Sort:</span>
+                <select
+                  value={listSortKey}
+                  onChange={(e) => setListSortKey(e.target.value as any)}
+                  className="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-zinc-300 focus:outline-none focus:border-blue-500 cursor-pointer text-xs"
+                >
+                  <option value="name">Name</option>
+                  <option value="created">Date Created</option>
+                  <option value="modified">Last Modified</option>
+                  <option value="earliest">Earliest Media</option>
+                  <option value="latest">Latest Media</option>
+                  <option value="size">Size</option>
+                  <option value="photos">Photos Count</option>
+                  <option value="videos">Videos Count</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setListSortDir(d => d === 'asc' ? 'desc' : 'asc')}
+                  className="bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1 text-zinc-300 font-bold transition-colors cursor-pointer"
+                  title={`Sort ${listSortDir === 'asc' ? 'Ascending' : 'Descending'}`}
+                >
+                  {listSortDir === 'asc' ? '▲ ASC' : '▼ DESC'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!isMobileView && albumViewMode === 'thumbnail' && (
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-zinc-800/60 text-xs">
+              <div className="flex items-center gap-3.5 flex-wrap">
+                {/* Thumbnail Size Slider */}
+                <div className="flex items-center gap-2 bg-zinc-950 px-3 py-1 rounded-lg border border-zinc-800">
+                  <span className="text-zinc-400 font-mono text-[11px]">Box Size:</span>
+                  <input
+                    type="range"
+                    min={140}
+                    max={360}
+                    step={10}
+                    value={thumbCardSize}
+                    onChange={(e) => setThumbCardSize(parseInt(e.target.value, 10))}
+                    className="w-24 accent-blue-500 cursor-pointer"
+                  />
+                  <span className="text-blue-400 font-mono text-[11px] min-w-[42px]">{thumbCardSize}px</span>
+                </div>
+
+                {/* Spacing Slider */}
+                <div className="flex items-center gap-2 bg-zinc-950 px-3 py-1 rounded-lg border border-zinc-800">
+                  <span className="text-zinc-400 font-mono text-[11px]">Padding:</span>
+                  <input
+                    type="range"
+                    min={6}
+                    max={32}
+                    step={2}
+                    value={thumbCardPadding}
+                    onChange={(e) => setThumbCardPadding(parseInt(e.target.value, 10))}
+                    className="w-20 accent-blue-500 cursor-pointer"
+                  />
+                  <span className="text-blue-400 font-mono text-[11px] min-w-[32px]">{thumbCardPadding}px</span>
+                </div>
+
+                {/* Add Group Button */}
+                <button
+                  type="button"
+                  onClick={handleAddGroup}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 hover:border-zinc-700 transition-colors font-medium cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5 text-blue-400" />
+                  <span>Add Group</span>
+                </button>
+              </div>
+
+              {/* Autosort & Sorting Controls */}
+              <div className="flex items-center gap-3 font-mono text-[11px]">
+                {/* Autosort Switch */}
+                <button
+                  type="button"
+                  onClick={() => setThumbAutoSort(v => !v)}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition-all cursor-pointer ${
+                    thumbAutoSort 
+                      ? 'bg-blue-950/40 border-blue-800/60 text-blue-300' 
+                      : 'bg-zinc-950 border-zinc-800 text-zinc-500 hover:text-zinc-400'
+                  }`}
+                  title={thumbAutoSort ? 'Autosort is ON. Dragging cards disables Autosort.' : 'Autosort is OFF (Manual Order). Click to enable Autosort.'}
+                >
+                  <RefreshCw className={`w-3 h-3 ${thumbAutoSort ? 'text-blue-400' : 'text-zinc-600'}`} />
+                  <span>Autosort: {thumbAutoSort ? 'ON' : 'OFF'}</span>
+                </button>
+
+                {thumbAutoSort && (
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      value={thumbSortKey}
+                      onChange={(e) => setThumbSortKey(e.target.value as any)}
+                      className="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-zinc-300 focus:outline-none focus:border-blue-500 cursor-pointer text-xs"
+                    >
+                      <option value="name">Name</option>
+                      <option value="created">Created</option>
+                      <option value="modified">Modified</option>
+                      <option value="earliest">Earliest</option>
+                      <option value="latest">Latest</option>
+                      <option value="size">Size</option>
+                      <option value="photos">Photos</option>
+                      <option value="videos">Videos</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setThumbSortDir(d => d === 'asc' ? 'desc' : 'asc')}
+                      className="bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1 text-zinc-300 font-bold transition-colors cursor-pointer"
+                    >
+                      {thumbSortDir === 'asc' ? '▲' : '▼'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Main Content Area */}
+      <div 
+        ref={scrollContainerRef} 
+        onDragOver={handleContainerDragOver}
+        onDragLeave={handleEndDrag}
+        onDrop={handleEndDrag}
+        className="flex-1 overflow-y-auto p-5 space-y-4 min-h-0 bg-transparent"
+      >
+        
+        {albums.length === 0 ? (
+          <div className="flex flex-col items-center justify-center p-12 text-center rounded-2xl bg-zinc-900/20 border border-zinc-900 text-zinc-500 max-w-md mx-auto mt-8">
+            <FolderHeart className="w-12 h-12 text-zinc-700 mb-3" />
+            <span className="text-sm font-semibold text-zinc-400 block">No Albums Configured</span>
+            <p className="text-xs text-zinc-500 mt-1 max-w-xs">
+              Type an album name above, or import an existing TXT file containing folders to build your custom loops.
+            </p>
+          </div>
+        ) : filteredAlbums.length === 0 ? (
+          <div className="flex flex-col items-center justify-center p-12 text-center rounded-2xl bg-zinc-900/20 border border-zinc-900 text-zinc-500 max-w-md mx-auto mt-8">
+            <Search className="w-10 h-10 text-zinc-650 mb-3" />
+            <span className="text-sm font-semibold text-zinc-300 block">No Albums Matching Search</span>
+            <p className="text-xs text-zinc-500 mt-1 max-w-xs">
+              No albums match any of your search keywords.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setAlbumSearchInput('');
+                setAlbumSearchQuery('');
+              }}
+              className="mt-4 px-3.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium transition-colors cursor-pointer"
+            >
+              Clear Search
+            </button>
+          </div>
+        ) : isMobileView ? (
+          <div className="grid grid-cols-1 gap-3">
+            {filteredAlbums.map((album) => (
+              <SwipeableMobileAlbum
+                key={album.id}
+                album={album}
+                stats={mobileStats[album.id]}
+                onDelete={() => {
+                  if (safeConfirm(`Delete album "${album.name}"?`)) {
+                    setAlbums(albums.filter((a) => a.id !== album.id));
+                  }
+                }}
+                onFileChange={handleMobileFileChange}
+                onPlayAlbum={() => onPlayAlbum(album)}
+                onOpenAlbum={() => onOpenAlbum(album)}
+              />
+            ))}
+          </div>
+        ) : albumViewMode === 'list' ? (
+          /* Windows Explorer Style Detail List View */
+          <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl overflow-x-auto shadow-sm select-none">
+            <table className="w-full text-left border-collapse text-xs font-sans">
+              <thead>
+                <tr className="border-b border-zinc-800 bg-zinc-950/80 text-[11px] font-mono text-zinc-400 select-none">
+                  <th className="py-2.5 px-3 font-semibold w-24">Actions</th>
+                  <th 
+                    onClick={() => {
+                      if (listSortKey === 'name') setListSortDir(d => d === 'asc' ? 'desc' : 'asc');
+                      else { setListSortKey('name'); setListSortDir('asc'); }
+                    }}
+                    className="py-2.5 px-3 font-semibold cursor-pointer hover:text-white transition-colors"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span>Name</span>
+                      {listSortKey === 'name' && (
+                        <span className="text-blue-400 font-bold">{listSortDir === 'asc' ? '▲' : '▼'}</span>
+                      )}
+                    </div>
+                  </th>
+                  <th 
+                    onClick={() => {
+                      if (listSortKey === 'created') setListSortDir(d => d === 'asc' ? 'desc' : 'asc');
+                      else { setListSortKey('created'); setListSortDir('asc'); }
+                    }}
+                    className="py-2.5 px-3 font-semibold cursor-pointer hover:text-white transition-colors w-28 whitespace-nowrap"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span>Date Created</span>
+                      {listSortKey === 'created' && (
+                        <span className="text-blue-400 font-bold">{listSortDir === 'asc' ? '▲' : '▼'}</span>
+                      )}
+                    </div>
+                  </th>
+                  <th 
+                    onClick={() => {
+                      if (listSortKey === 'modified') setListSortDir(d => d === 'asc' ? 'desc' : 'asc');
+                      else { setListSortKey('modified'); setListSortDir('asc'); }
+                    }}
+                    className="py-2.5 px-3 font-semibold cursor-pointer hover:text-white transition-colors w-28 whitespace-nowrap"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span>Last Modified</span>
+                      {listSortKey === 'modified' && (
+                        <span className="text-blue-400 font-bold">{listSortDir === 'asc' ? '▲' : '▼'}</span>
+                      )}
+                    </div>
+                  </th>
+                  <th 
+                    onClick={() => {
+                      if (listSortKey === 'earliest') setListSortDir(d => d === 'asc' ? 'desc' : 'asc');
+                      else { setListSortKey('earliest'); setListSortDir('asc'); }
+                    }}
+                    className="py-2.5 px-3 font-semibold cursor-pointer hover:text-white transition-colors w-32 whitespace-nowrap"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span>Earliest Media</span>
+                      {listSortKey === 'earliest' && (
+                        <span className="text-blue-400 font-bold">{listSortDir === 'asc' ? '▲' : '▼'}</span>
+                      )}
+                    </div>
+                  </th>
+                  <th 
+                    onClick={() => {
+                      if (listSortKey === 'latest') setListSortDir(d => d === 'asc' ? 'desc' : 'asc');
+                      else { setListSortKey('latest'); setListSortDir('asc'); }
+                    }}
+                    className="py-2.5 px-3 font-semibold cursor-pointer hover:text-white transition-colors w-32 whitespace-nowrap"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span>Latest Media</span>
+                      {listSortKey === 'latest' && (
+                        <span className="text-blue-400 font-bold">{listSortDir === 'asc' ? '▲' : '▼'}</span>
+                      )}
+                    </div>
+                  </th>
+                  <th 
+                    onClick={() => {
+                      if (listSortKey === 'size') setListSortDir(d => d === 'asc' ? 'desc' : 'asc');
+                      else { setListSortKey('size'); setListSortDir('asc'); }
+                    }}
+                    className="py-2.5 px-3 font-semibold cursor-pointer hover:text-white transition-colors w-24 whitespace-nowrap"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span>Size</span>
+                      {listSortKey === 'size' && (
+                        <span className="text-blue-400 font-bold">{listSortDir === 'asc' ? '▲' : '▼'}</span>
+                      )}
+                    </div>
+                  </th>
+                  <th 
+                    onClick={() => {
+                      if (listSortKey === 'photos') setListSortDir(d => d === 'asc' ? 'desc' : 'asc');
+                      else { setListSortKey('photos'); setListSortDir('asc'); }
+                    }}
+                    className="py-2.5 px-3 font-semibold cursor-pointer hover:text-white transition-colors w-20 whitespace-nowrap"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span>Photos</span>
+                      {listSortKey === 'photos' && (
+                        <span className="text-blue-400 font-bold">{listSortDir === 'asc' ? '▲' : '▼'}</span>
+                      )}
+                    </div>
+                  </th>
+                  <th 
+                    onClick={() => {
+                      if (listSortKey === 'videos') setListSortDir(d => d === 'asc' ? 'desc' : 'asc');
+                      else { setListSortKey('videos'); setListSortDir('asc'); }
+                    }}
+                    className="py-2.5 px-3 font-semibold cursor-pointer hover:text-white transition-colors w-20 whitespace-nowrap"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span>Videos</span>
+                      {listSortKey === 'videos' && (
+                        <span className="text-blue-400 font-bold">{listSortDir === 'asc' ? '▲' : '▼'}</span>
+                      )}
+                    </div>
+                  </th>
+                  {listShowFilmstrip && (
+                    <th className="py-2.5 px-3 font-semibold min-w-[220px]">Filmstrip</th>
+                  )}
+                  <th className="py-2.5 px-3 font-semibold w-24 text-right">Manage</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-805">
+                {sortedListAlbums.map((album, idx) => {
+                  const metrics = getAlbumMetrics(album);
+                  return (
+                    <tr 
+                      key={album.id}
+                      className={`hover:bg-blue-600/10 transition-colors group cursor-pointer ${
+                        idx % 2 === 0 ? 'bg-zinc-900/30' : 'bg-zinc-950/30'
+                      }`}
+                      onDoubleClick={() => onOpenAlbum(album)}
+                    >
+                      {/* Action buttons */}
+                      <td className="py-2 px-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onPlayAlbum(album)}
+                            className="p-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-400 border border-emerald-500/30 transition-colors cursor-pointer active:scale-95"
+                            title="Play Album"
+                          >
+                            <Play className="w-3.5 h-3.5 fill-current" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onOpenAlbum(album)}
+                            className="p-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600/40 text-blue-400 border border-blue-500/30 transition-colors cursor-pointer active:scale-95"
+                            title="Open in Player"
+                          >
+                            <Library className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+
+                      {/* Name */}
+                      <td className="py-2 px-3 font-medium text-white max-w-xs">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <FolderClosed className="w-4 h-4 text-blue-400 shrink-0" />
+                          <span className="truncate font-semibold text-zinc-100" title={album.name}>
+                            {album.name}
+                          </span>
+                        </div>
+                      </td>
+
+                      {/* Date Created */}
+                      <td className="py-2 px-3 text-zinc-400 font-mono text-[11px] whitespace-nowrap">
+                        {album.createdAt ? new Date(album.createdAt).toLocaleDateString() : '—'}
+                      </td>
+
+                      {/* Last Modified */}
+                      <td className="py-2 px-3 text-zinc-400 font-mono text-[11px] whitespace-nowrap">
+                        {album.lastModified ? new Date(album.lastModified).toLocaleDateString() : '—'}
+                      </td>
+
+                      {/* Earliest Media */}
+                      <td className="py-2 px-3 text-zinc-400 font-mono text-[11px] whitespace-nowrap">
+                        {metrics.earliest ? new Date(metrics.earliest).toLocaleDateString() : '—'}
+                      </td>
+
+                      {/* Latest Media */}
+                      <td className="py-2 px-3 text-zinc-400 font-mono text-[11px] whitespace-nowrap">
+                        {metrics.latest ? new Date(metrics.latest).toLocaleDateString() : '—'}
+                      </td>
+
+                      {/* Size */}
+                      <td className="py-2 px-3 text-zinc-300 font-mono text-[11px] whitespace-nowrap">
+                        {formatBytes(metrics.sizeTotal)}
+                      </td>
+
+                      {/* Photos Count */}
+                      <td className="py-2 px-3 text-zinc-300 font-mono text-[11px] whitespace-nowrap">
+                        {metrics.photoCount}
+                      </td>
+
+                      {/* Videos Count */}
+                      <td className="py-2 px-3 text-zinc-300 font-mono text-[11px] whitespace-nowrap">
+                        {metrics.videoCount}
+                      </td>
+
+                      {/* Filmstrip Column (if enabled) */}
+                      {listShowFilmstrip && (
+                        <td className="py-1 px-3">
+                          <div 
+                            className="flex items-stretch divide-x divide-zinc-900 bg-zinc-950 rounded-lg overflow-hidden border border-zinc-800/80 w-full min-w-[200px]"
+                            style={{ height: `${listFilmstripHeight}px` }}
+                          >
+                            {(() => {
+                              const thumbs = filmstripCache[album.id] || [];
+                              if (thumbs.length === 0) {
+                                const sampleVids = metrics.sortedVids.slice(0, 15);
+                                if (sampleVids.length === 0) {
+                                  return (
+                                    <div className="w-full h-full flex items-center justify-center text-zinc-650 text-[10px] italic font-mono">
+                                      No preview media
+                                    </div>
+                                  );
+                                }
+                                return sampleVids.map((v, i) => (
+                                  <div key={i} className="flex-1 min-w-[18px] h-full relative overflow-hidden bg-zinc-950">
+                                    {isPhoto(v.file as unknown as File) ? (
+                                      <img src={URL.createObjectURL(v.file as unknown as File)} alt="" className="w-full h-full object-cover" />
+                                    ) : (
+                                      <div className="w-full h-full flex items-center justify-center bg-blue-950/20">
+                                        <Play className="w-2.5 h-2.5 text-blue-400 opacity-60 fill-current" />
+                                      </div>
+                                    )}
+                                  </div>
+                                ));
+                              }
+                              return thumbs.map((src, i) => (
+                                <div key={i} className="flex-1 min-w-[18px] h-full relative overflow-hidden bg-zinc-950">
+                                  <img src={src} alt="" className="w-full h-full object-cover" />
+                                </div>
+                              ));
+                            })()}
+                          </div>
+                        </td>
+                      )}
+
+                      {/* Manage buttons */}
+                      <td className="py-2 px-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setManagingAlbumDirsId(album.id)}
+                            className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white transition-colors cursor-pointer"
+                            title="Source Folder Manager"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteAlbum(album.id, album.name)}
+                            className="p-1.5 rounded-lg bg-zinc-800 hover:bg-red-900/40 text-zinc-400 hover:text-red-400 transition-colors cursor-pointer"
+                            title="Delete Album"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : albumViewMode === 'thumbnail' ? (
+          /* Thumbnail View With Groups and Dynamic Sizing */
+          <div className="space-y-6">
+            {albumGroups
+              .slice()
+              .sort((a, b) => (a.order || 0) - (b.order || 0))
+              .map((group, groupIdx) => {
+                const groupAlbums = sortedThumbAlbums.filter(
+                  (a) => (a.groupId || 'group_default') === group.id
+                );
+                const isEditingThisGroup = editingGroupId === group.id;
+
+                return (
+                  <div key={group.id} className="space-y-3">
+                    {/* Visual Insertion Line Indicator (before) */}
+                    {groupDropIndicator?.targetIndex === groupIdx && groupDropIndicator.position === 'before' && (
+                      <div className="h-1.5 bg-blue-500 rounded-full my-2 shadow-[0_0_12px_rgba(59,130,246,0.9)] animate-pulse" />
+                    )}
+
+                    {/* Group Header Bar */}
+                    <div 
+                      draggable={true}
+                      onDragStart={(e) => handleGroupDragStart(e, group.id)}
+                      onDragOver={(e) => handleGroupHeaderDragOver(e, groupIdx)}
+                      onDrop={(e) => handleGroupHeaderDrop(e, groupIdx)}
+                      className="flex items-center justify-between bg-zinc-900/90 border border-zinc-800/90 rounded-xl px-3.5 py-2 select-none group/gh hover:border-zinc-700 transition-colors cursor-grab active:cursor-grabbing shadow-sm"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <GripVertical className="w-4 h-4 text-zinc-600 group-hover/gh:text-zinc-400 shrink-0" />
+                        <button
+                          type="button"
+                          onClick={() => handleToggleGroupCollapse(group.id)}
+                          className="p-1 rounded text-zinc-400 hover:text-white transition-colors cursor-pointer"
+                          title={group.collapsed ? "Expand Group" : "Collapse Group"}
+                        >
+                          {group.collapsed ? (
+                            <ChevronRight className="w-4 h-4" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4" />
+                          )}
+                        </button>
+
+                        {isEditingThisGroup ? (
+                          <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                            <input
+                              type="text"
+                              value={editingGroupNameText}
+                              onChange={(e) => setEditingGroupNameText(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleRenameGroup(group.id, editingGroupNameText);
+                                if (e.key === 'Escape') setEditingGroupId(null);
+                              }}
+                              className="bg-zinc-950 border border-blue-500 rounded px-2 py-0.5 text-xs font-bold text-white focus:outline-none"
+                              autoFocus
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleRenameGroup(group.id, editingGroupNameText)}
+                              className="p-1 rounded bg-blue-600 hover:bg-blue-500 text-white cursor-pointer"
+                            >
+                              <Check className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingGroupId(null)}
+                              className="p-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-400 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2 min-w-0">
+                            <h3 
+                              className="text-xs sm:text-sm font-bold text-white uppercase tracking-wider font-mono truncate cursor-pointer hover:text-blue-300"
+                              onDoubleClick={() => {
+                                setEditingGroupId(group.id);
+                                setEditingGroupNameText(group.name);
+                              }}
+                              title="Double click to rename group"
+                            >
+                              {group.name}
+                            </h3>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingGroupId(group.id);
+                                setEditingGroupNameText(group.name);
+                              }}
+                              className="opacity-0 group-hover/gh:opacity-100 p-1 text-zinc-500 hover:text-zinc-200 transition-opacity cursor-pointer"
+                              title="Rename Group"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        )}
+
+                        <span className="text-[10px] bg-zinc-800 text-zinc-400 font-mono px-2 py-0.5 rounded-full font-bold">
+                          {groupAlbums.length}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {albumGroups.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteGroup(group.id)}
+                            className="opacity-0 group-hover/gh:opacity-100 p-1 text-zinc-500 hover:text-red-400 transition-all cursor-pointer"
+                            title="Delete Group"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Visual Insertion Line Indicator (after) */}
+                    {groupDropIndicator?.targetIndex === groupIdx && groupDropIndicator.position === 'after' && (
+                      <div className="h-1.5 bg-blue-500 rounded-full my-2 shadow-[0_0_12px_rgba(59,130,246,0.9)] animate-pulse" />
+                    )}
+
+                    {/* Group Albums Grid */}
+                    {!group.collapsed && (
+                      <div
+                        onDragOver={(e) => e.preventDefault()}
+                        onDrop={(e) => handleCardDropOnGroup(e, group.id)}
+                        className="transition-all"
+                      >
+                        {groupAlbums.length === 0 ? (
+                          <div className="py-2.5 px-4 rounded-xl border border-dashed border-zinc-800/80 bg-zinc-950/20 text-zinc-500 text-xs font-mono flex items-center justify-between">
+                            <span>Empty group • Drag thumbnail cards here</span>
+                          </div>
+                        ) : (
+                          <div 
+                            style={{
+                              display: 'grid',
+                              gridTemplateColumns: `repeat(auto-fill, minmax(${thumbCardSize}px, 1fr))`,
+                              gap: `${thumbCardPadding}px`,
+                            }}
+                          >
+                            {groupAlbums.map((album) => {
+                              const metrics = getAlbumMetrics(album);
+                              const coverUrl = getAlbumCoverUrl(album, metrics.sortedVids);
+                              const thumbHeight = Math.round(thumbCardSize * 0.62);
+
+                              return (
+                                <div
+                                  key={album.id}
+                                  draggable={true}
+                                  onDragStart={(e) => handleCardDragStart(e, album.id)}
+                                  onDragOver={(e) => e.preventDefault()}
+                                  onDrop={(e) => handleCardDropOnGroup(e, group.id, album.id)}
+                                  className="bg-zinc-900 border border-zinc-850 hover:border-zinc-700 rounded-xl overflow-hidden shadow-sm flex flex-col group/card transition-all relative select-none hover:shadow-lg hover:shadow-black/50"
+                                >
+                                  {/* Large Thumbnail Box */}
+                                  <div 
+                                    className="w-full relative overflow-hidden bg-black flex items-center justify-center cursor-pointer group/thumb"
+                                    style={{ height: `${thumbHeight}px` }}
+                                    onClick={() => onOpenAlbum(album)}
+                                  >
+                                    {coverUrl ? (
+                                      <img 
+                                        src={coverUrl} 
+                                        alt={album.name} 
+                                        className="w-full h-full object-cover group-hover/thumb:scale-105 transition-transform duration-300" 
+                                      />
+                                    ) : (
+                                      <div className="flex flex-col items-center justify-center text-zinc-650 p-2">
+                                        <FolderClosed className="w-8 h-8 mb-1" />
+                                        <span className="text-[10px] font-mono">No Cover</span>
+                                      </div>
+                                    )}
+
+                                    {/* Center Quick Play Overlay Button */}
+                                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/40 opacity-0 group-hover/thumb:opacity-100 transition-opacity flex items-center justify-center gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onPlayAlbum(album);
+                                        }}
+                                        className="p-2.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white shadow-xl shadow-emerald-950/80 active:scale-95 transition-transform"
+                                        title="Play Album"
+                                      >
+                                        <Play className="w-4 h-4 fill-current" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onOpenAlbum(album);
+                                        }}
+                                        className="p-2.5 rounded-full bg-blue-600 hover:bg-blue-500 text-white shadow-xl shadow-blue-950/80 active:scale-95 transition-transform"
+                                        title="Open Album in Player"
+                                      >
+                                        <Library className="w-4 h-4" />
+                                      </button>
+                                    </div>
+
+                                    {/* 20 Candidate Generator Trigger in Top Right */}
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleOpen20CandidatePicker(album);
+                                      }}
+                                      className="absolute top-2 right-2 bg-zinc-950/80 hover:bg-blue-600 border border-zinc-700/80 hover:border-blue-400 text-zinc-300 hover:text-white px-2 py-0.5 rounded-lg text-[10px] font-mono font-bold opacity-0 group-hover/card:opacity-100 transition-all flex items-center gap-1 cursor-pointer shadow-md"
+                                      title="Roll 20 Random Thumbnails"
+                                    >
+                                      <Dices className="w-3 h-3" />
+                                      <span>20</span>
+                                    </button>
+                                  </div>
+
+                                  {/* Card Body Info */}
+                                  <div className="p-2.5 flex flex-col justify-between flex-grow gap-1.5 font-sans">
+                                    <h4 className="text-xs font-bold text-white truncate" title={album.name}>
+                                      {album.name}
+                                    </h4>
+
+                                    <div className="text-[10px] text-zinc-400 font-mono flex items-center justify-between">
+                                      <span>Videos: <b className="text-zinc-200">{metrics.videoCount}</b></span>
+                                      <span>Photos: <b className="text-zinc-200">{metrics.photoCount}</b></span>
+                                    </div>
+
+                                    <div className="flex items-center justify-between pt-1.5 border-t border-zinc-800/60 text-[10px] font-mono">
+                                      <span className="text-zinc-400">
+                                        Size: <b className="text-zinc-200">{formatBytes(metrics.sizeTotal)}</b>
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => setManagingAlbumDirsId(album.id)}
+                                        className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white transition-colors cursor-pointer text-[10px] font-sans font-medium flex items-center gap-1"
+                                        title="Edit Source Folders"
+                                      >
+                                        <Edit3 className="w-2.5 h-2.5" />
+                                        <span>Edit</span>
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+          </div>
+        ) : (
+          <div data-font-group="album_grid_cards" className="grid grid-cols-1 gap-4 font-group-hover-highlight">
+            {filteredAlbums.map((album, index) => {
+              const albumVids = getAlbumVideos(album);
+              const isEditing = editingAlbumId === album.id;
+              
+              // Sort photos/videos within the album chronologically
+              const sortedVids = [...albumVids].sort((a, b) => a.startTime - b.startTime);
+              const durationTotal = sortedVids.reduce((acc, v) => acc + v.duration, 0);
+              const sizeTotal = sortedVids.reduce((acc, v) => acc + v.size, 0);
+
+              const earliestY = sortedVids.length > 0 ? new Date(sortedVids[0].startTime).getFullYear() : null;
+              const latestY = sortedVids.length > 0 ? new Date(sortedVids[sortedVids.length - 1].startTime).getFullYear() : null;
+              
+              if (isMobileView) {
+                return (
+                  <SwipeableMobileAlbum
+                    key={album.id}
+                    album={album}
+                    stats={mobileStats[album.id]}
+                    onDelete={() => {
+                      if (safeConfirm(`Delete album "${album.name}"?`)) {
+                        setAlbums(albums.filter((a) => a.id !== album.id));
+                      }
+                    }}
+                    onFileChange={handleMobileFileChange}
+                    onPlayAlbum={() => onPlayAlbum(album)}
+                    onOpenAlbum={() => onOpenAlbum(album)}
+                  />
+                );
+              }
+
+              const isActive = holdState?.albumId === album.id;
+              const isPassedUnder = recentlyPassedId === album.id;
+
+              return (
+                <motion.div 
+                  layout
+                  animate={
+                    isActive
+                      ? { scale: 1.025, zIndex: 50, opacity: 1 }
+                      : isPassedUnder
+                      ? { scale: [1, 0.93, 1], zIndex: 1, opacity: [1, 0.85, 1] }
+                      : { scale: 1, zIndex: 1, opacity: 1 }
+                  }
+                  transition={{
+                    layout: {
+                      type: "spring",
+                      stiffness: 350,
+                      damping: 28,
+                      mass: 0.8
+                    },
+                    scale: {
+                      duration: 0.42,
+                      ease: "easeInOut"
+                    },
+                    opacity: {
+                      duration: 0.42,
+                      ease: "easeInOut"
+                    }
+                  }}
+                  style={{
+                    zIndex: isActive ? 50 : 1,
+                    position: 'relative'
+                  }}
+                  key={album.id}
+                  ref={(el) => { albumCardRefs.current[album.id] = el; }}
+                  className={`bg-zinc-900 border rounded-2xl p-3.5 sm:p-4 transition-colors grid grid-cols-1 lg:grid-cols-[595px_1fr] xl:grid-cols-[610px_1fr] gap-5 ${
+                    isEditing 
+                      ? 'border-blue-500 bg-zinc-900/90 shadow-lg' 
+                      : isActive
+                        ? 'border-blue-500/90 bg-zinc-900 ring-2 ring-blue-500/50 shadow-2xl shadow-blue-950/80'
+                        : 'border-zinc-850 hover:border-zinc-800 shadow-sm'
+                  }`}
+                >
+                  {/* Left Column: Folder & Title Info, Divider, Stats, Actions */}
+                  <div className="flex flex-col justify-between gap-2.5 border-b lg:border-b-0 lg:border-r border-zinc-800/80 pb-3 lg:pb-0 lg:pr-5 shrink-0 min-w-0">
+                    <div className="space-y-2.5">
+                      {/* Title & Icon Header */}
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center shrink-0">
+                          <FolderClosed className="w-4 h-4 text-blue-400" />
+                        </div>
+                        <div className="min-w-0 flex-grow-1 flex-1">
+                          {isEditing ? (
+                            <input
+                              type="text"
+                              value={editName}
+                              onChange={(e) => setEditName(e.target.value)}
+                              className="w-full bg-zinc-950 border border-zinc-700 rounded px-2 py-0.5 text-sm font-semibold text-white focus:outline-none focus:border-blue-500"
+                            />
+                          ) : (
+                            <div className="flex items-center justify-between gap-3 flex-wrap w-full">
+                              <div className="flex items-center gap-2 flex-wrap min-w-0">
+                                <h4 className="text-sm sm:text-base font-bold text-white tracking-tight truncate max-w-[320px] sm:max-w-[340px]" title={album.name}>
+                                  {album.name}
+                                </h4>
+                                {earliestY && (
+                                  <span className="text-[10px] bg-zinc-800 border border-zinc-700 text-zinc-400 px-1.5 py-0.5 rounded font-mono font-medium shrink-0">
+                                    {earliestY === latestY ? earliestY : `${earliestY} - ${latestY}`}
+                                  </span>
+                                )}
+                              </div>
+                              
+                              {/* Photos & Videos Filter Checkboxes */}
+                              {!isMobileView && (
+                                <div className="flex items-center gap-3 bg-zinc-950/40 px-2 py-0.5 rounded-lg border border-zinc-800/40 shrink-0">
+                                  <label className="flex items-center gap-1 text-[11px] text-zinc-400 cursor-pointer hover:text-zinc-200 select-none">
+                                    <input 
+                                      type="checkbox" 
+                                      checked={album.includePhotos !== undefined ? album.includePhotos : false} 
+                                      onChange={(e) => {
+                                        const newVal = e.target.checked;
+                                        const updated = albums.map(a => a.id === album.id ? { ...a, includePhotos: newVal } : a);
+                                        setAlbums(updated);
+                                      }} 
+                                      className="rounded border-zinc-700 text-blue-500 focus:ring-blue-500 bg-zinc-950 w-3 h-3 cursor-pointer accent-blue-500" 
+                                    />
+                                    <span>Photos</span>
+                                  </label>
+                                  <label className="flex items-center gap-1 text-[11px] text-zinc-400 cursor-pointer hover:text-zinc-200 select-none">
+                                    <input 
+                                      type="checkbox" 
+                                      checked={album.includeVideos !== undefined ? album.includeVideos : true} 
+                                      onChange={(e) => {
+                                        const newVal = e.target.checked;
+                                        const updated = albums.map(a => a.id === album.id ? { ...a, includeVideos: newVal } : a);
+                                        setAlbums(updated);
+                                      }} 
+                                      className="rounded border-zinc-700 text-blue-500 focus:ring-blue-500 bg-zinc-950 w-3 h-3 cursor-pointer accent-blue-500" 
+                                    />
+                                    <span>Videos</span>
+                                  </label>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                          
+                          {/* Scope Rules Button and mapping table */}
+                          {isMobileView ? (
+                            <div className="text-[11px] text-zinc-400 mt-2 flex flex-col gap-1.5 w-full">
+                              <button
+                                onClick={() => mobileFileInputRefs.current[album.id]?.click()}
+                                className="px-3 py-1.5 rounded-lg bg-emerald-950/40 hover:bg-emerald-900/60 text-emerald-300 text-xs font-bold border border-emerald-800/40 flex items-center gap-2 transition-colors active:scale-95 self-start cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>Add Media Files</span>
+                              </button>
+                              <input 
+                                type="file"
+                                multiple
+                                accept="video/*,image/*"
+                                className="hidden"
+                                ref={(el) => mobileFileInputRefs.current[album.id] = el}
+                                onChange={(e) => handleMobileFileChange(e, album.id)}
+                              />
+                            </div>
+                          ) : (
+                            <div className="text-[11px] text-zinc-400 mt-1.5 flex flex-col gap-1 select-text w-full max-w-full">
+                              <div className="flex items-center gap-2 pt-0.5">
+                                <span className="font-semibold text-zinc-500 uppercase tracking-widest font-mono text-[9px]">Scope Rules:</span>
+                                <button
+                                  onClick={() => setManagingAlbumDirsId(album.id)}
+                                  className="px-2 py-0.5 rounded bg-blue-950/40 hover:bg-blue-900/60 text-blue-300 hover:text-blue-200 text-[9px] font-bold border border-blue-800/40 transition-colors uppercase tracking-wider cursor-pointer active:scale-95 flex items-center gap-1.5"
+                                >
+                                  <Edit3 className="w-2.5 h-2.5" />
+                                  <span>Source Folder Manager</span>
+                                </button>
+                              </div>
+                              {album.directories.length === 0 ? (
+                                <span className="text-zinc-500 italic block mt-0.5 leading-tight">No folder filters mapped. Click Source Folder Manager to link folder destinations.</span>
+                              ) : (
+                                <div className="font-mono text-zinc-350 bg-zinc-950/75 p-2 rounded-xl border border-zinc-850 mt-1 max-h-[85px] overflow-y-auto w-full space-y-1">
+                                  {album.directories.map((dir, idx) => (
+                                    <div key={idx} className="flex items-center justify-between hover:bg-zinc-900/60 py-0.5 px-2 rounded-lg gap-3">
+                                      <span className="truncate flex-1 tracking-tight select-all text-[10px]" title={dir}>{dir}</span>
+                                      <span className="text-[8px] text-zinc-650 font-mono font-medium select-none">#{idx + 1}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Segregation separator to delineate folder/title from buttons & stats */}
+                    <div className="border-t border-zinc-800/80 my-1 pt-2">
+                      {/* Album Stats block */}
+                      <div className="flex flex-col gap-0.5 text-left text-[11px] font-mono mb-2 animate-fade-in">
+                        {isMobileView ? (
+                          <>
+                            <div className="text-zinc-350 font-bold">
+                              <span className="text-blue-400">{mobileStats[album.id]?.count || 0}</span> items in loop
+                            </div>
+                            <div className="text-zinc-500 mt-0.5 leading-tight">
+                              {formatBytes(mobileStats[album.id]?.size || 0)}
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="text-zinc-350 font-bold">
+                              <span className="text-blue-400">{sortedVids.length}</span> items in loop
+                            </div>
+                            <div className="text-zinc-500 mt-0.5 leading-tight">
+                              {formatDuration(durationTotal)} • {formatBytes(sizeTotal)}
+                            </div>
+                            {album.scanStats && album.scanStats.totalFiles !== undefined && (
+                              <div className="text-[10px] text-zinc-500 font-mono flex items-center gap-1.5 mt-0.5">
+                                <span>Indexed: {album.scanStats.totalFiles.toLocaleString()} files</span>
+                                {album.scanStats.scanDurationMs && (
+                                  <span>• {album.scanStats.scanDurationMs < 1000 ? `${album.scanStats.scanDurationMs}ms` : `${(album.scanStats.scanDurationMs / 1000).toFixed(1)}s`}</span>
+                                )}
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+
+                      {/* Action Buttons toolbar with ample clearance */}
+                      <div className="flex items-center justify-start gap-2 flex-nowrap w-full">
+                        {isEditing ? (
+                          <>
+                            <button
+                              onClick={saveAlbumChanges}
+                              className="bg-blue-600 hover:bg-blue-500 text-white p-2 rounded-lg transition-colors border border-blue-500 flex items-center justify-center cursor-pointer active:scale-95 shadow-md shadow-blue-900/20"
+                              title="Save Directories List"
+                            >
+                              <Save className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => setEditingAlbumId(null)}
+                              className="bg-zinc-800 hover:bg-zinc-700 text-zinc-400 p-2 rounded-lg transition-colors border border-zinc-750 flex items-center justify-center cursor-pointer active:scale-95"
+                              title="Cancel Edit"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              onClick={() => onOpenAlbum(album)}
+                              className="flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg text-xs font-bold transition-all border shrink-0 bg-blue-600 hover:bg-blue-500 text-white border-blue-500 hover:shadow-[0_0_12px_rgba(59,130,246,0.2)] active:scale-95 cursor-pointer"
+                              title="Activate inside Player and scan all listed directories"
+                            >
+                              <Library className="w-3 h-3" />
+                              <span>Open Album</span>
+                            </button>
+                            <button
+                              onClick={() => onPlayAlbum(album, sortedVids[0])}
+                              disabled={isMobileView ? !(mobileStats[album.id]?.count > 0) : sortedVids.length === 0}
+                              className={`flex items-center justify-center gap-1 py-1.5 px-3 rounded-lg text-xs font-bold transition-all border shrink-0 cursor-pointer ${
+                                (isMobileView ? !(mobileStats[album.id]?.count > 0) : sortedVids.length === 0)
+                                  ? 'bg-zinc-800/40 text-zinc-650 border-zinc-850/30 cursor-not-allowed'
+                                  : 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500 hover:shadow-[0_0_12px_rgba(16,185,129,0.2)] active:scale-95'
+                              }`}
+                              title="Watch full continuous timeline for this album"
+                            >
+                              <Play className="w-3 h-3 fill-current" />
+                              <span>Play Loop</span>
+                            </button>
+                            {!isMobileView && (
+                              <button
+                                onClick={() => startEditing(album)}
+                                className="bg-zinc-800 hover:bg-zinc-750 text-zinc-300 hover:text-white p-2 rounded-lg border border-zinc-700 hover:border-zinc-650 transition-all cursor-pointer active:scale-95 shrink-0"
+                                title="Edit Album Directories Map"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            
+                            {/* Reorder UP Arrow Button with Clockwise 750ms Radial Hold Animation */}
+                            <button
+                              type="button"
+                              onPointerDown={(e) => startHold(e, album.id, 'up')}
+                              disabled={index === 0}
+                              className={`relative p-2 rounded-lg border transition-all shrink-0 select-none touch-none ${
+                                index === 0 
+                                  ? 'bg-zinc-800/40 text-zinc-600 border-zinc-800/30 cursor-not-allowed'
+                                  : holdState?.albumId === album.id && holdState?.direction === 'up'
+                                    ? 'bg-blue-900/60 text-white border-blue-400 shadow-[0_0_12px_rgba(59,130,246,0.5)] cursor-pointer'
+                                    : 'bg-zinc-800 hover:bg-zinc-750 text-zinc-300 hover:text-white border-zinc-700 hover:border-zinc-650 cursor-pointer active:scale-95'
+                              }`}
+                              title="Move Album Up (Click for 1 step, hold to move smoothly with auto-acceleration)"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5 relative z-10" />
+                              {holdState && holdState.albumId === album.id && holdState.direction === 'up' && (
+                                <svg 
+                                  className="absolute inset-0 w-full h-full pointer-events-none -rotate-90 z-20" 
+                                  viewBox="0 0 36 36"
+                                >
+                                  <circle
+                                    cx="18"
+                                    cy="18"
+                                    r="13"
+                                    fill="none"
+                                    stroke="rgba(59, 130, 246, 0.25)"
+                                    strokeWidth="2.5"
+                                  />
+                                  <circle
+                                    cx="18"
+                                    cy="18"
+                                    r="13"
+                                    fill="none"
+                                    stroke="#38bdf8"
+                                    strokeWidth="2.5"
+                                    strokeLinecap="round"
+                                    strokeDasharray={81.68}
+                                    strokeDashoffset={81.68 * (1 - Math.min(1, Math.max(0, holdState.progress)))}
+                                    style={{ filter: 'drop-shadow(0 0 3px rgba(56, 189, 248, 0.85))' }}
+                                  />
+                                </svg>
+                              )}
+                            </button>
+
+                            {/* Reorder DOWN Arrow Button with Clockwise 750ms Radial Hold Animation */}
+                            <button
+                              type="button"
+                              onPointerDown={(e) => startHold(e, album.id, 'down')}
+                              disabled={index === albums.length - 1}
+                              className={`relative p-2 rounded-lg border transition-all shrink-0 select-none touch-none ${
+                                index === albums.length - 1 
+                                  ? 'bg-zinc-800/40 text-zinc-600 border-zinc-800/30 cursor-not-allowed'
+                                  : holdState?.albumId === album.id && holdState?.direction === 'down'
+                                    ? 'bg-blue-900/60 text-white border-blue-400 shadow-[0_0_12px_rgba(59,130,246,0.5)] cursor-pointer'
+                                    : 'bg-zinc-800 hover:bg-zinc-750 text-zinc-300 hover:text-white border-zinc-700 hover:border-zinc-650 cursor-pointer active:scale-95'
+                              }`}
+                              title="Move Album Down (Click for 1 step, hold to move smoothly with auto-acceleration)"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5 relative z-10" />
+                              {holdState && holdState.albumId === album.id && holdState.direction === 'down' && (
+                                <svg 
+                                  className="absolute inset-0 w-full h-full pointer-events-none -rotate-90 z-20" 
+                                  viewBox="0 0 36 36"
+                                >
+                                  <circle
+                                    cx="18"
+                                    cy="18"
+                                    r="13"
+                                    fill="none"
+                                    stroke="rgba(59, 130, 246, 0.25)"
+                                    strokeWidth="2.5"
+                                  />
+                                  <circle
+                                    cx="18"
+                                    cy="18"
+                                    r="13"
+                                    fill="none"
+                                    stroke="#38bdf8"
+                                    strokeWidth="2.5"
+                                    strokeLinecap="round"
+                                    strokeDasharray={81.68}
+                                    strokeDashoffset={81.68 * (1 - Math.min(1, Math.max(0, holdState.progress)))}
+                                    style={{ filter: 'drop-shadow(0 0 3px rgba(56, 189, 248, 0.85))' }}
+                                  />
+                                </svg>
+                              )}
+                            </button>
+
+                            <button
+                              onClick={() => handleDeleteAlbum(album.id, album.name)}
+                              className="bg-red-950/20 hover:bg-red-950/80 text-red-400 hover:text-red-300 p-2 rounded-lg border border-red-900/20 hover:border-red-900/50 transition-all cursor-pointer active:scale-95 shrink-0"
+                              title="Remove Album"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Right Column: Chronological Media Timeline Scrubber with Visual Thumbnails Filmstrip inline */}
+                  <div className="flex flex-col justify-between h-full space-y-3 lg:pl-3 select-none">
+                    <div className="flex justify-between items-center bg-zinc-950/45 p-2 rounded-xl border border-zinc-850/60 flex-wrap gap-2">
+                       <div className="flex flex-col">
+                        <span className="text-[10px] uppercase font-bold text-zinc-400 tracking-wider font-mono">
+                          Chronological Media Timeline Scrubber
+                        </span>
+                        <span className="text-[9px] text-zinc-500 font-medium">
+                          Hover to scrub timeline • Click target frame to play immediately
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                        <span className="text-[9px] font-mono text-zinc-550 mr-2">Photos</span>
+                        <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
+                        <span className="text-[9px] font-mono text-zinc-550">Videos</span>
+                      </div>
+                    </div>
+
+                    {sortedVids.length === 0 ? (
+                      <div className="relative flex-grow min-h-[140px] bg-zinc-950/35 rounded-xl border border-dashed border-zinc-850 flex flex-col items-center justify-center text-center p-6 text-zinc-500 text-xs">
+                        <HardDrive className="w-7 h-7 text-zinc-750 mb-2 animate-pulse" />
+                        <span className="font-semibold text-zinc-400">Timeline Is Empty</span>
+                        <p className="text-[10px] text-zinc-650 mt-1 max-w-[280px]">
+                          {album.directories.length === 0 
+                            ? "Provide filter paths on this Album under 'Source Folder Manager' to map media." 
+                            : "No files match these filters. Select a parent folder containing files to scan."}
+                        </p>
+                      </div>
+                    ) : (
+                      <div 
+                        className="relative flex-grow min-h-[140px] bg-zinc-950 border border-zinc-800 rounded-xl flex items-stretch overflow-hidden group select-none cursor-pointer hover:border-zinc-750 transition-colors shadow-inner"
+                        onMouseMove={(e) => handleScrubMove(e, album.id, sortedVids)}
+                        onMouseLeave={handleScrubLeave}
+                        onClick={() => {
+                          if (hoverValueRef) {
+                            ThumbnailPrioritization.tagPriorityRange(sortedVids, hoverValueRef, 3);
+                            onPlayAlbum(album, hoverValueRef);
+                          }
+                        }}
+                      >
+                        {/* Filmstrip representation of timeline cells - Displays actual previews of the album media! */}
+                        <div className="absolute inset-0 flex items-stretch divide-x divide-zinc-900/60 pointer-events-none">
+                          {(() => {
+                            const maxThumbs = 12;
+                            const sampledVids = [];
+                            if (sortedVids.length > 0) {
+                              const step = Math.max(1, Math.floor(sortedVids.length / maxThumbs));
+                              for (let i = 0; i < sortedVids.length && sampledVids.length < maxThumbs; i += step) {
+                                sampledVids.push(sortedVids[i]);
+                              }
+                            }
+                            return sampledVids.map((v) => {
+                              const isPic = isPhoto(v.file as unknown as File);
+                              return (
+                                <div 
+                                  key={v.id} 
+                                  className="flex-grow flex-1 min-w-[32px] relative overflow-hidden group/cell bg-zinc-950/20"
+                                >
+                                  {isPic ? (
+                                    <img 
+                                      src={URL.createObjectURL(v.file as unknown as File)} 
+                                      alt="" 
+                                      referrerPolicy="no-referrer"
+                                      className="absolute inset-0 w-full h-full object-cover opacity-70 group-hover/cell:opacity-100 transition-all duration-350 scale-100 group-hover/cell:scale-110"
+                                    />
+                                  ) : (
+                                    <div className="absolute inset-0 bg-gradient-to-br from-blue-950/30 to-zinc-950/80 flex flex-col items-center justify-center p-2 text-center">
+                                      <div className="w-6 h-6 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center shadow-lg">
+                                        <Play className="w-2.5 h-2.5 text-blue-400 fill-current opacity-70" />
+                                      </div>
+                                      <span className="text-[7.5px] text-zinc-550 font-mono mt-1 w-full truncate px-1">
+                                        {formatDuration(v.duration)}
+                                      </span>
+                                    </div>
+                                  )}
+                                  
+                                  {/* Micro marker on top of each cell */}
+                                  <div className={`absolute top-0 inset-x-0 h-1 ${isPic ? 'bg-amber-500/35' : 'bg-blue-500/35'}`} />
+                                </div>
+                              );
+                            });
+                          })()}
+                        </div>
+
+                        {/* Visual Flags on Album View Scrub Bar */}
+                        {(() => {
+                          if (!flags || flags.length === 0 || sortedVids.length === 0) return null;
+                          const albumMinTime = sortedVids[0].startTime;
+                          const albumMaxTime = sortedVids[sortedVids.length - 1].startTime + Math.max(1000, ((sortedVids[sortedVids.length - 1].duration || 1) * 1000));
+                          
+                          const albumFlags = flags.filter((f) => {
+                            if (f.albumId && f.albumId === album.id) return true;
+                            if (f.albumName && f.albumName.toLowerCase() === album.name.toLowerCase()) return true;
+                            if (f.videoId && sortedVids.some((v) => v.id === f.videoId)) return true;
+                            const fEnd = f.end || f.start;
+                            return f.start <= albumMaxTime && fEnd >= albumMinTime;
+                          });
+
+                          return albumFlags.map((flag) => {
+                            let vidIndex = -1;
+                            if (flag.videoId) {
+                              vidIndex = sortedVids.findIndex((v) => v.id === flag.videoId);
+                            }
+                            if (vidIndex === -1) {
+                              vidIndex = sortedVids.findIndex(
+                                (v) => flag.start >= v.startTime && flag.start < v.startTime + Math.max(1000, (v.duration || 1) * 1000)
+                              );
+                            }
+                            if (vidIndex === -1) {
+                              let minDiff = Infinity;
+                              sortedVids.forEach((v, idx) => {
+                                const diff = Math.abs(v.startTime - flag.start);
+                                if (diff < minDiff) {
+                                  minDiff = diff;
+                                  vidIndex = idx;
+                                }
+                              });
+                            }
+                            if (vidIndex === -1) return null;
+
+                            const targetVid = sortedVids[vidIndex];
+                            const vDur = Math.max(1, (targetVid.duration || 1) * 1000);
+                            const offsetStart = Math.max(0, Math.min(1, (flag.start - targetVid.startTime) / vDur));
+                            const startPct = Math.max(0, Math.min(100, ((vidIndex + offsetStart) / sortedVids.length) * 100));
+
+                            const isRange = flag.type === 'range' && flag.end !== undefined && flag.end > flag.start;
+                            let widthPct = 0.8;
+                            if (isRange) {
+                              let endVidIndex = vidIndex;
+                              const foundEnd = sortedVids.findIndex(
+                                (ev) => flag.end! >= ev.startTime && flag.end! <= ev.startTime + Math.max(1000, (ev.duration || 1) * 1000)
+                              );
+                              if (foundEnd >= 0) endVidIndex = foundEnd;
+                              const endVid = sortedVids[endVidIndex];
+                              const endVDur = Math.max(1, (endVid.duration || 1) * 1000);
+                              const offsetEnd = Math.max(0, Math.min(1, (flag.end! - endVid.startTime) / endVDur));
+                              const endPct = Math.max(startPct, Math.min(100, ((endVidIndex + offsetEnd) / sortedVids.length) * 100));
+                              widthPct = Math.max(0.8, endPct - startPct);
+                            }
+
+                            return (
+                              <React.Fragment key={`album-scrub-flag-${flag.id}`}>
+                                {isRange && (
+                                  <div
+                                    className="absolute top-0 bottom-0 bg-emerald-500/35 border-x border-emerald-400 pointer-events-auto z-20 hover:bg-emerald-500/60 transition-colors"
+                                    style={{ left: `${startPct}%`, width: `${widthPct}%` }}
+                                    title={`Flag Range: ${flag.name}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (onGoToFlag) {
+                                        onGoToFlag(flag);
+                                      } else {
+                                        onPlayAlbum(album, targetVid);
+                                      }
+                                    }}
+                                  />
+                                )}
+                                <div
+                                  className="absolute top-0 bottom-0 w-0.5 bg-cyan-400/80 pointer-events-none z-15"
+                                  style={{ left: `${startPct}%` }}
+                                />
+                                <div
+                                  className="absolute top-1.5 z-30 pointer-events-auto cursor-pointer group/flag flex flex-col items-center -translate-x-1/2"
+                                  style={{ left: `${startPct}%` }}
+                                  title={`Flag: ${flag.name} (${flag.type})`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (onGoToFlag) {
+                                      onGoToFlag(flag);
+                                    } else {
+                                      onPlayAlbum(album, targetVid);
+                                    }
+                                  }}
+                                >
+                                  <div
+                                    className={`p-1 rounded-full border shadow-md transition-transform group-hover/flag:scale-125 ${
+                                      isRange
+                                        ? "bg-emerald-500 border-white text-black"
+                                        : "bg-cyan-400 border-white text-black"
+                                    }`}
+                                  >
+                                    <FlagIcon className="w-2.5 h-2.5 fill-current" />
+                                  </div>
+                                  <div className="hidden group-hover/flag:flex absolute top-6 bg-zinc-950/95 border border-zinc-700 text-white text-[9px] font-mono px-1.5 py-0.5 rounded shadow-xl whitespace-nowrap z-40 pointer-events-none">
+                                    {flag.name}
+                                  </div>
+                                </div>
+                              </React.Fragment>
+                            );
+                          });
+                        })()}
+
+                        {/* Interactive sliding cursor tracker */}
+                        {hoveredAlbumId === album.id && (
+                          <div 
+                            className="absolute top-0 bottom-0 w-0.5 bg-blue-400 z-10 pointer-events-none shadow-[0_0_12px_rgba(96,165,250,0.9)]"
+                            style={{ left: `${scrubPercent * 100}%` }}
+                          />
+                        )}
+
+                        {/* Centered density status label */}
+                        <div className="absolute bottom-1.5 right-2 bg-black/75 px-2 py-0.5 rounded border border-zinc-800 text-[8px] font-mono text-zinc-500 group-hover:text-zinc-400 transition-colors select-none pointer-events-none">
+                          Timeline Scale: {sortedVids.length} files total
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Directories Editing Block Panel */}
+                  {isEditing && (
+                    <div className="col-span-1 lg:col-span-2 bg-zinc-950 p-4 rounded-xl border border-zinc-800 space-y-3">
+                      <div className="flex items-center justify-between pb-1 flex-wrap gap-2">
+                        <div className="flex flex-col">
+                          <label className="text-xs font-semibold uppercase tracking-wider text-zinc-400 font-mono">
+                            Folder Target Rules (Add multiple, one directory absolute path per line)
+                          </label>
+                          <span className="text-[10px] text-zinc-500 font-mono mt-0.5">Case-insensitive filter matching</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onSplitAlbumSubfolders(album.id, editName, editDirectoriesText)}
+                          className="flex items-center gap-1.5 py-1 px-3 rounded-lg bg-emerald-600/10 hover:bg-emerald-600/20 text-emerald-400 border border-emerald-500/20 hover:border-emerald-500/40 text-[11px] transition-colors cursor-pointer active:scale-95 font-medium shadow-sm h-7"
+                          title="Generate independent subdirectory Albums from scanned files matching this folder target"
+                        >
+                          <FolderPlus className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>Split Subfolders to Albums</span>
+                        </button>
+                      </div>
+                      <textarea
+                        rows={3}
+                        value={editDirectoriesText}
+                        onChange={(e) => setEditDirectoriesText(e.target.value)}
+                        placeholder="(Enter folder here, i.e.: E:\DavidSunshine867\Videos)"
+                        className="w-full bg-zinc-900/80 border border-zinc-750 rounded-lg p-3 text-xs text-zinc-200 font-mono placeholder-zinc-650 focus:outline-none focus:border-blue-500 focus:bg-zinc-900 leading-normal"
+                      />
+                      <div className="text-[11px] text-zinc-550 leading-snug">
+                        💡 <b>Tip:</b> You can write full absolute PC paths (e.g., <code>D:\Media\Trip</code>), relative folder paths, or even single keywords. Stitch DVR scans recursively and assigns files to this Album whenever their paths contain any of the listed lines.
+                      </div>
+                    </div>
+                  )}
+
+                </motion.div>
+              );
+            })}
+          </div>
+        )}
+
+      </div>
+
+      {/* Floating Scrubber Preview Hover Card */}
+      {hoverPosition && hoverValueRef && (
+        <div 
+          className="fixed z-[120] pointer-events-none bg-zinc-950 border border-zinc-800 rounded-xl overflow-hidden shadow-2xl flex flex-col w-[170px] select-none text-[11px] animate-fade-in"
+          style={{ 
+            left: `${Math.min(window.innerWidth - 185, Math.max(15, hoverPosition.x - 85))}px`, 
+            top: `${hoverPosition.y}px` 
+          }}
+        >
+          {/* Main Visual Frame */}
+          <div className="w-full h-24 bg-black flex items-center justify-center relative overflow-hidden shrink-0 border-b border-zinc-900">
+            {isPhoto(hoverValueRef.file as unknown as File) ? (
+              <img 
+                src={URL.createObjectURL(hoverValueRef.file as unknown as File)} 
+                alt="preview" 
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="w-full h-full flex items-center justify-center bg-zinc-900">
+                <Play className="w-4 h-4 text-blue-400 fill-current opacity-70 z-10" />
+                <span className="text-[10px] text-zinc-500 font-mono absolute bottom-1 right-2">
+                  {formatDuration(hoverValueRef.duration)}
+                </span>
+                <div className="text-[10px] text-blue-300 font-bold tracking-tight absolute inset-0 flex items-center justify-center bg-blue-500/5 uppercase font-mono">
+                  Video clip
+                </div>
+              </div>
+            )}
+          </div>
+          {/* Metadata */}
+          <div className="p-2.5 space-y-1">
+            <span className="text-zinc-200 font-bold block truncate" title={hoverValueRef.name}>
+              {hoverValueRef.name}
+            </span>
+            <span className="text-zinc-400 block font-mono text-[9px]">
+              {new Date(hoverValueRef.startTime).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+            </span>
+            <span className="text-zinc-500 block font-mono text-[9px]">
+              {new Date(hoverValueRef.startTime).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Source Folder Manager Modal */}
+      {managingAlbumDirsId && (
+        (() => {
+          const managingAlbum = albums.find(a => a.id === managingAlbumDirsId);
+          if (!managingAlbum) return null;
+          return (
+            <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/85 animate-fade-in">
+              <div 
+                ref={modalRef}
+                className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
+                style={{
+                  width: modalSize.w ? `${modalSize.w}px` : '860px',
+                  height: modalSize.h ? `${modalSize.h}px` : 'auto',
+                  minWidth: '860px',
+                  maxWidth: '96vw',
+                  resize: 'both'
+                }}
+                onMouseUp={() => {
+                  if (modalRef.current) {
+                    const rect = modalRef.current.getBoundingClientRect();
+                    // Detect if size actually changed manually by a significant amount (resizing causes mouseup)
+                    if (modalSize.w !== Math.round(rect.width) || modalSize.h !== Math.round(rect.height)) {
+                        setModalSize({ w: Math.round(rect.width), h: Math.round(rect.height) });
+                        setIsManualModalResize(true);
+                    }
+                  }
+                }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800 bg-zinc-950">
+                  <div className="flex items-center gap-2">
+                    <FolderClosed className="w-5 h-5 text-blue-400" />
+                    <div>
+                      <h3 className="text-white text-sm sm:text-base font-bold font-mono uppercase tracking-wide">
+                        Source Folder Manager
+                      </h3>
+                      <p className="text-[10px] text-zinc-400 font-mono">Album: {managingAlbum.name}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => {
+                        const targetId = managingAlbumDirsId;
+                        setManagingAlbumDirsId(null);
+                        setEditingAlbumId(targetId);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-blue-600/20 hover:bg-blue-600/40 border border-blue-500/30 text-blue-300 text-xs font-mono font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                      title="Switch to Graphical Multi-Level Folder Selector"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" />
+                      <span>Graphical Selector</span>
+                    </button>
+                    <button 
+                      onClick={() => setManagingAlbumDirsId(null)}
+                      className="text-zinc-400 hover:text-white bg-zinc-900 hover:bg-zinc-800 p-1.5 rounded-full transition-colors cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex-1 overflow-y-auto p-5 space-y-4 flex flex-col">
+                  <div className="bg-blue-600/10 border border-blue-500/20 rounded-xl p-3.5 space-y-1 shrink-0">
+                    <h4 className="text-xs font-bold text-blue-400 uppercase tracking-wider font-mono">Linked Folder Destinations</h4>
+                    <p className="text-[11px] text-zinc-300 leading-normal">
+                      All videos and photos residing in any of these paths will be actively scanned and matched chronologically. Enter absolute hard drive paths (e.g. <code>D:/CameraRoll/2026</code>) or matching directory strings, one per line below.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2 flex-1 flex flex-col min-h-0">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] uppercase font-semibold text-zinc-500 tracking-wider font-mono block xl:inline-block">Edit Directory List (One per line)</span>
+                      {isManualModalResize && (
+                        <button 
+                          onClick={() => setIsManualModalResize(false)} 
+                          className="text-[9px] font-mono text-blue-400 hover:text-blue-300 underline"
+                        >
+                          Enable Auto-Resize
+                        </button>
+                      )}
+                    </div>
+                    <textarea
+                      ref={textareaRef}
+                      value={managerDirsText}
+                      onChange={(e) => setManagerDirsText(e.target.value)}
+                      className="w-full flex-1 min-h-[100px] bg-zinc-950 border border-zinc-805 rounded-xl p-3 text-xs font-mono text-zinc-200 focus:outline-none focus:border-blue-500 placeholder-zinc-700 resize-none"
+                      placeholder="(Enter folder here, i.e.: E:\DavidSunshine867\Videos)"
+                      wrap="off"
+                    />
+                  </div>
+
+                  {/* Dynamic preview list */}
+                  <div className="space-y-1.5 shrink-0">
+                    <span className="text-[10px] uppercase font-semibold text-zinc-500 tracking-wider font-mono block">Path List Preview ({managerDirsText.split('\n').map(l => l.trim()).filter(Boolean).length} Active Targets)</span>
+                    <div className="border border-zinc-850 rounded-xl bg-zinc-950/60 max-h-36 overflow-y-auto p-2 space-y-1 font-mono text-[11px]">
+                      {managerDirsText.split('\n').map(l => l.trim()).filter(Boolean).length === 0 ? (
+                        <span className="text-zinc-650 italic p-1 block">No paths specified. Tap in the text box above to write paths.</span>
+                      ) : (
+                        managerDirsText.split('\n').map(l => l.trim()).filter(Boolean).map((dir, idx) => (
+                          <div key={idx} className="flex items-center justify-between bg-zinc-900/40 hover:bg-zinc-900/80 py-1 px-2.5 rounded-lg border border-zinc-850/40">
+                            <span className="truncate flex-1 text-zinc-350">{dir}</span>
+                            <button
+                              onClick={() => {
+                                const lines = managerDirsText.split('\n');
+                                lines.splice(idx, 1);
+                                setManagerDirsText(lines.join('\n'));
+                              }}
+                              className="text-red-400 hover:text-red-300 hover:bg-red-950/30 p-1 rounded transition-colors ml-2"
+                              title="Exclude this path"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="px-5 py-4 bg-zinc-950 border-t border-zinc-805 flex justify-end gap-2.5">
+                  <button
+                    onClick={() => setManagingAlbumDirsId(null)}
+                    className="px-4 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-300 text-xs font-bold font-mono uppercase tracking-wide transition-colors cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={() => {
+                      const rawDirs: string[] = managerDirsText.split('\n').map((l: string) => l.trim()).filter(Boolean);
+                      const cleanedDirs: string[] = Array.from(new Set(rawDirs)).sort((a, b) => b.localeCompare(a));
+                      
+                      const seen = new Set();
+                      const duplicates: string[] = [];
+                      for (const dir of rawDirs) {
+                        if (seen.has(dir)) {
+                          if (!duplicates.includes(dir)) {
+                            duplicates.push(dir);
+                          }
+                        } else {
+                          seen.add(dir);
+                        }
+                      }
+                  
+                      if (duplicates.length > 0) {
+                        safeAlert("Duplicate folders were automatically removed:\n\n" + duplicates.map(d => "• " + d).join("\n"));
+                      }
+
+                      const updated = albums.map(a => {
+                        if (a.id === managingAlbumDirsId) {
+                          return {
+                            ...a,
+                            directories: cleanedDirs
+                          };
+                        }
+                        return a;
+                      });
+                      setAlbums(updated);
+                      setManagingAlbumDirsId(null);
+                    }}
+                    className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold font-mono uppercase tracking-wide transition-all shadow-md shadow-blue-900/20 hover:shadow-blue-500/25 cursor-pointer"
+                  >
+                    Save Folders Config
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()
+      )}
+
+      {/* Graphical Folder Selection System Modal */}
+      {editingAlbumId && (
+        (() => {
+          const editingAlbum = albums.find(a => a.id === editingAlbumId);
+          if (!editingAlbum) return null;
+          return (
+            <GraphicalFolderPickerModal
+              album={editingAlbum}
+              isOpen={true}
+              onClose={() => setEditingAlbumId(null)}
+              onSave={(albumId, newName, newDirectories) => {
+                const updated = albums.map(a => {
+                  if (a.id === albumId) {
+                    return {
+                      ...a,
+                      name: newName,
+                      directories: newDirectories
+                    };
+                  }
+                  return a;
+                });
+                setAlbums(updated);
+                setEditingAlbumId(null);
+              }}
+              authorizedDrives={authorizedDrives}
+              onAuthorizeDrive={onAuthorizeDrive}
+              onOpenSourceFolderManager={() => {
+                const targetId = editingAlbumId;
+                setEditingAlbumId(null);
+                setManagingAlbumDirsId(targetId);
+              }}
+            />
+          );
+        })()
+      )}
+
+
+
+      {/* Import Config Modal */}
+      {importData && (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-[9999] overflow-y-auto">
+          <div className="bg-[#121215] border border-zinc-800 rounded-xl p-6 w-full max-w-lg shadow-2xl flex flex-col gap-5">
+            <div>
+              <h3 className="text-xl font-bold font-sans tracking-tight text-white flex items-center gap-2">
+                <Library className="w-5 h-5 text-blue-400" />
+                Import Configuration
+              </h3>
+              <p className="text-sm text-zinc-400 mt-2 font-mono leading-relaxed">
+                Successfully parsed <strong className="text-zinc-200">{importData.parsedAlbums.length} albums</strong>
+                {importData.parsedFlags && importData.parsedFlags.length > 0 ? `, ${importData.parsedFlags.length} flags` : ''} 
+                {importData.hasSettings ? ' and settings' : ''} from the text file.
+              </p>
+            </div>
+            
+            <div className="bg-zinc-900/50 border border-zinc-800/80 p-4 rounded-lg flex flex-col gap-3">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-500 font-sans">Choose an action</h4>
+              
+              <button 
+                onClick={() => {
+                  const applyExtraConfig = () => {
+                    const settingsMap = importData.parsedSettings;
+                    if (settingsMap) {
+                      Object.keys(settingsMap).forEach((k) => {
+                        safeLocalStorage.setItem(k, settingsMap[k]);
+                      });
+                    }
+                    const rotationsMap = importData.parsedRotations;
+                    if (rotationsMap) {
+                      Object.keys(rotationsMap).forEach((fileKey) => {
+                        setMediaRotation(fileKey, rotationsMap[fileKey]);
+                      });
+                    }
+                    if (importData.parsedMediaDbEntries) {
+                      importData.parsedMediaDbEntries.forEach((entryJson) => {
+                        importMediaDatabaseEntry(entryJson);
+                      });
+                    }
+                    ensurePictureModesPersisted();
+                  };
+
+                  setAlbums([...albums, ...importData.parsedAlbums]);
+                  if (importData.parsedFlags && importData.parsedFlags.length > 0 && setFlags) {
+                    setFlags((prevFlags) => {
+                      const existingIds = new Set(prevFlags.map(f => f.id));
+                      const newUnique = importData.parsedFlags!.filter(
+                        f => !existingIds.has(f.id) && !prevFlags.some(pf => pf.name.toLowerCase() === f.name.toLowerCase() && Math.abs(pf.start - f.start) < 1000)
+                      );
+                      const merged = [...prevFlags, ...newUnique];
+                      safeLocalStorage.setItem('stitch_dvr_flags', JSON.stringify(merged));
+                      return merged;
+                    });
+                  }
+                  applyExtraConfig();
+                  const hasSet = importData.hasSettings;
+                  setImportData(null);
+                  if (hasSet) setTimeout(() => window.location.reload(), 100);
+                }}
+                className="w-full text-left bg-blue-600/10 hover:bg-blue-600/20 border border-blue-500/20 hover:border-blue-500/40 p-3 rounded-lg transition-all flex items-center gap-3 group"
+              >
+                <div className="w-8 h-8 rounded-full bg-blue-500/20 flex items-center justify-center shrink-0">
+                  <RefreshCw className="w-4 h-4 text-blue-400 group-hover:scale-110 transition-transform" />
+                </div>
+                <div>
+                  <div className="text-sm font-bold text-blue-100 font-sans tracking-wide">Merge Libraries & Flags</div>
+                  <div className="text-xs text-blue-400/80 mt-0.5">Keep existing albums and flags, adding new ones and applying imported settings</div>
+                </div>
+              </button>
+
+              <button 
+                onClick={() => {
+                  const applyExtraConfig = () => {
+                    const settingsMap = importData.parsedSettings;
+                    if (settingsMap) {
+                      Object.keys(settingsMap).forEach((k) => {
+                        safeLocalStorage.setItem(k, settingsMap[k]);
+                      });
+                    }
+                    const rotationsMap = importData.parsedRotations;
+                    if (rotationsMap) {
+                      Object.keys(rotationsMap).forEach((fileKey) => {
+                        setMediaRotation(fileKey, rotationsMap[fileKey]);
+                      });
+                    }
+                    if (importData.parsedMediaDbEntries) {
+                      importData.parsedMediaDbEntries.forEach((entryJson) => {
+                        importMediaDatabaseEntry(entryJson);
+                      });
+                    }
+                    ensurePictureModesPersisted();
+                  };
+
+                  setAlbums(importData.parsedAlbums);
+                  if (importData.parsedFlags && setFlags) {
+                    setFlags(importData.parsedFlags);
+                    safeLocalStorage.setItem('stitch_dvr_flags', JSON.stringify(importData.parsedFlags));
+                  }
+                  applyExtraConfig();
+                  const hasSet = importData.hasSettings;
+                  setImportData(null);
+                  if (hasSet) setTimeout(() => window.location.reload(), 100);
+                }}
+                className="w-full text-left bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 hover:border-red-500/40 p-3 rounded-lg transition-all flex items-center gap-3 group cursor-pointer"
+              >
+                <div className="w-8 h-8 rounded-full bg-red-500/20 flex items-center justify-center shrink-0">
+                  <FolderCog className="w-4 h-4 text-red-400 group-hover:scale-110 transition-transform" />
+                </div>
+                <div>
+                  <div className="text-sm font-bold text-red-100 font-sans tracking-wide">Overwrite Current Library & Flags</div>
+                  <div className="text-xs text-red-400/80 mt-0.5">Warning: Current albums and flags will be replaced</div>
+                </div>
+              </button>
+            </div>
+            
+            <div className="flex justify-end pt-2 border-t border-zinc-800">
+               <button 
+                  onClick={() => setImportData(null)}
+                  className="px-5 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-sm font-semibold transition-colors cursor-pointer"
+               >
+                  Cancel
+               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 20 Candidate Random Thumbnail Picker Modal */}
+      {candidatePickerState && (
+        <div
+          className="fixed inset-0 z-[150] flex items-center justify-center p-4 bg-black/85 animate-fade-in font-sans select-none"
+          onClick={() => setCandidatePickerState(null)}
+        >
+          <div
+            className="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-4xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="p-4 border-b border-zinc-800 bg-zinc-950 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-blue-500/10 text-blue-400 border border-blue-500/20">
+                  <Dices className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-white">
+                    Album Thumbnail Selection — {candidatePickerState.album.name}
+                  </h3>
+                  <p className="text-xs text-zinc-400 font-normal">
+                    Click any thumbnail below to set it as the cover image, or roll 20 new random samples.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCandidatePickerState(null)}
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Action Bar */}
+            <div className="px-5 py-3 bg-zinc-950/60 border-b border-zinc-850 flex items-center justify-between text-xs">
+              <span className="text-zinc-400 font-mono">
+                {candidatePickerState.loading 
+                  ? "Sampling media across timeline..." 
+                  : `${candidatePickerState.candidates.length} Candidate Thumbnails Available`}
+              </span>
+              <button
+                type="button"
+                disabled={candidatePickerState.loading}
+                onClick={() => fetch20CandidatesForAlbum(candidatePickerState.album)}
+                className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-semibold transition-all flex items-center gap-1.5 cursor-pointer shadow-md shadow-blue-950"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${candidatePickerState.loading ? 'animate-spin' : ''}`} />
+                <span>🔄 Regenerate 20 New Thumbnails</span>
+              </button>
+            </div>
+
+            {/* Candidates Grid */}
+            <div className="p-5 overflow-y-auto flex-1 min-h-[300px]">
+              {candidatePickerState.loading ? (
+                <div className="flex flex-col items-center justify-center h-64 text-zinc-400 gap-3">
+                  <Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
+                  <span className="text-xs font-mono">Sampling 20 random points across footage...</span>
+                </div>
+              ) : candidatePickerState.candidates.length === 0 ? (
+                <div className="flex flex-col items-center justify-center h-64 text-zinc-500 text-xs">
+                  <span>No thumbnail candidates generated. Click Regenerate to retry.</span>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-3.5">
+                  {candidatePickerState.candidates.map((thumbUrl, idx) => (
+                    <div
+                      key={idx}
+                      onClick={() => handleSelectCoverCandidate(candidatePickerState.album.id, thumbUrl)}
+                      className="group relative rounded-xl overflow-hidden border border-zinc-800 hover:border-blue-500 bg-zinc-950 aspect-video cursor-pointer transition-all hover:scale-105 hover:shadow-xl hover:shadow-blue-950/40"
+                    >
+                      <img src={thumbUrl} alt={`Candidate ${idx + 1}`} className="w-full h-full object-cover" />
+                      <div className="absolute inset-0 bg-blue-600/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                        <span className="px-2.5 py-1 rounded-md bg-blue-600 text-white text-[11px] font-bold shadow-lg">
+                          Set Cover
+                        </span>
+                      </div>
+                      <span className="absolute bottom-1 right-1.5 text-[9px] font-mono text-zinc-300 bg-black/60 px-1 rounded">
+                        #{idx + 1}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="p-4 border-t border-zinc-800 bg-zinc-950 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setCandidatePickerState(null)}
+                className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold transition-colors cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {uploadProgress && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4">
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 w-full max-w-sm flex flex-col gap-4 shadow-2xl ds-processing-modal">
+            <div className="flex items-center gap-3">
+              <Loader2 className="w-6 h-6 text-blue-500 animate-spin" />
+              <h3 className="text-white font-bold text-lg">Processing Media</h3>
+            </div>
+            <div className="space-y-2">
+              <div className="flex justify-between text-xs font-mono text-zinc-400">
+                <span>{uploadProgress.current} of {uploadProgress.total}</span>
+                <span>{Math.round((uploadProgress.current / uploadProgress.total) * 100)}%</span>
+              </div>
+              <div className="w-full h-2 bg-zinc-800 rounded-full overflow-hidden relative">
+                <div 
+                  className="absolute left-0 top-0 h-full bg-blue-500 rounded-full transition-all duration-150"
+                  style={{ width: `${Math.round((uploadProgress.current / uploadProgress.total) * 100)}%` }}
+                />
+              </div>
+              <div className="text-xs text-zinc-500 text-center mt-2">
+                {(() => {
+                   const elapsed = (Date.now() - uploadProgress.startTime) / 1000;
+                   if (uploadProgress.current === 0 || elapsed < 1) return "Calculating time remaining...";
+                   const rate = uploadProgress.current / elapsed;
+                   const remaining = Math.max(0, (uploadProgress.total - uploadProgress.current) / rate);
+                   return `${Math.ceil(remaining)}s remaining`;
+                })()}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

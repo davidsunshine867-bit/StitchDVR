@@ -1,0 +1,3207 @@
+import { VideoFile, ScanProgress, AlbumScanStats } from './types';
+import { DISPLAY_VERSION } from './config/version';
+
+export const safeSessionStorage = {
+  getItem: (key: string): string | null => {
+    try {
+      return sessionStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  setItem: (key: string, value: string): void => {
+    try {
+      sessionStorage.setItem(key, value);
+    } catch {}
+  },
+  removeItem: (key: string): void => {
+    try {
+      sessionStorage.removeItem(key);
+    } catch {}
+  },
+  clear: (): void => {
+    try {
+      sessionStorage.clear();
+    } catch {}
+  }
+};
+
+export const safePrompt = (message?: string, _default?: string): string | null => {
+  try {
+    return window.prompt(message, _default);
+  } catch {
+    console.warn("window.prompt was blocked.");
+    return _default || null;
+  }
+};
+
+export const safeConfirm = (message?: string): boolean => {
+  try {
+    return window.confirm(message);
+  } catch {
+    console.warn("window.confirm was blocked.");
+    return true;
+  }
+};
+
+export const safeAlert = (message?: string): void => {
+  try {
+    window.alert(message);
+  } catch {
+    console.warn("window.alert was blocked:", message);
+  }
+};
+
+export const safeCopyToClipboard = async (text: string): Promise<boolean> => {
+  try {
+    if (
+      typeof navigator !== "undefined" &&
+      navigator.clipboard &&
+      typeof navigator.clipboard.writeText === "function"
+    ) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall back to execCommand when clipboard API is blocked in restricted iframes
+  }
+  try {
+    if (typeof document !== "undefined" && document.body) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.className = "fixed -top-[9999px] -left-[9999px] opacity-0 pointer-events-none";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return Boolean(ok);
+    }
+  } catch {
+    // Ignore fallback copy failure
+  }
+  return false;
+};
+
+export const safeLocalStorage = {
+  getItem: (key: string): string | null => {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  setItem: (key: string, value: string): void => {
+    try {
+      localStorage.setItem(key, value);
+    } catch {}
+  },
+  removeItem: (key: string): void => {
+    try {
+      localStorage.removeItem(key);
+    } catch {}
+  },
+  clear: (): void => {
+    try {
+      localStorage.clear();
+    } catch {}
+  },
+  getKeys: (): string[] => {
+    try {
+      return Object.keys(localStorage);
+    } catch {
+      return [];
+    }
+  }
+};
+
+export let globalDirHandle: any = null;
+export const setGlobalDirHandle = (handle: any) => globalDirHandle = handle;
+export let globalFocusTime = Date.now();
+export const setGlobalFocusTime = (t: number) => {
+  if (globalFocusTime === t) return;
+  globalFocusTime = t;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('timeline-focus-time-change', { detail: { timestamp: t } }));
+  }
+};
+export const getGlobalFocusTime = () => globalFocusTime;
+
+// --- Metadata Caching for Instant Startup ---
+import { get as idbGet, set as idbSet } from 'idb-keyval';
+
+export interface PersistedMetadata {
+  id?: string;
+  duration?: number;
+  startTime?: number;
+  fps?: number;
+  name?: string;
+  size?: number;
+  lastModified?: number;
+  refined?: boolean;
+  gpsRefined?: boolean;
+  gps?: { lat: number, lng: number };
+  cameraModel?: string;
+  exposureTime?: string;
+  rotation?: number;
+  userCalibrated?: boolean;
+  timeOffsetHours?: number;
+  excluded?: boolean;
+}
+
+export const getMediaRotations = (): Record<string, number> => {
+  try {
+    const saved = safeLocalStorage.getItem('stitch_dvr_media_rotations');
+    return saved ? JSON.parse(saved) : {};
+  } catch {
+    return {};
+  }
+};
+
+export const setMediaRotation = (fileKey: string, rotation: number) => {
+  try {
+    const rotations = getMediaRotations();
+    rotations[fileKey] = rotation;
+    safeLocalStorage.setItem('stitch_dvr_media_rotations', JSON.stringify(rotations));
+  } catch {}
+};
+
+let memoryMetadataCache = new Map<string, PersistedMetadata>();
+let checksumMetadataCache = new Map<string, PersistedMetadata>();
+let metadataCacheLoaded = false;
+
+const buildChecksumKey = (name?: string, size?: number): string => {
+  if (!name || typeof size !== 'number') return '';
+  return `${name.toLowerCase()}-${size}`;
+};
+
+export const loadMetadataCache = async () => {
+  if (metadataCacheLoaded) return;
+  try {
+    const cached = await idbGet<Record<string, PersistedMetadata>>('stitch_dvr_metadata_cache');
+    if (cached) {
+      memoryMetadataCache = new Map(Object.entries(cached));
+      checksumMetadataCache.clear();
+      for (const [id, meta] of memoryMetadataCache.entries()) {
+        const name = meta.name || id.split('-')[0];
+        const size = meta.size;
+        if (name && typeof size === 'number') {
+          checksumMetadataCache.set(buildChecksumKey(name, size), meta);
+        }
+      }
+    }
+    metadataCacheLoaded = true;
+  } catch (e) {
+    console.warn("Failed to load metadata cache", e);
+    metadataCacheLoaded = true;
+  }
+};
+
+let cacheSaveTimeout: any = null;
+let cacheSaveDirty = false;
+export const flushMetadataCache = async (force: boolean = false) => {
+  if (cacheSaveTimeout) {
+    clearTimeout(cacheSaveTimeout);
+    cacheSaveTimeout = null;
+  }
+  if (!cacheSaveDirty) return;
+  if (!force && (ThumbnailPrioritization.isPlaying || isUiBusy())) {
+    cacheSaveTimeout = setTimeout(() => {
+      cacheSaveTimeout = null;
+      void flushMetadataCache(false);
+    }, 3000);
+    return;
+  }
+  cacheSaveDirty = false;
+  try {
+    const obj = Object.fromEntries(memoryMetadataCache.entries());
+    await idbSet('stitch_dvr_metadata_cache', obj);
+  } catch (e) {}
+};
+
+export const saveMetadataCache = (immediate: boolean = false) => {
+  cacheSaveDirty = true;
+  if (immediate) {
+    void flushMetadataCache(true);
+    return;
+  }
+  if (cacheSaveTimeout) return;
+  cacheSaveTimeout = setTimeout(() => {
+    cacheSaveTimeout = null;
+    void flushMetadataCache(false);
+  }, 4000);
+};
+
+// Lightweight coordinator to keep UI clicks, scrubbing, and active video playback Priority 1
+let uiBusyUntil = 0;
+let playbackSettlingUntil = 0;
+let uiListenersInstalled = false;
+
+export const installUiActivityListeners = () => {
+  if (uiListenersInstalled || typeof window === "undefined") return;
+  uiListenersInstalled = true;
+  const markBrief = () => {
+    const target = performance.now() + 350;
+    if (target > uiBusyUntil) uiBusyUntil = target;
+  };
+  const markWheel = () => {
+    const target = performance.now() + 450;
+    if (target > uiBusyUntil) uiBusyUntil = target;
+  };
+  window.addEventListener("pointerdown", markBrief, { passive: true, capture: true });
+  window.addEventListener("keydown", markBrief, { passive: true, capture: true });
+  window.addEventListener("wheel", markWheel, { passive: true, capture: true });
+  window.addEventListener("scroll", markWheel, { passive: true, capture: true });
+};
+
+if (typeof window !== "undefined") {
+  installUiActivityListeners();
+}
+
+export const markUiActivity = (durationMs: number = 400) => {
+  const target = performance.now() + durationMs;
+  if (target > uiBusyUntil) uiBusyUntil = target;
+};
+
+export const isUiBusy = (): boolean => {
+  return ThumbnailPrioritization.isScrubbing || performance.now() < uiBusyUntil;
+};
+
+export const notifyPlaybackTransition = (settleMs: number = 650) => {
+  const target = performance.now() + settleMs;
+  if (target > playbackSettlingUntil) playbackSettlingUntil = target;
+};
+
+export const isPlaybackSettling = (): boolean => {
+  return performance.now() < playbackSettlingUntil;
+};
+
+export const waitForUiIdle = async (maxWaitMs: number = 1200): Promise<void> => {
+  const deadline = performance.now() + maxWaitMs;
+  while (isUiBusy() && performance.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 120));
+  }
+};
+
+export const ThumbnailPrioritization = {
+  visibleVideos: [] as any[],
+  activeVideo: null as any | null,
+  hoveredVideo: null as any | null,
+  hoveredTime: 0,
+  isScrubbing: false,
+  isPlaying: false,
+  userPriorityIds: new Set<string>(),
+  forceRenderAllActive: false,
+  lastInteractedId: null as string | null,
+  lastInteractedTime: 0,
+  tagPriorityId(id: string) {
+    markUiActivity(350);
+    if (id) {
+      this.userPriorityIds.add(id);
+      this.lastInteractedId = id;
+      this.lastInteractedTime = Date.now();
+    }
+  },
+  tagPriorityRange(videos: any[], targetVideoOrId: any, neighborCount: number = 3) {
+    if (!targetVideoOrId) return;
+    const targetId = typeof targetVideoOrId === "string" ? targetVideoOrId : targetVideoOrId.id;
+    if (!targetId) return;
+    this.userPriorityIds.add(targetId);
+    this.lastInteractedId = targetId;
+    this.lastInteractedTime = Date.now();
+
+    if (Array.isArray(videos) && videos.length > 0) {
+      const idx = videos.findIndex((v: any) => v && v.id === targetId);
+      if (idx !== -1) {
+        const start = Math.max(0, idx - neighborCount);
+        const end = Math.min(videos.length - 1, idx + neighborCount);
+        for (let i = start; i <= end; i++) {
+          if (videos[i]?.id) {
+            this.userPriorityIds.add(videos[i].id);
+          }
+        }
+      }
+    }
+  },
+  forceRenderAllVisible(allVideos?: any[]) {
+    this.forceRenderAllActive = true;
+    thumbnailFailCountMap.clear();
+    const listToTag = (allVideos && allVideos.length > 0) ? allVideos : this.visibleVideos;
+    if (Array.isArray(listToTag)) {
+      for (const v of listToTag) {
+        if (v?.id) {
+          this.userPriorityIds.add(v.id);
+          const cached = thumbnailCache.get(v.id);
+          if (!cached || cached === "error") {
+            thumbnailCache.delete(v.id);
+            thumbnailStageMap.delete(v.id);
+          }
+        }
+      }
+    }
+    if (Array.isArray(this.visibleVideos)) {
+      for (const v of this.visibleVideos) {
+        if (v?.id) {
+          this.userPriorityIds.add(v.id);
+          const cached = thumbnailCache.get(v.id);
+          if (!cached || cached === "error") {
+            thumbnailCache.delete(v.id);
+            thumbnailStageMap.delete(v.id);
+          }
+        }
+      }
+    }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("force-render-start"));
+    }
+  }
+};
+
+export const getCachedMetadata = (
+  id: string,
+  hint?: { name?: string; size?: number; lastModified?: number }
+): PersistedMetadata | undefined => {
+  const direct = memoryMetadataCache.get(id);
+  if (direct && direct.refined && direct.duration !== undefined && direct.duration > 0) {
+    return direct;
+  }
+
+  // Fallback to name-and-size checksum lookup (hyper fast across modified date shifts / file copies)
+  const name = hint?.name || id.split('-')[0];
+  const size = hint?.size !== undefined ? hint.size : (function() {
+    const parts = id.split('-');
+    const s = parseInt(parts[1], 10);
+    return isNaN(s) ? undefined : s;
+  })();
+
+  if (name && typeof size === 'number') {
+    const byChecksum = checksumMetadataCache.get(buildChecksumKey(name, size));
+    if (byChecksum && byChecksum.refined && byChecksum.duration !== undefined && byChecksum.duration > 0) {
+      return byChecksum;
+    }
+  }
+
+  return direct;
+};
+
+export const updateCachedMetadata = (
+  id: string,
+  data: Partial<PersistedMetadata>,
+  deferSave: boolean = false
+) => {
+  const existing = memoryMetadataCache.get(id) || {};
+  const merged: PersistedMetadata = { ...existing, ...data, id };
+  memoryMetadataCache.set(id, merged);
+  const name = merged.name || id.split('-')[0];
+  const size = merged.size;
+  if (name && typeof size === 'number') {
+    checksumMetadataCache.set(buildChecksumKey(name, size), merged);
+  }
+  if (!deferSave) {
+    saveMetadataCache();
+  } else {
+    cacheSaveDirty = true;
+  }
+};
+
+export const exportMediaDatabaseLines = (): string[] => {
+  const lines: string[] = [];
+  for (const [id, meta] of memoryMetadataCache.entries()) {
+    if (meta && meta.refined && meta.duration !== undefined && meta.duration > 0) {
+      const entryObj = {
+        id,
+        name: meta.name || id.split('-')[0],
+        size: meta.size,
+        lastModified: meta.lastModified,
+        duration: Math.round(meta.duration * 1000) / 1000,
+        startTime: meta.startTime,
+        fps: meta.fps,
+        refined: true,
+        rotation: meta.rotation,
+        cameraModel: meta.cameraModel,
+        timeOffsetHours: meta.timeOffsetHours,
+      };
+      lines.push(`MediaEntry=${JSON.stringify(entryObj)}`);
+    }
+  }
+  return lines;
+};
+
+export const importMediaDatabaseEntry = (entryJson: string): boolean => {
+  try {
+    const parsed = JSON.parse(entryJson);
+    if (!parsed || (!parsed.id && (!parsed.name || parsed.size === undefined))) return false;
+    const id = parsed.id || `${parsed.name}-${parsed.size}-${parsed.lastModified || 0}`;
+    updateCachedMetadata(id, parsed);
+    return true;
+  } catch (e) {
+    return false;
+  }
+};
+// ------------------------------------------
+
+export interface ScanningProgressResult {
+  percent: number;
+  completionText: string;
+}
+
+export const computeScanProgress = (
+  scannedFiles: number,
+  scannedFolders: number,
+  totalFolders: number,
+  startTime: number,
+  scanStats?: AlbumScanStats
+): ScanningProgressResult => {
+  const elapsedMs = Math.max(1, Date.now() - startTime);
+  const elapsedSec = elapsedMs / 1000;
+
+  if (scanStats && scanStats.totalFiles && scanStats.totalFiles > 0) {
+    // PREDICTIVE MODE: Using historical album scan statistics to forecast % and completion time
+    const expectedFiles = Math.max(1, scanStats.totalFiles);
+    const expectedDurationMs = scanStats.scanDurationMs && scanStats.scanDurationMs > 100
+      ? scanStats.scanDurationMs
+      : Math.max(1000, expectedFiles * 12);
+
+    const fileRatio = Math.min(1, scannedFiles / expectedFiles);
+    const folderRatio = totalFolders > 0 ? Math.min(1, scannedFolders / totalFolders) : fileRatio;
+    const timeRatio = Math.min(1, elapsedMs / expectedDurationMs);
+
+    // Blended progress prediction (70% file count, 20% folder progress, 10% time elapsed)
+    const blendedPercent = Math.min(99, Math.max(1, Math.round((fileRatio * 0.7 + folderRatio * 0.2 + timeRatio * 0.1) * 100)));
+
+    // Estimate completion time remaining
+    let remainingMs = 0;
+    if (scannedFiles > 0) {
+      const rate = scannedFiles / elapsedMs; // files/ms
+      const remainingFiles = Math.max(0, expectedFiles - scannedFiles);
+      const estTimeFromRate = rate > 0 ? remainingFiles / rate : 0;
+      const estTimeFromHistorical = Math.max(0, expectedDurationMs - elapsedMs);
+      remainingMs = Math.max(0, Math.round(estTimeFromRate * 0.7 + estTimeFromHistorical * 0.3));
+    } else {
+      remainingMs = Math.max(0, expectedDurationMs - elapsedMs);
+    }
+
+    const remSecs = Math.max(1, Math.round(remainingMs / 1000));
+    let completionText = "";
+    if (remSecs >= 60) {
+      const m = Math.floor(remSecs / 60);
+      const s = remSecs % 60;
+      completionText = `Completion: ${m}m${s > 0 ? `${s}s` : ""}`;
+    } else {
+      completionText = `Completion: ${remSecs}s`;
+    }
+
+    return {
+      percent: blendedPercent,
+      completionText,
+    };
+  } else {
+    // FIRST SCAN MODE: Smooth asymptotic progress curve that decelerates towards 95% until complete
+    const fileFactor = 1 - Math.exp(-scannedFiles / 160);
+    const timeFactor = 1 - Math.exp(-elapsedSec / 35);
+    const folderFactor = totalFolders > 0 ? (scannedFolders / totalFolders) : 0;
+
+    const rawPct = (fileFactor * 0.6 + timeFactor * 0.25 + folderFactor * 0.15) * 95;
+    const clampedPct = Math.min(95, Math.max(1, Math.round(rawPct)));
+
+    let completionText = "Completion: Estimating...";
+    if (scannedFiles >= 15 && elapsedSec >= 1.0) {
+      const rate = scannedFiles / elapsedSec; // files/sec
+      if (totalFolders > 0 && scannedFolders > 0) {
+        const estTotalFiles = (scannedFiles / scannedFolders) * totalFolders;
+        const remainingFiles = Math.max(0, estTotalFiles - scannedFiles);
+        const remSecs = Math.max(1, Math.round(remainingFiles / rate));
+        if (remSecs >= 60) {
+          const m = Math.floor(remSecs / 60);
+          const s = remSecs % 60;
+          completionText = `Completion: ~${m}m${s > 0 ? `${s}s` : ""}`;
+        } else {
+          completionText = `Completion: ~${remSecs}s`;
+        }
+      } else {
+        completionText = `Completion: Estimating (${Math.round(rate)} files/s)...`;
+      }
+    }
+
+    return {
+      percent: clampedPct,
+      completionText,
+    };
+  }
+};
+
+export const scanDirHandle = async (
+  handle: any, 
+  onProgress?: (stats: { count: number, photos: number, videos: number, currentFileName: string, bytes?: number }) => void, 
+  includePhotos: boolean = false, 
+  includeVideos: boolean = true,
+  onDirectoryVisited?: (name: string) => void,
+  basePath?: string,
+  isCancelled?: () => boolean,
+  onBatchFound?: (batchFiles: File[]) => Promise<void> | void,
+  maxFilesPerDir?: number,
+  onScanError?: (err: any) => void
+): Promise<File[]> => {
+  if (safeLocalStorage.getItem('stitch_dvr_core_indexing') === 'false') {
+    window.dispatchEvent(new CustomEvent('terminal-log', {
+      detail: `[WARNING] Folder scan requested but "Core Recursive Indexing" is disabled in settings!`
+    }));
+    return [];
+  }
+  const files: File[] = [];
+  const filesCountPerDir = new Map<string, number>();
+  let pendingBatch: File[] = [];
+  let addedSinceLastProgress = 0;
+  let photosSinceLastProgress = 0;
+  let videosSinceLastProgress = 0;
+  let bytesSinceLastProgress = 0;
+  let lastProgressFlushTime = 0;
+  let lastDirNotifyTime = 0;
+
+  // Pipeline batches cleanly so directory walking NEVER stalls waiting for metadata parsing
+  const BATCH_DISPATCH_SIZE = 250;
+  let batchChain: Promise<void> = Promise.resolve();
+  const MAX_QUEUED_BATCHES = 3;
+  let queuedBatchCount = 0;
+
+  const flushProgress = (fileName: string, force: boolean = false) => {
+    if (!onProgress || addedSinceLastProgress <= 0) return;
+    const now = performance.now();
+    if (!force && lastProgressFlushTime > 0 && now - lastProgressFlushTime < 90) {
+      return;
+    }
+    lastProgressFlushTime = now;
+    onProgress({
+      count: addedSinceLastProgress,
+      photos: photosSinceLastProgress,
+      videos: videosSinceLastProgress,
+      bytes: bytesSinceLastProgress,
+      currentFileName: fileName
+    });
+    addedSinceLastProgress = 0;
+    photosSinceLastProgress = 0;
+    videosSinceLastProgress = 0;
+    bytesSinceLastProgress = 0;
+  };
+
+  const enqueueBatch = async (forceWait: boolean = false) => {
+    if (pendingBatch.length > 0 && onBatchFound) {
+      const batchToSend = pendingBatch;
+      pendingBatch = [];
+      queuedBatchCount++;
+      batchChain = batchChain
+        .then(async () => {
+          if (isCancelled && isCancelled()) return;
+          await onBatchFound(batchToSend);
+        })
+        .catch(() => {})
+        .finally(() => {
+          queuedBatchCount = Math.max(0, queuedBatchCount - 1);
+        });
+      // Apply gentle backpressure only if 3+ batches are already queued
+      if (forceWait || queuedBatchCount >= MAX_QUEUED_BATCHES) {
+        await batchChain;
+      }
+    } else if (forceWait) {
+      await batchChain;
+    }
+  };
+
+  const extMatch = (includePhotos && includeVideos)
+    ? /\.(mp4|webm|mov|avi|mkv|m4s|jpg|jpeg|png|heic|gif)$/i
+    : includePhotos
+      ? /\.(jpg|jpeg|png|heic|gif)$/i
+      : includeVideos
+        ? /\.(mp4|webm|mov|avi|mkv|m4s)$/i
+        : /$^/;
+
+  const normalizedBase = basePath ? basePath.replace(/\\/g, '/').replace(/\/$/, '') : '';
+  const handleNameLower = handle?.name ? handle.name.toLowerCase() : '';
+
+  const buildAbsPath = (currentPath: string, suffixName: string): string => {
+    if (!normalizedBase) return '';
+    const currentPathLower = currentPath.toLowerCase();
+    if (handleNameLower && currentPathLower.startsWith(handleNameLower)) {
+      const remainder = currentPath.substring(handle.name.length);
+      return `${normalizedBase}${remainder}/${suffixName}`.replace(/\\/g, '\\');
+    }
+    return `${normalizedBase}/${currentPath}/${suffixName}`.replace(/\\/g, '\\');
+  };
+
+  const scan = async (dirHandle: any, currentPath: string) => {
+    if (isCancelled && isCancelled()) return;
+    try {
+      let countInThisDir = filesCountPerDir.get(currentPath) || 0;
+      const fileEntries: any[] = [];
+      const subDirEntries: any[] = [];
+      let entryYieldTimer = performance.now();
+
+      for await (const entry of dirHandle.values()) {
+        if (isCancelled && isCancelled()) return;
+        if (entry.kind === 'file') {
+          if (maxFilesPerDir && countInThisDir + fileEntries.length >= maxFilesPerDir) {
+            continue;
+          }
+          if (extMatch.test(entry.name) || (!entry.name.includes('.') && entry.name !== '.DS_Store')) {
+            fileEntries.push(entry);
+          }
+        } else if (entry.kind === 'directory') {
+          subDirEntries.push(entry);
+        }
+        if (performance.now() - entryYieldTimer > 12) {
+          entryYieldTimer = performance.now();
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      }
+
+      // Resolve entry.getFile() concurrently in chunks of 16 for responsive scanning
+      const GET_FILE_CONCURRENCY = 16;
+      for (let i = 0; i < fileEntries.length; i += GET_FILE_CONCURRENCY) {
+        if (isCancelled && isCancelled()) return;
+        // Back off briefly if user is actively interacting or scrubbing
+        if (isUiBusy() || ThumbnailPrioritization.isPlaying) {
+          await new Promise((r) => setTimeout(r, ThumbnailPrioritization.isScrubbing ? 40 : 12));
+        }
+        const slice = fileEntries.slice(i, i + GET_FILE_CONCURRENCY);
+        const resolvedFiles = await Promise.all(
+          slice.map(async (entry) => {
+            try {
+              return await entry.getFile();
+            } catch {
+              return null;
+            }
+          })
+        );
+
+        let lastFileName = '';
+        for (let k = 0; k < resolvedFiles.length; k++) {
+          const file = resolvedFiles[k];
+          if (!file) continue;
+
+          const isPic = /\.(jpg|jpeg|png|heic|gif)$/i.test(file.name) || (file.type ? file.type.startsWith('image/') : false);
+          const isVid = /\.(mp4|webm|mov|avi|mkv|m4s)$/i.test(file.name) || (file.type ? file.type.startsWith('video/') : false);
+
+          if (isPic && !includePhotos) continue;
+          if (isVid && !includeVideos) continue;
+          if (!isPic && !isVid) continue;
+
+          const relPath = currentPath + '/' + file.name;
+          try {
+            Object.defineProperty(file, 'relativePath', { value: relPath, writable: true, configurable: true, enumerable: true });
+          } catch {
+            try { (file as any).relativePath = relPath; } catch {}
+          }
+          try {
+            Object.defineProperty(file, 'webkitRelativePath', { value: relPath, writable: true, configurable: true, enumerable: true });
+          } catch {
+            try { (file as any).webkitRelativePath = relPath; } catch {}
+          }
+
+          if (normalizedBase) {
+            const absPath = buildAbsPath(currentPath, file.name);
+            try { (file as any).absolutePath = absPath; } catch {}
+          }
+
+          files.push(file);
+          pendingBatch.push(file);
+          countInThisDir++;
+          addedSinceLastProgress++;
+          bytesSinceLastProgress += file.size || 0;
+          lastFileName = file.name;
+
+          if (isPic) {
+            photosSinceLastProgress++;
+          } else if (isVid) {
+            videosSinceLastProgress++;
+          }
+        }
+
+        filesCountPerDir.set(currentPath, countInThisDir);
+        if (lastFileName) {
+          flushProgress(lastFileName, files.length <= GET_FILE_CONCURRENCY);
+        }
+
+        if (pendingBatch.length >= BATCH_DISPATCH_SIZE) {
+          await enqueueBatch(false);
+        }
+      }
+
+      for (const subEntry of subDirEntries) {
+        if (isCancelled && isCancelled()) return;
+        const newPath = currentPath + '/' + subEntry.name;
+        if (onDirectoryVisited) {
+          const now = performance.now();
+          if (lastDirNotifyTime === 0 || now - lastDirNotifyTime >= 60) {
+            lastDirNotifyTime = now;
+            let displayPath = newPath;
+            if (normalizedBase) {
+              const newPathLower = newPath.toLowerCase();
+              if (handleNameLower && newPathLower.startsWith(handleNameLower)) {
+                const remainder = newPath.substring(handle.name.length);
+                displayPath = `${normalizedBase}${remainder}`.replace(/\\/g, '/').replace(/\//g, '\\');
+              } else {
+                displayPath = `${normalizedBase}/${newPath}`.replace(/\\/g, '/').replace(/\//g, '\\');
+              }
+            }
+            onDirectoryVisited(displayPath);
+          }
+        }
+        await scan(subEntry, newPath);
+      }
+    } catch (e) {
+      if (currentPath === handle.name && onScanError) {
+        onScanError(e);
+      }
+    }
+  };
+
+  await scan(handle, handle.name);
+  flushProgress(handle.name, true);
+  await enqueueBatch(true);
+  return files;
+};
+
+export const thumbnailCache = new Map<string, string>();
+export const thumbnailStageMap = new Map<string, number>();
+export const thumbnailFailCountMap = new Map<string, number>();
+export const filmstripCache = new Map<string, string>();
+
+/**
+ * Returns the configured Thumbnail Generation Threshold from local storage.
+ * Defaults safely to 10,000 if not set, NaN, or non-positive.
+ */
+export function getThumbnailLimit(): number {
+  const saved = safeLocalStorage.getItem("stitch_dvr_thumbnail_limit");
+  if (saved) {
+    const parsed = parseInt(saved, 10);
+    if (!isNaN(parsed) && parsed > 0) {
+      return parsed;
+    }
+  }
+  return 10000;
+}
+
+let cachedGeneratedThumbCount = 0;
+let lastGeneratedThumbCountAt = 0;
+let thumbCountDirty = true;
+
+export function invalidateThumbnailCount(): void {
+  thumbCountDirty = true;
+}
+
+/**
+ * Returns total valid thumbnails + filmstrips cached in memory using a fast cached count
+ * to avoid hashing thousands of data URLs on every event.
+ */
+export function getTotalGeneratedThumbnailCount(forceRecount: boolean = false): number {
+  const now = performance.now();
+  if (!forceRecount && !thumbCountDirty && now - lastGeneratedThumbCountAt < 400) {
+    return cachedGeneratedThumbCount;
+  }
+  let count = 0;
+  for (const url of thumbnailCache.values()) {
+    if (url && url !== "error") count++;
+  }
+  for (const url of filmstripCache.values()) {
+    if (url && url !== "error") count++;
+  }
+  cachedGeneratedThumbCount = count;
+  lastGeneratedThumbCountAt = now;
+  thumbCountDirty = false;
+  return count;
+}
+
+const getStageThumbDimensions = (stage: number, srcWidth: number, srcHeight: number) => {
+  const s1Str = safeLocalStorage.getItem('stitch_dvr_thumb_s1_res');
+  const s2Str = safeLocalStorage.getItem('stitch_dvr_thumb_s2_res');
+  const s3Str = safeLocalStorage.getItem('stitch_dvr_thumb_s3_res');
+  const s1 = s1Str ? parseFloat(s1Str) : 1.0;
+  const s2 = s2Str ? parseFloat(s2Str) : 2.0;
+  const s3 = s3Str ? parseFloat(s3Str) : 5.0;
+
+  let width = 160;
+  if (stage <= 1) {
+    width = Math.min(280, Math.max(96, Math.round(160 * (isFinite(s1) && s1 > 0 ? s1 : 1.0))));
+  } else if (stage === 2) {
+    width = Math.min(480, Math.max(192, Math.round(160 * Math.min(3.0, isFinite(s2) && s2 > 0 ? s2 : 2.0))));
+  } else {
+    width = Math.min(720, Math.max(240, Math.round(100 * Math.min(7.2, isFinite(s3) && s3 > 0 ? s3 : 5.0))));
+  }
+  const safeW = srcWidth > 0 ? srcWidth : 640;
+  const safeH = srcHeight > 0 ? srcHeight : 360;
+  const height = Math.max(36, Math.round((safeH / safeW) * width));
+  const quality = stage <= 1 ? 0.8 : 0.86;
+  return { width, height, quality };
+};
+
+export type ThumbPriorityTier = 'immediate' | 'visible' | 'background';
+
+interface QueuedThumbTask {
+  file: File;
+  stage: number;
+  seekTimeSeconds?: number;
+  priorityTier: ThumbPriorityTier;
+  dedupeKey: string;
+  enqueuedAt: number;
+  resolve: (url: string) => void;
+}
+
+const videoThumbQueue: QueuedThumbTask[] = [];
+const videoThumbInFlight = new Map<string, Promise<string>>();
+let activeVideoThumbDecoders = 0;
+
+const photoThumbQueue: QueuedThumbTask[] = [];
+let activePhotoThumbDecoders = 0;
+const MAX_PHOTO_THUMB_DECODERS = 4;
+
+const getThumbPriorityWeight = (tier: ThumbPriorityTier): number => {
+  if (tier === 'immediate') return 0;
+  if (tier === 'visible') return 1;
+  return 2;
+};
+
+const runVideoThumbDecode = (file: File, stage: number, seekTimeSeconds?: number): Promise<string> => {
+  return new Promise(resolve => {
+     const fileToPlay = getPlayableFile(file);
+     if (!fileToPlay) {
+        resolve('');
+        return;
+     }
+     let url = '';
+     try {
+        url = URL.createObjectURL(fileToPlay);
+     } catch (e) {
+        resolve('');
+        return;
+     }
+     const video = document.createElement('video');
+     video.muted = true;
+     video.playsInline = true;
+     video.preload = 'metadata';
+     video.src = url;
+     
+     let hasFinished = false;
+     const cleanup = () => {
+        if (hasFinished) return;
+        hasFinished = true;
+        clearTimeout(timeout);
+        clearTimeout(fallbackTimer);
+        video.onerror = null;
+        video.onloadeddata = null;
+        video.onseeked = null;
+        video.removeAttribute('src');
+        video.load();
+        URL.revokeObjectURL(url);
+     };
+     
+     const timeout = setTimeout(() => {
+        cleanup();
+        resolve('');
+     }, 10000);
+
+     const doCapture = () => {
+        if (hasFinished) return;
+        try {
+           const canvas = document.createElement('canvas');
+           const vw = video.videoWidth || 640;
+           const vh = video.videoHeight || 360;
+           const { width, height, quality } = getStageThumbDimensions(stage, vw, vh);
+           canvas.width = width;
+           canvas.height = height;
+           const ctx = canvas.getContext('2d');
+           if (ctx && vw > 0) {
+              ctx.imageSmoothingEnabled = true;
+              ctx.imageSmoothingQuality = stage <= 1 ? 'medium' : 'high';
+              ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+              const dataUrl = canvas.toDataURL('image/jpeg', quality);
+              cleanup();
+              resolve(dataUrl);
+           } else {
+              cleanup();
+              resolve('');
+           }
+        } catch (err) {
+           cleanup();
+           resolve('');
+        }
+     };
+     
+     video.onloadeddata = () => {
+        let safeTime = 0.2;
+        if (seekTimeSeconds !== undefined && seekTimeSeconds >= 0) {
+          safeTime = Math.min(seekTimeSeconds, Math.max(0.1, (video.duration || 10) - 0.2));
+        } else {
+          const dur = video.duration;
+          safeTime = (dur && !isNaN(dur) && dur > 2) ? Math.min(1.0, dur / 2) : 0.2;
+        }
+
+        if (Math.abs(video.currentTime - safeTime) < 0.05 && video.readyState >= 2) {
+          doCapture();
+        } else {
+          video.currentTime = safeTime;
+        }
+     };
+
+     video.onseeked = () => {
+        doCapture();
+     };
+
+     const fallbackTimer = setTimeout(() => {
+        if (!hasFinished && video.readyState >= 2 && video.videoWidth > 0) {
+           doCapture();
+        }
+     }, 2500);
+
+     video.onerror = () => {
+        cleanup();
+        resolve('');
+     };
+  });
+};
+
+const runPhotoThumbDecode = (file: File, stage: number): Promise<string> => {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+       const canvas = document.createElement('canvas');
+       const { width, height, quality } = getStageThumbDimensions(stage, img.width || 640, img.height || 360);
+       canvas.width = width;
+       canvas.height = height;
+       const ctx = canvas.getContext('2d');
+       if (ctx) {
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = stage <= 1 ? 'medium' : 'high';
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const dataUrl = canvas.toDataURL('image/jpeg', quality);
+          resolve(dataUrl);
+          URL.revokeObjectURL(url);
+       } else {
+          resolve('');
+          URL.revokeObjectURL(url);
+       }
+    };
+    img.onerror = () => {
+       resolve('');
+       URL.revokeObjectURL(url);
+    };
+    img.src = url;
+  });
+};
+
+let pumpVideoThumbScheduled: any = null;
+const scheduleVideoThumbPump = (delayMs: number = 80) => {
+  if (pumpVideoThumbScheduled) return;
+  pumpVideoThumbScheduled = setTimeout(() => {
+    pumpVideoThumbScheduled = null;
+    pumpVideoThumbQueue();
+  }, delayMs);
+};
+
+export const pumpVideoThumbQueue = () => {
+  if (videoThumbQueue.length === 0) return;
+
+  const isPlaying = ThumbnailPrioritization.isPlaying;
+  const rawPrio = safeLocalStorage.getItem("stitch_dvr_playback_priority");
+  const playbackPriority = rawPrio && rawPrio !== "default" ? rawPrio : "high";
+
+  // Priority 1: keep UI & active playback free of thumbnail decoder contention
+  if (isUiBusy()) {
+    scheduleVideoThumbPump(180);
+    return;
+  }
+  if (isPlaying) {
+    // Wait during playback for Ultra/High/Med so active clip & its filmstrip get decoders cleanly
+    if (playbackPriority === "ultra" || playbackPriority === "high" || playbackPriority === "med") {
+      const hasImmediate = videoThumbQueue.some((q) => q.priorityTier === 'immediate');
+      if (!hasImmediate || playbackPriority === "ultra") {
+        scheduleVideoThumbPump(350);
+        return;
+      }
+    }
+    if (isPlaybackSettling()) {
+      scheduleVideoThumbPump(200);
+      return;
+    }
+  }
+
+  const maxWorkers = isPlaying ? 1 : 2;
+
+  while (activeVideoThumbDecoders < maxWorkers && videoThumbQueue.length > 0) {
+    // Pick highest priority (immediate -> visible -> background)
+    let bestIdx = 0;
+    let bestWeight = getThumbPriorityWeight(videoThumbQueue[0].priorityTier);
+    for (let i = 1; i < videoThumbQueue.length; i++) {
+      const w = getThumbPriorityWeight(videoThumbQueue[i].priorityTier);
+      if (w < bestWeight || (w === bestWeight && videoThumbQueue[i].enqueuedAt > videoThumbQueue[bestIdx].enqueuedAt && w < 2)) {
+        bestIdx = i;
+        bestWeight = w;
+      }
+    }
+
+    // Never run background thumbnails during active playback
+    if (isPlaying && bestWeight >= 1) {
+      scheduleVideoThumbPump(350);
+      break;
+    }
+
+    const task = videoThumbQueue.splice(bestIdx, 1)[0];
+    if (!task) break;
+
+    activeVideoThumbDecoders++;
+    runVideoThumbDecode(task.file, task.stage, task.seekTimeSeconds)
+      .then((res) => {
+        if (res) invalidateThumbnailCount();
+        task.resolve(res);
+      })
+      .catch(() => task.resolve(''))
+      .finally(() => {
+        activeVideoThumbDecoders = Math.max(0, activeVideoThumbDecoders - 1);
+        videoThumbInFlight.delete(task.dedupeKey);
+        if (videoThumbQueue.length > 0) {
+          scheduleVideoThumbPump(ThumbnailPrioritization.isPlaying ? 150 : 12);
+        }
+      });
+  }
+};
+
+const pumpPhotoThumbQueue = () => {
+  if (photoThumbQueue.length === 0) return;
+  if (ThumbnailPrioritization.isScrubbing) {
+    setTimeout(pumpPhotoThumbQueue, 120);
+    return;
+  }
+  while (activePhotoThumbDecoders < MAX_PHOTO_THUMB_DECODERS && photoThumbQueue.length > 0) {
+    let bestIdx = 0;
+    let bestWeight = getThumbPriorityWeight(photoThumbQueue[0].priorityTier);
+    for (let i = 1; i < photoThumbQueue.length; i++) {
+      const w = getThumbPriorityWeight(photoThumbQueue[i].priorityTier);
+      if (w < bestWeight) {
+        bestIdx = i;
+        bestWeight = w;
+      }
+    }
+    const task = photoThumbQueue.splice(bestIdx, 1)[0];
+    if (!task) break;
+    activePhotoThumbDecoders++;
+    runPhotoThumbDecode(task.file, task.stage)
+      .then((res) => {
+        if (res) invalidateThumbnailCount();
+        task.resolve(res);
+      })
+      .catch(() => task.resolve(''))
+      .finally(() => {
+        activePhotoThumbDecoders = Math.max(0, activePhotoThumbDecoders - 1);
+        if (photoThumbQueue.length > 0) {
+          setTimeout(pumpPhotoThumbQueue, 0);
+        }
+      });
+  }
+};
+
+export const generateThumb = (
+  file?: File | null,
+  stage: number = 2,
+  seekTimeSeconds?: number,
+  priorityTier: ThumbPriorityTier = 'background'
+): Promise<string> => {
+  if (!file) return Promise.reject("No file");
+
+  const seekKey = seekTimeSeconds !== undefined ? seekTimeSeconds.toFixed(2) : "auto";
+  const dedupeKey = `${file.name}_${file.size}_${file.lastModified}_s${stage}_${seekKey}`;
+
+  if (isPhoto(file)) {
+    return new Promise((resolve) => {
+      photoThumbQueue.push({
+        file,
+        stage,
+        seekTimeSeconds,
+        priorityTier,
+        dedupeKey,
+        enqueuedAt: performance.now(),
+        resolve,
+      });
+      pumpPhotoThumbQueue();
+    });
+  }
+
+  const existingInFlight = videoThumbInFlight.get(dedupeKey);
+  if (existingInFlight) {
+    const queued = videoThumbQueue.find((q) => q.dedupeKey === dedupeKey);
+    if (queued && getThumbPriorityWeight(priorityTier) < getThumbPriorityWeight(queued.priorityTier)) {
+      queued.priorityTier = priorityTier;
+      queued.enqueuedAt = performance.now();
+    }
+    return existingInFlight;
+  }
+
+  const p = new Promise<string>((resolve) => {
+    videoThumbQueue.push({
+      file,
+      stage,
+      seekTimeSeconds,
+      priorityTier,
+      dedupeKey,
+      enqueuedAt: performance.now(),
+      resolve,
+    });
+    pumpVideoThumbQueue();
+  });
+  videoThumbInFlight.set(dedupeKey, p);
+  return p;
+};
+
+export interface ZoomThumbTarget {
+  id: string;
+  seekSec: number;
+  blockIndex: number;
+  stage?: number;
+  randomRank?: number;
+}
+
+export const generateMultipleThumbsForFile = async (
+  file: File,
+  targets: ZoomThumbTarget[],
+  onEachThumb?: (id: string, dataUrl: string) => void,
+  getHoveredBlockIndex?: () => number | null,
+  shouldCancel?: () => boolean
+): Promise<Map<string, string>> => {
+  const results = new Map<string, string>();
+  if (!file || targets.length === 0) return results;
+
+  const fileToPlay = getPlayableFile(file);
+  if (!fileToPlay) return results;
+
+  let url = '';
+  try {
+    url = URL.createObjectURL(fileToPlay);
+  } catch (e) {
+    return results;
+  }
+
+  const video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = 'auto';
+  video.src = url;
+
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d', { willReadFrequently: false });
+
+  const captureCurrentFrame = (stage: number = 1) => {
+    try {
+      const vw = video.videoWidth || 640;
+      const vh = video.videoHeight || 360;
+      const { width, height, quality } = getStageThumbDimensions(stage, vw, vh);
+      canvas.width = width;
+      canvas.height = height;
+      if (ctx && vw > 0) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = stage <= 1 ? 'medium' : 'high';
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL('image/jpeg', quality);
+      }
+    } catch (e) {}
+    return '';
+  };
+
+  const remainingTargets: (ZoomThumbTarget & { randomRank: number })[] = targets.map((t) => ({
+    ...t,
+    randomRank: t.randomRank ?? Math.random(),
+  }));
+
+  await new Promise<void>((resolve) => {
+    let seekTimeout: NodeJS.Timeout | null = null;
+    let yieldTimer: NodeJS.Timeout | null = null;
+    let isDone = false;
+    let currentTarget: (ZoomThumbTarget & { randomRank: number }) | null = null;
+
+    const finish = () => {
+      if (isDone) return;
+      isDone = true;
+      if (seekTimeout) clearTimeout(seekTimeout);
+      if (yieldTimer) clearTimeout(yieldTimer);
+      video.onloadeddata = null;
+      video.onseeked = null;
+      video.onerror = null;
+      video.removeAttribute('src');
+      video.load();
+      URL.revokeObjectURL(url);
+      resolve();
+    };
+
+    const overallTimeout = setTimeout(() => {
+      finish();
+    }, Math.max(8000, targets.length * 1400));
+
+    const pickNextTarget = (): (ZoomThumbTarget & { randomRank: number }) | null => {
+      if (remainingTargets.length === 0) return null;
+
+      const hoveredIdx = getHoveredBlockIndex ? getHoveredBlockIndex() : null;
+      if (hoveredIdx !== null && hoveredIdx !== undefined && hoveredIdx >= 0) {
+        remainingTargets.sort((a, b) => {
+          const distA = Math.abs(a.blockIndex - hoveredIdx);
+          const distB = Math.abs(b.blockIndex - hoveredIdx);
+          const inRadiusA = distA <= 10;
+          const inRadiusB = distB <= 10;
+          if (inRadiusA && inRadiusB) return distA - distB;
+          if (inRadiusA) return -1;
+          if (inRadiusB) return 1;
+          return a.randomRank - b.randomRank;
+        });
+      } else {
+        remainingTargets.sort((a, b) => a.randomRank - b.randomRank);
+      }
+
+      return remainingTargets.shift() || null;
+    };
+
+    const scheduleNextSeek = () => {
+      if (isDone) return;
+      const delayMs = isUiBusy() ? 140 : (ThumbnailPrioritization.isPlaying ? 60 : 12);
+      yieldTimer = setTimeout(() => {
+        if (!isDone) processNext();
+      }, delayMs);
+    };
+
+    const processNext = () => {
+      if (isDone) return;
+      if (shouldCancel && shouldCancel()) {
+        clearTimeout(overallTimeout);
+        finish();
+        return;
+      }
+      if (isUiBusy()) {
+        scheduleNextSeek();
+        return;
+      }
+
+      currentTarget = pickNextTarget();
+      if (!currentTarget) {
+        clearTimeout(overallTimeout);
+        finish();
+        return;
+      }
+
+      const target = currentTarget;
+      const dur = video.duration || 10;
+      const safeTime = Math.min(Math.max(0.01, target.seekSec), Math.max(0.01, dur - 0.05));
+
+      if (seekTimeout) clearTimeout(seekTimeout);
+      seekTimeout = setTimeout(() => {
+        if (isDone) return;
+        const dataUrl = captureCurrentFrame(target.stage || 1);
+        if (dataUrl) {
+          invalidateThumbnailCount();
+          results.set(target.id, dataUrl);
+          if (onEachThumb) onEachThumb(target.id, dataUrl);
+        }
+        scheduleNextSeek();
+      }, 900);
+
+      video.currentTime = safeTime;
+    };
+
+    video.onerror = () => {
+      clearTimeout(overallTimeout);
+      finish();
+    };
+
+    video.onloadeddata = () => {
+      processNext();
+    };
+
+    video.onseeked = () => {
+      if (isDone) return;
+      if (seekTimeout) clearTimeout(seekTimeout);
+      if (currentTarget) {
+        const dataUrl = captureCurrentFrame(currentTarget.stage || 1);
+        if (dataUrl) {
+          invalidateThumbnailCount();
+          results.set(currentTarget.id, dataUrl);
+          if (onEachThumb) onEachThumb(currentTarget.id, dataUrl);
+        }
+      }
+      scheduleNextSeek();
+    };
+  });
+
+  return results;
+};
+
+interface FilmstripQueueItem {
+  file: File;
+  fileKey: string;
+  frames: number;
+  focusTime: number;
+  isHighPriority?: boolean;
+  resolve: (url: string) => void;
+  onActiveStart?: () => void;
+  reportError?: (error: string) => void;
+}
+
+const getFileDedupeKey = (file: File): string => `${file.name}_${file.size}_${file.lastModified}`;
+const filmstripQueue: FilmstripQueueItem[] = [];
+const filmstripInFlightPromises = new Map<string, Promise<string>>();
+const MAX_CONCURRENT_FILMSTRIPS = 2;
+let activeFilmstripWorkers = 0;
+let filmstripRetryTimer: any = null;
+
+const scheduleFilmstripQueueRetry = (delayMs: number = 150) => {
+  if (filmstripRetryTimer) return;
+  filmstripRetryTimer = setTimeout(() => {
+    filmstripRetryTimer = null;
+    void processFilmstripQueue();
+  }, delayMs);
+};
+
+export const processFilmstripQueue = async () => {
+  const rawPriority = safeLocalStorage.getItem("stitch_dvr_playback_priority");
+  const playbackPriority = (rawPriority && rawPriority !== "default" ? rawPriority : "high") as string;
+  const isPlaying = ThumbnailPrioritization.isPlaying;
+
+  if (filmstripQueue.length === 0) return;
+
+  // Enforce Ultra (100%) playback priority: pause ALL background filmstrip decoders while playing
+  if (isPlaying && playbackPriority === "ultra") {
+    return;
+  }
+
+  // Keep UI responsiveness strictly 1st priority during clicks, wheel, or scrub drags
+  if (isUiBusy()) {
+    scheduleFilmstripQueueRetry(180);
+    return;
+  }
+
+  // Check if the currently playing active video still needs its filmstrip (Priority 2)
+  const activeFile = ThumbnailPrioritization.activeVideo?.file;
+  const hasActiveVideoWaiting = isPlaying
+    ? filmstripQueue.some((item) => item.isHighPriority || (activeFile && item.file === activeFile))
+    : filmstripQueue.some((item) => item.isHighPriority);
+
+  // During active playback, defer ALL other filmstrips until paused; run ONLY active video filmstrip
+  if (isPlaying && !hasActiveVideoWaiting) {
+    return;
+  }
+
+  // Give active <video> playback a short startup/seek grace window so playback itself never stutters
+  if (isPlaying && isPlaybackSettling()) {
+    scheduleFilmstripQueueRetry(160);
+    return;
+  }
+
+  // Always cap to 1 worker during playback so decoder pipeline doesn't starve active playback
+  const effectiveMaxWorkers = isPlaying ? 1 : MAX_CONCURRENT_FILMSTRIPS;
+
+  if (activeFilmstripWorkers >= effectiveMaxWorkers || filmstripQueue.length === 0) return;
+  activeFilmstripWorkers++;
+
+  try {
+    while (filmstripQueue.length > 0) {
+      const playingNow = ThumbnailPrioritization.isPlaying;
+      const rawP = safeLocalStorage.getItem("stitch_dvr_playback_priority");
+      const curPrio = rawP && rawP !== "default" ? rawP : "high";
+
+      if (playingNow && curPrio === "ultra") {
+        break;
+      }
+      if (isUiBusy()) {
+        scheduleFilmstripQueueRetry(180);
+        break;
+      }
+
+      const activeVidFile = ThumbnailPrioritization.activeVideo?.file;
+      const focus = getGlobalFocusTime();
+      filmstripQueue.sort((a, b) => {
+        const aIsActive = activeVidFile ? a.file === activeVidFile : false;
+        const bIsActive = activeVidFile ? b.file === activeVidFile : false;
+        if (aIsActive !== bIsActive) return aIsActive ? -1 : 1;
+        if (a.isHighPriority !== b.isHighPriority) return a.isHighPriority ? -1 : 1;
+        return Math.abs(a.focusTime - focus) - Math.abs(b.focusTime - focus);
+      });
+
+      const nextCandidate = filmstripQueue[0];
+      if (!nextCandidate) break;
+      const nextIsActive = nextCandidate.isHighPriority || (activeVidFile ? nextCandidate.file === activeVidFile : false);
+      if (playingNow && !nextIsActive) {
+        // Put non-active filmstrips back on the back burner until paused
+        break;
+      }
+
+      const item = filmstripQueue.shift();
+      if (!item) break;
+
+      const { file, fileKey, frames, resolve, onActiveStart, reportError } = item;
+      onActiveStart?.();
+
+      try {
+        const url = await doGenerateFilmstrip(file, frames, reportError, () => {
+          // If playback started on a different clip, allow background filmstrips to yield cleanly
+          if (ThumbnailPrioritization.isPlaying && ThumbnailPrioritization.activeVideo?.file && file !== ThumbnailPrioritization.activeVideo.file) {
+            return true;
+          }
+          return false;
+        });
+        if (url) invalidateThumbnailCount();
+        resolve(url);
+      } catch (err: any) {
+        reportError?.(err?.message || "Unexpected filmstrip error");
+        resolve('');
+      } finally {
+        filmstripInFlightPromises.delete(fileKey);
+      }
+
+      // Brief yield between filmstrips so event loop and UI stay snappy
+      await new Promise((r) => setTimeout(r, ThumbnailPrioritization.isPlaying ? 120 : 35));
+    }
+  } finally {
+    activeFilmstripWorkers--;
+    const rawP = safeLocalStorage.getItem("stitch_dvr_playback_priority");
+    const curPrio = rawP && rawP !== "default" ? rawP : "high";
+    if (filmstripQueue.length > 0 && !(ThumbnailPrioritization.isPlaying && curPrio === "ultra")) {
+      scheduleFilmstripQueueRetry(ThumbnailPrioritization.isPlaying ? 150 : 20);
+    }
+  }
+};
+
+export const generateFilmstrip = (
+  file?: File | null,
+  requestedFrames?: number,
+  focusTime: number = 0,
+  onActiveStart?: () => void,
+  reportError?: (error: string) => void,
+  isHighPriority: boolean = false
+): Promise<string> => {
+  if (!file) return Promise.resolve('');
+  const highPrio = isHighPriority || (ThumbnailPrioritization.activeVideo?.file === file);
+  const frames = Math.min(10, Math.max(4, requestedFrames || 6));
+  const fileKey = getFileDedupeKey(file);
+
+  const existingPromise = filmstripInFlightPromises.get(fileKey);
+  if (existingPromise) {
+    // Promote existing queued item if newly elevated to active video priority
+    const queuedItem = filmstripQueue.find((q) => q.fileKey === fileKey);
+    if (queuedItem && highPrio && !queuedItem.isHighPriority) {
+      queuedItem.isHighPriority = true;
+      queuedItem.frames = Math.max(queuedItem.frames, frames);
+      processFilmstripQueue();
+    }
+    return existingPromise;
+  }
+
+  const p = new Promise<string>((resolve) => {
+    const item: FilmstripQueueItem = {
+      file,
+      fileKey,
+      frames,
+      focusTime,
+      isHighPriority: highPrio,
+      resolve,
+      onActiveStart,
+      reportError,
+    };
+    if (highPrio) {
+      filmstripQueue.unshift(item);
+    } else {
+      filmstripQueue.push(item);
+    }
+    processFilmstripQueue();
+  });
+  filmstripInFlightPromises.set(fileKey, p);
+  return p;
+};
+
+const doGenerateFilmstrip = (
+  file: File,
+  frames: number = 6,
+  reportError?: (error: string) => void,
+  shouldAbort?: () => boolean
+): Promise<string> => {
+  return new Promise((resolve) => {
+    if (isPhoto(file)) {
+      generateThumb(file, 1, undefined, 'visible').then(resolve).catch(() => resolve(''));
+      return;
+    }
+    const fileToPlay = getPlayableFile(file);
+    if (!fileToPlay) {
+      resolve('');
+      return;
+    }
+    let url = '';
+    try {
+      url = URL.createObjectURL(fileToPlay);
+    } catch (e) {
+      resolve('');
+      return;
+    }
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'metadata';
+    video.src = url;
+
+    let isCleanedUp = false;
+    let seekTimer: any = null;
+    let nextSeekTimer: any = null;
+
+    const cleanup = () => {
+      if (isCleanedUp) return;
+      isCleanedUp = true;
+      if (seekTimer) clearTimeout(seekTimer);
+      if (nextSeekTimer) clearTimeout(nextSeekTimer);
+      video.onerror = null;
+      video.onloadeddata = null;
+      video.onseeked = null;
+      video.removeAttribute('src');
+      video.load();
+      URL.revokeObjectURL(url);
+    };
+
+    const overallTimeout = setTimeout(() => {
+      reportError?.("Filmstrip generation timed out");
+      cleanup();
+      resolve('');
+    }, 15000);
+
+    const resetSeekTimer = (frameIdx: number, targetTime: number) => {
+      if (seekTimer) clearTimeout(seekTimer);
+      seekTimer = setTimeout(() => {
+        reportError?.(`Seek stall: Video failed to seek to frame ${frameIdx + 1}/${frames} (${targetTime.toFixed(1)}s) within 5s`);
+        clearTimeout(overallTimeout);
+        cleanup();
+        resolve('');
+      }, 5000);
+    };
+
+    const handleVideoError = () => {
+      const err = video.error;
+      let errorMsg = "HTML5 Video playback error";
+      if (err) {
+        if (err.code === 1) errorMsg = "MEDIA_ERR_ABORTED: Video loading aborted";
+        else if (err.code === 2) errorMsg = "MEDIA_ERR_NETWORK: Network or file read error";
+        else if (err.code === 3) errorMsg = "MEDIA_ERR_DECODE: Video decoding error (unsupported codec profile or corrupted stream)";
+        else if (err.code === 4) errorMsg = "MEDIA_ERR_SRC_NOT_SUPPORTED: Format/codec (e.g. H.265/HEVC) is not natively supported by this browser";
+        if (err.message) errorMsg += ` (${err.message})`;
+      }
+      reportError?.(errorMsg);
+      clearTimeout(overallTimeout);
+      cleanup();
+      resolve('');
+    };
+
+    video.onerror = handleVideoError;
+
+    video.onloadeddata = () => {
+      if (video.duration === 0 || isNaN(video.duration)) {
+        reportError?.("Video loaded with zero or invalid duration");
+        clearTimeout(overallTimeout);
+        cleanup();
+        resolve('');
+        return;
+      }
+
+      if (shouldAbort && shouldAbort()) {
+        clearTimeout(overallTimeout);
+        cleanup();
+        resolve('');
+        return;
+      }
+
+      let actualFrames = frames;
+      if (video.duration < 5) {
+        actualFrames = Math.min(frames, 4);
+      } else if (video.duration < 15) {
+        actualFrames = Math.min(frames, 6);
+      } else if (video.duration < 60) {
+        actualFrames = Math.min(frames, 8);
+      } else {
+        actualFrames = Math.min(frames, 10);
+      }
+      actualFrames = Math.max(4, actualFrames);
+      
+      const canvas = document.createElement('canvas');
+      // 320px per frame balances crisp scrub-bar detail with fast CPU/GPU decode & JPEG encode
+      const frameWidth = 320;
+      const frameHeight = Math.round(((video.videoHeight || 360) / (video.videoWidth || 640)) * frameWidth) || 180;
+      
+      canvas.width = frameWidth * actualFrames;
+      canvas.height = frameHeight;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'medium';
+      }
+      
+      let currentFrame = 0;
+      const timestamps = Array.from({ length: actualFrames }, (_, i) => (video.duration / actualFrames) * (i + 0.5));
+      
+      const advanceSeek = () => {
+        if (isCleanedUp) return;
+        if (shouldAbort && shouldAbort()) {
+          clearTimeout(overallTimeout);
+          cleanup();
+          resolve('');
+          return;
+        }
+        // Cooperative pause while user is dragging/clicking so playback & UI remain responsive
+        const delayMs = isUiBusy() ? 120 : (ThumbnailPrioritization.isPlaying ? 38 : 8);
+        nextSeekTimer = setTimeout(() => {
+          if (isCleanedUp) return;
+          if (isUiBusy()) {
+            advanceSeek();
+            return;
+          }
+          resetSeekTimer(currentFrame, timestamps[currentFrame]);
+          video.currentTime = timestamps[currentFrame];
+        }, delayMs);
+      };
+
+      video.onseeked = () => {
+        if (isCleanedUp) return;
+        if (seekTimer) clearTimeout(seekTimer);
+        if (ctx) {
+          ctx.drawImage(video, currentFrame * frameWidth, 0, frameWidth, frameHeight);
+        }
+        currentFrame++;
+        
+        if (currentFrame < actualFrames) {
+          advanceSeek();
+        } else {
+          clearTimeout(overallTimeout);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+          resolve(dataUrl);
+          cleanup();
+        }
+      };
+      
+      resetSeekTimer(0, timestamps[0]);
+      video.currentTime = timestamps[0];
+    };
+  });
+};
+
+export const sanitizeFileName = (name: string): string => {
+  if (!name) return "";
+  // Replace various non-breaking and strange spaces with standard space
+  return name.replace(/[\u00A0\u1680\u180E\u2000-\u200B\u202F\u205F\u3000]/g, " ");
+};
+
+const MONTH_MAP: Record<string, number> = {
+  jan: 0, january: 0,
+  feb: 1, february: 1,
+  mar: 2, march: 2,
+  apr: 3, april: 3,
+  may: 4,
+  jun: 5, june: 5,
+  jul: 6, july: 6,
+  aug: 7, august: 7,
+  sep: 8, sept: 8, september: 8,
+  oct: 9, october: 9,
+  nov: 10, november: 10,
+  dec: 11, december: 11
+};
+
+const MONTH_NAMES_REGEX = "(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)";
+
+export const extractTimeFromText = (str: string): { h: number; min: number; sec: number; ms?: number } | null => {
+  // Check 12-hour format with AM/PM: e.g. "9:29 AM", "09:29:30 PM", "9.29am", "9_29_AM", "7:22:26 PM"
+  const ampmMatch = str.match(/(?:^|[\s_\-T])(\d{1,2})[:\.\-_](\d{2})(?:[:\.\-_](\d{2}))?(?:\.(\d{1,4}))?\s*(am|pm)/i);
+  if (ampmMatch) {
+    let h = parseInt(ampmMatch[1], 10);
+    const min = parseInt(ampmMatch[2], 10);
+    const sec = ampmMatch[3] ? parseInt(ampmMatch[3], 10) : 0;
+    const ms = ampmMatch[4] ? parseInt(ampmMatch[4].padEnd(3, '0').slice(0, 3), 10) : 0;
+    const isPm = ampmMatch[5].toLowerCase() === "pm";
+    if (isPm && h < 12) h += 12;
+    if (!isPm && h === 12) h = 0;
+    return { h, min, sec, ms };
+  }
+
+  // Check 24-hour time with delimiters: e.g. "19:12:28", "19.12.28", "19-12-28", "19_12_28", "T191228"
+  const h24Match = str.match(/(?:^|[\s_\-T])([01]\d|2[0-3])[:\.\-_]([0-5]\d)(?:[:\.\-_]([0-5]\d))?(?:\.(\d{1,4}))?(?:[^\d]|$)/);
+  if (h24Match) {
+    return {
+      h: parseInt(h24Match[1], 10),
+      min: parseInt(h24Match[2], 10),
+      sec: h24Match[3] ? parseInt(h24Match[3], 10) : 0,
+      ms: h24Match[4] ? parseInt(h24Match[4].padEnd(3, '0').slice(0, 3), 10) : 0
+    };
+  }
+
+  // Check compact time: e.g. "191228" or "191228430" (InShot / Android camera / dashcam with optional milliseconds)
+  const compactMatch = str.match(/(?:^|[\s_\-T])([01]\d|2[0-3])([0-5]\d)([0-5]\d)(?:(\d{1,4}))?(?:[^\d]|$)/);
+  if (compactMatch) {
+    return {
+      h: parseInt(compactMatch[1], 10),
+      min: parseInt(compactMatch[2], 10),
+      sec: parseInt(compactMatch[3], 10),
+      ms: compactMatch[4] ? parseInt(compactMatch[4].padEnd(3, '0').slice(0, 3), 10) : 0
+    };
+  }
+
+  // Do NOT default to noon 12:00:00! Return null so caller knows time is omitted.
+  return null;
+};
+
+export interface ParsedDateDetail {
+  timestamp: number;
+  hasExplicitTime: boolean;
+}
+
+export const parseDateFromStringWithDetail = (str?: string): ParsedDateDetail | null => {
+  if (!str) return null;
+  const s = str.trim();
+
+  // Pattern 2: YYYYMMDD_HHMMSS or YYYYMMDD-HHMMSS or InShot_YYYYMMDD_HHMMSSmmm
+  // e.g. "InShot_20251224_191228430 xMas Potato Chips 2025.mp4" or "20250426_182927.mp4"
+  const mIsoCompact = s.match(/(?:^|[^\d])(19\d\d|20\d\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?:[_\-T\s]([01]\d|2[0-3])([0-5]\d)([0-5]\d)(?:(\d{1,4}))?)?(?:[^\d]|$)/);
+  if (mIsoCompact) {
+    const y = parseInt(mIsoCompact[1], 10);
+    const m = parseInt(mIsoCompact[2], 10) - 1;
+    const d = parseInt(mIsoCompact[3], 10);
+    if (mIsoCompact[4]) {
+      const h = parseInt(mIsoCompact[4], 10);
+      const min = parseInt(mIsoCompact[5], 10);
+      const sec = parseInt(mIsoCompact[6], 10);
+      const ms = mIsoCompact[7] ? parseInt(mIsoCompact[7].padEnd(3, '0').slice(0, 3), 10) : 0;
+      return { timestamp: new Date(y, m, d, h, min, sec, ms).getTime(), hasExplicitTime: true };
+    } else {
+      // Date only without explicit time
+      return { timestamp: new Date(y, m, d, 0, 0, 0, 0).getTime(), hasExplicitTime: false };
+    }
+  }
+
+  // Pattern 1: Natural date with month name (e.g. "April 15, 2010", "Apr 15, 2010", "April 15 2010")
+  const mMonthDayYear = s.match(new RegExp(`(?:^|[\\s_\\-\\(])(${MONTH_NAMES_REGEX})[\\s_\\-\\.]+(\\d{1,2})(?:st|nd|rd|th)?[,\\s_\\-\\.]+(\\d{4}|\\d{2})`, "i"));
+  if (mMonthDayYear) {
+    const month = MONTH_MAP[mMonthDayYear[1].toLowerCase()];
+    const day = parseInt(mMonthDayYear[2], 10);
+    let year = parseInt(mMonthDayYear[3], 10);
+    if (year < 100) year += year > 70 ? 1900 : 2000;
+    if (month !== undefined && day >= 1 && day <= 31 && year >= 1970 && year <= 2099) {
+      const time = extractTimeFromText(s);
+      if (time) {
+        return { timestamp: new Date(year, month, day, time.h, time.min, time.sec, time.ms || 0).getTime(), hasExplicitTime: true };
+      }
+      return { timestamp: new Date(year, month, day, 0, 0, 0).getTime(), hasExplicitTime: false };
+    }
+  }
+
+  // Pattern 1b: Day Month Year (e.g. "15-Apr-10", "15 April 2010", "15-Apr-2010")
+  const mDayMonthYear = s.match(new RegExp(`(?:^|[\\s_\\-\\(])(\\d{1,2})(?:st|nd|rd|th)?[\\s_\\-\\.]+(${MONTH_NAMES_REGEX})[\\s_\\-\\.]+(\\d{4}|\\d{2})`, "i"));
+  if (mDayMonthYear) {
+    const day = parseInt(mDayMonthYear[1], 10);
+    const month = MONTH_MAP[mDayMonthYear[2].toLowerCase()];
+    let year = parseInt(mDayMonthYear[3], 10);
+    if (year < 100) year += year > 70 ? 1900 : 2000;
+    if (month !== undefined && day >= 1 && day <= 31 && year >= 1970 && year <= 2099) {
+      const time = extractTimeFromText(s);
+      if (time) {
+        return { timestamp: new Date(year, month, day, time.h, time.min, time.sec, time.ms || 0).getTime(), hasExplicitTime: true };
+      }
+      return { timestamp: new Date(year, month, day, 0, 0, 0).getTime(), hasExplicitTime: false };
+    }
+  }
+
+  // Pattern 3: YYYY-MM-DD or YYYY_MM_DD or YYYY.MM.DD
+  const mIsoDelim = s.match(/(?:^|[^\d])(19\d\d|20\d\d)[_\-\.](0[1-9]|1[0-2])[_\-\.](0[1-9]|[12]\d|3[01])(?:[^\d]|$)/);
+  if (mIsoDelim) {
+    const y = parseInt(mIsoDelim[1], 10);
+    const m = parseInt(mIsoDelim[2], 10) - 1;
+    const d = parseInt(mIsoDelim[3], 10);
+    const time = extractTimeFromText(s.replace(mIsoDelim[0], " "));
+    if (time) {
+      return { timestamp: new Date(y, m, d, time.h, time.min, time.sec, time.ms || 0).getTime(), hasExplicitTime: true };
+    }
+    return { timestamp: new Date(y, m, d, 0, 0, 0).getTime(), hasExplicitTime: false };
+  }
+
+  // Pattern 4: MM-DD-YYYY or MM_DD_YYYY or MM.DD.YYYY
+  const mUsDate = s.match(/(?:^|[^\d])(0[1-9]|1[0-2])[_\-\.](0[1-9]|[12]\d|3[01])[_\-\.](19\d\d|20\d\d)(?:[^\d]|$)/);
+  if (mUsDate) {
+    const m = parseInt(mUsDate[1], 10) - 1;
+    const d = parseInt(mUsDate[2], 10);
+    const y = parseInt(mUsDate[3], 10);
+    const time = extractTimeFromText(s.replace(mUsDate[0], " "));
+    if (time) {
+      return { timestamp: new Date(y, m, d, time.h, time.min, time.sec, time.ms || 0).getTime(), hasExplicitTime: true };
+    }
+    return { timestamp: new Date(y, m, d, 0, 0, 0).getTime(), hasExplicitTime: false };
+  }
+
+  // Pattern 5: Month Year (e.g. "April 2010", "Apr 2010")
+  const mMonthYear = s.match(new RegExp(`(?:^|[\\s_\\-\\/\\(])(${MONTH_NAMES_REGEX})[\\s_\\-\\.]+(19\\d\\d|20\\d\\d)(?:[\\s_\\-\\/\\)]|$)`, "i"));
+  if (mMonthYear) {
+    const month = MONTH_MAP[mMonthYear[1].toLowerCase()];
+    const year = parseInt(mMonthYear[2], 10);
+    return { timestamp: new Date(year, month, 1, 0, 0, 0).getTime(), hasExplicitTime: false };
+  }
+
+  // Pattern 6: Year only in folder context (e.g. "2010" or "2024 JANE")
+  const mYearOnly = s.match(/(?:^|[^\d])(19\d\d|20\d\d)(?:[^\d]|$)/);
+  if (mYearOnly) {
+    const year = parseInt(mYearOnly[1], 10);
+    return { timestamp: new Date(year, 0, 1, 0, 0, 0).getTime(), hasExplicitTime: false };
+  }
+
+  return null;
+};
+
+export const parseDateFromString = (str?: string): number | null => {
+  const res = parseDateFromStringWithDetail(str);
+  return res ? res.timestamp : null;
+};
+
+export const extractDateFromFolderWithDetail = (path: string): ParsedDateDetail | null => {
+  if (!path) return null;
+  const segments = path.replace(/\\/g, '/').split('/').filter(Boolean);
+  // Scan from closest parent folder backwards to root
+  for (let i = segments.length - 2; i >= 0; i--) {
+    const folderDetail = parseDateFromStringWithDetail(segments[i]);
+    if (folderDetail) return folderDetail;
+  }
+  return null;
+};
+
+export const extractDateFromFolder = (path: string): number | null => {
+  const res = extractDateFromFolderWithDetail(path);
+  return res ? res.timestamp : null;
+};
+
+export const extractDateFromNameWithDetail = (name: string, path: string = ""): ParsedDateDetail | null => {
+  // 1. Try parsing directly from filename first
+  const fromName = parseDateFromStringWithDetail(name);
+  if (fromName) return fromName;
+
+  // 2. Try parsing from folder path
+  if (path) {
+    const fromFolder = extractDateFromFolderWithDetail(path);
+    if (fromFolder) return fromFolder;
+  }
+
+  return null;
+};
+
+export const extractDateFromName = (name: string, path: string = ""): number | null => {
+  const res = extractDateFromNameWithDetail(name, path);
+  return res ? res.timestamp : null;
+};
+
+export const scanFiles = async (
+  files: FileList | File[],
+  onProgress: (progress: ScanProgress) => void,
+  includePhotos: boolean = false,
+  baseAbsolutePath?: string,
+  photoDuration: number = 1,
+  includeVideos: boolean = true,
+  onCorruptFile?: (fileInfo: {id: string; name: string; directoryPath: string; album: string; fileSize: number; timeThrown: number; error: string; video: VideoFile}) => void,
+  fastEstimateMode: boolean = false
+): Promise<VideoFile[]> => {
+  await loadMetadataCache(); // Wait for cache once
+
+  const minValidYearStr = safeLocalStorage.getItem("stitch_dvr_min_valid_year");
+  const allowFutureHoursStr = safeLocalStorage.getItem("stitch_dvr_allow_future_hours");
+  const minValidYear = minValidYearStr ? parseInt(minValidYearStr, 10) : 1925;
+  const allowFutureHours = allowFutureHoursStr ? parseInt(allowFutureHoursStr, 10) : 14;
+
+  const nowTime = Date.now();
+  const maxValidTime = nowTime + (allowFutureHours * 3600 * 1000);
+  const minValidTime = new Date(`${minValidYear}-01-01T00:00:00Z`).getTime();
+
+  // Hoist savedRotations read outside the loop (avoids 4,471 localStorage+JSON.parse calls)
+  const savedRotations = getMediaRotations();
+
+  // 1. Gather matching files cleanly
+  const fileArray: File[] = [];
+  let totalSize = 0;
+  const initSegments = new Map<string, File>();
+
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    const isVid = includeVideos && (f.type.startsWith('video/') || /\.(mp4|webm|mov|avi|mkv|m4s)$/i.test(f.name));
+    const isPic = includePhotos && isPhoto(f);
+
+    if (isVid || isPic) {
+      if (/^init-.*\.m4s$/i.test(f.name)) {
+        const path = (f as any).relativePath || f.webkitRelativePath || f.name;
+        const dirPath = path.substring(0, path.lastIndexOf('/'));
+        const streamMatch = f.name.match(/^init-(.*?)\.m4s$/i);
+        if (streamMatch) {
+          initSegments.set(dirPath + '/' + streamMatch[1], f);
+        }
+      } else {
+        fileArray.push(f);
+        totalSize += f.size;
+      }
+    }
+    if (i > 0 && i % 2000 === 0) await new Promise(r => setTimeout(r, 0));
+  }
+
+  // Assign init segments to chunk files
+  if (initSegments.size > 0) {
+    for (let i = 0; i < fileArray.length; i++) {
+      const f = fileArray[i];
+      if (/^chunk-.*\.m4s$/i.test(f.name)) {
+        const path = (f as any).relativePath || f.webkitRelativePath || f.name;
+        const dirPath = path.substring(0, path.lastIndexOf('/'));
+        const streamMatch = f.name.match(/^chunk-(.*?)-.*\.m4s$/i);
+        if (streamMatch) {
+          const initFile = initSegments.get(dirPath + '/' + streamMatch[1]);
+          if (initFile) {
+            (f as any).initSegment = initFile;
+          }
+        }
+      }
+    }
+  }
+
+  const total = fileArray.length;
+  if (total === 0) return [];
+
+  const results: VideoFile[] = new Array(total);
+  let processedCount = 0;
+  let processedSize = 0;
+  let lastProgressEmit = 0;
+  let lastYieldTime = performance.now();
+
+  onProgress({ loaded: 0, total, processedSize: 0, totalSize, currentFile: fileArray[0]?.name || 'Initializing...' });
+
+  const normalizedBase = baseAbsolutePath ? baseAbsolutePath.replace(/\\/g, '/').replace(/\/$/, '') : '';
+
+  const processSingleFile = async (index: number): Promise<void> => {
+    const file = fileArray[index];
+    const id = `${file.name}-${file.size}-${file.lastModified}`;
+    const cachedMeta = getCachedMetadata(id, file);
+
+    const isPic = isPhoto(file);
+    let duration = photoDuration;
+    let fps: number | undefined = cachedMeta?.fps;
+    let isRefined = false;
+    let mediaCreationTime: number | undefined = undefined;
+
+    if (isPic) {
+      duration = photoDuration;
+      isRefined = true;
+      if (cachedMeta?.startTime) {
+        mediaCreationTime = cachedMeta.startTime;
+      } else if (!fastEstimateMode && /\.(jpe?g|tiff?)$/i.test(file.name)) {
+        // Fast concurrent EXIF extraction (reads first ~32KB via native arrayBuffer)
+        const photoMeta = await getFastPhotoMetadata(file);
+        if (photoMeta.creationTime) {
+          mediaCreationTime = photoMeta.creationTime;
+        }
+      }
+    } else if (cachedMeta && cachedMeta.refined && cachedMeta.duration !== undefined && cachedMeta.duration > 0) {
+      duration = cachedMeta.duration;
+      isRefined = true;
+      if (cachedMeta.fps) fps = cachedMeta.fps;
+      if (cachedMeta.startTime) mediaCreationTime = cachedMeta.startTime;
+    } else if (fastEstimateMode) {
+      duration = Math.max(1, Math.round((file.size / 3000000) * 100) / 100);
+      isRefined = false;
+    } else {
+      const fastMeta = await getFastVideoMetadata(file);
+      if (fastMeta.duration > 0) {
+        duration = fastMeta.duration;
+        if (fastMeta.fps) fps = fastMeta.fps;
+        if (fastMeta.creationTime) mediaCreationTime = fastMeta.creationTime;
+        isRefined = true;
+        updateCachedMetadata(id, {
+          id,
+          name: file.name,
+          size: file.size,
+          lastModified: file.lastModified,
+          duration: fastMeta.duration,
+          fps: fastMeta.fps,
+          startTime: fastMeta.creationTime,
+          refined: true
+        }, true);
+      } else {
+        if (fastMeta.creationTime) mediaCreationTime = fastMeta.creationTime;
+        duration = (cachedMeta?.duration !== undefined && cachedMeta.duration > 0)
+          ? cachedMeta.duration
+          : Math.max(1, file.size / 3000000);
+        isRefined = false;
+      }
+    }
+
+    const path = (file as any).relativePath || file.webkitRelativePath || '';
+    let startTime: number = 0;
+    let needsTimeCalibration = false;
+
+    const nameOrFolderDetail = extractDateFromNameWithDetail(file.name, path);
+    const durationMs = Math.max(0, (duration || 0) * 1000);
+    const hasValidLastModified = typeof file.lastModified === 'number' && !isNaN(file.lastModified) && file.lastModified > 0 && file.lastModified >= minValidTime && file.lastModified <= maxValidTime;
+
+    if (cachedMeta?.userCalibrated && cachedMeta.startTime !== undefined && cachedMeta.startTime > 0) {
+      startTime = cachedMeta.startTime;
+    } else if (mediaCreationTime && mediaCreationTime >= minValidTime && mediaCreationTime <= maxValidTime) {
+      startTime = mediaCreationTime;
+    } else if (hasValidLastModified) {
+      startTime = file.lastModified - durationMs;
+    } else if (nameOrFolderDetail?.hasExplicitTime && nameOrFolderDetail.timestamp >= minValidTime && nameOrFolderDetail.timestamp <= maxValidTime) {
+      startTime = nameOrFolderDetail.timestamp;
+    } else {
+      needsTimeCalibration = true;
+      startTime = 0;
+    }
+
+    // Persist resolved photo timestamp into metadata cache so subsequent reloads hit 0 disk I/O
+    if (isPic && !needsTimeCalibration && startTime > 0 && !cachedMeta?.startTime) {
+      updateCachedMetadata(id, {
+        id,
+        name: file.name,
+        size: file.size,
+        lastModified: file.lastModified,
+        duration: photoDuration,
+        startTime,
+        refined: true
+      }, true);
+    }
+
+    let absolutePath = (file as any).absolutePath;
+    if (!absolutePath && normalizedBase && path) {
+      const pathParts = path.split('/');
+      if (normalizedBase.endsWith(pathParts[0])) {
+        const remainder = pathParts.slice(1).join('/');
+        absolutePath = `${normalizedBase}/${remainder}`.replace(/\//g, '\\');
+      } else {
+        absolutePath = `${normalizedBase}/${path}`.replace(/\//g, '\\');
+      }
+    }
+
+    let isCorrupt = false;
+    let errorMsg = "";
+
+    if (isNaN(duration) || duration <= 0 || duration === Infinity) {
+      isCorrupt = true;
+      errorMsg = "Duration is invalid (NaN/0/Infinity)";
+      duration = isPic ? photoDuration : 1;
+    }
+
+    if (needsTimeCalibration || isNaN(startTime) || startTime <= 0 || startTime === Infinity) {
+      isCorrupt = true;
+      needsTimeCalibration = true;
+      errorMsg = "Missing creation date & last-modified timestamp (Time calibration required)";
+      startTime = hasValidLastModified ? file.lastModified - durationMs : Date.now();
+    } else if (startTime < minValidTime) {
+      isCorrupt = true;
+      needsTimeCalibration = true;
+      errorMsg = `Creation date is earlier than ${minValidYear} (Time calibration required)`;
+      if (hasValidLastModified) startTime = file.lastModified - durationMs;
+    } else if (startTime > maxValidTime) {
+      isCorrupt = true;
+      needsTimeCalibration = true;
+      errorMsg = `Creation date is in the future (Time calibration required)`;
+      if (hasValidLastModified) startTime = file.lastModified - durationMs;
+    }
+
+    const itemRotation = cachedMeta?.rotation !== undefined
+      ? cachedMeta.rotation
+      : (savedRotations[file.name] !== undefined
+          ? savedRotations[file.name]
+          : (path && savedRotations[path] !== undefined ? savedRotations[path] : 0));
+
+    const videoFile: VideoFile = {
+      id,
+      file,
+      name: sanitizeFileName(cachedMeta?.name || file.name),
+      originalName: file.name,
+      size: cachedMeta?.size !== undefined ? cachedMeta.size : file.size,
+      lastModified: file.lastModified,
+      startTime,
+      duration,
+      fps: cachedMeta?.fps !== undefined ? cachedMeta.fps : fps,
+      refined: cachedMeta?.refined !== undefined ? cachedMeta.refined : (isRefined || !!isPic),
+      gpsRefined: cachedMeta?.gpsRefined || false,
+      gps: cachedMeta?.gps,
+      cameraModel: cachedMeta?.cameraModel,
+      exposureTime: cachedMeta?.exposureTime,
+      rotation: itemRotation,
+      absolutePath,
+      relativePath: path,
+      needsTimeCalibration: needsTimeCalibration || undefined,
+      timeOffsetHours: cachedMeta?.timeOffsetHours,
+      excluded: cachedMeta?.excluded || false,
+    };
+
+    if (isCorrupt && onCorruptFile) {
+      onCorruptFile({
+        id,
+        name: file.name,
+        directoryPath: absolutePath || path,
+        album: baseAbsolutePath || "Unknown",
+        fileSize: file.size,
+        timeThrown: Date.now(),
+        error: errorMsg,
+        video: videoFile
+      });
+    }
+
+    results[index] = videoFile;
+    processedCount++;
+    processedSize += file.size;
+
+    const now = performance.now();
+    if (processedCount === total || now - lastProgressEmit >= 90) {
+      lastProgressEmit = now;
+      onProgress({
+        loaded: processedCount,
+        total,
+        processedSize,
+        totalSize,
+        currentFile: file.name
+      });
+    }
+  };
+
+  // Bounded concurrent worker pool (yields frequently to keep UI and playback smooth)
+  const WORKER_CONCURRENCY = Math.min(total, 6);
+  let nextIdx = 0;
+
+  const runWorker = async () => {
+    while (nextIdx < total) {
+      const idx = nextIdx++;
+      await processSingleFile(idx);
+      if (isUiBusy() || performance.now() - lastYieldTime > 12) {
+        lastYieldTime = performance.now();
+        await new Promise((r) => setTimeout(r, ThumbnailPrioritization.isScrubbing ? 24 : 0));
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: WORKER_CONCURRENCY }, () => runWorker()));
+
+  saveMetadataCache(false);
+
+  return results.sort((a, b) => a.startTime - b.startTime);
+};
+
+export const isPhoto = (file?: File | { name?: string; type?: string } | string | null): boolean => {
+  if (!file) return false;
+  if (typeof file === 'string') {
+    return /\.(jpe?g|png|heic|gif|webp|bmp|tiff|avif|svg)$/i.test(file);
+  }
+  if (file.type && file.type.startsWith('image/')) return true;
+  const fileName = file.name || (file as any)?.file?.name || '';
+  return /\.(jpe?g|png|heic|gif|webp|bmp|tiff|avif|svg)$/i.test(fileName);
+};
+
+const readSliceWithTimeout = async (file: File, start: number, end: number, timeoutMs = 1500): Promise<ArrayBuffer> => {
+  const safeStart = Math.max(0, start);
+  const safeEnd = Math.min(file.size, Math.max(safeStart, end));
+  if (safeEnd <= safeStart) return new ArrayBuffer(0);
+  return await Promise.race([
+    file.slice(safeStart, safeEnd).arrayBuffer(),
+    new Promise<never>((_, rej) => setTimeout(() => rej(new Error("readSlice timeout")), timeoutMs))
+  ]);
+};
+
+export const getFastPhotoMetadata = async (file: File): Promise<{ creationTime?: number }> => {
+  if (!file || !isPhoto(file)) return {};
+  try {
+    const parseExifFromBuffer = (buffer: ArrayBuffer): { creationTime?: number; needLarger?: number } => {
+      const view = new DataView(buffer);
+      if (view.byteLength < 32) return {};
+      if (view.getUint16(0) !== 0xFFD8) return {};
+
+      let offset = 2;
+      while (offset < view.byteLength - 4) {
+        const marker = view.getUint16(offset);
+        offset += 2;
+        if (marker === 0xFFDA || marker === 0xFFD9) break; // SOS or EOI
+        if (offset + 2 > view.byteLength) break;
+        const segmentLen = view.getUint16(offset);
+        if (segmentLen < 2) break;
+
+        if (marker === 0xFFE1) { // APP1 Exif
+          if (offset + segmentLen > view.byteLength) {
+            return { needLarger: offset + segmentLen };
+          }
+          const headerPos = offset + 2;
+          if (headerPos + 6 <= view.byteLength) {
+            const exifHeader = String.fromCharCode(
+              view.getUint8(headerPos), view.getUint8(headerPos + 1),
+              view.getUint8(headerPos + 2), view.getUint8(headerPos + 3)
+            );
+            if (exifHeader === "Exif") {
+              const tiffOffset = headerPos + 6;
+              if (tiffOffset + 8 > view.byteLength) return {};
+              const byteOrder = view.getUint16(tiffOffset);
+              if (byteOrder !== 0x4949 && byteOrder !== 0x4D4D) return {};
+              const littleEndian = byteOrder === 0x4949;
+              const ifd0Offset = view.getUint32(tiffOffset + 4, littleEndian);
+              const ifdOffset = tiffOffset + ifd0Offset;
+
+              if (ifdOffset + 2 <= view.byteLength) {
+                const numEntries = view.getUint16(ifdOffset, littleEndian);
+                let entryOffset = ifdOffset + 2;
+                let exifIfdOffset: number | null = null;
+                let dateTimeStr: string | null = null;
+
+                for (let i = 0; i < numEntries && entryOffset + 12 <= view.byteLength; i++, entryOffset += 12) {
+                  const tag = view.getUint16(entryOffset, littleEndian);
+                  if (tag === 0x0132) { // DateTime
+                    const valOffset = tiffOffset + view.getUint32(entryOffset + 8, littleEndian);
+                    if (valOffset + 19 <= view.byteLength) {
+                      let str = "";
+                      for (let j = 0; j < 19; j++) str += String.fromCharCode(view.getUint8(valOffset + j));
+                      dateTimeStr = str;
+                    }
+                  } else if (tag === 0x8769) { // ExifIFDPointer
+                    exifIfdOffset = tiffOffset + view.getUint32(entryOffset + 8, littleEndian);
+                  }
+                }
+
+                if (exifIfdOffset && exifIfdOffset + 2 <= view.byteLength) {
+                  const subEntries = view.getUint16(exifIfdOffset, littleEndian);
+                  let subOffset = exifIfdOffset + 2;
+                  for (let j = 0; j < subEntries && subOffset + 12 <= view.byteLength; j++, subOffset += 12) {
+                    const subTag = view.getUint16(subOffset, littleEndian);
+                    if (subTag === 0x9003 || subTag === 0x9004) { // DateTimeOriginal / CreateDate
+                      const subValOffset = tiffOffset + view.getUint32(subOffset + 8, littleEndian);
+                      if (subValOffset + 19 <= view.byteLength) {
+                        let str = "";
+                        for (let k = 0; k < 19; k++) str += String.fromCharCode(view.getUint8(subValOffset + k));
+                        dateTimeStr = str;
+                        break;
+                      }
+                    }
+                  }
+                }
+
+                if (dateTimeStr) {
+                  const m = dateTimeStr.match(/^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})$/);
+                  if (m) {
+                    const ts = new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10), parseInt(m[4], 10), parseInt(m[5], 10), parseInt(m[6], 10)).getTime();
+                    if (ts > 0 && ts <= Date.now() + 86400000 * 365) {
+                      return { creationTime: ts };
+                    }
+                  }
+                }
+              }
+              return {};
+            }
+          }
+          offset += segmentLen;
+        } else if ((marker & 0xFF00) === 0xFF00 && marker !== 0xFFD8) {
+          offset += segmentLen;
+        } else {
+          break;
+        }
+      }
+      if (offset >= view.byteLength - 4 && view.byteLength < Math.min(file.size, 128 * 1024)) {
+        return { needLarger: 128 * 1024 };
+      }
+      return {};
+    };
+
+    const initialBuf = await readSliceWithTimeout(file, 0, Math.min(32 * 1024, file.size), 600);
+    const firstPass = parseExifFromBuffer(initialBuf);
+    if (firstPass.creationTime) return { creationTime: firstPass.creationTime };
+    if (firstPass.needLarger && file.size > 32 * 1024) {
+      const largerSize = Math.min(file.size, Math.max(64 * 1024, Math.min(256 * 1024, firstPass.needLarger + 1024)));
+      const biggerBuf = await readSliceWithTimeout(file, 0, largerSize, 800);
+      const secondPass = parseExifFromBuffer(biggerBuf);
+      if (secondPass.creationTime) return { creationTime: secondPass.creationTime };
+    }
+  } catch {}
+  return {};
+};
+
+export const getPlayableFile = (file?: File | null): File | null => {
+  if (!file) return null;
+  if (isPhoto(file)) return file;
+  
+  const initSeg = (file as any).initSegment;
+  if (initSeg) {
+    return new File([initSeg, file], file.name.replace(/\.m4s$/i, '.mp4'), { type: 'video/mp4' });
+  }
+
+  if (!file.type || /\.(mov|mkv|avi|webm|m4s)$/i.test(file.name)) {
+    return new File([file], file.name, { type: 'video/mp4' });
+  }
+  return file;
+};
+
+export const getFastVideoMetadata = async (file: File): Promise<{ duration: number; fps?: number; creationTime?: number }> => {
+  if (!file) return { duration: 0 };
+  if (isPhoto(file)) {
+    const photoMeta = await getFastPhotoMetadata(file);
+    return { duration: 5000, creationTime: photoMeta.creationTime };
+  }
+  if (!/\.(mp4|mov|m4v|3gp|3g2|m4a|m4b)$/i.test(file.name)) return { duration: 0 };
+
+  const fileSize = file.size;
+  if (fileSize < 16) return { duration: 0 };
+
+  const parseBoxSize = (view: DataView, pos: number, endLimit: number, fileEndLimit: number): { boxSize: number; headerSize: number; type: string } | null => {
+    if (pos + 8 > endLimit) return null;
+    const size32 = view.getUint32(pos);
+    const type = String.fromCharCode(
+      view.getUint8(pos + 4), view.getUint8(pos + 5),
+      view.getUint8(pos + 6), view.getUint8(pos + 7)
+    );
+    let headerSize = 8;
+    let boxSize = size32;
+    if (size32 === 1) {
+      if (pos + 16 > endLimit) return null;
+      if (typeof view.getBigUint64 === 'function') {
+        boxSize = Number(view.getBigUint64(pos + 8));
+      } else {
+        boxSize = (view.getUint32(pos + 8) * 4294967296) + view.getUint32(pos + 12);
+      }
+      headerSize = 16;
+    } else if (size32 === 0) {
+      boxSize = fileEndLimit - pos;
+    }
+    if (boxSize < headerSize) return null;
+    return { boxSize, headerSize, type };
+  };
+
+  const parseMvhdFromView = (view: DataView, offset: number): { duration: number; creationTime?: number } | null => {
+    try {
+      if (offset + 28 > view.byteLength) return null;
+      const version = view.getUint8(offset);
+      let timescale = 0;
+      let duration = 0;
+      let creationTimeRaw = 0;
+
+      if (version === 0) {
+        if (offset + 20 > view.byteLength) return null;
+        creationTimeRaw = view.getUint32(offset + 4);
+        timescale = view.getUint32(offset + 12);
+        duration = view.getUint32(offset + 16);
+      } else if (version === 1) {
+        if (offset + 32 > view.byteLength) return null;
+        if (typeof view.getBigUint64 === 'function') {
+          creationTimeRaw = Number(view.getBigUint64(offset + 4));
+          duration = Number(view.getBigUint64(offset + 24));
+        } else {
+          creationTimeRaw = (view.getUint32(offset + 4) * 4294967296) + view.getUint32(offset + 8);
+          duration = (view.getUint32(offset + 24) * 4294967296) + view.getUint32(offset + 28);
+        }
+        timescale = view.getUint32(offset + 20);
+      } else {
+        return null;
+      }
+
+      let parsedCreationTime: number | undefined = undefined;
+      const MP4_EPOCH_DIFF_SEC = 2082844800;
+      if (creationTimeRaw > MP4_EPOCH_DIFF_SEC) {
+        const unixMs = (creationTimeRaw - MP4_EPOCH_DIFF_SEC) * 1000;
+        if (unixMs > 157766400000 && unixMs <= Date.now() + 86400000 * 365 * 10) {
+          parsedCreationTime = unixMs;
+        }
+      }
+
+      if (timescale > 0 && duration > 0) {
+        const result = duration / timescale;
+        if (isFinite(result) && result > 0) {
+          return { duration: result, creationTime: parsedCreationTime };
+        }
+      } else if (parsedCreationTime) {
+        return { duration: 0, creationTime: parsedCreationTime };
+      }
+    } catch {}
+    return null;
+  };
+
+  const findVideoMetaInPayload = (buffer: ArrayBuffer): { duration: number | null; fps: number | null; creationTime: number | null } => {
+    const view = new DataView(buffer);
+    let duration: number | null = null;
+    let fps: number | null = null;
+    let creationTime: number | null = null;
+
+    function getSubBoxes(start: number, end: number) {
+      const boxes: { type: string; payloadStart: number; payloadEnd: number; size: number }[] = [];
+      let pos = start;
+      while (pos <= end - 8) {
+        const subSize32 = view.getUint32(pos);
+        const type = String.fromCharCode(
+          view.getUint8(pos + 4), view.getUint8(pos + 5),
+          view.getUint8(pos + 6), view.getUint8(pos + 7)
+        );
+        let headerSize = 8;
+        let subSize = subSize32;
+        if (subSize32 === 1) {
+          if (pos + 16 > end) break;
+          if (typeof view.getBigUint64 === 'function') {
+            subSize = Number(view.getBigUint64(pos + 8));
+          } else {
+            subSize = (view.getUint32(pos + 8) * 4294967296) + view.getUint32(pos + 12);
+          }
+          headerSize = 16;
+        } else if (subSize32 === 0) {
+          subSize = end - pos;
+        }
+        if (subSize < headerSize) break;
+        const boxEnd = Math.min(pos + subSize, end);
+        boxes.push({ type, payloadStart: pos + headerSize, payloadEnd: boxEnd, size: subSize });
+        pos += subSize;
+      }
+      return boxes;
+    }
+
+    const topBoxes = getSubBoxes(0, buffer.byteLength);
+    for (const box of topBoxes) {
+      if (box.type === 'mvhd' && duration === null) {
+        const parsed = parseMvhdFromView(view, box.payloadStart);
+        if (parsed !== null) {
+          if (parsed.duration > 0) duration = parsed.duration;
+          if (parsed.creationTime) creationTime = parsed.creationTime;
+        }
+      }
+
+      if (box.type === 'trak' && fps === null) {
+        const trakBoxes = getSubBoxes(box.payloadStart, box.payloadEnd);
+        const mdia = trakBoxes.find(b => b.type === 'mdia');
+        if (mdia) {
+          const mdiaBoxes = getSubBoxes(mdia.payloadStart, mdia.payloadEnd);
+          const hdlr = mdiaBoxes.find(b => b.type === 'hdlr');
+          let isVideo = true;
+          if (hdlr && hdlr.payloadStart + 12 <= hdlr.payloadEnd) {
+            const handler = String.fromCharCode(
+              view.getUint8(hdlr.payloadStart + 8),
+              view.getUint8(hdlr.payloadStart + 9),
+              view.getUint8(hdlr.payloadStart + 10),
+              view.getUint8(hdlr.payloadStart + 11)
+            );
+            if (handler !== 'vide') isVideo = false;
+          }
+
+          if (isVideo) {
+            const mdhd = mdiaBoxes.find(b => b.type === 'mdhd');
+            let timescale = 0;
+            if (mdhd && mdhd.payloadStart + 16 <= mdhd.payloadEnd) {
+              const ver = view.getUint8(mdhd.payloadStart);
+              if (ver === 0) {
+                const mdhdCreationRaw = view.getUint32(mdhd.payloadStart + 4);
+                if (!creationTime && mdhdCreationRaw > 2082844800) {
+                  const unixMs = (mdhdCreationRaw - 2082844800) * 1000;
+                  if (unixMs > 157766400000 && unixMs <= Date.now() + 86400000 * 365 * 10) creationTime = unixMs;
+                }
+                timescale = view.getUint32(mdhd.payloadStart + 12);
+              } else if (ver === 1 && mdhd.payloadStart + 24 <= mdhd.payloadEnd) {
+                if (!creationTime) {
+                  const cRaw = typeof view.getBigUint64 === 'function'
+                    ? Number(view.getBigUint64(mdhd.payloadStart + 4))
+                    : (view.getUint32(mdhd.payloadStart + 4) * 4294967296) + view.getUint32(mdhd.payloadStart + 8);
+                  if (cRaw > 2082844800) {
+                    const unixMs = (cRaw - 2082844800) * 1000;
+                    if (unixMs > 157766400000 && unixMs <= Date.now() + 86400000 * 365 * 10) creationTime = unixMs;
+                  }
+                }
+                timescale = view.getUint32(mdhd.payloadStart + 20);
+              }
+            }
+
+            const minf = mdiaBoxes.find(b => b.type === 'minf');
+            if (minf) {
+              const minfBoxes = getSubBoxes(minf.payloadStart, minf.payloadEnd);
+              const stbl = minfBoxes.find(b => b.type === 'stbl');
+              if (stbl) {
+                const stblBoxes = getSubBoxes(stbl.payloadStart, stbl.payloadEnd);
+                const stts = stblBoxes.find(b => b.type === 'stts');
+                if (stts && stts.payloadStart + 16 <= stts.payloadEnd) {
+                  const entryCount = view.getUint32(stts.payloadStart + 4);
+                  if (entryCount > 0 && timescale > 0) {
+                    const sampleDelta = view.getUint32(stts.payloadStart + 12);
+                    if (sampleDelta > 0) {
+                      const rawFps = timescale / sampleDelta;
+                      if (isFinite(rawFps) && rawFps >= 1 && rawFps <= 1000) {
+                        if (Math.abs(rawFps - 23.976) < 0.05) fps = 23.976;
+                        else if (Math.abs(rawFps - 24) < 0.05) fps = 24;
+                        else if (Math.abs(rawFps - 25) < 0.05) fps = 25;
+                        else if (Math.abs(rawFps - 29.97) < 0.05) fps = 29.97;
+                        else if (Math.abs(rawFps - 30) < 0.05) fps = 30;
+                        else if (Math.abs(rawFps - 50) < 0.05) fps = 50;
+                        else if (Math.abs(rawFps - 59.94) < 0.05) fps = 59.94;
+                        else if (Math.abs(rawFps - 60) < 0.05) fps = 60;
+                        else if (Math.abs(rawFps - 120) < 0.05) fps = 120;
+                        else if (Math.abs(rawFps - 240) < 0.05) fps = 240;
+                        else fps = Math.round(rawFps * 1000) / 1000;
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      if (duration !== null && fps !== null) break;
+    }
+
+    return { duration, fps, creationTime };
+  };
+
+  const VALID_MOOV_CHILD = new Set(['mvhd', 'trak', 'iods', 'udta', 'meta', 'mvex', 'pssh', 'cmov', 'rmra']);
+
+  const walkTopLevelFromOffset = async (startOffset: number, initialBufLen: number): Promise<{ duration: number; fps?: number; creationTime?: number } | null> => {
+    let cursor = startOffset;
+    let steps = 0;
+    while (cursor < fileSize - 8 && steps < 12) {
+      steps++;
+      const readLen = Math.min(initialBufLen, fileSize - cursor);
+      const buf = await readSliceWithTimeout(file, cursor, cursor + readLen, 1500);
+      if (buf.byteLength < 8) break;
+      const view = new DataView(buf);
+      let rel = 0;
+      let jumped = false;
+
+      while (rel <= buf.byteLength - 8) {
+        const box = parseBoxSize(view, rel, buf.byteLength, fileSize - cursor + rel);
+        if (!box) break;
+
+        if (box.type === 'moov') {
+          const payloadSize = Math.min(box.boxSize - box.headerSize, 4 * 1024 * 1024);
+          let moovBuffer: ArrayBuffer;
+          if (rel + box.headerSize + payloadSize <= buf.byteLength) {
+            moovBuffer = buf.slice(rel + box.headerSize, rel + box.headerSize + payloadSize);
+          } else {
+            const absPayload = cursor + rel + box.headerSize;
+            moovBuffer = await readSliceWithTimeout(file, absPayload, absPayload + payloadSize, 2000);
+          }
+          const meta = findVideoMetaInPayload(moovBuffer);
+          if (meta.duration !== null && meta.duration > 0) {
+            return { duration: meta.duration, fps: meta.fps || undefined, creationTime: meta.creationTime || undefined };
+          }
+          return null;
+        }
+
+        if (rel + box.boxSize <= buf.byteLength) {
+          rel += box.boxSize;
+        } else {
+          // Box extends beyond current buffer (e.g. 'mdat' or 'free'): jump straight past it!
+          const nextAbs = cursor + rel + box.boxSize;
+          if (nextAbs > cursor + rel && nextAbs < fileSize) {
+            cursor = nextAbs;
+            jumped = true;
+          }
+          break;
+        }
+      }
+      if (!jumped) break;
+    }
+    return null;
+  };
+
+  try {
+    // Pass 1 & 1.5: Read first 64KB in ONE native slice; walks front boxes OR jumps straight past 'mdat' directly to 'moov'!
+    // Replaces N 16-byte FileReader roundtrips + 24MB blind tail reads with ~100KB total I/O!
+    const directHit = await walkTopLevelFromOffset(0, 64 * 1024);
+    if (directHit) return directHit;
+
+    // Pass 2: Tiered Progressive Tail Fallback (256KB -> 2MB -> 12MB) only if box-walking failed
+    const tailTiers = [256 * 1024, 2 * 1024 * 1024, 12 * 1024 * 1024];
+    let prevCheckedStart = fileSize;
+
+    for (const tierSize of tailTiers) {
+      const tailStart = Math.max(0, fileSize - tierSize);
+      if (tailStart >= prevCheckedStart) continue;
+
+      const sliceEnd = Math.min(fileSize, prevCheckedStart + 32);
+      const tailBuffer = await readSliceWithTimeout(file, tailStart, sliceEnd, 2000);
+      prevCheckedStart = tailStart;
+      if (tailBuffer.byteLength < 16) continue;
+
+      const tailBytes = new Uint8Array(tailBuffer);
+      const view = new DataView(tailBuffer);
+
+      for (let i = tailBytes.length - 8; i >= 4; i--) {
+        if (
+          tailBytes[i] === 0x6D &&
+          tailBytes[i + 1] === 0x6F &&
+          tailBytes[i + 2] === 0x6F &&
+          tailBytes[i + 3] === 0x76
+        ) {
+          const boxStartInTail = i - 4;
+          const moovAbsoluteOffset = tailStart + boxStartInTail;
+          const size32 = view.getUint32(boxStartInTail);
+
+          let headerSize = 8;
+          let boxSize = size32;
+          if (size32 === 1) {
+            if (boxStartInTail + 16 > tailBuffer.byteLength) continue;
+            boxSize = typeof view.getBigUint64 === 'function'
+              ? Number(view.getBigUint64(boxStartInTail + 8))
+              : (view.getUint32(boxStartInTail + 8) * 4294967296) + view.getUint32(boxStartInTail + 12);
+            headerSize = 16;
+          } else if (size32 === 0) {
+            boxSize = fileSize - moovAbsoluteOffset;
+          }
+
+          if (boxSize < 16 || boxSize > fileSize - moovAbsoluteOffset + 16) continue;
+
+          // Verify first child atom inside 'moov' is a legitimate MP4 container atom (prevents false matches in video frames)
+          const childPos = boxStartInTail + headerSize;
+          if (childPos + 8 <= tailBuffer.byteLength) {
+            const childType = String.fromCharCode(
+              tailBytes[childPos + 4], tailBytes[childPos + 5],
+              tailBytes[childPos + 6], tailBytes[childPos + 7]
+            );
+            if (!VALID_MOOV_CHILD.has(childType)) continue;
+          }
+
+          const payloadReadSize = Math.min(boxSize - headerSize, 4 * 1024 * 1024);
+          const payloadStartInTail = boxStartInTail + headerSize;
+          let moovBuffer: ArrayBuffer;
+          if (payloadStartInTail + payloadReadSize <= tailBuffer.byteLength) {
+            moovBuffer = tailBuffer.slice(payloadStartInTail, payloadStartInTail + payloadReadSize);
+          } else {
+            const moovPayloadOffset = moovAbsoluteOffset + headerSize;
+            moovBuffer = await readSliceWithTimeout(file, moovPayloadOffset, moovPayloadOffset + payloadReadSize, 2000);
+          }
+
+          const meta = findVideoMetaInPayload(moovBuffer);
+          if (meta.duration !== null && meta.duration > 0) {
+            return { duration: meta.duration, fps: meta.fps || undefined, creationTime: meta.creationTime || undefined };
+          }
+        }
+      }
+
+      if (tailStart === 0) break;
+    }
+  } catch {}
+
+  return { duration: 0 };
+};
+
+export const getFastVideoDuration = async (file: File): Promise<number> => {
+  const meta = await getFastVideoMetadata(file);
+  return meta.duration;
+};
+
+export const detectFpsFromVideoElement = (videoEl: HTMLVideoElement): number | null => {
+  if (!videoEl) return null;
+  try {
+    const stream = (videoEl as any).captureStream?.() || (videoEl as any).mozCaptureStream?.();
+    const track = stream?.getVideoTracks?.()?.[0];
+    const settings = track?.getSettings?.();
+    if (settings?.frameRate && settings.frameRate > 0 && settings.frameRate <= 240) {
+      return settings.frameRate;
+    }
+  } catch {}
+  return null;
+};
+
+export const getVideoDuration = async (file?: File | null): Promise<number> => {
+  if (!file) return Promise.resolve(0);
+  if (isPhoto(file)) return Promise.resolve(5000);
+  
+  const id = `${file.name}-${file.size}-${file.lastModified}`;
+  
+  // Tier 1 (Instant): Check database/cache for a saved duration IF REFINED
+  const cachedMeta = getCachedMetadata(id);
+  if (cachedMeta && cachedMeta.refined && cachedMeta.duration !== undefined && cachedMeta.duration > 0) {
+    return cachedMeta.duration;
+  }
+  
+  const playableFile = getPlayableFile(file) || file;
+
+  // Tier 2 (Fast): Try fast MP4 parser without opening full stream
+  const fastMeta = await getFastVideoMetadata(playableFile);
+  if (fastMeta.duration > 0) {
+    updateCachedMetadata(id, {
+      duration: fastMeta.duration,
+      fps: fastMeta.fps,
+      startTime: fastMeta.creationTime || undefined,
+      refined: true
+    });
+    return fastMeta.duration;
+  }
+
+  // Tier 3 (Legacy/Safe): Fallback to HTML5 video element
+  return new Promise((resolve) => {
+    let url = '';
+    try {
+      url = URL.createObjectURL(playableFile);
+    } catch (e) {
+      resolve(0);
+      return;
+    }
+    const video = document.createElement('video');
+    video.preload = 'metadata';
+    
+    const cleanup = () => {
+      video.onloadedmetadata = null;
+      video.onerror = null;
+      video.removeAttribute('src');
+      video.load();
+      URL.revokeObjectURL(url);
+    };
+
+    const timeout = setTimeout(() => {
+      cleanup();
+      resolve(0);
+    }, 8000);
+    
+    video.onloadedmetadata = () => {
+      clearTimeout(timeout);
+      const dur = video.duration;
+      const detectedFps = detectFpsFromVideoElement(video);
+      cleanup();
+      if (dur > 0 && isFinite(dur)) {
+        updateCachedMetadata(id, { duration: dur, fps: detectedFps || undefined, refined: true });
+      }
+      resolve(dur || 0);
+    };
+    
+    video.onerror = () => {
+      clearTimeout(timeout);
+      cleanup();
+      resolve(0);
+    };
+    
+    video.src = url;
+  });
+};
+
+export const formatBytes = (bytes: number, decimals = 2) => {
+  if (!+bytes) return '0 Bytes';
+  const k = 1024;
+  const dm = decimals < 0 ? 0 : decimals;
+  const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(dm))} ${sizes[i]}`;
+};
+
+export const formatInfoSize = (bytes?: number): string => {
+  if (bytes === undefined || isNaN(bytes) || bytes === Infinity || bytes === -Infinity || bytes <= 0) {
+    return '0 MB';
+  }
+  const ONE_GB = 1024 * 1024 * 1024;
+  const ONE_MB = 1024 * 1024;
+
+  if (bytes >= ONE_GB) {
+    const gbVal = bytes / ONE_GB;
+    const formatted = gbVal.toFixed(1);
+    const cleanGB = formatted.endsWith('.0') ? Math.round(gbVal).toString() : formatted;
+    return `${cleanGB} GB`;
+  } else {
+    const mbVal = Math.round(bytes / ONE_MB);
+    return `${mbVal > 0 ? mbVal : '< 1'} MB`;
+  }
+};
+
+export const formatDuration = (seconds?: number): string => {
+  if (seconds === undefined || isNaN(seconds) || seconds === Infinity || seconds === -Infinity || seconds < 0) {
+     return 'Unknown Duration';
+  }
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
+  if (h > 0) return `${h}h ${m}m ${Math.floor(s)}s`;
+  if (m > 0) return `${m}m ${Math.floor(s)}s`;
+  if (s < 1) return `${Math.round(s * 1000)}ms`;
+  return Number.isInteger(s) ? `${s}s` : `${parseFloat(s.toFixed(2))}s`;
+};
+
+export const formatInfoDuration = (seconds?: number): string => {
+  if (seconds === undefined || isNaN(seconds) || seconds === Infinity || seconds === -Infinity || seconds <= 0) {
+    return '0m';
+  }
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = Math.floor(seconds % 60);
+
+  if (h >= 1) {
+    return m > 0 ? `${h}h ${m}m` : `${h}h`;
+  }
+  if (m >= 1) {
+    return s > 0 ? `${m}m ${s}s` : `${m}m`;
+  }
+  return `${s}s`;
+};
+
+// Start of Day from a timestamp
+export const getStartOfDay = (timestamp: number) => {
+  const d = new Date(timestamp);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+};
+
+// End of Day from a timestamp
+export const getEndOfDay = (timestamp: number) => {
+  const d = new Date(timestamp);
+  d.setHours(23, 59, 59, 999);
+  return d.getTime();
+};
+
+export const getStartOfWeek = (timestamp: number) => {
+  const d = new Date(timestamp);
+  d.setDate(d.getDate() - d.getDay());
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+};
+
+export const getEndOfWeek = (timestamp: number) => {
+  const start = new Date(getStartOfWeek(timestamp));
+  start.setDate(start.getDate() + 6);
+  start.setHours(23, 59, 59, 999);
+  return start.getTime();
+};
+
+export const getStartOfMonth = (timestamp: number) => {
+  const d = new Date(timestamp);
+  d.setDate(1);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+};
+
+export const getEndOfMonth = (timestamp: number) => {
+  const d = new Date(timestamp);
+  d.setMonth(d.getMonth() + 1);
+  d.setDate(0);
+  d.setHours(23, 59, 59, 999);
+  return d.getTime();
+};
+
+export const getStartOfYear = (timestamp: number) => {
+  const d = new Date(timestamp);
+  d.setMonth(0, 1);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+};
+
+export const getEndOfYear = (timestamp: number) => {
+  const d = new Date(timestamp);
+  d.setMonth(11, 31);
+  d.setHours(23, 59, 59, 999);
+  return d.getTime();
+};
+
+export async function getMobileFiles(albumId: string): Promise<File[]> {
+  return (await idbGet(`mobile_album_${albumId}`)) || [];
+}
+
+export async function saveMobileFiles(albumId: string, files: File[]) {
+  await idbSet(`mobile_album_${albumId}`, files);
+}
+
+export type TimeFormatPreference = '12h' | '24h';
+
+export const getGlobalTimeFormat = (): TimeFormatPreference => {
+  return (safeLocalStorage.getItem('stitch_dvr_time_format') as TimeFormatPreference) || '12h';
+};
+
+export const setGlobalTimeFormat = (fmt: TimeFormatPreference) => {
+  safeLocalStorage.setItem('stitch_dvr_time_format', fmt);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('stitch-time-format-changed', { detail: fmt }));
+  }
+};
+
+export const formatScrubbedFullDateTime = (ts: number, fmt?: TimeFormatPreference): string => {
+  if (!ts || isNaN(ts) || !isFinite(ts) || ts <= 0) return "";
+  const preference = fmt || getGlobalTimeFormat();
+  const d = new Date(ts);
+  return d.toLocaleString("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: preference !== "24h",
+  });
+};
+
+export const formatCreatedAtDateTime = (ts: number, fmt?: TimeFormatPreference): string => {
+  if (!ts || isNaN(ts) || !isFinite(ts) || ts <= 0) return "";
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  const min = String(d.getMinutes()).padStart(2, "0");
+  const sec = String(d.getSeconds()).padStart(2, "0");
+  const preference = fmt || getGlobalTimeFormat();
+  if (preference === "24h") {
+    const h = String(d.getHours()).padStart(2, "0");
+    return `${y}-${m}-${day}, ${h}:${min}:${sec}`;
+  }
+  const hours = d.getHours();
+  const ampm = hours >= 12 ? "PM" : "AM";
+  const h12 = hours % 12 || 12;
+  return `${y}-${m}-${day}, ${h12}:${min}:${sec} ${ampm}`;
+};
+
+export const formatTimeByPreference = (ts: number, fmt?: TimeFormatPreference): string => {
+  if (!ts || isNaN(ts) || !isFinite(ts) || ts <= 0) return "--:--:--";
+  const preference = fmt || getGlobalTimeFormat();
+  const d = new Date(ts);
+  if (preference === "24h") {
+    const h = String(d.getHours()).padStart(2, "0");
+    const m = String(d.getMinutes()).padStart(2, "0");
+    const s = String(d.getSeconds()).padStart(2, "0");
+    return `${h}:${m}:${s}`;
+  }
+  return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true });
+};
+
+/**
+ * Normalizes any path to Windows-style backslashes and ensures proper Windows drive/separator formatting.
+ */
+export function formatWindowsPath(path: string): string {
+  if (!path) return "";
+  let p = path.replace(/\//g, "\\");
+  if (p.startsWith("\\\\")) {
+    p = "\\\\" + p.slice(2).replace(/\\+/g, "\\");
+  } else {
+    p = p.replace(/\\+/g, "\\");
+  }
+  return p;
+}
+
+/**
+ * Formats a directory path to fit within a character limit, prioritizing the RIGHT-most (deepest) folder parts
+ * with "..." at the beginning if truncated, as Windows users need to see the specific subfolder name.
+ * e.g. "E:\MEDIUM PRIORITY\DVR CAR CRASHES ETC_H265\2014-05-16 - Mimi Lions Gate"
+ * -> "...\DVR CAR CRASHES ETC_H265\2014-05-16 - Mimi Lions Gate"
+ */
+export function formatFolderDisplay(path: string, maxLength: number = 42): string {
+  if (!path) return "";
+  const winPath = formatWindowsPath(path).replace(/\\+$/, "");
+  if (winPath.length <= maxLength) return winPath;
+
+  const parts = winPath.split("\\").filter(Boolean);
+  if (parts.length <= 1) {
+    return "..." + winPath.slice(-Math.max(10, maxLength - 3));
+  }
+
+  // Build segments from right to left
+  let accumulated = parts[parts.length - 1];
+  for (let i = parts.length - 2; i >= 0; i--) {
+    const nextCandidate = parts[i] + "\\" + accumulated;
+    if (nextCandidate.length + 4 > maxLength) {
+      break;
+    }
+    accumulated = nextCandidate;
+  }
+
+  return "...\\" + accumulated;
+}
+
+/**
+ * Generates a Windows-safe export filename for Stitch DVR config files with version and album names.
+ * Ensures the filename does not exceed Windows MAX_PATH/MAX_FILENAME limits (safe default 210 chars).
+ * If the album names exceed the allowed space, it limits each album name to fit in the allowed space.
+ *
+ * Example output:
+ * "2026-09-27 11_49 Stitch V22.4 - Jane TV, Car DVR, Hawaii Full Vid, Dibea Vacuum, Hawaii 2025, All Albums, Sniper Championships, Win 11 Steam Recordings, Jane's Album, Sumi's Birth.txt"
+ */
+export function generateConfigExportFilename(
+  albums: { name: string }[],
+  version: string = DISPLAY_VERSION,
+  maxTotalLength: number = 210
+): string {
+  const now = new Date();
+  const dateStr = now.toISOString().split('T')[0];
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+
+  // Base prefix: "YYYY-MM-DD HH_MM Stitch V1.0"
+  // Note: We use HH_MM because Windows file systems disallow ":" in filenames,
+  // and browser download handlers sanitize ":" into "_".
+  const verString = version.startsWith("v") || version.startsWith("V") ? version.toUpperCase() : `V${version}`;
+  const basePrefix = `${dateStr} ${hh}_${mm} StitchDVR ${verString}`;
+  const ext = ".txt";
+
+  const rawCleanNames = albums
+    .map(a => (a.name || "").replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+
+  if (rawCleanNames.length === 0) {
+    return `${basePrefix}${ext}`;
+  }
+
+  // Maximum allowed length for the album list portion:
+  // Total filename = basePrefix + " - " + albumString + ext
+  const separator = " - ";
+  const availableForAlbums = maxTotalLength - basePrefix.length - separator.length - ext.length;
+
+  if (availableForAlbums <= 10) {
+    return `${basePrefix}${ext}`;
+  }
+
+  const fullAlbumString = rawCleanNames.join(', ');
+  if (fullAlbumString.length <= availableForAlbums) {
+    return `${basePrefix}${separator}${fullAlbumString}${ext}`;
+  }
+
+  // Album names exceed allowed space: limit each album name to fit in the allowed space
+  // Find the maximum character length cap per individual album name (down to 6 chars for readability)
+  let bestCandidateString = "";
+  const maxNameLen = Math.max(...rawCleanNames.map(n => n.length));
+  for (let cap = maxNameLen; cap >= 6; cap--) {
+    const candidate = rawCleanNames.map(name => {
+      if (name.length <= cap) return name;
+      return name.slice(0, cap).trim();
+    }).join(', ');
+
+    if (candidate.length <= availableForAlbums) {
+      bestCandidateString = candidate;
+      break;
+    }
+  }
+
+  if (bestCandidateString) {
+    return `${basePrefix}${separator}${bestCandidateString}${ext}`;
+  }
+
+  // If even with 3 chars per album there are too many albums to fit all:
+  // include as many albums as possible with "+N more" indicator
+  const selected: string[] = [];
+  for (let i = 0; i < rawCleanNames.length; i++) {
+    const remainingCount = rawCleanNames.length - i - 1;
+    const moreSuffix = remainingCount > 0 ? `, +${remainingCount} more` : "";
+    const testList = [...selected, rawCleanNames[i].slice(0, 15).trim()];
+    const testStr = testList.join(', ') + moreSuffix;
+    if (testStr.length <= availableForAlbums) {
+      selected.push(rawCleanNames[i].slice(0, 15).trim());
+    } else {
+      break;
+    }
+  }
+
+  if (selected.length > 0) {
+    const remainingCount = rawCleanNames.length - selected.length;
+    const moreSuffix = remainingCount > 0 ? `, +${remainingCount} more` : "";
+    const finalAlbumStr = selected.join(', ') + moreSuffix;
+    return `${basePrefix}${separator}${finalAlbumStr}${ext}`;
+  }
+
+  // Fallback to safe slice
+  const truncatedFallback = fullAlbumString.slice(0, availableForAlbums).trim();
+  return `${basePrefix}${separator}${truncatedFallback}${ext}`;
+}
+
+// ============================================================
+// Photo Preload Offset & Dynamic System Auto-Calibration Engine
+// ============================================================
+const DEFAULT_PHOTO_PRELOAD_OFFSET = 500; // 500ms default
+const MIN_PHOTO_PRELOAD_OFFSET = 25;      // 25ms minimum
+const MAX_PHOTO_PRELOAD_OFFSET = 1000;    // 1000ms maximum
+
+let lastMeasuredAvgPhotoLoadTime = 0;
+let measuredPhotoSamplesCount = 0;
+
+export function getPhotoPreloadOffset(): number {
+  if (typeof window === "undefined") return DEFAULT_PHOTO_PRELOAD_OFFSET;
+  const raw = safeLocalStorage.getItem("stitch_dvr_photo_preload_offset");
+  if (!raw) return DEFAULT_PHOTO_PRELOAD_OFFSET;
+  const parsed = parseInt(raw, 10);
+  if (isNaN(parsed)) return DEFAULT_PHOTO_PRELOAD_OFFSET;
+  return Math.max(MIN_PHOTO_PRELOAD_OFFSET, Math.min(MAX_PHOTO_PRELOAD_OFFSET, parsed));
+}
+
+export function isPhotoPreloadOffsetAuto(): boolean {
+  if (typeof window === "undefined") return true;
+  const raw = safeLocalStorage.getItem("stitch_dvr_photo_preload_offset_auto");
+  if (raw === null) return true; // defaults to auto-adjust
+  return raw === "true";
+}
+
+export function setPhotoPreloadOffset(val: number, isManual: boolean = false): void {
+  const clamped = Math.max(MIN_PHOTO_PRELOAD_OFFSET, Math.min(MAX_PHOTO_PRELOAD_OFFSET, Math.round(val)));
+  safeLocalStorage.setItem("stitch_dvr_photo_preload_offset", clamped.toString());
+  if (isManual) {
+    safeLocalStorage.setItem("stitch_dvr_photo_preload_offset_auto", "false");
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("stitch-preload-offset-changed", {
+      detail: { offset: clamped, isAuto: !isManual, avgLoadMs: Math.round(lastMeasuredAvgPhotoLoadTime) }
+    }));
+  }
+}
+
+export function setPhotoPreloadOffsetAuto(enabled: boolean): void {
+  safeLocalStorage.setItem("stitch_dvr_photo_preload_offset_auto", enabled ? "true" : "false");
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("stitch-preload-offset-changed", {
+      detail: { offset: getPhotoPreloadOffset(), isAuto: enabled, avgLoadMs: Math.round(lastMeasuredAvgPhotoLoadTime) }
+    }));
+  }
+}
+
+export function getMeasuredAvgPhotoLoadTime(): number {
+  return lastMeasuredAvgPhotoLoadTime;
+}
+
+/**
+ * Feeds a real measured image decode/load duration into the auto-calibration engine.
+ * Drifts the preload offset up or down smoothly between 25ms and 1000ms based on detected system performance.
+ */
+export function recordPhotoLoadDuration(durationMs: number): void {
+  if (durationMs <= 0 || durationMs > 10000) return;
+  measuredPhotoSamplesCount++;
+  
+  if (lastMeasuredAvgPhotoLoadTime <= 0) {
+    lastMeasuredAvgPhotoLoadTime = durationMs;
+  } else {
+    // Exponential smoothing (70% history, 30% new sample)
+    lastMeasuredAvgPhotoLoadTime = lastMeasuredAvgPhotoLoadTime * 0.7 + durationMs * 0.3;
+  }
+
+  // Only auto-drift if user hasn't overridden with a manual setting
+  if (isPhotoPreloadOffsetAuto()) {
+    const current = getPhotoPreloadOffset();
+    // Provide a 25% safety headroom over raw decode time
+    const targetWithHeadroom = Math.round(Math.min(MAX_PHOTO_PRELOAD_OFFSET, Math.max(MIN_PHOTO_PRELOAD_OFFSET, lastMeasuredAvgPhotoLoadTime * 1.25)));
+    // Drift smoothly towards target
+    const drifted = Math.round(current * 0.82 + targetWithHeadroom * 0.18);
+    const clamped = Math.max(MIN_PHOTO_PRELOAD_OFFSET, Math.min(MAX_PHOTO_PRELOAD_OFFSET, drifted));
+    
+    if (clamped !== current) {
+      safeLocalStorage.setItem("stitch_dvr_photo_preload_offset", clamped.toString());
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("stitch-preload-offset-changed", {
+          detail: { offset: clamped, isAuto: true, avgLoadMs: Math.round(lastMeasuredAvgPhotoLoadTime) }
+        }));
+      }
+    }
+  }
+}
+
+export type DaypartFilter = 'all' | 'dawn' | 'day' | 'dusk' | 'night';
+
+export function isHourMatchingDaypart(hour: number, daypart: DaypartFilter): boolean {
+  if (daypart === 'all') return true;
+  if (daypart === 'dawn') return hour >= 5 && hour <= 8;     // 5:00 AM - 8:59 AM
+  if (daypart === 'day') return hour >= 9 && hour <= 16;     // 9:00 AM - 4:59 PM
+  if (daypart === 'dusk') return hour >= 17 && hour <= 20;   // 5:00 PM - 8:59 PM
+  if (daypart === 'night') return hour >= 21 || hour <= 4;   // 9:00 PM - 4:59 AM
+  return true;
+}
+
+export function isVideoMatchingDaypart(
+  video: { startTime: number },
+  daypart: DaypartFilter
+): boolean {
+  if (daypart === 'all') return true;
+  const h = new Date(video.startTime).getHours();
+  return isHourMatchingDaypart(h, daypart);
+}
+
+export function getDaypartMeta(daypart: DaypartFilter): {
+  label: string;
+  rangeText: string;
+  icon: string;
+} {
+  switch (daypart) {
+    case 'dawn':
+      return { label: 'Dawn', rangeText: '5:00 AM - 8:59 AM', icon: '🌅' };
+    case 'day':
+      return { label: 'Day', rangeText: '9:00 AM - 4:59 PM', icon: '☀️' };
+    case 'dusk':
+      return { label: 'Dusk', rangeText: '5:00 PM - 8:59 PM', icon: '🌆' };
+    case 'night':
+      return { label: 'Night', rangeText: '9:00 PM - 4:59 AM', icon: '🌙' };
+    default:
+      return { label: 'All', rangeText: '12:00 AM - 11:59 PM', icon: '🌐' };
+  }
+}
+
+

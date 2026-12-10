@@ -1,0 +1,1384 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --stitch-min-font-pt: 12pt;
+  --stitch-min-font-px: 16px;
+  --stitch-font-scale: 1.0;
+  --stitch-accent-color: #3b82f6;
+  --stitch-accent-glow: rgba(59, 130, 246, 0.35);
+
+  /* 40 Independent Font Group Scales (All fonts & blocks everywhere) */
+  --font-group-scale-app_title: 1.0;
+  --font-group-scale-top_nav: 1.0;
+  --font-group-scale-status_banner: 1.0;
+  --font-group-scale-source_folders: 1.0;
+  --font-group-scale-hud_datetime: 1.0;
+  --font-group-scale-hud_ageclock: 1.0;
+  --font-group-scale-hud_video_info: 1.0;
+  --font-group-scale-player_transport: 1.0;
+  --font-group-scale-player_play_loop: 1.0;
+  --font-group-scale-player_overlays: 1.0;
+  --font-group-scale-scrub_video_header: 1.0;
+  --font-group-scale-scrub_video_badge: 1.0;
+  --font-group-scale-scrub_footage_header: 1.0;
+  --font-group-scale-scrub_footage_badge: 1.0;
+  --font-group-scale-scrub_footage_ticks: 1.0;
+  --font-group-scale-scrub_album_header: 1.0;
+  --font-group-scale-scrub_album_ticks: 1.0;
+  --font-group-scale-scrub_thumbnail_preview: 1.0;
+  --font-group-scale-sidebar_album_title: 1.0;
+  --font-group-scale-sidebar_album_stats: 1.0;
+  --font-group-scale-sidebar_search: 1.0;
+  --font-group-scale-sidebar_nav_tabs: 1.0;
+  --font-group-scale-sidebar_activity_bar: 1.0;
+  --font-group-scale-sidebar_list_header: 1.0;
+  --font-group-scale-sidebar_items: 1.0;
+  --font-group-scale-sidebar_filters: 1.0;
+  --font-group-scale-list_table_header: 1.0;
+  --font-group-scale-list_table_rows: 1.0;
+  --font-group-scale-list_summary_footer: 1.0;
+  --font-group-scale-album_grid_cards: 1.0;
+  --font-group-scale-modal_headers: 1.0;
+  --font-group-scale-settings_nav_tabs: 1.0;
+  --font-group-scale-settings_section_content: 1.0;
+  --font-group-scale-settings_appearance_cards: 1.0;
+  --font-group-scale-diagnostics_panel: 1.0;
+  --font-group-scale-folder_picker_tree: 1.0;
+  --font-group-scale-sessions_panel: 1.0;
+  --font-group-scale-search_help_shortcuts: 1.0;
+  --font-group-scale-toast_notifications: 1.0;
+  --font-group-scale-general_content: 1.0;
+}
+
+@keyframes stitchPlayheadPulse {
+  0%, 100% {
+    filter: drop-shadow(0 0 var(--playhead-glow-size, 10px) var(--playhead-glow-color, rgba(250, 204, 21, 0.85))) brightness(1.2);
+    opacity: 1;
+  }
+  50% {
+    filter: drop-shadow(0 0 calc(var(--playhead-glow-size, 10px) * 0.3) var(--playhead-glow-color, rgba(250, 204, 21, 0.85))) brightness(0.85);
+    opacity: 0.7;
+  }
+}
+
+@layer base {
+  html {
+    font-size: var(--stitch-root-font-size, 21.3px);
+  }
+  body {
+    @apply bg-zinc-950 text-zinc-50 font-sans antialiased;
+    font-size: 1rem;
+  }
+}
+
+/* ============================================================
+   Global Font Scale Multiplier & System-Wide Minimum Font Size Floor
+   Guarantees that EVERY arbitrary font size class across the entire
+   application:
+   1. Scales seamlessly with the Global Font Scale Multiplier (stitch-font-scale)
+   2. Respects the Minimum Font Size setting floor (stitch-min-font-px / 12pt standard),
+      never dropping below the configured minimum typography floor.
+   ============================================================ */
+.text-\[6px\], [class*="text-[6px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(6 * 1rem / 16)) !important; }
+.text-\[6\.5px\], [class*="text-[6.5px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(6.5 * 1rem / 16)) !important; }
+.text-\[7px\], [class*="text-[7px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(7 * 1rem / 16)) !important; }
+.text-\[7\.5px\], [class*="text-[7.5px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(7.5 * 1rem / 16)) !important; }
+.text-\[8px\], [class*="text-[8px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(8 * 1rem / 16)) !important; }
+.text-\[8\.5px\], [class*="text-[8.5px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(8.5 * 1rem / 16)) !important; }
+.text-\[9px\], [class*="text-[9px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(9 * 1rem / 16)) !important; }
+.text-\[9\.5px\], [class*="text-[9.5px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(9.5 * 1rem / 16)) !important; }
+.text-\[10px\], [class*="text-[10px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(10 * 1rem / 16)) !important; }
+.text-\[10\.5px\], [class*="text-[10.5px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(10.5 * 1rem / 16)) !important; }
+.text-\[11px\], [class*="text-[11px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(11 * 1rem / 16)) !important; }
+.text-\[11\.5px\], [class*="text-[11.5px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(11.5 * 1rem / 16)) !important; }
+.text-\[12px\], [class*="text-[12px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(12 * 1rem / 16)) !important; }
+.text-\[12\.5px\], [class*="text-[12.5px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(12.5 * 1rem / 16)) !important; }
+.text-\[13px\], [class*="text-[13px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(13 * 1rem / 16)) !important; }
+.text-\[13\.5px\], [class*="text-[13.5px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(13.5 * 1rem / 16)) !important; }
+.text-\[14px\], [class*="text-[14px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(14 * 1rem / 16)) !important; }
+.text-\[14\.5px\], [class*="text-[14.5px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(14.5 * 1rem / 16)) !important; }
+.text-\[15px\], [class*="text-[15px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(15 * 1rem / 16)) !important; }
+.text-\[15\.5px\], [class*="text-[15.5px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(15.5 * 1rem / 16)) !important; }
+.text-\[16px\], [class*="text-[16px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(16 * 1rem / 16)) !important; }
+
+/* Sub-rem classes (e.g. text-[0.58rem], text-[0.625rem], text-[0.65rem]) */
+.text-\[0\.5rem\], [class*="text-[0.5rem]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), 0.75rem) !important; }
+.text-\[0\.55rem\], [class*="text-[0.55rem]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), 0.75rem) !important; }
+.text-\[0\.58rem\], [class*="text-[0.58rem]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), 0.75rem) !important; }
+.text-\[0\.6rem\], [class*="text-[0.6rem]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), 0.75rem) !important; }
+.text-\[0\.625rem\], [class*="text-[0.625rem]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), 0.75rem) !important; }
+.text-\[0\.65rem\], [class*="text-[0.65rem]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), 0.75rem) !important; }
+.text-\[0\.7rem\], [class*="text-[0.7rem]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), 0.75rem) !important; }
+
+@media (min-width: 640px) {
+  .sm\:text-\[13px\], [class*="sm:text-[13px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(13 * 1rem / 16)) !important; }
+  .sm\:text-\[12px\], [class*="sm:text-[12px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(12 * 1rem / 16)) !important; }
+  .sm\:text-\[11px\], [class*="sm:text-[11px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(11 * 1rem / 16)) !important; }
+  .sm\:text-\[10px\], [class*="sm:text-[10px]"] { font-size: max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(10 * 1rem / 16)) !important; }
+}
+
+@keyframes flagMarqueeBackAndForth {
+  0%, 20% {
+    transform: translateX(0);
+  }
+  80%, 100% {
+    transform: translateX(var(--marquee-offset, 0px));
+  }
+}
+
+@layer utilities {
+  @keyframes pop-animation {
+    0% { transform: scale(0.8); opacity: 0; }
+    20% { transform: scale(1.1); opacity: 1; }
+    100% { transform: scale(1.0); opacity: 0; }
+  }
+  .animate-pop {
+    animation: pop-animation 0.6s ease-out forwards;
+  }
+}
+
+/* ============================================================
+   40 Independent Font Group Scales (All fonts & blocks everywhere)
+   ============================================================ */
+[data-font-group] {
+  --group-scale: 1.0;
+}
+/* 1. Header & Nav */
+[data-font-group="app_title"] { --group-scale: var(--font-group-scale-app_title, 1.0); }
+[data-font-group="top_nav"] { --group-scale: var(--font-group-scale-top_nav, 1.0); }
+[data-font-group="status_banner"] { --group-scale: var(--font-group-scale-status_banner, 1.0); }
+[data-font-group="source_folders"] { --group-scale: var(--font-group-scale-source_folders, 1.0); }
+
+/* 2. Video Player & Overlays */
+[data-font-group="hud_datetime"] { --group-scale: var(--font-group-scale-hud_datetime, 1.0); }
+[data-font-group="hud_ageclock"] { --group-scale: var(--font-group-scale-hud_ageclock, 1.0); }
+[data-font-group="hud_video_info"] { --group-scale: var(--font-group-scale-hud_video_info, 1.0); }
+[data-font-group="player_transport"] { --group-scale: var(--font-group-scale-player_transport, 1.0); }
+[data-font-group="player_play_loop"] { --group-scale: var(--font-group-scale-player_play_loop, 1.0); }
+[data-font-group="player_overlays"] { --group-scale: var(--font-group-scale-player_overlays, 1.0); }
+
+/* 3. Scrubbers & Timelines */
+[data-font-group="scrub_video_header"] { --group-scale: var(--font-group-scale-scrub_video_header, 1.0); }
+[data-font-group="scrub_video_badge"] { --group-scale: var(--font-group-scale-scrub_video_badge, 1.0); }
+[data-font-group="scrub_footage_header"] { --group-scale: var(--font-group-scale-scrub_footage_header, 1.0); }
+[data-font-group="scrub_footage_badge"] { --group-scale: var(--font-group-scale-scrub_footage_badge, 1.0); }
+[data-font-group="scrub_footage_ticks"] { --group-scale: var(--font-group-scale-scrub_footage_ticks, 1.0); }
+[data-font-group="scrub_album_header"] { --group-scale: var(--font-group-scale-scrub_album_header, 1.0); }
+[data-font-group="scrub_album_ticks"] { --group-scale: var(--font-group-scale-scrub_album_ticks, 1.0); }
+[data-font-group="scrub_thumbnail_preview"] { --group-scale: var(--font-group-scale-scrub_thumbnail_preview, 1.0); }
+
+/* 4. Sidebar Calendar & Search */
+[data-font-group="sidebar_album_title"] { --group-scale: var(--font-group-scale-sidebar_album_title, 1.0); }
+[data-font-group="sidebar_album_stats"] { --group-scale: var(--font-group-scale-sidebar_album_stats, 1.0); }
+[data-font-group="sidebar_search"] { --group-scale: var(--font-group-scale-sidebar_search, 1.0); }
+[data-font-group="sidebar_nav_tabs"] { --group-scale: var(--font-group-scale-sidebar_nav_tabs, 1.0); }
+[data-font-group="sidebar_activity_bar"] { --group-scale: var(--font-group-scale-sidebar_activity_bar, 1.0); }
+[data-font-group="sidebar_list_header"] { --group-scale: var(--font-group-scale-sidebar_list_header, 1.0); }
+[data-font-group="sidebar_items"] { --group-scale: var(--font-group-scale-sidebar_items, 1.0); }
+[data-font-group="sidebar_filters"] { --group-scale: var(--font-group-scale-sidebar_filters, 1.0); }
+
+/* 5. Detailed List View & Albums */
+[data-font-group="list_table_header"] { --group-scale: var(--font-group-scale-list_table_header, 1.0); }
+[data-font-group="list_table_rows"] { --group-scale: var(--font-group-scale-list_table_rows, 1.0); }
+[data-font-group="list_summary_footer"] { --group-scale: var(--font-group-scale-list_summary_footer, 1.0); }
+[data-font-group="album_grid_cards"] { --group-scale: var(--font-group-scale-album_grid_cards, 1.0); }
+
+/* 6. Modals & Dialogs */
+[data-font-group="modal_headers"] { --group-scale: var(--font-group-scale-modal_headers, 1.0); }
+[data-font-group="settings_nav_tabs"] { --group-scale: var(--font-group-scale-settings_nav_tabs, 1.0); }
+[data-font-group="settings_section_content"] { --group-scale: var(--font-group-scale-settings_section_content, 1.0); }
+[data-font-group="settings_appearance_cards"] { --group-scale: var(--font-group-scale-settings_appearance_cards, 1.0); }
+[data-font-group="diagnostics_panel"] { --group-scale: var(--font-group-scale-diagnostics_panel, 1.0); }
+[data-font-group="folder_picker_tree"] { --group-scale: var(--font-group-scale-folder_picker_tree, 1.0); }
+[data-font-group="sessions_panel"] { --group-scale: var(--font-group-scale-sessions_panel, 1.0); }
+[data-font-group="search_help_shortcuts"] { --group-scale: var(--font-group-scale-search_help_shortcuts, 1.0); }
+
+/* 7. System & Universal Fallback */
+[data-font-group="toast_notifications"] { --group-scale: var(--font-group-scale-toast_notifications, 1.0); }
+[data-font-group="general_content"] { --group-scale: var(--font-group-scale-general_content, 1.0); }
+
+/* Apply group scale and ensure minimum font size standard (12pt / 16px) */
+[data-font-group] {
+  zoom: var(--group-scale, 1.0);
+}
+
+@supports not (zoom: 1) {
+  [data-font-group] {
+    font-size: calc(1rem * var(--group-scale, 1.0));
+  }
+}
+
+/* ============================================================
+   Adaptive Responsive Left Panel (CalendarSidebar)
+   Automatically reduces font sizes, icon dimensions, and paddings
+   as the panel width decreases, guaranteeing that text always stays
+   strictly within boxes and buttons without extending beyond bounds.
+   As user expands width back out, font sizes scale gracefully back to normal.
+   ============================================================ */
+.stitch-adaptive-sidebar {
+  --sidebar-adaptive-scale: 1.0;
+  box-sizing: border-box;
+}
+
+/* Ensure data-font-group inside adaptive sidebar uses font-size scaling instead of zoom */
+.stitch-adaptive-sidebar [data-font-group] {
+  zoom: 1 !important;
+}
+
+/* Base adaptive typography rules for all text classes inside left sidebar (minimum font size 8px / font 8) */
+.stitch-adaptive-sidebar .text-xs,
+.stitch-adaptive-sidebar [class*="text-xs"],
+.stitch-adaptive-sidebar span.text-xs,
+.stitch-adaptive-sidebar button.text-xs,
+.stitch-adaptive-sidebar div.text-xs,
+.stitch-adaptive-sidebar a.text-xs {
+  font-size: max(8px, calc(11.5px * var(--sidebar-adaptive-scale, 1.0))) !important;
+  line-height: 1.25 !important;
+}
+
+.stitch-adaptive-sidebar .text-sm,
+.stitch-adaptive-sidebar [class*="text-sm"],
+.stitch-adaptive-sidebar span.text-sm,
+.stitch-adaptive-sidebar button.text-sm,
+.stitch-adaptive-sidebar div.text-sm {
+  font-size: max(8px, calc(13px * var(--sidebar-adaptive-scale, 1.0))) !important;
+  line-height: 1.25 !important;
+}
+
+.stitch-adaptive-sidebar .text-base,
+.stitch-adaptive-sidebar [class*="text-base"] {
+  font-size: max(8px, calc(14px * var(--sidebar-adaptive-scale, 1.0))) !important;
+  line-height: 1.25 !important;
+}
+
+.stitch-adaptive-sidebar .text-lg,
+.stitch-adaptive-sidebar [class*="text-lg"] {
+  font-size: max(8px, calc(15px * var(--sidebar-adaptive-scale, 1.0))) !important;
+  line-height: 1.25 !important;
+}
+
+.stitch-adaptive-sidebar .text-xl,
+.stitch-adaptive-sidebar [class*="text-xl"] {
+  font-size: max(8px, calc(17px * var(--sidebar-adaptive-scale, 1.0))) !important;
+  line-height: 1.25 !important;
+}
+
+.stitch-adaptive-sidebar .text-\[10px\],
+.stitch-adaptive-sidebar [class*="text-[10px]"],
+.stitch-adaptive-sidebar span.text-\[10px\],
+.stitch-adaptive-sidebar button.text-\[10px\] {
+  font-size: max(8px, calc(10px * var(--sidebar-adaptive-scale, 1.0))) !important;
+  line-height: 1.2 !important;
+}
+
+.stitch-adaptive-sidebar .text-\[9px\],
+.stitch-adaptive-sidebar [class*="text-[9px]"],
+.stitch-adaptive-sidebar span.text-\[9px\] {
+  font-size: max(8px, calc(9px * var(--sidebar-adaptive-scale, 1.0))) !important;
+  line-height: 1.2 !important;
+}
+
+.stitch-adaptive-sidebar .text-\[11px\],
+.stitch-adaptive-sidebar [class*="text-[11px]"] {
+  font-size: max(8px, calc(11px * var(--sidebar-adaptive-scale, 1.0))) !important;
+  line-height: 1.2 !important;
+}
+
+.stitch-adaptive-sidebar .text-\[12px\],
+.stitch-adaptive-sidebar [class*="text-[12px]"] {
+  font-size: max(8px, calc(12px * var(--sidebar-adaptive-scale, 1.0))) !important;
+  line-height: 1.2 !important;
+}
+
+.stitch-adaptive-sidebar input {
+  font-size: max(8px, calc(11.5px * var(--sidebar-adaptive-scale, 1.0))) !important;
+}
+
+/* Scaled Icons inside Adaptive Sidebar */
+.stitch-adaptive-sidebar svg.w-3\.5,
+.stitch-adaptive-sidebar svg.h-3\.5,
+.stitch-adaptive-sidebar [class*="w-3.5"] > svg,
+.stitch-adaptive-sidebar svg[class*="w-3.5"],
+.stitch-adaptive-sidebar svg[class*="h-3.5"] {
+  width: calc(14px * var(--sidebar-adaptive-scale, 1.0)) !important;
+  height: calc(14px * var(--sidebar-adaptive-scale, 1.0)) !important;
+  min-width: calc(9px * var(--sidebar-adaptive-scale, 1.0)) !important;
+}
+
+.stitch-adaptive-sidebar svg.w-3,
+.stitch-adaptive-sidebar svg.h-3,
+.stitch-adaptive-sidebar svg[class*="w-3"],
+.stitch-adaptive-sidebar svg[class*="h-3"] {
+  width: calc(12px * var(--sidebar-adaptive-scale, 1.0)) !important;
+  height: calc(12px * var(--sidebar-adaptive-scale, 1.0)) !important;
+  min-width: calc(8px * var(--sidebar-adaptive-scale, 1.0)) !important;
+}
+
+.stitch-adaptive-sidebar svg.w-2\.5,
+.stitch-adaptive-sidebar svg.h-2\.5,
+.stitch-adaptive-sidebar svg[class*="w-2.5"],
+.stitch-adaptive-sidebar svg[class*="h-2.5"] {
+  width: calc(10px * var(--sidebar-adaptive-scale, 1.0)) !important;
+  height: calc(10px * var(--sidebar-adaptive-scale, 1.0)) !important;
+}
+
+.stitch-adaptive-sidebar svg.w-4,
+.stitch-adaptive-sidebar svg.h-4,
+.stitch-adaptive-sidebar svg[class*="w-4"],
+.stitch-adaptive-sidebar svg[class*="h-4"] {
+  width: calc(16px * var(--sidebar-adaptive-scale, 1.0)) !important;
+  height: calc(16px * var(--sidebar-adaptive-scale, 1.0)) !important;
+  min-width: calc(11px * var(--sidebar-adaptive-scale, 1.0)) !important;
+}
+
+/* Adaptive button padding and gaps to gracefully accommodate cramped space */
+.stitch-adaptive-sidebar .adaptive-btn-row > button {
+  padding-left: calc(6px * var(--sidebar-adaptive-scale, 1.0)) !important;
+  padding-right: calc(6px * var(--sidebar-adaptive-scale, 1.0)) !important;
+  gap: calc(4px * var(--sidebar-adaptive-scale, 1.0)) !important;
+}
+
+.stitch-adaptive-sidebar .adaptive-4col-row > button {
+  padding-left: calc(3px * var(--sidebar-adaptive-scale, 1.0)) !important;
+  padding-right: calc(3px * var(--sidebar-adaptive-scale, 1.0)) !important;
+  gap: calc(2px * var(--sidebar-adaptive-scale, 1.0)) !important;
+}
+
+/* Containment guards: elements inside buttons/cards cannot extend beyond bounds */
+.stitch-adaptive-sidebar button {
+  max-width: 100%;
+  min-width: 0 !important;
+}
+
+.stitch-adaptive-sidebar button span.truncate,
+.stitch-adaptive-sidebar span.truncate {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stitch-adaptive-sidebar .font-mono,
+.stitch-adaptive-sidebar [class*="font-mono"] {
+  font-size: max(8px, calc(11px * var(--sidebar-adaptive-scale, 1.0))) !important;
+}
+
+.stitch-adaptive-sidebar h2,
+.stitch-adaptive-sidebar h3,
+.stitch-adaptive-sidebar h4,
+.stitch-adaptive-sidebar label {
+  font-size: max(8px, calc(13px * var(--sidebar-adaptive-scale, 1.0))) !important;
+  line-height: 1.25 !important;
+}
+
+/* ============================================================
+   Font Wheel Zoom Unlocked State (Clean, Silent & Seamless)
+   No intrusive red boxes or color changes on hover.
+   ============================================================ */
+.font-zoom-unlocked {
+  /* Unlocked state operates silently without intrusive red highlights or borders */
+}
+
+/* ============================================================
+   THEMES: DavidSunshine867 (Glow Edition)
+   Special Glow Effects & Extra Animations
+   ============================================================ */
+@keyframes ds867GlowPulse {
+  0%, 100% {
+    box-shadow: 0 0 12px rgba(34, 197, 94, 0.7), 0 0 24px rgba(21, 128, 61, 0.4), 0 0 4px rgba(255, 107, 0, 0.4);
+    border-color: rgba(34, 197, 94, 0.85);
+  }
+  33% {
+    box-shadow: 0 0 16px rgba(255, 107, 0, 0.8), 0 0 30px rgba(255, 0, 0, 0.5), 0 0 6px rgba(34, 197, 94, 0.6);
+    border-color: rgba(255, 107, 0, 0.9);
+  }
+  66% {
+    box-shadow: 0 0 18px rgba(255, 0, 0, 0.8), 0 0 32px rgba(34, 197, 94, 0.6), 0 0 6px rgba(255, 107, 0, 0.7);
+    border-color: rgba(255, 0, 0, 0.9);
+  }
+}
+
+@keyframes ds867ButtonHoverPulse {
+  0%, 100% {
+    box-shadow: 0 0 12px rgba(34, 197, 94, 0.85), 0 0 24px rgba(34, 197, 94, 0.45), inset 0 0 6px rgba(74, 222, 128, 0.35) !important;
+    border-color: #4ade80 !important;
+    transform: translateY(-0.5px);
+  }
+  50% {
+    box-shadow: 0 0 24px rgba(74, 222, 128, 1), 0 0 45px rgba(34, 197, 94, 0.85), inset 0 0 10px rgba(74, 222, 128, 0.6) !important;
+    border-color: #22c55e !important;
+    transform: translateY(-1px);
+  }
+}
+
+@keyframes ds867ShimmerBar {
+  0% {
+    background-position: 200% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes ds867ScrubNeedle {
+  0%, 100% {
+    filter: drop-shadow(0 0 6px #22c55e) drop-shadow(0 0 14px #15803d);
+    transform: scale(1);
+  }
+  50% {
+    filter: drop-shadow(0 0 10px #ff6b00) drop-shadow(0 0 20px #ff0000);
+    transform: scale(1.08);
+  }
+}
+
+@keyframes ds867TextGlow {
+  0%, 100% {
+    text-shadow: 0 0 8px rgba(34, 197, 94, 0.9), 0 0 16px rgba(21, 128, 61, 0.5);
+  }
+  50% {
+    text-shadow: 0 0 12px rgba(255, 107, 0, 0.95), 0 0 22px rgba(255, 0, 0, 0.7);
+  }
+}
+
+@keyframes ds867Rays {
+  0% {
+    background-position: 0% 0%;
+  }
+  50% {
+    background-position: 100% 100%;
+  }
+  100% {
+    background-position: 0% 0%;
+  }
+}
+
+.theme-davidsunshine867,
+.theme-davidsunshine868,
+[data-theme="davidsunshine867"],
+[data-theme="davidsunshine868"],
+[data-theme*="davidsunshine"] {
+  background-color: #090d0b !important;
+  color: #ffffff !important;
+}
+
+.theme-davidsunshine867 body,
+.theme-davidsunshine868 body,
+[data-theme*="davidsunshine"] body {
+  background-color: #090d0b !important;
+  color: #ffffff !important;
+}
+
+.theme-davidsunshine867 .bg-zinc-950,
+.theme-davidsunshine868 .bg-zinc-950,
+[data-theme*="davidsunshine"] .bg-zinc-950 {
+  background-color: #050806 !important;
+}
+
+.theme-davidsunshine867 .bg-zinc-900,
+.theme-davidsunshine868 .bg-zinc-900,
+[data-theme*="davidsunshine"] .bg-zinc-900 {
+  background-color: #0d1511 !important;
+}
+
+.theme-davidsunshine867 .bg-zinc-850,
+.theme-davidsunshine868 .bg-zinc-850,
+[data-theme*="davidsunshine"] .bg-zinc-850 {
+  background-color: #121c16 !important;
+}
+
+.theme-davidsunshine867 .bg-zinc-800,
+.theme-davidsunshine868 .bg-zinc-800,
+[data-theme*="davidsunshine"] .bg-zinc-800 {
+  background-color: #17241b !important;
+}
+
+.theme-davidsunshine867 .border-zinc-800,
+.theme-davidsunshine867 .border-zinc-850,
+.theme-davidsunshine867 .border-zinc-700,
+.theme-davidsunshine868 .border-zinc-800,
+.theme-davidsunshine868 .border-zinc-850,
+.theme-davidsunshine868 .border-zinc-700,
+[data-theme*="davidsunshine"] .border-zinc-800,
+[data-theme*="davidsunshine"] .border-zinc-850,
+[data-theme*="davidsunshine"] .border-zinc-700 {
+  border-color: #1e3a2b !important;
+  transition: border-color 0.3s ease, box-shadow 0.3s ease;
+}
+
+[data-theme*="davidsunshine"] .border-zinc-800:hover,
+[data-theme*="davidsunshine"] .border-zinc-700:hover {
+  border-color: #22c55e !important;
+  box-shadow: 0 0 14px rgba(34, 197, 94, 0.35), 0 0 2px rgba(255, 107, 0, 0.4) !important;
+}
+
+/* Popups & Modals Neon Green Glow for DavidSunshine Themes */
+.theme-davidsunshine867 div[class*="fixed"] > div,
+.theme-davidsunshine868 div[class*="fixed"] > div,
+[data-theme*="davidsunshine"] div[class*="fixed"] > div,
+[data-theme*="davidsunshine"] .modal-content,
+[data-theme*="davidsunshine"] [role="dialog"] {
+  box-shadow: 0 0 30px rgba(34, 197, 94, 0.6), 0 0 65px rgba(34, 197, 94, 0.25), inset 0 0 20px rgba(34, 197, 94, 0.15) !important;
+  border: 1px solid rgba(34, 197, 94, 0.8) !important;
+}
+
+/* Pulsating Neon Green Processing Animation (Album Scanning, Diag Text Printing, Tree Scanning) */
+@keyframes dsProcessingGlow {
+  0%, 100% {
+    box-shadow: 0 0 28px rgba(34, 197, 94, 0.65), 0 0 55px rgba(34, 197, 94, 0.3), inset 0 0 22px rgba(34, 197, 94, 0.2) !important;
+    border-color: #22c55e !important;
+  }
+  50% {
+    box-shadow: 0 0 52px rgba(74, 222, 128, 0.95), 0 0 105px rgba(34, 197, 94, 0.7), 0 0 25px rgba(255, 107, 0, 0.8), inset 0 0 45px rgba(34, 197, 94, 0.45) !important;
+    border-color: #4ade80 !important;
+  }
+}
+
+.theme-davidsunshine867 .ds-processing-modal,
+.theme-davidsunshine868 .ds-processing-modal,
+[data-theme*="davidsunshine"] .ds-processing-modal,
+[data-theme*="davidsunshine"] div[class*="fixed"] > div:has(.animate-spin),
+[data-theme*="davidsunshine"] div[class*="fixed"] > div:has(.animate-pulse) {
+  animation: dsProcessingGlow 1.5s infinite ease-in-out !important;
+}
+
+/* Primary CTAs & Buttons in DavidSunshine867 (Glow): Clean when idle, ONLY glow & pulsate green on mouse over (hover) */
+.theme-davidsunshine867 button,
+.theme-davidsunshine868 button,
+[data-theme*="davidsunshine"] button,
+.theme-davidsunshine867 button:not(:hover),
+.theme-davidsunshine868 button:not(:hover),
+[data-theme*="davidsunshine"] button:not(:hover),
+.theme-davidsunshine867 [role="button"]:not(:hover),
+.theme-davidsunshine868 [role="button"]:not(:hover),
+[data-theme*="davidsunshine"] [role="button"]:not(:hover) {
+  box-shadow: none !important;
+  animation: none !important;
+  text-shadow: none !important;
+}
+
+.theme-davidsunshine867 .bg-blue-600,
+.theme-davidsunshine868 .bg-blue-600,
+[data-theme*="davidsunshine"] .bg-blue-600,
+.theme-davidsunshine867 .bg-emerald-600,
+.theme-davidsunshine868 .bg-emerald-600,
+[data-theme*="davidsunshine"] .bg-emerald-600 {
+  background: #15803d !important;
+  color: #ffffff !important;
+  font-weight: 600 !important;
+  box-shadow: none !important;
+  animation: none !important;
+  transition: all 0.2s ease-in-out !important;
+}
+
+.theme-davidsunshine867 button:hover,
+.theme-davidsunshine868 button:hover,
+[data-theme*="davidsunshine"] button:hover,
+.theme-davidsunshine867 [role="button"]:hover,
+.theme-davidsunshine868 [role="button"]:hover,
+[data-theme*="davidsunshine"] [role="button"]:hover {
+  border-color: #22c55e !important;
+  animation: ds867ButtonHoverPulse 1.4s infinite ease-in-out !important;
+}
+
+.theme-davidsunshine867 .bg-blue-600:hover,
+.theme-davidsunshine868 .bg-blue-600:hover,
+[data-theme*="davidsunshine"] .bg-blue-600:hover,
+.theme-davidsunshine867 .bg-emerald-600:hover,
+.theme-davidsunshine868 .bg-emerald-600:hover,
+[data-theme*="davidsunshine"] .bg-emerald-600:hover {
+  background: linear-gradient(135deg, #22c55e, #16a34a) !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  border-color: #4ade80 !important;
+  animation: ds867ButtonHoverPulse 1.4s infinite ease-in-out !important;
+}
+
+.theme-davidsunshine867 .text-blue-400,
+.theme-davidsunshine868 .text-blue-400,
+[data-theme*="davidsunshine"] .text-blue-400,
+.theme-davidsunshine867 .text-emerald-400,
+.theme-davidsunshine868 .text-emerald-400,
+[data-theme*="davidsunshine"] .text-emerald-400 {
+  color: #4ade80 !important;
+  text-shadow: 0 0 8px rgba(34, 197, 94, 0.5);
+}
+
+/* Header animated top shimmer bar for DS867 (Tapered subtle glow in background under buttons & library) */
+.theme-davidsunshine867 header,
+.theme-davidsunshine868 header,
+[data-theme*="davidsunshine"] header,
+.theme-davidsunshine867 .ds867-header-glow,
+.theme-davidsunshine868 .ds867-header-glow,
+[data-theme*="davidsunshine"] .ds867-header-glow {
+  position: relative;
+  border-bottom: 1px solid rgba(34, 197, 94, 0.25) !important;
+  box-shadow: none !important;
+  z-index: 5;
+}
+
+/* Ensure all buttons and elements inside header are strictly ON TOP of the glow */
+.theme-davidsunshine867 header > *,
+.theme-davidsunshine868 header > *,
+[data-theme*="davidsunshine"] header > *,
+.theme-davidsunshine867 header button,
+.theme-davidsunshine868 header button,
+[data-theme*="davidsunshine"] header button,
+.theme-davidsunshine867 header [data-font-group],
+.theme-davidsunshine868 header [data-font-group],
+[data-theme*="davidsunshine"] header [data-font-group] {
+  position: relative;
+  z-index: 10 !important;
+}
+
+/* Animated multi-color glow layer flowing rightward in lockstep with the line */
+.theme-davidsunshine867 header::before,
+.theme-davidsunshine868 header::before,
+[data-theme*="davidsunshine"] header::before,
+.theme-davidsunshine867 .ds867-header-glow::before,
+.theme-davidsunshine868 .ds867-header-glow::before,
+[data-theme*="davidsunshine"] .ds867-header-glow::before {
+  content: "";
+  position: absolute;
+  bottom: -7px;
+  left: 0;
+  right: 0;
+  height: 14px;
+  background: linear-gradient(90deg, #22c55e, #15803d, #ff6b00, #ff0000, #ff6b00, #15803d, #22c55e);
+  background-size: 200% 100%;
+  animation: ds867ShimmerBar 16s infinite linear;
+  filter: blur(7px) saturate(2) brightness(1.65);
+  opacity: 0.85;
+  z-index: 0 !important;
+  pointer-events: none;
+}
+
+/* Sharp foreground line flowing rightward in lockstep */
+.theme-davidsunshine867 header::after,
+.theme-davidsunshine868 header::after,
+[data-theme*="davidsunshine"] header::after,
+.theme-davidsunshine867 .ds867-header-glow::after,
+.theme-davidsunshine868 .ds867-header-glow::after,
+[data-theme*="davidsunshine"] .ds867-header-glow::after {
+  content: "";
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, #22c55e, #15803d, #ff6b00, #ff0000, #ff6b00, #15803d, #22c55e);
+  background-size: 200% 100%;
+  animation: ds867ShimmerBar 16s infinite linear;
+  box-shadow: 0 0 3px rgba(255, 255, 255, 0.4) !important;
+  z-index: 1 !important;
+  pointer-events: none;
+}
+
+/* Timeline scrub handles & active markers */
+[data-theme="davidsunshine867"] .scrub-handle,
+[data-theme="davidsunshine867"] .timeline-needle,
+[data-theme="davidsunshine867"] .playhead-marker {
+  animation: ds867ScrubNeedle 2.5s infinite ease-in-out;
+  box-shadow: 0 0 10px #22c55e, 0 0 20px #ff6b00, 0 0 30px #ff0000 !important;
+}
+
+/* Glowing text & emblem badges */
+.ds867-glow-text,
+[data-theme="davidsunshine867"] .ds867-glow-text {
+  animation: ds867TextGlow 3s infinite ease-in-out;
+  color: #4ade80 !important;
+  font-weight: 700 !important;
+}
+
+.ds867-glow-badge,
+[data-theme="davidsunshine867"] .ds867-glow-badge {
+  background: linear-gradient(135deg, rgba(34, 197, 94, 0.25), rgba(255, 107, 0, 0.25), rgba(255, 0, 0, 0.25)) !important;
+  border: 1px solid rgba(34, 197, 94, 0.7) !important;
+  box-shadow: 0 0 12px rgba(34, 197, 94, 0.5), inset 0 0 6px rgba(255, 107, 0, 0.4) !important;
+  color: #ffffff !important;
+  animation: ds867GlowPulse 4s infinite ease-in-out;
+}
+
+/* Custom glowing scrollbars for DS867 */
+[data-theme="davidsunshine867"] ::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #22c55e, #15803d) !important;
+  border-radius: 4px;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.6);
+}
+
+[data-theme="davidsunshine867"] ::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #ff6b00, #ff0000) !important;
+  box-shadow: 0 0 12px rgba(255, 107, 0, 0.8);
+}
+
+/* ============================================================
+   THEMES: Studio Light Mode (Medium Grey Canvas)
+   ============================================================ */
+.theme-studio-light,
+[data-theme="studio-light"] {
+  background-color: #f8fafc !important;
+  color: #0f172a !important;
+}
+
+.theme-studio-light body,
+[data-theme="studio-light"] body {
+  background-color: #f8fafc !important;
+  color: #0f172a !important;
+}
+
+.theme-studio-light .bg-black,
+[data-theme="studio-light"] .bg-black {
+  background-color: #4b5563 !important; /* Medium Grey Viewport Canvas */
+}
+
+.theme-studio-light .bg-zinc-950,
+[data-theme="studio-light"] .bg-zinc-950 {
+  background-color: #f1f5f9 !important;
+}
+
+.theme-studio-light .bg-zinc-900,
+[data-theme="studio-light"] .bg-zinc-900 {
+  background-color: #ffffff !important;
+}
+
+.theme-studio-light .bg-zinc-850,
+[data-theme="studio-light"] .bg-zinc-850 {
+  background-color: #f8fafc !important;
+}
+
+.theme-studio-light .bg-zinc-800,
+[data-theme="studio-light"] .bg-zinc-800 {
+  background-color: #e2e8f0 !important;
+}
+
+.theme-studio-light .bg-zinc-800\/50,
+[data-theme="studio-light"] .bg-zinc-800\/50,
+.theme-studio-light .bg-zinc-900\/90,
+[data-theme="studio-light"] .bg-zinc-900\/90 {
+  background-color: #f1f5f9 !important;
+}
+
+.theme-studio-light .border-zinc-800,
+.theme-studio-light .border-zinc-850,
+.theme-studio-light .border-zinc-700,
+[data-theme="studio-light"] .border-zinc-800,
+[data-theme="studio-light"] .border-zinc-850,
+[data-theme="studio-light"] .border-zinc-700 {
+  border-color: #cbd5e1 !important;
+}
+
+.theme-studio-light .text-white,
+.theme-studio-light .text-zinc-50,
+.theme-studio-light .text-zinc-100,
+.theme-studio-light .text-zinc-200,
+[data-theme="studio-light"] .text-white,
+[data-theme="studio-light"] .text-zinc-50,
+[data-theme="studio-light"] .text-zinc-100,
+[data-theme="studio-light"] .text-zinc-200 {
+  color: #0f172a !important;
+}
+
+.theme-studio-light .text-zinc-300,
+.theme-studio-light .text-zinc-400,
+[data-theme="studio-light"] .text-zinc-300,
+[data-theme="studio-light"] .text-zinc-400 {
+  color: #334155 !important;
+}
+
+.theme-studio-light .text-zinc-500,
+[data-theme="studio-light"] .text-zinc-500 {
+  color: #64748b !important;
+}
+
+/* ============================================================
+   THEMES: Nordic Frost (Light Slate Blue)
+   ============================================================ */
+.theme-nordic-frost,
+[data-theme="nordic-frost"] {
+  background-color: #f0f4f8 !important;
+  color: #0f172a !important;
+}
+.theme-nordic-frost body,
+[data-theme="nordic-frost"] body {
+  background-color: #f0f4f8 !important;
+  color: #0f172a !important;
+}
+.theme-nordic-frost .bg-black,
+[data-theme="nordic-frost"] .bg-black {
+  background-color: #334155 !important; /* Glacier Medium Slate Canvas */
+}
+.theme-nordic-frost .bg-zinc-950,
+[data-theme="nordic-frost"] .bg-zinc-950 {
+  background-color: #e2e8f0 !important;
+}
+.theme-nordic-frost .bg-zinc-900,
+[data-theme="nordic-frost"] .bg-zinc-900 {
+  background-color: #ffffff !important;
+}
+.theme-nordic-frost .bg-zinc-800,
+[data-theme="nordic-frost"] .bg-zinc-800 {
+  background-color: #cbd5e1 !important;
+}
+.theme-nordic-frost .border-zinc-800,
+.theme-nordic-frost .border-zinc-850,
+[data-theme="nordic-frost"] .border-zinc-800,
+[data-theme="nordic-frost"] .border-zinc-850 {
+  border-color: #cbd5e1 !important;
+}
+
+/* ============================================================
+   THEMES: Warm Sandstone (Light Ivory Cream)
+   ============================================================ */
+.theme-warm-sandstone,
+[data-theme="warm-sandstone"] {
+  background-color: #fbf9f5 !important;
+  color: #1c1917 !important;
+}
+.theme-warm-sandstone body,
+[data-theme="warm-sandstone"] body {
+  background-color: #fbf9f5 !important;
+  color: #1c1917 !important;
+}
+.theme-warm-sandstone .bg-black,
+[data-theme="warm-sandstone"] .bg-black {
+  background-color: #44403c !important; /* Warm Stone Canvas */
+}
+.theme-warm-sandstone .bg-zinc-950,
+[data-theme="warm-sandstone"] .bg-zinc-950 {
+  background-color: #f3f0e8 !important;
+}
+.theme-warm-sandstone .bg-zinc-900,
+[data-theme="warm-sandstone"] .bg-zinc-900 {
+  background-color: #ffffff !important;
+}
+.theme-warm-sandstone .bg-zinc-800,
+[data-theme="warm-sandstone"] .bg-zinc-800 {
+  background-color: #e7e5e4 !important;
+}
+.theme-warm-sandstone .border-zinc-800,
+.theme-warm-sandstone .border-zinc-850,
+[data-theme="warm-sandstone"] .border-zinc-800,
+[data-theme="warm-sandstone"] .border-zinc-850 {
+  border-color: #d6d3d1 !important;
+}
+
+/* ============================================================
+   THEMES: Paper Crisp (Light Document Mode)
+   ============================================================ */
+.theme-paper-crisp,
+[data-theme="paper-crisp"] {
+  background-color: #ffffff !important;
+  color: #000000 !important;
+}
+.theme-paper-crisp body,
+[data-theme="paper-crisp"] body {
+  background-color: #ffffff !important;
+  color: #000000 !important;
+}
+.theme-paper-crisp .bg-black,
+[data-theme="paper-crisp"] .bg-black {
+  background-color: #374151 !important; /* Neutral Grey Viewport Canvas */
+}
+.theme-paper-crisp .bg-zinc-950,
+[data-theme="paper-crisp"] .bg-zinc-950 {
+  background-color: #f3f4f6 !important;
+}
+.theme-paper-crisp .bg-zinc-900,
+[data-theme="paper-crisp"] .bg-zinc-900 {
+  background-color: #ffffff !important;
+}
+.theme-paper-crisp .bg-zinc-800,
+[data-theme="paper-crisp"] .bg-zinc-800 {
+  background-color: #e5e7eb !important;
+}
+.theme-paper-crisp .border-zinc-800,
+.theme-paper-crisp .border-zinc-850,
+[data-theme="paper-crisp"] .border-zinc-800,
+[data-theme="paper-crisp"] .border-zinc-850 {
+  border-color: #d1d5db !important;
+}
+
+/* ============================================================
+   THEMES: Cyberpunk 2077
+   ============================================================ */
+.theme-cyberpunk,
+[data-theme="cyberpunk"] {
+  background-color: #080414 !important;
+  color: #e0f7fa !important;
+}
+.theme-cyberpunk body,
+[data-theme="cyberpunk"] body {
+  background-color: #080414 !important;
+  color: #e0f7fa !important;
+}
+.theme-cyberpunk .bg-zinc-950,
+[data-theme="cyberpunk"] .bg-zinc-950 {
+  background-color: #0d0221 !important;
+}
+.theme-cyberpunk .bg-zinc-900,
+[data-theme="cyberpunk"] .bg-zinc-900 {
+  background-color: #140a2e !important;
+}
+.theme-cyberpunk .bg-zinc-850,
+[data-theme="cyberpunk"] .bg-zinc-850 {
+  background-color: #1b0f3e !important;
+}
+.theme-cyberpunk .bg-zinc-800,
+[data-theme="cyberpunk"] .bg-zinc-800 {
+  background-color: #241452 !important;
+}
+.theme-cyberpunk .border-zinc-800,
+.theme-cyberpunk .border-zinc-850,
+.theme-cyberpunk .border-zinc-700,
+[data-theme="cyberpunk"] .border-zinc-800,
+[data-theme="cyberpunk"] .border-zinc-850,
+[data-theme="cyberpunk"] .border-zinc-700 {
+  border-color: #ff007f !important;
+  box-shadow: 0 0 6px rgba(255, 0, 127, 0.25) !important;
+}
+.theme-cyberpunk .bg-blue-600,
+[data-theme="cyberpunk"] .bg-blue-600 {
+  background-color: #ff007f !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 14px rgba(255, 0, 127, 0.6) !important;
+}
+.theme-cyberpunk .text-blue-400,
+[data-theme="cyberpunk"] .text-blue-400 {
+  color: #00f3ff !important;
+  text-shadow: 0 0 8px rgba(0, 243, 255, 0.6) !important;
+}
+
+/* ============================================================
+   DYNAMIC ACCENT COLOR OVERRIDES
+   ============================================================ */
+[data-accent] .accent-bg,
+[data-accent="neon-green"] .bg-blue-600,
+[data-accent="emerald"] .bg-blue-600,
+[data-accent="amber"] .bg-blue-600,
+[data-accent="rose"] .bg-blue-600,
+[data-accent="purple"] .bg-blue-600,
+[data-accent="cyan"] .bg-blue-600,
+[data-accent="electric-orange"] .bg-blue-600 {
+  background-color: var(--stitch-accent-color) !important;
+}
+
+[data-accent] .accent-text,
+[data-accent="neon-green"] .text-blue-400,
+[data-accent="emerald"] .text-blue-400,
+[data-accent="amber"] .text-blue-400,
+[data-accent="rose"] .text-blue-400,
+[data-accent="purple"] .text-blue-400,
+[data-accent="cyan"] .text-blue-400,
+[data-accent="electric-orange"] .text-blue-400 {
+  color: var(--stitch-accent-color) !important;
+}
+
+[data-accent] .accent-border,
+[data-accent="neon-green"] .border-blue-500,
+[data-accent="emerald"] .border-blue-500,
+[data-accent="amber"] .border-blue-500,
+[data-accent="rose"] .border-blue-500,
+[data-accent="purple"] .border-blue-500,
+[data-accent="cyan"] .border-blue-500,
+[data-accent="electric-orange"] .border-blue-500 {
+  border-color: var(--stitch-accent-color) !important;
+}
+
+/* ============================================================
+   THEMES: Midnight Navy
+   ============================================================ */
+.theme-midnight-navy,
+[data-theme="midnight-navy"] {
+  background-color: #070d19 !important;
+  color: #f1f5f9 !important;
+}
+.theme-midnight-navy .bg-zinc-950,
+[data-theme="midnight-navy"] .bg-zinc-950 {
+  background-color: #070d19 !important;
+}
+.theme-midnight-navy .bg-zinc-900,
+[data-theme="midnight-navy"] .bg-zinc-900 {
+  background-color: #0f172a !important;
+}
+.theme-midnight-navy .bg-zinc-850,
+[data-theme="midnight-navy"] .bg-zinc-850 {
+  background-color: #141e33 !important;
+}
+.theme-midnight-navy .bg-zinc-800,
+[data-theme="midnight-navy"] .bg-zinc-800 {
+  background-color: #1e293b !important;
+}
+.theme-midnight-navy .border-zinc-800,
+.theme-midnight-navy .border-zinc-850,
+[data-theme="midnight-navy"] .border-zinc-800,
+[data-theme="midnight-navy"] .border-zinc-850 {
+  border-color: #1e293b !important;
+}
+
+/* ============================================================
+   THEMES: Amber Cinema
+   ============================================================ */
+.theme-amber-cinema,
+[data-theme="amber-cinema"] {
+  background-color: #100e0c !important;
+  color: #fef3c7 !important;
+}
+.theme-amber-cinema .bg-zinc-950,
+[data-theme="amber-cinema"] .bg-zinc-950 {
+  background-color: #100e0c !important;
+}
+.theme-amber-cinema .bg-zinc-900,
+[data-theme="amber-cinema"] .bg-zinc-900 {
+  background-color: #1c1815 !important;
+}
+.theme-amber-cinema .bg-zinc-850,
+[data-theme="amber-cinema"] .bg-zinc-850 {
+  background-color: #26201b !important;
+}
+.theme-amber-cinema .bg-zinc-800,
+[data-theme="amber-cinema"] .bg-zinc-800 {
+  background-color: #332b24 !important;
+}
+.theme-amber-cinema .border-zinc-800,
+.theme-amber-cinema .border-zinc-850,
+[data-theme="amber-cinema"] .border-zinc-800,
+[data-theme="amber-cinema"] .border-zinc-850 {
+  border-color: #382e25 !important;
+}
+
+/* ============================================================
+   THEMES: Cyber Matrix
+   ============================================================ */
+.theme-cyber-matrix,
+[data-theme="cyber-matrix"] {
+  background-color: #020704 !important;
+  color: #ecfdf5 !important;
+}
+.theme-cyber-matrix .bg-zinc-950,
+[data-theme="cyber-matrix"] .bg-zinc-950 {
+  background-color: #020704 !important;
+}
+.theme-cyber-matrix .bg-zinc-900,
+[data-theme="cyber-matrix"] .bg-zinc-900 {
+  background-color: #07150e !important;
+}
+.theme-cyber-matrix .bg-zinc-850,
+[data-theme="cyber-matrix"] .bg-zinc-850 {
+  background-color: #0c2117 !important;
+}
+.theme-cyber-matrix .bg-zinc-800,
+[data-theme="cyber-matrix"] .bg-zinc-800 {
+  background-color: #123022 !important;
+}
+.theme-cyber-matrix .border-zinc-800,
+.theme-cyber-matrix .border-zinc-850,
+[data-theme="cyber-matrix"] .border-zinc-800,
+[data-theme="cyber-matrix"] .border-zinc-850 {
+  border-color: #0d3822 !important;
+}
+
+/* ============================================================
+   THEMES: Crimson Dusk
+   ============================================================ */
+.theme-crimson-dusk,
+[data-theme="crimson-dusk"] {
+  background-color: #11070a !important;
+  color: #ffe4e6 !important;
+}
+.theme-crimson-dusk .bg-zinc-950,
+[data-theme="crimson-dusk"] .bg-zinc-950 {
+  background-color: #11070a !important;
+}
+.theme-crimson-dusk .bg-zinc-900,
+[data-theme="crimson-dusk"] .bg-zinc-900 {
+  background-color: #1f0b12 !important;
+}
+.theme-crimson-dusk .bg-zinc-850,
+[data-theme="crimson-dusk"] .bg-zinc-850 {
+  background-color: #2e101b !important;
+}
+.theme-crimson-dusk .bg-zinc-800,
+[data-theme="crimson-dusk"] .bg-zinc-800 {
+  background-color: #401726 !important;
+}
+.theme-crimson-dusk .border-zinc-800,
+.theme-crimson-dusk .border-zinc-850,
+[data-theme="crimson-dusk"] .border-zinc-800,
+[data-theme="crimson-dusk"] .border-zinc-850 {
+  border-color: #421624 !important;
+}
+
+/* ============================================================
+   THEMES: Monochrome Pro
+   ============================================================ */
+.theme-monochrome-pro,
+[data-theme="monochrome-pro"] {
+  background-color: #000000 !important;
+  color: #ffffff !important;
+}
+.theme-monochrome-pro .bg-zinc-950,
+[data-theme="monochrome-pro"] .bg-zinc-950 {
+  background-color: #000000 !important;
+}
+.theme-monochrome-pro .bg-zinc-900,
+[data-theme="monochrome-pro"] .bg-zinc-900 {
+  background-color: #121212 !important;
+}
+.theme-monochrome-pro .bg-zinc-850,
+[data-theme="monochrome-pro"] .bg-zinc-850 {
+  background-color: #1a1a1a !important;
+}
+.theme-monochrome-pro .bg-zinc-800,
+[data-theme="monochrome-pro"] .bg-zinc-800 {
+  background-color: #262626 !important;
+}
+.theme-monochrome-pro .border-zinc-800,
+.theme-monochrome-pro .border-zinc-850,
+[data-theme="monochrome-pro"] .border-zinc-800,
+[data-theme="monochrome-pro"] .border-zinc-850 {
+  border-color: #2b2b2b !important;
+}
+
+/* High Contrast Mode */
+.stitch-high-contrast button,
+.stitch-high-contrast input,
+.stitch-high-contrast .border {
+  border-width: 2px !important;
+  font-weight: 600 !important;
+}
+
+/* ============================================================
+   UI Layout Density Modes (Compact, Comfortable, Spacious)
+   Noticeably adjusts padding, margins, row heights, and layout gaps
+   ============================================================ */
+:root {
+  --stitch-density-factor: 1;
+}
+
+/* 1. Compact Density Mode: Tight, high-efficiency information density */
+[data-density="compact"],
+.density-compact {
+  --stitch-density-factor: 0.75;
+}
+
+[data-density="compact"] header,
+.density-compact header {
+  margin-bottom: 0.25rem !important;
+}
+
+[data-density="compact"] [data-font-group="top_nav"] button,
+.density-compact [data-font-group="top_nav"] button {
+  padding-top: 0.15rem !important;
+  padding-bottom: 0.15rem !important;
+  padding-left: 0.5rem !important;
+  padding-right: 0.5rem !important;
+  min-height: 1.75rem !important;
+}
+
+[data-density="compact"] [data-font-group="settings_nav_tabs"] button,
+.density-compact [data-font-group="settings_nav_tabs"] button {
+  padding-top: 0.35rem !important;
+  padding-bottom: 0.35rem !important;
+  padding-left: 0.65rem !important;
+  padding-right: 0.65rem !important;
+}
+
+[data-density="compact"] [data-font-group="list_table_rows"] > div,
+[data-density="compact"] table tbody tr,
+.density-compact [data-font-group="list_table_rows"] > div,
+.density-compact table tbody tr {
+  padding-top: 0.25rem !important;
+  padding-bottom: 0.25rem !important;
+  min-height: 2rem !important;
+}
+
+[data-density="compact"] [data-font-group="sidebar_items"] > div,
+.density-compact [data-font-group="sidebar_items"] > div {
+  padding-top: 0.25rem !important;
+  padding-bottom: 0.25rem !important;
+  margin-bottom: 0.2rem !important;
+}
+
+[data-density="compact"] [data-font-group="settings_appearance_cards"],
+[data-density="compact"] #settings-manager-root .rounded-2xl,
+.density-compact [data-font-group="settings_appearance_cards"],
+.density-compact #settings-manager-root .rounded-2xl {
+  padding: 0.75rem 1rem !important;
+  gap: 0.5rem !important;
+}
+
+[data-density="compact"] #settings-manager-root label,
+.density-compact #settings-manager-root label {
+  padding: 0.35rem 0.6rem !important;
+}
+
+[data-density="compact"] #settings-pannel-content-root,
+.density-compact #settings-pannel-content-root {
+  padding: 0.75rem 1rem !important;
+  gap: 0.75rem !important;
+}
+
+[data-density="compact"] [data-font-group="modal_headers"],
+.density-compact [data-font-group="modal_headers"] {
+  padding-top: 0.5rem !important;
+  padding-bottom: 0.5rem !important;
+  padding-left: 1rem !important;
+  padding-right: 1rem !important;
+}
+
+/* 2. Spacious Density Mode: Relaxed breathing room, generous padding and spacing */
+[data-density="spacious"],
+.density-spacious {
+  --stitch-density-factor: 1.35;
+}
+
+[data-density="spacious"] header,
+.density-spacious header {
+  margin-bottom: 0.75rem !important;
+}
+
+[data-density="spacious"] [data-font-group="top_nav"] button,
+.density-spacious [data-font-group="top_nav"] button {
+  padding-top: 0.5rem !important;
+  padding-bottom: 0.5rem !important;
+  padding-left: 1rem !important;
+  padding-right: 1rem !important;
+  min-height: 2.5rem !important;
+}
+
+[data-density="spacious"] [data-font-group="settings_nav_tabs"] button,
+.density-spacious [data-font-group="settings_nav_tabs"] button {
+  padding-top: 0.85rem !important;
+  padding-bottom: 0.85rem !important;
+  padding-left: 1.15rem !important;
+  padding-right: 1.15rem !important;
+}
+
+[data-density="spacious"] [data-font-group="list_table_rows"] > div,
+[data-density="spacious"] table tbody tr,
+.density-spacious [data-font-group="list_table_rows"] > div,
+.density-spacious table tbody tr {
+  padding-top: 0.85rem !important;
+  padding-bottom: 0.85rem !important;
+  min-height: 3.5rem !important;
+}
+
+[data-density="spacious"] [data-font-group="sidebar_items"] > div,
+.density-spacious [data-font-group="sidebar_items"] > div {
+  padding-top: 0.75rem !important;
+  padding-bottom: 0.75rem !important;
+  padding-left: 0.85rem !important;
+  padding-right: 0.85rem !important;
+  margin-bottom: 0.6rem !important;
+}
+
+[data-density="spacious"] [data-font-group="settings_appearance_cards"],
+[data-density="spacious"] #settings-manager-root .rounded-2xl,
+.density-spacious [data-font-group="settings_appearance_cards"],
+.density-spacious #settings-manager-root .rounded-2xl {
+  padding: 1.75rem 2rem !important;
+  gap: 1.5rem !important;
+}
+
+[data-density="spacious"] #settings-manager-root label,
+.density-spacious #settings-manager-root label {
+  padding: 0.85rem 1.1rem !important;
+}
+
+[data-density="spacious"] #settings-pannel-content-root,
+.density-spacious #settings-pannel-content-root {
+  padding: 2rem !important;
+  gap: 2rem !important;
+}
+
+[data-density="spacious"] [data-font-group="modal_headers"],
+.density-spacious [data-font-group="modal_headers"] {
+  padding-top: 1.25rem !important;
+  padding-bottom: 1.25rem !important;
+  padding-left: 1.75rem !important;
+  padding-right: 1.75rem !important;
+}
+
+/* Smooth transition for theme colors */
+body, div, header, aside, section, main, button, nav {
+  transition: background-color 0.25s ease, border-color 0.25s ease, color 0.25s ease, box-shadow 0.25s ease;
+}
+
+/* Always-visible precision scrollbar for Member Edit Menu & Manager */
+.member-menu-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: #10b981 #18181b;
+}
+.member-menu-scrollbar::-webkit-scrollbar {
+  width: 9px;
+}
+.member-menu-scrollbar::-webkit-scrollbar-track {
+  background: rgba(24, 24, 27, 0.9);
+  border-radius: 9999px;
+  border: 1px solid rgba(63, 63, 70, 0.5);
+}
+.member-menu-scrollbar::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #10b981, #059669);
+  border-radius: 9999px;
+  border: 1px solid rgba(52, 211, 153, 0.55);
+  box-shadow: 0 0 6px rgba(16, 185, 129, 0.45);
+}
+.member-menu-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #34d399, #10b981);
+}
+
+/* ============================================================
+   Live Album Timeline Build — Flying Thumbnail & Slot Animations
+   ============================================================ */
+@keyframes stitchFlyToTimeline {
+  0% {
+    transform: translate3d(0px, 0px, 0) scale(1.18);
+    opacity: 0;
+  }
+  14% {
+    transform: translate3d(calc(var(--fly-dx, 0px) * 0.14), calc(var(--fly-dy, 48px) * 0.14 - 12px), 0) scale(1.1);
+    opacity: 1;
+  }
+  72% {
+    transform: translate3d(calc(var(--fly-dx, 0px) * 0.86), calc(var(--fly-dy, 48px) * 0.86 - 4px), 0) scale(0.92);
+    opacity: 0.96;
+  }
+  100% {
+    transform: translate3d(var(--fly-dx, 0px), var(--fly-dy, 48px), 0) scale(0.76);
+    opacity: 0;
+  }
+}
+
+@keyframes stitchTimelineSlotPulse {
+  0% {
+    transform: scale(1.12);
+    box-shadow: 0 0 12px rgba(52, 211, 153, 0.75);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 rgba(52, 211, 153, 0);
+  }
+}
+
+.stitch-fly-thumb {
+  animation: stitchFlyToTimeline 720ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.stitch-slot-landed {
+  animation: stitchTimelineSlotPulse 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stitch-fly-thumb,
+  .stitch-slot-landed {
+    animation: none !important;
+  }
+}
+

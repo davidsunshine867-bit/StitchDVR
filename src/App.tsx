@@ -1,0 +1,7143 @@
+import { useState, useRef, useEffect, useMemo, useCallback, DragEvent } from "react";
+import UnifiedPlayer from "./components/UnifiedPlayer";
+import CalendarSidebar from "./components/CalendarSidebar";
+import DetailedListView from "./components/DetailedListView";
+import ThumbnailGridView from "./components/ThumbnailGridView";
+import AlbumManager from "./components/AlbumManager";
+import { DriveAuthBar } from "./components/DriveAuthBar";
+import SettingsManager from "./components/SettingsManager";
+import SessionManager from "./components/SessionManager";
+import FlagManager from "./components/FlagManager";
+import { SessionsPhotosIcon } from "./components/SessionsPhotosIcon";
+import { VideoFile, Album, AlbumScanStats } from "./types";
+import { SavedFlag, verifyFlagInCurrentAlbum, buildStitchedPlaylistForFlags } from "./flagsUtils";
+import { isVideoMatchingSearch, getSearchEngineConfig, SearchScope } from "./searchUtils";
+import {
+  AgeSearchConfig,
+  getAgeSearchConfig,
+  evaluateAgeSearchForTimestamp,
+  getStoredAgeClockSubjects,
+} from "./ageSearchUtils";
+import { AgeClockSubject } from "./components/AgeClockHudOverlay";
+import {
+  safeLocalStorage,
+  getGlobalTimeFormat,
+  formatBytes,
+  formatDuration,
+  formatWindowsPath,
+  formatFolderDisplay,
+  getStartOfDay,
+  getEndOfDay,
+  getStartOfWeek,
+  getEndOfWeek,
+  getStartOfMonth,
+  getEndOfMonth,
+  getStartOfYear,
+  getEndOfYear,
+  getVideoDuration,
+  globalDirHandle,
+  thumbnailCache,
+  thumbnailStageMap,
+  filmstripCache,
+  getThumbnailLimit,
+  getTotalGeneratedThumbnailCount,
+  generateThumb,
+  generateFilmstrip,
+  scanDirHandle,
+  scanFiles,
+  computeScanProgress,
+  getGlobalFocusTime,
+  setGlobalFocusTime,
+  safePrompt,
+  safeConfirm,
+  safeAlert,
+  setMediaRotation,
+  loadMetadataCache,
+  getCachedMetadata,
+  updateCachedMetadata,
+  saveMetadataCache,
+  ThumbnailPrioritization,
+  isPhoto,
+  thumbnailFailCountMap,
+  extractDateFromName,
+  DaypartFilter,
+  isVideoMatchingDaypart,
+  isUiBusy,
+  isPlaybackSettling,
+  invalidateThumbnailCount,
+} from "./utils";
+
+const getMediaDurationMs = (v?: VideoFile | null, photoDurationSec: number = 1): number => {
+  if (!v) return 1000;
+  if (isPhoto(v.file)) {
+    return (v.duration && v.duration > 0 ? v.duration : photoDurationSec) * 1000;
+  }
+  if (v.duration && v.duration > 0) return v.duration * 1000;
+  return 2000;
+};
+import {
+  Loader2,
+  Clapperboard,
+  List,
+  LayoutGrid,
+  Library,
+  Play,
+  RefreshCw,
+  FolderCog,
+  Square,
+  CheckSquare,
+  X,
+  Hourglass,
+  Settings,
+  Check,
+  AlertTriangle,
+  FolderOpen,
+  Info,
+  Menu,
+  Activity,
+  Clock,
+  Sun,
+  Moon,
+  Lock,
+  Unlock,
+  Maximize2,
+  Minimize2,
+  Flag,
+  HardDrive,
+} from "lucide-react";
+import {
+  isWheelFontZoomEnabled,
+  setWheelFontZoomEnabled,
+  getColorTheme,
+  setColorTheme,
+} from "./appearanceUtils";
+import {
+  toggleFullscreenNative,
+  exitFullscreenNative,
+  isFullscreenActive,
+} from "./tauriWindowUtils";
+import { motion, AnimatePresence } from "motion/react";
+import { get, set, keys, del } from "idb-keyval";
+import DiagnosticsModal from "./components/DiagnosticsModal";
+import ScanGeekMetricsModal, { ScanTelemetrySample } from "./components/ScanGeekMetricsModal";
+import UpdatePromptModal from "./components/UpdatePromptModal";
+import { reportDiagnostic, getDiagnostics } from "./diagnostics";
+import { DISPLAY_VERSION, resolveRuntimeAppVersion } from "./config/version";
+import {
+  AvailableUpdateInfo,
+  OPEN_UPDATE_MODAL_EVENT,
+  checkForAppUpdate,
+  closePendingUpdateHandle,
+  isSnoozed,
+  isTauriRuntime,
+} from "./services/updaterService";
+
+const CURRENT_APP_VERSION = DISPLAY_VERSION;
+
+export default function App() {
+  const isMobileDevice = useMemo(() => {
+    if (typeof window === "undefined") return false;
+    return (
+      /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) ||
+      ("maxTouchPoints" in navigator && navigator.maxTouchPoints > 1 && window.innerWidth < 1024)
+    );
+  }, []);
+
+  const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdateInfo | null>(null);
+
+  useEffect(() => {
+    const storedVersion = safeLocalStorage.getItem("stitch_dvr_version");
+    if (storedVersion !== CURRENT_APP_VERSION) {
+      console.log(`[SYSTEM] Upgrading from ${storedVersion || "older version"} to ${CURRENT_APP_VERSION}. Preserving user configurations.`);
+      thumbnailCache.clear();
+      filmstripCache.clear();
+      safeLocalStorage.setItem("stitch_dvr_version", CURRENT_APP_VERSION);
+    }
+
+    let cancelled = false;
+    void resolveRuntimeAppVersion();
+
+    const handleOpenUpdateModal = (e: Event) => {
+      const detail = (e as CustomEvent<AvailableUpdateInfo>)?.detail;
+      if (detail) {
+        setAvailableUpdate(detail);
+      }
+    };
+    window.addEventListener(OPEN_UPDATE_MODAL_EVENT, handleOpenUpdateModal);
+
+    // Boot-up auto-update check (only when not snoozed and inside Tauri runtime)
+    let bootTimer: ReturnType<typeof setTimeout> | null = null;
+    if (isTauriRuntime() && !isSnoozed()) {
+      bootTimer = setTimeout(() => {
+        if (cancelled) return;
+        checkForAppUpdate({ ignoreSnooze: false })
+          .then((result) => {
+            if (cancelled) {
+              if (result.status === "update-available") {
+                void closePendingUpdateHandle(result.update.handle);
+              }
+              return;
+            }
+            if (result.status === "update-available") {
+              setAvailableUpdate(result.update);
+            }
+          })
+          .catch(() => {
+            // Non-blocking boot check fails quietly offline or outside desktop bundle
+          });
+      }, 1500);
+    }
+
+    return () => {
+      cancelled = true;
+      if (bootTimer) clearTimeout(bootTimer);
+      window.removeEventListener(OPEN_UPDATE_MODAL_EVENT, handleOpenUpdateModal);
+    };
+  }, []);
+
+  const [videos, setVideos] = useState<VideoFile[]>([]);
+  const [activePlayingVideo, setActivePlayingVideo] = useState<VideoFile | null>(null);
+  const activePlayingVideoRef = useRef<VideoFile | null>(null);
+  useEffect(() => {
+    activePlayingVideoRef.current = activePlayingVideo;
+  }, [activePlayingVideo]);
+  const [timeRange, setTimeRange] = useState<{
+    start: number;
+    end: number;
+  } | null>(null);
+  const [sourceFoldersHeight, setSourceFoldersHeight] = useState(64);
+  const [sourceFoldersContextMenu, setSourceFoldersContextMenu] = useState<{ x: number, y: number, dir: string } | null>(null);
+
+  useEffect(() => {
+    const handleGlobalPointerDown = (e: PointerEvent) => {
+      if (sourceFoldersContextMenu) {
+        const target = e.target as HTMLElement;
+        if (!target.closest('.source-folders-context-menu')) {
+          setSourceFoldersContextMenu(null);
+        }
+      }
+    };
+    window.addEventListener("pointerdown", handleGlobalPointerDown);
+    return () => window.removeEventListener("pointerdown", handleGlobalPointerDown);
+  }, [sourceFoldersContextMenu]);
+
+  // Immediately reflect duration refinements from video element metadata
+  useEffect(() => {
+    const handleDurationRefined = (e: CustomEvent) => {
+      const { id, duration } = e.detail || {};
+      if (!id || typeof duration !== "number" || duration <= 0) return;
+      setVideos((prev) => {
+        let changed = false;
+        const next = prev.map((v) => {
+          if (v.id === id && (!v.refined || Math.abs(v.duration - duration) > 0.5)) {
+            changed = true;
+            return { ...v, duration, refined: true };
+          }
+          return v;
+        });
+        if (changed) {
+          videosRef.current = next;
+          if (activeAlbumIdRef.current) {
+            albumVideosCacheRef.current[activeAlbumIdRef.current] = [...next];
+          }
+          return next;
+        }
+        return prev;
+      });
+    };
+    window.addEventListener("duration-refined", handleDurationRefined as EventListener);
+    return () => window.removeEventListener("duration-refined", handleDurationRefined as EventListener);
+  }, []);
+
+  const videosRef = useRef<VideoFile[]>([]);
+  const [folderFilterContext, setFolderFilterContext] = useState<string | null>(
+    null,
+  );
+  
+  const [isMobileView, setIsMobileView] = useState<boolean>(() => {
+    const saved = safeLocalStorage.getItem("stitch_dvr_is_mobile");
+    if (saved !== null) return saved === "true";
+    return window.innerWidth < 768;
+  });
+  const [isSessionsOpen, setIsSessionsOpen] = useState<boolean>(false);
+  const [isFlagsOpen, setIsFlagsOpen] = useState<boolean>(false);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+
+  // V22.4e: Persistent right panel pin state (dock side-by-side and resize center windows)
+  const [isRightPanelPinned, setIsRightPanelPinned] = useState<boolean>(() => {
+    return safeLocalStorage.getItem("stitch_dvr_panel_pinned") === "true";
+  });
+
+  const handleToggleRightPanelPinned = useCallback(() => {
+    setIsRightPanelPinned((prev) => {
+      const next = !prev;
+      safeLocalStorage.setItem("stitch_dvr_panel_pinned", next.toString());
+      return next;
+    });
+  }, []);
+
+  const [isWheelZoomActive, setIsWheelZoomActive] = useState<boolean>(() => isWheelFontZoomEnabled());
+  const [currentTheme, setCurrentTheme] = useState<string>(() => getColorTheme());
+  const [isAppFullscreen, setIsAppFullscreen] = useState<boolean>(false);
+
+  const handleToggleFullscreen = useCallback(async () => {
+    const nextState = await toggleFullscreenNative();
+    setIsAppFullscreen(nextState);
+  }, []);
+
+  useEffect(() => {
+    const handleKey = async (e: KeyboardEvent) => {
+      // V22.4e: Ignore all hotkeys while typing into any text input or editable element across the entire app!
+      const target = e.target as HTMLElement | null;
+      const tagName = target?.tagName?.toLowerCase();
+      const isTextInput =
+        tagName === "input" ||
+        tagName === "textarea" ||
+        target?.isContentEditable ||
+        Boolean(target?.closest?.('input, textarea, [contenteditable="true"]'));
+      if (isTextInput) {
+        return;
+      }
+
+      // F11: Toggle Fullscreen (strictly check F11 key/code to never intercept 'z')
+      if (e.key === "F11" || e.code === "F11") {
+        e.preventDefault();
+        const nextState = await toggleFullscreenNative();
+        setIsAppFullscreen(nextState);
+        return;
+      }
+
+      // Escape: Exit Fullscreen if active
+      if (e.key === "Escape" || e.code === "Escape") {
+        const active = await isFullscreenActive();
+        if (active) {
+          e.preventDefault();
+          await exitFullscreenNative();
+          setIsAppFullscreen(false);
+        }
+      }
+    };
+
+    const handleFullscreenSync = async () => {
+      const active = await isFullscreenActive();
+      setIsAppFullscreen(active);
+    };
+
+    window.addEventListener("keydown", handleKey);
+    document.addEventListener("fullscreenchange", handleFullscreenSync);
+    document.addEventListener("webkitfullscreenchange", handleFullscreenSync);
+    window.addEventListener("stitch-fullscreen-change", handleFullscreenSync);
+
+    // Initial query on mount
+    isFullscreenActive().then(setIsAppFullscreen).catch(() => {});
+
+    return () => {
+      window.removeEventListener("keydown", handleKey);
+      document.removeEventListener("fullscreenchange", handleFullscreenSync);
+      document.removeEventListener("webkitfullscreenchange", handleFullscreenSync);
+      window.removeEventListener("stitch-fullscreen-change", handleFullscreenSync);
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleWheelZoomChange = (e: any) => {
+      setIsWheelZoomActive(isWheelFontZoomEnabled());
+    };
+    const handleThemeChange = (e: any) => {
+      setCurrentTheme(getColorTheme());
+    };
+    window.addEventListener("stitch-wheel-zoom-lock-changed", handleWheelZoomChange);
+    window.addEventListener("stitch-theme-changed", handleThemeChange);
+    window.addEventListener("stitch-appearance-changed", handleWheelZoomChange);
+    return () => {
+      window.removeEventListener("stitch-wheel-zoom-lock-changed", handleWheelZoomChange);
+      window.removeEventListener("stitch-theme-changed", handleThemeChange);
+      window.removeEventListener("stitch-appearance-changed", handleWheelZoomChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    safeLocalStorage.setItem("stitch_dvr_is_mobile", isMobileView.toString());
+  }, [isMobileView]);
+
+  const [viewMode, setViewMode] = useState<
+    "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions"
+  >("albums");
+
+  useEffect(() => {
+    if (viewMode === "player") {
+      setFolderFilterContext(null);
+    }
+  }, [viewMode]);
+  const [jumpToTime, setJumpToTime] = useState<{
+    timestamp: number;
+    videoId?: string;
+    videoName?: string;
+    offsetSec?: number;
+    reqId: number;
+    autoPlay?: boolean;
+    fromSearch?: boolean;
+  } | number | null>(null);
+
+  const [globalVolume, setGlobalVolume] = useState<number>(() => {
+    const saved = safeLocalStorage.getItem("stitch_player_volume");
+    if (saved !== null) {
+      const parsed = parseFloat(saved);
+      if (!isNaN(parsed) && parsed >= 0 && parsed <= 1) {
+        return parsed;
+      }
+    }
+    return 1;
+  });
+
+  const handleGlobalVolumeChange = useCallback((newVol: number) => {
+    const clamped = Math.max(0, Math.min(1, newVol));
+    setGlobalVolume(clamped);
+    safeLocalStorage.setItem("stitch_player_volume", clamped.toString());
+  }, []);
+
+  const [isDiagnosticsOpen, setIsDiagnosticsOpen] = useState(false);
+  const [diagnosticCounts, setDiagnosticCounts] = useState({ errors: 0, warns: 0 });
+
+  useEffect(() => {
+    const handleOpenDiag = () => setIsDiagnosticsOpen(true);
+    window.addEventListener("open-diagnostics", handleOpenDiag);
+    return () => window.removeEventListener("open-diagnostics", handleOpenDiag);
+  }, []);
+
+  useEffect(() => {
+    const updateStats = () => {
+      const logs = getDiagnostics();
+      setDiagnosticCounts({
+        errors: logs.filter((l) => l.level === "ERROR").length,
+        warns: logs.filter((l) => l.level === "WARN").length,
+      });
+    };
+    updateStats();
+    window.addEventListener("stitch-diagnostic-event", updateStats);
+    return () => window.removeEventListener("stitch-diagnostic-event", updateStats);
+  }, []);
+
+  const handleJumpToVideo = useCallback((
+    timestamp: number,
+    video?: VideoFile | string,
+    options?: { autoPlay?: boolean; fromSearch?: boolean; offsetSec?: number }
+  ) => {
+    const videoId = typeof video === "string" ? video : video?.id;
+    const vName = typeof video === "object" && video !== null ? video.name : undefined;
+    reportDiagnostic("INFO", "SEARCH", `User selected search item: "${vName || videoId || 'timestamp'}" at ${new Date(timestamp).toLocaleTimeString()}`, {
+      timestamp,
+      videoId,
+      videoName: vName,
+      offsetSec: options?.offsetSec,
+    });
+    setGlobalFocusTime(timestamp);
+
+    // Identify target video and align lastViewedVideoId and activePlayingVideo immediately
+    const allVids = videosRef.current;
+    let targetVid: VideoFile | undefined;
+    if (typeof video === "object" && video !== null) {
+      targetVid = video;
+    } else if (videoId) {
+      targetVid = allVids.find((v) => v.id === videoId);
+    } else {
+      targetVid = allVids.find(
+        (v) => timestamp >= v.startTime && timestamp < v.startTime + Math.max((v.duration || 0) * 1000, 1000)
+      ) || allVids.find((v) => Math.abs(v.startTime - timestamp) < 15000);
+    }
+
+    if (targetVid) {
+      setActivePlayingVideo(targetVid);
+      setLastViewedVideoId(targetVid.id);
+      setLastPlayedVideoName(targetVid.name);
+      setFolderFilterContext(null);
+    }
+
+    // Ensure the target media is within timeline bounds
+    setTimeRange((prevRange) => {
+      if (!prevRange || timestamp < prevRange.start || timestamp > prevRange.end) {
+        return {
+          start: getStartOfDay(timestamp),
+          end: getEndOfDay(timestamp),
+        };
+      }
+      return prevRange;
+    });
+    const cfg = getSearchEngineConfig();
+    const shouldAutoPlay = options?.autoPlay !== undefined
+      ? options.autoPlay
+      : (options?.fromSearch ? cfg.autoPlayOnJump : true);
+
+    setJumpToTime({
+      timestamp,
+      videoId: targetVid?.id || videoId,
+      videoName: vName,
+      offsetSec: options?.offsetSec,
+      autoPlay: shouldAutoPlay,
+      fromSearch: options?.fromSearch ?? true,
+      reqId: Date.now() + Math.random(),
+    });
+    setViewMode("player");
+  }, []);
+  const [lastViewedVideoId, setLastViewedVideoId] = useState<string | null>(
+    null,
+  );
+  const [lastPlayedVideoName, setLastPlayedVideoName] = useState<string | null>(
+    null,
+  );
+  const [listFocusSeq, setListFocusSeq] = useState<number>(0);
+  const [includePhotos, setIncludePhotos] = useState<boolean>(() => {
+    return safeLocalStorage.getItem("stitch_dvr_include_photos") === "true";
+  });
+  const [includeVideos, setIncludeVideos] = useState<boolean>(() => {
+    const saved = safeLocalStorage.getItem("stitch_dvr_include_videos");
+    return saved !== "false";
+  });
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [searchScope, setSearchScope] = useState<SearchScope>(() => {
+    const incFolders = safeLocalStorage.getItem("stitch_dvr_search_inc_folders");
+    const incFiles = safeLocalStorage.getItem("stitch_dvr_search_inc_files");
+    return {
+      includeFolders: incFolders === null ? true : incFolders === "true",
+      includeFiles: incFiles === null ? true : incFiles === "true",
+    };
+  });
+  const [isTimelineFiltered, setIsTimelineFiltered] = useState<boolean>(false);
+  const [daypartFilter, setDaypartFilter] = useState<DaypartFilter>("all");
+  const [ageSearchConfig, setAgeSearchConfig] = useState<AgeSearchConfig>(() => getAgeSearchConfig());
+  const [ageClockSubjects, setAgeClockSubjects] = useState<AgeClockSubject[]>(() => getStoredAgeClockSubjects());
+
+  useEffect(() => {
+    const handleAgeSearchUpdate = (e: any) => {
+      if (e.detail) setAgeSearchConfig(e.detail);
+      else setAgeSearchConfig(getAgeSearchConfig());
+      setAgeClockSubjects(getStoredAgeClockSubjects());
+    };
+    window.addEventListener("stitch-age-search-config-changed" as any, handleAgeSearchUpdate);
+    return () => {
+      window.removeEventListener("stitch-age-search-config-changed" as any, handleAgeSearchUpdate);
+    };
+  }, []);
+
+  const [albums, setAlbums] = useState<Album[]>(() => {
+    const saved = safeLocalStorage.getItem("stitch_dvr_albums");
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.map((a: any) => ({
+            ...a,
+            directories: Array.isArray(a.directories)
+              ? a.directories
+              : Array.isArray(a.folders)
+                ? a.folders
+                : [],
+          }));
+        }
+        return parsed;
+      } catch (err) {
+        console.error("Failed to parse saved albums", err);
+      }
+    }
+    // Default single example album
+    return [
+      {
+        id: "album_default_1",
+        name: "Example Album",
+        directories: [],
+        includeSubfolders: true,
+      },
+    ];
+  });
+
+  // Save to localStorage whenever albums list changes
+  useEffect(() => {
+    safeLocalStorage.setItem("stitch_dvr_albums", JSON.stringify(albums));
+  }, [albums]);
+
+  const [pictureDuration, setPictureDuration] = useState<number>(() => {
+    const saved = safeLocalStorage.getItem("pictureDuration");
+    if (saved) {
+      const parsed = parseFloat(saved);
+      if (!isNaN(parsed) && parsed > 0) return parsed;
+    }
+    return 1;
+  });
+
+  const [thumbnailScale, setThumbnailScale] = useState<number>(() => {
+    const saved = safeLocalStorage.getItem("stitch_dvr_thumbnail_scale");
+    return saved ? parseFloat(saved) : 1.0;
+  });
+
+  const [currentFootageScale, setCurrentFootageScale] = useState<number>(() => {
+    const saved = safeLocalStorage.getItem("stitch_dvr_current_footage_scale");
+    if (saved) return parseFloat(saved);
+    const legacy = safeLocalStorage.getItem("stitch_dvr_thumbnail_scale");
+    return legacy ? parseFloat(legacy) : 1.0;
+  });
+
+  const [footageScrubScale, setFootageScrubScale] = useState<number>(() => {
+    const saved = safeLocalStorage.getItem("stitch_dvr_footage_scrub_scale");
+    if (saved) return parseFloat(saved);
+    const legacy = safeLocalStorage.getItem("stitch_dvr_thumbnail_scale");
+    return legacy ? parseFloat(legacy) : 1.0;
+  });
+
+  const [albumScrubScale, setAlbumScrubScale] = useState<number>(() => {
+    const saved = safeLocalStorage.getItem("stitch_dvr_album_scrub_scale");
+    if (saved) return parseFloat(saved);
+    const legacy = safeLocalStorage.getItem("stitch_dvr_thumbnail_scale");
+    return legacy ? parseFloat(legacy) : 1.0;
+  });
+
+  const [hoverThumbnailScale, setHoverThumbnailScale] = useState<number>(() => {
+    const saved = safeLocalStorage.getItem("stitch_dvr_hover_thumbnail_scale");
+    return saved ? parseFloat(saved) : 1.0;
+  });
+
+  const [hoverThumbnailOffset, setHoverThumbnailOffset] = useState<number>(
+    () => {
+      const saved = safeLocalStorage.getItem(
+        "stitch_dvr_hover_thumbnail_offset",
+      );
+      return saved ? parseInt(saved, 10) : 15;
+    },
+  );
+
+  const [thumbnailLimit, setThumbnailLimit] = useState<number>(() => getThumbnailLimit());
+
+  const thumbnailLimitRef = useRef(thumbnailLimit);
+  useEffect(() => {
+    thumbnailLimitRef.current = thumbnailLimit;
+    safeLocalStorage.setItem("stitch_dvr_thumbnail_limit", thumbnailLimit.toString());
+  }, [thumbnailLimit]);
+
+  useEffect(() => {
+    const handleLimitChange = (e: CustomEvent) => {
+      const newLimit = typeof e.detail === "number" ? e.detail : getThumbnailLimit();
+      setThumbnailLimit(newLimit);
+      thumbnailLimitRef.current = newLimit;
+    };
+    window.addEventListener("thumbnail_limit_change", handleLimitChange as EventListener);
+    return () => window.removeEventListener("thumbnail_limit_change", handleLimitChange as EventListener);
+  }, []);
+
+  const enforceThumbnailBankLimit = (newId?: string) => {
+    const currentLimit = getThumbnailLimit();
+    const totalCount = getTotalGeneratedThumbnailCount();
+    // STRICT REQUIREMENT: Only activate pruning if total count exceeds the Thumbnail Generation Threshold!
+    if (totalCount <= currentLimit) return;
+
+    const excess = totalCount - currentLimit;
+    if (excess <= 0) return;
+
+    const activeIds = new Set<string>([
+      ...(ThumbnailPrioritization.visibleVideos?.flatMap((v: any) => [
+        v.id,
+        v.originalId,
+        ...(v.clusterVideos?.map((cv: any) => cv.id) || [])
+      ]) || []),
+      ThumbnailPrioritization.hoveredVideo?.id,
+      ThumbnailPrioritization.activeVideo?.id,
+      ...Array.from(ThumbnailPrioritization.userPriorityIds),
+      ...(ThumbnailPrioritization.lastInteractedId ? [ThumbnailPrioritization.lastInteractedId] : [])
+    ].filter(Boolean) as string[]);
+
+    const nonVisibleCached: { id: string; url: string }[] = [];
+    for (const [id, url] of thumbnailCache.entries()) {
+      if (id !== newId && !activeIds.has(id)) {
+        nonVisibleCached.push({ id, url });
+      }
+    }
+
+    if (nonVisibleCached.length > 0) {
+      let pruned = 0;
+      for (let i = nonVisibleCached.length - 1; i >= 0 && pruned < excess; i--) {
+        const item = nonVisibleCached[i];
+        thumbnailCache.delete(item.id);
+        thumbnailStageMap.delete(item.id);
+        if (item.url && item.url.startsWith("blob:")) {
+          URL.revokeObjectURL(item.url);
+        }
+        pruned++;
+      }
+      invalidateThumbnailCount();
+      const updatedCount = getTotalGeneratedThumbnailCount(true);
+      window.dispatchEvent(new CustomEvent("thumbnail_count_change", { detail: updatedCount }));
+      window.dispatchEvent(new CustomEvent("thumb-generated", { detail: { id: null } }));
+    }
+  };
+
+  useEffect(() => {
+    safeLocalStorage.setItem(
+      "stitch_dvr_hover_thumbnail_scale",
+      hoverThumbnailScale.toString(),
+    );
+  }, [hoverThumbnailScale]);
+
+  useEffect(() => {
+    safeLocalStorage.setItem(
+      "stitch_dvr_hover_thumbnail_offset",
+      hoverThumbnailOffset.toString(),
+    );
+  }, [hoverThumbnailOffset]);
+
+  useEffect(() => {
+    safeLocalStorage.setItem(
+      "stitch_dvr_thumbnail_scale",
+      thumbnailScale.toString(),
+    );
+  }, [thumbnailScale]);
+
+  useEffect(() => {
+    safeLocalStorage.setItem(
+      "stitch_dvr_current_footage_scale",
+      currentFootageScale.toString(),
+    );
+  }, [currentFootageScale]);
+
+  useEffect(() => {
+    safeLocalStorage.setItem(
+      "stitch_dvr_footage_scrub_scale",
+      footageScrubScale.toString(),
+    );
+  }, [footageScrubScale]);
+
+  useEffect(() => {
+    safeLocalStorage.setItem(
+      "stitch_dvr_album_scrub_scale",
+      albumScrubScale.toString(),
+    );
+  }, [albumScrubScale]);
+
+  const [preferredCodec, setPreferredCodec] = useState<string>(() => {
+    return safeLocalStorage.getItem("stitch_dvr_preferred_codec") || "auto";
+  });
+
+  useEffect(() => {
+    safeLocalStorage.setItem("stitch_dvr_preferred_codec", preferredCodec);
+  }, [preferredCodec]);
+
+  const [audioDeviceId, setAudioDeviceId] = useState<string>(() => {
+    return safeLocalStorage.getItem("stitch_dvr_audio_device_id") || "default";
+  });
+
+  useEffect(() => {
+    safeLocalStorage.setItem("stitch_dvr_audio_device_id", audioDeviceId);
+  }, [audioDeviceId]);
+
+  const [hwAcceleration, setHwAcceleration] = useState<boolean>(() => {
+    return safeLocalStorage.getItem("stitch_dvr_hw_acceleration") !== "false";
+  });
+
+  useEffect(() => {
+    safeLocalStorage.setItem(
+      "stitch_dvr_hw_acceleration",
+      hwAcceleration.toString(),
+    );
+  }, [hwAcceleration]);
+
+  const [autoplayDelay, setAutoplayDelay] = useState<number>(() => {
+    const saved = safeLocalStorage.getItem("stitch_dvr_autoplay_delay");
+    return saved ? parseInt(saved, 10) : 0;
+  });
+
+  useEffect(() => {
+    safeLocalStorage.setItem(
+      "stitch_dvr_autoplay_delay",
+      autoplayDelay.toString(),
+    );
+  }, [autoplayDelay]);
+
+  const [transitionDelay, setTransitionDelay] = useState<number>(() => {
+    const saved = safeLocalStorage.getItem("stitch_dvr_transition_delay");
+    return saved ? parseInt(saved, 10) : 59;
+  });
+
+  useEffect(() => {
+    safeLocalStorage.setItem(
+      "stitch_dvr_transition_delay",
+      transitionDelay.toString(),
+    );
+  }, [transitionDelay]);
+
+  const [preloadBuffer, setPreloadBuffer] = useState<string>(() => {
+    return safeLocalStorage.getItem("stitch_dvr_preload_buffer") || "auto";
+  });
+
+  useEffect(() => {
+    safeLocalStorage.setItem("stitch_dvr_preload_buffer", preloadBuffer);
+  }, [preloadBuffer]);
+
+  const [wheelScrubDelay, setWheelScrubDelay] = useState<number>(() => {
+    return parseInt(
+      safeLocalStorage.getItem("stitch_dvr_wheel_scrub_delay") || "750",
+      10,
+    );
+  });
+  useEffect(
+    () =>
+      safeLocalStorage.setItem(
+        "stitch_dvr_wheel_scrub_delay",
+        wheelScrubDelay.toString(),
+      ),
+    [wheelScrubDelay],
+  );
+
+  const [minScrubThumbnailSize, setMinScrubThumbnailSize] = useState<number>(
+    () => {
+      return parseInt(
+        safeLocalStorage.getItem("stitch_dvr_min_scrub_thumbnail_size") || "30",
+        10,
+      );
+    },
+  );
+  useEffect(
+    () =>
+      safeLocalStorage.setItem(
+        "stitch_dvr_min_scrub_thumbnail_size",
+        minScrubThumbnailSize.toString(),
+      ),
+    [minScrubThumbnailSize],
+  );
+
+  const [footageScrubRows, setFootageScrubRows] = useState<number>(() => {
+    return parseInt(
+      safeLocalStorage.getItem("stitch_dvr_footage_scrub_rows") || "1",
+      10,
+    );
+  });
+  useEffect(
+    () =>
+      safeLocalStorage.setItem(
+        "stitch_dvr_footage_scrub_rows",
+        footageScrubRows.toString(),
+      ),
+    [footageScrubRows],
+  );
+
+  const [slowScrub1h, setSlowScrub1h] = useState<number>(() => {
+    return parseInt(
+      safeLocalStorage.getItem("stitch_dvr_slow_scrub_1h") || "10",
+      10,
+    );
+  });
+  useEffect(
+    () =>
+      safeLocalStorage.setItem(
+        "stitch_dvr_slow_scrub_1h",
+        slowScrub1h.toString(),
+      ),
+    [slowScrub1h],
+  );
+
+  const [slowScrub4h, setSlowScrub4h] = useState<number>(() => {
+    return parseInt(
+      safeLocalStorage.getItem("stitch_dvr_slow_scrub_4h") || "50",
+      10,
+    );
+  });
+  useEffect(
+    () =>
+      safeLocalStorage.setItem(
+        "stitch_dvr_slow_scrub_4h",
+        slowScrub4h.toString(),
+      ),
+    [slowScrub4h],
+  );
+
+  const [slowScrub12h, setSlowScrub12h] = useState<number>(() => {
+    return parseInt(
+      safeLocalStorage.getItem("stitch_dvr_slow_scrub_12h") || "220",
+      10,
+    );
+  });
+  useEffect(
+    () =>
+      safeLocalStorage.setItem(
+        "stitch_dvr_slow_scrub_12h",
+        slowScrub12h.toString(),
+      ),
+    [slowScrub12h],
+  );
+
+  const [backgroundProgress, setBackgroundProgress] = useState({
+    loaded: 0,
+    total: 0,
+    isRunning: false,
+    message: "",
+    subMessage: "",
+  });
+  const refinerRef = useRef<{ isCancelled: boolean; isRunning: boolean; runId: number }>({
+    isCancelled: false,
+    isRunning: false,
+    runId: 0,
+  });
+  const timeRangeRef = useRef<{ start: number; end: number } | null>(null);
+  const snoozeTimeoutUntilRef = useRef<number>(0);
+  const customTimeoutsRef = useRef<{ [task: string]: number }>({});
+  const albumVideosCacheRef = useRef<Record<string, VideoFile[]>>({});
+  const albumLruOrderRef = useRef<string[]>([]);
+
+  const cacheAlbumLru = useCallback((albumId: string, vids: VideoFile[]) => {
+    if (!albumId || !vids || vids.length === 0) return;
+    albumVideosCacheRef.current[albumId] = vids;
+    albumLruOrderRef.current = [albumId, ...albumLruOrderRef.current.filter((id) => id !== albumId)];
+    // Keep at least 3 albums in background cache. Evict oldest if more than 3
+    while (albumLruOrderRef.current.length > 3) {
+      const evictedId = albumLruOrderRef.current.pop();
+      if (evictedId && evictedId !== activeAlbumIdRef.current) {
+        delete albumVideosCacheRef.current[evictedId];
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    timeRangeRef.current = timeRange;
+  }, [timeRange]);
+  const targetTimeRef = useRef<number>(Date.now());
+
+  const [activeAlbum, setActiveAlbum] = useState<Album | null>(null);
+  const activeAlbumIdRef = useRef<string | null>(null);
+  const activeAlbumNameRef = useRef<string>("None");
+  const currentAlbumScanIdRef = useRef<number>(0);
+  useEffect(() => {
+    activeAlbumIdRef.current = activeAlbum?.id || null;
+    activeAlbumNameRef.current = activeAlbum?.name || "None";
+  }, [activeAlbum]);
+
+  const [unloadingAlbumInfo, setUnloadingAlbumInfo] = useState<{
+    currentAlbumName: string;
+    nextAlbumName: string;
+  } | null>(null);
+
+  // Hard Drive state tracking for descriptive pre-authorization
+  const [authorizedDrives, setAuthorizedDrives] = useState<string[]>([]);
+  const [expiredDrives, setExpiredDrives] = useState<string[]>([]);
+  const [linkedFolders, setLinkedFolders] = useState<
+    { key: string; name: string }[]
+  >([]);
+  const [driveAuthError, setDriveAuthError] = useState<{
+    code: string;
+    album: Album | null;
+    albumName: string;
+    missingDrives: string[];
+    problemDirs: string[];
+    message: string;
+  } | null>(null);
+  const openAlbumWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const queryHandlePermissionSafe = async (
+    handle: any,
+    timeoutMs = 400,
+  ): Promise<"granted" | "prompt" | "denied"> => {
+    if (!handle || typeof handle.queryPermission !== "function") {
+      return "prompt";
+    }
+    try {
+      const result = await Promise.race([
+        handle.queryPermission({ mode: "read" }),
+        new Promise<"prompt">((resolve) =>
+          setTimeout(() => resolve("prompt"), timeoutMs),
+        ),
+      ]);
+      if (result === "granted" || result === "denied" || result === "prompt") {
+        return result;
+      }
+      return "prompt";
+    } catch {
+      return "prompt";
+    }
+  };
+
+  const loadAuthorizations = async () => {
+    try {
+      const ks = await keys();
+      const drivesFound: string[] = [];
+      const expiredDrivesFound: string[] = [];
+      const foldersFound: { key: string; name: string }[] = [];
+      for (const key of ks) {
+        if (typeof key === "string") {
+          if (key.startsWith("drive_")) {
+            const letter = key.substring(6).toUpperCase();
+            try {
+              const handle = await get(key);
+              const perm = await queryHandlePermissionSafe(handle, 400);
+              if (perm === "granted") {
+                drivesFound.push(letter);
+              } else {
+                expiredDrivesFound.push(letter);
+              }
+            } catch {
+              expiredDrivesFound.push(letter);
+            }
+          } else if (key.startsWith("session_")) {
+            try {
+              const handle = await get(key);
+              const perm = await queryHandlePermissionSafe(handle, 400);
+              if (perm === "granted") {
+                foldersFound.push({ key, name: key.substring(8) });
+              }
+            } catch {
+              // Handle inaccessible or expired
+            }
+          }
+        }
+      }
+      setAuthorizedDrives(drivesFound);
+      setExpiredDrives(expiredDrivesFound);
+      setLinkedFolders(foldersFound);
+    } catch (e) {
+      console.warn("Error loading authorized drives/folders:", e);
+    }
+  };
+
+  useEffect(() => {
+    loadAuthorizations();
+    loadMetadataCache();
+
+    const handleVisibilityOrFocus = () => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        loadAuthorizations();
+      }
+    };
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    return () => {
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+    };
+  }, []);
+
+  const handleAuthorizeDrive = async (
+    driveLetter: string,
+    albumToRetry?: Album | null,
+  ): Promise<boolean> => {
+    if (!("showDirectoryPicker" in window)) {
+      console.warn(
+        "Directory Picker API is not supported in this browser. Please use Chrome, Edge, or Opera.",
+      );
+      return false;
+    }
+    const upperLetter = driveLetter.toUpperCase();
+    const dbKey = `drive_${driveLetter.toLowerCase()}`;
+    let granted = false;
+
+    try {
+      // If an expired handle already exists in IndexedDB for this drive, try 1-click requestPermission first
+      const existingHandle = (await get(dbKey)) as any;
+      if (existingHandle && typeof existingHandle.requestPermission === "function") {
+        const currentPerm = await queryHandlePermissionSafe(existingHandle, 300);
+        if (currentPerm !== "granted") {
+          try {
+            const req = await existingHandle.requestPermission({ mode: "read" });
+            if (req === "granted") {
+              granted = true;
+            }
+          } catch {
+            // Fall through to showDirectoryPicker
+          }
+        }
+      }
+
+      if (!granted) {
+        const rootHandle = await (window as any).showDirectoryPicker({
+          mode: "read",
+        });
+        await set(dbKey, rootHandle);
+        granted = true;
+      }
+
+      await loadAuthorizations();
+      console.warn(
+        `Access authorized: Saved permission for Drive ${upperLetter}: successfully!`,
+      );
+
+      // If Drive Auth Error Modal is open, update remaining missing drives or auto-retry album open
+      if (driveAuthError) {
+        const remaining = driveAuthError.missingDrives.filter(
+          (d) => d.toUpperCase() !== upperLetter,
+        );
+        if (remaining.length === 0) {
+          const targetAlbum = albumToRetry || driveAuthError.album;
+          setDriveAuthError(null);
+          setHighlightDriveAuth(false);
+          if (targetAlbum) {
+            handleOpenAlbum(targetAlbum);
+          }
+          return true;
+        } else {
+          setDriveAuthError((prev) =>
+            prev ? { ...prev, missingDrives: remaining } : null,
+          );
+          return true;
+        }
+      }
+
+      if (albumToRetry) {
+        handleOpenAlbum(albumToRetry);
+      } else if (activeAlbum && viewMode !== "albums") {
+        handleOpenAlbum(activeAlbum);
+      }
+      return true;
+    } catch (err: any) {
+      if (err.name !== "AbortError") {
+        console.warn(`Permission request failed: ${err.message}`);
+      }
+      return false;
+    }
+  };
+
+  const handleAuthorizeFolder = async (
+    nickname: string,
+    handle: FileSystemDirectoryHandle,
+  ) => {
+    try {
+      const dbKey = `session_${nickname.toLowerCase()}`;
+      await set(dbKey, handle);
+      await loadAuthorizations();
+      console.warn(`Linked custom folder path as "${nickname}" successfully!`);
+      if (activeAlbum) {
+        handleOpenAlbum(activeAlbum);
+      }
+    } catch (err: any) {
+      console.warn(`Linking aborted or failed: ${err.message}`);
+    }
+  };
+
+  const handleRemoveFolder = async (key: string) => {
+    try {
+      await del(key);
+      await loadAuthorizations();
+    } catch (err: any) {
+      console.warn("Failed removing folder reference:", err);
+    }
+  };
+
+  const [isVisualDragging, setIsVisualDragging] = useState(false);
+
+  const handleAddFolderToAlbums = async (handle: FileSystemDirectoryHandle) => {
+    try {
+      const name = handle.name;
+      const dbKey = `session_${name.toLowerCase()}`;
+      await set(dbKey, handle);
+      await loadAuthorizations();
+
+      if (activeAlbum) {
+        if (!activeAlbum.directories.includes(name)) {
+          const updatedDirs = [...activeAlbum.directories, name];
+          const updated = albums.map((a) => {
+            if (a.id === activeAlbum.id) {
+              return { ...a, directories: updatedDirs };
+            }
+            return a;
+          });
+          setAlbums(updated);
+          const newActiveAlbum = { ...activeAlbum, directories: updatedDirs };
+          setActiveAlbum(newActiveAlbum);
+          activeAlbumIdRef.current = newActiveAlbum.id;
+          console.warn(
+            `Added folder "${name}" to active album "${activeAlbum.name}" successfully!`,
+          );
+
+          setIsScanning(true);
+          const newFiles = await scanDirHandle(handle, undefined, includePhotos, includeVideos, undefined, undefined, () => cancelScanRef.current);
+          const newVideoData = await scanFiles(
+            newFiles, () => {},
+            includePhotos,
+            name,
+            pictureDuration,
+            includeVideos,
+          );
+          appendScannedVideos(newVideoData);
+          startBackgroundRefiner(newVideoData);
+
+          refreshAlbumTimeRange({ ...activeAlbum, directories: updatedDirs });
+        } else {
+          console.warn(
+            `Folder "${name}" is already linked to active album "${activeAlbum.name}".`,
+          );
+        }
+      } else {
+        const newAlbum: Album = {
+          id: `album_${Date.now()}_btn_${Math.random().toString(36).substring(2, 9)}`,
+          name: name,
+          directories: [name],
+          includeSubfolders: true,
+        };
+        setAlbums((prev) => [newAlbum, ...prev]);
+        console.warn(
+          `Created new Album "${name}" and added it to the album library list!`,
+        );
+
+        setIsScanning(true);
+        const newFiles = await scanDirHandle(handle, undefined, includePhotos, includeVideos, undefined, undefined, () => cancelScanRef.current);
+        const newVideoData = await scanFiles(
+          newFiles, () => {},
+          includePhotos,
+          name,
+          pictureDuration,
+          includeVideos,
+        );
+        appendScannedVideos(newVideoData);
+        startBackgroundRefiner(newVideoData);
+      }
+    } catch (err: any) {
+      console.warn(`Failed to add folder: ${err.message}`);
+    } finally {
+      setIsScanning(false);
+    }
+  };
+
+  const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (viewMode === "player" || viewMode === "settings") {
+      e.dataTransfer.dropEffect = "none";
+    }
+  };
+
+  const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (viewMode === "player" || viewMode === "settings") {
+      e.dataTransfer.dropEffect = "none";
+      return;
+    }
+    setIsVisualDragging(true);
+  };
+
+  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (viewMode === "player" || viewMode === "settings") return;
+    if (e.clientX === 0 && e.clientY === 0) {
+      setIsVisualDragging(false);
+    }
+  };
+
+  const handleDrop = async (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (viewMode === "player" || viewMode === "settings") return;
+    setIsVisualDragging(false);
+
+    const items = e.dataTransfer.items;
+    if (!items) return;
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.kind === "file") {
+        try {
+          if (typeof item.getAsFileSystemHandle === "function") {
+            const handle = await item.getAsFileSystemHandle();
+            if (handle && handle.kind === "directory") {
+              await handleAddFolderToAlbums(
+                handle as FileSystemDirectoryHandle,
+              );
+            }
+          }
+        } catch (err: any) {
+          console.warn("Dropped item processing failed:", err);
+        }
+      }
+    }
+  };
+
+  // Find directory handle from IndexedDB sessions
+  const findDirectoryHandle = async (dirName: string) => {
+    try {
+      const ks = await keys();
+      const folderName =
+        dirName.replace(/\\/g, "/").split("/").pop()?.toLowerCase().trim() ||
+        dirName.toLowerCase().trim();
+
+      for (const key of ks) {
+        if (typeof key === "string" && key.startsWith("session_")) {
+          const handle = await get(key);
+          if (handle && handle.name) {
+            const hName = handle.name.toLowerCase().trim();
+            if (
+              hName === folderName ||
+              dirName.toLowerCase().includes(hName) ||
+              folderName.includes(hName)
+            ) {
+              return handle;
+            }
+          }
+        }
+      }
+    } catch (e) {
+      console.warn("Failed checking directory handles in IndexedDB:", e);
+    }
+    return null;
+  };
+
+  // Helper to check if a folder dir rule is matching any of the loaded videos
+  const checkForScannedFolder = (dir: string) => {
+    const normDir = dir.replace(/\\/g, "/").toLowerCase().trim();
+    if (!normDir) return false;
+    return videos.some((v) => {
+      const relPath = (v.file.webkitRelativePath || "")
+        .replace(/\\/g, "/")
+        .toLowerCase();
+      const absPath = (v.absolutePath || "").replace(/\\/g, "/").toLowerCase();
+      const name = v.name.toLowerCase();
+      return (
+        relPath.includes(normDir) ||
+        absPath.includes(normDir) ||
+        name.includes(normDir)
+      );
+    });
+  };
+
+  const logTerminal = (msg: string) => {
+    const timeStr = new Date().toLocaleTimeString();
+    const formattedMsg = `[Album: ${activeAlbumNameRef.current}] [${timeStr}] ${msg}`;
+    window.dispatchEvent(new CustomEvent("terminal-log", { detail: formattedMsg }));
+  };
+
+  const [timeCalibrationQueue, setTimeCalibrationQueue] = useState<VideoFile[]>([]);
+  const [calibrationCustomDate, setCalibrationCustomDate] = useState<string>("");
+  const [calibrationCustomTime, setCalibrationCustomTime] = useState<string>("");
+
+  const checkTimeCalibrationNeeded = (list: VideoFile[]) => {
+    const needing = list.filter((v) => v.needsTimeCalibration);
+    if (needing.length > 0) {
+      setTimeCalibrationQueue((prev) => {
+        const existingIds = new Set(prev.map((p) => p.id));
+        const toAdd = needing.filter((v) => !existingIds.has(v.id));
+        return [...prev, ...toAdd];
+      });
+    }
+  };
+
+  const appendScannedVideos = (newVids: VideoFile[], deferUiCommit: boolean = false) => {
+    const uniqueVideos = new Map<string, VideoFile>();
+    
+    // V22.4 Calibration: Multiple videos can have identical playback times (multi-cam angles, re-encoded files).
+    // Files are only deduped if they are the exact same file (matching non-empty path, or exact file reference/id).
+    const addVideo = (v: VideoFile) => {
+      const key = v.absolutePath
+        ? `abs_${v.absolutePath.toLowerCase()}`
+        : (v.relativePath ? `rel_${v.relativePath.toLowerCase()}_${v.size}_${v.lastModified}` : `id_${v.id}`);
+      if (!uniqueVideos.has(key)) {
+        uniqueVideos.set(key, v);
+      }
+    };
+
+    videosRef.current.forEach(addVideo);
+    newVids.forEach(addVideo);
+
+    if (deferUiCommit) {
+      const merged = Array.from(uniqueVideos.values());
+      videosRef.current = merged;
+      return merged;
+    }
+    
+    const combined = Array.from(uniqueVideos.values()).sort((a, b) => {
+      if (a.startTime !== b.startTime) return a.startTime - b.startTime;
+      const pathA = a.absolutePath || a.relativePath || a.name;
+      const pathB = b.absolutePath || b.relativePath || b.name;
+      if (pathA !== pathB) return pathA.localeCompare(pathB);
+      return a.id.localeCompare(b.id);
+    });
+
+    checkTimeCalibrationNeeded(combined);
+    
+    videosRef.current = combined;
+    setVideos(combined);
+    return combined;
+  };
+
+  // Resolves a specific absolute path like "E:\ULTIMATE ORG\CAMERAS\2025-05-10 - Hawaii Cruise"
+  // using root directory handles stored in IndexedDB under drive_e, drive_c, etc.
+  const resolveAbsoluteFolderHandle = async (
+    absolutePath: string,
+    options?: { promptIfNeeded?: boolean; timeoutMs?: number },
+  ): Promise<FileSystemDirectoryHandle | null> => {
+    const promptIfNeeded = options?.promptIfNeeded ?? true;
+    const timeoutMs = options?.timeoutMs ?? 4000;
+
+    const normPath = absolutePath.trim();
+    const driveMatch = normPath.match(/^([A-Za-z]):/);
+    if (!driveMatch) {
+      return null;
+    }
+
+    const driveLetter = driveMatch[1].toUpperCase();
+    const dbKey = `drive_${driveLetter.toLowerCase()}`;
+
+    const rootHandle = (await get(dbKey)) as FileSystemDirectoryHandle | null;
+    if (!rootHandle) {
+      const err: any = new Error(
+        `Access permission to Drive ${driveLetter}: root is not yet authorized in this browser session.`,
+      );
+      err.isAuthError = true;
+      throw err;
+    }
+
+    // Verify/request read permission safely
+    const currentPerm = await queryHandlePermissionSafe(
+      rootHandle,
+      Math.min(timeoutMs, 1500),
+    );
+    if (currentPerm !== "granted") {
+      if (!promptIfNeeded) {
+        const err: any = new Error(
+          `Drive ${driveLetter}: permission expired or not granted in this browser session. Please re-authorize Drive ${driveLetter}:.`,
+        );
+        err.isAuthError = true;
+        throw err;
+      }
+      if (
+        (await (rootHandle as any).requestPermission({ mode: "read" })) !==
+        "granted"
+      ) {
+        const err: any = new Error(
+          `Access permission to Drive ${driveLetter}: root was denied.`,
+        );
+        err.isAuthError = true;
+        throw err;
+      }
+    }
+
+    // Traverse subdirectories with generous timeout protection in case OS/USB drive is waking up or slow
+    let relativePath = normPath.slice(2);
+    relativePath = relativePath.replace(/\\/g, "/");
+    const parts = relativePath
+      .split("/")
+      .map((p) => p.trim())
+      .filter((p) => p.length > 0);
+
+    let currentHandle = rootHandle;
+    for (let idx = 0; idx < parts.length; idx++) {
+      const part = parts[idx];
+      try {
+        currentHandle = await Promise.race([
+          currentHandle.getDirectoryHandle(part, {
+            create: false,
+          }),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => {
+              const tErr: any = new Error(
+                `Timed out accessing "${part}" on Drive ${driveLetter}:.`,
+              );
+              tErr.name = "TimeoutError";
+              tErr.isTimeout = true;
+              reject(tErr);
+            }, timeoutMs),
+          ),
+        ]);
+      } catch (err: any) {
+        // If user picked a parent subfolder as their drive root handle whose name matches parts[0], advance cleanly
+        if (
+          idx === 0 &&
+          err?.name === "NotFoundError" &&
+          rootHandle.name &&
+          rootHandle.name.toLowerCase() === part.toLowerCase()
+        ) {
+          continue;
+        }
+        const wrapped: any = new Error(
+          `Subfolder "${part}" was not found or is inaccessible inside "${currentHandle.name}". Check drive connection and permissions.`,
+        );
+        wrapped.name = err?.name || "Error";
+        wrapped.isAuthError =
+          err?.name === "NotAllowedError" || err?.name === "SecurityError";
+        wrapped.isNotFound = err?.name === "NotFoundError";
+        wrapped.isTimeout = Boolean(err?.isTimeout || err?.name === "TimeoutError");
+        throw wrapped;
+      }
+    }
+
+    return currentHandle;
+  };
+
+  // Helper to trigger drive root authorization prompting and/or inner subfolder scanning
+  const scanDriveFolder = async (dirName: string): Promise<boolean> => {
+    const driveMatch = dirName.trim().match(/^([A-Za-z]):/);
+    if (!driveMatch) return false;
+
+    const driveLetter = driveMatch[1].toUpperCase();
+    const dbKey = `drive_${driveLetter.toLowerCase()}`;
+    let rootHandle = await get(dbKey);
+
+    if (!rootHandle) {
+      console.warn(
+        `Access Denied, please authorize Drive Access for: ${dirName}`,
+      );
+      return false;
+    }
+
+    try {
+      setIsScanning(true);
+      const subfolderHandle = await resolveAbsoluteFolderHandle(dirName);
+      if (!subfolderHandle) {
+        throw new Error(`Failed to resolve handle for: ${dirName}`);
+      }
+
+      const newFiles = await scanDirHandle(subfolderHandle, undefined, includePhotos, includeVideos, undefined, undefined, () => cancelScanRef.current);
+      const newVideoData = await scanFiles(
+        newFiles, () => {},
+        includePhotos,
+        dirName,
+        pictureDuration,
+        includeVideos,
+      );
+      appendScannedVideos(newVideoData);
+      startBackgroundRefiner(newVideoData);
+      return true;
+    } catch (err: any) {
+      console.warn(`Scanning failed: ${err.message}`);
+      return false;
+    } finally {
+      setIsScanning(false);
+    }
+  };
+
+  const handleScanOrLinkFolder = async (dirName: string) => {
+    const driveMatch = dirName.trim().match(/^([A-Za-z]):/);
+    if (driveMatch) {
+      const success = await scanDriveFolder(dirName);
+      if (success && activeAlbum) {
+        refreshAlbumTimeRange(activeAlbum);
+      }
+      return;
+    }
+
+    const storedHandle = await findDirectoryHandle(dirName);
+    if (storedHandle) {
+      try {
+        if (
+          (await storedHandle.queryPermission({ mode: "read" })) !== "granted"
+        ) {
+          if (
+            (await storedHandle.requestPermission({ mode: "read" })) !==
+            "granted"
+          ) {
+            console.warn(
+              `Permission for folder "${storedHandle.name}" was denied by browser.`,
+            );
+            return;
+          }
+        }
+        setIsScanning(true);
+        const newFiles = await scanDirHandle(storedHandle, undefined, includePhotos, includeVideos, undefined, undefined, () => cancelScanRef.current);
+        const newVideoData = await scanFiles(
+          newFiles, () => {},
+          includePhotos,
+          dirName,
+          pictureDuration,
+          includeVideos,
+        );
+        appendScannedVideos(newVideoData);
+        startBackgroundRefiner(newVideoData);
+
+        if (activeAlbum) {
+          refreshAlbumTimeRange(activeAlbum);
+        }
+      } catch (err: any) {
+        console.warn(`Failed scanning folder automatically: ${err.message}`);
+      } finally {
+        setIsScanning(false);
+      }
+    } else {
+      try {
+        if (!("showDirectoryPicker" in window)) {
+          console.warn(
+            "Directory Picker API is not supported in this browser. Please use Chrome, Edge, or Opera.",
+          );
+          return;
+        }
+        console.warn(
+          `No linked directory container found for rule "${dirName}". Please select and authorize its folder from your local hard drive.`,
+        );
+        const dirHandle = await (window as any).showDirectoryPicker({
+          mode: "read",
+        });
+        const folderName =
+          dirName.replace(/\\/g, "/").split("/").pop() || dirName;
+
+        await set(`session_${folderName.toLowerCase()}`, dirHandle);
+        await set(`abspath_${folderName.toLowerCase()}`, dirName);
+
+        setIsScanning(true);
+        const newFiles = await scanDirHandle(dirHandle, undefined, includePhotos, includeVideos, undefined, undefined, () => cancelScanRef.current);
+        const newVideoData = await scanFiles(
+          newFiles, () => {},
+          includePhotos,
+          dirName,
+          pictureDuration,
+          includeVideos,
+        );
+        appendScannedVideos(newVideoData);
+        startBackgroundRefiner(newVideoData);
+
+        if (activeAlbum) {
+          refreshAlbumTimeRange(activeAlbum);
+        }
+      } catch (err: any) {
+        if (err.name !== "AbortError") {
+          console.warn(`Failed linking folder: ${err.message}`);
+        }
+      } finally {
+        setIsScanning(false);
+      }
+    }
+  };
+
+  const refreshAlbumTimeRange = (album: Album) => {
+    setTimeout(() => {
+      const albumVids = videosRef.current.filter((v) => {
+        const relPath = (v.file.webkitRelativePath || "")
+          .replace(/\\/g, "/")
+          .toLowerCase();
+        const absPath = (v.absolutePath || "")
+          .replace(/\\/g, "/")
+          .toLowerCase();
+        const name = v.name.toLowerCase();
+
+        return album.directories.some((dir) => {
+          const normDir = dir.replace(/\\/g, "/").toLowerCase().trim();
+          if (!normDir) return false;
+          return (
+            relPath.includes(normDir) ||
+            absPath.includes(normDir) ||
+            name.includes(normDir)
+          );
+        });
+      });
+
+      if (albumVids.length > 0) {
+        const sorted = [...albumVids].sort((a, b) => a.startTime - b.startTime);
+        const start = sorted[0].startTime;
+        const end =
+          sorted[sorted.length - 1].startTime +
+          getMediaDurationMs(sorted[sorted.length - 1]);
+        setTimeRange({ start, end });
+        setJumpToTime(start);
+      } else {
+        setTimeRange(null);
+      }
+    }, 100);
+  };
+
+  useEffect(() => {
+    safeLocalStorage.setItem("pictureDuration", pictureDuration.toString());
+
+    const updatePhotosInList = (list: VideoFile[]): VideoFile[] => {
+      let changed = false;
+      const updated = list.map((v) => {
+        const isPic = isPhoto(v.file);
+        if (isPic) {
+          if (v.duration !== pictureDuration) changed = true;
+          const path = (v.file as any).relativePath || v.file.webkitRelativePath || "";
+          const nameDate = extractDateFromName(v.name, path);
+          const newStart = nameDate
+            ? v.startTime
+            : v.lastModified - pictureDuration * 1000;
+          return {
+            ...v,
+            duration: pictureDuration,
+            startTime: newStart,
+          };
+        }
+        return v;
+      });
+      return changed ? updated.sort((a, b) => a.startTime - b.startTime) : list;
+    };
+
+    // Live-update preexisting photos in the timeline instantly
+    setVideos((prev) => {
+      const next = updatePhotosInList(prev);
+      videosRef.current = next;
+      return next;
+    });
+
+    // Update album cache
+    if (albumVideosCacheRef.current) {
+      Object.keys(albumVideosCacheRef.current).forEach((albumId) => {
+        const cachedList = albumVideosCacheRef.current[albumId];
+        if (cachedList && cachedList.length > 0) {
+          albumVideosCacheRef.current[albumId] = updatePhotosInList(cachedList);
+        }
+      });
+    }
+
+    // Recalculate timeline range if videos exist
+    if (videosRef.current.length > 0) {
+      const sorted = [...videosRef.current].sort((a, b) => a.startTime - b.startTime);
+      const minTime = sorted[0].startTime;
+      const maxTime =
+        sorted[sorted.length - 1].startTime +
+        getMediaDurationMs(sorted[sorted.length - 1], pictureDuration);
+      setTimeRange({ start: minTime, end: maxTime });
+    }
+  }, [pictureDuration]);
+
+  useEffect(() => {
+    if (timeRange && !activePlayingVideoRef.current && !isFastBackgroundScanRef.current) {
+      setGlobalFocusTime(
+        timeRange.start + (timeRange.end - timeRange.start) / 2,
+      );
+    }
+  }, [timeRange]);
+
+  useEffect(() => {
+    const watcher = setInterval(async () => {
+      // Check if background directory scanner is disabled or paused from the Engine Status page
+      if (
+        safeLocalStorage.getItem("engine_task_dir_scanner_enabled") ===
+          "false" ||
+        safeLocalStorage.getItem("engine_task_dir_scanner_paused") === "true"
+      ) {
+        return;
+      }
+      // V4.06: Halt all background directory scanning in full screen mode to prioritize smooth playback
+      if (typeof document !== "undefined" && document.fullscreenElement) return;
+      if (!globalDirHandle || refinerRef.current.isRunning) return;
+      try {
+        const newFiles = await scanDirHandle(globalDirHandle, undefined, includePhotos, includeVideos, undefined, undefined, () => cancelScanRef.current);
+        if (newFiles.length !== videosRef.current.length) {
+          const newVideoData = await scanFiles(
+            newFiles, () => {},
+            includePhotos,
+            undefined,
+            pictureDuration,
+            includeVideos,
+          );
+          setVideos(newVideoData);
+          startBackgroundRefiner(newVideoData);
+        }
+      } catch (e) {}
+    }, 60000);
+    return () => clearInterval(watcher);
+  }, [includePhotos, includeVideos, pictureDuration]);
+
+  const startBackgroundRefiner = async (initialVideos: VideoFile[]) => {
+    refinerRef.current.runId += 1;
+    const currentRunId = refinerRef.current.runId;
+    refinerRef.current.isCancelled = false;
+    refinerRef.current.isRunning = true;
+
+    let lastStateUpdateTime = 0;
+    let lastStatsScanTime = 0;
+    let lastVideoStateUpdateTime = 0;
+    let hasDeferredVideoStateFlush = false;
+    let lastPruneCheckTime = 0;
+    let cachedVideosRef: VideoFile[] | null = null;
+    let cachedIdToIndex = new Map<string, number>();
+    let backBurnerCursor = 0;
+    let cachedTotalTasks = 0;
+    let cachedCompletedTasks = 0;
+    let lastThumbCountBroadcast = 0;
+
+    if (videosRef.current.length === 0 && initialVideos.length > 0) {
+      videosRef.current = initialVideos;
+    }
+
+    const startTime = Date.now();
+
+    type TaskType =
+      | "duration"
+      | "thumb_stage1"
+      | "thumb_stage2"
+      | "thumb_stage3"
+      | "filmstrip"
+      | "gps";
+
+    interface RefinerTask {
+      v: VideoFile;
+      type: TaskType;
+      dist: number;
+      priority: number;
+      index: number;
+    }
+
+    const getIdMap = (list: VideoFile[]) => {
+      if (cachedVideosRef !== list) {
+        cachedVideosRef = list;
+        cachedIdToIndex = new Map<string, number>();
+        for (let i = 0; i < list.length; i++) {
+          cachedIdToIndex.set(list[i].id, i);
+        }
+        backBurnerCursor = backBurnerCursor % Math.max(1, list.length);
+      }
+      return cachedIdToIndex;
+    };
+
+    const findIndexByTime = (list: VideoFile[], v: any) => {
+      let l = 0;
+      let h = list.length - 1;
+      while (l <= h) {
+        const m = Math.floor((l + h) / 2);
+        if (list[m].startTime < v.startTime) l = m + 1;
+        else if (list[m].startTime > v.startTime) h = m - 1;
+        else {
+          if (list[m].id === v.id) return m;
+          let i = m - 1;
+          while (i >= 0 && list[i].startTime === v.startTime) {
+            if (list[i].id === v.id) return i;
+            i--;
+          }
+          i = m + 1;
+          while (i < list.length && list[i].startTime === v.startTime) {
+            if (list[i].id === v.id) return i;
+            i++;
+          }
+          return -1;
+        }
+      }
+      return -1;
+    };
+
+    const emitThumbCountThrottled = () => {
+      const now = Date.now();
+      if (now - lastThumbCountBroadcast >= 600) {
+        lastThumbCountBroadcast = now;
+        window.dispatchEvent(
+          new CustomEvent("thumbnail_count_change", { detail: getTotalGeneratedThumbnailCount() }),
+        );
+      }
+    };
+
+    while (true) {
+      if (refinerRef.current.isCancelled || refinerRef.current.runId !== currentRunId) break;
+
+      if (
+        safeLocalStorage.getItem("engine_task_refiner_enabled") === "false" ||
+        safeLocalStorage.getItem("engine_task_refiner_paused") === "true"
+      ) {
+        await new Promise((r) => setTimeout(r, 1000));
+        continue;
+      }
+
+      // Priority 1: Pause all background work during fullscreen, scrubbing, or active UI interaction
+      if (typeof document !== "undefined" && document.fullscreenElement) {
+        await new Promise((r) => setTimeout(r, 500));
+        continue;
+      }
+
+      if (isUiBusy() || ThumbnailPrioritization.isScrubbing) {
+        await new Promise((r) => setTimeout(r, 220));
+        continue;
+      }
+
+      const rawPlaybackPriority = safeLocalStorage.getItem("stitch_dvr_playback_priority");
+      const playbackPriority = (rawPlaybackPriority && rawPlaybackPriority !== "default" ? rawPlaybackPriority : "high") as "off" | "default" | "med" | "high" | "ultra";
+      const isPlayerPlaying = ThumbnailPrioritization.isPlaying;
+
+      if (isPlayerPlaying && playbackPriority === "ultra") {
+        await new Promise((r) => setTimeout(r, 400));
+        continue;
+      }
+
+      const isFilmstripEn =
+        safeLocalStorage.getItem("stitch_dvr_filmstrip_en") !== "false" &&
+        safeLocalStorage.getItem("engine_task_filmstrip_enabled") !== "false" &&
+        safeLocalStorage.getItem("engine_task_filmstrip_paused") !== "true";
+
+      const activeVid = ThumbnailPrioritization.activeVideo;
+      const activeNeedsFilmstrip = !!(
+        isFilmstripEn &&
+        activeVid &&
+        !isPhoto(activeVid.file) &&
+        !filmstripCache.has(activeVid.id)
+      );
+
+      // Priority 1 & 2 during playback:
+      // Defer background durations, thumbnails, GPS, and neighbor filmstrips while playing.
+      // Only run the active video's filmstrip (Priority 2) once playback startup settles.
+      if (isPlayerPlaying) {
+        if (!activeNeedsFilmstrip) {
+          await new Promise((r) => setTimeout(r, 350));
+          continue;
+        }
+        if (isPlaybackSettling()) {
+          await new Promise((r) => setTimeout(r, 150));
+          continue;
+        }
+      }
+
+      // Flush deferred duration/gps state updates once playback pauses & UI settles
+      if (!isPlayerPlaying && hasDeferredVideoStateFlush) {
+        hasDeferredVideoStateFlush = false;
+        setVideos(videosRef.current);
+        lastVideoStateUpdateTime = Date.now();
+      }
+
+      const currentVideos = videosRef.current;
+      if (currentVideos.length === 0) {
+        await new Promise((r) => setTimeout(r, 120));
+        continue;
+      }
+
+      const isScanningFilterOnly = isScanningDirsRef.current;
+      const isS1En = safeLocalStorage.getItem("stitch_dvr_thumb_s1_en") !== "false";
+      const isS2En = safeLocalStorage.getItem("stitch_dvr_thumb_s2_en") !== "false";
+      const isS3En = safeLocalStorage.getItem("stitch_dvr_thumb_s3_en") !== "false";
+      const isPreGenEn = safeLocalStorage.getItem("stitch_dvr_pre_gen_en") !== "false";
+      const isGpsEn = safeLocalStorage.getItem("stitch_dvr_gps_en") !== "false";
+      const priorityStr = safeLocalStorage.getItem("stitch_dvr_thumb_priority") || "med";
+
+      const isTimelineCreationPending = isScanningDirsRef.current;
+      const idToIndex = getIdMap(currentVideos);
+      const currentFocus = getGlobalFocusTime();
+      const activeRange = timeRangeRef.current;
+
+      // Binary search focus index in O(log N)
+      let low = 0;
+      let high = currentVideos.length - 1;
+      let mid = 0;
+      while (low <= high) {
+        mid = Math.floor((low + high) / 2);
+        if (currentVideos[mid].startTime < currentFocus) low = mid + 1;
+        else if (currentVideos[mid].startTime > currentFocus) high = mid - 1;
+        else break;
+      }
+      const focusIndex = mid;
+
+      if (showInitialConstructionRef.current && !initialConstructionDoneRef.current) {
+        setInitialConstructionDone(true);
+        setInitialConstructionStats((prev) => ({
+          ...prev,
+          completed: prev.total,
+          timeRemaining: "0s",
+        }));
+        setTimeout(() => {
+          setShowInitialConstruction(false);
+          setInitialConstructionDone(false);
+        }, 1500);
+      }
+
+      let activeVidIndex = -1;
+      if (activeVid) {
+        activeVidIndex = idToIndex.get(activeVid.id) ?? findIndexByTime(currentVideos, activeVid);
+      }
+
+      let batchToProcess: RefinerTask[] = [];
+      let minPrio = 9999;
+      let minTaskType: TaskType | "" = "";
+
+      if (isPlayerPlaying && activeNeedsFilmstrip && activeVid) {
+        // Dedicated Priority 2 single task: Active playing video's filmstrip only
+        const idx = activeVidIndex !== -1 ? activeVidIndex : focusIndex;
+        batchToProcess = [{
+          v: activeVid,
+          type: "filmstrip",
+          dist: 0,
+          priority: -300,
+          index: idx,
+        }];
+        minPrio = -300;
+        minTaskType = "filmstrip";
+      } else {
+        // Paused / idle: Check small O(k) Priority set first (active, hovered, visible, userPriorityIds)
+        const priorityIndices = new Set<number>();
+        const visibleIndices = new Set<number>();
+
+        let hoveredIndex = -1;
+        if (ThumbnailPrioritization.hoveredVideo) {
+          hoveredIndex = idToIndex.get(ThumbnailPrioritization.hoveredVideo.id) ?? findIndexByTime(currentVideos, ThumbnailPrioritization.hoveredVideo);
+        }
+        if (activeVidIndex !== -1) {
+          visibleIndices.add(activeVidIndex);
+          priorityIndices.add(activeVidIndex);
+          if (activeVidIndex > 0) priorityIndices.add(activeVidIndex - 1);
+          if (activeVidIndex > 1) priorityIndices.add(activeVidIndex - 2);
+          if (activeVidIndex < currentVideos.length - 1) priorityIndices.add(activeVidIndex + 1);
+          if (activeVidIndex < currentVideos.length - 2) priorityIndices.add(activeVidIndex + 2);
+        }
+        if (hoveredIndex !== -1) {
+          priorityIndices.add(hoveredIndex);
+          if (hoveredIndex > 0) priorityIndices.add(hoveredIndex - 1);
+          if (hoveredIndex < currentVideos.length - 1) priorityIndices.add(hoveredIndex + 1);
+        }
+        for (const v of ThumbnailPrioritization.visibleVideos) {
+          const origId = v.originalId || v.id;
+          const idx = idToIndex.get(v.id) ?? (origId ? idToIndex.get(origId) : undefined) ?? findIndexByTime(currentVideos, v);
+          if (idx !== undefined && idx !== -1) {
+            visibleIndices.add(idx);
+            priorityIndices.add(idx);
+          }
+          if (v.clusterVideos && Array.isArray(v.clusterVideos)) {
+            const cIdx = idToIndex.get(v.clusterVideos[0]?.id);
+            if (cIdx !== undefined && cIdx !== -1) {
+              visibleIndices.add(cIdx);
+              priorityIndices.add(cIdx);
+            }
+          }
+        }
+        for (const prioId of ThumbnailPrioritization.userPriorityIds) {
+          const idx = idToIndex.get(prioId);
+          if (idx !== undefined && idx !== -1) priorityIndices.add(idx);
+        }
+
+        const isForceRenderAll = ThumbnailPrioritization.forceRenderAllActive;
+        const priorityTasks: RefinerTask[] = [];
+
+        for (const i of priorityIndices) {
+          const v = currentVideos[i];
+          if (!v) continue;
+          const cachedThumb = thumbnailCache.get(v.id);
+          const hasValidThumb = !!(cachedThumb && cachedThumb !== "error" && cachedThumb.length > 20);
+          const thumbStage = hasValidThumb ? (thumbnailStageMap.get(v.id) || 1) : 0;
+          const isAct = activeVidIndex !== -1 && i === activeVidIndex;
+          const isAdj = activeVidIndex !== -1 && Math.abs(i - activeVidIndex) <= 2 && !isAct;
+          const isExactHovered = ThumbnailPrioritization.hoveredVideo?.id === v.id;
+          const isVisible = visibleIndices.has(i) || isExactHovered;
+          const dist = Math.abs(i - focusIndex);
+
+          // Active video filmstrip always beats neighbor durations!
+          if (isAct && isFilmstripEn && !filmstripCache.has(v.id)) {
+            priorityTasks.push({ v, type: "filmstrip", dist: 0, priority: -500, index: i });
+          } else if (!v.refined && !isScanningFilterOnly) {
+            priorityTasks.push({ v, type: "duration", dist, priority: isAct ? -400 : -350 + dist, index: i });
+          }
+
+          if (isPreGenEn && ((isVisible && thumbStage < 1 && isS1En) || (isForceRenderAll && thumbStage < 1 && isS1En))) {
+            priorityTasks.push({ v, type: "thumb_stage1", dist, priority: -200 + dist, index: i });
+          } else if (isPreGenEn && isForceRenderAll && thumbStage < 2 && isS2En) {
+            priorityTasks.push({ v, type: "thumb_stage2", dist, priority: -80 + dist, index: i });
+          }
+
+          if (isFilmstripEn && !filmstripCache.has(v.id) && (isAdj || isExactHovered)) {
+            priorityTasks.push({ v, type: "filmstrip", dist, priority: isExactHovered ? -110 : -90 + Math.abs(i - activeVidIndex), index: i });
+          }
+        }
+
+        const workerCountStr = safeLocalStorage.getItem("stitch_dvr_worker_count");
+        const configuredWorkers = workerCountStr ? Math.max(1, parseInt(workerCountStr, 10) || 2) : 2;
+        const safeVideoWorkers = Math.min(2, configuredWorkers);
+
+        if (priorityTasks.length > 0) {
+          priorityTasks.sort((a, b) => (a.priority !== b.priority ? a.priority - b.priority : a.dist - b.dist));
+          const topType = priorityTasks[0].type;
+          const limit = topType === "filmstrip" ? 1 : topType === "duration" ? Math.min(6, configuredWorkers) : safeVideoWorkers;
+          batchToProcess = priorityTasks.filter((t) => t.type === topType).slice(0, limit);
+          minPrio = batchToProcess[0].priority;
+          minTaskType = batchToProcess[0].type;
+        } else if (!isScanningFilterOnly && !isForceRenderAll) {
+          // Priority 3+ Back Burner: bounded rolling scan over chunk of currentVideos
+          // Phase order: 1) Duration -> 2) Stage 1 Thumbs -> 3) GPS -> 4) Background Filmstrips -> 5) Stage 2 Thumbs -> 6) Stage 3 Thumbs
+          const durBatch: RefinerTask[] = [];
+          const s1Batch: RefinerTask[] = [];
+          const gpsBatch: RefinerTask[] = [];
+          const filmBatch: RefinerTask[] = [];
+          const s2Batch: RefinerTask[] = [];
+          const s3Batch: RefinerTask[] = [];
+
+          const len = currentVideos.length;
+          const scanChunk = Math.min(len, 400);
+          for (let step = 0; step < scanChunk; step++) {
+            const idx = (backBurnerCursor + step) % len;
+            const v = currentVideos[idx];
+            if (!v) continue;
+
+            if (!v.refined) {
+              if (durBatch.length < 8) {
+                durBatch.push({ v, type: "duration", dist: Math.abs(idx - focusIndex), priority: 100, index: idx });
+              }
+              continue;
+            }
+
+            const cachedThumb = thumbnailCache.get(v.id);
+            const hasValidThumb = !!(cachedThumb && cachedThumb !== "error" && cachedThumb.length > 20);
+            const thumbStage = hasValidThumb ? (thumbnailStageMap.get(v.id) || 1) : 0;
+
+            if (isPreGenEn && isS1En && thumbStage < 1) {
+              if (s1Batch.length < safeVideoWorkers) {
+                s1Batch.push({ v, type: "thumb_stage1", dist: Math.abs(idx - focusIndex), priority: 200, index: idx });
+              }
+            }
+            if (isPreGenEn && isGpsEn && !v.gpsRefined) {
+              if (gpsBatch.length < 150) {
+                gpsBatch.push({ v, type: "gps", dist: Math.abs(idx - focusIndex), priority: 300, index: idx });
+              }
+            }
+            if (isPreGenEn && isFilmstripEn && !filmstripCache.has(v.id)) {
+              if (filmBatch.length < 1) {
+                filmBatch.push({ v, type: "filmstrip", dist: Math.abs(idx - focusIndex), priority: 400, index: idx });
+              }
+            }
+            if (isPreGenEn && isS2En && thumbStage >= 1 && thumbStage < 2) {
+              if (s2Batch.length < 1) {
+                s2Batch.push({ v, type: "thumb_stage2", dist: Math.abs(idx - focusIndex), priority: 500, index: idx });
+              }
+            }
+            if (isPreGenEn && isS3En && thumbStage >= 2 && thumbStage < 3) {
+              if (s3Batch.length < 1) {
+                s3Batch.push({ v, type: "thumb_stage3", dist: Math.abs(idx - focusIndex), priority: 600, index: idx });
+              }
+            }
+
+            if (durBatch.length >= 8 && gpsBatch.length >= 150) break;
+          }
+
+          if (durBatch.length > 0) batchToProcess = durBatch;
+          else if (s1Batch.length > 0) batchToProcess = s1Batch;
+          else if (gpsBatch.length > 0) batchToProcess = gpsBatch;
+          else if (filmBatch.length > 0) batchToProcess = filmBatch;
+          else if (s2Batch.length > 0) batchToProcess = s2Batch;
+          else if (s3Batch.length > 0) batchToProcess = s3Batch;
+
+          if (batchToProcess.length > 0) {
+            minPrio = batchToProcess[0].priority;
+            minTaskType = batchToProcess[0].type;
+            backBurnerCursor = (batchToProcess[batchToProcess.length - 1].index + 1) % len;
+          } else {
+            backBurnerCursor = (backBurnerCursor + scanChunk) % len;
+            // Full sweep check if chunk had nothing pending
+            if (len > scanChunk) {
+              let foundIdx = -1;
+              for (let i = 0; i < len; i++) {
+                const v = currentVideos[i];
+                if (!v.refined) { foundIdx = i; break; }
+                const cachedThumb = thumbnailCache.get(v.id);
+                const hasValidThumb = !!(cachedThumb && cachedThumb !== "error" && cachedThumb.length > 20);
+                const thumbStage = hasValidThumb ? (thumbnailStageMap.get(v.id) || 1) : 0;
+                if (isPreGenEn && ((isS1En && thumbStage < 1) || (isGpsEn && !v.gpsRefined) || (isFilmstripEn && !filmstripCache.has(v.id)) || (isS2En && thumbStage < 2) || (isS3En && thumbStage < 3))) {
+                  foundIdx = i;
+                  break;
+                }
+              }
+              if (foundIdx !== -1) {
+                backBurnerCursor = foundIdx;
+                await new Promise((r) => setTimeout(r, 15));
+                continue;
+              }
+            }
+          }
+        }
+      }
+
+      const nowMs = Date.now();
+      if (nowMs - lastPruneCheckTime > 4000) {
+        lastPruneCheckTime = nowMs;
+        enforceThumbnailBankLimit();
+      }
+
+      if (batchToProcess.length === 0) {
+        if (hasPendingConstructionNoticeRef.current) {
+          setTimelineConstructionCompleteNotice(true);
+          hasPendingConstructionNoticeRef.current = false;
+          isFastBackgroundScanRef.current = false;
+        }
+        setBackgroundProgress((prev) =>
+          prev.isRunning ? { ...prev, isRunning: false, message: "Complete" } : prev
+        );
+        await new Promise((r) => setTimeout(r, 500));
+        continue;
+      }
+
+      // Update summary progress at most once per 900ms, recomputing full totals at most every 2500ms
+      if (nowMs - lastStateUpdateTime > 900) {
+        if (nowMs - lastStatsScanTime > 2500 || cachedTotalTasks === 0) {
+          lastStatsScanTime = nowMs;
+          let tPossible = 0;
+          let tCompleted = 0;
+          const stageWeight = 1 + (isS1En ? 1 : 0) + (isS2En ? 1 : 0) + (isS3En ? 1 : 0) + 2;
+          for (let i = 0; i < currentVideos.length; i++) {
+            const v = currentVideos[i];
+            tPossible += stageWeight;
+            if (v.refined) tCompleted++;
+            if (v.gpsRefined) tCompleted++;
+            if (filmstripCache.has(v.id)) tCompleted++;
+            const ct = thumbnailCache.get(v.id);
+            const st = ct && ct !== "error" && ct.length > 20 ? (thumbnailStageMap.get(v.id) || 1) : 0;
+            if (isS1En && st >= 1) tCompleted++;
+            if (isS2En && st >= 2) tCompleted++;
+            if (isS3En && st >= 3) tCompleted++;
+          }
+          cachedTotalTasks = tPossible;
+          cachedCompletedTasks = tCompleted;
+        }
+
+        const elapsed = nowMs - startTime;
+        const msPerTask = elapsed / Math.max(1, cachedCompletedTasks);
+        const remaining = Math.max(0, cachedTotalTasks - cachedCompletedTasks);
+        const pct = ((cachedCompletedTasks / Math.max(1, cachedTotalTasks)) * 100).toFixed(1);
+
+        let trStr = "Calc...";
+        if (cachedCompletedTasks > 5) {
+          const trSecs = Math.round((remaining * msPerTask) / 1000);
+          if (trSecs < 60) trStr = `${trSecs}s`;
+          else if (trSecs < 3600) trStr = `${Math.floor(trSecs / 60)}m ${trSecs % 60}s`;
+          else trStr = `${Math.floor(trSecs / 3600)}h ${Math.floor((trSecs % 3600) / 60)}m`;
+        }
+
+        let timeLabel = "All Media";
+        if (activeRange) {
+          const sDate = new Date(activeRange.start);
+          const eDate = new Date(activeRange.end);
+          if (sDate.getFullYear() === eDate.getFullYear()) {
+            timeLabel = sDate.getMonth() === eDate.getMonth()
+              ? sDate.toLocaleDateString(undefined, { month: "short", year: "numeric" })
+              : sDate.getFullYear().toString();
+          } else {
+            timeLabel = `${sDate.getFullYear()}-${eDate.getFullYear()}`;
+          }
+        }
+
+        let stepName = "Engine Task Active";
+        let subMessage = "";
+        if (minTaskType === "duration") {
+          stepName = `Step 1: Timeline Analysis for ${timeLabel}`;
+          subMessage = "Currently working on: Timeline analysis";
+        } else if (minTaskType.startsWith("thumb_")) {
+          stepName = minPrio < 0 ? `Step 2P: Priority Thumbnail Generation` : `Step 2: Thumbnail Creation for ${timeLabel}`;
+          subMessage = "Currently working on: Thumbnail generation";
+        } else if (minTaskType === "filmstrip") {
+          if (minPrio <= -200 || (activeVid && batchToProcess[0]?.v.id === activeVid.id)) {
+            stepName = `Step 3P: Priority Filmstrip Generation (Active Media)`;
+            subMessage = "Currently working on: Active media filmstrip";
+          } else if (minPrio < 0) {
+            stepName = `Step 3P: Priority Filmstrip Generation (Adjacent Videos)`;
+            subMessage = "Currently working on: Surrounding video filmstrips";
+          } else {
+            stepName = `Step 3: Background Filmstrip Creation (Low Priority)`;
+            subMessage = "Currently working on: Background album filmstrips";
+          }
+        } else if (minTaskType === "gps") {
+          stepName = `Step 4: Metadata Extraction for ${timeLabel}`;
+          subMessage = "Currently working on: GPS & Metadata extraction";
+        }
+
+        setBackgroundProgress({
+          loaded: cachedCompletedTasks,
+          total: cachedTotalTasks,
+          isRunning: true,
+          message: `${stepName} - ${pct}% complete - Time Remaining: ${trStr}`,
+          subMessage,
+        });
+        lastStateUpdateTime = nowMs;
+      }
+
+      let stateUpdated = false;
+      let newVideos: VideoFile[] | null = null;
+      let shouldFlushMetadataCache = false;
+      const isLiveDebug = safeLocalStorage.getItem("stitch_dvr_live_debug_engine") === "true";
+
+      const withUserConfirmTimeout = async <T,>(
+        taskFn: (onActiveStart: () => void, reportError: (detail: string) => void) => Promise<T>,
+        baseMs: number,
+        message: string,
+        video: VideoFile
+      ): Promise<T> => {
+        let isSettled = false;
+        let isActivelyWorking = false;
+        let diagnosticMsg = "";
+        let timeoutHandle: any = null;
+
+        return new Promise<T>((resolve, reject) => {
+          const scheduleTimer = () => {
+            const ms = customTimeoutsRef.current[message] || baseMs;
+            if (timeoutHandle) clearTimeout(timeoutHandle);
+            timeoutHandle = setTimeout(async () => {
+              if (isSettled) return;
+              if (refinerRef.current.isCancelled || refinerRef.current.runId !== currentRunId) return;
+
+              if (Date.now() < snoozeTimeoutUntilRef.current) {
+                scheduleTimer();
+                return;
+              }
+
+              const promptId = Math.random().toString();
+              const decision = await new Promise<'continue' | 'cancel'>((res) => {
+                setTimeoutPrompts(prev => [...prev, {
+                  id: promptId,
+                  video,
+                  taskName: message,
+                  baseMs,
+                  errorDetail: diagnosticMsg || (isActivelyWorking
+                    ? `Active decoding/processing has exceeded ${Math.round(ms / 1000)}s without completing. (High-bitrate file, seek latency, or decoding bottleneck)`
+                    : "Waiting in processing queue"),
+                  onContinue: () => {
+                    setTimeoutPrompts(p => p.filter(x => x.id !== promptId));
+                    res('continue');
+                  },
+                  onCancel: () => {
+                    setTimeoutPrompts(p => p.filter(x => x.id !== promptId));
+                    res('cancel');
+                  }
+                }]);
+              });
+
+              if (decision === 'cancel') {
+                reject(new Error("Timeout: " + message));
+              } else {
+                scheduleTimer();
+              }
+            }, ms);
+          };
+
+          const onActiveStart = () => {
+            if (isActivelyWorking || isSettled) return;
+            isActivelyWorking = true;
+            scheduleTimer();
+          };
+
+          const reportError = (detail: string) => {
+            diagnosticMsg = detail;
+          };
+
+          taskFn(onActiveStart, reportError)
+            .then(v => {
+              isSettled = true;
+              if (timeoutHandle) clearTimeout(timeoutHandle);
+              resolve(v);
+            })
+            .catch(e => {
+              isSettled = true;
+              if (timeoutHandle) clearTimeout(timeoutHandle);
+              reject(e);
+            });
+        });
+      };
+
+      const workerPromises = batchToProcess.map(async (task) => {
+        if (refinerRef.current.isCancelled || refinerRef.current.runId !== currentRunId) return null;
+
+        const isHovered = ThumbnailPrioritization.hoveredVideo?.id === task.v.id;
+        if (
+          ThumbnailPrioritization.isScrubbing &&
+          !isHovered &&
+          Math.abs(getGlobalFocusTime() - currentFocus) > 30000
+        ) {
+          return null;
+        }
+
+        if (isLiveDebug) {
+          const typeName =
+            task.type === "duration"
+              ? "Duration/Length"
+              : task.type === "thumb_stage1"
+                ? "Stage 1 Thumbnail"
+                : task.type === "thumb_stage2"
+                  ? "Stage 2 Thumbnail"
+                  : task.type === "thumb_stage3"
+                    ? "Stage 3 Thumbnail"
+                    : task.type === "filmstrip"
+                      ? "Filmstrip"
+                      : "GPS/Metadata";
+          window.dispatchEvent(
+            new CustomEvent("terminal-log", {
+              detail: `[DEBUG] Engine Processing: ${typeName} for media file: ${task.v.name} (${task.v.id})`,
+            }),
+          );
+        }
+
+        if (task.type === "duration") {
+          try {
+            const actualDuration = await withUserConfirmTimeout(
+              (onActive) => {
+                onActive();
+                return getVideoDuration(task.v.file);
+              },
+              15000,
+              "getting duration",
+              task.v
+            ).catch((e) => {
+              if (e.message.includes("Timeout")) throw e;
+              return 0;
+            });
+            const isPic = task.v.file.name.match(/\.(jpg|jpeg|png|heic|gif)$/i);
+            const isRefined = actualDuration > 0 || !!isPic;
+            const duration =
+              actualDuration > 0
+                ? actualDuration
+                : isPic
+                  ? pictureDuration
+                  : task.v.duration;
+            const startTime =
+              (task.v.startTime && task.v.startTime > 0)
+                ? task.v.startTime
+                : (actualDuration > 0
+                    ? task.v.lastModified - actualDuration * 1000
+                    : task.v.startTime);
+
+            const cachedMeta = getCachedMetadata(task.v.id);
+            const fps = task.v.fps || cachedMeta?.fps;
+
+            const updatedVid = {
+              ...task.v,
+              duration,
+              startTime,
+              fps,
+              refined: isRefined,
+            };
+
+            if (isRefined) {
+              shouldFlushMetadataCache = true;
+              updateCachedMetadata(task.v.id, {
+                duration,
+                startTime,
+                fps,
+                refined: true,
+              }, true);
+            }
+            return { index: task.index, updatedVid };
+          } catch (e: any) {
+            if (e.message && e.message.includes("Timeout")) {
+              return { index: task.index, corrupt: true, error: e.message, v: task.v };
+            }
+            const isPic = task.v.file.name.match(/\.(jpg|jpeg|png|heic|gif)$/i);
+            const updatedVid = {
+              ...task.v,
+              duration: isPic ? pictureDuration : task.v.duration,
+              refined: !!isPic,
+            };
+            if (isPic) {
+              shouldFlushMetadataCache = true;
+              updateCachedMetadata(task.v.id, {
+                duration: updatedVid.duration,
+                startTime: updatedVid.startTime,
+                refined: true,
+              }, true);
+            }
+            return { index: task.index, updatedVid };
+          }
+        } else if (
+          task.type === "thumb_stage1" ||
+          task.type === "thumb_stage2" ||
+          task.type === "thumb_stage3"
+        ) {
+          try {
+            const stage = task.type === "thumb_stage1" ? 1 : task.type === "thumb_stage2" ? 2 : 3;
+            const thumbTier = task.priority < 0 ? 'visible' : 'background';
+            const url = await withUserConfirmTimeout(
+              (onActive) => {
+                onActive();
+                return generateThumb(task.v.file, stage, undefined, thumbTier);
+              },
+              20000,
+              "generating thumbnail",
+              task.v
+            ).catch((e) => {
+              if (e.message.includes("Timeout")) throw e;
+              return "";
+            });
+            if (url) {
+              thumbnailFailCountMap.delete(task.v.id);
+              thumbnailCache.set(task.v.id, url);
+              thumbnailStageMap.set(task.v.id, stage);
+              invalidateThumbnailCount();
+            } else {
+              const failCount = (thumbnailFailCountMap.get(task.v.id) || 0) + 1;
+              thumbnailFailCountMap.set(task.v.id, failCount);
+              if (failCount >= 3) {
+                thumbnailCache.set(task.v.id, "error");
+                thumbnailStageMap.set(task.v.id, 3);
+              } else {
+                thumbnailStageMap.set(task.v.id, 0);
+              }
+            }
+            window.dispatchEvent(
+              new CustomEvent("thumb-generated", { detail: { id: task.v.id } }),
+            );
+            emitThumbCountThrottled();
+          } catch (e: any) {
+            if (e.message && e.message.includes("Timeout")) {
+              return { index: task.index, corrupt: true, error: e.message, v: task.v };
+            }
+          }
+          return { type: "noop" };
+        } else if (task.type === "filmstrip") {
+          try {
+            const isAct = ThumbnailPrioritization.activeVideo?.id === task.v.id;
+            const isAdj = activeVidIndex !== -1 && Math.abs(task.index - activeVidIndex) <= 2;
+            const framesToGen = isAct ? 8 : (isAdj ? 6 : 5);
+            const isHighPrio = isAct || isAdj || task.priority < 0;
+
+            const url = await withUserConfirmTimeout(
+              (onActive, reportErr) => generateFilmstrip(
+                task.v.file,
+                framesToGen,
+                task.v.startTime,
+                onActive,
+                reportErr,
+                isHighPrio
+              ),
+              20000,
+              "generating filmstrip",
+              task.v
+            ).catch((e) => {
+              if (e.message.includes("Timeout")) throw e;
+              return "";
+            });
+            if (url) {
+              filmstripCache.set(task.v.id, url);
+              invalidateThumbnailCount();
+            } else {
+              filmstripCache.set(task.v.id, "error");
+            }
+            window.dispatchEvent(
+              new CustomEvent("filmstrip-generated", {
+                detail: { id: task.v.id },
+              }),
+            );
+            emitThumbCountThrottled();
+          } catch (e: any) {
+            if (e.message && e.message.includes("Timeout")) {
+              return { index: task.index, corrupt: true, error: e.message, v: task.v };
+            }
+          }
+          return { type: "noop" };
+        } else if (task.type === "gps") {
+          const pathStr = task.v.absolutePath || task.v.file.webkitRelativePath || "";
+          const lowerPath = pathStr.toLowerCase();
+
+          let lat = 37.7749;
+          let lng = -122.4194;
+          let cityFound = false;
+          const cityMap = [
+            { keys: ["san francisco", "sf"], lat: 37.7749, lng: -122.4194 },
+            { keys: ["paris", "france"], lat: 48.8566, lng: 2.3522 },
+            { keys: ["london", "uk", "england"], lat: 51.5074, lng: -0.1278 },
+            { keys: ["tokyo", "japan"], lat: 35.6762, lng: 139.6503 },
+            { keys: ["new york", "nyc", "manhattan"], lat: 40.7128, lng: -74.006 },
+            { keys: ["rome", "italy"], lat: 41.9028, lng: 12.4964 },
+            { keys: ["sydney", "australia"], lat: -33.8688, lng: 151.2093 },
+            { keys: ["hawaii", "honolulu"], lat: 21.3069, lng: -157.8583 },
+            { keys: ["grand canyon"], lat: 36.0544, lng: -112.1401 },
+            { keys: ["yosemite"], lat: 37.8651, lng: -119.5383 },
+            { keys: ["iceland", "reykjavik"], lat: 64.9631, lng: -19.0208 },
+          ];
+
+          for (const city of cityMap) {
+            if (city.keys.some((k) => lowerPath.includes(k))) {
+              lat = city.lat;
+              lng = city.lng;
+              cityFound = true;
+              break;
+            }
+          }
+
+          if (!cityFound) {
+            const parts = pathStr.replace(/\\/g, "/").split("/");
+            const folderName = parts.length > 1 ? parts[parts.length - 2] : "Collection";
+            let hash = 0;
+            for (let idx = 0; idx < folderName.length; idx++) {
+              hash = (hash << 5) - hash + folderName.charCodeAt(idx);
+              hash |= 0;
+            }
+            lat = 37.7749 + (((Math.abs(hash) % 100) / 100) * 1.5 - 0.75);
+            lng = -122.4194 + ((((Math.abs(hash) >> 8) % 100) / 100) * 1.5 - 0.75);
+          }
+
+          const cameraModel = cityFound ? "Stitch DVR Pro" : "Mobile Camera";
+          const exposureTime = "1/120s";
+
+          const updatedVid = {
+            ...task.v,
+            gpsRefined: true,
+            gps: { lat, lng },
+            cameraModel,
+            exposureTime,
+          };
+
+          shouldFlushMetadataCache = true;
+          updateCachedMetadata(task.v.id, {
+            gpsRefined: true,
+            gps: { lat, lng },
+            cameraModel,
+            exposureTime,
+          }, true);
+          return { index: task.index, updatedVid };
+        }
+        return { type: "noop" };
+      });
+
+      const results = await Promise.all(workerPromises);
+
+      if (shouldFlushMetadataCache) {
+        saveMetadataCache();
+      }
+
+      if (refinerRef.current.isCancelled || refinerRef.current.runId !== currentRunId) break;
+
+      let hasScrubbed = false;
+      const corruptIds = new Set<string>();
+
+      for (const res of results) {
+        if (res === null) {
+          hasScrubbed = true;
+          continue;
+        }
+        if ((res as any).corrupt) {
+          const cr = res as any;
+          corruptIds.add(cr.v.id);
+          setCorruptFiles(prev => {
+            if (prev.some(c => c.id === cr.v.id)) return prev;
+            return [...prev, { id: cr.v.id, name: cr.v.name, directoryPath: cr.v.absolutePath || cr.v.relativePath || "", album: "Unknown", fileSize: cr.v.size, timeThrown: Date.now(), error: cr.error || "Unknown Error", video: cr.v }];
+          });
+          stateUpdated = true;
+        } else if ((res as any).updatedVid && !corruptIds.has((res as any).updatedVid.id)) {
+          const ur = res as any;
+          if (!newVideos) newVideos = [...currentVideos];
+          newVideos[ur.index] = ur.updatedVid;
+          stateUpdated = true;
+          cachedCompletedTasks++;
+        }
+      }
+
+      if (corruptIds.size > 0) {
+        if (!newVideos) newVideos = [...currentVideos];
+        newVideos = newVideos.filter(v => !corruptIds.has(v.id));
+      }
+
+      if (stateUpdated && newVideos) {
+        videosRef.current = newVideos;
+        if (activeAlbumIdRef.current) {
+          albumVideosCacheRef.current[activeAlbumIdRef.current] = newVideos;
+        }
+        const nowFlush = Date.now();
+        if (ThumbnailPrioritization.isPlaying || isUiBusy()) {
+          hasDeferredVideoStateFlush = true;
+        } else if (nowFlush - lastVideoStateUpdateTime > 2500) {
+          hasDeferredVideoStateFlush = false;
+          setVideos(newVideos);
+          lastVideoStateUpdateTime = nowFlush;
+        } else {
+          hasDeferredVideoStateFlush = true;
+        }
+      }
+
+      if (hasScrubbed) {
+        await new Promise((r) => setTimeout(r, 150));
+        continue;
+      }
+
+      // Cooperative idle pacing for Priority 3+ back burner so UI & active media never feel sluggish
+      let delay = minPrio < 0
+        ? 16
+        : minTaskType === "thumb_stage2" || minTaskType === "thumb_stage3"
+          ? 120
+          : (priorityStr === "low" ? 110 : priorityStr === "high" ? 25 : 55);
+
+      if (ThumbnailPrioritization.isPlaying) {
+        delay = Math.max(delay, 250);
+      }
+
+      await new Promise((r) => setTimeout(r, delay));
+    }
+
+    refinerRef.current.isRunning = false;
+    setBackgroundProgress({
+      loaded: 1,
+      total: 1,
+      isRunning: false,
+      message: "Complete",
+    });
+  };
+
+  const handleFolderComplete = (
+    importedVideos: VideoFile[],
+    includedPhotos: boolean = false,
+    splitSubfolders: boolean = false,
+    includedVideos: boolean = true,
+  ) => {
+    setIncludePhotos(includedPhotos);
+    setIncludeVideos(includedVideos);
+    setVideos(importedVideos);
+    videosRef.current = importedVideos;
+    checkTimeCalibrationNeeded(importedVideos);
+
+    if (importedVideos.length > 0) {
+      const latest = importedVideos[importedVideos.length - 1];
+      setTimeRange({
+        start: getStartOfDay(latest.startTime),
+        end: getEndOfDay(latest.startTime),
+      });
+    }
+
+    // Automated Directory Slicing to Albums if checked
+    if (splitSubfolders && importedVideos.length > 0) {
+      const subdirs = new Set<string>();
+      importedVideos.forEach((v) => {
+        const path = v.file.webkitRelativePath || "";
+        if (!path) return;
+        const parts = path.split("/");
+        if (parts.length > 2) {
+          subdirs.add(parts[1]);
+        }
+      });
+
+      if (subdirs.size > 0) {
+        const generated: Album[] = Array.from(subdirs).map((dir) => ({
+          id: `album_auto_${Date.now()}_split_${Math.random().toString(36).substring(2, 9)}`,
+          name: dir.replace(/[-_]/g, " ").trim(),
+          directories: [dir],
+          includeSubfolders: true,
+        }));
+
+        setAlbums((prev) => {
+          const combined = [...prev];
+          generated.forEach((g) => {
+            if (
+              !combined.some(
+                (c) => c.name.toLowerCase() === g.name.toLowerCase(),
+              )
+            ) {
+              combined.push(g);
+            }
+          });
+          return combined;
+        });
+      }
+    }
+
+    startBackgroundRefiner(importedVideos);
+  };
+
+  // Cleanly unload currently active album and media state
+  const handleUnloadCurrentAlbum = async (nextAlbumName?: string) => {
+    if (!activeAlbumIdRef.current && videosRef.current.length === 0) return;
+    const prevName = activeAlbum?.name || activeAlbumNameRef.current || "Current Album";
+
+    setUnloadingAlbumInfo({
+      currentAlbumName: prevName,
+      nextAlbumName: nextAlbumName || "",
+    });
+    logTerminal(`[UNLOAD] Unloading album "${prevName}"...`);
+
+    // 1. Instantly signal cancellation to any in-flight scan
+    cancelScanRef.current = true;
+    setIsScanningDirs(false);
+    setIsScanningDirsMinimized(false);
+
+    // 2. Halt background refiner and wait for workers to exit
+    refinerRef.current.isCancelled = true;
+    refinerRef.current.runId += 1;
+    const refinerWaitStart = Date.now();
+    while (refinerRef.current.isRunning && Date.now() - refinerWaitStart < 400) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+
+    // 3. Clear active video player & prioritization
+    setActivePlayingVideo(null);
+    ThumbnailPrioritization.activeVideo = null;
+    ThumbnailPrioritization.visibleVideos = [];
+    ThumbnailPrioritization.userPriorityIds.clear();
+
+    // 4. Detach video sources from DOM to release OS file locks
+    if (typeof document !== "undefined") {
+      document.querySelectorAll("video").forEach((v) => {
+        try {
+          v.pause();
+          v.removeAttribute("src");
+          v.load();
+        } catch (e) {}
+      });
+    }
+
+    // 5. Reset all active album & video state and scanning telemetry
+    setVideos([]);
+    videosRef.current = [];
+    setTimeRange(null);
+    timeRangeRef.current = null;
+    setDaypartFilter("all");
+    setFolderFilterContext(null);
+    setJumpToTime(null);
+    setActiveAlbum(null);
+    activeAlbumIdRef.current = null;
+    setScanTimeSeriesData([]);
+    setScannedBytesCount(0);
+    setScannedFilesCount(0);
+    setScannedVideosCount(0);
+    setScannedPhotosCount(0);
+    setScannedFoldersCount(0);
+    setTotalFoldersCount(0);
+    setScanProgressPercent(0);
+    setScanStartTime(null);
+    setCurrentScanDir("");
+    setCurrentFileScanned("");
+    setScanCompletionEstimate("");
+
+    // 6. Give the browser a moment to flush garbage collection & DOM changes
+    await new Promise((r) => setTimeout(r, 250));
+
+    setUnloadingAlbumInfo(null);
+    logTerminal(`[UNLOAD] Album "${prevName}" unloaded cleanly.`);
+  };
+
+  // Direct Playback of an Album's sub-timeline
+  const handleOpenAlbum = async (album: Album, preservePos?: number | null): Promise<boolean> => {
+    // Clear any prior 500ms drive-access watchdog or error popup
+    if (openAlbumWatchdogRef.current) {
+      clearTimeout(openAlbumWatchdogRef.current);
+      openAlbumWatchdogRef.current = null;
+    }
+    setDriveAuthError(null);
+    setProblemFolders([]);
+
+    // Reset scanning telemetry and progress points right away
+    setScanTimeSeriesData([]);
+    setScannedBytesCount(0);
+    setScannedFilesCount(0);
+    setScannedVideosCount(0);
+    setScannedPhotosCount(0);
+    setScannedFoldersCount(0);
+    setTotalFoldersCount(0);
+    setScanProgressPercent(0);
+    setScanStartTime(null);
+    setCurrentScanDir("");
+    setCurrentFileScanned("");
+    setScanCompletionEstimate("");
+
+    const rawDirs = album.directories || [];
+    const cleanedDirs = Array.from(new Set(rawDirs)).sort((a, b) => b.localeCompare(a));
+    const cleanAlbum = { ...album, directories: cleanedDirs };
+
+    const albumDriveLetters = Array.from(
+      new Set(
+        cleanedDirs
+          .map((d) => d.trim().match(/^([A-Za-z]):/)?.[1]?.toUpperCase())
+          .filter(Boolean) as string[],
+      ),
+    ).sort();
+
+    // Reset scan cancellation token for the new album
+    cancelScanRef.current = false;
+    currentAlbumScanIdRef.current += 1;
+    const thisScanId = currentAlbumScanIdRef.current;
+
+    let driveAccessConfirmed = false;
+    let authFailureReported = false;
+
+    const triggerDriveAuthPopup = (
+      code: string,
+      missingDrives: string[],
+      problemDirs: string[],
+      message: string,
+    ) => {
+      if (authFailureReported) return;
+      authFailureReported = true;
+      if (openAlbumWatchdogRef.current) {
+        clearTimeout(openAlbumWatchdogRef.current);
+        openAlbumWatchdogRef.current = null;
+      }
+      isScanningDirsRef.current = false;
+      setIsScanningDirs(false);
+      setIsScanningDirsMinimized(false);
+      setIsGeekMetricsOpen(false);
+      loadAuthorizations();
+      setHighlightDriveAuth(true);
+      setDriveAuthError({
+        code,
+        album: cleanAlbum,
+        albumName: cleanAlbum.name,
+        missingDrives,
+        problemDirs,
+        message,
+      });
+      if (albumVideosCacheRef.current[album.id]) {
+        delete albumVideosCacheRef.current[album.id];
+      }
+      logTerminal(`[ERROR] [${code}] ${message}`);
+    };
+
+    const armDriveAccessWatchdog = () => {
+      if (openAlbumWatchdogRef.current) {
+        clearTimeout(openAlbumWatchdogRef.current);
+      }
+      openAlbumWatchdogRef.current = setTimeout(() => {
+        if (
+          !driveAccessConfirmed &&
+          !authFailureReported &&
+          thisScanId === currentAlbumScanIdRef.current
+        ) {
+          currentAlbumScanIdRef.current += 1;
+          cancelScanRef.current = true;
+          const drivesText =
+            albumDriveLetters.length > 0
+              ? ` (${albumDriveLetters.map((d) => `${d}:`).join(", ")})`
+              : "";
+          triggerDriveAuthPopup(
+            "ERR_NO_DRIVE_ACCESS_500MS",
+            albumDriveLetters,
+            cleanedDirs,
+            albumDriveLetters.length > 0
+              ? `Scanning could not start within 500ms because the browser no longer has active access to drive data${drivesText}. Please re-authorize the listed drive(s) to open "${cleanAlbum.name}".`
+              : `Scanning could not start within 500ms because the browser has no active access to the album's drive/folder data. Please re-authorize the appropriate drive(s) or linked folders to open "${cleanAlbum.name}".`,
+          );
+        }
+      }, 500);
+    };
+
+    // Check for duplicates
+    const seen = new Set();
+    const duplicates: string[] = [];
+    for (const dir of rawDirs) {
+      if (seen.has(dir)) {
+        if (!duplicates.includes(dir)) {
+          duplicates.push(dir);
+        }
+      } else {
+        seen.add(dir);
+      }
+    }
+
+    if (duplicates.length > 0) {
+      safeAlert("Duplicate folders were automatically removed:\n\n" + duplicates.map(d => "• " + d).join("\n"));
+    }
+
+    if (isMobileView) {
+      armDriveAccessWatchdog();
+      const { getMobileFiles } = await import("./utils");
+      const mobileFiles = await getMobileFiles(album.id);
+      driveAccessConfirmed = true;
+      if (openAlbumWatchdogRef.current) {
+        clearTimeout(openAlbumWatchdogRef.current);
+        openAlbumWatchdogRef.current = null;
+      }
+      if (mobileFiles.length > 0) {
+        const albumIncludePhotos = album.includePhotos !== undefined ? album.includePhotos : false;
+        const albumIncludeVideos = album.includeVideos !== undefined ? album.includeVideos : true;
+        setIncludePhotos(albumIncludePhotos);
+        setIncludeVideos(albumIncludeVideos);
+
+        const newVideoData = await scanFiles(
+          mobileFiles,
+          () => {},
+          albumIncludePhotos,
+          album.name,
+          pictureDuration,
+          albumIncludeVideos
+        );
+        const existingMap = new Map<string, VideoFile>();
+        videosRef.current.forEach((v) => existingMap.set(v.id, v));
+        newVideoData.forEach((v) => {
+          (v as any).albumId = album.id;
+          existingMap.set(v.id, v);
+        });
+        const merged = Array.from(existingMap.values());
+        setVideos(merged);
+        videosRef.current = merged;
+
+        setActiveAlbum(album);
+        activeAlbumIdRef.current = album.id;
+        setViewMode("player");
+
+        if (newVideoData.length > 0) {
+          const sorted = [...newVideoData].sort((a, b) => a.startTime - b.startTime);
+          const minTime = sorted[0].startTime;
+          const maxTime = sorted[sorted.length - 1].startTime + getMediaDurationMs(sorted[sorted.length - 1]);
+          setFolderFilterContext(null);
+          setTimeRange({ start: minTime, end: maxTime });
+          const focusPos = preservePos !== undefined ? preservePos : (activePlayingVideo?.startTime ?? getGlobalFocusTime());
+          if (focusPos !== null && focusPos !== undefined && activeAlbumIdRef.current === cleanAlbum.id) {
+            setJumpToTime(focusPos);
+          } else {
+            setJumpToTime(minTime);
+          }
+          setForceContinuousPlay(false);
+          setStartPaused(true);
+        }
+        return true;
+      } else {
+        triggerDriveAuthPopup(
+          "ERR_NO_MOBILE_MEDIA",
+          [],
+          cleanedDirs,
+          `No accessible media files were found for mobile album "${cleanAlbum.name}".`,
+        );
+        return false;
+      }
+    }
+
+    // Arm the 500ms watchdog ONLY around direct permission verification so dead/hung browser handles trigger immediately
+    armDriveAccessWatchdog();
+
+    // PRE-CHECK REAL BROWSER PERMISSIONS DIRECTLY AGAINST INDEXEDDB DRIVE/SESSION HANDLES
+    // (Check drive permissions once per drive letter without slow subfolder traversal before unload)
+    const precheckProblems: string[] = [];
+    const missingDrivesSet = new Set<string>();
+
+    if (cleanedDirs.length === 0) {
+      triggerDriveAuthPopup(
+        "ERR_ALBUM_NO_FOLDERS",
+        [],
+        [],
+        `Album "${cleanAlbum.name}" has no folders configured. Edit the album to link folders or authorize a drive.`,
+      );
+      return false;
+    }
+
+    const drivePermissionCache = new Map<string, boolean>();
+    for (const driveLetter of albumDriveLetters) {
+      if (thisScanId !== currentAlbumScanIdRef.current) return false;
+      const rootHandle = (await get(`drive_${driveLetter.toLowerCase()}`)) as any;
+      if (!rootHandle) {
+        drivePermissionCache.set(driveLetter, false);
+        missingDrivesSet.add(driveLetter);
+      } else {
+        const perm = await queryHandlePermissionSafe(rootHandle, 450);
+        const isGranted = perm === "granted";
+        drivePermissionCache.set(driveLetter, isGranted);
+        if (!isGranted) {
+          missingDrivesSet.add(driveLetter);
+        }
+      }
+    }
+
+    for (const dir of cleanedDirs) {
+      if (thisScanId !== currentAlbumScanIdRef.current) return false;
+      const driveMatch = dir.trim().match(/^([A-Za-z]):/);
+      if (driveMatch) {
+        const driveLetter = driveMatch[1].toUpperCase();
+        if (!drivePermissionCache.get(driveLetter)) {
+          precheckProblems.push(dir);
+        }
+      } else {
+        const handle = await findDirectoryHandle(dir);
+        if (!handle) {
+          precheckProblems.push(dir);
+        } else {
+          const perm = await queryHandlePermissionSafe(handle, 450);
+          if (perm !== "granted") {
+            precheckProblems.push(dir);
+          }
+        }
+      }
+    }
+
+    if (thisScanId !== currentAlbumScanIdRef.current) return false;
+
+    if (precheckProblems.length > 0) {
+      const missingDrivesArr = Array.from(missingDrivesSet).sort();
+      triggerDriveAuthPopup(
+        "ERR_DRIVE_AUTH_REQUIRED",
+        missingDrivesArr,
+        precheckProblems,
+        missingDrivesArr.length > 0
+          ? `Cannot open "${cleanAlbum.name}" because the browser does not currently have read permission for Drive ${missingDrivesArr.map((d) => `${d}:`).join(", ")} (this often happens after closing and reopening the browser). Re-authorize the drive(s) below.`
+          : `Cannot open "${cleanAlbum.name}" because the browser no longer has permission to access the album's folder(s). Re-authorize the appropriate drive(s) or linked folders below.`,
+      );
+      return false;
+    }
+
+    // All required drive/session permissions are confirmed active in this browser session!
+    driveAccessConfirmed = true;
+    if (openAlbumWatchdogRef.current) {
+      clearTimeout(openAlbumWatchdogRef.current);
+      openAlbumWatchdogRef.current = null;
+    }
+
+    const isSameAlbum = activeAlbumIdRef.current === cleanAlbum.id && videosRef.current.length > 0;
+    const currentActiveVid = activePlayingVideo;
+    const focusPos = preservePos !== undefined ? preservePos : (activePlayingVideo?.startTime ?? getGlobalFocusTime());
+
+    // If an album is currently loaded and we are switching to another album,
+    // cleanly unload the current album first with user feedback!
+    if (!isSameAlbum && (activeAlbumIdRef.current || videosRef.current.length > 0)) {
+      await handleUnloadCurrentAlbum(cleanAlbum.name);
+      cancelScanRef.current = false;
+    }
+
+    if (thisScanId !== currentAlbumScanIdRef.current) return false;
+
+    refinerRef.current.isCancelled = true;
+    
+    if (cleanedDirs.length !== (album.directories || []).length || JSON.stringify(cleanedDirs) !== JSON.stringify(album.directories)) {
+      setAlbums(prev => prev.map(a => a.id === album.id ? cleanAlbum : a));
+    }
+    
+    setActiveAlbum(cleanAlbum);
+    activeAlbumIdRef.current = cleanAlbum.id;
+    setViewMode("player");
+
+    const albumIncludePhotos =
+      cleanAlbum.includePhotos !== undefined ? cleanAlbum.includePhotos : false;
+    const albumIncludeVideos =
+      cleanAlbum.includeVideos !== undefined ? cleanAlbum.includeVideos : true;
+
+    setIncludePhotos(albumIncludePhotos);
+    setIncludeVideos(albumIncludeVideos);
+
+    // Clear previous videos ONLY IF switching to a completely different album
+    if (!isSameAlbum) {
+      setVideos([]);
+      videosRef.current = [];
+      setTimeRange(null);
+    }
+    
+    // Check if we have this album cached
+    const hasCache = albumVideosCacheRef.current[album.id] && albumVideosCacheRef.current[album.id].length > 0;
+    const cached = hasCache ? albumVideosCacheRef.current[album.id] : [];
+    setLiveScannedMedia(hasCache ? [...cached] : []);
+
+    const hasPhotosInCache = cached.some((v) => v.file.name.match(/\.(jpg|jpeg|png|heic|gif)$/i));
+    const hasVideosInCache = cached.some((v) => !v.file.name.match(/\.(jpg|jpeg|png|heic|gif)$/i));
+
+    const missingPhotosScan = albumIncludePhotos && !hasPhotosInCache;
+    const missingVideosScan = albumIncludeVideos && !hasVideosInCache;
+
+    if (hasCache) {
+      logTerminal(`[SCAN] Loading ${cached.length} cached media files for album: "${album.name}"`);
+      appendScannedVideos(cached);
+      
+      const albumVids = cached.filter((v) => {
+        const isPic = v.file.name.match(/\.(jpg|jpeg|png|heic|gif)$/i);
+        if (isPic && !albumIncludePhotos) return false;
+        if (!isPic && !albumIncludeVideos) return false;
+
+        const relPath = (v.file.webkitRelativePath || "")
+          .replace(/\\/g, "/")
+          .toLowerCase();
+        const absPath = (v.absolutePath || "").replace(/\\/g, "/").toLowerCase();
+        const name = v.name.toLowerCase();
+
+        return album.directories.some((dir) => {
+          const lowerDir = dir.replace(/\\/g, "/").toLowerCase();
+          return (
+            relPath.includes(lowerDir) ||
+            absPath.startsWith(lowerDir) ||
+            lowerDir.endsWith(`/${name}`) ||
+            lowerDir === name
+          );
+        });
+      });
+
+      if (albumVids.length > 0) {
+        albumVids.sort((a, b) => a.startTime - b.startTime);
+        const earliest = albumVids[0];
+        const latest = albumVids[albumVids.length - 1];
+        const minTime = earliest.startTime;
+        let targetStart = minTime;
+        let targetEnd = latest.startTime + getMediaDurationMs(latest);
+        
+        setFolderFilterContext(null);
+        const newTimeRange = { start: targetStart, end: targetEnd };
+        setTimeRange(newTimeRange);
+        timeRangeRef.current = newTimeRange;
+
+        if (focusPos !== null && focusPos !== undefined && isSameAlbum) {
+          setJumpToTime(focusPos);
+          if (currentActiveVid) setActivePlayingVideo(currentActiveVid);
+        } else {
+          setJumpToTime(minTime);
+        }
+        setForceContinuousPlay(false);
+        setStartPaused(true);
+      } else {
+        setFolderFilterContext(null);
+        if (!isSameAlbum) setTimeRange(null);
+      }
+      
+      startBackgroundRefiner(cached);
+
+      if (missingPhotosScan || missingVideosScan) {
+        const newlySelectedType = missingVideosScan && missingPhotosScan ? 'Videos & Photos' : missingVideosScan ? 'Videos' : 'Photos';
+        logTerminal(`[SCAN] Newly selected media type detected (${newlySelectedType}). Initiating scan for remaining media...`);
+        setIsScanningDirs(true);
+        setScanningStatusText(`Scanning folder for newly selected media (${newlySelectedType})...`);
+        setIsScanningDirsMinimized(false);
+      }
+      // We do NOT return here, we proceed to do a scan for new/missing media files
+    } else {
+      // Set up massive UI scanning overlay
+      setHasClosedInitialConstruction(false);
+      setIsScanningDirs(true);
+      setScanStartTime(Date.now());
+      setTotalFoldersCount(album.directories.length);
+      cancelScanRef.current = false;
+      setIsScanningDirsMinimized(false);
+      setScannedFoldersCount(0);
+      setScannedFilesCount(0);
+      setScannedVideosCount(0);
+      setScannedPhotosCount(0);
+      setCurrentFileScanned("");
+      setScanProgressPercent(0);
+      setCurrentScanDir("");
+      setProblemFolders([]);
+      setScanningStatusText("Looking up folder handles...");
+    }
+
+    const newFilesFound: File[] = [];
+    const problems: string[] = [];
+    const existingPaths = new Set(cached.map(v => (v.absolutePath || v.file.webkitRelativePath || v.file.name).toLowerCase()));
+    isFastBackgroundScanRef.current = false;
+    hasPendingConstructionNoticeRef.current = false;
+    const scanStartTimestamp = Date.now();
+    setScanStartTime(scanStartTimestamp);
+    setScanCompletionEstimate(album.scanStats?.totalFiles ? "Completion: Calculating..." : "Completion: Estimating...");
+    setScanTimeSeriesData([]);
+    setScannedBytesCount(0);
+
+    let totalFilesAcc = 0;
+    let totalVideosAcc = 0;
+    let totalPhotosAcc = 0;
+    let totalBytesAcc = 0;
+    let completedFoldersAcc = 0;
+    let lastTelemetrySampleTime = 0;
+    let lastScanUiFlushTime = 0;
+    let lastMinimizedVideoCommitTime = 0;
+    let lastLiveTimelineUiTime = 0;
+
+    const pushTelemetrySample = (elapsedSec: number, files: number, bytes: number, fRate: number, bRate: number) => {
+      setScanTimeSeriesData((prev) => {
+        const next = [
+          ...prev,
+          {
+            timeSec: elapsedSec,
+            files,
+            bytes,
+            filesRate: fRate,
+            bytesRate: bRate,
+          },
+        ];
+        if (next.length <= 240) return next;
+        // Downsample older points cleanly while keeping latest point intact
+        const compressed: ScanTelemetrySample[] = [];
+        for (let idx = 0; idx < next.length - 1; idx += 2) {
+          compressed.push(next[idx]);
+        }
+        compressed.push(next[next.length - 1]);
+        return compressed;
+      });
+    };
+
+    const handleStreamBatch = async (batchFiles: File[]) => {
+      if (cancelScanRef.current || thisScanId !== currentAlbumScanIdRef.current) return;
+      const trulyNew = batchFiles.filter(f => !existingPaths.has((f.webkitRelativePath || f.name).toLowerCase()));
+      trulyNew.forEach(f => existingPaths.add((f.webkitRelativePath || f.name).toLowerCase()));
+
+      if (trulyNew.length === 0) return;
+
+      // Always extract fast header-slice metadata accurately (~1ms/file concurrently)
+      const indexed = await scanFiles(
+        trulyNew,
+        (progress) => {
+          const now = Date.now();
+          if (now - lastTelemetrySampleTime >= 110) {
+            lastTelemetrySampleTime = now;
+            if (progress.currentFile) {
+              setCurrentFileScanned(progress.currentFile);
+            }
+            const elapsed = Math.max(0.1, (now - scanStartTimestamp) / 1000);
+            const fRate = Math.round((totalFilesAcc / elapsed) * 10) / 10;
+            const bRate = Math.round(totalBytesAcc / elapsed);
+            pushTelemetrySample(elapsed, totalFilesAcc, totalBytesAcc, fRate, bRate);
+          }
+        },
+        albumIncludePhotos,
+        undefined,
+        pictureDuration,
+        albumIncludeVideos,
+        undefined,
+        false
+      );
+
+      if (thisScanId !== currentAlbumScanIdRef.current) return;
+
+      if (indexed.length > 0) {
+        // Defer full React array sorts/commits until either periodic background tick (2.4s) or scan completion
+        const now = Date.now();
+        const shouldCommitLive = isFastBackgroundScanRef.current && !ThumbnailPrioritization.isPlaying && !isUiBusy() && (now - lastMinimizedVideoCommitTime >= 2400);
+        appendScannedVideos(indexed, !shouldCommitLive);
+        const liveUiIntervalMs = isFastBackgroundScanRef.current ? 1500 : 350;
+        if (!ThumbnailPrioritization.isPlaying && (now - lastLiveTimelineUiTime >= liveUiIntervalMs || lastLiveTimelineUiTime === 0)) {
+          lastLiveTimelineUiTime = now;
+          setLiveScannedMedia([...videosRef.current]);
+        }
+        if (shouldCommitLive && videosRef.current.length > 0) {
+          lastMinimizedVideoCommitTime = now;
+          const sorted = videosRef.current;
+          const minTime = sorted[0].startTime;
+          const maxTime = sorted[sorted.length - 1].startTime + getMediaDurationMs(sorted[sorted.length - 1]);
+          setTimeRange(prev => prev ? { start: Math.min(prev.start, minTime), end: Math.max(prev.end, maxTime) } : { start: minTime, end: maxTime });
+        }
+      }
+    };
+
+    // Automatically try to scan directories if we have handles
+    logTerminal(`[SCAN] Initializing scan for album: "${album.name}"`);
+    logTerminal(
+      `[SCAN] Found ${album.directories.length} target directories to scan.`,
+    );
+
+    const handlesList: { dir: string; handle: any }[] = [];
+    const handleLookupAuthMissingDrives = new Set<string>();
+    let hasNonDriveAuthFailure = false;
+
+    // Resolve folder handles once (generous 5000ms timeout so multi-folder / external drives never time out prematurely)
+    for (let i = 0; i < album.directories.length; i++) {
+      if (cancelScanRef.current || thisScanId !== currentAlbumScanIdRef.current) break;
+      const dir = album.directories[i];
+      setCurrentScanDir(dir);
+
+      const driveMatch = dir.trim().match(/^([A-Za-z]):/);
+      let handle = null;
+
+      if (driveMatch) {
+        const driveLetter = driveMatch[1].toUpperCase();
+        try {
+          handle = await resolveAbsoluteFolderHandle(dir, {
+            promptIfNeeded: false,
+            timeoutMs: 5000,
+          });
+          if (!handle) {
+            problems.push(dir);
+            continue;
+          }
+        } catch (err: any) {
+          if (err?.isAuthError) {
+            handleLookupAuthMissingDrives.add(driveLetter);
+          }
+          problems.push(dir);
+          continue;
+        }
+      } else {
+        handle = await findDirectoryHandle(dir);
+        if (!handle) {
+          hasNonDriveAuthFailure = true;
+          problems.push(dir);
+          continue;
+        }
+        const perm = await queryHandlePermissionSafe(handle, 1000);
+        if (perm !== "granted") {
+          hasNonDriveAuthFailure = true;
+          problems.push(dir);
+          continue;
+        }
+      }
+
+      if (handle) {
+        handlesList.push({ dir, handle });
+      }
+    }
+
+    if (handlesList.length === 0 && !hasCache) {
+      if (handleLookupAuthMissingDrives.size > 0 || hasNonDriveAuthFailure) {
+        const missingArr = Array.from(handleLookupAuthMissingDrives).sort();
+        triggerDriveAuthPopup(
+          "ERR_DRIVE_AUTH_REQUIRED",
+          missingArr,
+          problems.length > 0 ? problems : cleanedDirs,
+          missingArr.length > 0
+            ? `Unable to access drive data for "${cleanAlbum.name}". Please re-authorize Drive ${missingArr.map((d) => `${d}:`).join(", ")}.`
+            : `Unable to access any folder handles for "${cleanAlbum.name}". Please re-authorize the appropriate drive(s) or re-link the folders.`,
+        );
+      } else {
+        // Drive itself is authorized; folders were simply missing/moved on disk
+        isScanningDirsRef.current = false;
+        setIsScanningDirs(false);
+        setIsScanningDirsMinimized(false);
+        setProblemFolders(problems.length > 0 ? problems : cleanedDirs);
+        setViewMode("albums");
+      }
+      return false;
+    }
+
+    if (hasCache && cached.length > 0) {
+      driveAccessConfirmed = true;
+      if (openAlbumWatchdogRef.current) {
+        clearTimeout(openAlbumWatchdogRef.current);
+        openAlbumWatchdogRef.current = null;
+      }
+    }
+
+    const updateProgress = (currFile?: string) => {
+      const prog = computeScanProgress(
+        totalFilesAcc,
+        completedFoldersAcc,
+        handlesList.length || album.directories.length,
+        scanStartTimestamp,
+        album.scanStats
+      );
+      setScanProgressPercent(prog.percent);
+      setScanCompletionEstimate(prog.completionText);
+      if (currFile) setCurrentFileScanned(currFile);
+    };
+
+    // Single-Pass Fast Streaming Scan across ALL directories
+    logTerminal(`[SCAN] Starting high-speed streaming scan across ${handlesList.length} folders...`);
+    const scanAccessErrors: { dir: string; err: any }[] = [];
+
+    for (let i = 0; i < handlesList.length; i++) {
+      if (cancelScanRef.current || thisScanId !== currentAlbumScanIdRef.current) break;
+      const { dir, handle } = handlesList[i];
+      setCurrentScanDir(dir);
+      setScanningStatusText(`Scanning folder ${i + 1}/${handlesList.length}: "${dir}"...`);
+      let thisDirHadError = false;
+      const found = await scanDirHandle(
+        handle,
+        (stats) => {
+          driveAccessConfirmed = true;
+          if (openAlbumWatchdogRef.current) {
+            clearTimeout(openAlbumWatchdogRef.current);
+            openAlbumWatchdogRef.current = null;
+          }
+          totalFilesAcc += stats.count;
+          totalVideosAcc += stats.videos;
+          totalPhotosAcc += stats.photos;
+          totalBytesAcc += stats.bytes || 0;
+
+          const now = Date.now();
+          if (now - lastScanUiFlushTime >= 90 || lastScanUiFlushTime === 0) {
+            lastScanUiFlushTime = now;
+            setScannedFilesCount(totalFilesAcc);
+            setScannedVideosCount(totalVideosAcc);
+            setScannedPhotosCount(totalPhotosAcc);
+            setScannedBytesCount(totalBytesAcc);
+            updateProgress(stats.currentFileName);
+
+            const elapsed = Math.max(0.1, (now - scanStartTimestamp) / 1000);
+            const fRate = Math.round((totalFilesAcc / elapsed) * 10) / 10;
+            const bRate = Math.round(totalBytesAcc / elapsed);
+            pushTelemetrySample(elapsed, totalFilesAcc, totalBytesAcc, fRate, bRate);
+          }
+        },
+        albumIncludePhotos,
+        albumIncludeVideos,
+        (subDirName) => {
+          driveAccessConfirmed = true;
+          if (openAlbumWatchdogRef.current) {
+            clearTimeout(openAlbumWatchdogRef.current);
+            openAlbumWatchdogRef.current = null;
+          }
+          setCurrentScanDir(subDirName);
+          setScanningStatusText(`Scanning "${subDirName}"...`);
+        },
+        dir,
+        () => cancelScanRef.current,
+        handleStreamBatch,
+        undefined, // Fast single-pass scan
+        (err) => {
+          thisDirHadError = true;
+          scanAccessErrors.push({ dir, err });
+        }
+      );
+      if (!thisDirHadError) {
+        driveAccessConfirmed = true;
+        if (openAlbumWatchdogRef.current) {
+          clearTimeout(openAlbumWatchdogRef.current);
+          openAlbumWatchdogRef.current = null;
+        }
+      }
+      newFilesFound.push(...found);
+      completedFoldersAcc++;
+      setScannedFoldersCount(completedFoldersAcc);
+      updateProgress();
+    }
+
+    if (thisScanId !== currentAlbumScanIdRef.current) return false;
+
+    if (scanAccessErrors.length > 0 && newFilesFound.length === 0 && !hasCache) {
+      const authFailureEntries = scanAccessErrors.filter(
+        ({ err }) =>
+          !err ||
+          err.name === "NotAllowedError" ||
+          err.name === "SecurityError",
+      );
+      if (authFailureEntries.length > 0) {
+        const errorDrives = Array.from(
+          new Set(
+            authFailureEntries
+              .map(({ dir }) => dir.trim().match(/^([A-Za-z]):/)?.[1]?.toUpperCase())
+              .filter(Boolean) as string[],
+          ),
+        ).sort();
+        triggerDriveAuthPopup(
+          "ERR_DRIVE_READ_FAILED",
+          errorDrives.length > 0 ? errorDrives : albumDriveLetters,
+          authFailureEntries.map((e) => e.dir),
+          errorDrives.length > 0
+            ? `Read access to Drive ${errorDrives.map((d) => `${d}:`).join(", ")} failed while scanning "${cleanAlbum.name}". Please re-authorize the drive(s) and try again.`
+            : `Failed reading the folder(s) for "${cleanAlbum.name}". Please re-authorize the appropriate drive(s) and try again.`,
+        );
+      } else {
+        isScanningDirsRef.current = false;
+        setIsScanningDirs(false);
+        setIsScanningDirsMinimized(false);
+        setProblemFolders(scanAccessErrors.map((e) => e.dir));
+        setViewMode("albums");
+      }
+      return false;
+    }
+
+    if (problems.length > 0 && !hasCache) {
+      setProblemFolders(problems);
+      setHighlightDriveAuth(true);
+    }
+
+    if (!cancelScanRef.current && thisScanId === currentAlbumScanIdRef.current) {
+      const scanDurationMs = Math.max(50, Date.now() - scanStartTimestamp);
+      const updatedScanStats: AlbumScanStats = {
+        totalFiles: totalFilesAcc,
+        totalVideos: totalVideosAcc,
+        totalPhotos: totalPhotosAcc,
+        totalFolders: handlesList.length,
+        scanDurationMs,
+        lastScannedTimestamp: Date.now(),
+      };
+
+      // Persist scan statistics to Album in memory and state
+      setAlbums((prev) =>
+        prev.map((a) => (a.id === album.id ? { ...a, scanStats: updatedScanStats } : a))
+      );
+      album.scanStats = updatedScanStats;
+
+      setScannedFilesCount(totalFilesAcc);
+      setScannedVideosCount(totalVideosAcc);
+      setScannedPhotosCount(totalPhotosAcc);
+      setScannedBytesCount(totalBytesAcc);
+      setScanProgressPercent(100);
+      setScanCompletionEstimate("Completion: 0s");
+      setScanningStatusText("Scan complete! Loading timeline...");
+      logTerminal(`[SCAN] All folders scanned & indexed (${totalFilesAcc} files in ${(scanDurationMs / 1000).toFixed(2)}s).`);
+    }
+
+    if (thisScanId !== currentAlbumScanIdRef.current) return false;
+
+    // Sort and commit all accumulated scanned videos once at completion and persist metadata cache
+    saveMetadataCache(true);
+    if (videosRef.current.length > 0) {
+      const finalized = appendScannedVideos([]);
+      setLiveScannedMedia(finalized);
+    } else {
+      setLiveScannedMedia([]);
+    }
+
+    // Recalculate matching videos for this Album and build full timeline covering all years
+    const albumVids = videosRef.current.filter((v) => {
+      const isPic = v.file.name.match(/\.(jpg|jpeg|png|heic|gif)$/i);
+      if (isPic && !albumIncludePhotos) return false;
+      if (!isPic && !albumIncludeVideos) return false;
+
+      const relPath = (v.file.webkitRelativePath || "")
+        .replace(/\\/g, "/")
+        .toLowerCase();
+      const absPath = (v.absolutePath || "").replace(/\\/g, "/").toLowerCase();
+      const name = v.name.toLowerCase();
+
+      return album.directories.some((dir) => {
+        const normDir = dir.replace(/\\/g, "/").toLowerCase().trim();
+        if (!normDir) return false;
+        return (
+          relPath.includes(normDir) ||
+          absPath.includes(normDir) ||
+          name.includes(normDir)
+        );
+      });
+    });
+
+    const userEnteredPlayerEarly = isFastBackgroundScanRef.current;
+
+    if (albumVids.length > 0) {
+      const sorted = [...albumVids].sort((a, b) => a.startTime - b.startTime);
+      const minTime = sorted[0].startTime;
+      const maxTime =
+        sorted[sorted.length - 1].startTime +
+        getMediaDurationMs(sorted[sorted.length - 1]);
+
+      let targetStart = minTime;
+      let targetEnd = maxTime;
+
+      setFolderFilterContext(null);
+      setTimeRange({ start: targetStart, end: targetEnd });
+      if (!userEnteredPlayerEarly) {
+        setJumpToTime(minTime);
+        setForceContinuousPlay(false);
+        setStartPaused(true);
+      }
+    } else if (!userEnteredPlayerEarly) {
+      setTimeRange(null); // No videos currently loaded, player will show idle
+    }
+
+    // Save to LRU cache (maintaining at least 3 albums loaded in background)
+    cacheAlbumLru(album.id, [...videosRef.current]);
+
+    // NOW open up the player view once all folders are scanned, indexed, and timelines built
+    isScanningDirsRef.current = false;
+    setIsScanningDirs(false);
+    setIsScanningDirsMinimized(false);
+
+    // Automatically start generating thumbnails across the newly built timeline without delay
+    if (videosRef.current.length > 0) {
+      refinerRef.current.isCancelled = false;
+      startBackgroundRefiner(videosRef.current);
+    }
+    return true;
+  };
+
+  const handlePlayAlbum = async (album: Album, startVideo?: VideoFile) => {
+    if (activeAlbumIdRef.current !== album.id || videosRef.current.length === 0) {
+      const opened = await handleOpenAlbum(album);
+      if (!opened) return;
+    }
+    setActiveAlbum(album);
+    activeAlbumIdRef.current = album.id;
+    const albumIncludePhotos =
+      album.includePhotos !== undefined ? album.includePhotos : false;
+    const albumIncludeVideos =
+      album.includeVideos !== undefined ? album.includeVideos : true;
+    setIncludePhotos(albumIncludePhotos);
+    setIncludeVideos(albumIncludeVideos);
+    
+    let albumVids: VideoFile[] = [];
+
+    if (isMobileView) {
+      const { getMobileFiles } = await import("./utils");
+      const mobileFiles = await getMobileFiles(album.id);
+      if (mobileFiles.length > 0) {
+        const newVideoData = await scanFiles(
+          mobileFiles,
+          () => {},
+          albumIncludePhotos,
+          album.name,
+          pictureDuration,
+          albumIncludeVideos
+        );
+        // append or replace videos
+        const existingMap = new Map<string, VideoFile>();
+        videosRef.current.forEach((v) => existingMap.set(v.id, v));
+        newVideoData.forEach((v) => {
+          (v as any).albumId = album.id;
+          existingMap.set(v.id, v);
+        });
+        const merged = Array.from(existingMap.values());
+        setVideos(merged);
+        videosRef.current = merged;
+        albumVids = newVideoData;
+      }
+    } else {
+      // Retrieve files linked to this album's directories
+      albumVids = videosRef.current.filter((v) => {
+        const isPic = v.file.name.match(/\.(jpg|jpeg|png|heic|gif)$/i);
+        if (isPic && !albumIncludePhotos) return false;
+        if (!isPic && !albumIncludeVideos) return false;
+
+        const relPath = (v.file.webkitRelativePath || "")
+          .replace(/\\/g, "/")
+          .toLowerCase();
+        const absPath = (v.absolutePath || "").replace(/\\/g, "/").toLowerCase();
+        const name = v.name.toLowerCase();
+
+        return album.directories.some((dir) => {
+          const normDir = dir.replace(/\\/g, "/").toLowerCase().trim();
+          if (!normDir) return false;
+          return (
+            relPath.includes(normDir) ||
+            absPath.includes(normDir) ||
+            name.includes(normDir)
+          );
+        });
+      });
+    }
+
+    if (albumVids.length === 0) {
+      console.warn(
+        "No scanned files match this Album's directories rules yet. Link the correct folder!",
+      );
+      return;
+    }
+
+    const sorted = [...albumVids].sort((a, b) => a.startTime - b.startTime);
+    const minTime = sorted[0].startTime;
+    const maxTime =
+      sorted[sorted.length - 1].startTime +
+      getMediaDurationMs(sorted[sorted.length - 1]);
+
+    let targetStart = minTime;
+    let targetEnd = maxTime;
+
+    setFolderFilterContext(null);
+    const newTimeRange = { start: targetStart, end: targetEnd };
+    setTimeRange(newTimeRange);
+    timeRangeRef.current = newTimeRange;
+
+    if (startVideo) {
+      setJumpToTime(startVideo.startTime);
+    } else {
+      setJumpToTime(minTime);
+    }
+
+    setForceContinuousPlay(true);
+    setStartFullscreen(true);
+    setStartPaused(false);
+    setViewMode("player");
+    
+    refinerRef.current.isCancelled = true;
+    startBackgroundRefiner(videosRef.current);
+  };
+
+  // Automatically create separate albums for each subdirectory in memory
+  const performAlbumsSplit = (
+    albumId: string,
+    albumName: string,
+    directoryList: string[],
+    scannedVideoData: VideoFile[],
+  ) => {
+    // Merge existing videos and newly scanned videos to ensure we have everything
+    const existingMap = new Map<string, VideoFile>();
+    videos.forEach((v) => {
+      existingMap.set(`${v.name}_${v.size}`, v);
+    });
+    scannedVideoData.forEach((v) => {
+      existingMap.set(`${v.name}_${v.size}`, v);
+    });
+    const allUniqueVideos = Array.from(existingMap.values());
+
+    const subdirsMap = new Map<
+      string,
+      { albumName: string; directoryRule: string }
+    >();
+
+    directoryList.forEach((dir) => {
+      const normDir = dir.replace(/\\/g, "/").toLowerCase().trim();
+      if (!normDir) return;
+
+      allUniqueVideos.forEach((v) => {
+        const absPath = (v.absolutePath || "").replace(/\\/g, "/");
+        const relPath = (
+          v.relativePath ||
+          v.file.webkitRelativePath ||
+          ""
+        ).replace(/\\/g, "/");
+
+        let matchedPath = "";
+        const lowerAbs = absPath.toLowerCase();
+        const lowerRel = relPath.toLowerCase();
+
+        if (lowerAbs && lowerAbs.includes(normDir)) {
+          matchedPath = absPath;
+        } else if (lowerRel && lowerRel.includes(normDir)) {
+          matchedPath = relPath;
+        } else {
+          // Check for cross-alignment: e.g. dir absolute like C:/Videos/Camera1, but relPath is Camera1/sub/file.mp4
+          const dirParts = normDir.split("/").filter(Boolean);
+          if (dirParts.length > 0) {
+            const lastDirPart = dirParts[dirParts.length - 1];
+            if (lowerRel.startsWith(lastDirPart + "/")) {
+              const suffix = relPath.substring(lastDirPart.length); // includes leading slash
+              matchedPath = dir.replace(/\\/g, "/") + suffix;
+            } else {
+              // Check if lastDirPart is exactly the first segment of relPath
+              const relParts = relPath.split("/").filter(Boolean);
+              if (
+                relParts.length > 0 &&
+                lastDirPart === relParts[0].toLowerCase()
+              ) {
+                matchedPath =
+                  dir.replace(/\\/g, "/") + "/" + relParts.slice(1).join("/");
+              }
+            }
+          }
+        }
+
+        if (matchedPath) {
+          const lowerPath = matchedPath.toLowerCase();
+          const index = lowerPath.indexOf(normDir);
+
+          if (index !== -1) {
+            const rem = matchedPath.substring(index + normDir.length);
+            const parts = rem.split("/").filter(Boolean);
+
+            if (parts.length >= 2) {
+              const subfolderName = parts[0];
+              const separator = dir.includes("\\") ? "\\" : "/";
+              const normalizedDir =
+                dir.endsWith("/") || dir.endsWith("\\")
+                  ? dir.slice(0, -1)
+                  : dir;
+              const newDirRule = `${normalizedDir}${separator}${subfolderName}`;
+
+              const key = newDirRule.toLowerCase().trim();
+
+              if (!subdirsMap.has(key)) {
+                const prettySubfolder = subfolderName
+                  .replace(/[-_]/g, " ")
+                  .trim();
+                const cleanAlbumName = `${albumName} - ${prettySubfolder}`;
+                subdirsMap.set(key, {
+                  albumName: cleanAlbumName,
+                  directoryRule: newDirRule,
+                });
+              }
+            }
+          }
+        }
+      });
+    });
+
+    const newAlbumsList = Array.from(subdirsMap.values());
+    if (newAlbumsList.length === 0) {
+      console.warn(
+        "No separate child directories (subfolders) under this album's configured directories were found in the scanned files.",
+      );
+      return;
+    }
+
+    const listMessage = newAlbumsList
+      .map(
+        (x, i) =>
+          `${i + 1}. Album: "${x.albumName}"\n   Folder: ${x.directoryRule}`,
+      )
+      .join("\n\n");
+
+    const confirmCreate = safeConfirm(
+      `Stitch DVR Album Splitter:\n\nThe following separate subfolders were found! Would you like to create separate Albums for each?\n\n${listMessage}`,
+    );
+
+    if (confirmCreate) {
+      const currentDirs = new Set(
+        albums.flatMap((a) => a.directories.map((d) => d.toLowerCase().trim())),
+      );
+
+      const albumsToAdd: Album[] = [];
+      newAlbumsList.forEach((item) => {
+        const targetDirRule = item.directoryRule.toLowerCase().trim();
+        if (!currentDirs.has(targetDirRule)) {
+          albumsToAdd.push({
+            id: `album_split_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+            name: item.albumName,
+            directories: [item.directoryRule],
+            includeSubfolders: true,
+          });
+        }
+      });
+
+      if (albumsToAdd.length === 0) {
+        console.warn(
+          "All detected subfolders are already mapped to separate Albums in your list.",
+        );
+        return;
+      }
+
+      setAlbums((prev) => [...prev, ...albumsToAdd]);
+    }
+  };
+
+  const handleSplitAlbumSubfoldersInApp = async (
+    albumId: string,
+    currentEditName: string,
+    directoriesText: string,
+  ) => {
+    // 1. Immediately save the config
+    const directoryList = directoriesText
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+
+    const updated = albums.map((a) => {
+      if (a.id === albumId) {
+        return {
+          ...a,
+          name: currentEditName.trim() || a.name,
+          directories: directoryList,
+        };
+      }
+      return a;
+    });
+    setAlbums(updated);
+
+    // 2. Begin scanning directories
+    setHasClosedInitialConstruction(false);
+    setIsScanningDirs(true);
+    setScanStartTime(Date.now());
+    setScanTimeSeriesData([]);
+    setScannedBytesCount(0);
+    setTotalFoldersCount(directoryList.length);
+    cancelScanRef.current = false;
+    setIsScanningDirsMinimized(false);
+    setScannedFoldersCount(0);
+    setScannedFilesCount(0);
+    setScannedVideosCount(0);
+    setScannedPhotosCount(0);
+    setCurrentFileScanned("");
+    setScanProgressPercent(0);
+    setCurrentScanDir("");
+    setProblemFolders([]);
+    setScanningStatusText("Looking up folder handles...");
+
+    const newFilesFound: File[] = [];
+    const problems: string[] = [];
+
+    try {
+      logTerminal(
+        `[SPLIT] Initializing split-scan for ${directoryList.length} subfolders.`,
+      );
+      for (let i = 0; i < directoryList.length; i++) {
+        if (cancelScanRef.current) break;
+        const dir = directoryList[i];
+        setCurrentScanDir(dir);
+        setScanProgressPercent(Math.round((i / directoryList.length) * 100));
+        logTerminal(`[SPLIT] Probing subfolder: ${dir}...`);
+
+        let handle: FileSystemDirectoryHandle | null = null;
+        const driveMatch = dir.trim().match(/^([A-Za-z]):/);
+        if (driveMatch) {
+          try {
+            handle = await resolveAbsoluteFolderHandle(dir);
+            if (!handle) {
+              logTerminal(
+                `[ERROR] Split-scan failed to resolve absolute handle for: ${dir}`,
+              );
+              problems.push(dir);
+              continue;
+            }
+          } catch (err: any) {
+            logTerminal(
+              `[ERROR] Split-scan error resolving ${dir}: ${err.message}`,
+            );
+            problems.push(dir);
+            continue;
+          }
+        } else {
+          handle = await findDirectoryHandle(dir);
+          if (!handle) {
+            logTerminal(
+              `[ERROR] Split-scan folder handle not found for: ${dir}`,
+            );
+            problems.push(dir);
+            continue;
+          }
+        }
+
+        if (handle) {
+          // Check permission
+          try {
+            if (
+              (await (handle as any).queryPermission({ mode: "read" })) !==
+              "granted"
+            ) {
+              if (
+                (await (handle as any).requestPermission({ mode: "read" })) !==
+                "granted"
+              ) {
+                logTerminal(`[ERROR] User denied read permission for: ${dir}`);
+                problems.push(dir);
+                continue;
+              }
+            }
+          } catch (e: any) {
+            logTerminal(
+              `[ERROR] Permission check failed for ${dir}: ${e.message}`,
+            );
+            problems.push(dir);
+            continue;
+          }
+
+          setScanningStatusText(`Scanning layout under "${dir}"...`);
+          const found = await scanDirHandle(handle, (stats) => {
+              setScannedFilesCount((prev) => prev + stats.count);
+              setScannedVideosCount((prev) => prev + stats.videos);
+              setScannedPhotosCount((prev) => prev + stats.photos);
+              setCurrentFileScanned(stats.currentFileName);
+            }, includePhotos, includeVideos, (subDirName) => {
+              setCurrentScanDir(subDirName);
+              setScanningStatusText(`Scanning layout under "${subDirName}"...`);
+            }, dir, () => cancelScanRef.current);
+          logTerminal(
+            `[SPLIT] Found ${found.length} compatible media files in ${dir}`,
+          );
+          newFilesFound.push(...found);
+          setScannedFoldersCount((prev) => prev + 1);
+        }
+      }
+
+      setScanProgressPercent(100);
+
+      if (problems.length > 0) {
+        setProblemFolders(problems);
+        setHighlightDriveAuth(true);
+      }
+
+      if (newFilesFound.length > 0) {
+        logTerminal(
+          `[SPLIT] Proceeding to index ${newFilesFound.length} total media files...`,
+        );
+        setScanningStatusText(
+          `Resolving file objects (${newFilesFound.length} files total)...`,
+        );
+        const scannedVideoData = await scanFiles(
+          newFilesFound,
+          (progress) => {
+            setScanningStatusText(
+              `Indexing media tracks: ${progress.loaded} of ${progress.total}...`,
+            );
+          },
+          includePhotos,
+          undefined,
+          pictureDuration,
+          includeVideos,
+        );
+
+        let photoCount = 0;
+        let videoCount = 0;
+        scannedVideoData.forEach((v) => {
+          if (v.file.name.match(/\.(jpg|jpeg|png|heic|gif)$/i)) photoCount++;
+          else videoCount++;
+        });
+        logTerminal(
+          `[SPLIT] Indexing complete: ${videoCount} videos, ${photoCount} photos processed.`,
+        );
+
+        appendScannedVideos(scannedVideoData);
+        performAlbumsSplit(
+          albumId,
+          currentEditName,
+          directoryList,
+          scannedVideoData,
+        );
+      }
+
+      setIsScanningDirs(false);
+    } catch (error: any) {
+      console.error("Directory scanning for split failed:", error);
+      setIsScanningDirs(false);
+    }
+  };
+
+  const handleAutoCreateAlbumsFromSubfolders = () => {
+    if (videos.length === 0) {
+      console.warn(
+        "Please link/select your local photo or video folder first to scan subfolders!",
+      );
+      return;
+    }
+
+    const subdirs = new Set<string>();
+    videos.forEach((v) => {
+      const path = v.relativePath || v.file.webkitRelativePath || "";
+      if (!path) return;
+      const parts = path.split("/");
+      if (parts.length > 2) {
+        subdirs.add(parts[1]);
+      }
+    });
+
+    if (subdirs.size === 0) {
+      console.warn(
+        "No separate child directories under the scanned root folder were found. Check your file path layouts.",
+      );
+      return;
+    }
+
+    const currentNames = new Set(albums.map((a) => a.name.toLowerCase()));
+    const newAlbumsToAdd: Album[] = [];
+
+    subdirs.forEach((dir) => {
+      const prettyName = dir.replace(/[-_]/g, " ").trim();
+      if (!currentNames.has(prettyName.toLowerCase())) {
+        newAlbumsToAdd.push({
+          id: `album_auto_${Date.now()}_btn_${Math.random().toString(36).substring(2, 9)}`,
+          name: prettyName,
+          directories: [dir],
+          includeSubfolders: true,
+        });
+      }
+    });
+
+    if (newAlbumsToAdd.length === 0) {
+      console.warn(
+        "All detected child directories are already mapped to your existing Albums list!",
+      );
+      return;
+    }
+
+    if (
+      safeConfirm(
+        `Detected ${newAlbumsToAdd.length} unique subdirectories: \n${newAlbumsToAdd.map((x) => `• ${x.name}`).join("\n")}\n\nWould you like to automatically create separate Albums for each?`,
+      )
+    ) {
+      setAlbums([...albums, ...newAlbumsToAdd]);
+    }
+  };
+
+  // Removed residue function
+  const handleFolderCompleteDummy = (
+    importedVideos: VideoFile[],
+    includedPhotos: boolean = false,
+  ) => {
+    setIncludePhotos(includedPhotos);
+    setVideos(importedVideos);
+    videosRef.current = importedVideos;
+    if (importedVideos.length > 0) {
+      const latest = importedVideos[importedVideos.length - 1];
+      setTimeRange({
+        start: getStartOfDay(latest.startTime),
+        end: getEndOfDay(latest.startTime),
+      });
+    }
+    startBackgroundRefiner(importedVideos);
+  };
+
+  const handleRetargetFolder = () => {
+    refinerRef.current.isCancelled = true;
+    setVideos([]);
+    videosRef.current = [];
+    setHasClosedInitialConstruction(false);
+    setTimeRange(null);
+    setScanTimeSeriesData([]);
+    setScannedBytesCount(0);
+    setScannedFilesCount(0);
+    setScannedVideosCount(0);
+    setScannedPhotosCount(0);
+    setScannedFoldersCount(0);
+    setTotalFoldersCount(0);
+    setScanProgressPercent(0);
+    setScanStartTime(null);
+  };
+
+  const handleClearCacheInApp = () => {
+    thumbnailCache.clear();
+    filmstripCache.clear();
+    safeLocalStorage.clear();
+    
+    const wipePromises: Promise<any>[] = [];
+    wipePromises.push(
+      keys().then((dbKeys) => Promise.all(dbKeys.map((k) => del(k))))
+    );
+    if (window.caches) {
+      wipePromises.push(
+        window.caches.keys().then((names) => Promise.all(names.map((name) => window.caches.delete(name))))
+      );
+    }
+    
+    Promise.all(wipePromises)
+      .then(() => {
+        safeLocalStorage.setItem("stitch_dvr_version", CURRENT_APP_VERSION);
+        window.location.reload();
+      })
+      .catch(() => {
+        safeLocalStorage.setItem("stitch_dvr_version", CURRENT_APP_VERSION);
+        window.location.reload();
+      });
+  };
+
+  const handleResetAllSettings = () => {
+    safeLocalStorage.removeItem("stitch_dvr_thumbnail_scale");
+    safeLocalStorage.removeItem("stitch_dvr_preferred_codec");
+    safeLocalStorage.removeItem("stitch_dvr_audio_device_id");
+    safeLocalStorage.removeItem("stitch_dvr_hw_acceleration");
+    safeLocalStorage.removeItem("stitch_dvr_autoplay_delay");
+    safeLocalStorage.removeItem("stitch_dvr_preload_buffer");
+    safeLocalStorage.removeItem("pictureDuration");
+    safeLocalStorage.removeItem("stitch_dvr_albums");
+    safeLocalStorage.removeItem("stitch_dvr_include_photos");
+    safeLocalStorage.removeItem("stitch_dvr_include_videos");
+    safeLocalStorage.removeItem("stitch_dvr_authorized_drives");
+    safeLocalStorage.clear();
+  };
+
+  const [isScanning, setIsScanning] = useState(false);
+  const [isScanningDirs, setIsScanningDirs] = useState(false);
+  const isScanningDirsRef = useRef(false);
+
+  useEffect(() => {
+    isScanningDirsRef.current = isScanningDirs;
+    if (isScanningDirs) {
+      setIsGeekMetricsOpen(true);
+    }
+  }, [isScanningDirs]);
+  const [scannedFoldersCount, setScannedFoldersCount] = useState(0);
+  const [totalFoldersCount, setTotalFoldersCount] = useState(0);
+  const [scannedBytesCount, setScannedBytesCount] = useState(0);
+  const [scanStartTime, setScanStartTime] = useState<number | null>(null);
+  const [scanTimeSeriesData, setScanTimeSeriesData] = useState<ScanTelemetrySample[]>([]);
+  const [liveScannedMedia, setLiveScannedMedia] = useState<VideoFile[]>([]);
+  const [isGeekMetricsOpen, setIsGeekMetricsOpen] = useState(false);
+  const [currentScanDir, setCurrentScanDir] = useState("");
+  const [problemFolders, setProblemFolders] = useState<string[]>([]);
+  const [timeoutPrompts, setTimeoutPrompts] = useState<{
+    id: string;
+    video: VideoFile;
+    taskName: string;
+    baseMs: number;
+    errorDetail?: string;
+    onContinue: () => void;
+    onCancel: () => void;
+  }[]>([]);
+  const [timeoutCountdown, setTimeoutCountdown] = useState(20);
+
+  const [isScanningDirsMinimized, setIsScanningDirsMinimized] = useState(false);
+  const cancelScanRef = useRef(false);
+  const [showConstructionWarningModal, setShowConstructionWarningModal] = useState(false);
+  const [timelineConstructionCompleteNotice, setTimelineConstructionCompleteNotice] = useState(false);
+  const isFastBackgroundScanRef = useRef(false);
+  const hasPendingConstructionNoticeRef = useRef(false);
+
+  const handleConfirmBackgroundConstruction = () => {
+    setShowConstructionWarningModal(false);
+    setIsScanningDirsMinimized(true);
+    isFastBackgroundScanRef.current = true;
+    hasPendingConstructionNoticeRef.current = true;
+
+    // Sort & commit whatever has been scanned so far and switch to player view immediately
+    if (videosRef.current.length > 0) {
+      const sorted = appendScannedVideos([]);
+      const minTime = sorted[0].startTime;
+      const maxTime = sorted[sorted.length - 1].startTime + getMediaDurationMs(sorted[sorted.length - 1]);
+      setTimeRange({ start: minTime, end: maxTime });
+      setJumpToTime(minTime);
+      setStartPaused(true);
+      setViewMode("player");
+
+      refinerRef.current.isCancelled = false;
+      startBackgroundRefiner(sorted);
+    }
+  };
+
+  const handleAttemptMinimizeScan = () => {
+    if (scanProgressPercent < 100) {
+      setShowConstructionWarningModal(true);
+    } else {
+      setIsScanningDirs(false);
+      setIsScanningDirsMinimized(false);
+    }
+  };
+
+  const handleCancelAlbumScan = () => {
+    if (openAlbumWatchdogRef.current) {
+      clearTimeout(openAlbumWatchdogRef.current);
+      openAlbumWatchdogRef.current = null;
+    }
+    currentAlbumScanIdRef.current += 1;
+    cancelScanRef.current = true;
+    setIsScanningDirs(false);
+    setIsScanningDirsMinimized(false);
+    setIsGeekMetricsOpen(false);
+    setLiveScannedMedia([]);
+    setShowConstructionWarningModal(false);
+    handleUnloadCurrentAlbum();
+    setViewMode("albums");
+  };
+
+  useEffect(() => {
+    if (timeoutPrompts.length > 0) {
+      setTimeoutCountdown(20);
+      const interval = setInterval(() => {
+        setTimeoutCountdown((prev) => {
+          if (prev <= 1) {
+            clearInterval(interval);
+            return 0;
+          }
+          return prev - 1;
+        });
+      }, 1000);
+
+      const timer = setTimeout(() => {
+        timeoutPrompts.forEach((p) => p.onContinue());
+      }, 20000);
+      return () => {
+        clearTimeout(timer);
+        clearInterval(interval);
+      };
+    }
+  }, [timeoutPrompts]);
+
+  const [corruptFiles, setCorruptFiles] = useState<{id: string; name: string; directoryPath: string; album: string; fileSize: number; timeThrown: number; error: string; video?: VideoFile}[]>([]);
+  const [editedVideos, setEditedVideos] = useState<VideoFile[]>([]);
+  
+  const handleCorruptFile = (info: any) => {
+    setCorruptFiles(prev => {
+      if (prev.some(p => p.id === info.id)) return prev;
+      return [...prev, info];
+    });
+  };
+  const [scannedFilesCount, setScannedFilesCount] = useState(0);
+  const [scannedVideosCount, setScannedVideosCount] = useState(0);
+  const [scannedPhotosCount, setScannedPhotosCount] = useState(0);
+  const [currentFileScanned, setCurrentFileScanned] = useState("");
+  const [scanProgressPercent, setScanProgressPercent] = useState(0);
+  const [scanCompletionEstimate, setScanCompletionEstimate] = useState("");
+  const [scanningStatusText, setScanningStatusText] = useState("");
+
+  const [showInitialConstruction, setShowInitialConstruction] = useState(false);
+  const showInitialConstructionRef = useRef(false);
+  const [initialConstructionDone, setInitialConstructionDone] = useState(false);
+  const initialConstructionDoneRef = useRef(false);
+  const [hasClosedInitialConstruction, setHasClosedInitialConstruction] =
+    useState(false);
+  const hasClosedInitialConstructionRef = useRef(false);
+  const [initialConstructionStats, setInitialConstructionStats] = useState({
+    completed: 0,
+    total: 0,
+    currentFile: "",
+    startTime: 0,
+    timeRemaining: "",
+  });
+
+  useEffect(() => {
+    showInitialConstructionRef.current = showInitialConstruction;
+  }, [showInitialConstruction]);
+  useEffect(() => {
+    initialConstructionDoneRef.current = initialConstructionDone;
+  }, [initialConstructionDone]);
+  useEffect(() => {
+    hasClosedInitialConstructionRef.current = hasClosedInitialConstruction;
+  }, [hasClosedInitialConstruction]);
+
+  const formatETA = (startTime: number, percent: number) => {
+    if (percent <= 0) return "Calculating...";
+    const elapsed = Date.now() - startTime;
+    const totalEst = elapsed / (percent / 100);
+    const remaining = totalEst - elapsed;
+    if (remaining < 0) return "Almost done...";
+    const remSecs = Math.round(remaining / 1000);
+    const m = Math.floor(remSecs / 60);
+    const s = remSecs % 60;
+    return `${m}m ${s}s`;
+  };
+
+  const handleManualRescan = async (
+    photosVal: boolean = includePhotos,
+    videosVal: boolean = includeVideos,
+  ) => {
+    if (!globalDirHandle) return;
+    setHasClosedInitialConstruction(false);
+    setIsScanning(true);
+    setScanStartTime(Date.now());
+    setScanTimeSeriesData([]);
+    setScannedBytesCount(0);
+    setScannedFilesCount(0);
+    setScannedVideosCount(0);
+    setScannedPhotosCount(0);
+    if (typeof photosVal !== "boolean") photosVal = includePhotos;
+    if (typeof videosVal !== "boolean") videosVal = includeVideos;
+    refinerRef.current.isCancelled = true;
+    while (refinerRef.current.isRunning)
+      await new Promise((r) => setTimeout(r, 100)); // wait for stop
+
+    logTerminal(`[RESCAN] Starting manual rescan of global directory...`);
+    const newFiles = await scanDirHandle(globalDirHandle, undefined, photosVal, videosVal, undefined, undefined, () => cancelScanRef.current);
+    logTerminal(`[RESCAN] Found ${newFiles.length} compatible media files.`);
+    const newVideoData = await scanFiles(
+      newFiles, () => {},
+      photosVal,
+      undefined,
+      pictureDuration,
+      videosVal,
+    );
+
+    let photoCount = 0;
+    let videoCount = 0;
+    newVideoData.forEach((v) => {
+      if (v.file.name.match(/\.(jpg|jpeg|png|heic|gif)$/i)) photoCount++;
+      else videoCount++;
+    });
+    logTerminal(
+      `[RESCAN] Indexing complete: ${videoCount} videos, ${photoCount} photos processed.`,
+    );
+
+    handleFolderComplete(newVideoData, photosVal, false, videosVal);
+    setIsScanning(false);
+  };
+
+  const togglePhotos = () => {
+    const currentPos = activePlayingVideo?.startTime ?? getGlobalFocusTime();
+    setIncludePhotos((prev) => {
+      const newVal = !prev;
+      safeLocalStorage.setItem(
+        "stitch_dvr_include_photos",
+        newVal ? "true" : "false",
+      );
+      if (activeAlbum) {
+        const updatedAlbum = {
+          ...activeAlbum,
+          includePhotos: newVal,
+          includeVideos:
+            activeAlbum.includeVideos !== undefined
+              ? activeAlbum.includeVideos
+              : includeVideos,
+        };
+        setActiveAlbum(updatedAlbum);
+        setAlbums((prevAlbums) =>
+          prevAlbums.map((a) => (a.id === activeAlbum.id ? updatedAlbum : a)),
+        );
+        setTimeout(() => {
+          handleOpenAlbum(updatedAlbum, currentPos);
+        }, 50);
+      } else {
+        if (currentPos !== null && currentPos !== undefined) {
+          setJumpToTime(currentPos);
+        }
+      }
+      return newVal;
+    });
+  };
+
+  const toggleVideos = () => {
+    const currentPos = activePlayingVideo?.startTime ?? getGlobalFocusTime();
+    setIncludeVideos((prev) => {
+      const newVal = !prev;
+      safeLocalStorage.setItem(
+        "stitch_dvr_include_videos",
+        newVal ? "true" : "false",
+      );
+      if (activeAlbum) {
+        const updatedAlbum = {
+          ...activeAlbum,
+          includePhotos:
+            activeAlbum.includePhotos !== undefined
+              ? activeAlbum.includePhotos
+              : includePhotos,
+          includeVideos: newVal,
+        };
+        setActiveAlbum(updatedAlbum);
+        setAlbums((prevAlbums) =>
+          prevAlbums.map((a) => (a.id === activeAlbum.id ? updatedAlbum : a)),
+        );
+        setTimeout(() => {
+          handleOpenAlbum(updatedAlbum, currentPos);
+        }, 50);
+      } else {
+        if (currentPos !== null && currentPos !== undefined) {
+          setJumpToTime(currentPos);
+        }
+      }
+      return newVal;
+    });
+  };
+
+  const handleEnsureAllMediaIncluded = () => {
+    const currentPos = activePlayingVideo?.startTime ?? getGlobalFocusTime();
+    setIncludePhotos(true);
+    setIncludeVideos(true);
+    safeLocalStorage.setItem("stitch_dvr_include_photos", "true");
+    safeLocalStorage.setItem("stitch_dvr_include_videos", "true");
+    if (activeAlbum) {
+      setTimeout(() => {
+        handleOpenAlbum(activeAlbum, currentPos);
+      }, 50);
+    } else if (currentPos !== null && currentPos !== undefined) {
+      setJumpToTime(currentPos);
+    }
+  };
+
+  const [forceContinuousPlay, setForceContinuousPlay] = useState(false);
+  const [startFullscreen, setStartFullscreen] = useState(false);
+  const [startPaused, setStartPaused] = useState(false);
+  const [highlightDriveAuth, setHighlightDriveAuth] = useState(false);
+
+  useEffect(() => {
+    if (highlightDriveAuth) {
+      const timer = setTimeout(() => {
+        setHighlightDriveAuth(false);
+      }, 120000); // Clear after 2 minutes
+      return () => clearTimeout(timer);
+    }
+  }, [highlightDriveAuth]);
+
+  const handleToggleExclude = (video: VideoFile) => {
+    setVideos((prev) => {
+      const nextExcluded = !video.excluded;
+      const newVids = prev.map((v) =>
+        v.id === video.id ? { ...v, excluded: nextExcluded } : v,
+      );
+      videosRef.current = newVids;
+      updateCachedMetadata(video.id, { excluded: nextExcluded });
+      return newVids;
+    });
+  };
+
+  const handleRelinkVideo = (videoId: string, newFile: File) => {
+    setVideos((prev) =>
+      prev.map((v) => {
+        if (v.id === videoId) {
+          return {
+            ...v,
+            file: newFile,
+            name: newFile.name,
+            size: newFile.size,
+            lastModified: newFile.lastModified || v.lastModified,
+            excluded: false,
+          };
+        }
+        return v;
+      }),
+    );
+    videosRef.current = videosRef.current.map((v) => {
+      if (v.id === videoId) {
+        return {
+          ...v,
+          file: newFile,
+          name: newFile.name,
+          size: newFile.size,
+          lastModified: newFile.lastModified || v.lastModified,
+          excluded: false,
+        };
+      }
+      return v;
+    });
+  };
+
+  // All videos in active album scope (including excluded ones so List View can show them and toggle exclude back on)
+  const allAlbumVideos = useMemo(() => {
+    let list = videos;
+
+    const currentIncludePhotos = activeAlbum
+      ? activeAlbum.includePhotos !== undefined
+        ? activeAlbum.includePhotos
+        : false
+      : includePhotos;
+    const currentIncludeVideos = activeAlbum
+      ? activeAlbum.includeVideos !== undefined
+        ? activeAlbum.includeVideos
+        : true
+      : includeVideos;
+
+    list = list.filter((v) => {
+      const isPic = v.file.name.match(/\.(jpg|jpeg|png|heic|gif)$/i);
+      if (isPic) return currentIncludePhotos;
+      return currentIncludeVideos;
+    });
+
+    if (activeAlbum) {
+      if (isMobileView) {
+        list = list.filter((v) => (v as any).albumId === activeAlbum.id);
+      } else {
+        list = list.filter((v) => {
+          const relPath = (v.file.webkitRelativePath || "")
+            .replace(/\\/g, "/")
+            .toLowerCase();
+          const absPath = (v.absolutePath || "")
+            .replace(/\\/g, "/")
+            .toLowerCase();
+          const name = v.name.toLowerCase();
+          return activeAlbum.directories.some((dir) => {
+            const normDir = dir.replace(/\\/g, "/").toLowerCase().trim();
+            if (!normDir) return false;
+            return (
+              relPath.includes(normDir) ||
+              absPath.includes(normDir) ||
+              name.includes(normDir)
+            );
+          });
+        });
+      }
+    }
+
+    return list;
+  }, [videos, activeAlbum, includePhotos, includeVideos, isMobileView]);
+
+  // All loaded media (videos + any scanned photos) in active album scope for Thumbnail Grid browsing
+  const allAlbumMediaForThumbnails = useMemo(() => {
+    if (!activeAlbum) return videos;
+    if (isMobileView) {
+      return videos.filter((v) => (v as any).albumId === activeAlbum.id);
+    }
+    return videos.filter((v) => {
+      const relPath = (v.file.webkitRelativePath || "")
+        .replace(/\\/g, "/")
+        .toLowerCase();
+      const absPath = (v.absolutePath || "")
+        .replace(/\\/g, "/")
+        .toLowerCase();
+      const name = v.name.toLowerCase();
+      return activeAlbum.directories.some((dir) => {
+        const normDir = dir.replace(/\\/g, "/").toLowerCase().trim();
+        if (!normDir) return false;
+        return (
+          relPath.includes(normDir) ||
+          absPath.includes(normDir) ||
+          name.includes(normDir)
+        );
+      });
+    });
+  }, [videos, activeAlbum, isMobileView]);
+
+  const isEntireAlbumRange = useMemo(() => {
+    if (!timeRange || allAlbumMediaForThumbnails.length === 0) return true;
+    let min = Infinity;
+    let max = -Infinity;
+    for (const v of allAlbumMediaForThumbnails) {
+      if (v.excluded) continue;
+      if (v.startTime < min) min = v.startTime;
+      const end = v.startTime + (v.duration ? v.duration * 1000 : 2000);
+      if (end > max) max = end;
+    }
+    if (!isFinite(min) || !isFinite(max)) return true;
+    return timeRange.start <= min && timeRange.end >= max;
+  }, [timeRange, allAlbumMediaForThumbnails]);
+
+  // Player view videos (Footage Scrub): excludes videos where v.excluded === true
+  const unfilteredActiveVideos = useMemo(() => {
+    return allAlbumVideos.filter((v) => !v.excluded);
+  }, [allAlbumVideos]);
+
+  const activeVideos = useMemo(() => {
+    let list = unfilteredActiveVideos;
+
+    if (daypartFilter !== "all") {
+      list = list.filter((v) => isVideoMatchingDaypart(v, daypartFilter));
+    }
+
+    if (isTimelineFiltered) {
+      const hasTextQuery = !!(searchQuery && searchQuery.trim());
+      const isAgeSearchActive = ageSearchConfig.enabled && ageSearchConfig.ranges.length > 0;
+
+      if (hasTextQuery || isAgeSearchActive) {
+        list = list.filter((v) => {
+          let matchesText = true;
+          if (hasTextQuery) {
+            matchesText = isVideoMatchingSearch(v, searchQuery).matches;
+          }
+          let matchesAge = true;
+          if (isAgeSearchActive) {
+            matchesAge = evaluateAgeSearchForTimestamp(v.startTime, ageClockSubjects, ageSearchConfig, v.duration || 0).isMatch;
+          }
+          return matchesText && matchesAge;
+        });
+      }
+    }
+
+    return list;
+  }, [unfilteredActiveVideos, daypartFilter, searchQuery, isTimelineFiltered, ageSearchConfig, ageClockSubjects]);
+
+  // When timeline filtering is active, automatically synchronize timeRange and active media to new search/age criteria
+  useEffect(() => {
+    if (!isTimelineFiltered) return;
+
+    const hasTextQuery = !!(searchQuery && searchQuery.trim());
+    const isAgeSearchActive = ageSearchConfig.enabled && ageSearchConfig.ranges.length > 0;
+
+    if (hasTextQuery || isAgeSearchActive) {
+      if (activeVideos.length > 0) {
+        const sorted = [...activeVideos].sort((a, b) => a.startTime - b.startTime);
+        const minTime = sorted[0].startTime;
+        const maxTime =
+          sorted[sorted.length - 1].startTime +
+          Math.max((sorted[sorted.length - 1].duration || 2) * 1000, 1000);
+        const newTimeRange = {
+          start: getStartOfDay(minTime),
+          end: getEndOfDay(maxTime),
+        };
+        setTimeRange(newTimeRange);
+        timeRangeRef.current = newTimeRange;
+
+        // If the currently playing video is not among activeVideos, automatically jump to the first matching video
+        const isCurrentInActive =
+          activePlayingVideo && activeVideos.some((v) => v.id === activePlayingVideo.id);
+        if (!isCurrentInActive && sorted.length > 0) {
+          const firstVid = sorted[0];
+          setActivePlayingVideo(firstVid);
+          setLastViewedVideoId(firstVid.id);
+          setLastPlayedVideoName(firstVid.name);
+          setJumpToTime({
+            timestamp: firstVid.startTime,
+            videoId: firstVid.id,
+            videoName: firstVid.name,
+            reqId: Date.now() + Math.random(),
+            autoPlay: true,
+            fromSearch: true,
+          });
+        }
+      }
+    }
+  }, [isTimelineFiltered, activeVideos, searchQuery, ageSearchConfig, ageClockSubjects]);
+
+  const handleSearchQueryChange = useCallback(
+    (newQuery: string) => {
+      setSearchQuery(newQuery);
+    },
+    [],
+  );
+
+  const handleActiveVideoChange = useCallback((vid: VideoFile | null) => {
+    setActivePlayingVideo(vid);
+    if (vid) {
+      setLastViewedVideoId(vid.id);
+      setLastPlayedVideoName(vid.name);
+    }
+  }, []);
+
+  const handleDaypartFilterChange = useCallback(
+    (nextDaypart: DaypartFilter) => {
+      setDaypartFilter(nextDaypart);
+
+      if (nextDaypart !== "all") {
+        let nextActive = unfilteredActiveVideos.filter((v) =>
+          isVideoMatchingDaypart(v, nextDaypart),
+        );
+        if (isTimelineFiltered) {
+          const hasTextQuery = !!(searchQuery && searchQuery.trim());
+          const isAgeSearchActive =
+            ageSearchConfig.enabled && ageSearchConfig.ranges.length > 0;
+          if (hasTextQuery || isAgeSearchActive) {
+            nextActive = nextActive.filter((v) => {
+              const matchesText = hasTextQuery
+                ? isVideoMatchingSearch(v, searchQuery).matches
+                : true;
+              const matchesAge = isAgeSearchActive
+                ? evaluateAgeSearchForTimestamp(
+                    v.startTime,
+                    ageClockSubjects,
+                    ageSearchConfig,
+                    v.duration || 0,
+                  ).isMatch
+                : true;
+              return matchesText && matchesAge;
+            });
+          }
+        }
+
+        const currentMatches =
+          activePlayingVideo &&
+          nextActive.some((v) => v.id === activePlayingVideo.id);
+        if (!currentMatches && nextActive.length > 0) {
+          const activeRange = timeRangeRef.current || timeRange;
+          const inRange = (
+            activeRange && !isTimelineFiltered
+              ? nextActive.filter((v) => {
+                  const vEnd =
+                    v.startTime + (v.duration ? v.duration * 1000 : 2000);
+                  return (
+                    v.startTime <= activeRange.end && vEnd >= activeRange.start
+                  );
+                })
+              : nextActive
+          ).sort((a, b) => a.startTime - b.startTime);
+
+          const targetVid = inRange[0];
+          if (targetVid) {
+            setActivePlayingVideo(targetVid);
+            setLastViewedVideoId(targetVid.id);
+            setLastPlayedVideoName(targetVid.name);
+            setGlobalFocusTime(targetVid.startTime);
+            setJumpToTime({
+              timestamp: targetVid.startTime,
+              videoId: targetVid.id,
+              videoName: targetVid.name,
+              reqId: Date.now() + Math.random(),
+              fromSearch: false,
+            });
+          }
+        }
+      }
+    },
+    [
+      unfilteredActiveVideos,
+      isTimelineFiltered,
+      searchQuery,
+      ageSearchConfig,
+      ageClockSubjects,
+      activePlayingVideo,
+      timeRange,
+    ],
+  );
+
+  const handleToggleTimelineFiltered = useCallback(
+    (filtered: boolean) => {
+      setIsTimelineFiltered(filtered);
+      if (!filtered) {
+        // Stay on currently active media but restore the rest of the timeline
+        if (activePlayingVideo) {
+          setJumpToTime(activePlayingVideo.startTime);
+        }
+      } else {
+        const hasTextQuery = !!(searchQuery && searchQuery.trim());
+        const isAgeSearchActive = ageSearchConfig.enabled && ageSearchConfig.ranges.length > 0;
+
+        if (hasTextQuery || isAgeSearchActive) {
+          const matching = unfilteredActiveVideos.filter((v) => {
+            if (daypartFilter !== "all" && !isVideoMatchingDaypart(v, daypartFilter)) {
+              return false;
+            }
+            let matchesText = true;
+            if (hasTextQuery) {
+              matchesText = isVideoMatchingSearch(v, searchQuery).matches;
+            }
+            let matchesAge = true;
+            if (isAgeSearchActive) {
+              matchesAge = evaluateAgeSearchForTimestamp(v.startTime, ageClockSubjects, ageSearchConfig, v.duration || 0).isMatch;
+            }
+            return matchesText && matchesAge;
+          });
+          if (matching.length > 0) {
+            const sorted = [...matching].sort((a, b) => a.startTime - b.startTime);
+            const minTime = sorted[0].startTime;
+            const maxTime =
+              sorted[sorted.length - 1].startTime +
+              (sorted[sorted.length - 1].duration || 2) * 1000;
+            const newTimeRange = {
+              start: getStartOfDay(minTime),
+              end: getEndOfDay(maxTime),
+            };
+            setTimeRange(newTimeRange);
+            timeRangeRef.current = newTimeRange;
+          }
+        }
+      }
+    },
+    [activePlayingVideo, daypartFilter, searchQuery, unfilteredActiveVideos, ageSearchConfig, ageClockSubjects],
+  );
+
+  // Filter videos for summary panel and player timeline
+  const currentViewVideos = useMemo(() => {
+    if (isTimelineFiltered) {
+      return activeVideos;
+    }
+    return timeRange
+      ? activeVideos.filter((v) => {
+          const videoEnd = v.startTime + v.duration * 1000;
+          return v.startTime <= timeRange.end && videoEnd >= timeRange.start;
+        })
+      : activeVideos;
+  }, [timeRange, activeVideos, isTimelineFiltered]);
+
+  const viewStats = useMemo(() => {
+    return currentViewVideos.reduce(
+      (acc, v) => {
+        acc.size += v.size;
+        acc.duration += v.duration;
+        return acc;
+      },
+      { size: 0, duration: 0 },
+    );
+  }, [currentViewVideos]);
+
+  const handleSaveCombinedVideo = () => {
+    if (currentViewVideos.length === 0) {
+      console.log("No videos in current view to combine.");
+      return;
+    }
+
+    // Check if absolute paths are available
+    let basePath = "";
+    if (
+      !currentViewVideos[0].absolutePath &&
+      currentViewVideos[0].file.webkitRelativePath
+    ) {
+      const input = safePrompt(
+        "Enter absolute path of folder collection to proceed. (e.g. C:\\Videos\\My Trip)",
+      );
+      if (!input) return;
+      basePath = input.replace(/\\$/, "") + "\\";
+    }
+
+    const firstDate = new Date(currentViewVideos[0].startTime)
+      .toISOString()
+      .split("T")[0];
+
+    let batContent = `@echo off\nSETLOCAL EnableDelayedExpansion\n`;
+    batContent += `echo Creating file list...\n`;
+    currentViewVideos.forEach((v, index) => {
+      let path = "";
+      if (v.absolutePath) {
+        path = v.absolutePath;
+      } else {
+        const relPath = (
+          v.file.webkitRelativePath || v.file.name
+        ).replace(/\//g, "\\");
+        path = `${basePath}${relPath}`;
+      }
+      // Escape special characters for Windows Batch echo commands without parenthesis environment
+      const escapedPath = path
+        .replace(/%/g, "%%")
+        .replace(/\^/g, "^^")
+        .replace(/&/g, "^&")
+        .replace(/</g, "^<")
+        .replace(/>/g, "^>")
+        .replace(/\|/g, "^|");
+
+      const redirectOp = index === 0 ? ">" : ">>";
+      batContent += `echo file '${escapedPath}' ${redirectOp} "%~dp0files_list.txt"\n`;
+    });
+    batContent += `\necho Combining videos using FFmpeg...\n`;
+    batContent += `ffmpeg -y -f concat -safe 0 -i "%~dp0files_list.txt" -c copy "%~dp0CombinedVideo-${firstDate}.mp4"\n`;
+    batContent += `echo Done!\npause\n`;
+
+    const blob = new Blob([batContent], {
+      type: "application/bat",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `CreateVideo-${firstDate}.bat`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // V22.4e: Track active playing flag or flag group, plus prior view state for clean Cancel restoration
+  const previousViewStateRef = useRef<{
+    videos: VideoFile[];
+    activePlayingVideo: VideoFile | null;
+    activeAlbum: Album | null;
+    timeRange: { start: number; end: number };
+    viewMode: "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions";
+    forceContinuousPlay: boolean;
+  } | null>(null);
+
+  const [activeFlagPlayback, setActiveFlagPlayback] = useState<{
+    flags: SavedFlag[];
+    currentIndex: number;
+    activeFlag: SavedFlag;
+    totalFlags: number;
+  } | null>(null);
+
+  const [realtimeFlagState, setRealtimeFlagState] = useState<{
+    activeFlagId: string;
+    flagElapsedSec: number;
+    flagProgress: number;
+    currentIndex: number;
+    totalFlags: number;
+    loopElapsedSec: number;
+    loopTotalSec: number;
+    loopProgress: number;
+  } | null>(null);
+
+  const handleCancelFlagPlayback = useCallback(() => {
+    setActiveFlagPlayback(null);
+    setRealtimeFlagState(null);
+
+    if (previousViewStateRef.current) {
+      const prev = previousViewStateRef.current;
+      setVideos(prev.videos);
+      videosRef.current = prev.videos;
+      setTimeRange(prev.timeRange);
+      timeRangeRef.current = prev.timeRange;
+      setActivePlayingVideo(prev.activePlayingVideo);
+      setActiveAlbum(prev.activeAlbum);
+      setViewMode(prev.viewMode);
+      setForceContinuousPlay(prev.forceContinuousPlay);
+
+      if (prev.activePlayingVideo) {
+        setJumpToTime({
+          timestamp: prev.activePlayingVideo.startTime,
+          videoId: prev.activePlayingVideo.id,
+          videoName: prev.activePlayingVideo.name,
+          offsetSec: 0,
+          reqId: Date.now() + Math.random(),
+          autoPlay: false,
+          fromSearch: false,
+        });
+        setGlobalFocusTime(prev.activePlayingVideo.startTime);
+      }
+      setStartPaused(true);
+      previousViewStateRef.current = null;
+    } else {
+      if (albumLruOrderRef.current.length > 0) {
+        const lastAlbumId = albumLruOrderRef.current[0];
+        const cachedVids = albumVideosCacheRef.current[lastAlbumId];
+        const albumObj = albums.find((a) => a.id === lastAlbumId);
+        if (cachedVids && cachedVids.length > 0 && albumObj) {
+          setActiveAlbum(albumObj);
+          setVideos(cachedVids);
+          videosRef.current = cachedVids;
+          const minTime = cachedVids[0].startTime;
+          const maxTime =
+            cachedVids[cachedVids.length - 1].startTime +
+            (cachedVids[cachedVids.length - 1].duration || 0) * 1000;
+          setTimeRange({ start: minTime, end: maxTime });
+          timeRangeRef.current = { start: minTime, end: maxTime };
+          setActivePlayingVideo(cachedVids[0]);
+          setJumpToTime({
+            timestamp: minTime,
+            videoId: cachedVids[0].id,
+            offsetSec: 0,
+            reqId: Date.now() + Math.random(),
+            autoPlay: false,
+            fromSearch: false,
+          });
+          setStartPaused(true);
+          return;
+        }
+      }
+      setViewMode("albums");
+    }
+  }, [albums]);
+
+  const handleScrubFlag = useCallback((flag: SavedFlag, targetOffsetSec: number) => {
+    // 1. Check if flag's segments are loaded in stitched flag playback
+    const flagSegments = videosRef.current.filter((v) => (v as any).flagId === flag.id);
+    if (flagSegments.length > 0) {
+      let accumulatedSec = 0;
+      let targetSegment = flagSegments[0];
+      let offsetWithinSegment = 0;
+
+      for (const seg of flagSegments) {
+        const segDur = seg.duration || 0;
+        if (accumulatedSec + segDur >= targetOffsetSec || seg === flagSegments[flagSegments.length - 1]) {
+          targetSegment = seg;
+          offsetWithinSegment = Math.max(0, targetOffsetSec - accumulatedSec);
+          break;
+        }
+        accumulatedSec += segDur;
+      }
+
+      const targetTimestamp = targetSegment.startTime + offsetWithinSegment * 1000;
+      setActivePlayingVideo(targetSegment);
+      setLastViewedVideoId(targetSegment.id);
+      setGlobalFocusTime(targetTimestamp);
+      setJumpToTime({
+        timestamp: targetTimestamp,
+        videoId: targetSegment.id,
+        videoName: targetSegment.name,
+        offsetSec: offsetWithinSegment,
+        reqId: Date.now() + Math.random(),
+        autoPlay: true,
+        fromSearch: false,
+      });
+      return;
+    }
+
+    // 2. Direct playback within an open album
+    const targetTimestamp = flag.startMs + targetOffsetSec * 1000;
+    const allVids = videosRef.current;
+    const targetVid =
+      allVids.find(
+        (v) =>
+          targetTimestamp >= v.startTime &&
+          targetTimestamp < v.startTime + Math.max((v.duration || 0) * 1000, 1000)
+      ) ||
+      allVids.find((v) => Math.abs(v.startTime - targetTimestamp) < 15000) ||
+      allVids[0];
+
+    if (targetVid) {
+      const offsetSec = Math.max(0, (targetTimestamp - targetVid.startTime) / 1000);
+      setActivePlayingVideo(targetVid);
+      setLastViewedVideoId(targetVid.id);
+      setGlobalFocusTime(targetTimestamp);
+      setJumpToTime({
+        timestamp: targetTimestamp,
+        videoId: targetVid.id,
+        videoName: targetVid.name,
+        offsetSec,
+        reqId: Date.now() + Math.random(),
+        autoPlay: true,
+        fromSearch: false,
+      });
+    }
+  }, []);
+
+  const activeFlagProgress = useMemo(() => {
+    if (realtimeFlagState) return realtimeFlagState.flagProgress;
+    if (!activeFlagPlayback?.activeFlag) return 0;
+    const f = activeFlagPlayback.activeFlag;
+    const curTime = activePlayingVideo ? activePlayingVideo.startTime : getGlobalFocusTime();
+    const elapsed = Math.max(0, Math.min(f.duration, (curTime - f.startMs) / 1000));
+    return f.duration > 0 ? elapsed / f.duration : 0;
+  }, [realtimeFlagState, activeFlagPlayback, activePlayingVideo]);
+
+  const activeFlagElapsedSec = useMemo(() => {
+    if (realtimeFlagState) return realtimeFlagState.flagElapsedSec;
+    if (!activeFlagPlayback?.activeFlag) return 0;
+    const f = activeFlagPlayback.activeFlag;
+    const curTime = activePlayingVideo ? activePlayingVideo.startTime : getGlobalFocusTime();
+    return Math.max(0, Math.min(f.duration, (curTime - f.startMs) / 1000));
+  }, [realtimeFlagState, activeFlagPlayback, activePlayingVideo]);
+
+  const handleOpenAlbumById = useCallback(async (albumId: string, focusTimeMs?: number) => {
+    const targetAlbum = albums.find((a) => a.id === albumId);
+    if (targetAlbum) {
+      if (isFlagsOpen && !isRightPanelPinned) {
+        setIsFlagsOpen(false);
+      }
+      await handleOpenAlbum(targetAlbum, focusTimeMs);
+    }
+  }, [albums, handleOpenAlbum, isFlagsOpen, isRightPanelPinned]);
+
+  const handlePlaySingleFlag = useCallback(async (flag: SavedFlag, loop = false) => {
+    // Check if user already has the flag's album open in the player
+    const isSameAlbumOpen = Boolean(
+      activeAlbum &&
+      ((flag.albumId && activeAlbum.id === flag.albumId) ||
+       (flag.albumName && activeAlbum.name.toLowerCase() === flag.albumName.toLowerCase())) &&
+      videosRef.current.length > 0
+    );
+
+    if (isSameAlbumOpen) {
+      // Rule (c): If user has the album open for that flag, jump to that video in the album,
+      // staying in whatever view they have chosen (Entire Album, Day view, etc.) without zooming in to only the flag range
+      const allVids = videosRef.current;
+      const targetVid = allVids.find(
+        (v) => flag.startMs >= v.startTime && flag.startMs < v.startTime + Math.max((v.duration || 0) * 1000, 1000)
+      ) || allVids.find((v) => Math.abs(v.startTime - flag.startMs) < 15000) || allVids[0];
+
+      if (targetVid) {
+        setActivePlayingVideo(targetVid);
+        setLastViewedVideoId(targetVid.id);
+        setLastPlayedVideoName(targetVid.name);
+        setFolderFilterContext(null);
+      }
+
+      // If current timeline range doesn't contain the flag, align to that day without zooming into just the flag range
+      setTimeRange((prevRange) => {
+        if (!prevRange || flag.startMs < prevRange.start || flag.startMs > prevRange.end) {
+          return {
+            start: getStartOfDay(flag.startMs),
+            end: getEndOfDay(flag.startMs),
+          };
+        }
+        return prevRange;
+      });
+
+      setForceContinuousPlay(loop);
+      setJumpToTime({
+        timestamp: flag.startMs,
+        videoId: targetVid?.id,
+        videoName: targetVid?.name,
+        offsetSec: targetVid ? Math.max(0, (flag.startMs - targetVid.startTime) / 1000) : 0,
+        reqId: Date.now() + Math.random(),
+        autoPlay: true,
+        fromSearch: false,
+      });
+
+      setViewMode("player");
+      if (!isRightPanelPinned) {
+        setIsFlagsOpen(false);
+      }
+      return;
+    }
+
+    // Otherwise: Rule (a) - multi-album or external flag playback
+    // Save prior view and album state before flag playback starts so user can cleanly cancel and return
+    if (!previousViewStateRef.current) {
+      previousViewStateRef.current = {
+        videos: [...videosRef.current],
+        activePlayingVideo,
+        activeAlbum,
+        timeRange: { ...timeRangeRef.current },
+        viewMode,
+        forceContinuousPlay,
+      };
+    }
+
+    // Cache current active album in background LRU cache before pretending to unload it
+    if (activeAlbum && videosRef.current.length > 0) {
+      cacheAlbumLru(activeAlbum.id, videosRef.current);
+    }
+    // Pretend to unload the last album the user had loaded
+    setActiveAlbum(null);
+    activeAlbumIdRef.current = null;
+
+    setActiveFlagPlayback({
+      flags: [flag],
+      currentIndex: 0,
+      activeFlag: flag,
+      totalFlags: 1,
+    });
+
+    // Build stitched flag playlist with exact clip segments (gaps removed for Footage Scrub)
+    // and multi-scale calendar timeline range (Day / Week / Month / Year / Custom)
+    let { stitchedVideos, timeRange: scaledRange } = buildStitchedPlaylistForFlags(
+      [flag],
+      albumVideosCacheRef.current,
+      videosRef.current,
+      pictureDuration
+    );
+
+    let hasPlayableFile = stitchedVideos.length > 0 && stitchedVideos.some((v) => v.file && v.file.size > 0);
+
+    // If media files not yet in memory pool, try opening target album first to hydrate cache
+    if (!hasPlayableFile && (flag.albumId || flag.albumName)) {
+      const targetAlbum =
+        (flag.albumId ? albums.find((a) => a.id === flag.albumId) : null) ||
+        (flag.albumName ? albums.find((a) => a.name.toLowerCase() === flag.albumName!.toLowerCase()) : null);
+      if (targetAlbum) {
+        await handleOpenAlbum(targetAlbum, flag.startMs);
+        const retryResult = buildStitchedPlaylistForFlags(
+          [flag],
+          albumVideosCacheRef.current,
+          videosRef.current,
+          pictureDuration
+        );
+        stitchedVideos = retryResult.stitchedVideos;
+        scaledRange = retryResult.timeRange;
+        hasPlayableFile = stitchedVideos.length > 0 && stitchedVideos.some((v) => v.file && v.file.size > 0);
+        // Reset activeAlbum to null again so we stay in flag-only playback mode
+        setActiveAlbum(null);
+        activeAlbumIdRef.current = null;
+      }
+    }
+
+    if (stitchedVideos.length > 0) {
+      // Load flag segments into Footage Scrub (gaps removed) and scale timeline view
+      setVideos(stitchedVideos);
+      videosRef.current = stitchedVideos;
+      setTimeRange(scaledRange);
+      timeRangeRef.current = scaledRange;
+
+      const firstVid = stitchedVideos[0];
+      setForceContinuousPlay(loop);
+      setJumpToTime({
+        timestamp: firstVid.startTime,
+        videoId: firstVid.id,
+        videoName: firstVid.name,
+        offsetSec: 0,
+        reqId: Date.now() + Math.random(),
+        autoPlay: true,
+        fromSearch: false,
+      });
+
+      setActivePlayingVideo(firstVid);
+      setStartPaused(false);
+      setViewMode("player");
+      if (!isRightPanelPinned) {
+        setIsFlagsOpen(false);
+      }
+    }
+  }, [albums, pictureDuration, handleOpenAlbum, cacheAlbumLru, activePlayingVideo, activeAlbum, viewMode, forceContinuousPlay, isRightPanelPinned]);
+
+  const handlePlayStitchedFlags = useCallback(async (selectedFlags: SavedFlag[], loop = true) => {
+    if (!selectedFlags || selectedFlags.length === 0) return;
+
+    if (!previousViewStateRef.current) {
+      previousViewStateRef.current = {
+        videos: [...videosRef.current],
+        activePlayingVideo,
+        activeAlbum,
+        timeRange: { ...timeRangeRef.current },
+        viewMode,
+        forceContinuousPlay,
+      };
+    }
+
+    // Cache current active album in background LRU cache before pretending to unload it
+    if (activeAlbum && videosRef.current.length > 0) {
+      cacheAlbumLru(activeAlbum.id, videosRef.current);
+    }
+    // Pretend to unload the last album the user had loaded
+    setActiveAlbum(null);
+    activeAlbumIdRef.current = null;
+
+    setActiveFlagPlayback({
+      flags: selectedFlags,
+      currentIndex: 0,
+      activeFlag: selectedFlags[0],
+      totalFlags: selectedFlags.length,
+    });
+
+    // Build seamless cross-album stitched playlist for all selected flags
+    // with exact clip ranges loaded into Footage Scrub (gaps removed)
+    // and Day View scaled to Day / Week / Month / Year / Custom as required
+    const { stitchedVideos, timeRange: scaledRange } = buildStitchedPlaylistForFlags(
+      selectedFlags,
+      albumVideosCacheRef.current,
+      videosRef.current,
+      pictureDuration
+    );
+
+    if (stitchedVideos.length > 0) {
+      setVideos(stitchedVideos);
+      videosRef.current = stitchedVideos;
+      setTimeRange(scaledRange);
+      timeRangeRef.current = scaledRange;
+
+      const firstVid = stitchedVideos[0];
+
+      setJumpToTime({
+        timestamp: firstVid.startTime,
+        videoId: firstVid.id,
+        videoName: firstVid.name,
+        offsetSec: 0,
+        reqId: Date.now() + Math.random(),
+        autoPlay: true,
+        fromSearch: false,
+      });
+
+      setActivePlayingVideo(firstVid);
+      setForceContinuousPlay(loop); // Loop smoothly across stitched flag footage scrub!
+      setStartPaused(false);
+      setViewMode("player");
+      if (!isRightPanelPinned) {
+        setIsFlagsOpen(false);
+      }
+    }
+  }, [pictureDuration, cacheAlbumLru, activePlayingVideo, activeAlbum, viewMode, forceContinuousPlay, isRightPanelPinned]);
+
+  return (
+    <div
+      className="flex h-screen bg-zinc-950 overflow-hidden font-sans text-zinc-50 relative"
+    >
+
+      {!isMobileView && (
+        <div className="font-group-ui font-group-hover-highlight h-full flex flex-col shrink-0 min-w-0">
+          <CalendarSidebar
+            videos={unfilteredActiveVideos}
+            activeViewMode={viewMode}
+            activeAlbumName={activeAlbum?.name}
+            searchQuery={searchQuery}
+            onSearchQueryChange={handleSearchQueryChange}
+            searchScope={searchScope}
+            onSearchScopeChange={setSearchScope}
+            isTimelineFiltered={isTimelineFiltered}
+            onToggleTimelineFiltered={handleToggleTimelineFiltered}
+            onJumpToVideo={handleJumpToVideo}
+            timeRange={timeRange}
+            activePlayingVideo={activePlayingVideo}
+            onOpenDiagnostics={() => setIsDiagnosticsOpen(true)}
+            diagnosticCounts={diagnosticCounts}
+            daypartFilter={daypartFilter}
+            onDaypartFilterChange={handleDaypartFilterChange}
+            onSelectRange={(start, end, viewModeTarget = "player") => {
+              const newTimeRange = { start, end };
+              setTimeRange(newTimeRange);
+              timeRangeRef.current = newTimeRange;
+
+              const candidatePool =
+                activeVideos.length > 0 || daypartFilter !== "all" || isTimelineFiltered
+                  ? activeVideos
+                  : (unfilteredActiveVideos.length > 0 ? unfilteredActiveVideos : videosRef.current);
+
+              const inRangeSorted = candidatePool
+                .filter((v) => {
+                  const vEnd = v.startTime + (v.duration ? v.duration * 1000 : 2000);
+                  return v.startTime <= end && vEnd >= start;
+                })
+                .sort((a, b) => a.startTime - b.startTime);
+
+              if (viewModeTarget === "list") {
+                const fallbackPool = inRangeSorted.length > 0
+                  ? inRangeSorted
+                  : (unfilteredActiveVideos.length > 0 ? unfilteredActiveVideos : videosRef.current);
+                const targetVideo = fallbackPool.find((v) => v.startTime >= start && v.startTime <= end) || fallbackPool[0];
+                if (targetVideo) {
+                  const fullPath = (
+                    targetVideo.file?.webkitRelativePath ||
+                    targetVideo.relativePath ||
+                    (targetVideo.file as any)?.relativePath ||
+                    targetVideo.absolutePath ||
+                    ""
+                  ).replace(/\\/g, "/");
+                  const parentDir = fullPath.split("/").slice(0, -1).join("/");
+                  setFolderFilterContext(parentDir);
+                  setLastViewedVideoId(targetVideo.id);
+                  setActivePlayingVideo(targetVideo);
+                  setGlobalFocusTime(targetVideo.startTime);
+                }
+              } else if (viewModeTarget !== "thumbnails" && inRangeSorted.length > 0) {
+                const isCurrentInBin = activePlayingVideo && inRangeSorted.some((v) => v.id === activePlayingVideo.id);
+                if (!isCurrentInBin) {
+                  const firstVid = inRangeSorted[0];
+                  setActivePlayingVideo(firstVid);
+                  setLastViewedVideoId(firstVid.id);
+                  setLastPlayedVideoName(firstVid.name);
+                  setGlobalFocusTime(firstVid.startTime);
+                  setJumpToTime({
+                    timestamp: firstVid.startTime,
+                    videoId: firstVid.id,
+                    videoName: firstVid.name,
+                    reqId: Date.now() + Math.random(),
+                    fromSearch: false,
+                  });
+                }
+              }
+              setViewMode(viewModeTarget);
+              
+              refinerRef.current.isCancelled = true;
+              startBackgroundRefiner(videosRef.current);
+            }}
+            authorizedDrives={authorizedDrives}
+            onAuthorizeDrive={handleAuthorizeDrive}
+            linkedFolders={linkedFolders}
+            onAuthorizeFolder={handleAuthorizeFolder}
+            onAddFolderToAlbums={handleAddFolderToAlbums}
+            onRemoveFolder={handleRemoveFolder}
+          />
+        </div>
+      )}
+
+      <main className="flex-grow min-w-0 p-3 flex flex-col h-screen overflow-hidden bg-black">
+        <header className="mb-2 flex items-center justify-between gap-3 shrink-0 flex-wrap relative z-10 font-group-header font-group-hover-highlight">
+          <div className="flex items-center flex-wrap gap-2 min-w-0 flex-1 relative z-20">
+            {/* View Selectors: Albums, Player, List, Settings */}
+            <div data-font-group="top_nav" className="flex items-center gap-1 bg-zinc-900 border border-zinc-800 rounded-lg p-1 shrink-0 font-group-hover-highlight">
+              <button
+                onClick={() => {
+                  setViewMode("albums");
+                  if (isMobileView) setIsMobileMenuOpen(false);
+                }}
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  viewMode === "albums"
+                    ? "bg-zinc-850 text-white shadow-sm font-bold border border-zinc-700/60"
+                    : "text-zinc-400 hover:text-white"
+                }`}
+              >
+                <Library className="w-3.5 h-3.5" />
+                <span>Albums</span>
+              </button>
+              <button
+                onClick={() => {
+                  setViewMode("player");
+                  setFolderFilterContext(null);
+                  if (isMobileView) setIsMobileMenuOpen(false);
+                }}
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  viewMode === "player"
+                    ? "bg-zinc-850 text-white shadow-sm font-bold border border-zinc-700/60"
+                    : "text-zinc-400 hover:text-white"
+                }`}
+              >
+                <Clapperboard className="w-3.5 h-3.5" />
+                <span>Player</span>
+              </button>
+              <button
+                onClick={() => {
+                  setViewMode("thumbnails");
+                  if (isMobileView) setIsMobileMenuOpen(false);
+                }}
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  viewMode === "thumbnails"
+                    ? "bg-zinc-850 text-white shadow-sm font-bold border border-zinc-700/60"
+                    : "text-zinc-400 hover:text-white"
+                }`}
+                title="Browse all loaded videos and photos in a resizable thumbnail grid"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>Thumbnails</span>
+              </button>
+              <button
+                onClick={() => {
+                  setViewMode("list");
+                  if (isMobileView) setIsMobileMenuOpen(false);
+                }}
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  viewMode === "list"
+                    ? "bg-zinc-850 text-white shadow-sm font-bold border border-zinc-700/60"
+                    : "text-zinc-400 hover:text-white"
+                }`}
+              >
+                <List className="w-3.5 h-3.5" />
+                <span>List</span>
+              </button>
+              <button
+                onClick={() => {
+                  if (isSessionsOpen) {
+                    setIsSessionsOpen(false);
+                  } else {
+                    setIsSessionsOpen(true);
+                    setIsFlagsOpen(false);
+                  }
+                  if (isMobileView) setIsMobileMenuOpen(false);
+                }}
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  isSessionsOpen
+                    ? "bg-amber-500 text-black font-bold shadow-[0_0_12px_rgba(245,158,11,0.4)] border border-amber-400"
+                    : "text-zinc-400 hover:text-white"
+                }`}
+                title="Open Session Manager (Favourite trips, category filters & session history)"
+              >
+                <SessionsPhotosIcon className="w-3.5 h-3.5 shrink-0" />
+                <span>Sessions</span>
+              </button>
+              <button
+                onClick={() => {
+                  if (isFlagsOpen) {
+                    setIsFlagsOpen(false);
+                  } else {
+                    setIsFlagsOpen(true);
+                    setIsSessionsOpen(false);
+                  }
+                  if (isMobileView) setIsMobileMenuOpen(false);
+                }}
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  isFlagsOpen
+                    ? "bg-emerald-500 text-black font-bold shadow-[0_0_12px_rgba(16,185,129,0.4)] border border-emerald-400"
+                    : "text-zinc-400 hover:text-white"
+                }`}
+                title="Open Flag Manager (Point flags, ranges & cross-album playback stitching)"
+              >
+                <Flag className="w-3.5 h-3.5 shrink-0 fill-current" />
+                <span>Flags</span>
+              </button>
+              <button
+                onClick={() => {
+                  setViewMode("settings");
+                  if (isMobileView) setIsMobileMenuOpen(false);
+                }}
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  viewMode === "settings"
+                    ? "bg-zinc-850 text-white shadow-sm font-bold border border-zinc-700/40"
+                    : "text-zinc-400 hover:text-white"
+                }`}
+              >
+                <Settings className="w-3.5 h-3.5" />
+                <span>Settings</span>
+              </button>
+            </div>
+
+            {/* Mobile View Toggle Button (Only displayed on mobile devices so mobile users can switch back & forth) */}
+            {isMobileDevice && (
+              <button
+                onClick={() => setIsMobileView(!isMobileView)}
+                className="flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-mono transition-colors cursor-pointer bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 shrink-0"
+                title="Toggle Mobile/Desktop Layout"
+              >
+                {isMobileView ? "Desktop View" : "Mobile View"}
+              </button>
+            )}
+
+            {/* Fullscreen Toggle Button (Tauri v2 Native Window + Browser Fallback) */}
+            <button
+              type="button"
+              onClick={handleToggleFullscreen}
+              data-font-group="top_nav"
+              className={`flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-mono transition-all cursor-pointer border select-none shrink-0 active:scale-95 font-group-hover-highlight ${
+                isAppFullscreen
+                  ? "bg-blue-600/90 border-blue-500 text-white font-bold shadow-[0_0_12px_rgba(59,130,246,0.5)]"
+                  : "bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-zinc-800 hover:border-zinc-700"
+              }`}
+              title={
+                isAppFullscreen
+                  ? "Exit Fullscreen Mode (Press F11 or Esc)"
+                  : "Enter Fullscreen Mode (Press F11)"
+              }
+            >
+              {isAppFullscreen ? (
+                <>
+                  <Minimize2 className="w-3.5 h-3.5 text-blue-200 shrink-0" />
+                  <span>Exit Fullscreen</span>
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                  <span>Fullscreen</span>
+                </>
+              )}
+            </button>
+
+            {/* Source Folders, Rescan & Unload album Controls on Top Row (when activeAlbum and not albums view) */}
+            {activeAlbum && viewMode !== "albums" && !isMobileView && (
+              <div data-font-group="source_folders" className="flex items-center flex-wrap gap-2 min-w-0 font-group-hover-highlight">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    onClick={() => {
+                      if (activeAlbum) {
+                        if (albumVideosCacheRef.current[activeAlbum.id]) {
+                          delete albumVideosCacheRef.current[activeAlbum.id];
+                        }
+                        setVideos([]);
+                        videosRef.current = [];
+                        handleOpenAlbum(activeAlbum);
+                      }
+                    }}
+                    className="flex items-center gap-1 px-2.5 py-1 bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 hover:text-white text-zinc-300 rounded-md transition-all cursor-pointer group text-xs font-mono shadow-sm active:scale-95"
+                    title="Force a complete rescan of this album's folders"
+                  >
+                    <RefreshCw className="w-3 h-3 group-hover:rotate-180 transition-transform duration-500 text-blue-400" />
+                    <span>Re-Scan Sources</span>
+                  </button>
+                  <button
+                    onClick={() => handleUnloadCurrentAlbum()}
+                    className="flex items-center gap-1 px-2.5 py-1 bg-zinc-900 border border-zinc-800 hover:bg-red-950/40 hover:border-red-900/60 hover:text-red-300 text-zinc-400 rounded-md transition-all cursor-pointer group text-xs font-mono shadow-sm active:scale-95"
+                    title="Unload this album and reset player timeline to idle state"
+                  >
+                    <X className="w-3 h-3 group-hover:scale-110 transition-transform text-red-400" />
+                    <span>Unload Album</span>
+                  </button>
+                </div>
+
+                {/* Active Folders Chips */}
+                {activeAlbum.directories.length > 0 && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full py-0.5">
+                    {activeAlbum.directories.map((dir, idx) => {
+                      const isScanned = checkForScannedFolder(dir);
+                      const winDir = formatWindowsPath(dir);
+                      const normDir = dir.replace(/\\/g, "/").toLowerCase().trim();
+                      const isActiveDir = activePlayingVideo && (
+                        (activePlayingVideo.file.webkitRelativePath || "").replace(/\\/g, "/").toLowerCase().includes(normDir) ||
+                        (activePlayingVideo.absolutePath || "").replace(/\\/g, "/").toLowerCase().includes(normDir)
+                      );
+                      return (
+                        <div
+                          key={idx}
+                          onClick={() => {
+                            const matches = videos.filter(v => {
+                              const relPath = (v.file.webkitRelativePath || "").replace(/\\/g, "/").toLowerCase();
+                              const absPath = (v.absolutePath || "").replace(/\\/g, "/").toLowerCase();
+                              return relPath.includes(normDir) || absPath.includes(normDir);
+                            });
+                            if (matches.length > 0) {
+                              const start = Math.min(...matches.map(v => v.startTime));
+                              const end = Math.max(...matches.map(v => v.startTime + getMediaDurationMs(v)));
+                              setTimeRange({ start, end });
+                            }
+                          }}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            setSourceFoldersContextMenu({ x: e.clientX, y: e.clientY, dir });
+                          }}
+                          className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-md font-mono select-none cursor-pointer transition-all border shadow-sm max-w-[340px] 2xl:max-w-[440px] shrink-0 group/folder active:scale-95 ${
+                            isActiveDir
+                              ? "bg-blue-950/60 text-blue-300 border-blue-600/70 shadow-[0_0_12px_rgba(59,130,246,0.35)] font-semibold"
+                              : isScanned
+                              ? "bg-emerald-950/25 text-emerald-300 border-emerald-800/50 hover:bg-emerald-900/30 hover:border-emerald-700/60"
+                              : "bg-zinc-900/90 text-zinc-400 border-zinc-800 hover:bg-zinc-800 hover:text-zinc-200 hover:border-zinc-700"
+                          }`}
+                          title={
+                            isScanned
+                              ? `Folder '${winDir}' is scanned & active. Click to focus timeline, Right-click for options.`
+                              : `Folder '${winDir}' is active. Click to focus timeline, Right-click for options.`
+                          }
+                        >
+                          <FolderOpen className="w-3.5 h-3.5 shrink-0 opacity-70 group-hover/folder:opacity-100 transition-opacity" />
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${isActiveDir ? "bg-blue-400 shadow-[0_0_8px_rgba(59,130,246,0.8)]" : isScanned ? "bg-emerald-400" : "bg-zinc-600"}`}
+                          />
+                          <span className="truncate font-mono text-xs tracking-tight whitespace-nowrap">
+                            {formatFolderDisplay(dir, 38)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Progress and status messages to the right of Mobile Mode */}
+            <div data-font-group="status_banner" className="flex items-center gap-2 font-group-hover-highlight flex-wrap">
+              {timelineConstructionCompleteNotice && (
+                <div className="flex items-center gap-2 text-xs font-mono text-emerald-400 bg-emerald-950/70 border border-emerald-500/50 px-3 py-1 rounded-lg shrink-0 shadow-lg shadow-emerald-950/50 animate-in fade-in duration-200">
+                  <Check className="w-3.5 h-3.5 text-emerald-400 stroke-[3]" />
+                  <span className="font-semibold">Scanning and Timeline Construction Complete</span>
+                  <button
+                    onClick={() => setTimelineConstructionCompleteNotice(false)}
+                    className="ml-1.5 px-2 py-0.5 rounded bg-emerald-800/60 hover:bg-emerald-700 text-white text-[10px] font-bold transition-colors cursor-pointer border border-emerald-500/40"
+                    title="Dismiss message"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+              {isScanningDirs && isScanningDirsMinimized && (
+                <div className="flex items-center gap-2 text-xs font-mono text-blue-400 bg-blue-950/40 border border-blue-900/60 px-2.5 py-0.5 rounded-lg shrink-0">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  <span>Scanning Dirs ({scanProgressPercent}%) • {scanCompletionEstimate || "Estimating..."}</span>
+                  <button
+                    onClick={() => setIsGeekMetricsOpen(true)}
+                    className="px-1.5 py-0.5 rounded bg-emerald-950/70 border border-emerald-600/60 text-emerald-300 hover:text-white text-[10px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                    title="Open Live Geek Metrics & Dual-Y Graph"
+                  >
+                    <Activity className="w-3 h-3 text-emerald-400 animate-pulse" />
+                    <span>Details</span>
+                  </button>
+                  <button
+                    onClick={() => setIsScanningDirsMinimized(false)}
+                    className="p-0.5 hover:text-white transition-colors cursor-pointer ml-0.5"
+                    title="Expand Scanning Overlay"
+                  >
+                    <Info className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={handleCancelAlbumScan}
+                    className="px-1.5 py-0.5 rounded bg-red-950/70 border border-red-700/60 text-red-300 hover:text-white hover:bg-red-900/80 text-[10px] font-bold flex items-center gap-1 transition-colors cursor-pointer ml-1 active:scale-95"
+                    title="Cancel Album Load & Keep Player Idle"
+                  >
+                    <X className="w-3 h-3 text-red-400" />
+                    <span>Cancel</span>
+                  </button>
+                </div>
+              )}
+              {backgroundProgress.isRunning && (
+                <div className="flex items-center gap-2 text-xs font-mono text-zinc-400 bg-zinc-900 border border-zinc-800 px-2.5 py-0.5 rounded-lg shrink-0">
+                  <Loader2 className="w-3 h-3 animate-spin text-blue-500" />
+                  <span>{backgroundProgress.message}</span>
+                  {backgroundProgress.subMessage && (
+                    <span className="text-zinc-500 text-[10px]">({backgroundProgress.subMessage})</span>
+                  )}
+                </div>
+              )}
+              {isScanning && !isScanningDirs && (
+                <div className="flex items-center gap-2 text-xs font-mono text-amber-500 bg-zinc-900 border border-zinc-850 px-2.5 py-0.5 rounded-full animate-pulse shrink-0">
+                  <Loader2 className="w-3 h-3 animate-spin text-amber-500" />
+                  <span>Scanning Folder...</span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {isMobileView && (
+            <button
+              onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+              className={`p-1.5 rounded-lg transition-colors border ${
+                isMobileMenuOpen
+                  ? "bg-zinc-700 text-white border-zinc-600"
+                  : "bg-zinc-800 text-zinc-400 border-zinc-700 hover:text-zinc-300"
+              }`}
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          )}
+        </header>
+
+        {/* Video Player Segment and right panel */}
+        <div className="flex-grow overflow-hidden min-h-0 relative z-20 flex flex-row gap-4 mb-2 mx-2">
+          <div className="flex-grow overflow-hidden min-h-0 bg-zinc-900 border border-zinc-800 rounded-2xl relative flex flex-col">
+            <div
+              className={`flex flex-col flex-1 h-full min-h-0 font-group-ui font-group-hover-highlight ${viewMode === "albums" ? "flex" : "hidden"}`}
+            >
+              <AlbumManager
+                albums={albums}
+                setAlbums={setAlbums}
+                videos={videos}
+                albumVideosCache={albumVideosCacheRef.current}
+                onPlayAlbum={handlePlayAlbum}
+                onOpenAlbum={handleOpenAlbum}
+                authorizedDrives={authorizedDrives}
+                expiredDrives={expiredDrives}
+                onAuthorizeDrive={(letter) => {
+                  setHighlightDriveAuth(false);
+                  handleAuthorizeDrive(letter);
+                }}
+                onSplitAlbumSubfolders={handleSplitAlbumSubfoldersInApp}
+                highlightDriveAuth={highlightDriveAuth}
+                onClearHighlightDriveAuth={() => setHighlightDriveAuth(false)}
+                isMobileView={isMobileView}
+              />
+            </div>
+            <div
+              className={`flex flex-col flex-1 h-full min-h-0 font-group-video font-group-hover-highlight ${viewMode === "player" ? "flex" : "hidden"}`}
+            >
+              <UnifiedPlayer
+                isActive={viewMode === "player"}
+                volume={globalVolume}
+                onVolumeChange={handleGlobalVolumeChange}
+                videos={currentViewVideos}
+                allVideos={activeVideos}
+                daypartFilter={daypartFilter}
+                onClearDaypartFilter={() => handleDaypartFilterChange("all")}
+                searchQuery={searchQuery}
+                onSearchQueryChange={handleSearchQueryChange}
+                onActiveVideoChange={handleActiveVideoChange}
+                activeFlagPlayback={activeFlagPlayback}
+                flagPlaybackProgress={activeFlagProgress}
+                flagPlaybackElapsedSec={activeFlagElapsedSec}
+                onCancelFlagPlayback={handleCancelFlagPlayback}
+                onFlagPlaybackProgressChange={setRealtimeFlagState}
+                thumbnailScale={thumbnailScale}
+                setThumbnailScale={setThumbnailScale}
+                currentFootageScale={currentFootageScale}
+                setCurrentFootageScale={setCurrentFootageScale}
+                footageScrubScale={footageScrubScale}
+                setFootageScrubScale={setFootageScrubScale}
+                albumScrubScale={albumScrubScale}
+                setAlbumScrubScale={setAlbumScrubScale}
+                hoverThumbnailScale={hoverThumbnailScale}
+                hoverThumbnailOffset={hoverThumbnailOffset}
+                thumbnailLimit={thumbnailLimit}
+                setThumbnailLimit={setThumbnailLimit}
+                transitionDelay={transitionDelay}
+                timeRangeStart={timeRange ? timeRange.start : 0}
+                timeRangeEnd={timeRange ? timeRange.end : 0}
+                jumpToTime={jumpToTime}
+                onToggleExclude={handleToggleExclude}
+                onRelinkVideo={handleRelinkVideo}
+                forceContinuousPlay={forceContinuousPlay}
+                setForceContinuousPlay={setForceContinuousPlay}
+                startFullscreen={startFullscreen}
+                onFullscreenHandled={() => setStartFullscreen(false)}
+                isMobileView={isMobileView}
+                pictureDuration={pictureDuration}
+                startPaused={startPaused}
+                activeAlbum={activeAlbum}
+                onSetAlbumThumbnail={(albumId, thumbDataUrl) => {
+                  setAlbums((prev) =>
+                    prev.map((a) => (a.id === albumId ? { ...a, customThumbnail: thumbDataUrl } : a))
+                  );
+                  safeLocalStorage.setItem(`stitch_album_thumb_${albumId}`, thumbDataUrl);
+                }}
+                onOpenFlags={() => setIsFlagsOpen(true)}
+                onDrillDown={(v) => {
+                  setTimeRange({
+                    start: getStartOfDay(v.startTime),
+                    end: getEndOfDay(v.startTime),
+                  });
+                  setFolderFilterContext(null);
+                  setViewMode("player");
+                }}
+                onGoToFolderView={(v) => {
+                  const parentDir = v.file.webkitRelativePath
+                    ? v.file.webkitRelativePath
+                        .split("/")
+                        .slice(0, -1)
+                        .join("/")
+                    : "";
+                  setFolderFilterContext(parentDir);
+                  setLastViewedVideoId(v.id);
+                  setActivePlayingVideo(v);
+                  setListFocusSeq((prev) => prev + 1);
+                  setViewMode("list");
+                }}
+                onUpdateVideo={(updatedVid) => {
+                  if (updatedVid.rotation !== undefined) {
+                    setMediaRotation(updatedVid.name, updatedVid.rotation);
+                    if (updatedVid.relativePath) {
+                      setMediaRotation(updatedVid.relativePath, updatedVid.rotation);
+                    }
+                  }
+                  setEditedVideos((prev) => {
+                    const existing = prev.findIndex((v) => v.id === updatedVid.id);
+                    if (existing >= 0) {
+                      const updated = [...prev];
+                      updated[existing] = updatedVid;
+                      return updated;
+                    }
+                    return [...prev, updatedVid];
+                  });
+                  setVideos((prev) => {
+                    const newVids = prev.map((v) => v.id === updatedVid.id ? updatedVid : v);
+                    videosRef.current = newVids;
+                    updateCachedMetadata(updatedVid.id, {
+                      duration: updatedVid.duration,
+                      startTime: updatedVid.startTime,
+                      name: updatedVid.name,
+                      size: updatedVid.size,
+                      rotation: updatedVid.rotation,
+                    });
+                    return newVids;
+                  });
+                }}
+                onChangeTimeRange={(start, end) => {
+                  const newTimeRange = { start, end };
+                  setTimeRange(newTimeRange);
+                  timeRangeRef.current = newTimeRange;
+                  setFolderFilterContext(null);
+                  setViewMode("player");
+                  
+                  // Immediately cancel and start fresh, which bumps runId 
+                  // and instantly aborts any hung background tasks.
+                  refinerRef.current.isCancelled = true;
+                  startBackgroundRefiner(videosRef.current);
+                }}
+                minScrubThumbnailSize={minScrubThumbnailSize}
+                footageScrubRows={footageScrubRows}
+                wheelScrubDelay={wheelScrubDelay}
+                slowScrub1h={slowScrub1h}
+                slowScrub4h={slowScrub4h}
+                slowScrub12h={slowScrub12h}
+                includePhotos={includePhotos}
+                onTogglePhotos={togglePhotos}
+                includeVideos={includeVideos}
+                onToggleVideos={toggleVideos}
+                onSaveCombinedVideo={handleSaveCombinedVideo}
+              />
+            </div>
+            <div
+              className={`flex flex-col flex-1 h-full min-h-0 overflow-hidden font-group-ui font-group-hover-highlight ${viewMode === "settings" ? "flex" : "hidden"}`}
+            >
+              <SettingsManager
+                albums={albums}
+                setAlbums={setAlbums}
+                isMobileView={isMobileView}
+                setIsMobileView={setIsMobileView}
+                activeAlbumName={activeAlbum?.name || "None"}
+                onOpenDiagnostics={() => setIsDiagnosticsOpen(true)}
+                diagnosticCounts={diagnosticCounts}
+                thumbnailScale={thumbnailScale}
+                setThumbnailScale={setThumbnailScale}
+                currentFootageScale={currentFootageScale}
+                setCurrentFootageScale={setCurrentFootageScale}
+                footageScrubScale={footageScrubScale}
+                setFootageScrubScale={setFootageScrubScale}
+                albumScrubScale={albumScrubScale}
+                setAlbumScrubScale={setAlbumScrubScale}
+                hoverThumbnailScale={hoverThumbnailScale}
+                setHoverThumbnailScale={setHoverThumbnailScale}
+                hoverThumbnailOffset={hoverThumbnailOffset}
+                setHoverThumbnailOffset={setHoverThumbnailOffset}
+                thumbnailLimit={thumbnailLimit}
+                setThumbnailLimit={setThumbnailLimit}
+                minScrubThumbnailSize={minScrubThumbnailSize}
+                setMinScrubThumbnailSize={setMinScrubThumbnailSize}
+                footageScrubRows={footageScrubRows}
+                setFootageScrubRows={setFootageScrubRows}
+                wheelScrubDelay={wheelScrubDelay}
+                setWheelScrubDelay={setWheelScrubDelay}
+                slowScrub1h={slowScrub1h}
+                setSlowScrub1h={setSlowScrub1h}
+                slowScrub4h={slowScrub4h}
+                setSlowScrub4h={setSlowScrub4h}
+                slowScrub12h={slowScrub12h}
+                setSlowScrub12h={setSlowScrub12h}
+                preferredCodec={preferredCodec}
+                setPreferredCodec={setPreferredCodec}
+                audioDeviceId={audioDeviceId}
+                setAudioDeviceId={setAudioDeviceId}
+                hwAcceleration={hwAcceleration}
+                setHwAcceleration={setHwAcceleration}
+                autoplayDelay={autoplayDelay}
+                setAutoplayDelay={setAutoplayDelay}
+                transitionDelay={transitionDelay}
+                setTransitionDelay={setTransitionDelay}
+                preloadBuffer={preloadBuffer}
+                setPreloadBuffer={setPreloadBuffer}
+                pictureDuration={pictureDuration}
+                setPictureDuration={setPictureDuration}
+                includePhotos={includePhotos}
+                setIncludePhotos={setIncludePhotos}
+                includeVideos={includeVideos}
+                setIncludeVideos={setIncludeVideos}
+                corruptFiles={corruptFiles}
+                editedVideos={editedVideos}
+                onClearEditedVideos={() => setEditedVideos([])}
+                onPlayCorruptFiles={(corruptVideos) => {
+                  if (corruptVideos && corruptVideos.length > 0) {
+                    const sorted = [...corruptVideos].sort((a, b) => a.startTime - b.startTime);
+                    setVideos(sorted);
+                    videosRef.current = sorted;
+                    setTimeRange(null);
+                    setViewMode("player");
+                    setActiveAlbum(null);
+                  }
+                }}
+                onResetEngine={() => {
+                  refinerRef.current.isCancelled = true;
+                  setTimeout(() => {
+                    refinerRef.current.runId += 1;
+                    startBackgroundRefiner(videosRef.current);
+                  }, 100);
+                }}
+                authorizedDrives={authorizedDrives}
+                albumsCount={albums.length}
+                videosCount={videos.length}
+                onClearCache={handleClearCacheInApp}
+                onResetAllSettings={handleResetAllSettings}
+              />
+            </div>
+            <div
+              className={`flex flex-col flex-1 h-full min-h-0 font-group-ui font-group-hover-highlight ${viewMode === "list" ? "flex" : "hidden"}`}
+            >
+              <DetailedListView
+                isActive={viewMode === "list"}
+                activeAlbum={activeAlbum}
+                authorizedDrives={authorizedDrives}
+                listFocusSeq={listFocusSeq}
+                volume={globalVolume}
+                onVolumeChange={handleGlobalVolumeChange}
+                videos={activeAlbum ? allAlbumVideos : videos}
+                folderFilterContext={folderFilterContext}
+                lastViewedVideoId={lastViewedVideoId}
+                lastPlayedVideoName={lastPlayedVideoName}
+                onToggleExclude={handleToggleExclude}
+                onBatchToggleExclude={(videoIds, exclude) => {
+                  const idSet = new Set(videoIds);
+                  setVideos((prev) => {
+                    const newVids = prev.map((v) => idSet.has(v.id) ? { ...v, excluded: exclude } : v);
+                    videosRef.current = newVids;
+                    videoIds.forEach((id) => updateCachedMetadata(id, { excluded: exclude }));
+                    return newVids;
+                  });
+                }}
+                onUpdateVideo={(updatedVid) => {
+                  if (updatedVid.rotation !== undefined) {
+                    setMediaRotation(updatedVid.name, updatedVid.rotation);
+                    if (updatedVid.relativePath) {
+                      setMediaRotation(updatedVid.relativePath, updatedVid.rotation);
+                    }
+                  }
+                  setVideos((prev) => {
+                    const newVids = prev.map((v) => v.id === updatedVid.id ? updatedVid : v);
+                    videosRef.current = newVids;
+                    updateCachedMetadata(updatedVid.id, {
+                      duration: updatedVid.duration,
+                      startTime: updatedVid.startTime,
+                      name: updatedVid.name,
+                      size: updatedVid.size,
+                      rotation: updatedVid.rotation,
+                      timeOffsetHours: updatedVid.timeOffsetHours,
+                      userCalibrated: true,
+                    });
+                    return newVids;
+                  });
+                }}
+                onBatchUpdateVideos={(updatedVids) => {
+                  const map = new Map(updatedVids.map((v) => [v.id, v]));
+                  setVideos((prev) => {
+                    const newVids = prev.map((v) => map.get(v.id) || v);
+                    videosRef.current = newVids;
+                    updatedVids.forEach((v) => {
+                      updateCachedMetadata(v.id, {
+                        duration: v.duration,
+                        startTime: v.startTime,
+                        name: v.name,
+                        size: v.size,
+                        rotation: v.rotation,
+                        timeOffsetHours: v.timeOffsetHours,
+                        userCalibrated: true,
+                      });
+                    });
+                    return newVids;
+                  });
+                }}
+                pictureDuration={pictureDuration}
+                onChangePictureDuration={setPictureDuration}
+                thumbnailScale={thumbnailScale}
+                onPlayVideo={(v, time) => {
+                  const targetTime = time ?? v.startTime;
+                  if (isTimelineFiltered) {
+                    setIsTimelineFiltered(false);
+                  }
+                  setTimeRange((prevRange) => {
+                    if (!prevRange || targetTime < prevRange.start || targetTime > prevRange.end) {
+                      return {
+                        start: getStartOfDay(targetTime),
+                        end: getEndOfDay(targetTime),
+                      };
+                    }
+                    return prevRange;
+                  });
+                  setGlobalFocusTime(targetTime);
+                  setActivePlayingVideo(v);
+                  setLastViewedVideoId(v.id);
+                  setFolderFilterContext(null);
+                  setJumpToTime({
+                    timestamp: targetTime,
+                    videoId: v.id,
+                    autoPlay: true,
+                    fromSearch: false,
+                    reqId: Date.now() + Math.random(),
+                  });
+                  setViewMode("player");
+                }}
+              />
+            </div>
+            <div
+              className={`flex flex-col flex-1 h-full min-h-0 overflow-hidden font-group-ui font-group-hover-highlight ${viewMode === "thumbnails" ? "flex" : "hidden"}`}
+            >
+              <ThumbnailGridView
+                isActive={viewMode === "thumbnails"}
+                videos={allAlbumMediaForThumbnails}
+                timeRange={timeRange}
+                isEntireTimelineView={isEntireAlbumRange}
+                onClearTimeRange={() => {
+                  if (allAlbumMediaForThumbnails.length === 0) return;
+                  const sorted = [...allAlbumMediaForThumbnails].sort((a, b) => a.startTime - b.startTime);
+                  const minTime = sorted[0].startTime;
+                  const maxTime =
+                    sorted[sorted.length - 1].startTime +
+                    (sorted[sorted.length - 1].duration || 2) * 1000;
+                  const fullRange = {
+                    start: getStartOfDay(minTime),
+                    end: getEndOfDay(maxTime),
+                  };
+                  setTimeRange(fullRange);
+                  timeRangeRef.current = fullRange;
+                }}
+                daypartFilter={daypartFilter}
+                onDaypartFilterChange={handleDaypartFilterChange}
+                searchQuery={searchQuery}
+                onSearchQueryChange={handleSearchQueryChange}
+                searchScope={searchScope}
+                onSearchScopeChange={(nextScope) => {
+                  setSearchScope(nextScope);
+                  safeLocalStorage.setItem("stitch_dvr_search_inc_folders", String(nextScope.includeFolders));
+                  safeLocalStorage.setItem("stitch_dvr_search_inc_files", String(nextScope.includeFiles));
+                }}
+                activePlayingVideo={activePlayingVideo}
+                includePhotos={includePhotos}
+                onTogglePhotos={togglePhotos}
+                activeAlbumName={activeAlbum?.name}
+                onToggleExclude={handleToggleExclude}
+                onRevealInList={(v) => {
+                  const fullPath = (
+                    v.file?.webkitRelativePath ||
+                    v.relativePath ||
+                    (v.file as any)?.relativePath ||
+                    v.absolutePath ||
+                    ""
+                  ).replace(/\\/g, "/");
+                  const parentDir = fullPath.split("/").slice(0, -1).join("/");
+                  setFolderFilterContext(parentDir);
+                  setLastViewedVideoId(v.id);
+                  setActivePlayingVideo(v);
+                  setListFocusSeq((prev) => prev + 1);
+                  setViewMode("list");
+                }}
+                onPlayVideo={(v, offsetSec) => {
+                  const targetTime = v.startTime + (offsetSec ? offsetSec * 1000 : 0);
+                  if (isTimelineFiltered) {
+                    setIsTimelineFiltered(false);
+                  }
+                  if (v.excluded) {
+                    handleToggleExclude(v);
+                  }
+                  setTimeRange((prevRange) => {
+                    if (!prevRange || targetTime < prevRange.start || targetTime > prevRange.end) {
+                      return {
+                        start: getStartOfDay(targetTime),
+                        end: getEndOfDay(targetTime),
+                      };
+                    }
+                    return prevRange;
+                  });
+                  setGlobalFocusTime(targetTime);
+                  setActivePlayingVideo(v);
+                  setLastViewedVideoId(v.id);
+                  setLastPlayedVideoName(v.name);
+                  setFolderFilterContext(null);
+                  setJumpToTime({
+                    timestamp: targetTime,
+                    videoId: v.id,
+                    videoName: v.name,
+                    offsetSec,
+                    autoPlay: true,
+                    fromSearch: false,
+                    reqId: Date.now() + Math.random(),
+                  });
+                  setViewMode("player");
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      </main>
+
+      {/* V22.4e: Pinned Permanent Panel (Docked side-by-side with main, forcing automatic resizing of center window) */}
+      {!isMobileView && isRightPanelPinned && (isSessionsOpen || isFlagsOpen) && (
+        <div className="h-full shrink-0 w-[420px] md:w-[480px] lg:w-[540px] xl:w-[600px] border-l border-zinc-800 bg-zinc-950 flex flex-col shadow-2xl relative z-20 animate-in slide-in-from-right duration-150">
+          {isSessionsOpen && (
+            <SessionManager
+              videos={unfilteredActiveVideos.length > 0 ? unfilteredActiveVideos : videos}
+              onSelectRange={(start, end, targetView = "player") => {
+                const newTimeRange = { start, end };
+                setTimeRange(newTimeRange);
+                timeRangeRef.current = newTimeRange;
+                if (targetView === "list") {
+                  const allVids = unfilteredActiveVideos.length > 0 ? unfilteredActiveVideos : videosRef.current;
+                  const targetVideo = allVids.find((v) => v.startTime >= start && v.startTime <= end) || allVids[0];
+                  if (targetVideo) {
+                    const fullPath = (
+                      targetVideo.file?.webkitRelativePath ||
+                      targetVideo.relativePath ||
+                      (targetVideo.file as any)?.relativePath ||
+                      targetVideo.absolutePath ||
+                      ""
+                    ).replace(/\\/g, "/");
+                    const parentDir = fullPath.split("/").slice(0, -1).join("/");
+                    setFolderFilterContext(parentDir);
+                    setLastViewedVideoId(targetVideo.id);
+                    setActivePlayingVideo(targetVideo);
+                    setGlobalFocusTime(targetVideo.startTime);
+                  }
+                }
+                setViewMode(targetView);
+                refinerRef.current.isCancelled = true;
+                startBackgroundRefiner(videosRef.current);
+                if (!isRightPanelPinned) setIsSessionsOpen(false);
+              }}
+              onClose={() => setIsSessionsOpen(false)}
+              timeFormat={getGlobalTimeFormat()}
+              isPinned={isRightPanelPinned}
+              onTogglePin={handleToggleRightPanelPinned}
+            />
+          )}
+          {isFlagsOpen && (
+            <FlagManager
+              isOpen={isFlagsOpen}
+              onClose={() => setIsFlagsOpen(false)}
+              videos={unfilteredActiveVideos.length > 0 ? unfilteredActiveVideos : videos}
+              activeAlbum={activeAlbum}
+              allAlbums={albums}
+              albumVideosCache={albumVideosCacheRef.current}
+              onPlaySingleFlag={handlePlaySingleFlag}
+              onPlayStitchedFlags={handlePlayStitchedFlags}
+              onOpenAlbum={handleOpenAlbumById}
+              onScrubFlag={handleScrubFlag}
+              timeFormat={getGlobalTimeFormat()}
+              isPinned={isRightPanelPinned}
+              onTogglePin={handleToggleRightPanelPinned}
+              activePlayingFlagId={realtimeFlagState?.activeFlagId || activeFlagPlayback?.activeFlag.id || null}
+              flagPlaybackProgress={realtimeFlagState?.flagProgress ?? activeFlagProgress}
+              flagPlaybackElapsedSec={realtimeFlagState?.flagElapsedSec ?? activeFlagElapsedSec}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Massive Scanning Overlay */}
+      {isScanningDirs && !isScanningDirsMinimized && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4">
+          <div className="bg-zinc-900 border border-zinc-800 p-8 rounded-xl max-w-4xl w-full min-h-[640px] h-[680px] shadow-2xl flex flex-col gap-6 resize overflow-hidden relative animate-in zoom-in-95 duration-150 ds-processing-modal">
+            {/* Close / Minimize Button in Top-Right */}
+            <button
+              type="button"
+              onClick={handleAttemptMinimizeScan}
+              className="absolute top-4 right-4 text-zinc-400 hover:text-white transition-colors cursor-pointer p-1.5 rounded-lg bg-zinc-800/30 hover:bg-zinc-800"
+              title="Continue Scanning in Background"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            {scanProgressPercent >= 100 ? (
+              <h3 className="text-xl font-bold text-emerald-400 flex items-center gap-3 shrink-0">
+                <div className="relative flex items-center justify-center w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 shadow-[0_0_15px_rgba(16,185,129,0.3)]">
+                  <Flag className="w-5 h-5 text-emerald-400 fill-emerald-400 animate-bounce" />
+                </div>
+                <span>100% Complete</span>
+                <span className="text-xs bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 px-3 py-1 rounded-full font-mono uppercase tracking-wider ml-auto flex items-center gap-1.5 shadow-lg shadow-emerald-950/50">
+                  🏁 Race Finish Line
+                </span>
+              </h3>
+            ) : (
+              <h3 className="text-xl font-medium text-white flex items-center gap-3 shrink-0">
+                <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
+                Scanning Directories...
+              </h3>
+            )}
+
+            {scanProgressPercent >= 100 && (
+              <div className="bg-gradient-to-r from-emerald-950/90 via-zinc-900 to-emerald-950/90 border border-emerald-500/50 p-4 rounded-xl flex items-center justify-between gap-4 shadow-[0_0_25px_rgba(16,185,129,0.2)] shrink-0">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-2xl shadow-[0_0_15px_rgba(16,185,129,0.3)]">
+                    🏁
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-bold text-emerald-300 tracking-wide uppercase flex items-center gap-2">
+                      <span>Race Finish Line</span>
+                      <span className="text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-1.5 py-0.2 rounded font-mono">100% DONE</span>
+                    </h4>
+                    <p className="text-xs text-zinc-300">All directory handles scanned, media cataloged, and timeline generated successfully.</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsScanningDirs(false)}
+                  className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold rounded-lg text-xs transition-all shadow-lg shadow-emerald-500/25 shrink-0 cursor-pointer hover:scale-105 active:scale-95 flex items-center gap-1.5"
+                >
+                  <Check className="w-4 h-4 stroke-[3]" />
+                  <span>Done / View Timeline</span>
+                </button>
+              </div>
+            )}
+
+            <div className="space-y-2 shrink-0">
+              <div className="flex justify-between text-sm text-zinc-400 mb-1">
+                <span>
+                  Progress: {scannedFoldersCount} of {totalFoldersCount} folders • {scannedFilesCount.toLocaleString()} files
+                </span>
+                <span className={`font-mono font-bold ${scanProgressPercent >= 100 ? "text-emerald-400" : "text-blue-400"}`}>
+                  {scanProgressPercent}%
+                </span>
+              </div>
+              <div className="h-2.5 w-full bg-zinc-800 rounded-full overflow-hidden p-0.5 border border-zinc-700/50">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    scanProgressPercent >= 100
+                      ? "bg-gradient-to-r from-emerald-500 to-teal-300 shadow-[0_0_12px_rgba(16,185,129,0.6)]"
+                      : "bg-blue-500"
+                  }`}
+                  style={{ width: `${scanProgressPercent}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="bg-black/50 rounded-lg p-4 text-sm font-mono text-zinc-300 space-y-3 border border-zinc-800 flex-1 overflow-y-auto">
+              <div>
+                <span className="text-zinc-500 block mb-1">Current Dir:</span>{" "}
+                <div className="text-blue-400 break-all bg-black/40 p-2 rounded border border-zinc-800/50 min-h-[3rem]">
+                  {currentScanDir || "Preparing..."}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <p>
+                  <span className="text-zinc-500 block mb-1">Videos Found:</span>{" "}
+                  <span className="text-white text-lg">
+                    {scannedVideosCount.toLocaleString()}
+                  </span>
+                </p>
+                <p>
+                  <span className="text-zinc-500 block mb-1">Photos Found:</span>{" "}
+                  <span className="text-white text-lg">
+                    {scannedPhotosCount.toLocaleString()}
+                  </span>
+                </p>
+              </div>
+              <p className="break-all pt-2 border-t border-zinc-800/50">
+                <span className="text-zinc-500">Current File:</span>{" "}
+                <span className="text-amber-400">{currentFileScanned || "..."}</span>
+              </p>
+              {scanStartTime &&
+                scanProgressPercent < 100 && (
+                  <p>
+                    <span className="text-zinc-500">Estimated Completion:</span>{" "}
+                    <span className="text-amber-400 font-mono font-semibold">
+                      {scanCompletionEstimate || formatETA(scanStartTime, scanProgressPercent)}
+                    </span>
+                  </p>
+                )}
+            </div>
+            
+            <div className="flex justify-between items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsGeekMetricsOpen(true)}
+                className="px-4 py-2.5 bg-emerald-950/70 hover:bg-emerald-900/80 text-emerald-300 border border-emerald-600/50 rounded-lg text-sm font-semibold transition-all cursor-pointer shadow-lg shadow-emerald-950/40 flex items-center gap-2 hover:scale-[1.02] active:scale-95"
+                title="View scanning details & live progress graph"
+              >
+                <Activity className="w-4 h-4 text-emerald-400 animate-pulse" />
+                <span>Scanning Details</span>
+              </button>
+              <div className="flex items-center gap-2.5">
+                {scanProgressPercent < 100 && (
+                  <button
+                    type="button"
+                    onClick={handleCancelAlbumScan}
+                    className="px-4 py-2.5 bg-red-950/50 hover:bg-red-900/60 text-red-300 hover:text-white border border-red-800/60 rounded-lg text-xs font-semibold transition-all cursor-pointer shadow-lg active:scale-95 flex items-center gap-1.5"
+                    title="Cancel loading album and keep player clean and empty"
+                  >
+                    <X className="w-4 h-4 text-red-400" />
+                    <span>Cancel Album Load</span>
+                  </button>
+                )}
+                {scanProgressPercent >= 100 ? (
+                  <button
+                    type="button"
+                    onClick={() => setIsScanningDirs(false)}
+                    className="px-6 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold rounded-lg text-xs transition-all shadow-lg shadow-emerald-500/20 flex items-center gap-2 hover:scale-[1.02] active:scale-95 text-center cursor-pointer"
+                  >
+                    <Check className="w-4 h-4 stroke-[3]" />
+                    <span>Close Window & Open Player</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleAttemptMinimizeScan}
+                    className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold transition-all cursor-pointer shadow-lg shadow-blue-600/20 flex flex-col items-center gap-0.5 hover:scale-[1.01] active:scale-95 text-center"
+                  >
+                    <span>Continue Scanning in Background</span>
+                    <span className="text-[10px] text-blue-200 font-normal">(Timeline is still being built, playback may not be smooth)</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Timeline Construction Warning Modal (v22.4d) */}
+      {showConstructionWarningModal && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/80 p-4 animate-in fade-in duration-150">
+          <div className="bg-zinc-900 border border-amber-500/40 p-5 rounded-2xl max-w-sm w-full shadow-2xl flex flex-col gap-3.5 relative animate-in zoom-in-95 duration-150">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-400 shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <span>Timeline Under Construction</span>
+                  <span className="text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/40 px-1.5 py-0.5 rounded-full font-mono font-bold">
+                    {DISPLAY_VERSION}
+                  </span>
+                </h3>
+                <p className="text-xs text-zinc-300 leading-normal font-normal">
+                  Timeline scanning is incomplete. Playback may be erratic until finished.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-zinc-800">
+              <button
+                type="button"
+                onClick={handleCancelAlbumScan}
+                className="px-3 py-1.5 bg-red-950/50 hover:bg-red-900/60 text-red-300 border border-red-800/60 text-xs font-semibold rounded-lg transition-colors cursor-pointer flex items-center gap-1 active:scale-95"
+                title="Cancel loading album and reset player"
+              >
+                <X className="w-3.5 h-3.5 text-red-400" />
+                <span>Cancel Load</span>
+              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowConstructionWarningModal(false)}
+                  className="px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                >
+                  Keep Scanning
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmBackgroundConstruction}
+                  className="px-3.5 py-1.5 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs rounded-lg transition-all shadow-lg shadow-amber-500/20 cursor-pointer flex items-center gap-1 active:scale-95"
+                >
+                  <span>Proceed to Player</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Unloading Album Modal Overlay */}
+      <AnimatePresence>
+        {unloadingAlbumInfo && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[100] bg-black/80 flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ scale: 0.92, y: 15, opacity: 0 }}
+              animate={{ scale: 1, y: 0, opacity: 1 }}
+              exit={{ scale: 0.95, y: -10, opacity: 0 }}
+              transition={{ type: "spring", duration: 0.35, bounce: 0 }}
+              className="w-full max-w-md bg-zinc-900/95 border border-zinc-700/80 rounded-2xl p-6 shadow-2xl flex flex-col items-center text-center gap-4"
+            >
+              <div className="relative">
+                <div className="w-14 h-14 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 shadow-[0_0_20px_rgba(245,158,11,0.15)]">
+                  <RefreshCw className="w-7 h-7 animate-spin text-amber-400" />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <h3 className="text-lg font-semibold text-white tracking-tight">
+                  Unloading Album
+                </h3>
+                <p className="text-sm text-zinc-300 font-medium">
+                  Closing <span className="text-amber-300 font-semibold">"{unloadingAlbumInfo.currentAlbumName}"</span>
+                </p>
+                <p className="text-xs text-zinc-400 max-w-xs mx-auto leading-relaxed pt-1">
+                  {unloadingAlbumInfo.nextAlbumName ? (
+                    <>
+                      Releasing active media resources, halting background indexing engines, and preparing to load <span className="text-blue-400 font-medium">"{unloadingAlbumInfo.nextAlbumName}"</span>...
+                    </>
+                  ) : (
+                    <>
+                      Releasing active media resources, halting background workers, and resetting player timeline to idle state...
+                    </>
+                  )}
+                </p>
+              </div>
+
+              <div className="w-full bg-zinc-800/80 rounded-full h-1.5 overflow-hidden mt-1">
+                <div className="bg-amber-400 h-full w-full animate-pulse rounded-full" />
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Initial Construction Overlay */}
+      <AnimatePresence>
+        {showInitialConstruction && !hasClosedInitialConstruction && (
+          <motion.div
+            drag
+            dragMomentum={false}
+            initial={{ opacity: 0, scale: 0.95, y: 20 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.95, y: 20 }}
+            className="fixed bottom-6 right-6 z-50 p-6 bg-zinc-900 border border-zinc-700/80 rounded-xl shadow-[0_10px_40px_-10px_rgba(0,0,0,0.8)] flex flex-col gap-5 w-[420px] cursor-grab active:cursor-grabbing"
+          >
+            {initialConstructionDone ? (
+              <div className="flex flex-col items-center justify-center py-6 gap-4">
+                <div className="w-12 h-12 bg-emerald-500/20 rounded-full flex items-center justify-center">
+                  <Check className="w-6 h-6 text-emerald-400" />
+                </div>
+                <h3 className="text-xl font-medium text-emerald-400">
+                  Construction Complete!
+                </h3>
+                <p className="text-sm text-zinc-400">Timelines are ready.</p>
+              </div>
+            ) : (
+              <>
+                <div className="flex items-start justify-between gap-4 pointer-events-none">
+                  <h3 className="text-lg font-medium text-white flex items-center gap-3">
+                    <Loader2 className="w-5 h-5 animate-spin text-indigo-500" />
+                    Initial Construction
+                  </h3>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setHasClosedInitialConstruction(true);
+                    }}
+                    className="p-1.5 hover:bg-zinc-800 rounded-lg text-zinc-400 hover:text-white transition-colors pointer-events-auto"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <p className="text-xs text-zinc-400 pointer-events-none">
+                  Building timelines and scrub bars. Capturing durations and
+                  building album views.
+                </p>
+
+                <div className="space-y-2 pointer-events-none">
+                  <div className="flex justify-between text-xs text-zinc-400 mb-1">
+                    <span>
+                      Scrub bar generation: {initialConstructionStats.completed}{" "}
+                      of {initialConstructionStats.total}
+                    </span>
+                    <span>
+                      {initialConstructionStats.total > 0
+                        ? Math.round(
+                            (initialConstructionStats.completed /
+                              initialConstructionStats.total) *
+                              100,
+                          )
+                        : 0}
+                      %
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full bg-zinc-800 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-indigo-500 transition-all duration-300"
+                      style={{
+                        width: `${initialConstructionStats.total > 0 ? Math.round((initialConstructionStats.completed / initialConstructionStats.total) * 100) : 0}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="bg-black/40 rounded-lg p-3 text-xs font-mono text-zinc-300 space-y-1.5 border border-zinc-800/50 pointer-events-none">
+                  <p
+                    className="truncate"
+                    title={initialConstructionStats.currentFile}
+                  >
+                    <span className="text-zinc-500">Current:</span>{" "}
+                    <span className="text-indigo-400">
+                      {initialConstructionStats.currentFile || "Scanning..."}
+                    </span>
+                  </p>
+                  <p>
+                    <span className="text-zinc-500">Status:</span>{" "}
+                    <span className="text-emerald-400">
+                      Extracting Durations & Metadata
+                    </span>
+                  </p>
+                  {initialConstructionStats.timeRemaining && (
+                    <p>
+                      <span className="text-zinc-500">Time Left:</span>{" "}
+                      <span className="text-amber-400">
+                        {initialConstructionStats.timeRemaining}
+                      </span>
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Drive Re-Authorization Required Modal */}
+      {driveAuthError && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-150">
+          <div className="bg-zinc-900 border border-red-700/80 p-6 rounded-2xl max-w-2xl w-full shadow-2xl flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-red-950/80 border border-red-700/60 flex items-center justify-center text-red-400 shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-red-400 flex items-center gap-2 flex-wrap">
+                    <span>Drive Re-Authorization Required</span>
+                    <span className="text-[10px] font-mono bg-red-950/90 border border-red-700/60 text-red-300 px-2 py-0.5 rounded">
+                      {driveAuthError.code}
+                    </span>
+                  </h3>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    Album: <span className="text-zinc-200 font-semibold">{driveAuthError.albumName}</span>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDriveAuthError(null)}
+                className="p-1 text-zinc-400 hover:text-white rounded-lg hover:bg-zinc-800 transition-colors cursor-pointer"
+                title="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-sm text-zinc-200 leading-relaxed">
+              {driveAuthError.message}
+            </p>
+
+            {driveAuthError.missingDrives.length > 0 && (
+              <div className="bg-zinc-950/80 border border-amber-500/40 rounded-xl p-3.5 space-y-2.5">
+                <div className="text-xs font-semibold text-amber-300 flex items-center gap-2">
+                  <HardDrive className="w-4 h-4 text-amber-400" />
+                  <span>
+                    Quick Re-Authorize Required Drive{driveAuthError.missingDrives.length > 1 ? "s" : ""}:
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {driveAuthError.missingDrives.map((letter) => (
+                    <button
+                      key={letter}
+                      type="button"
+                      onClick={() => handleAuthorizeDrive(letter, driveAuthError.album)}
+                      className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-zinc-950 font-bold text-xs shadow-lg shadow-amber-950/50 transition-all cursor-pointer active:scale-95"
+                    >
+                      <HardDrive className="w-3.5 h-3.5" />
+                      <span>Re-Authorize Drive {letter}:</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Full Drive Authorization Bar matching Albums Page */}
+            <div className="bg-zinc-950/70 border border-zinc-800 rounded-xl p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-xs font-semibold text-zinc-200">
+                  Authorize Drives &amp; Session Permissions
+                </span>
+                <span className="text-[11px] text-zinc-400">
+                  Browser permissions reset after closing the browser. Re-authorize any drive below:
+                </span>
+              </div>
+              <DriveAuthBar
+                authorizedDrives={authorizedDrives}
+                expiredDrives={expiredDrives}
+                albums={albums}
+                requiredDrives={driveAuthError.missingDrives}
+                highlight={true}
+                onAuthorizeDrive={(letter) =>
+                  handleAuthorizeDrive(letter, driveAuthError.album)
+                }
+              />
+              {driveAuthError.album && driveAuthError.album.directories.length > 0 && (
+                <div className="pt-1 flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[11px] text-zinc-400">
+                    Need to link a specific folder directly instead of a drive letter?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const targetAlbum = driveAuthError.album;
+                      if (!targetAlbum || targetAlbum.directories.length === 0) return;
+                      await handleScanOrLinkFolder(targetAlbum.directories[0]);
+                      setDriveAuthError(null);
+                      handleOpenAlbum(targetAlbum);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 hover:text-white border border-zinc-700 text-xs font-semibold cursor-pointer active:scale-95 inline-flex items-center gap-1.5"
+                  >
+                    <HardDrive className="w-3.5 h-3.5 text-blue-400" />
+                    <span>Link Folder Manually</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {driveAuthError.problemDirs.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-400">
+                  Inaccessible Folders ({driveAuthError.problemDirs.length})
+                </div>
+                <div className="max-h-36 overflow-y-auto bg-black/50 p-3 rounded-lg border border-red-900/50">
+                  <ul className="text-xs font-mono text-red-300 space-y-1">
+                    {driveAuthError.problemDirs.map((pf, idx) => (
+                      <li key={idx} className="break-all">
+                        • {pf}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              {driveAuthError.album && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetAlbum = driveAuthError.album;
+                    setDriveAuthError(null);
+                    if (targetAlbum) {
+                      handleOpenAlbum(targetAlbum);
+                    }
+                  }}
+                  className="bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer active:scale-95"
+                >
+                  Retry Open Album
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setDriveAuthError(null)}
+                className="bg-zinc-800 hover:bg-zinc-700 text-white px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Problem Folders Error Modal */}
+      {problemFolders.length > 0 && !isScanningDirs && !driveAuthError && (
+        <div className="fixed inset-0 z-[105] flex items-center justify-center bg-black/80 p-4">
+          <div className="bg-zinc-900 border border-red-900 p-6 rounded-xl max-w-lg w-full shadow-2xl flex flex-col gap-4">
+            <h3 className="text-xl font-medium text-red-500 flex items-center gap-3">
+              <X className="w-6 h-6" />
+              Access Denied
+            </h3>
+            <p className="text-sm text-zinc-300">
+              Access was denied to the following folders. Please check the paths
+              for typos or ensure the drive letter root is authorized.
+            </p>
+            <div className="max-h-60 overflow-y-auto bg-black/50 p-3 rounded-lg border border-red-900/50">
+              <ul className="text-sm font-mono text-red-400 space-y-1">
+                {problemFolders.map((pf, idx) => (
+                  <li key={idx} className="break-all">
+                    • {pf}
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="flex justify-end pt-2">
+              <button
+                onClick={() => setProblemFolders([])}
+                className="bg-zinc-800 hover:bg-zinc-700 text-white px-4 py-2 rounded-lg text-sm transition-colors cursor-pointer"
+              >
+                Acknowledge
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Timeout Prompts Modal */}
+      {timeoutPrompts.length > 0 && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4">
+          <div className="bg-zinc-900 border border-amber-900 p-6 rounded-xl max-w-2xl w-full shadow-2xl flex flex-col gap-4 max-h-[90vh]">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xl font-medium text-amber-500 flex items-center gap-3">
+                <AlertTriangle className="w-6 h-6" />
+                The following files are taking too long to process
+              </h3>
+              <span className="text-sm font-mono text-amber-500/70 bg-amber-500/10 px-2 py-1 rounded">
+                Auto-waiting in {timeoutCountdown}s...
+              </span>
+            </div>
+            
+            <div className="flex gap-4 flex-wrap bg-zinc-950 p-4 rounded-lg border border-zinc-800">
+              <div className="flex items-center gap-2">
+                <span className="text-sm text-zinc-400">Snooze alerts for:</span>
+                <button
+                  onClick={() => {
+                    snoozeTimeoutUntilRef.current = Date.now() + 5 * 60 * 1000;
+                    timeoutPrompts.forEach(p => p.onContinue());
+                  }}
+                  className="bg-zinc-800 hover:bg-zinc-700 text-zinc-300 px-3 py-1.5 rounded-lg text-sm"
+                >
+                  5 Minutes
+                </button>
+              </div>
+              
+              <div className="flex items-center gap-2">
+                <span className="text-sm text-zinc-400">Global Actions:</span>
+                <button
+                  onClick={() => timeoutPrompts.forEach(p => p.onContinue())}
+                  className="bg-amber-900/40 hover:bg-amber-900/60 text-amber-400 px-3 py-1.5 rounded-lg text-sm border border-amber-900/40"
+                >
+                  Wait For All
+                </button>
+                <button
+                  onClick={() => timeoutPrompts.forEach(p => p.onCancel())}
+                  className="bg-red-900/40 hover:bg-red-900/60 text-red-400 px-3 py-1.5 rounded-lg text-sm border border-red-900/40"
+                >
+                  Cancel For All
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-y-auto space-y-3 pr-2">
+              {timeoutPrompts.map((prompt) => (
+                <div key={prompt.id} className="bg-zinc-950/50 border border-zinc-800 p-4 rounded-lg flex flex-col gap-3">
+                  <div className="flex justify-between items-start gap-4">
+                    <div>
+                      <p className="text-sm font-medium text-zinc-200 break-all">{prompt.video.name}</p>
+                      <p className="text-xs text-zinc-400 mt-1 font-mono">
+                        {(prompt.video.size / 1024 / 1024).toFixed(2)} MB • {prompt.video.duration}s
+                      </p>
+                      <p className="text-xs text-zinc-500 mt-1 break-all">
+                        Folder: {prompt.video.absolutePath || prompt.video.file.webkitRelativePath || "Unknown"}
+                      </p>
+                      <p className="text-xs text-amber-400/80 mt-2 font-mono">
+                        Task: {prompt.taskName} (Timeout: {customTimeoutsRef.current[prompt.taskName] || prompt.baseMs}ms)
+                      </p>
+                      {prompt.errorDetail && (
+                        <div className="mt-2.5 p-2.5 bg-red-950/40 border border-red-800/60 rounded-lg text-xs font-mono text-red-200 flex items-start gap-2">
+                          <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                          <div className="flex flex-col gap-0.5">
+                            <span className="font-semibold text-red-300">Diagnostic / Status:</span>
+                            <span className="text-[11px] leading-relaxed text-red-200/90 break-all">{prompt.errorDetail}</span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex flex-col gap-2 shrink-0">
+                      <button
+                        onClick={prompt.onContinue}
+                        className="bg-zinc-800 hover:bg-zinc-700 text-white px-3 py-1.5 rounded-lg text-xs font-medium w-full text-center"
+                      >
+                        Wait Longer
+                      </button>
+                      <button
+                        onClick={prompt.onCancel}
+                        className="bg-red-900/40 hover:bg-red-900/60 text-red-400 px-3 py-1.5 rounded-lg text-xs font-medium border border-red-900/40 w-full text-center"
+                      >
+                        Exclude File
+                      </button>
+                    </div>
+                  </div>
+                  
+                  <div className="flex items-center gap-2 mt-2 pt-2 border-t border-zinc-800/50">
+                    <span className="text-xs text-zinc-500">Update timeout for this task (ms):</span>
+                    <input 
+                      type="number"
+                      className="bg-zinc-900 border border-zinc-700 text-white text-xs rounded px-2 py-1 w-24"
+                      placeholder={(customTimeoutsRef.current[prompt.taskName] || prompt.baseMs).toString()}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          const val = parseInt(e.currentTarget.value);
+                          if (!isNaN(val) && val > 0) {
+                            customTimeoutsRef.current[prompt.taskName] = val;
+                            prompt.onContinue();
+                          }
+                        }
+                      }}
+                    />
+                    <span className="text-[10px] text-zinc-500">(Press Enter to save and wait)</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Video Playback Time Calibration Modal (v22.4d) */}
+      {timeCalibrationQueue.length > 0 && (() => {
+        const currentCalibVideo = timeCalibrationQueue[0];
+        const defaultDatetime = (() => {
+          const baseDate = currentCalibVideo.startTime > 0 ? new Date(currentCalibVideo.startTime) : new Date();
+          const pad = (n: number) => String(n).padStart(2, "0");
+          const y = baseDate.getFullYear();
+          const m = pad(baseDate.getMonth() + 1);
+          const d = pad(baseDate.getDate());
+          const hh = pad(baseDate.getHours());
+          const mm = pad(baseDate.getMinutes());
+          const ss = pad(baseDate.getSeconds());
+          return `${y}-${m}-${d}T${hh}:${mm}:${ss}`;
+        })();
+
+        const handleExcludeCurrent = () => {
+          setVideos((prev) => {
+            const next = prev.filter((v) => v.id !== currentCalibVideo.id);
+            videosRef.current = next;
+            return next;
+          });
+          logTerminal(`[CALIBRATION] Excluded "${currentCalibVideo.name}" from library.`);
+          setTimeCalibrationQueue((prev) => prev.slice(1));
+          setCalibrationCustomDate("");
+          setCalibrationCustomTime("");
+        };
+
+        const handleExcludeAll = () => {
+          const excludeIds = new Set(timeCalibrationQueue.map((v) => v.id));
+          setVideos((prev) => {
+            const next = prev.filter((v) => !excludeIds.has(v.id));
+            videosRef.current = next;
+            return next;
+          });
+          logTerminal(`[CALIBRATION] Excluded ${excludeIds.size} uncalibrated files from library.`);
+          setTimeCalibrationQueue([]);
+          setCalibrationCustomDate("");
+          setCalibrationCustomTime("");
+        };
+
+        const handleSaveCalibration = (chosenDatetimeStr: string) => {
+          const chosenMs = new Date(chosenDatetimeStr).getTime();
+          if (isNaN(chosenMs) || chosenMs <= 0) {
+            safeAlert("Please select or enter a valid date and time.");
+            return;
+          }
+          const updatedVid: VideoFile = {
+            ...currentCalibVideo,
+            startTime: chosenMs,
+            needsTimeCalibration: false,
+            refined: true,
+          };
+          updateCachedMetadata(updatedVid.id, {
+            startTime: chosenMs,
+            duration: updatedVid.duration,
+            name: updatedVid.name,
+            size: updatedVid.size,
+            refined: true,
+            userCalibrated: true,
+          });
+          setVideos((prev) => {
+            const next = prev.map((v) => (v.id === updatedVid.id ? updatedVid : v)).sort((a, b) => a.startTime - b.startTime);
+            videosRef.current = next;
+            return next;
+          });
+          logTerminal(`[CALIBRATION] Calibrated start time for "${updatedVid.name}" to ${new Date(chosenMs).toLocaleString()}`);
+          setTimeCalibrationQueue((prev) => prev.slice(1));
+          setCalibrationCustomDate("");
+          setCalibrationCustomTime("");
+        };
+
+        return (
+          <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4 animate-fadeIn">
+            <div className="bg-zinc-900 border border-amber-600/50 p-6 rounded-2xl max-w-xl w-full shadow-2xl flex flex-col gap-4 text-left font-sans">
+              <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
+                    <Clock className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-semibold text-white flex items-center gap-2">
+                      Video Playback Time Calibration
+                      <span className="text-xs bg-amber-500/20 text-amber-300 font-mono px-2 py-0.5 rounded border border-amber-500/30">
+                        {DISPLAY_VERSION}
+                      </span>
+                    </h3>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      No creation metadata or valid last-modified timestamp found in file headers.
+                    </p>
+                  </div>
+                </div>
+                {timeCalibrationQueue.length > 1 && (
+                  <span className="text-xs font-mono bg-zinc-800 text-zinc-300 px-2 py-1 rounded-md">
+                    1 of {timeCalibrationQueue.length}
+                  </span>
+                )}
+              </div>
+
+              <div className="bg-zinc-950 p-4 rounded-xl border border-zinc-800 flex flex-col gap-2">
+                <div className="text-xs font-mono text-amber-300/90 break-all font-semibold">
+                  {currentCalibVideo.name}
+                </div>
+                <div className="text-[11px] font-mono text-zinc-400 truncate" title={currentCalibVideo.absolutePath || currentCalibVideo.relativePath}>
+                  Path: {currentCalibVideo.absolutePath || currentCalibVideo.relativePath || "Root"}
+                </div>
+                <div className="text-[11px] font-mono text-zinc-500 flex items-center gap-3 mt-1">
+                  <span>Size: {formatBytes(currentCalibVideo.size)}</span>
+                  <span>Duration: {currentCalibVideo.duration > 0 ? `${currentCalibVideo.duration.toFixed(1)}s` : "Unknown"}</span>
+                </div>
+              </div>
+
+              <div className="text-xs text-zinc-300 leading-relaxed">
+                Stitch DVR needs an accurate start date and time to index this video on your timeline (critical for dawn/dusk filters, gapless sequencing, and multi-camera playback). What would you like to do?
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const form = e.currentTarget;
+                  const inputVal = (form.elements.namedItem("calibDatetime") as HTMLInputElement)?.value;
+                  if (inputVal) {
+                    handleSaveCalibration(inputVal);
+                  }
+                }}
+                className="space-y-4"
+              >
+                <div className="flex flex-col gap-1.5 bg-zinc-950/80 p-3.5 rounded-xl border border-zinc-800">
+                  <label htmlFor="calibDatetime" className="text-xs font-medium text-zinc-300 flex items-center justify-between">
+                    <span>Enter Date & Start Time:</span>
+                    <span className="text-[10px] text-zinc-500 font-mono">YYYY-MM-DD HH:MM:SS</span>
+                  </label>
+                  <input
+                    id="calibDatetime"
+                    name="calibDatetime"
+                    type="datetime-local"
+                    step="1"
+                    defaultValue={defaultDatetime}
+                    className="w-full bg-zinc-900 border border-zinc-700 focus:border-amber-500 rounded-lg px-3 py-2 text-white font-mono text-sm outline-none transition-colors"
+                    required
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-3 pt-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleExcludeCurrent}
+                      className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white rounded-xl text-xs font-semibold cursor-pointer transition-colors border border-zinc-700"
+                    >
+                      Exclude from Library
+                    </button>
+                    {timeCalibrationQueue.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={handleExcludeAll}
+                        className="px-3 py-2 bg-red-950/40 hover:bg-red-900/60 text-red-300 hover:text-white rounded-xl text-xs font-medium cursor-pointer transition-colors border border-red-900/40"
+                      >
+                        Exclude All ({timeCalibrationQueue.length})
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="submit"
+                    className="px-5 py-2 bg-amber-500 hover:bg-amber-400 text-black font-semibold rounded-xl text-xs cursor-pointer shadow-lg shadow-amber-500/20 transition-all hover:scale-[1.02] active:scale-[0.98]"
+                  >
+                    Save & Calibrate
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
+      {sourceFoldersContextMenu && (
+        <div 
+          data-font-group="toast_notifications"
+          className="source-folders-context-menu fixed z-[150] w-64 bg-zinc-950/95 border border-zinc-800 rounded-xl shadow-2xl p-1.5 animate-fade-in font-sans text-xs select-none text-zinc-300 font-group-hover-highlight"
+          style={{
+            left: `${Math.min(window.innerWidth - 260, Math.max(10, sourceFoldersContextMenu.x))}px`,
+            top: `${Math.min(window.innerHeight - 80, Math.max(10, sourceFoldersContextMenu.y))}px`,
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="px-2.5 py-1.5 border-b border-zinc-900 mb-1">
+            <span
+              className="block text-[10px] uppercase font-bold text-zinc-550 tracking-wider font-mono truncate"
+              title={sourceFoldersContextMenu.dir}
+            >
+              {sourceFoldersContextMenu.dir}
+            </span>
+          </div>
+          <button
+            onClick={() => {
+              setFolderFilterContext(sourceFoldersContextMenu.dir);
+              setListFocusSeq((prev) => prev + 1);
+              setViewMode("list");
+              setSourceFoldersContextMenu(null);
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-zinc-900 hover:text-white rounded-lg transition-colors cursor-pointer text-left text-blue-400 hover:text-blue-300"
+          >
+            <List className="w-3.5 h-3.5" />
+            <span>View Folder in List View</span>
+          </button>
+          <button
+            onClick={() => {
+              const baseName = sourceFoldersContextMenu.dir.split(/[/\\]/).filter(Boolean).pop() || sourceFoldersContextMenu.dir;
+              let nameToUse = baseName;
+              let attempt = 1;
+              while (albums.some(a => a.name.toLowerCase() === nameToUse.toLowerCase())) {
+                attempt++;
+                nameToUse = `${baseName} (${attempt})`;
+              }
+
+              let confirmMsg = `Create Album named "${nameToUse}"?`;
+              if (nameToUse !== baseName) {
+                confirmMsg = `Name already exists, create new album with name: "${nameToUse}"?`;
+              }
+              
+              if (!safeConfirm(confirmMsg)) {
+                setSourceFoldersContextMenu(null);
+                return;
+              }
+
+              const newAlbum = {
+                id: `album_${Date.now()}_btn_${Math.random().toString(36).substring(2, 9)}`,
+                name: nameToUse,
+                directories: [sourceFoldersContextMenu.dir],
+                includeSubfolders: true,
+              };
+              setAlbums((prev) => [newAlbum, ...prev]);
+              handleOpenAlbum(newAlbum);
+              setSourceFoldersContextMenu(null);
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-zinc-900 hover:text-white rounded-lg transition-colors cursor-pointer text-left text-indigo-400 hover:text-indigo-300"
+          >
+            <FolderOpen className="w-3.5 h-3.5" />
+            <span>Create Album & Load Folder</span>
+          </button>
+        </div>
+      )}
+
+      {(!isRightPanelPinned || isMobileView) && isSessionsOpen && (
+        <div className="fixed inset-y-0 right-0 z-50 w-full sm:w-[480px] md:w-[540px] lg:w-[600px] shadow-2xl bg-zinc-950 border-l border-zinc-800 animate-fade-in flex flex-col">
+          <SessionManager
+            videos={unfilteredActiveVideos.length > 0 ? unfilteredActiveVideos : videos}
+            onSelectRange={(start, end, targetView = "player") => {
+              const newTimeRange = { start, end };
+              setTimeRange(newTimeRange);
+              timeRangeRef.current = newTimeRange;
+              if (targetView === "list") {
+                const allVids = unfilteredActiveVideos.length > 0 ? unfilteredActiveVideos : videosRef.current;
+                const targetVideo = allVids.find((v) => v.startTime >= start && v.startTime <= end) || allVids[0];
+                if (targetVideo) {
+                  const fullPath = (
+                    targetVideo.file?.webkitRelativePath ||
+                    targetVideo.relativePath ||
+                    (targetVideo.file as any)?.relativePath ||
+                    targetVideo.absolutePath ||
+                    ""
+                  ).replace(/\\/g, "/");
+                  const parentDir = fullPath.split("/").slice(0, -1).join("/");
+                  setFolderFilterContext(parentDir);
+                  setLastViewedVideoId(targetVideo.id);
+                  setActivePlayingVideo(targetVideo);
+                  setGlobalFocusTime(targetVideo.startTime);
+                }
+              }
+              setViewMode(targetView);
+              refinerRef.current.isCancelled = true;
+              startBackgroundRefiner(videosRef.current);
+              if (!isRightPanelPinned) setIsSessionsOpen(false);
+            }}
+            onClose={() => setIsSessionsOpen(false)}
+            timeFormat={getGlobalTimeFormat()}
+            isPinned={isRightPanelPinned}
+            onTogglePin={handleToggleRightPanelPinned}
+          />
+        </div>
+      )}
+
+      {/* Flag Manager Drawer (Floating Unpinned Mode) */}
+      {(!isRightPanelPinned || isMobileView) && isFlagsOpen && (
+        <div className="fixed inset-y-0 right-0 z-50 w-full sm:w-[500px] md:w-[580px] lg:w-[650px] shadow-2xl bg-zinc-950 border-l border-zinc-800 animate-fade-in flex flex-col">
+          <FlagManager
+            isOpen={isFlagsOpen}
+            onClose={() => setIsFlagsOpen(false)}
+            videos={unfilteredActiveVideos.length > 0 ? unfilteredActiveVideos : videos}
+            activeAlbum={activeAlbum}
+            allAlbums={albums}
+            albumVideosCache={albumVideosCacheRef.current}
+            onPlaySingleFlag={handlePlaySingleFlag}
+            onPlayStitchedFlags={handlePlayStitchedFlags}
+            onOpenAlbum={handleOpenAlbumById}
+            onScrubFlag={handleScrubFlag}
+            timeFormat={getGlobalTimeFormat()}
+            isPinned={isRightPanelPinned}
+            onTogglePin={handleToggleRightPanelPinned}
+            activePlayingFlagId={realtimeFlagState?.activeFlagId || activeFlagPlayback?.activeFlag.id || null}
+            flagPlaybackProgress={realtimeFlagState?.flagProgress ?? activeFlagProgress}
+            flagPlaybackElapsedSec={realtimeFlagState?.flagElapsedSec ?? activeFlagElapsedSec}
+          />
+        </div>
+      )}
+
+      {isDiagnosticsOpen && (
+        <DiagnosticsModal
+          isOpen={isDiagnosticsOpen}
+          onClose={() => setIsDiagnosticsOpen(false)}
+          appContext={{
+            version: CURRENT_APP_VERSION,
+            activeAlbum: activeAlbum?.name,
+            totalVideos: unfilteredActiveVideos.length,
+            timeRange,
+            currentTimestamp: getGlobalFocusTime(),
+            activeVideoId: activePlayingVideo?.id,
+            searchQuery,
+            isTimelineFiltered,
+          }}
+        />
+      )}
+
+      {/* Scan Geek Metrics Modal */}
+      <ScanGeekMetricsModal
+        isOpen={isGeekMetricsOpen}
+        onClose={() => setIsGeekMetricsOpen(false)}
+        onCancelScan={scanProgressPercent < 100 ? handleCancelAlbumScan : undefined}
+        scannedFolders={scannedFoldersCount}
+        totalFolders={totalFoldersCount}
+        scannedFiles={scannedFilesCount}
+        scannedVideos={scannedVideosCount}
+        scannedPhotos={scannedPhotosCount}
+        scannedBytes={scannedBytesCount}
+        scanStartTime={scanStartTime}
+        currentScanDir={currentScanDir}
+        currentFile={currentFileScanned}
+        progressPercent={scanProgressPercent}
+        estimateText={scanCompletionEstimate}
+        timeSeriesData={scanTimeSeriesData}
+        albumName={activeAlbum?.name}
+        scannedMedia={isScanningDirs || liveScannedMedia.length > 0 ? liveScannedMedia : videos}
+      />
+
+      <UpdatePromptModal
+        update={availableUpdate}
+        onClose={() => setAvailableUpdate(null)}
+      />
+    </div>
+  );
+}
