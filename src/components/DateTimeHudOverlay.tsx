@@ -31,6 +31,7 @@ import {
   DEVIANCE_CUSTOM_TOKENS,
   calculateDevianceBreakdown,
   formatDevianceString,
+  getFrameFromSubsecondMs,
 } from "../clockUtils";
 import { ClockFormulaGuideModal } from "./ClockFormulaGuideModal";
 
@@ -80,7 +81,8 @@ function formatClockElapsedUnit(
 ): string {
   const safe = Math.max(0, isFinite(seconds) ? seconds : 0);
   const whole = Math.floor(safe);
-  const ms = Math.floor((safe - whole) * 1000);
+  const msExact = (safe - whole) * 1000;
+  const ms = Math.floor(msExact);
   const h = Math.floor(whole / 3600);
   const m = Math.floor((whole % 3600) / 60);
   const s = whole % 60;
@@ -92,7 +94,7 @@ function formatClockElapsedUnit(
     else if (precision === "centiseconds") frac = `.${String(Math.floor(ms / 10)).padStart(2, "0")}`;
     else if (precision === "milliseconds") frac = `.${String(ms).padStart(3, "0")}`;
     else if (precision === "frames") {
-      const f = Math.floor((ms / 1000) * (fps || 30));
+      const f = getFrameFromSubsecondMs(msExact, fps || 30);
       frameTag = ` [f:${String(f).padStart(2, "0")}]`;
     }
   }
@@ -798,7 +800,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
       const h12 = h24 % 12 || 12;
       const mm = String(d.getMinutes()).padStart(2, "0");
       const ss = d.getSeconds();
-      const ms = d.getMilliseconds();
+      const ms = Math.max(0, targetTs - Math.floor(targetTs / 1000) * 1000);
       const ampm = h24 >= 12 ? "PM" : "AM";
 
       const { main: secStr, fraction: subStr } = formatSecondsWithPrecision(

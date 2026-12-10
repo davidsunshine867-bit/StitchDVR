@@ -206,11 +206,12 @@ export const flushMetadataCache = async (force: boolean = false) => {
     cacheSaveTimeout = null;
   }
   if (!cacheSaveDirty) return;
-  if (!force && (ThumbnailPrioritization.isPlaying || isUiBusy())) {
+  if (!force && (ThumbnailPrioritization.isPlaying || isUiBusy() || isMouseMoving(MOUSE_IDLE_HALT_MS))) {
+    const waitMs = Math.max(800, getMouseIdleRemainingMs(MOUSE_IDLE_HALT_MS) + 250);
     cacheSaveTimeout = setTimeout(() => {
       cacheSaveTimeout = null;
       void flushMetadataCache(false);
-    }, 3000);
+    }, waitMs);
     return;
   }
   cacheSaveDirty = false;
@@ -280,13 +281,24 @@ export const markUiActivity = (durationMs: number = 400) => {
   if (target > uiBusyUntil) uiBusyUntil = target;
 };
 
+export const MOUSE_IDLE_HALT_MS = 500;
+
 export const isUiBusy = (): boolean => {
   return ThumbnailPrioritization.isScrubbing || performance.now() < uiBusyUntil;
 };
 
-export const isMouseMoving = (withinMs: number = 750): boolean => {
+export const isMouseMoving = (withinMs: number = MOUSE_IDLE_HALT_MS): boolean => {
   if (lastMouseMoveAt === 0) return false;
   return performance.now() - lastMouseMoveAt < withinMs;
+};
+
+export const getMouseIdleRemainingMs = (requiredIdleMs: number = MOUSE_IDLE_HALT_MS): number => {
+  if (lastMouseMoveAt === 0) return 0;
+  return Math.max(0, requiredIdleMs - (performance.now() - lastMouseMoveAt));
+};
+
+export const isMouseIdle = (requiredIdleMs: number = MOUSE_IDLE_HALT_MS): boolean => {
+  return !isMouseMoving(requiredIdleMs);
 };
 
 export const notifyActiveVideoInteraction = (holdMs: number = 500) => {
@@ -311,6 +323,13 @@ export const notifyPlaybackTransition = (settleMs: number = 650) => {
 
 export const isPlaybackSettling = (): boolean => {
   return performance.now() < playbackSettlingUntil;
+};
+
+export const BACKGROUND_PROCESSING_PAUSE_KEY = "stitch_dvr_background_processing_paused";
+export const BACKGROUND_PROCESSING_PAUSE_EVENT = "stitch-background-processing-pause-changed";
+
+export const isBackgroundProcessingPaused = (): boolean => {
+  return safeLocalStorage.getItem(BACKGROUND_PROCESSING_PAUSE_KEY) === "true";
 };
 
 export const waitForUiIdle = async (maxWaitMs: number = 1200): Promise<void> => {
@@ -902,7 +921,7 @@ let activeVideoThumbDecoders = 0;
 
 const photoThumbQueue: QueuedThumbTask[] = [];
 let activePhotoThumbDecoders = 0;
-const MAX_PHOTO_THUMB_DECODERS = 4;
+const MAX_PHOTO_THUMB_DECODERS = 2;
 
 const getThumbPriorityWeight = (tier: ThumbPriorityTier): number => {
   if (tier === 'immediate') return 0;
@@ -1048,15 +1067,49 @@ const scheduleVideoThumbPump = (delayMs: number = 80) => {
   }, delayMs);
 };
 
+let pumpPhotoThumbScheduled: any = null;
+const schedulePhotoThumbPump = (delayMs: number = 120) => {
+  if (pumpPhotoThumbScheduled) return;
+  pumpPhotoThumbScheduled = setTimeout(() => {
+    pumpPhotoThumbScheduled = null;
+    pumpPhotoThumbQueue();
+  }, delayMs);
+};
+
+// Demote any queued 'visible' video/photo thumbnail requests that scrolled or zoomed out of view
+export const syncQueuedVisibleThumbTiers = (visibleFiles: File[]) => {
+  if (videoThumbQueue.length === 0 && photoThumbQueue.length === 0) return;
+  const visibleFileSet = new Set<File>(visibleFiles);
+  for (let i = 0; i < videoThumbQueue.length; i++) {
+    const q = videoThumbQueue[i];
+    if (q.priorityTier === 'visible' && !visibleFileSet.has(q.file)) {
+      q.priorityTier = 'background';
+    }
+  }
+  for (let i = 0; i < photoThumbQueue.length; i++) {
+    const q = photoThumbQueue[i];
+    if (q.priorityTier === 'visible' && !visibleFileSet.has(q.file)) {
+      q.priorityTier = 'background';
+    }
+  }
+};
+
 export const pumpVideoThumbQueue = () => {
   if (videoThumbQueue.length === 0) return;
 
+  if (isBackgroundProcessingPaused()) {
+    scheduleVideoThumbPump(350);
+    return;
+  }
+
   const isPlaying = ThumbnailPrioritization.isPlaying;
   const uiBusy = isUiBusy();
-  const mouseMoving = isMouseMoving(750);
+  const mouseMoving = isMouseMoving(MOUSE_IDLE_HALT_MS);
   const hasImmediate = videoThumbQueue.some((q) => q.priorityTier === 'immediate');
+  const hasVisible = videoThumbQueue.some((q) => q.priorityTier === 'visible');
 
-  // Mouse-over hover thumbnails ('immediate') must bypass idle waits so previews appear instantaneously
+  // Immediate hover previews bypass idle waits. Visible thumbnails bypass the 500ms mouse-idle halt
+  // so on-screen thumbnails load promptly, yielding briefly only during active drag scrubbing or playback.
   if (!hasImmediate) {
     if (uiBusy) {
       scheduleVideoThumbPump(160);
@@ -1066,14 +1119,14 @@ export const pumpVideoThumbQueue = () => {
       scheduleVideoThumbPump(320);
       return;
     }
-    const hasVisible = videoThumbQueue.some((q) => q.priorityTier === 'visible');
-    if (!hasVisible && (mouseMoving || ThumbnailPrioritization.hoveredVideo !== null)) {
-      scheduleVideoThumbPump(320);
+    if (!hasVisible && mouseMoving) {
+      scheduleVideoThumbPump(Math.max(40, getMouseIdleRemainingMs(MOUSE_IDLE_HALT_MS) + 15));
       return;
     }
   }
 
-  const maxWorkers = hasImmediate ? 2 : (isPlaying || mouseMoving ? 1 : 2);
+  // Keep concurrency gentle: 1 worker during mouse movement or background processing so UI stays 60fps
+  const maxWorkers = hasImmediate ? 2 : (!hasVisible || mouseMoving || isPlaying ? 1 : 2);
 
   while (activeVideoThumbDecoders < maxWorkers && videoThumbQueue.length > 0) {
     // Pick highest priority (immediate -> visible -> background)
@@ -1088,13 +1141,13 @@ export const pumpVideoThumbQueue = () => {
     }
 
     // Immediate thumbnails always proceed right away; visible thumbnails yield during drag/playback;
-    // background thumbnails yield during drag, playback, or active mouse movement/hovering.
+    // background thumbnails strictly halt while mouse is moving and wait 500ms after mouse stops.
     if (bestWeight >= 1 && (uiBusy || isPlaying)) {
       scheduleVideoThumbPump(220);
       break;
     }
     if (bestWeight >= 2 && (mouseMoving || ThumbnailPrioritization.hoveredVideo !== null)) {
-      scheduleVideoThumbPump(350);
+      scheduleVideoThumbPump(Math.max(50, getMouseIdleRemainingMs(MOUSE_IDLE_HALT_MS) + 20));
       break;
     }
 
@@ -1112,7 +1165,12 @@ export const pumpVideoThumbQueue = () => {
         activeVideoThumbDecoders = Math.max(0, activeVideoThumbDecoders - 1);
         videoThumbInFlight.delete(task.dedupeKey);
         if (videoThumbQueue.length > 0) {
-          scheduleVideoThumbPump(ThumbnailPrioritization.isPlaying ? 150 : 8);
+          const nextDelay = ThumbnailPrioritization.isPlaying
+            ? 160
+            : task.priorityTier === 'background'
+              ? 45
+              : 12;
+          scheduleVideoThumbPump(nextDelay);
         }
       });
   }
@@ -1120,11 +1178,29 @@ export const pumpVideoThumbQueue = () => {
 
 const pumpPhotoThumbQueue = () => {
   if (photoThumbQueue.length === 0) return;
-  if (ThumbnailPrioritization.isScrubbing) {
-    setTimeout(pumpPhotoThumbQueue, 120);
+  if (isBackgroundProcessingPaused()) {
+    schedulePhotoThumbPump(350);
     return;
   }
-  while (activePhotoThumbDecoders < MAX_PHOTO_THUMB_DECODERS && photoThumbQueue.length > 0) {
+
+  const uiBusy = isUiBusy();
+  const mouseMoving = isMouseMoving(MOUSE_IDLE_HALT_MS);
+  const hasPriorityPhoto = photoThumbQueue.some(
+    (q) => q.priorityTier === 'immediate' || q.priorityTier === 'visible',
+  );
+
+  if (ThumbnailPrioritization.isScrubbing || (!hasPriorityPhoto && uiBusy)) {
+    schedulePhotoThumbPump(140);
+    return;
+  }
+  if (!hasPriorityPhoto && mouseMoving) {
+    schedulePhotoThumbPump(Math.max(40, getMouseIdleRemainingMs(MOUSE_IDLE_HALT_MS) + 15));
+    return;
+  }
+
+  const maxWorkers = hasPriorityPhoto && !mouseMoving ? MAX_PHOTO_THUMB_DECODERS : 1;
+
+  while (activePhotoThumbDecoders < maxWorkers && photoThumbQueue.length > 0) {
     let bestIdx = 0;
     let bestWeight = getThumbPriorityWeight(photoThumbQueue[0].priorityTier);
     for (let i = 1; i < photoThumbQueue.length; i++) {
@@ -1134,6 +1210,12 @@ const pumpPhotoThumbQueue = () => {
         bestWeight = w;
       }
     }
+
+    if (bestWeight >= 2 && (mouseMoving || uiBusy || ThumbnailPrioritization.isPlaying)) {
+      schedulePhotoThumbPump(Math.max(50, getMouseIdleRemainingMs(MOUSE_IDLE_HALT_MS) + 20));
+      break;
+    }
+
     const task = photoThumbQueue.splice(bestIdx, 1)[0];
     if (!task) break;
     activePhotoThumbDecoders++;
@@ -1146,7 +1228,7 @@ const pumpPhotoThumbQueue = () => {
       .finally(() => {
         activePhotoThumbDecoders = Math.max(0, activePhotoThumbDecoders - 1);
         if (photoThumbQueue.length > 0) {
-          setTimeout(pumpPhotoThumbQueue, 0);
+          schedulePhotoThumbPump(task.priorityTier === 'background' ? 28 : 4);
         }
       });
   }
@@ -1311,7 +1393,7 @@ export const generateMultipleThumbsForFile = async (
 
     const scheduleNextSeek = () => {
       if (isDone) return;
-      const delayMs = isUiBusy() ? 140 : (ThumbnailPrioritization.isPlaying ? 60 : 12);
+      const delayMs = isUiBusy() ? 160 : (ThumbnailPrioritization.isPlaying ? 80 : 28);
       yieldTimer = setTimeout(() => {
         if (!isDone) processNext();
       }, delayMs);
@@ -1319,7 +1401,7 @@ export const generateMultipleThumbsForFile = async (
 
     const processNext = () => {
       if (isDone) return;
-      if (shouldCancel && shouldCancel()) {
+      if (isBackgroundProcessingPaused() || (shouldCancel && shouldCancel())) {
         clearTimeout(overallTimeout);
         finish();
         return;
@@ -1408,13 +1490,20 @@ export const wasLastFilmstripPreempted = (file?: File | null): boolean => {
 
 const shouldPauseNonActiveFilmstrips = (): boolean => {
   return (
+    isBackgroundProcessingPaused() ||
     isUiBusy() ||
     ThumbnailPrioritization.isScrubbing ||
-    isMouseMoving(850) ||
+    isMouseMoving(MOUSE_IDLE_HALT_MS) ||
     ThumbnailPrioritization.hoveredVideo !== null ||
     ThumbnailPrioritization.isPlaying ||
     isActiveVideoFilmstripHeldOff()
   );
+};
+
+const getNonActiveFilmstripWaitMs = (): number => {
+  const holdRem = isActiveVideoFilmstripHeldOff() ? getActiveVideoFilmstripHoldRemainingMs() : 0;
+  const idleRem = isMouseMoving(MOUSE_IDLE_HALT_MS) ? getMouseIdleRemainingMs(MOUSE_IDLE_HALT_MS) : 0;
+  return Math.max(80, holdRem, idleRem) + 20;
 };
 
 const scheduleFilmstripQueueRetry = (delayMs: number = 150) => {
@@ -1431,6 +1520,11 @@ export const processFilmstripQueue = async () => {
   const isPlaying = ThumbnailPrioritization.isPlaying;
 
   if (filmstripQueue.length === 0) return;
+
+  if (isBackgroundProcessingPaused()) {
+    scheduleFilmstripQueueRetry(400);
+    return;
+  }
 
   // Enforce Ultra (100%) playback priority: pause ALL background filmstrip decoders while playing
   if (isPlaying && playbackPriority === "ultra") {
@@ -1454,15 +1548,15 @@ export const processFilmstripQueue = async () => {
   const hasActiveVideoWaiting = canRunActiveFilmstrip &&
     filmstripQueue.some((item) => item.file === activeFile);
 
-  // Stop non-active/adjacent filmstrips whenever user is moving mouse, hovering, playing, or holding off
+  // Stop non-active/adjacent filmstrips whenever user moves mouse (< 500ms idle), hovers, plays, or holds off
   if (!hasActiveVideoWaiting && shouldPauseNonActiveFilmstrips()) {
-    scheduleFilmstripQueueRetry(isActiveVideoFilmstripHeldOff() ? Math.max(120, getActiveVideoFilmstripHoldRemainingMs()) : 300);
+    scheduleFilmstripQueueRetry(getNonActiveFilmstripWaitMs());
     return;
   }
 
   // Respect 500ms hold-off after opening or clicking inside the active video
   if (!hasActiveVideoWaiting && isActiveVideoFilmstripHeldOff()) {
-    scheduleFilmstripQueueRetry(Math.max(120, getActiveVideoFilmstripHoldRemainingMs()));
+    scheduleFilmstripQueueRetry(Math.max(100, getActiveVideoFilmstripHoldRemainingMs() + 15));
     return;
   }
 
@@ -1481,6 +1575,10 @@ export const processFilmstripQueue = async () => {
       const rawP = safeLocalStorage.getItem("stitch_dvr_playback_priority");
       const curPrio = rawP && rawP !== "default" ? rawP : "high";
 
+      if (isBackgroundProcessingPaused()) {
+        scheduleFilmstripQueueRetry(400);
+        break;
+      }
       if (playingNow && curPrio === "ultra") {
         scheduleFilmstripQueueRetry(400);
         break;
@@ -1507,11 +1605,11 @@ export const processFilmstripQueue = async () => {
 
       if (nextIsActive) {
         if (isActiveVideoFilmstripHeldOff()) {
-          scheduleFilmstripQueueRetry(Math.max(120, getActiveVideoFilmstripHoldRemainingMs()));
+          scheduleFilmstripQueueRetry(Math.max(100, getActiveVideoFilmstripHoldRemainingMs() + 15));
           break;
         }
       } else if (shouldPauseNonActiveFilmstrips()) {
-        scheduleFilmstripQueueRetry(300);
+        scheduleFilmstripQueueRetry(getNonActiveFilmstripWaitMs());
         break;
       }
 
@@ -1524,6 +1622,7 @@ export const processFilmstripQueue = async () => {
 
       try {
         const shouldAbortTask = () => {
+          if (isBackgroundProcessingPaused()) return true;
           const curActiveFile = ThumbnailPrioritization.activeVideo?.file;
           const isCurActive = ThumbnailPrioritization.activeFilmstripVisible !== false && curActiveFile && file === curActiveFile;
           if (isCurActive) {
@@ -1548,15 +1647,29 @@ export const processFilmstripQueue = async () => {
       }
 
       // Brief yield between filmstrips so event loop and UI stay snappy
-      await new Promise((r) => setTimeout(r, ThumbnailPrioritization.isPlaying ? 120 : 40));
+      await new Promise((r) => setTimeout(r, ThumbnailPrioritization.isPlaying ? 140 : 45));
     }
   } finally {
     activeFilmstripWorkers--;
     const rawP = safeLocalStorage.getItem("stitch_dvr_playback_priority");
     const curPrio = rawP && rawP !== "default" ? rawP : "high";
-    if (filmstripQueue.length > 0 && !(ThumbnailPrioritization.isPlaying && curPrio === "ultra")) {
+    if (filmstripQueue.length > 0 && !(ThumbnailPrioritization.isPlaying && curPrio === "ultra") && !isBackgroundProcessingPaused()) {
       scheduleFilmstripQueueRetry(ThumbnailPrioritization.isPlaying ? 250 : 120);
     }
+  }
+};
+
+export const setBackgroundProcessingPaused = (paused: boolean): void => {
+  safeLocalStorage.setItem(BACKGROUND_PROCESSING_PAUSE_KEY, paused ? "true" : "false");
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(BACKGROUND_PROCESSING_PAUSE_EVENT, { detail: { paused } }),
+    );
+  }
+  if (!paused) {
+    pumpVideoThumbQueue();
+    pumpPhotoThumbQueue();
+    void processFilmstripQueue();
   }
 };
 

@@ -64,10 +64,15 @@ import {
   isVideoMatchingDaypart,
   isUiBusy,
   isMouseMoving,
+  getMouseIdleRemainingMs,
+  MOUSE_IDLE_HALT_MS,
   isActiveVideoFilmstripHeldOff,
   wasLastFilmstripPreempted,
   isPlaybackSettling,
   invalidateThumbnailCount,
+  BACKGROUND_PROCESSING_PAUSE_EVENT,
+  isBackgroundProcessingPaused,
+  setBackgroundProcessingPaused,
 } from "./utils";
 
 const getMediaDurationMs = (v?: VideoFile | null, photoDurationSec: number = 1): number => {
@@ -85,6 +90,7 @@ import {
   LayoutGrid,
   Library,
   Play,
+  Pause,
   RefreshCw,
   FolderCog,
   Square,
@@ -881,6 +887,22 @@ export default function App() {
     message: "",
     subMessage: "",
   });
+  const [isBackgroundPaused, setIsBackgroundPaused] = useState<boolean>(() =>
+    isBackgroundProcessingPaused(),
+  );
+
+  useEffect(() => {
+    const syncPause = () => setIsBackgroundPaused(isBackgroundProcessingPaused());
+    window.addEventListener(BACKGROUND_PROCESSING_PAUSE_EVENT, syncPause);
+    return () => window.removeEventListener(BACKGROUND_PROCESSING_PAUSE_EVENT, syncPause);
+  }, []);
+
+  const handleToggleBackgroundPause = useCallback(() => {
+    const nextPaused = !isBackgroundProcessingPaused();
+    setIsBackgroundPaused(nextPaused);
+    setBackgroundProcessingPaused(nextPaused);
+  }, []);
+
   const refinerRef = useRef<{ isCancelled: boolean; isRunning: boolean; runId: number }>({
     isCancelled: false,
     isRunning: false,
@@ -1697,14 +1719,16 @@ export default function App() {
     const watcher = setInterval(async () => {
       // Check if background directory scanner is disabled or paused from the Engine Status page
       if (
+        isBackgroundProcessingPaused() ||
         safeLocalStorage.getItem("engine_task_dir_scanner_enabled") ===
           "false" ||
         safeLocalStorage.getItem("engine_task_dir_scanner_paused") === "true"
       ) {
         return;
       }
-      // V4.06: Halt all background directory scanning in full screen mode to prioritize smooth playback
+      // Halt background directory scanning in fullscreen, during playback, or while user is interacting/moving mouse (< 500ms idle)
       if (typeof document !== "undefined" && document.fullscreenElement) return;
+      if (ThumbnailPrioritization.isPlaying || isUiBusy() || isMouseMoving(MOUSE_IDLE_HALT_MS)) return;
       if (!globalDirHandle || refinerRef.current.isRunning) return;
       try {
         const newFiles = await scanDirHandle(globalDirHandle, undefined, includePhotos, includeVideos, undefined, undefined, () => cancelScanRef.current);
@@ -1815,10 +1839,11 @@ export default function App() {
       if (refinerRef.current.isCancelled || refinerRef.current.runId !== currentRunId) break;
 
       if (
+        isBackgroundProcessingPaused() ||
         safeLocalStorage.getItem("engine_task_refiner_enabled") === "false" ||
         safeLocalStorage.getItem("engine_task_refiner_paused") === "true"
       ) {
-        await new Promise((r) => setTimeout(r, 1000));
+        await new Promise((r) => setTimeout(r, 250));
         continue;
       }
 
@@ -1850,7 +1875,7 @@ export default function App() {
       const activeVid = ThumbnailPrioritization.activeVideo;
       const activeFilmstripVisible = ThumbnailPrioritization.activeFilmstripVisible !== false;
       const activeHoldOff = isActiveVideoFilmstripHeldOff();
-      const userMovingOrHovering = isMouseMoving(850) || ThumbnailPrioritization.hoveredVideo !== null;
+      const userMovingOrHovering = isMouseMoving(MOUSE_IDLE_HALT_MS) || ThumbnailPrioritization.hoveredVideo !== null;
       const activeNeedsFilmstrip = !!(
         isFilmstripEn &&
         activeFilmstripVisible &&
@@ -1874,8 +1899,8 @@ export default function App() {
         }
       }
 
-      // Flush deferred duration/gps state updates once playback pauses & UI settles
-      if (!isPlayerPlaying && hasDeferredVideoStateFlush) {
+      // Flush deferred duration/gps state updates once playback & UI/mouse are settled (>= 500ms idle)
+      if (!isPlayerPlaying && !userMovingOrHovering && !isUiBusy() && hasDeferredVideoStateFlush) {
         hasDeferredVideoStateFlush = false;
         setVideos(videosRef.current);
         lastVideoStateUpdateTime = Date.now();
@@ -1971,19 +1996,14 @@ export default function App() {
             visibleIndices.add(idx);
             priorityIndices.add(idx);
           }
-          if (v.clusterVideos && Array.isArray(v.clusterVideos)) {
-            const cIdx = idToIndex.get(v.clusterVideos[0]?.id);
-            if (cIdx !== undefined && cIdx !== -1) {
-              visibleIndices.add(cIdx);
-              priorityIndices.add(cIdx);
-            }
-          }
         }
-        for (const prioId of ThumbnailPrioritization.userPriorityIds) {
-          const idx = idToIndex.get(prioId);
-          if (idx !== undefined && idx !== -1) {
-            visibleIndices.add(idx);
-            priorityIndices.add(idx);
+        if (ThumbnailPrioritization.forceRenderAllActive) {
+          for (const prioId of ThumbnailPrioritization.userPriorityIds) {
+            const idx = idToIndex.get(prioId);
+            if (idx !== undefined && idx !== -1) {
+              visibleIndices.add(idx);
+              priorityIndices.add(idx);
+            }
           }
         }
 
@@ -2128,12 +2148,20 @@ export default function App() {
       }
 
       const nowMs = Date.now();
-      if (nowMs - lastPruneCheckTime > 4000) {
+      if (!userMovingOrHovering && nowMs - lastPruneCheckTime > 5000) {
         lastPruneCheckTime = nowMs;
         enforceThumbnailBankLimit();
       }
 
       if (batchToProcess.length === 0) {
+        // If halted temporarily due to mouse movement (< 500ms idle) or active hold-off, wait precisely until idle
+        if (userMovingOrHovering || activeHoldOff || isScanningFilterOnly) {
+          const waitMs = userMovingOrHovering
+            ? Math.max(60, getMouseIdleRemainingMs(MOUSE_IDLE_HALT_MS) + 20)
+            : 180;
+          await new Promise((r) => setTimeout(r, waitMs));
+          continue;
+        }
         if (hasPendingConstructionNoticeRef.current) {
           setTimelineConstructionCompleteNotice(true);
           hasPendingConstructionNoticeRef.current = false;
@@ -2146,9 +2174,9 @@ export default function App() {
         continue;
       }
 
-      // Update summary progress at most once per 900ms, recomputing full totals at most every 2500ms
-      if (nowMs - lastStateUpdateTime > 900) {
-        if (nowMs - lastStatsScanTime > 2500 || cachedTotalTasks === 0) {
+      // Update summary progress at most once per 1000ms, recomputing full totals at most every 5000ms when idle
+      if (nowMs - lastStateUpdateTime > 1000) {
+        if (!userMovingOrHovering && (nowMs - lastStatsScanTime > 5000 || cachedTotalTasks === 0)) {
           lastStatsScanTime = nowMs;
           let tPossible = 0;
           let tCompleted = 0;
@@ -2310,6 +2338,7 @@ export default function App() {
 
       const workerPromises = batchToProcess.map(async (task) => {
         if (refinerRef.current.isCancelled || refinerRef.current.runId !== currentRunId) return null;
+        if (isBackgroundProcessingPaused()) return null;
 
         const isHovered = ThumbnailPrioritization.hoveredVideo?.id === task.v.id;
         if (
@@ -2604,7 +2633,7 @@ export default function App() {
           albumVideosCacheRef.current[activeAlbumIdRef.current] = newVideos;
         }
         const nowFlush = Date.now();
-        if (ThumbnailPrioritization.isPlaying || isUiBusy()) {
+        if (ThumbnailPrioritization.isPlaying || isUiBusy() || isMouseMoving(MOUSE_IDLE_HALT_MS)) {
           hasDeferredVideoStateFlush = true;
         } else if (nowFlush - lastVideoStateUpdateTime > 2500) {
           hasDeferredVideoStateFlush = false;
@@ -2620,12 +2649,12 @@ export default function App() {
         continue;
       }
 
-      // Cooperative idle pacing for Priority 3+ back burner so UI & active media never feel sluggish
+      // Cooperative idle pacing for Priority 3+ back burner so UI & active media stay snappy
       let delay = minPrio < 0
         ? 16
         : minTaskType === "thumb_stage2" || minTaskType === "thumb_stage3"
-          ? 120
-          : (priorityStr === "low" ? 110 : priorityStr === "high" ? 25 : 55);
+          ? 140
+          : (priorityStr === "low" ? 130 : priorityStr === "high" ? 35 : 70);
 
       if (ThumbnailPrioritization.isPlaying) {
         delay = Math.max(delay, 250);
@@ -5636,12 +5665,39 @@ export default function App() {
                   </button>
                 </div>
               )}
-              {backgroundProgress.isRunning && (
+              {(backgroundProgress.isRunning || (isBackgroundPaused && videos.length > 0 && backgroundProgress.message && backgroundProgress.message !== "Complete")) && (
                 <div className="flex items-center gap-2 text-xs font-mono text-zinc-400 bg-zinc-900 border border-zinc-800 px-2.5 py-0.5 rounded-lg shrink-0">
-                  <Loader2 className="w-3 h-3 animate-spin text-blue-500" />
-                  <span>{backgroundProgress.message}</span>
-                  {backgroundProgress.subMessage && (
-                    <span className="text-zinc-500 text-[10px]">({backgroundProgress.subMessage})</span>
+                  <button
+                    type="button"
+                    onClick={handleToggleBackgroundPause}
+                    className={`p-1 -ml-1 rounded transition-colors cursor-pointer flex items-center justify-center shrink-0 active:scale-95 ${
+                      isBackgroundPaused
+                        ? "text-emerald-400 hover:text-emerald-300 hover:bg-emerald-950/60"
+                        : "text-amber-400 hover:text-amber-300 hover:bg-zinc-800"
+                    }`}
+                    title={isBackgroundPaused ? "Resume all background processing" : "Pause all background processing"}
+                    aria-label={isBackgroundPaused ? "Resume background processing" : "Pause background processing"}
+                  >
+                    {isBackgroundPaused ? (
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                    ) : (
+                      <Pause className="w-3.5 h-3.5 fill-current" />
+                    )}
+                  </button>
+                  {isBackgroundPaused ? (
+                    <>
+                      <span className="text-amber-400 font-semibold">Paused</span>
+                      <span className="text-zinc-600">|</span>
+                      <span className="text-zinc-400">{backgroundProgress.message}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Loader2 className="w-3 h-3 animate-spin text-blue-500" />
+                      <span>{backgroundProgress.message}</span>
+                      {backgroundProgress.subMessage && (
+                        <span className="text-zinc-500 text-[10px]">({backgroundProgress.subMessage})</span>
+                      )}
+                    </>
                   )}
                 </div>
               )}

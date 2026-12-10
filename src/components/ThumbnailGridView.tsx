@@ -19,6 +19,10 @@ import {
   getGlobalTimeFormat,
   ThumbnailPrioritization,
   isUiBusy,
+  isMouseMoving,
+  getMouseIdleRemainingMs,
+  MOUSE_IDLE_HALT_MS,
+  isBackgroundProcessingPaused,
   invalidateThumbnailCount,
 } from '../utils';
 import {
@@ -109,12 +113,17 @@ function scheduleThumbQueueRetry(delayMs: number = 300) {
 }
 
 function pumpThumbQueue() {
+  if (typeof window !== 'undefined' && isBackgroundProcessingPaused()) {
+    scheduleThumbQueueRetry(350);
+    return;
+  }
   if (typeof window !== 'undefined' && isUiBusy()) {
-    scheduleThumbQueueRetry(250);
+    scheduleThumbQueueRetry(220);
     return;
   }
 
-  while (activeThumbJobs < MAX_CONCURRENT_THUMB_JOBS && thumbQueue.length > 0) {
+  const maxWorkers = isMouseMoving(MOUSE_IDLE_HALT_MS) ? 1 : MAX_CONCURRENT_THUMB_JOBS;
+  while (activeThumbJobs < maxWorkers && thumbQueue.length > 0) {
     // When video playback is active, allow photos cleanly but keep video thumbnail decoding paused
     let bestIdx = -1;
     for (let i = 0; i < thumbQueue.length; i++) {
@@ -438,9 +447,16 @@ const ThumbnailCard: React.FC<ThumbnailCardProps> = React.memo(
       if (ThumbnailPrioritization.isPlaying && !isActivePlaying) {
         return;
       }
-      hoverTimerRef.current = window.setTimeout(() => {
-        if (!video.file || (ThumbnailPrioritization.isPlaying && !isActivePlaying)) return;
-        generateFilmstrip(video.file, 6, video.startTime || 0, undefined, undefined, true)
+      const triggerHoverStrip = () => {
+        if (!video.file || isBackgroundProcessingPaused() || (ThumbnailPrioritization.isPlaying && !isActivePlaying)) return;
+        if (!isActivePlaying && (isUiBusy() || isMouseMoving(MOUSE_IDLE_HALT_MS))) {
+          hoverTimerRef.current = window.setTimeout(
+            triggerHoverStrip,
+            Math.max(80, getMouseIdleRemainingMs(MOUSE_IDLE_HALT_MS) + 25),
+          );
+          return;
+        }
+        generateFilmstrip(video.file, 6, video.startTime || 0, undefined, undefined, isActivePlaying)
           .then((url) => {
             if (url) {
               filmstripCache.set(video.id, url);
@@ -450,7 +466,8 @@ const ThumbnailCard: React.FC<ThumbnailCardProps> = React.memo(
             }
           })
           .catch(() => {});
-      }, 240);
+      };
+      hoverTimerRef.current = window.setTimeout(triggerHoverStrip, MOUSE_IDLE_HALT_MS);
     };
 
     const handleMouseLeave = () => {

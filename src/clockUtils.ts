@@ -88,6 +88,23 @@ export const FORMULA_PRESETS = [
   },
 ];
 
+export function getFrameFromSubsecondMs(msInSecond: number, fps: number = 30): number {
+  const safeFps = fps && fps > 0 && isFinite(fps) ? fps : 30;
+  const maxFrame = Math.max(1, Math.round(safeFps) - 1);
+  const safeMs = Math.max(0, isFinite(msInSecond) ? msInSecond : 0);
+  const frameDurationMs = 1000 / safeFps;
+  const eps = Math.min(0.05, frameDurationMs * 0.05);
+  const frameNum = Math.floor((safeMs + eps) / frameDurationMs);
+  return Math.min(maxFrame, Math.max(0, frameNum));
+}
+
+export function getFrameWithinSecond(timestampMs: number, fps: number = 30): number {
+  if (!isFinite(timestampMs)) return 0;
+  const secondStart = Math.floor(timestampMs / 1000) * 1000;
+  const msInSecond = Math.max(0, timestampMs - secondStart);
+  return getFrameFromSubsecondMs(msInSecond, fps);
+}
+
 /**
  * Formats a given timestamp with high-precision tokens and custom formulas.
  */
@@ -135,12 +152,13 @@ export function formatWithCustomFormula(
   const ampmUpper = h24 >= 12 ? "PM" : "AM";
   const ampmLower = h24 >= 12 ? "pm" : "am";
 
+  const msExact = Math.max(0, timestamp - Math.floor(timestamp / 1000) * 1000);
   const msTotal = d.getMilliseconds();
   const msStr = String(msTotal).padStart(3, "0");
   const ccStr = String(Math.floor(msTotal / 10)).padStart(2, "0");
   const tStr = String(Math.floor(msTotal / 100));
 
-  const frameNum = String(Math.floor((msTotal / 1000) * validFps));
+  const frameNum = String(getFrameFromSubsecondMs(msExact, validFps));
   const fpsStr = `${Math.round(validFps * 100) / 100}fps`;
 
   let result = formula;
@@ -195,9 +213,9 @@ export function formatSecondsWithPrecision(
     case "centiseconds":
       return { main: ss, fraction: `.${String(Math.floor(ms / 10)).padStart(2, "0")}` };
     case "milliseconds":
-      return { main: ss, fraction: `.${String(ms).padStart(3, "0")}` };
+      return { main: ss, fraction: `.${String(Math.floor(ms)).padStart(3, "0")}` };
     case "frames": {
-      const f = Math.floor((ms / 1000) * (fps || 30));
+      const f = getFrameFromSubsecondMs(ms, fps || 30);
       return { main: ss, fraction: ` [f:${String(f).padStart(2, "0")}]` };
     }
     default:
