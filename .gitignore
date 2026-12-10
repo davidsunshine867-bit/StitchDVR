@@ -6,3 +6,9 @@ coverage/
 *.log
 .env*
 !.env.example
+
+node_modules
+dist
+src-tauri/target
+
+src-tauri/binaries/*.exe
