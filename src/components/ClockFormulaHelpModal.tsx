@@ -157,7 +157,11 @@ export function parseCustomFormula(
   const cs2 = String(Math.floor(rawMs / 10)).padStart(2, "0");
   const d1 = String(Math.floor(rawMs / 100));
 
-  const frameNum = String(Math.floor((rawMs / 1000) * validFps)).padStart(2, "0");
+  const exactMs = Math.max(0, timestamp - Math.floor(timestamp / 1000) * 1000);
+  const frameDurationMs = 1000 / validFps;
+  const maxFrame = Math.max(1, Math.round(validFps) - 1);
+  const frameIndex = Math.min(maxFrame, Math.max(0, Math.floor((exactMs + Math.min(0.05, frameDurationMs * 0.05)) / frameDurationMs)));
+  const frameNum = String(frameIndex).padStart(2, "0");
   const ampmUpper = rawHours >= 12 ? "PM" : "AM";
   const ampmLower = rawHours >= 12 ? "pm" : "am";
 

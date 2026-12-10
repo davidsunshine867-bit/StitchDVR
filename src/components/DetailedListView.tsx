@@ -16,6 +16,9 @@ import {
   invalidateThumbnailCount,
   isUiBusy,
   isMouseMoving,
+  getMouseIdleRemainingMs,
+  MOUSE_IDLE_HALT_MS,
+  isBackgroundProcessingPaused,
 } from '../utils';
 import {
   Search,
@@ -154,47 +157,75 @@ const FileFilmstripBar: React.FC<FileFilmstripBarProps> = ({
       return;
     }
 
-    // Keep UI and active playback as Priority 1; defer non-active list filmstrips while playing or moving mouse
-    const isActivelyPlayingOther =
-      ThumbnailPrioritization.isPlaying &&
-      ThumbnailPrioritization.activeVideo?.id !== video.id;
-    if ((!isPic && isActivelyPlayingOther) || (!isPic && (isUiBusy() || isMouseMoving(850)))) {
-      return;
-    }
-
-    if (pendingListFilmstripIds.has(video.id)) return;
-    pendingListFilmstripIds.add(video.id);
-
     let cancelled = false;
-    const run = async () => {
-      try {
-        if (isPic) {
-          const url = await generateThumb(video.file, 1, undefined, 'visible');
-          if (url) {
-            thumbnailCache.set(video.id, url);
-            invalidateThumbnailCount();
-            if (!cancelled) setStripUrl(url);
-            window.dispatchEvent(new CustomEvent('thumb-generated', { detail: { id: video.id, videoId: video.id, url } }));
-          }
-        } else {
-          const isCurrentActive = ThumbnailPrioritization.activeVideo?.id === video.id;
-          const url = await generateFilmstrip(video.file, 6, video.startTime || 0, undefined, undefined, isCurrentActive);
-          if (url) {
-            filmstripCache.set(video.id, url);
-            invalidateThumbnailCount();
-            if (!cancelled) setStripUrl(url);
-            window.dispatchEvent(new CustomEvent('filmstrip-generated', { detail: { id: video.id } }));
-          }
-        }
-      } catch {
-        // Ignore transient decode failure
-      } finally {
-        pendingListFilmstripIds.delete(video.id);
-      }
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleRetry = (delayMs: number) => {
+      if (cancelled || retryTimer !== null) return;
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        if (!cancelled) attemptLoad();
+      }, delayMs);
     };
-    run();
+
+    const attemptLoad = () => {
+      if (cancelled) return;
+      if (isBackgroundProcessingPaused()) {
+        scheduleRetry(400);
+        return;
+      }
+
+      // Keep UI and active playback as Priority 1; defer non-active list filmstrips while moving mouse (< 500ms idle) or playing
+      const isActivelyPlayingOther =
+        ThumbnailPrioritization.isPlaying &&
+        ThumbnailPrioritization.activeVideo?.id !== video.id;
+      if (!isPic && isActivelyPlayingOther) {
+        return;
+      }
+      if (!isPic && (isUiBusy() || isMouseMoving(MOUSE_IDLE_HALT_MS))) {
+        scheduleRetry(Math.max(80, getMouseIdleRemainingMs(MOUSE_IDLE_HALT_MS) + 25));
+        return;
+      }
+
+      if (pendingListFilmstripIds.has(video.id)) return;
+      pendingListFilmstripIds.add(video.id);
+
+      const run = async () => {
+        try {
+          if (isPic) {
+            const url = await generateThumb(video.file, 1, undefined, 'visible');
+            if (url) {
+              thumbnailCache.set(video.id, url);
+              invalidateThumbnailCount();
+              if (!cancelled) setStripUrl(url);
+              window.dispatchEvent(new CustomEvent('thumb-generated', { detail: { id: video.id, videoId: video.id, url } }));
+            }
+          } else {
+            const isCurrentActive = ThumbnailPrioritization.activeVideo?.id === video.id;
+            const url = await generateFilmstrip(video.file, 6, video.startTime || 0, undefined, undefined, isCurrentActive);
+            if (url) {
+              filmstripCache.set(video.id, url);
+              invalidateThumbnailCount();
+              if (!cancelled) setStripUrl(url);
+              window.dispatchEvent(new CustomEvent('filmstrip-generated', { detail: { id: video.id } }));
+            }
+          }
+        } catch {
+          // Ignore transient decode failure
+        } finally {
+          pendingListFilmstripIds.delete(video.id);
+        }
+      };
+      void run();
+    };
+
+    attemptLoad();
     return () => {
       cancelled = true;
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
     };
   }, [isInView, video.id, video.file, video.startTime, isPic, stripUrl, playbackPausedTick]);
 
