@@ -28,7 +28,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { VideoFile } from '../types';
-import { DISPLAY_VERSION } from '../config/version';
+import { useAppVersion } from '../config/version';
 import {
   formatBytes,
   formatDuration,
@@ -99,6 +99,7 @@ export default function SessionManager({
   activeAlbum,
   allAlbums = [],
 }: SessionManagerProps) {
+  const { displayVersion: appDisplayVersion } = useAppVersion();
   // Delete confirm modal state
   const [deleteModalState, setDeleteModalState] = useState<{
     isOpen: boolean;
@@ -558,7 +559,7 @@ export default function SessionManager({
   const handleExportFavorites = () => {
     const data = {
       app: 'StitchDVR',
-      version: DISPLAY_VERSION,
+      version: appDisplayVersion,
       exportTime: new Date().toISOString(),
       favoriteSessions: favorites,
       categories,
@@ -567,7 +568,7 @@ export default function SessionManager({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `stitch-favorite-sessions-${DISPLAY_VERSION}-${Date.now()}.json`;
+    a.download = `stitch-favorite-sessions-${appDisplayVersion}-${Date.now()}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -727,7 +728,7 @@ export default function SessionManager({
             type="button"
             onClick={handleExportFavorites}
             className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white border border-zinc-700 transition-colors flex items-center gap-1 text-xs cursor-pointer active:scale-95"
-            title={`Export Favourites JSON (${DISPLAY_VERSION})`}
+            title={`Export Favourites JSON (${appDisplayVersion})`}
           >
             <Download className="w-3.5 h-3.5" />
             <span className="hidden sm:inline text-[11px]">Export</span>

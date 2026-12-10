@@ -1,7 +1,7 @@
 // Stitch DVR Central Diagnostics and Fail-Safe Telemetry Engine
 // Captures system errors, jump telemetry, playback state, advanced playback tracing, and background refiner diagnostics
 import { safeLocalStorage, safeCopyToClipboard } from "./utils";
-import { DISPLAY_VERSION } from "./config/version";
+import { getCurrentDisplayVersion } from "./config/version";
 
 export type DiagnosticLevel = "INFO" | "WARN" | "ERROR" | "SUCCESS";
 
@@ -284,7 +284,7 @@ export function generateDiagnosticReport(appContext?: {
   let report = `=======================================================\n`;
   report += ` STITCH DVR SYSTEM DIAGNOSTIC REPORT\n`;
   report += ` Generated: ${now.toISOString()} (${now.toLocaleString()})\n`;
-  report += ` App Version: ${appContext?.version || DISPLAY_VERSION}\n`;
+  report += ` App Version: ${appContext?.version || getCurrentDisplayVersion()}\n`;
   report += ` Status: ${errors.length} Error(s), ${warnings.length} Warning(s), ${diagnosticLogs.length} Total Events\n`;
   report += ` User Agent: ${typeof navigator !== "undefined" ? navigator.userAgent : "N/A"}\n`;
   report += `=======================================================\n\n`;
@@ -343,7 +343,7 @@ export function generateAdvancedDiagnosticReport(appContext?: {
   let text = `================================================================================\n`;
   text += ` STITCH DVR - ADVANCED PLAYBACK & TRANSITION DIAGNOSTIC TRACE\n`;
   text += ` Generated At : ${now.toISOString()} (${now.toLocaleString()})\n`;
-  text += ` App Version  : ${appContext?.version || DISPLAY_VERSION}\n`;
+  text += ` App Version  : ${appContext?.version || getCurrentDisplayVersion()}\n`;
   text += ` Log Buffer   : ${allEvents.length} Events captured (${(advancedDiagCurrentBytes / 1024).toFixed(1)} KB / ${(advancedDiagMaxBytes / (1024 * 1024)).toFixed(2)} MB max)\n`;
   text += ` Auto-Stopped : ${advancedDiagAutoStopped ? "YES (Target limit reached to prevent memory overflow)" : "NO (Actively recording)"}\n`;
   text += ` User Agent   : ${typeof navigator !== "undefined" ? navigator.userAgent : "N/A"}\n`;

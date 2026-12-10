@@ -106,6 +106,9 @@ import {
   getDaypartMeta,
   markUiActivity,
   notifyPlaybackTransition,
+  notifyActiveVideoInteraction,
+  isActiveVideoFilmstripHeldOff,
+  getActiveVideoFilmstripHoldRemainingMs,
   pumpVideoThumbQueue,
   invalidateThumbnailCount,
   isUiBusy,
@@ -773,26 +776,58 @@ export default function UnifiedPlayer({
     }
   };
 
-  // Calculate continuous timeline map
+  // Calculate continuous timeline map with O(1) id lookup
   const continuousMap = useMemo(() => {
     let accumulated = 0;
+    const blockById = new Map<string, (typeof sortedVideos)[number] & { contigStart: number; contigEnd: number }>();
     const blocks = sortedVideos.map((v) => {
       const start = accumulated;
       const durationMsLocal = v.duration * 1000;
       accumulated += durationMsLocal;
-      return {
+      const block = {
         ...v,
         contigStart: start,
         contigEnd: accumulated,
       };
+      if (v.id) blockById.set(v.id, block);
+      return block;
     });
-    return { blocks, totalContig: accumulated };
+    return { blocks, blockById, totalContig: accumulated };
   }, [sortedVideos]);
+
+  const findContigBlockBinarySearch = useCallback(
+    (targetContig: number) => {
+      const blocks = continuousMap.blocks;
+      const len = blocks.length;
+      if (len === 0) return null;
+      if (targetContig <= 0) return blocks[0];
+      if (targetContig >= continuousMap.totalContig) return blocks[len - 1];
+      let low = 0;
+      let high = len - 1;
+      let iter = 0;
+      while (low <= high && iter++ < 64) {
+        const mid = (low + high) >>> 1;
+        const b = blocks[mid];
+        if (targetContig >= b.contigStart && (targetContig < b.contigEnd || mid === len - 1)) {
+          return b;
+        }
+        if (targetContig < b.contigStart) {
+          high = mid - 1;
+        } else {
+          low = mid + 1;
+        }
+      }
+      if (high < 0) return blocks[0];
+      if (low >= len) return blocks[len - 1];
+      return blocks[Math.max(0, Math.min(len - 1, high))];
+    },
+    [continuousMap],
+  );
 
   const getCurrentContigTimeMs = useCallback(() => {
     if (continuousMap.totalContig === 0) return 0;
     if (activeVideo) {
-      const block = continuousMap.blocks.find((b) => b.id === activeVideo.id);
+      const block = continuousMap.blockById.get(activeVideo.id);
       if (block) {
         let timeInside = currentTimestamp - block.startTime;
         timeInside = Math.max(0, Math.min(timeInside, block.duration * 1000));
@@ -803,15 +838,11 @@ export default function UnifiedPlayer({
   }, [continuousMap, activeVideo, currentTimestamp]);
 
   const getGlobalTimeFromContig = useCallback((targetContig: number) => {
-    let block = continuousMap.blocks.find(b => b.contigStart <= targetContig && b.contigEnd > targetContig);
-    if (!block) {
-      if (targetContig <= 0 && continuousMap.blocks.length > 0) block = continuousMap.blocks[0];
-      else if (continuousMap.blocks.length > 0) block = continuousMap.blocks[continuousMap.blocks.length - 1];
-      else return null;
-    }
+    const block = findContigBlockBinarySearch(targetContig);
+    if (!block) return null;
     const timeInside = targetContig - block.contigStart;
     return block.startTime + timeInside;
-  }, [continuousMap]);
+  }, [findContigBlockBinarySearch]);
 
   const lastManualScrubTimeRef = useRef<number | null>(null);
   const lastManualScrubSetTimeRef = useRef<number>(0);
@@ -2569,6 +2600,8 @@ export default function UnifiedPlayer({
   }, [scrubState, isPlaying]);
 
   const hoverVideoRef = useRef<HTMLVideoElement>(null);
+  const pendingHoverSeekRef = useRef<{ videoId: string; targetSec: number } | null>(null);
+  const lastHoverFocusUpdateRef = useRef<number>(0);
   const [hoverVideoLoading, setHoverVideoLoading] = useState(true);
   const objectUrlCacheRef = useRef<Map<File, string>>(new Map());
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
@@ -3446,32 +3479,138 @@ export default function UnifiedPlayer({
       });
   }, [getBlockThumbnail, resolveVideoFile, queueThumbStateUpdate]);
 
-  // Synchronize prioritization queues on block layout update
+  const requestImmediateHoverThumbnail = useCallback((b: any, offsetSec?: number) => {
+    if (!b || !hoverPreviewEn) return;
+    if (getBlockThumbnail(b)) return;
+    const targetId = b.id || b.originalId;
+    if (!targetId || generatingThumbIdsRef.current.has(targetId) || (b.id && generatingThumbIdsRef.current.has(b.id))) return;
+
+    const resolved = resolveVideoFile(b);
+    const targetFile = b.file || b.originalVideo?.file || (b.clusterVideos && b.clusterVideos.find((cv: any) => cv?.file)?.file) || resolved?.file;
+    if (!targetFile) return;
+
+    generatingThumbIdsRef.current.add(targetId);
+    if (b.id) generatingThumbIdsRef.current.add(b.id);
+    const seekSec = offsetSec !== undefined && offsetSec >= 0 ? offsetSec : (b.seekTimeSeconds !== undefined ? b.seekTimeSeconds : 0.2);
+    generateThumb(targetFile, 1, seekSec, "immediate")
+      .then((dataUrl) => {
+        generatingThumbIdsRef.current.delete(targetId);
+        if (b.id) generatingThumbIdsRef.current.delete(b.id);
+        if (dataUrl && dataUrl.length > 20) {
+          thumbnailCache.set(targetId, dataUrl);
+          if (b.id) thumbnailCache.set(b.id, dataUrl);
+          if (b.originalId) thumbnailCache.set(b.originalId, dataUrl);
+          if (resolved?.id) thumbnailCache.set(resolved.id, dataUrl);
+          thumbnailStageMap.set(targetId, 1);
+          if (b.id) thumbnailStageMap.set(b.id, 1);
+          if (b.originalId) thumbnailStageMap.set(b.originalId, 1);
+          if (resolved?.id) thumbnailStageMap.set(resolved.id, 1);
+          thumbnailFailCountMap.delete(targetId);
+          if (b.id) thumbnailFailCountMap.delete(b.id);
+          if (b.originalId) thumbnailFailCountMap.delete(b.originalId);
+          if (resolved?.id) thumbnailFailCountMap.delete(resolved.id);
+          invalidateThumbnailCount();
+
+          const batch: Record<string, string> = { [targetId]: dataUrl };
+          if (b.id) batch[b.id] = dataUrl;
+          if (b.originalId) batch[b.originalId] = dataUrl;
+          if (resolved?.id) batch[resolved.id] = dataUrl;
+          queueThumbStateUpdate(batch);
+        }
+      })
+      .catch(() => {
+        generatingThumbIdsRef.current.delete(targetId);
+        if (b.id) generatingThumbIdsRef.current.delete(b.id);
+      });
+  }, [hoverPreviewEn, getBlockThumbnail, resolveVideoFile, queueThumbStateUpdate]);
+
+  // Note: visible-only scrub bar prioritization happens after shouldAutoHideControls is defined below (around line 5450).
+  // Keep only the hover-independent zoom-slice warm timer trigger helper ref here.
+  const zoomRebuildTimerRefHook = true;
+  void zoomRebuildTimerRefHook;
+
+  // Synchronize prioritization queues strictly for rendered/visible bars:
   useEffect(() => {
+    const scrubBarsHiddenNow =
+      !isActive ||
+      isPlayerLocked ||
+      !coreTimelineConstruction ||
+      (!isMobileView && !isScrubBarPinned && !isMouseMovingFullscreen && scrubState === null && !isDraggingLowerPanel && activeGripResize === null && !isGrowthChartOverlayOpen && !hasActivePlayerMenuStateFallback());
+
+    function hasActivePlayerMenuStateFallback() {
+      return (
+        isPicturePopoverOpen ||
+        isAdvancedStudioOpen ||
+        isNewFlagModalOpen ||
+        showCustomRangeModal ||
+        contextMenu !== null ||
+        showCastDashboard ||
+        showLockSetupModal ||
+        isClockMenuOpen ||
+        isAgeClockMenuOpen ||
+        isStopwatchMenuOpen ||
+        isGrowthChartMenuOpen
+      );
+    }
+
+    const activeFilmstripShown = !scrubBarsHiddenNow && (scrubBarMode === "detailed" || scrubBarMode === "advanced" || scrubBarMode === "compact" || scrubBarMode === "minimal");
+    ThumbnailPrioritization.activeFilmstripVisible = activeFilmstripShown;
+
+    if (scrubBarsHiddenNow) {
+      ThumbnailPrioritization.visibleVideos = [];
+      ThumbnailPrioritization.syncVisiblePriorityIds([]);
+      ThumbnailPrioritization.activeVideo = activeVideo;
+      if (zoomRebuildTimerRef.current) {
+        clearTimeout(zoomRebuildTimerRef.current);
+        zoomRebuildTimerRef.current = null;
+      }
+      return;
+    }
+
     const visibleMap = new Map<string, any>();
-    renderableContinuousBlocks.forEach((b) => {
-      if (b.id) visibleMap.set(b.id, b);
-      if (b.originalId) ThumbnailPrioritization.userPriorityIds.add(b.originalId);
-      if (b.id) ThumbnailPrioritization.userPriorityIds.add(b.id);
-      if (b.clusterVideos && Array.isArray(b.clusterVideos)) {
-        b.clusterVideos.forEach((cv: any) => {
-          if (cv.id) ThumbnailPrioritization.userPriorityIds.add(cv.id);
-        });
-      }
-      if (!isPlaying && scrubStateRef.current === null) {
-        ensureBlockThumbnail(b);
-      }
-    });
-    renderableGlobalBlocks.forEach((b) => {
-      if (b.id) visibleMap.set(b.id, b);
-      if (b.id) ThumbnailPrioritization.userPriorityIds.add(b.id);
-    });
+    const visiblePriorityIds = new Set<string>();
+    const isContinuousVisible = scrubBarMode !== "basic" && continuousMap.totalContig > 0;
+    const isGlobalVisible = scrubBarMode === "detailed" || scrubBarMode === "advanced";
+
+    if (isContinuousVisible) {
+      renderableContinuousBlocks.forEach((b) => {
+        if (b.id) {
+          visibleMap.set(b.id, b);
+          visiblePriorityIds.add(b.id);
+        }
+        if (b.originalId) visiblePriorityIds.add(b.originalId);
+        if (b.clusterVideos && Array.isArray(b.clusterVideos) && b.clusterVideos[0]?.id) {
+          visiblePriorityIds.add(b.clusterVideos[0].id);
+        }
+        if (!isPlaying && scrubStateRef.current === null) {
+          ensureBlockThumbnail(b);
+        }
+      });
+    }
+
+    if (isGlobalVisible) {
+      renderableGlobalBlocks.forEach((b) => {
+        // Only prioritize Album Scrub blocks that actually display a thumbnail (>= 5% width)
+        if ((b.widthPct ?? 0) >= 5) {
+          if (b.id) {
+            visibleMap.set(b.id, b);
+            visiblePriorityIds.add(b.id);
+          }
+          if (b.originalId) visiblePriorityIds.add(b.originalId);
+        }
+      });
+    }
+
     if (activeVideo && activeVideo.id) {
       visibleMap.set(activeVideo.id, activeVideo);
-      ThumbnailPrioritization.userPriorityIds.add(activeVideo.id);
+      visiblePriorityIds.add(activeVideo.id);
     }
-    const visibleArr = Array.from(visibleMap.values());
-    ThumbnailPrioritization.visibleVideos = visibleArr;
+    if (ThumbnailPrioritization.hoveredVideo?.id) {
+      visiblePriorityIds.add(ThumbnailPrioritization.hoveredVideo.id);
+    }
+
+    ThumbnailPrioritization.visibleVideos = Array.from(visibleMap.values());
+    ThumbnailPrioritization.syncVisiblePriorityIds(visiblePriorityIds);
     ThumbnailPrioritization.activeVideo = activeVideo;
 
     // Clear any previous debounce timer for zoom slices
@@ -3483,7 +3622,7 @@ export default function UnifiedPlayer({
     const currentZoom = continuousZoomStateRef.current;
     const isZoomed = currentZoom !== null && zoomSliderRef.current > 0;
 
-    if (isZoomed && renderableContinuousBlocks.length > 0 && !isPlaying) {
+    if (isContinuousVisible && isZoomed && renderableContinuousBlocks.length > 0 && !isPlaying) {
       zoomRebuildTimerRef.current = setTimeout(() => {
         if (isPlayingRef.current || scrubStateRef.current !== null) {
           return;
@@ -3536,7 +3675,28 @@ export default function UnifiedPlayer({
         clearTimeout(zoomRebuildTimerRef.current);
       }
     };
-  }, [continuousZoomState, zoomSlider, renderableContinuousBlocks, renderableGlobalBlocks, activeVideo, ensureBlockThumbnail, isPlaying, queueThumbStateUpdate]);
+  }, [
+    continuousZoomState,
+    zoomSlider,
+    renderableContinuousBlocks,
+    renderableGlobalBlocks,
+    activeVideo,
+    ensureBlockThumbnail,
+    isPlaying,
+    queueThumbStateUpdate,
+    isActive,
+    isPlayerLocked,
+    coreTimelineConstruction,
+    isMobileView,
+    isScrubBarPinned,
+    isMouseMovingFullscreen,
+    scrubState,
+    isDraggingLowerPanel,
+    activeGripResize,
+    isGrowthChartOverlayOpen,
+    scrubBarMode,
+    continuousMap.totalContig,
+  ]);
 
   const navigationTargets = useMemo(() => {
     const list = allVideos || videos;
@@ -3688,8 +3848,32 @@ export default function UnifiedPlayer({
     [sortedVideos, getClosestVideoBinarySearch],
   );
 
+  const pendingDragSeekRef = useRef<{ videoId: string; targetSec: number } | null>(null);
+
+  const seekVideoInstantOrCoalesce = useCallback(
+    (videoId: string, desiredSec: number, forceImmediate: boolean = false) => {
+      const el = videoRef.current;
+      if (!el || el.dataset.videoId !== videoId || el.readyState < 1) {
+        pendingDragSeekRef.current = { videoId, targetSec: desiredSec };
+        return;
+      }
+      if (Math.abs(el.currentTime - desiredSec) <= 0.005) {
+        pendingDragSeekRef.current = null;
+        return;
+      }
+      if (!el.seeking || forceImmediate) {
+        pendingDragSeekRef.current = null;
+        el.currentTime = desiredSec;
+      } else {
+        // Decoder is actively seeking mid-drag: coalesce to the newest target without aborting in-flight seek
+        pendingDragSeekRef.current = { videoId, targetSec: desiredSec };
+      }
+    },
+    [],
+  );
+
   const applyScrubTime = useCallback(
-    (barType: "active" | "continuous" | "global", pct: number) => {
+    (barType: "active" | "continuous" | "global", pct: number, forceImmediate: boolean = false) => {
       // Clear any pending jump seek verification immediately when user scrubs
       pendingVideoSeekRef.current = null;
       pendingJumpRef.current = null;
@@ -3697,6 +3881,7 @@ export default function UnifiedPlayer({
         clearTimeout(seekVerificationTimerRef.current);
         seekVerificationTimerRef.current = null;
       }
+      notifyActiveVideoInteraction(500);
 
       if (barType === "active" && activeVideo) {
         const quantizedPct = Math.round(pct * 4000) / 4000;
@@ -3734,11 +3919,7 @@ export default function UnifiedPlayer({
 
           const baseOffset = (matchedSeg as any)?.flagStartOffsetSec || 0;
           const desiredSec = baseOffset + offsetInSegSec;
-          if (videoRef.current && videoRef.current.dataset.videoId === matchedSeg.id && videoRef.current.readyState >= 1) {
-            if (Math.abs(videoRef.current.currentTime - desiredSec) > 0.005) {
-              videoRef.current.currentTime = desiredSec;
-            }
-          }
+          seekVideoInstantOrCoalesce(matchedSeg.id, desiredSec, forceImmediate);
         } else {
           const maxOffsetMs = Math.max(0, activeVideo.duration * 1000 - 150);
           const targetOffsetMs = Math.max(
@@ -3753,42 +3934,14 @@ export default function UnifiedPlayer({
 
           const baseOffset = (activeVideo as any)?.flagStartOffsetSec || 0;
           const desiredSec = baseOffset + targetOffsetMs / 1000;
-          if (videoRef.current && videoRef.current.dataset.videoId === activeVideo.id && videoRef.current.readyState >= 1) {
-            if (Math.abs(videoRef.current.currentTime - desiredSec) > 0.005) {
-              videoRef.current.currentTime = desiredSec;
-            }
-          }
+          seekVideoInstantOrCoalesce(activeVideo.id, desiredSec, forceImmediate);
         }
       } else if (barType === "continuous") {
         const quantizedPct = Math.round(pct * 4000) / 4000;
         const viewContigStart = continuousZoomStateRef.current ? continuousZoomStateRef.current.startContig : 0;
         const viewContigSpan = continuousZoomStateRef.current ? continuousZoomStateRef.current.spanContig : continuousMap.totalContig;
         const targetContigTime = Math.max(0, Math.min(continuousMap.totalContig, viewContigStart + Math.max(0, Math.min(1, quantizedPct)) * viewContigSpan));
-        // Binary search for block in continuousMap.blocks
-        let block: any = null;
-        let low = 0;
-        let high = continuousMap.blocks.length - 1;
-        let bsIter = 0;
-        while (low <= high && bsIter++ < 100) {
-          const mid = Math.floor((low + high) / 2);
-          const b = continuousMap.blocks[mid];
-          if (
-            targetContigTime >= b.contigStart &&
-            targetContigTime <= b.contigEnd
-          ) {
-            block = b;
-            break;
-          } else if (targetContigTime < b.contigStart) {
-            high = mid - 1;
-          } else {
-            low = mid + 1;
-          }
-        }
-        if (!block && continuousMap.blocks.length > 0) {
-          if (high < 0) block = continuousMap.blocks[0];
-          else if (low >= continuousMap.blocks.length) block = continuousMap.blocks[continuousMap.blocks.length - 1];
-          else block = continuousMap.blocks[Math.max(0, Math.min(continuousMap.blocks.length - 1, high))];
-        }
+        const block = findContigBlockBinarySearch(targetContigTime);
 
         if (block) {
           const offset = Math.max(0, targetContigTime - block.contigStart);
@@ -3803,11 +3956,7 @@ export default function UnifiedPlayer({
 
           const baseOffset = (block as any)?.flagStartOffsetSec || 0;
           const desiredSec = baseOffset + safeOffset / 1000;
-          if (videoRef.current && videoRef.current.dataset.videoId === block.id && videoRef.current.readyState >= 1) {
-            if (Math.abs(videoRef.current.currentTime - desiredSec) > 0.005) {
-              videoRef.current.currentTime = desiredSec;
-            }
-          }
+          seekVideoInstantOrCoalesce(block.id, desiredSec, forceImmediate);
         }
       } else if (barType === "global") {
         const quantizedPct = Math.round(pct * 4000) / 4000;
@@ -3823,22 +3972,21 @@ export default function UnifiedPlayer({
           setActiveVideoId(snappedVid.id);
           const baseOffset = (snappedVid as any)?.flagStartOffsetSec || 0;
           const desiredSec = Math.max(0, baseOffset + (snappedTime - snappedVid.startTime) / 1000);
-          if (videoRef.current && videoRef.current.dataset.videoId === snappedVid.id && videoRef.current.readyState >= 1) {
-            if (Math.abs(videoRef.current.currentTime - desiredSec) > 0.005) {
-              videoRef.current.currentTime = desiredSec;
-            }
-          }
+          seekVideoInstantOrCoalesce(snappedVid.id, desiredSec, forceImmediate);
         }
       }
     },
     [
       activeVideo,
-      continuousMap,
+      sortedVideos,
+      continuousMap.totalContig,
+      findContigBlockBinarySearch,
       timeRangeStart,
       durationMs,
       setLastManualScrubTime,
       getClosestValidTimestamp,
       getClosestVideoBinarySearch,
+      seekVideoInstantOrCoalesce,
     ],
   );
 
@@ -3917,7 +4065,7 @@ export default function UnifiedPlayer({
       holdEngaged: false,
     });
 
-    // Tag clicked video and 3 in front (+3) and 3 behind (-3) for priority thumbnail generation
+    // Tag clicked video for immediate thumbnail rendering
     let clickedVid: VideoFile | null = hoverState?.video || null;
     if (!clickedVid) {
       if (barType === "active") clickedVid = activeVideo;
@@ -3925,18 +4073,18 @@ export default function UnifiedPlayer({
         const viewContigStart = continuousZoomStateRef.current ? continuousZoomStateRef.current.startContig : 0;
         const viewContigSpan = continuousZoomStateRef.current ? continuousZoomStateRef.current.spanContig : continuousMap.totalContig;
         const targetContigTime = Math.max(0, viewContigStart + pct * viewContigSpan);
-        const block = continuousMap.blocks.find(b => targetContigTime >= b.contigStart && targetContigTime <= b.contigEnd);
+        const block = findContigBlockBinarySearch(targetContigTime);
         if (block) clickedVid = block as VideoFile;
       } else if (barType === "global") {
         const targetTime = timeRangeStart + pct * durationMs;
         clickedVid = getClosestVideoBinarySearch(targetTime);
       }
     }
-    if (clickedVid && videos && videos.length > 0) {
-      ThumbnailPrioritization.tagPriorityRange(videos, clickedVid, 3);
+    if (clickedVid?.id) {
+      ThumbnailPrioritization.tagPriorityId(clickedVid.id);
     }
 
-    applyScrubTime(barType, pct);
+    applyScrubTime(barType, pct, true);
   };
 
   const scrubStateRef = useRef(scrubState);
@@ -4092,22 +4240,20 @@ export default function UnifiedPlayer({
        pct = (rowIndex + rawPct) / footageScrubRows;
     }
 
+    const updateHoverFocusThrottled = (t: number) => {
+      const nowMs = performance.now();
+      if (nowMs - lastHoverFocusUpdateRef.current >= 75) {
+        lastHoverFocusUpdateRef.current = nowMs;
+        setGlobalFocusTime(t);
+      }
+    };
+
     if (barType === "continuous") {
       const viewContigStart = continuousZoomStateRef.current ? continuousZoomStateRef.current.startContig : 0;
       const viewContigSpan = continuousZoomStateRef.current ? continuousZoomStateRef.current.spanContig : continuousMap.totalContig;
       const targetContigTime = Math.max(0, viewContigStart + pct * viewContigSpan);
 
-      const foundIdx = renderableContinuousBlocks.findIndex(
-        (b) => targetContigTime >= b.contigStart && targetContigTime <= b.contigEnd
-      );
-      if (foundIdx !== -1) {
-        hoveredZoomIndexRef.current = foundIdx;
-      }
-
-      const block = continuousMap.blocks.find(
-        (b) =>
-          targetContigTime >= b.contigStart && targetContigTime <= b.contigEnd,
-      );
+      const block = findContigBlockBinarySearch(targetContigTime);
       if (block) {
         const offset = targetContigTime - block.contigStart;
         setHoverState({
@@ -4116,7 +4262,8 @@ export default function UnifiedPlayer({
           time: block.startTime + offset,
           video: block as VideoFile,
         });
-        setGlobalFocusTime(block.startTime + offset);
+        updateHoverFocusThrottled(block.startTime + offset);
+        requestImmediateHoverThumbnail(block, Math.max(0.1, offset / 1000));
       } else {
         setHoverState(null);
       }
@@ -4130,7 +4277,8 @@ export default function UnifiedPlayer({
           time: hoverTime,
           video: hoverVideo,
         });
-        setGlobalFocusTime(hoverTime);
+        updateHoverFocusThrottled(hoverTime);
+        requestImmediateHoverThumbnail(hoverVideo, Math.max(0.1, (hoverTime - hoverVideo.startTime) / 1000));
       } else {
         setHoverState(null);
       }
@@ -4158,7 +4306,8 @@ export default function UnifiedPlayer({
           time: hoverTime,
           video: matchedSeg,
         });
-        setGlobalFocusTime(hoverTime);
+        updateHoverFocusThrottled(hoverTime);
+        requestImmediateHoverThumbnail(matchedSeg, Math.max(0.1, offsetInSegSec));
       } else {
         const hoverTime =
           activeVideo.startTime + pct * activeVideo.duration * 1000;
@@ -4168,7 +4317,8 @@ export default function UnifiedPlayer({
           time: hoverTime,
           video: activeVideo,
         });
-        setGlobalFocusTime(hoverTime);
+        updateHoverFocusThrottled(hoverTime);
+        requestImmediateHoverThumbnail(activeVideo, Math.max(0.1, pct * activeVideo.duration));
       }
     }
   };
@@ -4411,6 +4561,7 @@ export default function UnifiedPlayer({
       
       const shouldAutoPlay = isActive && (pending.autoPlay !== undefined ? pending.autoPlay : !startPaused);
       markUiActivity(300);
+      notifyActiveVideoInteraction(500);
       if (shouldAutoPlay) {
         notifyPlaybackTransition(650);
       }
@@ -4900,7 +5051,7 @@ export default function UnifiedPlayer({
   const getCurrentContigPct = () => {
     if (continuousMap.totalContig === 0) return 0;
     if (activeVideo) {
-      const block = continuousMap.blocks.find((b) => b.id === activeVideo.id);
+      const block = continuousMap.blockById.get(activeVideo.id);
       if (block) {
         let timeInside = currentTimestamp - block.startTime;
         timeInside = Math.max(0, Math.min(timeInside, block.duration * 1000));
@@ -4934,42 +5085,21 @@ export default function UnifiedPlayer({
       const vidId = targetVideoId || el.dataset.videoId || "";
       if (el.dataset.videoId && vidId && el.dataset.videoId !== vidId) return;
 
-      if (!el.seeking && wheelSeekQueueRef.current.length === 0) {
+      if (!el.seeking) {
+        wheelSeekQueueRef.current = [];
         el.currentTime = targetSec;
         return;
       }
 
-      // Keep queued seeks for the current video; if scroll direction reverses mid-scrub,
-      // discard stale opposite-direction targets so reversal feels instantaneous.
-      const prevQueue = wheelSeekQueueRef.current.filter((item) => item.videoId === vidId);
-      const lastItem = prevQueue[prevQueue.length - 1];
-      if (lastItem && lastItem.dir !== dir) {
-        wheelSeekQueueRef.current = [{ videoId: vidId, targetSec, dir }];
-        return;
-      }
-
-      // Avoid duplicate trailing seek to the exact same timestamp
-      if (lastItem && Math.abs(lastItem.targetSec - targetSec) < 0.0005) {
-        return;
-      }
-
-      prevQueue.push({ videoId: vidId, targetSec, dir });
-
-      // Cap backlog cleanly at 6 items by thinning middle frames on slow decoders/fast spins,
-      // showing as many intermediate frames as smoothly as possible while always landing on the exact final frame.
-      const MAX_WHEEL_SEEK_QUEUE = 6;
-      while (prevQueue.length > MAX_WHEEL_SEEK_QUEUE) {
-        // Drop the earliest queued intermediate frame (index 1) while preserving index 0 (next immediate) and the final target
-        prevQueue.splice(1, 1);
-      }
-
-      wheelSeekQueueRef.current = prevQueue;
+      // Coalesce immediately to the single newest wheel target so fast spins never lag behind a multi-frame queue
+      wheelSeekQueueRef.current = [{ videoId: vidId, targetSec, dir }];
     },
     [],
   );
 
   const stepFrame = useCallback((dir: 1 | -1, customFrames?: number) => {
     if (!activeVideo) return;
+    notifyActiveVideoInteraction(500);
     if (isPlaying) {
       setIsPlaying(false);
     }
@@ -5003,7 +5133,7 @@ export default function UnifiedPlayer({
       setCurrentTimestamp(targetTime);
       setGlobalFocusTime(targetTime);
 
-      const block = continuousMap.blocks.find((b) => b.id === activeVideo.id);
+      const block = continuousMap.blockById.get(activeVideo.id);
       if (block && continuousZoomStateRef.current) {
         const timeInside = Math.max(0, Math.min(targetTime - block.startTime, block.duration * 1000));
         const newContig = block.contigStart + timeInside;
@@ -5021,9 +5151,7 @@ export default function UnifiedPlayer({
       // Cross boundary step using continuous map
       const currentContig = getCurrentContigTimeMs();
       const targetContig = Math.max(0, Math.min(continuousMap.totalContig, currentContig + frameMs * dir * framesToStep));
-      const block = continuousMap.blocks.find(
-        (b) => targetContig >= b.contigStart && targetContig <= b.contigEnd,
-      );
+      const block = findContigBlockBinarySearch(targetContig);
       if (block) {
         const offset = targetContig - block.contigStart;
         const safeOffset = Math.max(0, Math.min(block.duration * 1000 - 150, offset));
@@ -5047,17 +5175,20 @@ export default function UnifiedPlayer({
         }
       }
     }
-  }, [activeVideo, isPlaying, continuousMap, getCurrentContigTimeMs, setLastManualScrubTime, scrubSpeedMode, scrubFrameCount]);
+  }, [activeVideo, isPlaying, continuousMap, findContigBlockBinarySearch, getCurrentContigTimeMs, setLastManualScrubTime, scrubSpeedMode, scrubFrameCount, performFastVideoSeek]);
 
   const handleSkip = (dir: 1 | -1) => {
     if (!activeVideo) return;
+    notifyActiveVideoInteraction(500);
     const currentIndex = videos.findIndex((v) => v.id === activeVideo.id);
     if (currentIndex === -1) return;
 
+    let nextActiveId = activeVideo.id;
     let targetTime = 0;
     if (dir === 1) {
       if (currentIndex < videos.length - 1) {
         const nextV = videos[currentIndex + 1];
+        nextActiveId = nextV.id;
         setActiveVideoId(nextV.id);
         targetTime = nextV.startTime;
       } else {
@@ -5068,6 +5199,7 @@ export default function UnifiedPlayer({
         targetTime = activeVideo.startTime;
       } else if (currentIndex > 0) {
         const prevVideo = videos[currentIndex - 1];
+        nextActiveId = prevVideo.id;
         setActiveVideoId(prevVideo.id);
         targetTime = Math.max(prevVideo.startTime, prevVideo.startTime + prevVideo.duration * 1000 - 10000);
       } else {
@@ -5077,9 +5209,7 @@ export default function UnifiedPlayer({
     setCurrentTimestamp(targetTime);
 
     if (continuousZoomStateRef.current) {
-      const block = continuousMap.blocks.find(
-        (b) => targetTime >= b.startTime && targetTime <= b.startTime + b.duration * 1000
-      );
+      const block = continuousMap.blockById.get(nextActiveId);
       if (block) {
         const offset = Math.max(0, Math.min(targetTime - block.startTime, block.duration * 1000));
         const newContig = block.contigStart + offset;
@@ -5218,6 +5348,7 @@ export default function UnifiedPlayer({
       }
 
       if (continuousMap.totalContig > 0) {
+        notifyActiveVideoInteraction(500);
         const currentFps = activeVideo?.fps && activeVideo.fps > 0 ? activeVideo.fps : (activeFpsRef.current || 30);
         const currentFrameMs = 1000 / currentFps;
         const isFrameScrub = scrubSpeedMode === "frame" || scrubSpeedMs <= currentFrameMs * 1.5;
@@ -5260,9 +5391,7 @@ export default function UnifiedPlayer({
           targetContig = continuousMap.totalContig;
         }
 
-        const block = continuousMap.blocks.find(
-          (b) => targetContig >= b.contigStart && targetContig <= b.contigEnd,
-        );
+        const block = findContigBlockBinarySearch(targetContig);
         if (block) {
           const offset = targetContig - block.contigStart;
           const videoDurationMs = block.duration * 1000;
@@ -5326,6 +5455,7 @@ export default function UnifiedPlayer({
       activeVideo,
       stepFrame,
       continuousMap,
+      findContigBlockBinarySearch,
       getCurrentContigTimeMs,
       setLastManualScrubTime,
       videoZoom,
@@ -5445,6 +5575,18 @@ export default function UnifiedPlayer({
     !isGrowthChartOverlayOpen &&
     !hasActivePlayerMenu;
 
+  const shouldHideCursor = !isPlayerLocked && shouldAutoHideControls;
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const hideFullscreenCursor =
+      isActive && shouldHideCursor && (isFullscreen || isFullWindow || isExpandedMode);
+    document.documentElement.classList.toggle("stitch-fullscreen-cursor-none", hideFullscreenCursor);
+    return () => {
+      document.documentElement.classList.remove("stitch-fullscreen-cursor-none");
+    };
+  }, [isActive, shouldHideCursor, isFullscreen, isFullWindow, isExpandedMode]);
+
   const registerPlayerActivity = useCallback(() => {
     if (isPlayerLocked) {
       setIsMouseMovingFullscreen(true);
@@ -5492,16 +5634,16 @@ export default function UnifiedPlayer({
         mouseMoveTimeoutRef.current = null;
       }
     };
-  }, [isMobileView, isScrubBarPinned, scrubBarMode, isExpandedMode, registerPlayerActivity]);
+  }, [isMobileView, isScrubBarPinned, scrubBarMode, isExpandedMode, isFullscreen, isFullWindow, registerPlayerActivity]);
 
   useEffect(() => {
     const onFullscreenChange = async () => {
       const active = await isFullscreenActive();
       setIsFullscreen(active);
-      if (!active) {
-        registerPlayerActivity();
-      } else if (isMobileView) {
+      if (isMobileView) {
         setIsMouseMovingFullscreen(true);
+      } else {
+        registerPlayerActivity();
       }
     };
     document.addEventListener("fullscreenchange", onFullscreenChange);
@@ -5531,8 +5673,9 @@ export default function UnifiedPlayer({
   const currentVideoIdRef = useRef<string | null>(null);
   const lastWarmedVideoIdRef = useRef<string | null>(null);
 
-  // Priority 2: Build the active video's filmstrip quickly once UI/playback settles.
-  // Priority 3+: Neighbor filmstrips only warm when paused.
+  // Priority 2: Build ONLY the visible active video's filmstrip after a 500ms hold-off
+  // so opening or clicking around inside a clip remains completely instantaneous.
+  // Surrounding/adjacent videos are NOT eagerly queued.
   useEffect(() => {
     if (!activeVideo) return;
 
@@ -5552,6 +5695,7 @@ export default function UnifiedPlayer({
     lastWarmedVideoIdRef.current = activeVideo.id;
 
     if (isVideoSwitch) {
+      notifyActiveVideoInteraction(500);
       setGlobalFocusTime(activeVideo.startTime);
       if (isPlaying) {
         notifyPlaybackTransition(550);
@@ -5559,77 +5703,56 @@ export default function UnifiedPlayer({
     }
 
     let cancelled = false;
-    const settleDelayMs = isPlaying ? 380 : 40;
-    const timer = setTimeout(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleActiveStrip = (delayMs: number) => {
       if (cancelled) return;
+      timer = setTimeout(() => {
+        if (cancelled) return;
+        const currentPrio = safeLocalStorage.getItem("stitch_dvr_playback_priority") || "high";
+        if (isPlayingRef.current && currentPrio === "ultra") return;
+        if (ThumbnailPrioritization.activeFilmstripVisible === false) return;
 
-      const currentPrio = safeLocalStorage.getItem("stitch_dvr_playback_priority") || "high";
-      if (isPlayingRef.current && currentPrio === "ultra") return;
-
-      if (!filmstripCache.has(activeVideo.id) && !isPhoto(activeVideo.file as any)) {
-        generateFilmstrip(
-          activeVideo.file,
-          8,
-          activeVideo.startTime,
-          undefined,
-          undefined,
-          true
-        ).then((u) => {
-          if (u) {
-            filmstripCache.set(activeVideo.id, u);
-            invalidateThumbnailCount();
-            if (!cancelled && activeVideoRef.current?.id === activeVideo.id) {
-              setActiveFilmstrip(u);
-            }
-            window.dispatchEvent(
-              new CustomEvent("filmstrip-generated", {
-                detail: { id: activeVideo.id },
-              }),
-            );
-          }
-        }).catch(() => {});
-      }
-
-      // Neighbor filmstrips belong on the back burner (paused only)
-      if (!isPlayingRef.current) {
-        const actIdx = videosRef.current.indexOf(activeVideo);
-        const resolvedIdx = actIdx !== -1 ? actIdx : videosRef.current.findIndex((v) => v.id === activeVideo.id);
-        if (resolvedIdx !== -1) {
-          const surroundingIndices = [resolvedIdx - 1, resolvedIdx + 1];
-          for (const sIdx of surroundingIndices) {
-            if (sIdx >= 0 && sIdx < videosRef.current.length) {
-              const sv = videosRef.current[sIdx];
-              if (!filmstripCache.has(sv.id) && !isPhoto(sv.file as any)) {
-                generateFilmstrip(
-                  sv.file,
-                  6,
-                  sv.startTime,
-                  undefined,
-                  undefined,
-                  false
-                ).then((u) => {
-                  if (u) {
-                    filmstripCache.set(sv.id, u);
-                    invalidateThumbnailCount();
-                    window.dispatchEvent(
-                      new CustomEvent("filmstrip-generated", {
-                        detail: { id: sv.id },
-                      }),
-                    );
-                  }
-                }).catch(() => {});
-              }
-            }
-          }
+        // Re-check 500ms hold-off in case user recently clicked/scrubbed/jumped inside this video
+        if (isActiveVideoFilmstripHeldOff() || scrubStateRef.current !== null || isWheelScrubbingActiveRef.current) {
+          scheduleActiveStrip(Math.max(80, getActiveVideoFilmstripHoldRemainingMs()));
+          return;
         }
-      }
-    }, settleDelayMs);
+
+        if (!filmstripCache.has(activeVideo.id) && !isPhoto(activeVideo.file as any)) {
+          generateFilmstrip(
+            activeVideo.file,
+            8,
+            activeVideo.startTime,
+            undefined,
+            undefined,
+            true
+          ).then((u) => {
+            if (u) {
+              filmstripCache.set(activeVideo.id, u);
+              invalidateThumbnailCount();
+              if (!cancelled && activeVideoRef.current?.id === activeVideo.id) {
+                setActiveFilmstrip(u);
+              }
+              window.dispatchEvent(
+                new CustomEvent("filmstrip-generated", {
+                  detail: { id: activeVideo.id },
+                }),
+              );
+            }
+          }).catch(() => {});
+        }
+      }, delayMs);
+    };
+
+    const initialWait = Math.max(500, isVideoSwitch ? 500 : getActiveVideoFilmstripHoldRemainingMs());
+    scheduleActiveStrip(initialWait);
 
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
     };
-  }, [activeVideo?.id, isPlaying]);
+  }, [activeVideo?.id, isPlaying, shouldAutoHideControls, scrubBarMode, isPlayerLocked]);
 
   // Sync cached thumbnails/filmstrips only when the video list changes (never on clip boundary switches)
   useEffect(() => {
@@ -5992,31 +6115,45 @@ export default function UnifiedPlayer({
     setShowCastDashboard(false);
   };
 
-  // Manage hover video loading and seeking
+  // Manage hover video loading and coalesced ultra-fast seeking
   useEffect(() => {
     if (
       hoverState &&
       hoverVideoRef.current &&
       hoverState.video &&
-      hoverState.video.duration > 0
+      hoverState.video.duration > 0 &&
+      !isPhoto(hoverState.video.file as any)
     ) {
       const videoEl = hoverVideoRef.current;
+      const baseOffset = (hoverState.video as any)?.flagStartOffsetSec || 0;
+      const offset = Math.max(0, baseOffset + (hoverState.time - hoverState.video.startTime) / 1000);
       if (videoEl.dataset.videoId !== hoverState.video.id) {
+        pendingHoverSeekRef.current = { videoId: hoverState.video.id, targetSec: offset };
         videoEl.src = getFileUrl(hoverState.video.file);
         videoEl.dataset.videoId = hoverState.video.id;
+        return;
       }
-      const baseOffset = (hoverState.video as any)?.flagStartOffsetSec || 0;
-      const offset = baseOffset + (hoverState.time - hoverState.video.startTime) / 1000;
 
-      // Optimization: only seek if difference is large enough
-      if (Math.abs(videoEl.currentTime - offset) > 0.5) {
-        videoEl.currentTime = offset;
+      if (videoEl.readyState >= 1) {
+        if (!videoEl.seeking) {
+          if (Math.abs(videoEl.currentTime - offset) > 0.12) {
+            pendingHoverSeekRef.current = null;
+            videoEl.currentTime = offset;
+          }
+        } else {
+          pendingHoverSeekRef.current = { videoId: hoverState.video.id, targetSec: offset };
+        }
+      } else {
+        pendingHoverSeekRef.current = { videoId: hoverState.video.id, targetSec: offset };
       }
+    } else if (!hoverState) {
+      pendingHoverSeekRef.current = null;
     }
   }, [hoverState, getFileUrl]);
 
   // Manage main video loading and source switching
   useEffect(() => {
+    let probeDelayTimer: ReturnType<typeof setTimeout> | null = null;
     if (activeVideo) {
       const isPhotoMode = isPhoto(activeVideo.file as unknown as File);
       if (
@@ -6038,20 +6175,27 @@ export default function UnifiedPlayer({
 
         if (!isPhotoMode) {
           const probeVidId = activeVideo.id;
-          probeVideoStreamInfo(activeVideo.file)
-            .then((probe) => {
-              if (currentVideoIdRef.current !== probeVidId) return;
-              activeStreamProbeRef.current = { videoId: probeVidId, probe };
-              setStreamProbeInfo(probe);
-              if (probe) {
-                reportAdvancedDiagnostic(
-                  "INFO",
-                  "STREAM",
-                  `[STREAM-PROBE] "${activeVideo.name}": ${probe.summary}`,
-                );
-              }
-            })
-            .catch(() => {});
+          const probeFile = activeVideo.file;
+          const probeName = activeVideo.name;
+          probeDelayTimer = setTimeout(() => {
+            if (currentVideoIdRef.current !== probeVidId || scrubStateRef.current !== null || isWheelScrubbingActiveRef.current) {
+              return;
+            }
+            probeVideoStreamInfo(probeFile)
+              .then((probe) => {
+                if (currentVideoIdRef.current !== probeVidId) return;
+                activeStreamProbeRef.current = { videoId: probeVidId, probe };
+                setStreamProbeInfo(probe);
+                if (probe) {
+                  reportAdvancedDiagnostic(
+                    "INFO",
+                    "STREAM",
+                    `[STREAM-PROBE] "${probeName}": ${probe.summary}`,
+                  );
+                }
+              })
+              .catch(() => {});
+          }, 420);
 
           try {
             const fileToPlay = getPlayableFile(activeVideo.file);
@@ -6155,6 +6299,9 @@ export default function UnifiedPlayer({
         videoRef2.current.load();
       }
     }
+    return () => {
+      if (probeDelayTimer) clearTimeout(probeDelayTimer);
+    };
   }, [activeVideo, activeVideoIndex, clearWheelSeekQueue]);
 
   // Clean up object URLs on unmount
@@ -6338,30 +6485,31 @@ export default function UnifiedPlayer({
         swapToActiveIndex(index);
       }
       const el = index === 1 ? videoRef1.current : videoRef2.current;
-      if (el && wheelSeekQueueRef.current.length > 0) {
+      if (el) {
         const activeVidId = el.dataset.videoId || "";
-        // Drop any queued seeks that belonged to a previous video
-        wheelSeekQueueRef.current = wheelSeekQueueRef.current.filter(
-          (item) => !item.videoId || item.videoId === activeVidId,
-        );
-        const nextItem = wheelSeekQueueRef.current.shift();
-        if (nextItem) {
-          // Wait one animation frame so the browser paints/renders the just-decoded frame
-          // (on both the video surface and WebGL shader canvas) before issuing the next seek.
-          if (wheelSeekRafRef.current !== null) {
-            cancelAnimationFrame(wheelSeekRafRef.current);
+        // Flush any coalesced drag seek target right away
+        if (pendingDragSeekRef.current) {
+          const dragSeek = pendingDragSeekRef.current;
+          pendingDragSeekRef.current = null;
+          if (dragSeek.videoId === activeVidId && el.readyState >= 1 && Math.abs(el.currentTime - dragSeek.targetSec) > 0.005) {
+            el.currentTime = dragSeek.targetSec;
+            return;
           }
-          wheelSeekRafRef.current = requestAnimationFrame(() => {
-            wheelSeekRafRef.current = null;
-            const latestEl = index === 1 ? videoRef1.current : videoRef2.current;
-            if (
-              latestEl &&
-              (!nextItem.videoId || latestEl.dataset.videoId === nextItem.videoId) &&
-              latestEl.readyState >= 1
-            ) {
-              latestEl.currentTime = nextItem.targetSec;
+        }
+
+        // Flush latest queued wheel seek immediately without waiting for extra animation frames
+        if (wheelSeekQueueRef.current.length > 0) {
+          wheelSeekQueueRef.current = wheelSeekQueueRef.current.filter(
+            (item) => !item.videoId || item.videoId === activeVidId,
+          );
+          const nextItem = wheelSeekQueueRef.current.pop();
+          wheelSeekQueueRef.current = [];
+          if (nextItem && (!nextItem.videoId || activeVidId === nextItem.videoId) && el.readyState >= 1) {
+            if (Math.abs(el.currentTime - nextItem.targetSec) > 0.004) {
+              el.currentTime = nextItem.targetSec;
+              return;
             }
-          });
+          }
         }
       }
       // If this seek was for a pending jump, mark it cleanly fulfilled on the 1st frame!
@@ -6408,6 +6556,22 @@ export default function UnifiedPlayer({
           }
         } else {
           scheduleDelayedStreamCheck(index as 1 | 2, activeVideo.id);
+        }
+        if (pendingDragSeekRef.current && pendingDragSeekRef.current.videoId === activeVideo?.id && videoEl.readyState >= 1) {
+          const target = pendingDragSeekRef.current.targetSec;
+          pendingDragSeekRef.current = null;
+          if (Math.abs(videoEl.currentTime - target) > 0.01) {
+            videoEl.currentTime = target;
+          }
+          return;
+        }
+        if ((scrubStateRef.current !== null || isWheelScrubbingActiveRef.current) && videoEl.readyState >= 1) {
+          const baseOffset = (activeVideo as any)?.flagStartOffsetSec || 0;
+          const desired = Math.max(0, baseOffset + (currentTimestampRef.current - activeVideo.startTime) / 1000);
+          if (Math.abs(videoEl.currentTime - desired) > 0.02) {
+            videoEl.currentTime = desired;
+          }
+          return;
         }
         const isJumpRecent = (performance.now() - lastJumpTimeRef.current) <= 2500;
         const pendingSeek = isJumpRecent && scrubStateRef.current === null ? pendingVideoSeekRef.current : null;
@@ -6624,9 +6788,8 @@ export default function UnifiedPlayer({
         if (ct >= endContig - 40 || ct < startContig - 200) {
           const loopStartTime = getGlobalTimeFromContig(Math.max(0, startContig));
           if (loopStartTime !== null) {
-            const startBlock = continuousMap.blocks.find(
-              (b) => b.startTime <= loopStartTime && b.startTime + b.duration * 1000 > loopStartTime
-            ) || continuousMap.blocks[0];
+            const closestVid = getClosestVideoBinarySearch(loopStartTime);
+            const startBlock = (closestVid ? continuousMap.blockById.get(closestVid.id) : null) || continuousMap.blocks[0];
 
             const targetOffsetSec = startBlock ? Math.max(0, (loopStartTime - startBlock.startTime) / 1000) : 0;
             setLastManualScrubTime(null);
@@ -7753,10 +7916,10 @@ export default function UnifiedPlayer({
           ? "fixed inset-0 z-[9999] w-screen h-screen rounded-none border-none"
           : "h-full rounded-2xl border border-zinc-800"
       } ${
-        !isPlayerLocked && isExpandedMode && shouldAutoHideControls ? "!cursor-none [&_*]:!cursor-none" : ""
+        shouldHideCursor ? "stitch-hide-cursor !cursor-none [&_*]:!cursor-none" : ""
       } ${isPlayerLocked ? "!cursor-default [&_*]:!cursor-default" : ""}`}
       style={{
-        cursor: isPlayerLocked ? "default" : (!isPlayerLocked && isExpandedMode && shouldAutoHideControls ? "none" : "auto"),
+        cursor: isPlayerLocked ? "default" : (shouldHideCursor ? "none" : "auto"),
       }}
     >
       {/* V22.7: Loop / Flag Playback Notification Banner (Auto-hides in fullscreen when scrub bars hide) */}
@@ -8021,7 +8184,7 @@ export default function UnifiedPlayer({
               <img
                 ref={assignPhotoImgRef}
                 src={getFileUrl(activeVideo.file as unknown as File)}
-                className={`w-full h-full object-contain ${videoZoom > 1 ? "cursor-move" : "cursor-grab active:cursor-grabbing"}`}
+                className={`w-full h-full object-contain ${shouldHideCursor ? "cursor-none" : (videoZoom > 1 ? "cursor-move" : "cursor-grab active:cursor-grabbing")}`}
                 style={{
                   transform: `translate(${videoPan.x}px, ${videoPan.y}px) scale(${videoZoom}) rotate(${activeVideo?.rotation || 0}deg)`,
                   filter:
@@ -8046,7 +8209,7 @@ export default function UnifiedPlayer({
               >
                 <video
                   ref={assignVideoRef1}
-                  className={`absolute inset-0 w-full h-full object-contain ${videoZoom > 1 ? "cursor-move" : "cursor-grab active:cursor-grabbing"} ${codecWarning ? "opacity-0" : ""}`}
+                  className={`absolute inset-0 w-full h-full object-contain ${shouldHideCursor ? "cursor-none" : (videoZoom > 1 ? "cursor-move" : "cursor-grab active:cursor-grabbing")} ${codecWarning ? "opacity-0" : ""}`}
                   style={{
                     transform: `translate(${videoPan.x}px, ${videoPan.y}px) scale(${videoZoom}) rotate(${activeVideo?.rotation || 0}deg)`,
                     filter:
@@ -8145,7 +8308,7 @@ export default function UnifiedPlayer({
                 />
                 <video
                   ref={assignVideoRef2}
-                  className={`absolute inset-0 w-full h-full object-contain ${videoZoom > 1 ? "cursor-move" : "cursor-grab active:cursor-grabbing"} ${codecWarning || missingFileError ? "opacity-0" : ""}`}
+                  className={`absolute inset-0 w-full h-full object-contain ${shouldHideCursor ? "cursor-none" : (videoZoom > 1 ? "cursor-move" : "cursor-grab active:cursor-grabbing")} ${codecWarning || missingFileError ? "opacity-0" : ""}`}
                   style={{
                     transform: `translate(${videoPan.x}px, ${videoPan.y}px) scale(${videoZoom}) rotate(${activeVideo?.rotation || 0}deg)`,
                     filter:
@@ -9754,7 +9917,7 @@ export default function UnifiedPlayer({
                         const thumbUrl = getBlockThumbnail(v);
                         const blockFilmstrip = getBlockFilmstrip(v);
                         const hasValidThumb = !!(thumbUrl && thumbUrl !== "error");
-                        if (!hasValidThumb) {
+                        if (!hasValidThumb && !shouldAutoHideControls && !isPlayerLocked) {
                           ensureBlockThumbnail(v);
                         }
 
@@ -9925,7 +10088,7 @@ export default function UnifiedPlayer({
                       const thumbUrl = getBlockThumbnail(v);
                       const blockFilmstrip = getBlockFilmstrip(v);
                       const hasValidThumb = !!(thumbUrl && thumbUrl !== "error");
-                      if (!hasValidThumb) {
+                      if (!hasValidThumb && !shouldAutoHideControls && !isPlayerLocked) {
                         ensureBlockThumbnail(v);
                       }
 
@@ -10154,9 +10317,27 @@ export default function UnifiedPlayer({
                     muted
                     playsInline
                     onLoadStart={() => setHoverVideoLoading(true)}
-                    onSeeked={() => setHoverVideoLoading(false)}
+                    onSeeked={(e) => {
+                      const pending = pendingHoverSeekRef.current;
+                      if (
+                        pending &&
+                        hoverState?.video?.id === pending.videoId &&
+                        e.currentTarget.dataset.videoId === pending.videoId &&
+                        Math.abs(e.currentTarget.currentTime - pending.targetSec) > 0.12
+                      ) {
+                        pendingHoverSeekRef.current = null;
+                        e.currentTarget.currentTime = pending.targetSec;
+                        return;
+                      }
+                      pendingHoverSeekRef.current = null;
+                      setHoverVideoLoading(false);
+                    }}
                     onLoadedData={(e) => {
-                      if (hoverState && hoverState.video) {
+                      const pending = pendingHoverSeekRef.current;
+                      if (pending && e.currentTarget.dataset.videoId === pending.videoId) {
+                        pendingHoverSeekRef.current = null;
+                        e.currentTarget.currentTime = pending.targetSec;
+                      } else if (hoverState && hoverState.video) {
                         const baseOffset = (hoverState.video as any)?.flagStartOffsetSec || 0;
                         const offset =
                           baseOffset + (hoverState.time - hoverState.video.startTime) / 1000;
@@ -11766,7 +11947,7 @@ export default function UnifiedPlayer({
                     {renderableGlobalBlocks.map((v, i) => {
                       const thumbUrl = getBlockThumbnail(v);
                       const hasValidThumb = !!(thumbUrl && thumbUrl !== "error");
-                      if (!hasValidThumb) {
+                      if (!hasValidThumb && v.widthPct >= 5 && !shouldAutoHideControls && !isPlayerLocked) {
                         ensureBlockThumbnail(v);
                       }
 

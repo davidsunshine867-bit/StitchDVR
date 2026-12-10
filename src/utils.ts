@@ -1,5 +1,5 @@
 import { VideoFile, ScanProgress, AlbumScanStats } from './types';
-import { DISPLAY_VERSION } from './config/version';
+import { formatDisplayVersion, getCurrentDisplayVersion } from './config/version';
 
 export const safeSessionStorage = {
   getItem: (key: string): string | null => {
@@ -236,6 +236,10 @@ export const saveMetadataCache = (immediate: boolean = false) => {
 // Lightweight coordinator to keep UI clicks, scrubbing, and active video playback Priority 1
 let uiBusyUntil = 0;
 let playbackSettlingUntil = 0;
+let lastMouseMoveAt = 0;
+let lastMouseClientX = -1;
+let lastMouseClientY = -1;
+let activeVideoFilmstripHoldUntil = 0;
 let uiListenersInstalled = false;
 
 export const installUiActivityListeners = () => {
@@ -249,10 +253,22 @@ export const installUiActivityListeners = () => {
     const target = performance.now() + 450;
     if (target > uiBusyUntil) uiBusyUntil = target;
   };
+  const markPointerMotion = (e: PointerEvent | MouseEvent) => {
+    if (typeof e.clientX === "number" && typeof e.clientY === "number") {
+      if (e.clientX === lastMouseClientX && e.clientY === lastMouseClientY) {
+        return;
+      }
+      lastMouseClientX = e.clientX;
+      lastMouseClientY = e.clientY;
+    }
+    lastMouseMoveAt = performance.now();
+  };
   window.addEventListener("pointerdown", markBrief, { passive: true, capture: true });
   window.addEventListener("keydown", markBrief, { passive: true, capture: true });
   window.addEventListener("wheel", markWheel, { passive: true, capture: true });
   window.addEventListener("scroll", markWheel, { passive: true, capture: true });
+  window.addEventListener("pointermove", markPointerMotion as EventListener, { passive: true, capture: true });
+  window.addEventListener("mousemove", markPointerMotion as EventListener, { passive: true, capture: true });
 };
 
 if (typeof window !== "undefined") {
@@ -266,6 +282,26 @@ export const markUiActivity = (durationMs: number = 400) => {
 
 export const isUiBusy = (): boolean => {
   return ThumbnailPrioritization.isScrubbing || performance.now() < uiBusyUntil;
+};
+
+export const isMouseMoving = (withinMs: number = 750): boolean => {
+  if (lastMouseMoveAt === 0) return false;
+  return performance.now() - lastMouseMoveAt < withinMs;
+};
+
+export const notifyActiveVideoInteraction = (holdMs: number = 500) => {
+  const target = performance.now() + holdMs;
+  if (target > activeVideoFilmstripHoldUntil) {
+    activeVideoFilmstripHoldUntil = target;
+  }
+};
+
+export const getActiveVideoFilmstripHoldRemainingMs = (): number => {
+  return Math.max(0, activeVideoFilmstripHoldUntil - performance.now());
+};
+
+export const isActiveVideoFilmstripHeldOff = (): boolean => {
+  return performance.now() < activeVideoFilmstripHoldUntil;
 };
 
 export const notifyPlaybackTransition = (settleMs: number = 650) => {
@@ -287,6 +323,7 @@ export const waitForUiIdle = async (maxWaitMs: number = 1200): Promise<void> => 
 export const ThumbnailPrioritization = {
   visibleVideos: [] as any[],
   activeVideo: null as any | null,
+  activeFilmstripVisible: true,
   hoveredVideo: null as any | null,
   hoveredTime: 0,
   isScrubbing: false,
@@ -295,8 +332,20 @@ export const ThumbnailPrioritization = {
   forceRenderAllActive: false,
   lastInteractedId: null as string | null,
   lastInteractedTime: 0,
+  syncVisiblePriorityIds(ids: Iterable<string>) {
+    if (this.forceRenderAllActive) {
+      for (const id of ids) {
+        if (id) this.userPriorityIds.add(id);
+      }
+      return;
+    }
+    const nextSet = new Set<string>();
+    for (const id of ids) {
+      if (id) nextSet.add(id);
+    }
+    this.userPriorityIds = nextSet;
+  },
   tagPriorityId(id: string) {
-    markUiActivity(350);
     if (id) {
       this.userPriorityIds.add(id);
       this.lastInteractedId = id;
@@ -1003,30 +1052,28 @@ export const pumpVideoThumbQueue = () => {
   if (videoThumbQueue.length === 0) return;
 
   const isPlaying = ThumbnailPrioritization.isPlaying;
-  const rawPrio = safeLocalStorage.getItem("stitch_dvr_playback_priority");
-  const playbackPriority = rawPrio && rawPrio !== "default" ? rawPrio : "high";
+  const uiBusy = isUiBusy();
+  const mouseMoving = isMouseMoving(750);
+  const hasImmediate = videoThumbQueue.some((q) => q.priorityTier === 'immediate');
 
-  // Priority 1: keep UI & active playback free of thumbnail decoder contention
-  if (isUiBusy()) {
-    scheduleVideoThumbPump(180);
-    return;
-  }
-  if (isPlaying) {
-    // Wait during playback for Ultra/High/Med so active clip & its filmstrip get decoders cleanly
-    if (playbackPriority === "ultra" || playbackPriority === "high" || playbackPriority === "med") {
-      const hasImmediate = videoThumbQueue.some((q) => q.priorityTier === 'immediate');
-      if (!hasImmediate || playbackPriority === "ultra") {
-        scheduleVideoThumbPump(350);
-        return;
-      }
+  // Mouse-over hover thumbnails ('immediate') must bypass idle waits so previews appear instantaneously
+  if (!hasImmediate) {
+    if (uiBusy) {
+      scheduleVideoThumbPump(160);
+      return;
     }
-    if (isPlaybackSettling()) {
-      scheduleVideoThumbPump(200);
+    if (isPlaying) {
+      scheduleVideoThumbPump(320);
+      return;
+    }
+    const hasVisible = videoThumbQueue.some((q) => q.priorityTier === 'visible');
+    if (!hasVisible && (mouseMoving || ThumbnailPrioritization.hoveredVideo !== null)) {
+      scheduleVideoThumbPump(320);
       return;
     }
   }
 
-  const maxWorkers = isPlaying ? 1 : 2;
+  const maxWorkers = hasImmediate ? 2 : (isPlaying || mouseMoving ? 1 : 2);
 
   while (activeVideoThumbDecoders < maxWorkers && videoThumbQueue.length > 0) {
     // Pick highest priority (immediate -> visible -> background)
@@ -1040,8 +1087,13 @@ export const pumpVideoThumbQueue = () => {
       }
     }
 
-    // Never run background thumbnails during active playback
-    if (isPlaying && bestWeight >= 1) {
+    // Immediate thumbnails always proceed right away; visible thumbnails yield during drag/playback;
+    // background thumbnails yield during drag, playback, or active mouse movement/hovering.
+    if (bestWeight >= 1 && (uiBusy || isPlaying)) {
+      scheduleVideoThumbPump(220);
+      break;
+    }
+    if (bestWeight >= 2 && (mouseMoving || ThumbnailPrioritization.hoveredVideo !== null)) {
       scheduleVideoThumbPump(350);
       break;
     }
@@ -1060,7 +1112,7 @@ export const pumpVideoThumbQueue = () => {
         activeVideoThumbDecoders = Math.max(0, activeVideoThumbDecoders - 1);
         videoThumbInFlight.delete(task.dedupeKey);
         if (videoThumbQueue.length > 0) {
-          scheduleVideoThumbPump(ThumbnailPrioritization.isPlaying ? 150 : 12);
+          scheduleVideoThumbPump(ThumbnailPrioritization.isPlaying ? 150 : 8);
         }
       });
   }
@@ -1344,9 +1396,26 @@ interface FilmstripQueueItem {
 const getFileDedupeKey = (file: File): string => `${file.name}_${file.size}_${file.lastModified}`;
 const filmstripQueue: FilmstripQueueItem[] = [];
 const filmstripInFlightPromises = new Map<string, Promise<string>>();
-const MAX_CONCURRENT_FILMSTRIPS = 2;
+const preemptedFilmstripKeys = new Set<string>();
+const MAX_CONCURRENT_FILMSTRIPS = 1;
 let activeFilmstripWorkers = 0;
 let filmstripRetryTimer: any = null;
+
+export const wasLastFilmstripPreempted = (file?: File | null): boolean => {
+  if (!file) return false;
+  return preemptedFilmstripKeys.has(getFileDedupeKey(file));
+};
+
+const shouldPauseNonActiveFilmstrips = (): boolean => {
+  return (
+    isUiBusy() ||
+    ThumbnailPrioritization.isScrubbing ||
+    isMouseMoving(850) ||
+    ThumbnailPrioritization.hoveredVideo !== null ||
+    ThumbnailPrioritization.isPlaying ||
+    isActiveVideoFilmstripHeldOff()
+  );
+};
 
 const scheduleFilmstripQueueRetry = (delayMs: number = 150) => {
   if (filmstripRetryTimer) return;
@@ -1365,6 +1434,7 @@ export const processFilmstripQueue = async () => {
 
   // Enforce Ultra (100%) playback priority: pause ALL background filmstrip decoders while playing
   if (isPlaying && playbackPriority === "ultra") {
+    scheduleFilmstripQueueRetry(400);
     return;
   }
 
@@ -1374,14 +1444,25 @@ export const processFilmstripQueue = async () => {
     return;
   }
 
-  // Check if the currently playing active video still needs its filmstrip (Priority 2)
+  // Check if the currently visible active video still needs its filmstrip (Priority 2)
   const activeFile = ThumbnailPrioritization.activeVideo?.file;
-  const hasActiveVideoWaiting = isPlaying
-    ? filmstripQueue.some((item) => item.isHighPriority || (activeFile && item.file === activeFile))
-    : filmstripQueue.some((item) => item.isHighPriority);
+  const canRunActiveFilmstrip =
+    ThumbnailPrioritization.activeFilmstripVisible !== false &&
+    Boolean(activeFile) &&
+    !isActiveVideoFilmstripHeldOff();
 
-  // During active playback, defer ALL other filmstrips until paused; run ONLY active video filmstrip
-  if (isPlaying && !hasActiveVideoWaiting) {
+  const hasActiveVideoWaiting = canRunActiveFilmstrip &&
+    filmstripQueue.some((item) => item.file === activeFile);
+
+  // Stop non-active/adjacent filmstrips whenever user is moving mouse, hovering, playing, or holding off
+  if (!hasActiveVideoWaiting && shouldPauseNonActiveFilmstrips()) {
+    scheduleFilmstripQueueRetry(isActiveVideoFilmstripHeldOff() ? Math.max(120, getActiveVideoFilmstripHoldRemainingMs()) : 300);
+    return;
+  }
+
+  // Respect 500ms hold-off after opening or clicking inside the active video
+  if (!hasActiveVideoWaiting && isActiveVideoFilmstripHeldOff()) {
+    scheduleFilmstripQueueRetry(Math.max(120, getActiveVideoFilmstripHoldRemainingMs()));
     return;
   }
 
@@ -1391,10 +1472,7 @@ export const processFilmstripQueue = async () => {
     return;
   }
 
-  // Always cap to 1 worker during playback so decoder pipeline doesn't starve active playback
-  const effectiveMaxWorkers = isPlaying ? 1 : MAX_CONCURRENT_FILMSTRIPS;
-
-  if (activeFilmstripWorkers >= effectiveMaxWorkers || filmstripQueue.length === 0) return;
+  if (activeFilmstripWorkers >= MAX_CONCURRENT_FILMSTRIPS || filmstripQueue.length === 0) return;
   activeFilmstripWorkers++;
 
   try {
@@ -1404,6 +1482,7 @@ export const processFilmstripQueue = async () => {
       const curPrio = rawP && rawP !== "default" ? rawP : "high";
 
       if (playingNow && curPrio === "ultra") {
+        scheduleFilmstripQueueRetry(400);
         break;
       }
       if (isUiBusy()) {
@@ -1412,10 +1491,11 @@ export const processFilmstripQueue = async () => {
       }
 
       const activeVidFile = ThumbnailPrioritization.activeVideo?.file;
+      const activeBarVisible = ThumbnailPrioritization.activeFilmstripVisible !== false;
       const focus = getGlobalFocusTime();
       filmstripQueue.sort((a, b) => {
-        const aIsActive = activeVidFile ? a.file === activeVidFile : false;
-        const bIsActive = activeVidFile ? b.file === activeVidFile : false;
+        const aIsActive = activeBarVisible && activeVidFile ? a.file === activeVidFile : false;
+        const bIsActive = activeBarVisible && activeVidFile ? b.file === activeVidFile : false;
         if (aIsActive !== bIsActive) return aIsActive ? -1 : 1;
         if (a.isHighPriority !== b.isHighPriority) return a.isHighPriority ? -1 : 1;
         return Math.abs(a.focusTime - focus) - Math.abs(b.focusTime - focus);
@@ -1423,9 +1503,15 @@ export const processFilmstripQueue = async () => {
 
       const nextCandidate = filmstripQueue[0];
       if (!nextCandidate) break;
-      const nextIsActive = nextCandidate.isHighPriority || (activeVidFile ? nextCandidate.file === activeVidFile : false);
-      if (playingNow && !nextIsActive) {
-        // Put non-active filmstrips back on the back burner until paused
+      const nextIsActive = activeBarVisible && activeVidFile ? nextCandidate.file === activeVidFile : false;
+
+      if (nextIsActive) {
+        if (isActiveVideoFilmstripHeldOff()) {
+          scheduleFilmstripQueueRetry(Math.max(120, getActiveVideoFilmstripHoldRemainingMs()));
+          break;
+        }
+      } else if (shouldPauseNonActiveFilmstrips()) {
+        scheduleFilmstripQueueRetry(300);
         break;
       }
 
@@ -1433,17 +1519,26 @@ export const processFilmstripQueue = async () => {
       if (!item) break;
 
       const { file, fileKey, frames, resolve, onActiveStart, reportError } = item;
+      preemptedFilmstripKeys.delete(fileKey);
       onActiveStart?.();
 
       try {
-        const url = await doGenerateFilmstrip(file, frames, reportError, () => {
-          // If playback started on a different clip, allow background filmstrips to yield cleanly
-          if (ThumbnailPrioritization.isPlaying && ThumbnailPrioritization.activeVideo?.file && file !== ThumbnailPrioritization.activeVideo.file) {
-            return true;
+        const shouldAbortTask = () => {
+          const curActiveFile = ThumbnailPrioritization.activeVideo?.file;
+          const isCurActive = ThumbnailPrioritization.activeFilmstripVisible !== false && curActiveFile && file === curActiveFile;
+          if (isCurActive) {
+            return isActiveVideoFilmstripHeldOff() || ThumbnailPrioritization.isScrubbing;
           }
-          return false;
+          return shouldPauseNonActiveFilmstrips();
+        };
+
+        const url = await doGenerateFilmstrip(file, frames, reportError, shouldAbortTask, () => {
+          preemptedFilmstripKeys.add(fileKey);
         });
-        if (url) invalidateThumbnailCount();
+        if (url) {
+          preemptedFilmstripKeys.delete(fileKey);
+          invalidateThumbnailCount();
+        }
         resolve(url);
       } catch (err: any) {
         reportError?.(err?.message || "Unexpected filmstrip error");
@@ -1453,14 +1548,14 @@ export const processFilmstripQueue = async () => {
       }
 
       // Brief yield between filmstrips so event loop and UI stay snappy
-      await new Promise((r) => setTimeout(r, ThumbnailPrioritization.isPlaying ? 120 : 35));
+      await new Promise((r) => setTimeout(r, ThumbnailPrioritization.isPlaying ? 120 : 40));
     }
   } finally {
     activeFilmstripWorkers--;
     const rawP = safeLocalStorage.getItem("stitch_dvr_playback_priority");
     const curPrio = rawP && rawP !== "default" ? rawP : "high";
     if (filmstripQueue.length > 0 && !(ThumbnailPrioritization.isPlaying && curPrio === "ultra")) {
-      scheduleFilmstripQueueRetry(ThumbnailPrioritization.isPlaying ? 150 : 20);
+      scheduleFilmstripQueueRetry(ThumbnailPrioritization.isPlaying ? 250 : 120);
     }
   }
 };
@@ -1474,7 +1569,8 @@ export const generateFilmstrip = (
   isHighPriority: boolean = false
 ): Promise<string> => {
   if (!file) return Promise.resolve('');
-  const highPrio = isHighPriority || (ThumbnailPrioritization.activeVideo?.file === file);
+  const activeBarVisible = ThumbnailPrioritization.activeFilmstripVisible !== false;
+  const highPrio = activeBarVisible && (isHighPriority || (ThumbnailPrioritization.activeVideo?.file === file));
   const frames = Math.min(10, Math.max(4, requestedFrames || 6));
   const fileKey = getFileDedupeKey(file);
 
@@ -1489,6 +1585,8 @@ export const generateFilmstrip = (
     }
     return existingPromise;
   }
+
+  preemptedFilmstripKeys.delete(fileKey);
 
   const p = new Promise<string>((resolve) => {
     const item: FilmstripQueueItem = {
@@ -1516,7 +1614,8 @@ const doGenerateFilmstrip = (
   file: File,
   frames: number = 6,
   reportError?: (error: string) => void,
-  shouldAbort?: () => boolean
+  shouldAbort?: () => boolean,
+  onPreempted?: () => void
 ): Promise<string> => {
   return new Promise((resolve) => {
     if (isPhoto(file)) {
@@ -1525,6 +1624,11 @@ const doGenerateFilmstrip = (
     }
     const fileToPlay = getPlayableFile(file);
     if (!fileToPlay) {
+      resolve('');
+      return;
+    }
+    if (shouldAbort && shouldAbort()) {
+      onPreempted?.();
       resolve('');
       return;
     }
@@ -1602,6 +1706,7 @@ const doGenerateFilmstrip = (
       }
 
       if (shouldAbort && shouldAbort()) {
+        onPreempted?.();
         clearTimeout(overallTimeout);
         cleanup();
         resolve('');
@@ -1639,6 +1744,7 @@ const doGenerateFilmstrip = (
       const advanceSeek = () => {
         if (isCleanedUp) return;
         if (shouldAbort && shouldAbort()) {
+          onPreempted?.();
           clearTimeout(overallTimeout);
           cleanup();
           resolve('');
@@ -1648,6 +1754,13 @@ const doGenerateFilmstrip = (
         const delayMs = isUiBusy() ? 120 : (ThumbnailPrioritization.isPlaying ? 38 : 8);
         nextSeekTimer = setTimeout(() => {
           if (isCleanedUp) return;
+          if (shouldAbort && shouldAbort()) {
+            onPreempted?.();
+            clearTimeout(overallTimeout);
+            cleanup();
+            resolve('');
+            return;
+          }
           if (isUiBusy()) {
             advanceSeek();
             return;
@@ -2994,7 +3107,7 @@ export function formatFolderDisplay(path: string, maxLength: number = 42): strin
  */
 export function generateConfigExportFilename(
   albums: { name: string }[],
-  version: string = DISPLAY_VERSION,
+  version?: string,
   maxTotalLength: number = 210
 ): string {
   const now = new Date();
@@ -3002,10 +3115,7 @@ export function generateConfigExportFilename(
   const hh = String(now.getHours()).padStart(2, '0');
   const mm = String(now.getMinutes()).padStart(2, '0');
 
-  // Base prefix: "YYYY-MM-DD HH_MM Stitch V1.0"
-  // Note: We use HH_MM because Windows file systems disallow ":" in filenames,
-  // and browser download handlers sanitize ":" into "_".
-  const verString = version.startsWith("v") || version.startsWith("V") ? version.toUpperCase() : `V${version}`;
+  const verString = version ? formatDisplayVersion(version) : getCurrentDisplayVersion();
   const basePrefix = `${dateStr} ${hh}_${mm} StitchDVR ${verString}`;
   const ext = ".txt";
 

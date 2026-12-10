@@ -76,7 +76,7 @@ import {
   Loader2,
   BellOff,
 } from "lucide-react";
-import { DISPLAY_VERSION } from "../config/version";
+import { getCurrentDisplayVersion, useAppVersion } from "../config/version";
 import {
   UPDATER_PREFS_EVENT,
   UpdaterPrefs,
@@ -505,6 +505,8 @@ export default function SettingsManager({
   setAlbums,
 }: SettingsManagerProps) {
   
+  const { displayVersion: appDisplayVersion } = useAppVersion();
+
   const [minValidYear, setMinValidYear] = useState(() => {
     return safeLocalStorage.getItem("stitch_dvr_min_valid_year") || "1925";
   });
@@ -1400,8 +1402,8 @@ export default function SettingsManager({
     ensurePictureModesPersisted();
 
     let text = `==================================================\n`;
-    text += `   STITCHDVR CONFIG FILE (${DISPLAY_VERSION})\n`;
-    text += `   Version: StitchDVR ${DISPLAY_VERSION}\n`;
+    text += `   STITCHDVR CONFIG FILE (${appDisplayVersion})\n`;
+    text += `   Version: StitchDVR ${appDisplayVersion}\n`;
     text += `   Saved At: ${new Date().toLocaleString()}\n`;
     text += `==================================================\n\n`;
 
@@ -1477,7 +1479,7 @@ export default function SettingsManager({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = generateConfigExportFilename(albums, DISPLAY_VERSION);
+    link.download = generateConfigExportFilename(albums, appDisplayVersion);
     
     link.click();
     URL.revokeObjectURL(url);
@@ -1656,7 +1658,7 @@ export default function SettingsManager({
 
   const [terminalHistory, setTerminalHistory] = useState<string[]>(() => {
     return [
-      `[INFO] StitchDVR Debug Engine initialized (${DISPLAY_VERSION})`,
+      `[INFO] StitchDVR Debug Engine initialized (${getCurrentDisplayVersion()})`,
       `[INFO] Container Node: OK | Workspace Socket: ACTIVE`,
       `[INFO] Target Environment Local Time: June 19, 2026, 13:00 MDT`,
       `[INFO] Type 'help' for a list of available systems diagnostics commands.`,
@@ -1795,8 +1797,8 @@ export default function SettingsManager({
       case "version":
         response.push(
           `StitchDVR`,
-          `Version  : ${DISPLAY_VERSION}`,
-          `Release  : ${DISPLAY_VERSION} Official Release`,
+          `Version  : ${appDisplayVersion}`,
+          `Release  : ${appDisplayVersion} Official Release`,
           `Developer: DavidSunshine867`,
           `Channel  : www.youtube.com/DavidSunshine867`,
         );
@@ -5735,7 +5737,7 @@ export default function SettingsManager({
                       Search Engine &amp; Car DVR Action Detection
                     </h3>
                     <span className="text-[10px] font-mono font-bold bg-amber-950/80 border border-amber-700/60 text-amber-300 px-2 py-0.5 rounded-full">
-                      {DISPLAY_VERSION}
+                      {appDisplayVersion}
                     </span>
                   </div>
                   <p className="text-xs text-zinc-500 mt-1">
@@ -6914,7 +6916,7 @@ export default function SettingsManager({
                 </span>
                 <div className="flex items-center justify-center gap-2 flex-wrap">
                   <span className="text-zinc-200 text-sm font-bold">
-                    {DISPLAY_VERSION}
+                    {appDisplayVersion}
                   </span>
                   <button
                     type="button"
@@ -6939,7 +6941,7 @@ export default function SettingsManager({
                 {manualUpdateStatus.state === "up-to-date" && (
                   <div className="text-[11px] font-sans text-emerald-400 flex items-center justify-center gap-1 pt-0.5">
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>Up to date ({manualUpdateStatus.version})</span>
+                    <span>Up to date ({appDisplayVersion})</span>
                   </div>
                 )}
 
@@ -7044,7 +7046,7 @@ export default function SettingsManager({
                 <p className="font-semibold text-zinc-200 text-sm flex items-center gap-2">
                   <span>RECENT UPDATES</span>
                   <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px] font-mono font-bold">
-                    {DISPLAY_VERSION}
+                    {appDisplayVersion}
                   </span>
                 </p>
                 <button
@@ -7058,7 +7060,7 @@ export default function SettingsManager({
               </div>
 
               <p className="text-zinc-300 font-sans leading-relaxed text-xs">
-                StitchDVR {DISPLAY_VERSION} marks the official {DISPLAY_VERSION} release, featuring interactive in-item mini scrub bars in Flag Manager for bi-directional seeking across any playing flag, continuous multi-flag sequencing with responsive loop playback and sequence looping, synchronized auto-hiding and dedicated Pin controls across all 8 scrub bar layout modes, 1-frame-per-click mouse wheel scrubbing with high-speed frame playback, a resizable &amp; sortable Thumbnail Grid tab with contact-sheet batch AI visual search (LM Studio / Ollama / BYOK Gemini), MKV &amp; multi-codec playback resilience, fullscreen auto-hiding notifications with a restorative cancel button that cleanly restores prior views and media states, and real-time loop playback progress tracking across the entire loop.
+                StitchDVR {appDisplayVersion} marks the official {appDisplayVersion} release, featuring interactive in-item mini scrub bars in Flag Manager for bi-directional seeking across any playing flag, continuous multi-flag sequencing with responsive loop playback and sequence looping, synchronized auto-hiding and dedicated Pin controls across all 8 scrub bar layout modes, 1-frame-per-click mouse wheel scrubbing with high-speed frame playback, a resizable &amp; sortable Thumbnail Grid tab with contact-sheet batch AI visual search (LM Studio / Ollama / BYOK Gemini), MKV &amp; multi-codec playback resilience, fullscreen auto-hiding notifications with a restorative cancel button that cleanly restores prior views and media states, and real-time loop playback progress tracking across the entire loop.
               </p>
             </div>
 
@@ -7080,13 +7082,13 @@ export default function SettingsManager({
                       </div>
                       <div>
                         <div className="flex items-center gap-2">
-                          <h3 className="text-base font-bold text-white">StitchDVR — {DISPLAY_VERSION} Release Notes &amp; Features</h3>
+                          <h3 className="text-base font-bold text-white">StitchDVR — {appDisplayVersion} Release Notes &amp; Features</h3>
                           <span className="text-[10px] bg-emerald-500/20 text-emerald-300 font-mono font-bold px-2 py-0.5 rounded-full border border-emerald-500/30">
-                            {DISPLAY_VERSION}
+                            {appDisplayVersion}
                           </span>
                         </div>
                         <p className="text-xs text-zinc-400 font-normal">
-                          Complete overview of all StitchDVR {DISPLAY_VERSION} engine capabilities, playback controls, and UI features.
+                          Complete overview of all StitchDVR {appDisplayVersion} engine capabilities, playback controls, and UI features.
                         </p>
                       </div>
                     </div>

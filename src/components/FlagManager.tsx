@@ -31,7 +31,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { VideoFile, Album } from '../types';
-import { DISPLAY_VERSION } from '../config/version';
+import { useAppVersion } from '../config/version';
 import {
   SavedFlag,
   getSavedFlags,
@@ -92,6 +92,7 @@ export default function FlagManager({
   flagPlaybackProgress = 0,
   flagPlaybackElapsedSec = 0,
 }: FlagManagerProps) {
+  const { displayVersion: appDisplayVersion } = useAppVersion();
   // Load saved flags from storage and listen for broadcast updates
   const [flags, setFlags] = useState<SavedFlag[]>(() => getSavedFlags());
   const [isLoopEnabled, setIsLoopEnabled] = useState<boolean>(() => safeLocalStorage.getItem('stitch_dvr_flags_loop') === 'true');
@@ -465,7 +466,7 @@ export default function FlagManager({
     const dataStr = JSON.stringify(
       {
         app: 'StitchDVR',
-        version: DISPLAY_VERSION,
+        version: appDisplayVersion,
         exportedAt: new Date().toISOString(),
         flagsCount: toExport.length,
         flags: toExport,
@@ -477,7 +478,7 @@ export default function FlagManager({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `stitch-saved-flags-${DISPLAY_VERSION}-${Date.now()}.json`;
+    a.download = `stitch-saved-flags-${appDisplayVersion}-${Date.now()}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -587,7 +588,7 @@ export default function FlagManager({
           <button
             onClick={handleExportJSON}
             className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white border border-zinc-700 transition-colors flex items-center gap-1 text-xs cursor-pointer"
-            title={`Export Flags JSON (${DISPLAY_VERSION})`}
+            title={`Export Flags JSON (${appDisplayVersion})`}
           >
             <Download className="w-3.5 h-3.5" />
             <span className="hidden sm:inline text-[11px]">Export</span>
@@ -1391,7 +1392,7 @@ export default function FlagManager({
               const dataStr = JSON.stringify(
                 {
                   app: 'StitchDVR',
-                  version: DISPLAY_VERSION,
+                  version: appDisplayVersion,
                   exportedAt: new Date().toISOString(),
                   flags: toExport,
                 },

@@ -15,7 +15,7 @@ import {
   Zap,
 } from "lucide-react";
 import { safeCopyToClipboard } from "../utils";
-import { DISPLAY_VERSION } from "../config/version";
+import { useAppVersion } from "../config/version";
 
 interface SearchHelpModalProps {
   isOpen: boolean;
@@ -28,6 +28,7 @@ export default function SearchHelpModal({
   onClose,
   onSelectQuery,
 }: SearchHelpModalProps) {
+  const { displayVersion: appDisplayVersion } = useAppVersion();
   const [activeTab, setActiveTab] = useState<
     "quick" | "operators" | "explorer" | "wildcards" | "action" | "examples"
   >("quick");
@@ -65,7 +66,7 @@ export default function SearchHelpModal({
               <h2 className="text-base font-semibold text-white flex items-center gap-2">
                 File Search Guide & Windows Explorer Operators
                 <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-blue-950 border border-blue-700/60 text-blue-300">
-                  {DISPLAY_VERSION}
+                  {appDisplayVersion}
                 </span>
               </h2>
               <p className="text-xs text-zinc-400">
@@ -595,7 +596,7 @@ export default function SearchHelpModal({
 
         {/* Footer */}
         <div className="px-6 py-3 border-t border-zinc-800 bg-zinc-950 flex items-center justify-between text-xs text-zinc-400 font-mono">
-          <span>StitchDVR Search Engine {DISPLAY_VERSION}</span>
+          <span>StitchDVR Search Engine {appDisplayVersion}</span>
           <button
             onClick={onClose}
             className="px-4 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white transition-colors cursor-pointer font-sans text-xs font-medium"

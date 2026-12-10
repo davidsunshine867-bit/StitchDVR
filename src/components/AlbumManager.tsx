@@ -13,7 +13,7 @@ import {
 import { VideoFile, Album, AlbumScanStats, Flag, AlbumGroup } from '../types';
 import { isPhoto, formatBytes, formatDuration, safeLocalStorage, safePrompt, safeConfirm, safeAlert, getMobileFiles, saveMobileFiles, getMediaRotations, setMediaRotation, ThumbnailPrioritization, generateConfigExportFilename, exportMediaDatabaseLines, importMediaDatabaseEntry, generateThumb } from '../utils';
 import { ensurePictureModesPersisted } from '../videoAdjustments';
-import { DISPLAY_VERSION } from '../config/version';
+import { useAppVersion } from '../config/version';
 
 interface AlbumManagerProps {
   albums: Album[];
@@ -198,7 +198,7 @@ export default function AlbumManager({
   showFlagManager = false,
   onGoToFlag,
 }: AlbumManagerProps) {
-  
+  const { displayVersion: appDisplayVersion } = useAppVersion();
   const [newAlbumName, setNewAlbumName] = useState('');
   const [editingAlbumId, setEditingAlbumId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
@@ -1174,8 +1174,8 @@ export default function AlbumManager({
     ensurePictureModesPersisted();
 
     let text = `==================================================\n`;
-    text += `   STITCHDVR CONFIG FILE (${DISPLAY_VERSION})\n`;
-    text += `   Version: StitchDVR ${DISPLAY_VERSION}\n`;
+    text += `   STITCHDVR CONFIG FILE (${appDisplayVersion})\n`;
+    text += `   Version: StitchDVR ${appDisplayVersion}\n`;
     text += `   Saved At: ${new Date().toLocaleString()}\n`;
     text += `==================================================\n\n`;
 
@@ -1267,7 +1267,7 @@ export default function AlbumManager({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = generateConfigExportFilename(albums, DISPLAY_VERSION);
+    link.download = generateConfigExportFilename(albums, appDisplayVersion);
     
     link.click();
     URL.revokeObjectURL(url);

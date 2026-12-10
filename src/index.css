@@ -1382,3 +1382,13 @@ body, div, header, aside, section, main, button, nav {
   }
 }
 
+/* Auto-hide cursor across video/canvas/controls whenever scrub bars hide */
+.stitch-hide-cursor,
+.stitch-hide-cursor *,
+html.stitch-fullscreen-cursor-none,
+html.stitch-fullscreen-cursor-none body,
+html.stitch-fullscreen-cursor-none * {
+  cursor: none !important;
+}
+
+
