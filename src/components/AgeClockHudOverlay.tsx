@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
-import { DISPLAY_VERSION } from "../config/version";
+import { useAppVersion } from "../config/version";
 import {
   Hourglass,
   Plus,
@@ -613,6 +613,7 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
   onBoundsChange,
   onMenuOpenChange,
 }) => {
+  const { displayVersion: appDisplayVersion } = useAppVersion();
   // Members & Subjects State
   const [subjects, setSubjects] = useState<AgeClockSubject[]>(() => {
     try {
@@ -3524,7 +3525,7 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
                 onClick={() => {
                   const backupData = {
                     app: "StitchDVR Age Clock",
-                    version: DISPLAY_VERSION,
+                    version: appDisplayVersion,
                     timestamp: Date.now(),
                     subjects,
                     activeSubjectId,
@@ -3636,7 +3637,7 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
                   <div className="flex items-center gap-2">
                     <h3 className="text-sm sm:text-base font-bold text-white">Custom Formula Syntax & Token Guide</h3>
                     <span className="text-[10px] bg-emerald-500/20 text-emerald-300 font-mono font-bold px-2 py-0.5 rounded-full border border-emerald-500/30">
-                      {DISPLAY_VERSION}
+                      {appDisplayVersion}
                     </span>
                   </div>
                   <p className="text-[11px] text-zinc-400 font-sans">

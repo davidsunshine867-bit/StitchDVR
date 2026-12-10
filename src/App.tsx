@@ -63,6 +63,9 @@ import {
   DaypartFilter,
   isVideoMatchingDaypart,
   isUiBusy,
+  isMouseMoving,
+  isActiveVideoFilmstripHeldOff,
+  wasLastFilmstripPreempted,
   isPlaybackSettling,
   invalidateThumbnailCount,
 } from "./utils";
@@ -122,7 +125,11 @@ import DiagnosticsModal from "./components/DiagnosticsModal";
 import ScanGeekMetricsModal, { ScanTelemetrySample } from "./components/ScanGeekMetricsModal";
 import UpdatePromptModal from "./components/UpdatePromptModal";
 import { reportDiagnostic, getDiagnostics } from "./diagnostics";
-import { DISPLAY_VERSION, resolveRuntimeAppVersion } from "./config/version";
+import {
+  getCurrentDisplayVersion,
+  resolveRuntimeAppVersion,
+  useAppVersion,
+} from "./config/version";
 import {
   AvailableUpdateInfo,
   OPEN_UPDATE_MODAL_EVENT,
@@ -132,9 +139,9 @@ import {
   isTauriRuntime,
 } from "./services/updaterService";
 
-const CURRENT_APP_VERSION = DISPLAY_VERSION;
-
 export default function App() {
+  const { displayVersion: appDisplayVersion } = useAppVersion();
+
   const isMobileDevice = useMemo(() => {
     if (typeof window === "undefined") return false;
     return (
@@ -146,16 +153,22 @@ export default function App() {
   const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdateInfo | null>(null);
 
   useEffect(() => {
-    const storedVersion = safeLocalStorage.getItem("stitch_dvr_version");
-    if (storedVersion !== CURRENT_APP_VERSION) {
-      console.log(`[SYSTEM] Upgrading from ${storedVersion || "older version"} to ${CURRENT_APP_VERSION}. Preserving user configurations.`);
-      thumbnailCache.clear();
-      filmstripCache.clear();
-      safeLocalStorage.setItem("stitch_dvr_version", CURRENT_APP_VERSION);
-    }
+    const syncStoredVersion = (versionLabel: string) => {
+      const storedVersion = safeLocalStorage.getItem("stitch_dvr_version");
+      if (storedVersion !== versionLabel) {
+        console.log(`[SYSTEM] Upgrading from ${storedVersion || "older version"} to ${versionLabel}. Preserving user configurations.`);
+        thumbnailCache.clear();
+        filmstripCache.clear();
+        safeLocalStorage.setItem("stitch_dvr_version", versionLabel);
+      }
+    };
 
     let cancelled = false;
-    void resolveRuntimeAppVersion();
+    void resolveRuntimeAppVersion().then((info) => {
+      if (!cancelled) {
+        syncStoredVersion(info.displayVersion);
+      }
+    });
 
     const handleOpenUpdateModal = (e: Event) => {
       const detail = (e as CustomEvent<AvailableUpdateInfo>)?.detail;
@@ -1835,8 +1848,13 @@ export default function App() {
         safeLocalStorage.getItem("engine_task_filmstrip_paused") !== "true";
 
       const activeVid = ThumbnailPrioritization.activeVideo;
+      const activeFilmstripVisible = ThumbnailPrioritization.activeFilmstripVisible !== false;
+      const activeHoldOff = isActiveVideoFilmstripHeldOff();
+      const userMovingOrHovering = isMouseMoving(850) || ThumbnailPrioritization.hoveredVideo !== null;
       const activeNeedsFilmstrip = !!(
         isFilmstripEn &&
+        activeFilmstripVisible &&
+        !activeHoldOff &&
         activeVid &&
         !isPhoto(activeVid.file) &&
         !filmstripCache.has(activeVid.id)
@@ -1844,7 +1862,7 @@ export default function App() {
 
       // Priority 1 & 2 during playback:
       // Defer background durations, thumbnails, GPS, and neighbor filmstrips while playing.
-      // Only run the active video's filmstrip (Priority 2) once playback startup settles.
+      // Only run the active video's filmstrip (Priority 2) once playback startup & 500ms hold-off settle.
       if (isPlayerPlaying) {
         if (!activeNeedsFilmstrip) {
           await new Promise((r) => setTimeout(r, 350));
@@ -1917,7 +1935,7 @@ export default function App() {
       let minTaskType: TaskType | "" = "";
 
       if (isPlayerPlaying && activeNeedsFilmstrip && activeVid) {
-        // Dedicated Priority 2 single task: Active playing video's filmstrip only
+        // Dedicated Priority 2 single task: Active playing video's visible filmstrip only
         const idx = activeVidIndex !== -1 ? activeVidIndex : focusIndex;
         batchToProcess = [{
           v: activeVid,
@@ -1929,7 +1947,8 @@ export default function App() {
         minPrio = -300;
         minTaskType = "filmstrip";
       } else {
-        // Paused / idle: Check small O(k) Priority set first (active, hovered, visible, userPriorityIds)
+        // Paused / idle: Strictly prioritize ONLY currently visible, hovered, and active items.
+        // Hidden/offscreen items stay out of priorityIndices and drop to low-priority background.
         const priorityIndices = new Set<number>();
         const visibleIndices = new Set<number>();
 
@@ -1937,18 +1956,13 @@ export default function App() {
         if (ThumbnailPrioritization.hoveredVideo) {
           hoveredIndex = idToIndex.get(ThumbnailPrioritization.hoveredVideo.id) ?? findIndexByTime(currentVideos, ThumbnailPrioritization.hoveredVideo);
         }
-        if (activeVidIndex !== -1) {
+        if (activeVidIndex !== -1 && activeFilmstripVisible) {
           visibleIndices.add(activeVidIndex);
           priorityIndices.add(activeVidIndex);
-          if (activeVidIndex > 0) priorityIndices.add(activeVidIndex - 1);
-          if (activeVidIndex > 1) priorityIndices.add(activeVidIndex - 2);
-          if (activeVidIndex < currentVideos.length - 1) priorityIndices.add(activeVidIndex + 1);
-          if (activeVidIndex < currentVideos.length - 2) priorityIndices.add(activeVidIndex + 2);
         }
         if (hoveredIndex !== -1) {
+          visibleIndices.add(hoveredIndex);
           priorityIndices.add(hoveredIndex);
-          if (hoveredIndex > 0) priorityIndices.add(hoveredIndex - 1);
-          if (hoveredIndex < currentVideos.length - 1) priorityIndices.add(hoveredIndex + 1);
         }
         for (const v of ThumbnailPrioritization.visibleVideos) {
           const origId = v.originalId || v.id;
@@ -1967,7 +1981,10 @@ export default function App() {
         }
         for (const prioId of ThumbnailPrioritization.userPriorityIds) {
           const idx = idToIndex.get(prioId);
-          if (idx !== undefined && idx !== -1) priorityIndices.add(idx);
+          if (idx !== undefined && idx !== -1) {
+            visibleIndices.add(idx);
+            priorityIndices.add(idx);
+          }
         }
 
         const isForceRenderAll = ThumbnailPrioritization.forceRenderAllActive;
@@ -1980,26 +1997,28 @@ export default function App() {
           const hasValidThumb = !!(cachedThumb && cachedThumb !== "error" && cachedThumb.length > 20);
           const thumbStage = hasValidThumb ? (thumbnailStageMap.get(v.id) || 1) : 0;
           const isAct = activeVidIndex !== -1 && i === activeVidIndex;
-          const isAdj = activeVidIndex !== -1 && Math.abs(i - activeVidIndex) <= 2 && !isAct;
           const isExactHovered = ThumbnailPrioritization.hoveredVideo?.id === v.id;
           const isVisible = visibleIndices.has(i) || isExactHovered;
           const dist = Math.abs(i - focusIndex);
 
-          // Active video filmstrip always beats neighbor durations!
-          if (isAct && isFilmstripEn && !filmstripCache.has(v.id)) {
+          // Step 2: Visible / mouse-over thumbnails take top generation priority while moving mouse
+          if (isPreGenEn && isS1En && thumbStage < 1 && (isVisible || isForceRenderAll)) {
+            priorityTasks.push({
+              v,
+              type: "thumb_stage1",
+              dist: isExactHovered ? -1 : dist,
+              priority: isExactHovered ? -600 : -200 + dist,
+              index: i,
+            });
+          } else if (isAct && activeNeedsFilmstrip && !isPhoto(v.file)) {
+            // Active video filmstrip waits out the 500ms hold-off and only prioritizes when visible
             priorityTasks.push({ v, type: "filmstrip", dist: 0, priority: -500, index: i });
-          } else if (!v.refined && !isScanningFilterOnly) {
-            priorityTasks.push({ v, type: "duration", dist, priority: isAct ? -400 : -350 + dist, index: i });
-          }
-
-          if (isPreGenEn && ((isVisible && thumbStage < 1 && isS1En) || (isForceRenderAll && thumbStage < 1 && isS1En))) {
-            priorityTasks.push({ v, type: "thumb_stage1", dist, priority: -200 + dist, index: i });
-          } else if (isPreGenEn && isForceRenderAll && thumbStage < 2 && isS2En) {
-            priorityTasks.push({ v, type: "thumb_stage2", dist, priority: -80 + dist, index: i });
-          }
-
-          if (isFilmstripEn && !filmstripCache.has(v.id) && (isAdj || isExactHovered)) {
-            priorityTasks.push({ v, type: "filmstrip", dist, priority: isExactHovered ? -110 : -90 + Math.abs(i - activeVidIndex), index: i });
+          } else if (!userMovingOrHovering && !activeHoldOff) {
+            if (!v.refined && !isScanningFilterOnly) {
+              priorityTasks.push({ v, type: "duration", dist, priority: isAct ? -400 : -350 + dist, index: i });
+            } else if (isPreGenEn && isForceRenderAll && thumbStage < 2 && isS2En) {
+              priorityTasks.push({ v, type: "thumb_stage2", dist, priority: -80 + dist, index: i });
+            }
           }
         }
 
@@ -2014,7 +2033,7 @@ export default function App() {
           batchToProcess = priorityTasks.filter((t) => t.type === topType).slice(0, limit);
           minPrio = batchToProcess[0].priority;
           minTaskType = batchToProcess[0].type;
-        } else if (!isScanningFilterOnly && !isForceRenderAll) {
+        } else if (!isScanningFilterOnly && !isForceRenderAll && !userMovingOrHovering && !activeHoldOff) {
           // Priority 3+ Back Burner: bounded rolling scan over chunk of currentVideos
           // Phase order: 1) Duration -> 2) Stage 1 Thumbs -> 3) GPS -> 4) Background Filmstrips -> 5) Stage 2 Thumbs -> 6) Stage 3 Thumbs
           const durBatch: RefinerTask[] = [];
@@ -2188,9 +2207,6 @@ export default function App() {
           if (minPrio <= -200 || (activeVid && batchToProcess[0]?.v.id === activeVid.id)) {
             stepName = `Step 3P: Priority Filmstrip Generation (Active Media)`;
             subMessage = "Currently working on: Active media filmstrip";
-          } else if (minPrio < 0) {
-            stepName = `Step 3P: Priority Filmstrip Generation (Adjacent Videos)`;
-            subMessage = "Currently working on: Surrounding video filmstrips";
           } else {
             stepName = `Step 3: Background Filmstrip Creation (Low Priority)`;
             subMessage = "Currently working on: Background album filmstrips";
@@ -2442,9 +2458,8 @@ export default function App() {
         } else if (task.type === "filmstrip") {
           try {
             const isAct = ThumbnailPrioritization.activeVideo?.id === task.v.id;
-            const isAdj = activeVidIndex !== -1 && Math.abs(task.index - activeVidIndex) <= 2;
-            const framesToGen = isAct ? 8 : (isAdj ? 6 : 5);
-            const isHighPrio = isAct || isAdj || task.priority < 0;
+            const framesToGen = isAct ? 8 : 5;
+            const isHighPrio = isAct && ThumbnailPrioritization.activeFilmstripVisible !== false;
 
             const url = await withUserConfirmTimeout(
               (onActive, reportErr) => generateFilmstrip(
@@ -2465,7 +2480,7 @@ export default function App() {
             if (url) {
               filmstripCache.set(task.v.id, url);
               invalidateThumbnailCount();
-            } else {
+            } else if (!wasLastFilmstripPreempted(task.v.file)) {
               filmstripCache.set(task.v.id, "error");
             }
             window.dispatchEvent(
@@ -4096,11 +4111,11 @@ export default function App() {
     
     Promise.all(wipePromises)
       .then(() => {
-        safeLocalStorage.setItem("stitch_dvr_version", CURRENT_APP_VERSION);
+        safeLocalStorage.setItem("stitch_dvr_version", getCurrentDisplayVersion());
         window.location.reload();
       })
       .catch(() => {
-        safeLocalStorage.setItem("stitch_dvr_version", CURRENT_APP_VERSION);
+        safeLocalStorage.setItem("stitch_dvr_version", getCurrentDisplayVersion());
         window.location.reload();
       });
   };
@@ -6309,7 +6324,7 @@ export default function App() {
                 <h3 className="text-sm font-bold text-white flex items-center gap-2">
                   <span>Timeline Under Construction</span>
                   <span className="text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/40 px-1.5 py-0.5 rounded-full font-mono font-bold">
-                    {DISPLAY_VERSION}
+                    {appDisplayVersion}
                   </span>
                 </h3>
                 <p className="text-xs text-zinc-300 leading-normal font-normal">
@@ -6875,7 +6890,7 @@ export default function App() {
                     <h3 className="text-base font-semibold text-white flex items-center gap-2">
                       Video Playback Time Calibration
                       <span className="text-xs bg-amber-500/20 text-amber-300 font-mono px-2 py-0.5 rounded border border-amber-500/30">
-                        {DISPLAY_VERSION}
+                        {appDisplayVersion}
                       </span>
                     </h3>
                     <p className="text-xs text-zinc-400 mt-0.5">
@@ -7101,7 +7116,7 @@ export default function App() {
           isOpen={isDiagnosticsOpen}
           onClose={() => setIsDiagnosticsOpen(false)}
           appContext={{
-            version: CURRENT_APP_VERSION,
+            version: appDisplayVersion,
             activeAlbum: activeAlbum?.name,
             totalVideos: unfilteredActiveVideos.length,
             timeRange,

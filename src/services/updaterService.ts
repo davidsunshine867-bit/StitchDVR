@@ -1,9 +1,9 @@
 import type { Update } from "@tauri-apps/plugin-updater";
 import { safeLocalStorage } from "../utils";
 import {
-  DISPLAY_VERSION,
   PACKAGE_VERSION,
   formatDisplayVersion,
+  getCurrentDisplayVersion,
   resolveRuntimeAppVersion,
 } from "../config/version";
 
@@ -142,17 +142,16 @@ export async function checkForAppUpdate(options?: {
 }): Promise<UpdateCheckResult> {
   const ignoreSnooze = options?.ignoreSnooze === true;
   const prefs = getUpdaterPrefs();
+  const runtimeVersion = await resolveRuntimeAppVersion();
+  const currentDisplay = runtimeVersion.displayVersion || getCurrentDisplayVersion();
 
   if (!ignoreSnooze && prefs.snoozedUntil !== null && Date.now() < prefs.snoozedUntil) {
     return {
       status: "snoozed",
-      currentVersion: DISPLAY_VERSION,
+      currentVersion: currentDisplay,
       snoozedUntil: prefs.snoozedUntil,
     };
   }
-
-  const runtimeVersion = await resolveRuntimeAppVersion();
-  const currentDisplay = runtimeVersion.displayVersion || DISPLAY_VERSION;
 
   if (!isTauriRuntime()) {
     return {
@@ -175,7 +174,10 @@ export async function checkForAppUpdate(options?: {
 
     const newSemver = String(update.version || "").trim();
     const currentSemver = String(
-      update.currentVersion || runtimeVersion.semver || PACKAGE_VERSION,
+      runtimeVersion.tauriSemver ||
+        runtimeVersion.semver ||
+        update.currentVersion ||
+        PACKAGE_VERSION,
     ).trim();
 
     return {

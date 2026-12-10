@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { formatBytes, isPhoto, getPlayableFile, thumbnailCache } from '../utils';
 import { VideoFile } from '../types';
-import { DISPLAY_VERSION } from '../config/version';
+import { useAppVersion } from '../config/version';
 
 // Helper to calculate clean, nice integer step values for chart Y-axes (e.g. 5, 10, 15, 20, 25, 50, 100, 125, 150, 200, 250, 300)
 export function calculateNiceIntegerTicks(rawMax: number): { niceMax: number; ticks: number[] } {
@@ -170,6 +170,7 @@ export default function ScanGeekMetricsModal({
   albumName,
   scannedMedia = [],
 }: ScanGeekMetricsModalProps) {
+  const { displayVersion: appDisplayVersion } = useAppVersion();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const [chartSize, setChartSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
@@ -1103,7 +1104,7 @@ export default function ScanGeekMetricsModal({
                   Scanning Details
                 </h3>
                 <span className="text-[12px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded-full font-mono font-bold">
-                  {DISPLAY_VERSION}
+                  {appDisplayVersion}
                 </span>
               </div>
               <p className="text-[13px] text-zinc-400 font-mono">
@@ -1584,7 +1585,7 @@ export default function ScanGeekMetricsModal({
         {/* Footer */}
         <div className="px-5 py-3 border-t border-zinc-800 bg-zinc-950 flex items-center justify-between shrink-0 font-mono text-sm gap-3">
           <span className="text-zinc-500 text-[13px] hidden sm:inline">
-            StitchDVR {DISPLAY_VERSION}
+            StitchDVR {appDisplayVersion}
           </span>
           <div className="flex items-center gap-2.5 ml-auto">
             {onCancelScan && (

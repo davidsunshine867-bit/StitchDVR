@@ -19,7 +19,7 @@ import {
   PauseCircle,
   ShieldAlert
 } from "lucide-react";
-import { DISPLAY_VERSION } from "../config/version";
+import { useAppVersion } from "../config/version";
 import { 
   DiagnosticEvent, 
   getDiagnostics, 
@@ -56,6 +56,7 @@ export default function DiagnosticsModal({
   onClose,
   appContext,
 }: DiagnosticsModalProps) {
+  const { displayVersion: appDisplayVersion } = useAppVersion();
   const [logs, setLogs] = useState<DiagnosticEvent[]>([]);
   const [isAdvanced, setIsAdvanced] = useState<boolean>(() => isAdvancedDiagEnabled());
   const [maxBytes, setMaxBytesState] = useState<number>(() => getAdvancedDiagMaxBytes());
@@ -192,7 +193,7 @@ export default function DiagnosticsModal({
               <div className="flex items-center gap-2">
                 <h2 className="text-base font-semibold text-white">System Diagnostics & Playback Telemetry</h2>
                 <span className="text-xs font-mono px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700">
-                  {appContext?.version || DISPLAY_VERSION}
+                  {appContext?.version || appDisplayVersion}
                 </span>
                 {isAdvanced && (
                   <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border ${

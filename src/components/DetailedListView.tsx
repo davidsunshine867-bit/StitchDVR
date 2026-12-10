@@ -15,6 +15,7 @@ import {
   safeCopyToClipboard,
   invalidateThumbnailCount,
   isUiBusy,
+  isMouseMoving,
 } from '../utils';
 import {
   Search,
@@ -153,11 +154,11 @@ const FileFilmstripBar: React.FC<FileFilmstripBarProps> = ({
       return;
     }
 
-    // Keep UI and active playback as Priority 1; defer non-active list filmstrips while playing
+    // Keep UI and active playback as Priority 1; defer non-active list filmstrips while playing or moving mouse
     const isActivelyPlayingOther =
       ThumbnailPrioritization.isPlaying &&
       ThumbnailPrioritization.activeVideo?.id !== video.id;
-    if ((!isPic && isActivelyPlayingOther) || (!isPic && isUiBusy())) {
+    if ((!isPic && isActivelyPlayingOther) || (!isPic && (isUiBusy() || isMouseMoving(850)))) {
       return;
     }
 

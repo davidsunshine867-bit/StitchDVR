@@ -22,7 +22,7 @@ import {
   AgeClockSubject,
   CustomCategory,
 } from "./AgeClockHudOverlay";
-import { DISPLAY_VERSION } from "../config/version";
+import { useAppVersion } from "../config/version";
 import {
   AgeSearchConfig,
   AgeRangeCriteria,
@@ -51,6 +51,7 @@ export const AgeSearchModal: React.FC<AgeSearchModalProps> = ({
   onClear,
   availableSubjects: propSubjects,
 }) => {
+  const { displayVersion: appDisplayVersion } = useAppVersion();
   // Load subjects from Age Clock storage or props
   const [subjects, setSubjects] = useState<AgeClockSubject[]>(() => {
     if (propSubjects && propSubjects.length > 0) return propSubjects;
@@ -269,7 +270,7 @@ export const AgeSearchModal: React.FC<AgeSearchModalProps> = ({
                   Age Search Parameters
                 </h2>
                 <span className="text-[10px] bg-amber-500/20 text-amber-300 font-mono font-bold px-2 py-0.5 rounded-full border border-amber-500/30">
-                  {DISPLAY_VERSION} Multi-Subject
+                  {appDisplayVersion} Multi-Subject
                 </span>
               </div>
               <p className="text-[11px] text-zinc-400 font-mono">

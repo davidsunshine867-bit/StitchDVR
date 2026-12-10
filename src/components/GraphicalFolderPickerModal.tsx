@@ -9,7 +9,7 @@ import {
 import { get, keys, set } from 'idb-keyval';
 import { Album } from '../types';
 import { safeAlert, safeCopyToClipboard } from '../utils';
-import { DISPLAY_VERSION } from '../config/version';
+import { useAppVersion } from '../config/version';
 
 export interface GraphicalFolderPickerModalProps {
   album: Album;
@@ -77,6 +77,7 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
   onAuthorizeDrive,
   onOpenSourceFolderManager
 }) => {
+  const { displayVersion: appDisplayVersion } = useAppVersion();
   const [albumName, setAlbumName] = useState(album.name);
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => {
     return new Set(album.directories.map(normPath));
@@ -1172,7 +1173,7 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
                   Graphical Folder Selection
                 </h3>
                 <span className="text-[10px] bg-blue-500/20 text-blue-300 border border-blue-500/30 px-2 py-0.5 rounded-full font-mono font-bold">
-                  {DISPLAY_VERSION} Multi-Level Tree
+                  {appDisplayVersion} Multi-Level Tree
                 </span>
               </div>
               <p className="text-xs text-zinc-400 font-mono mt-0.5">
