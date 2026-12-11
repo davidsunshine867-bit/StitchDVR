@@ -10,6 +10,7 @@ import { get, keys, set } from 'idb-keyval';
 import { Album } from '../types';
 import { safeAlert, safeCopyToClipboard } from '../utils';
 import { useAppVersion } from '../config/version';
+import { isTauriDesktop, listDirectoryEntries, listSystemDrives } from '../platformFs';
 
 export interface GraphicalFolderPickerModalProps {
   album: Album;
@@ -157,8 +158,31 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
     }
   }, [isOpen, album]);
 
-  // Helper to read subdirectories from a FileSystemDirectoryHandle
+  // Helper to read subdirectories from a FileSystemDirectoryHandle or native Windows Tauri filesystem
   const scanDirectoryChildren = useCallback(async (node: TreeNode): Promise<TreeNode[]> => {
+    if (isTauriDesktop()) {
+      try {
+        const entries = await listDirectoryEntries(node.path);
+        return entries
+          .filter((entry) => entry.isDir)
+          .map((entry) => ({
+            id: entry.path,
+            name: entry.name,
+            path: entry.path,
+            driveLetter: node.driveLetter,
+            parentPath: node.path,
+            children: [],
+            isExpanded: false,
+            isLoading: false,
+            isLoaded: false,
+            hasSubfolders: undefined,
+          }));
+      } catch (e) {
+        console.warn("Native directory scan failed for:", node.path, e);
+        return [];
+      }
+    }
+
     if (!node.handle) return [];
 
     // Check query read permission
@@ -214,10 +238,11 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
   ): Promise<TreeNode[]> => {
     const rootMap = new Map<string, TreeNode>();
     roots.forEach(r => rootMap.set(r.driveLetter, { ...r, children: [...r.children] }));
+    const nativeMode = isTauriDesktop();
 
-    // 1. Initial scan of root drives that have handles
+    // 1. Initial scan of root drives that have handles or native access
     for (const [letter, rootNode] of rootMap.entries()) {
-      if (rootNode.handle) {
+      if (rootNode.handle || nativeMode) {
         try {
           const topChildren = await scanDirectoryChildren(rootNode);
           rootNode.children = topChildren;
@@ -267,7 +292,7 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
         currentPath = nextPath;
 
         // If parent is loaded but child not found, or parent not loaded, scan parent
-        if (parentNode.handle && (!parentNode.isLoaded || parentNode.children.length === 0)) {
+        if ((parentNode.handle || nativeMode) && (!parentNode.isLoaded || parentNode.children.length === 0)) {
           try {
             const scanned = await scanDirectoryChildren(parentNode);
             // Merge scanned with any existing children
@@ -333,28 +358,35 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
     return Array.from(rootMap.values());
   }, [scanDirectoryChildren]);
 
-  // Load drive handles from IndexedDB on mount / open
+  // Load drive handles (Browser IDB) or Windows native system drives (Tauri EXE)
   const reloadDriveHandles = useCallback(async (customDirectories?: string[]) => {
     setIsScanningTree(true);
-    setScanStatusText('Scanning authorized drives & folders...');
+    setScanStatusText(
+      isTauriDesktop()
+        ? 'Scanning connected Windows drives & folders...'
+        : 'Scanning authorized drives & folders...'
+    );
     try {
       const handlesMap: Record<string, FileSystemDirectoryHandle> = {};
-      const allKeys = await keys();
-      
-      for (const k of allKeys) {
-        if (typeof k === 'string' && k.startsWith('drive_')) {
-          const letter = k.substring(6).toUpperCase();
-          const handle = await get(k) as FileSystemDirectoryHandle | undefined;
-          if (handle) {
-            handlesMap[letter] = handle;
+      const nativeDrives = isTauriDesktop() ? await listSystemDrives() : [];
+      if (!isTauriDesktop()) {
+        const allKeys = await keys();
+        for (const k of allKeys) {
+          if (typeof k === 'string' && k.startsWith('drive_')) {
+            const letter = k.substring(6).toUpperCase();
+            const handle = await get(k) as FileSystemDirectoryHandle | undefined;
+            if (handle) {
+              handlesMap[letter] = handle;
+            }
           }
         }
       }
 
       setLoadedDriveHandles(handlesMap);
 
-      // Collect all drive letters (from loaded handles, authorizedDrives prop, or existing album paths)
+      // Collect all drive letters
       const driveSet = new Set<string>();
+      nativeDrives.forEach(d => driveSet.add(d.letter.toUpperCase()));
       Object.keys(handlesMap).forEach(d => driveSet.add(d));
       authorizedDrives.forEach(d => driveSet.add(d.toUpperCase()));
 
@@ -421,7 +453,7 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
           let updatedChildren = node.children;
           let isLoaded = node.isLoaded;
 
-          if (willExpand && node.handle && !node.isLoaded) {
+          if (willExpand && (node.handle || isTauriDesktop()) && !node.isLoaded) {
             // Lazy load children
             const scanned = await scanDirectoryChildren(node);
             const existingMap = new Map<string, TreeNode>();
@@ -475,7 +507,7 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
     let children = node.children;
     let isLoaded = node.isLoaded;
 
-    if (node.handle && (!isLoaded || children.length === 0)) {
+    if ((node.handle || isTauriDesktop()) && (!isLoaded || children.length === 0)) {
       try {
         const scanned = await scanDirectoryChildren(node);
         const existingMap = new Map<string, TreeNode>();

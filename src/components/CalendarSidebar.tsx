@@ -1,5 +1,5 @@
 import { Calendar, HardDrive, Database, Clock, ChevronRight, Search, X, ChevronLeft, Folder, FileText, List, History as HistoryIcon, Layers, HelpCircle, Info, Activity, FolderTree, Sun, Moon, Sunrise, Sunset, Sparkles, SlidersHorizontal, Filter, Star, Plus, Hourglass, Square, Sliders } from 'lucide-react';
-import { VideoFile } from '../types';
+import { Album, VideoFile } from '../types';
 import { formatBytes, formatDuration, formatWindowsPath, formatFolderDisplay, getStartOfDay, getEndOfDay, getStartOfWeek, getEndOfWeek, getStartOfMonth, getEndOfMonth, getStartOfYear, getEndOfYear, getGlobalFocusTime, safeLocalStorage, DaypartFilter, isHourMatchingDaypart, isVideoMatchingDaypart, getDaypartMeta } from '../utils';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
@@ -7,6 +7,9 @@ import { SearchScope, isVideoMatchingSearch, getWatchHistory, addSearchHistoryIt
 import SearchResultsList from './SearchResultsList';
 import HistoryPanel from './HistoryPanel';
 import SearchHelpModal from './SearchHelpModal';
+import { DriveAuthBar } from './DriveAuthBar';
+import { LeftDriveExplorer, SelectedExplorerMedia } from './LeftDriveExplorer';
+import { SystemDriveInfo } from '../platformFs';
 import AgeSearchModal from './AgeSearchModal';
 import AiVisionSettingsModal from './AiVisionSettingsModal';
 import {
@@ -36,7 +39,15 @@ interface CalendarSidebarProps {
   onSelectRange: (start: number, end: number, viewModeTarget?: 'player' | 'list' | 'thumbnails') => void;
   activeViewMode?: 'player' | 'list' | 'thumbnails' | 'albums' | 'settings' | 'sessions';
   authorizedDrives?: string[];
-  onAuthorizeDrive?: (letter: string) => void;
+  expiredDrives?: string[];
+  onAuthorizeDrive?: (letter: string) => void | Promise<any>;
+  isDesktopMode?: boolean;
+  systemDrives?: SystemDriveInfo[];
+  isScanningDrives?: boolean;
+  onRescanDrives?: () => void;
+  albums?: Album[];
+  onPlaySingleMedia?: (media: SelectedExplorerMedia) => void;
+  onAddPathToAlbum?: (albumId: string, targetPath: string) => void;
   linkedFolders?: { key: string; name: string }[];
   onAuthorizeFolder?: (nickname: string, handle: FileSystemDirectoryHandle) => void;
   onAddFolderToAlbums?: (handle: FileSystemDirectoryHandle) => void;
@@ -66,7 +77,15 @@ export default function CalendarSidebar({
   onSelectRange,
   activeViewMode = 'player',
   authorizedDrives = [],
+  expiredDrives = [],
   onAuthorizeDrive,
+  isDesktopMode = false,
+  systemDrives = [],
+  isScanningDrives = false,
+  onRescanDrives,
+  albums = [],
+  onPlaySingleMedia,
+  onAddPathToAlbum,
   linkedFolders = [],
   onAuthorizeFolder,
   onAddFolderToAlbums,
@@ -86,6 +105,24 @@ export default function CalendarSidebar({
   daypartFilter: controlledDaypartFilter,
   onDaypartFilterChange
 }: CalendarSidebarProps) {
+  const [explorerDrive, setExplorerDrive] = useState<string | null>(null);
+  useEffect(() => {
+    const handleOpenExplorer = (e: any) => {
+      const drv = e?.detail?.drive;
+      if (typeof drv === 'string' && drv.trim()) {
+        setExplorerDrive(drv.trim());
+      } else if (isDesktopMode && systemDrives.length > 0) {
+        setExplorerDrive(systemDrives[0].rootPath);
+      } else if (authorizedDrives.length > 0) {
+        setExplorerDrive(authorizedDrives[0]);
+      } else {
+        setExplorerDrive('C:\\');
+      }
+    };
+    window.addEventListener('stitch-open-drive-explorer' as any, handleOpenExplorer);
+    return () => window.removeEventListener('stitch-open-drive-explorer' as any, handleOpenExplorer);
+  }, [isDesktopMode, systemDrives, authorizedDrives]);
+
   const [grouping, setGrouping] = useState<Grouping>('day');
   const [filters, setFilters] = useState<{ label: string; start: number; end: number }[]>([]);
   const [internalDaypartFilter, setInternalDaypartFilter] = useState<DaypartFilter>('all');
@@ -1212,6 +1249,7 @@ export default function CalendarSidebar({
               window.dispatchEvent(new CustomEvent('stitch-filter-origin-changed', { detail: { origin: null } }));
               if (onSearchQueryChange) onSearchQueryChange("");
               if (onToggleTimelineFiltered) onToggleTimelineFiltered(false);
+              setExplorerDrive(null);
 
               const targetView = activeViewMode === 'thumbnails' ? 'thumbnails' : 'player';
               onSelectRange(targetStart, targetEnd, targetView);
@@ -1227,7 +1265,41 @@ export default function CalendarSidebar({
         </div>
       </div>
 
-      {/* Days List */}
+      {/* Quick Drive Access Bar (Click any drive to browse in Left Panel) */}
+      {!explorerDrive && (
+        <div className="px-2.5 py-1.5 border-b border-zinc-800/80 bg-zinc-950/90 shrink-0">
+          <DriveAuthBar
+            authorizedDrives={authorizedDrives}
+            expiredDrives={expiredDrives}
+            albums={albums}
+            isDesktopMode={isDesktopMode}
+            systemDrives={systemDrives}
+            isScanningDrives={isScanningDrives}
+            onRescanDrives={onRescanDrives}
+            onAuthorizeDrive={(letter) => onAuthorizeDrive ? onAuthorizeDrive(letter) : undefined}
+            onOpenDriveExplorer={(drv) => setExplorerDrive(drv)}
+            className="px-2 py-1 border-zinc-800/80 bg-zinc-900/50"
+          />
+        </div>
+      )}
+
+      {/* Explorer Mode vs Calendar / Days Mode */}
+      {explorerDrive ? (
+        <LeftDriveExplorer
+          initialDrive={explorerDrive}
+          systemDrives={systemDrives}
+          isDesktopMode={isDesktopMode}
+          authorizedDrives={authorizedDrives}
+          expiredDrives={expiredDrives}
+          isScanningDrives={isScanningDrives}
+          onRescanDrives={onRescanDrives}
+          onAuthorizeDrive={(letter) => onAuthorizeDrive ? onAuthorizeDrive(letter) : undefined}
+          albums={albums}
+          onClose={() => setExplorerDrive(null)}
+          onPlaySingleMedia={(media) => onPlaySingleMedia?.(media)}
+          onAddPathToAlbum={(albumId, targetPath) => onAddPathToAlbum?.(albumId, targetPath)}
+        />
+      ) : (
       <div className="flex-grow flex flex-col p-3 overflow-hidden min-h-0 min-w-0">
         
         {/* Breadcrumb Filters */}
@@ -2150,6 +2222,7 @@ export default function CalendarSidebar({
           </>
         )}
       </div>
+      )}
 
       {/* Search Syntax & Windows Explorer Guide Modal */}
       <SearchHelpModal

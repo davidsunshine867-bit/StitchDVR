@@ -11,7 +11,8 @@ import {
   generateThumb,
   generateFilmstrip,
   isPhoto,
-  getPlayableFile,
+  createPlayableMediaUrl,
+  revokePlayableMediaUrl,
   safeLocalStorage,
   DaypartFilter,
   isVideoMatchingDaypart,
@@ -1104,16 +1105,15 @@ export default function ThumbnailGridView({
       return;
     }
     if (isPhoto(previewVideo.file as any)) {
-      const url = URL.createObjectURL(previewVideo.file);
+      const url = createPlayableMediaUrl(previewVideo.file) || '';
       setPreviewPhotoUrl(url);
       setPreviewVideoUrl('');
-      return () => URL.revokeObjectURL(url);
+      return () => revokePlayableMediaUrl(url);
     } else {
-      const playable = getPlayableFile(previewVideo.file) || previewVideo.file;
-      const url = URL.createObjectURL(playable);
+      const url = createPlayableMediaUrl(previewVideo.file) || '';
       setPreviewVideoUrl(url);
       setPreviewPhotoUrl('');
-      return () => URL.revokeObjectURL(url);
+      return () => revokePlayableMediaUrl(url);
     }
   }, [previewVideo]);
 

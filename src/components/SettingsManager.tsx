@@ -797,7 +797,29 @@ export default function SettingsManager({
     | "storage"
     | "terminal"
     | "about"
-  >("ui");
+  >(() => {
+    try {
+      const saved = sessionStorage.getItem("stitch_dvr_settings_active_tab");
+      if (
+        saved === "ui" ||
+        saved === "engine_options" ||
+        saved === "engine_status" ||
+        saved === "audio_codec" ||
+        saved === "storage" ||
+        saved === "terminal" ||
+        saved === "about"
+      ) {
+        return saved;
+      }
+    } catch {}
+    return "ui";
+  });
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem("stitch_dvr_settings_active_tab", activeTab);
+    } catch {}
+  }, [activeTab]);
 
   // V22.4 Appearance & Font Standardization States
   const [minFontPt, setMinFontPtState] = useState<number>(() => getMinFontPt());
@@ -6473,21 +6495,29 @@ export default function SettingsManager({
               <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-3">
                 <span className="text-xs font-bold font-mono text-zinc-400 uppercase tracking-widest flex items-center gap-2">
                   <PlaySquare className="w-4 h-4 text-amber-400" />
-                  <span>Media Buffering Delay</span>
+                  <span>Playback Gap / Clip Delay</span>
                   <SettingInfoTooltip
-                    title="Media Buffering Delay"
-                    description="Introduces an optional delay before playing the next segment, allowing the browser time to pre-load video frames on slower drives."
+                    title="Playback Gap / Media Buffering Delay"
+                    description="Pauses on the finished clip's last frame (or current photo) for the configured number of seconds before transitioning to the next item, giving the player time to pre-buffer on slower drives."
                     defaultValue="0s Delay (Instant Seamless)"
                   />
                 </span>
                 <p className="text-xs text-zinc-500 font-mono">
-                  Autoplay next-segment offset delay between stitched clips.
+                  Hold the finished clip&apos;s last frame for a set gap (seconds) before starting the next item.
                 </p>
 
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2">
                   <select
-                    value={autoplayDelay}
-                    onChange={(e) => setAutoplayDelay(parseInt(e.target.value))}
+                    value={[0, 1, 2, 5, 10].includes(autoplayDelay) ? String(autoplayDelay) : "custom"}
+                    onChange={(e) => {
+                      if (e.target.value === "custom") {
+                        if ([0, 1, 2, 5, 10].includes(autoplayDelay)) {
+                          setAutoplayDelay(3);
+                        }
+                      } else {
+                        setAutoplayDelay(parseFloat(e.target.value) || 0);
+                      }
+                    }}
                     className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-xs font-mono text-zinc-300"
                   >
                     <option value="0">0s Delay (Instant Seamless)</option>
@@ -6495,6 +6525,52 @@ export default function SettingsManager({
                     <option value="2">2s Gap</option>
                     <option value="5">5s Gap</option>
                     <option value="10">10s Buffer Pause</option>
+                    <option value="custom">Custom Seconds...</option>
+                  </select>
+                  <div className="flex items-center gap-1 bg-zinc-950 border border-zinc-800 rounded-xl px-2.5 py-2 shrink-0">
+                    <input
+                      type="number"
+                      min={0}
+                      max={60}
+                      step={0.5}
+                      value={autoplayDelay}
+                      onChange={(e) => {
+                        const v = parseFloat(e.target.value);
+                        setAutoplayDelay(isNaN(v) ? 0 : Math.max(0, Math.min(60, v)));
+                      }}
+                      className="w-14 bg-transparent text-xs font-mono text-zinc-200 text-right focus:outline-none"
+                      aria-label="Custom playback gap seconds"
+                    />
+                    <span className="text-[11px] font-mono text-zinc-500">s</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-3">
+                <span className="text-xs font-bold font-mono text-zinc-400 uppercase tracking-widest flex items-center gap-2">
+                  <PlaySquare className="w-4 h-4 text-emerald-400" />
+                  <span>Pre-Buffer Settings</span>
+                  <SettingInfoTooltip
+                    title="Next-Clip Pre-Buffer Lookahead"
+                    description="Controls how early StitchDVR pre-loads the upcoming video clip onto the standby hardware decoder before the current clip finishes, eliminating pauses between videos."
+                    defaultValue="Balanced (Pre-load 6s ahead)"
+                  />
+                </span>
+                <p className="text-xs text-zinc-500 font-mono">
+                  Pre-load upcoming video clips in the standby player before transition to prevent pauses between clips.
+                </p>
+
+                <div className="flex items-center gap-3">
+                  <select
+                    value={preloadBuffer === "auto" || !preloadBuffer ? "balanced" : preloadBuffer}
+                    onChange={(e) => setPreloadBuffer(e.target.value)}
+                    className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-xs font-mono text-zinc-300"
+                  >
+                    <option value="off">Off (Load on clip switch)</option>
+                    <option value="minimal">Minimal (Pre-load 2.5s before end)</option>
+                    <option value="balanced">Balanced (Pre-load 6s before end)</option>
+                    <option value="high">High (Pre-load 15s before end)</option>
+                    <option value="ultra">Ultra (Pre-load immediately on start)</option>
                   </select>
                 </div>
               </div>

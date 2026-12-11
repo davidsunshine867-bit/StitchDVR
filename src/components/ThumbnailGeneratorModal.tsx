@@ -15,7 +15,8 @@ import {
   Image as ImageIcon
 } from 'lucide-react';
 import {
-  getPlayableFile,
+  createPlayableMediaUrl,
+  revokePlayableMediaUrl,
   formatInfoDuration,
   formatInfoSize,
   thumbnailCache,
@@ -145,20 +146,18 @@ export function ThumbnailGeneratorModal({
       }
     }, 30000);
 
-    const playable = getPlayableFile(targetVid.file as File) || targetVid.file;
-    if (!playable) {
+    let mediaUrl = '';
+    try {
+      mediaUrl = createPlayableMediaUrl(targetVid.file as File) || '';
+    } catch (err: any) {
       setIsError(true);
-      setErrorMessage('No playable video stream found.');
+      setErrorMessage(`Failed to create media URL: ${err?.message || 'File access error'}`);
       setIsGenerating(false);
       return;
     }
-
-    let mediaUrl = '';
-    try {
-      mediaUrl = URL.createObjectURL(playable);
-    } catch (err: any) {
+    if (!mediaUrl) {
       setIsError(true);
-      setErrorMessage(`Failed to create object URL: ${err?.message || 'File access error'}`);
+      setErrorMessage('No playable video stream found.');
       setIsGenerating(false);
       return;
     }
@@ -180,9 +179,7 @@ export function ThumbnailGeneratorModal({
         v.load();
       } catch (_) {}
       if (mediaUrl) {
-        try {
-          URL.revokeObjectURL(mediaUrl);
-        } catch (_) {}
+        revokePlayableMediaUrl(mediaUrl);
       }
     };
 
@@ -327,14 +324,13 @@ export function ThumbnailGeneratorModal({
       setSelectedTimeSec(seekTimeSec);
       setStatusText(`Rendering preview at ${formatInfoDuration(seekTimeSec)}...`);
 
-      const playable = getPlayableFile(activeVideo.file as File) || activeVideo.file;
-      if (!playable) return;
       let mediaUrl = '';
       try {
-        mediaUrl = URL.createObjectURL(playable);
+        mediaUrl = createPlayableMediaUrl(activeVideo.file as File) || '';
       } catch (_) {
         return;
       }
+      if (!mediaUrl) return;
       const v = document.createElement('video');
       v.muted = true;
       v.playsInline = true;
@@ -363,13 +359,13 @@ export function ThumbnailGeneratorModal({
         }
         v.removeAttribute('src');
         v.load();
-        URL.revokeObjectURL(mediaUrl);
+        revokePlayableMediaUrl(mediaUrl);
       };
 
       v.onerror = () => {
         v.removeAttribute('src');
         v.load();
-        URL.revokeObjectURL(mediaUrl);
+        revokePlayableMediaUrl(mediaUrl);
       };
     },
     [activeVideo, isGenerating]

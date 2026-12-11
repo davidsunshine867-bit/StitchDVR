@@ -1,5 +1,6 @@
 import { VideoFile, ScanProgress, AlbumScanStats } from './types';
 import { formatDisplayVersion, getCurrentDisplayVersion } from './config/version';
+import { convertNativeFileSrc, readNativeFileSlice } from './platformFs';
 
 export const safeSessionStorage = {
   getItem: (key: string): string | null => {
@@ -198,6 +199,19 @@ export const loadMetadataCache = async () => {
   }
 };
 
+type PerfSpanObserver = (subsystem: string, detail: string, durationMs?: number) => void;
+let perfSpanObserver: PerfSpanObserver | null = null;
+export const registerPerfSpanObserver = (fn: PerfSpanObserver | null) => {
+  perfSpanObserver = fn;
+};
+const emitPerfSpan = (subsystem: string, detail: string, durationMs?: number) => {
+  try {
+    perfSpanObserver?.(subsystem, detail, durationMs);
+  } catch {
+    // Ignore observer errors
+  }
+};
+
 let cacheSaveTimeout: any = null;
 let cacheSaveDirty = false;
 export const flushMetadataCache = async (force: boolean = false) => {
@@ -215,9 +229,14 @@ export const flushMetadataCache = async (force: boolean = false) => {
     return;
   }
   cacheSaveDirty = false;
+  const t0 = performance.now();
   try {
     const obj = Object.fromEntries(memoryMetadataCache.entries());
     await idbSet('stitch_dvr_metadata_cache', obj);
+    const dt = Math.round(performance.now() - t0);
+    if (dt >= 8) {
+      emitPerfSpan("CACHE", `flushMetadataCache (${memoryMetadataCache.size} items)`, dt);
+    }
   } catch (e) {}
 };
 
@@ -328,8 +347,14 @@ export const isPlaybackSettling = (): boolean => {
 export const BACKGROUND_PROCESSING_PAUSE_KEY = "stitch_dvr_background_processing_paused";
 export const BACKGROUND_PROCESSING_PAUSE_EVENT = "stitch-background-processing-pause-changed";
 
+// Background processing pause is strictly session-only (never persisted across app restarts or album loads)
+let backgroundProcessingPausedState = false;
+if (typeof window !== "undefined") {
+  safeLocalStorage.removeItem(BACKGROUND_PROCESSING_PAUSE_KEY);
+}
+
 export const isBackgroundProcessingPaused = (): boolean => {
-  return safeLocalStorage.getItem(BACKGROUND_PROCESSING_PAUSE_KEY) === "true";
+  return backgroundProcessingPausedState;
 };
 
 export const waitForUiIdle = async (maxWaitMs: number = 1200): Promise<void> => {
@@ -931,15 +956,14 @@ const getThumbPriorityWeight = (tier: ThumbPriorityTier): number => {
 
 const runVideoThumbDecode = (file: File, stage: number, seekTimeSeconds?: number): Promise<string> => {
   return new Promise(resolve => {
-     const fileToPlay = getPlayableFile(file);
-     if (!fileToPlay) {
+     let url = '';
+     try {
+        url = createPlayableMediaUrl(file) || '';
+     } catch (e) {
         resolve('');
         return;
      }
-     let url = '';
-     try {
-        url = URL.createObjectURL(fileToPlay);
-     } catch (e) {
+     if (!url) {
         resolve('');
         return;
      }
@@ -960,7 +984,7 @@ const runVideoThumbDecode = (file: File, stage: number, seekTimeSeconds?: number
         video.onseeked = null;
         video.removeAttribute('src');
         video.load();
-        URL.revokeObjectURL(url);
+        revokePlayableMediaUrl(url);
      };
      
      const timeout = setTimeout(() => {
@@ -1030,7 +1054,11 @@ const runVideoThumbDecode = (file: File, stage: number, seekTimeSeconds?: number
 
 const runPhotoThumbDecode = (file: File, stage: number): Promise<string> => {
   return new Promise((resolve) => {
-    const url = URL.createObjectURL(file);
+    const url = createPlayableMediaUrl(file);
+    if (!url) {
+      resolve('');
+      return;
+    }
     const img = new Image();
     img.onload = () => {
        const canvas = document.createElement('canvas');
@@ -1044,15 +1072,15 @@ const runPhotoThumbDecode = (file: File, stage: number): Promise<string> => {
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
           const dataUrl = canvas.toDataURL('image/jpeg', quality);
           resolve(dataUrl);
-          URL.revokeObjectURL(url);
+          revokePlayableMediaUrl(url);
        } else {
           resolve('');
-          URL.revokeObjectURL(url);
+          revokePlayableMediaUrl(url);
        }
     };
     img.onerror = () => {
        resolve('');
-       URL.revokeObjectURL(url);
+       revokePlayableMediaUrl(url);
     };
     img.src = url;
   });
@@ -1155,9 +1183,14 @@ export const pumpVideoThumbQueue = () => {
     if (!task) break;
 
     activeVideoThumbDecoders++;
+    const thumbT0 = performance.now();
     runVideoThumbDecode(task.file, task.stage, task.seekTimeSeconds)
       .then((res) => {
         if (res) invalidateThumbnailCount();
+        const dt = Math.round(performance.now() - thumbT0);
+        if (dt >= 12) {
+          emitPerfSpan("ENGINE", `videoThumb(${task.priorityTier}, s${task.stage}) ${task.file.name}`, dt);
+        }
         task.resolve(res);
       })
       .catch(() => task.resolve(''))
@@ -1304,15 +1337,13 @@ export const generateMultipleThumbsForFile = async (
   const results = new Map<string, string>();
   if (!file || targets.length === 0) return results;
 
-  const fileToPlay = getPlayableFile(file);
-  if (!fileToPlay) return results;
-
   let url = '';
   try {
-    url = URL.createObjectURL(fileToPlay);
+    url = createPlayableMediaUrl(file) || '';
   } catch (e) {
     return results;
   }
+  if (!url) return results;
 
   const video = document.createElement('video');
   video.muted = true;
@@ -1361,7 +1392,7 @@ export const generateMultipleThumbsForFile = async (
       video.onerror = null;
       video.removeAttribute('src');
       video.load();
-      URL.revokeObjectURL(url);
+      revokePlayableMediaUrl(url);
       resolve();
     };
 
@@ -1660,17 +1691,143 @@ export const processFilmstripQueue = async () => {
 };
 
 export const setBackgroundProcessingPaused = (paused: boolean): void => {
-  safeLocalStorage.setItem(BACKGROUND_PROCESSING_PAUSE_KEY, paused ? "true" : "false");
+  backgroundProcessingPausedState = Boolean(paused);
+  safeLocalStorage.removeItem(BACKGROUND_PROCESSING_PAUSE_KEY);
+  emitPerfSpan("ENGINE", paused ? "Background processing PAUSED" : "Background processing RESUMED");
   if (typeof window !== "undefined") {
     window.dispatchEvent(
-      new CustomEvent(BACKGROUND_PROCESSING_PAUSE_EVENT, { detail: { paused } }),
+      new CustomEvent(BACKGROUND_PROCESSING_PAUSE_EVENT, { detail: { paused: backgroundProcessingPausedState } }),
     );
   }
-  if (!paused) {
+  if (!backgroundProcessingPausedState) {
     pumpVideoThumbQueue();
     pumpPhotoThumbQueue();
     void processFilmstripQueue();
   }
+};
+
+export const resetBackgroundProcessingPaused = (): void => {
+  if (backgroundProcessingPausedState) {
+    setBackgroundProcessingPaused(false);
+  } else {
+    safeLocalStorage.removeItem(BACKGROUND_PROCESSING_PAUSE_KEY);
+  }
+};
+
+export interface RuntimeResourceSnapshot {
+  thumbnailCacheSize: number;
+  filmstripCacheSize: number;
+  thumbnailStageSize: number;
+  thumbnailFailCountSize: number;
+  metadataCacheSize: number;
+  videoThumbQueueLen: number;
+  photoThumbQueueLen: number;
+  filmstripQueueLen: number;
+  videoThumbInFlightSize: number;
+  filmstripInFlightSize: number;
+  activeVideoThumbDecoders: number;
+  activePhotoThumbDecoders: number;
+  activeFilmstripWorkers: number;
+  isBackgroundPaused: boolean;
+  isUiBusy: boolean;
+  isMouseMoving: boolean;
+  mouseIdleRemainingMs: number;
+  isPlaying: boolean;
+  isScrubbing: boolean;
+  visibleVideosCount: number;
+  userPriorityIdsCount: number;
+  activeVideoId: string | null;
+}
+
+export const getRuntimeResourceSnapshot = (): RuntimeResourceSnapshot => ({
+  thumbnailCacheSize: thumbnailCache.size,
+  filmstripCacheSize: filmstripCache.size,
+  thumbnailStageSize: thumbnailStageMap.size,
+  thumbnailFailCountSize: thumbnailFailCountMap.size,
+  metadataCacheSize: memoryMetadataCache.size,
+  videoThumbQueueLen: videoThumbQueue.length,
+  photoThumbQueueLen: photoThumbQueue.length,
+  filmstripQueueLen: filmstripQueue.length,
+  videoThumbInFlightSize: videoThumbInFlight.size,
+  filmstripInFlightSize: filmstripInFlightPromises.size,
+  activeVideoThumbDecoders,
+  activePhotoThumbDecoders,
+  activeFilmstripWorkers,
+  isBackgroundPaused: isBackgroundProcessingPaused(),
+  isUiBusy: isUiBusy(),
+  isMouseMoving: isMouseMoving(MOUSE_IDLE_HALT_MS),
+  mouseIdleRemainingMs: Math.round(getMouseIdleRemainingMs(MOUSE_IDLE_HALT_MS)),
+  isPlaying: ThumbnailPrioritization.isPlaying,
+  isScrubbing: ThumbnailPrioritization.isScrubbing,
+  visibleVideosCount: ThumbnailPrioritization.visibleVideos?.length || 0,
+  userPriorityIdsCount: ThumbnailPrioritization.userPriorityIds.size,
+  activeVideoId: ThumbnailPrioritization.activeVideo?.id || null,
+});
+
+export const clearAllBackgroundMediaQueuesAndCaches = (options?: { clearCaches?: boolean }) => {
+  const clearCaches = options?.clearCaches !== false;
+
+  if (pumpVideoThumbScheduled) {
+    clearTimeout(pumpVideoThumbScheduled);
+    pumpVideoThumbScheduled = null;
+  }
+  if (pumpPhotoThumbScheduled) {
+    clearTimeout(pumpPhotoThumbScheduled);
+    pumpPhotoThumbScheduled = null;
+  }
+  if (filmstripRetryTimer) {
+    clearTimeout(filmstripRetryTimer);
+    filmstripRetryTimer = null;
+  }
+
+  while (videoThumbQueue.length > 0) {
+    const task = videoThumbQueue.pop();
+    try { task?.resolve(''); } catch {}
+  }
+  while (photoThumbQueue.length > 0) {
+    const task = photoThumbQueue.pop();
+    try { task?.resolve(''); } catch {}
+  }
+  while (filmstripQueue.length > 0) {
+    const item = filmstripQueue.pop();
+    try { item?.resolve(''); } catch {}
+  }
+
+  videoThumbInFlight.clear();
+  filmstripInFlightPromises.clear();
+  preemptedFilmstripKeys.clear();
+
+  ThumbnailPrioritization.activeVideo = null;
+  ThumbnailPrioritization.hoveredVideo = null;
+  ThumbnailPrioritization.visibleVideos = [];
+  ThumbnailPrioritization.userPriorityIds.clear();
+  ThumbnailPrioritization.lastInteractedId = null;
+  ThumbnailPrioritization.forceRenderAllActive = false;
+  ThumbnailPrioritization.isPlaying = false;
+  ThumbnailPrioritization.isScrubbing = false;
+
+  if (clearCaches) {
+    for (const url of thumbnailCache.values()) {
+      if (url && url.startsWith('blob:')) {
+        try { URL.revokeObjectURL(url); } catch {}
+      }
+    }
+    for (const url of filmstripCache.values()) {
+      if (url && url.startsWith('blob:')) {
+        try { URL.revokeObjectURL(url); } catch {}
+      }
+    }
+    thumbnailCache.clear();
+    thumbnailStageMap.clear();
+    thumbnailFailCountMap.clear();
+    filmstripCache.clear();
+    invalidateThumbnailCount();
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("thumbnail_count_change", { detail: 0 }));
+    }
+  }
+
+  emitPerfSpan("CACHE", `Cleared background queues${clearCaches ? " & media caches" : ""}`);
 };
 
 export const generateFilmstrip = (
@@ -1735,11 +1892,6 @@ const doGenerateFilmstrip = (
       generateThumb(file, 1, undefined, 'visible').then(resolve).catch(() => resolve(''));
       return;
     }
-    const fileToPlay = getPlayableFile(file);
-    if (!fileToPlay) {
-      resolve('');
-      return;
-    }
     if (shouldAbort && shouldAbort()) {
       onPreempted?.();
       resolve('');
@@ -1747,8 +1899,12 @@ const doGenerateFilmstrip = (
     }
     let url = '';
     try {
-      url = URL.createObjectURL(fileToPlay);
+      url = createPlayableMediaUrl(file) || '';
     } catch (e) {
+      resolve('');
+      return;
+    }
+    if (!url) {
       resolve('');
       return;
     }
@@ -1772,7 +1928,7 @@ const doGenerateFilmstrip = (
       video.onseeked = null;
       video.removeAttribute('src');
       video.load();
-      URL.revokeObjectURL(url);
+      revokePlayableMediaUrl(url);
     };
 
     const overallTimeout = setTimeout(() => {
@@ -2414,12 +2570,30 @@ export const isPhoto = (file?: File | { name?: string; type?: string } | string 
   return /\.(jpe?g|png|heic|gif|webp|bmp|tiff|avif|svg)$/i.test(fileName);
 };
 
+export const isVideo = (file?: File | { name?: string; type?: string } | string | null): boolean => {
+  if (!file) return false;
+  if (typeof file === 'string') {
+    return /\.(mp4|webm|mov|avi|mkv|m4s|m4v|3gp|mts|m2ts)$/i.test(file);
+  }
+  if (file.type && file.type.startsWith('video/')) return true;
+  const fileName = file.name || (file as any)?.file?.name || '';
+  return /\.(mp4|webm|mov|avi|mkv|m4s|m4v|3gp|mts|m2ts)$/i.test(fileName);
+};
+
+export const isMedia = (file?: File | { name?: string; type?: string } | string | null): boolean => {
+  return isPhoto(file) || isVideo(file);
+};
+
 const readSliceWithTimeout = async (file: File, start: number, end: number, timeoutMs = 1500): Promise<ArrayBuffer> => {
   const safeStart = Math.max(0, start);
   const safeEnd = Math.min(file.size, Math.max(safeStart, end));
   if (safeEnd <= safeStart) return new ArrayBuffer(0);
+  const tauriPath = (file as any)?.__tauriPath || (file as any)?.absolutePath;
+  const readPromise = tauriPath
+    ? readNativeFileSlice(tauriPath, safeStart, safeEnd)
+    : file.slice(safeStart, safeEnd).arrayBuffer();
   return await Promise.race([
-    file.slice(safeStart, safeEnd).arrayBuffer(),
+    readPromise,
     new Promise<never>((_, rej) => setTimeout(() => rej(new Error("readSlice timeout")), timeoutMs))
   ]);
 };
@@ -2545,10 +2719,39 @@ export const getPlayableFile = (file?: File | null): File | null => {
     return new File([initSeg, file], file.name.replace(/\.m4s$/i, '.mp4'), { type: 'video/mp4' });
   }
 
+  // Native Tauri desktop files stream directly from disk via asset protocol without cloning into RAM
+  if ((file as any).__tauriPath || (file as any).absolutePath) {
+    return file;
+  }
+
   if (!file.type || /\.(mov|mkv|avi|webm|m4s)$/i.test(file.name)) {
     return new File([file], file.name, { type: 'video/mp4' });
   }
   return file;
+};
+
+export const createPlayableMediaUrl = (file?: File | null): string | null => {
+  if (!file) return null;
+  const initSeg = (file as any).initSegment;
+  if (initSeg) {
+    const merged = getPlayableFile(file);
+    return merged ? URL.createObjectURL(merged) : null;
+  }
+  const tauriPath = (file as any)?.__tauriPath || (file as any)?.absolutePath;
+  if (typeof tauriPath === 'string' && tauriPath.length > 0) {
+    return convertNativeFileSrc(tauriPath);
+  }
+  const playable = getPlayableFile(file);
+  if (!playable) return null;
+  return URL.createObjectURL(playable);
+};
+
+export const revokePlayableMediaUrl = (url?: string | null): void => {
+  if (url && typeof url === 'string' && url.startsWith('blob:')) {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {}
+  }
 };
 
 export const getFastVideoMetadata = async (file: File): Promise<{ duration: number; fps?: number; creationTime?: number }> => {
@@ -2943,8 +3146,12 @@ export const getVideoDuration = async (file?: File | null): Promise<number> => {
   return new Promise((resolve) => {
     let url = '';
     try {
-      url = URL.createObjectURL(playableFile);
+      url = createPlayableMediaUrl(playableFile) || '';
     } catch (e) {
+      resolve(0);
+      return;
+    }
+    if (!url) {
       resolve(0);
       return;
     }
@@ -2956,7 +3163,7 @@ export const getVideoDuration = async (file?: File | null): Promise<number> => {
       video.onerror = null;
       video.removeAttribute('src');
       video.load();
-      URL.revokeObjectURL(url);
+      revokePlayableMediaUrl(url);
     };
 
     const timeout = setTimeout(() => {
@@ -3426,5 +3633,40 @@ export function getDaypartMeta(daypart: DaypartFilter): {
       return { label: 'All', rangeText: '12:00 AM - 11:59 PM', icon: '🌐' };
   }
 }
+
+export const normalizeMediaPathForMatch = (p?: string | null): string => {
+  if (!p) return '';
+  return p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+};
+
+export const doesMediaMatchAlbumEntry = (
+  v: { absolutePath?: string; relativePath?: string; name?: string; file?: any },
+  entryPath: string,
+): boolean => {
+  const normEntry = normalizeMediaPathForMatch(entryPath);
+  if (!normEntry) return false;
+
+  const abs = normalizeMediaPathForMatch(v.absolutePath || (v.file as any)?.__tauriPath || (v.file as any)?.absolutePath);
+  const rel = normalizeMediaPathForMatch(v.relativePath || (v.file as any)?.relativePath || (v.file as any)?.webkitRelativePath || v.name);
+
+  // 1. Exact file match (supports individual files added directly to an album)
+  if (abs && abs === normEntry) return true;
+  if (rel && rel === normEntry) return true;
+
+  // 2. Folder prefix match with boundary check (avoids D:\Trip matching D:\Trip2)
+  const entryPrefix = normEntry.endsWith('/') ? normEntry : `${normEntry}/`;
+  if (abs && abs.startsWith(entryPrefix)) return true;
+  if (rel && rel.startsWith(entryPrefix)) return true;
+
+  // 3. Tail segment match for browser-nicknamed directory entries
+  const normLeaf = normEntry.split('/').pop() || normEntry;
+  if (normLeaf && rel) {
+    if (rel.includes(`/${normLeaf}/`) || rel.startsWith(`${normLeaf}/`) || rel.endsWith(`/${normLeaf}`)) {
+      return true;
+    }
+  }
+  return false;
+};
+
 
 

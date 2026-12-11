@@ -16,7 +16,7 @@ import {
   CheckCircle2,
   Film,
 } from 'lucide-react';
-import { formatBytes, isPhoto, getPlayableFile, thumbnailCache } from '../utils';
+import { formatBytes, isPhoto, getPlayableFile, createPlayableMediaUrl, revokePlayableMediaUrl, thumbnailCache } from '../utils';
 import { VideoFile } from '../types';
 import { useAppVersion } from '../config/version';
 
@@ -382,7 +382,11 @@ export default function ScanGeekMetricsModal({
             })
             .catch(() => finishPhoto(''));
         } else {
-          const objUrl = URL.createObjectURL(item.file);
+          const objUrl = createPlayableMediaUrl(item.file);
+          if (!objUrl) {
+            finishPhoto('');
+            continue;
+          }
           const img = new Image();
           img.onload = () => {
             const canvas = document.createElement('canvas');
@@ -391,35 +395,27 @@ export default function ScanGeekMetricsModal({
             const ctx = canvas.getContext('2d');
             if (ctx) {
               ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-              URL.revokeObjectURL(objUrl);
+              revokePlayableMediaUrl(objUrl);
               finishPhoto(canvas.toDataURL('image/jpeg', 0.68));
             } else {
-              URL.revokeObjectURL(objUrl);
+              revokePlayableMediaUrl(objUrl);
               finishPhoto('');
             }
           };
           img.onerror = () => {
-            URL.revokeObjectURL(objUrl);
+            revokePlayableMediaUrl(objUrl);
             finishPhoto('');
           };
           img.src = objUrl;
         }
       } else {
-        const playable = getPlayableFile(item.file);
-        if (!playable) {
+        const objUrl = createPlayableMediaUrl(item.file) || '';
+        if (!objUrl) {
           inFlightMicroRef.current.delete(item.id);
           continue;
         }
         activeVideoDecodesRef.current += 1;
         let settled = false;
-        let objUrl = '';
-        try {
-          objUrl = URL.createObjectURL(playable);
-        } catch {
-          activeVideoDecodesRef.current = Math.max(0, activeVideoDecodesRef.current - 1);
-          inFlightMicroRef.current.delete(item.id);
-          continue;
-        }
         const vid = document.createElement('video');
         vid.muted = true;
         vid.playsInline = true;
@@ -436,7 +432,7 @@ export default function ScanGeekMetricsModal({
             vid.removeAttribute('src');
             vid.load();
           } catch {}
-          if (objUrl) URL.revokeObjectURL(objUrl);
+          if (objUrl) revokePlayableMediaUrl(objUrl);
           activeVideoDecodesRef.current = Math.max(0, activeVideoDecodesRef.current - 1);
           inFlightMicroRef.current.delete(item.id);
           if (capturedUrl) recordMicroThumb(item.id, capturedUrl);

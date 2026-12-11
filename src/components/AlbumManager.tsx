@@ -11,9 +11,10 @@ import {
   Dices, ArrowUpDown, Eye, Film
 } from 'lucide-react';
 import { VideoFile, Album, AlbumScanStats, Flag, AlbumGroup } from '../types';
-import { isPhoto, formatBytes, formatDuration, safeLocalStorage, safePrompt, safeConfirm, safeAlert, getMobileFiles, saveMobileFiles, getMediaRotations, setMediaRotation, ThumbnailPrioritization, generateConfigExportFilename, exportMediaDatabaseLines, importMediaDatabaseEntry, generateThumb } from '../utils';
+import { isPhoto, createPlayableMediaUrl, doesMediaMatchAlbumEntry, formatBytes, formatDuration, safeLocalStorage, safePrompt, safeConfirm, safeAlert, getMobileFiles, saveMobileFiles, getMediaRotations, setMediaRotation, ThumbnailPrioritization, generateConfigExportFilename, exportMediaDatabaseLines, importMediaDatabaseEntry, generateThumb } from '../utils';
 import { ensurePictureModesPersisted } from '../videoAdjustments';
 import { useAppVersion } from '../config/version';
+import { SystemDriveInfo, isTauriDesktop } from '../platformFs';
 
 interface AlbumManagerProps {
   albums: Album[];
@@ -26,13 +27,18 @@ interface AlbumManagerProps {
   onOpenAlbum: (album: Album) => void;
   authorizedDrives?: string[];
   expiredDrives?: string[];
-  onAuthorizeDrive?: (letter: string) => void;
+  onAuthorizeDrive?: (letter: string) => void | Promise<any>;
+  isDesktopMode?: boolean;
+  systemDrives?: SystemDriveInfo[];
+  isScanningDrives?: boolean;
+  onRescanDrives?: () => void;
   onSplitAlbumSubfolders: (albumId: string, name: string, directoriesText: string) => void;
   highlightDriveAuth?: boolean;
   onClearHighlightDriveAuth?: () => void;
   isMobileView?: boolean;
   showFlagManager?: boolean;
   onGoToFlag?: (flag: Flag) => void;
+  isActive?: boolean;
 }
 
 interface SwipeableMobileAlbumProps {
@@ -189,6 +195,10 @@ export default function AlbumManager({
   authorizedDrives = [],
   expiredDrives = [],
   onAuthorizeDrive,
+  isDesktopMode = isTauriDesktop(),
+  systemDrives = [],
+  isScanningDrives = false,
+  onRescanDrives,
   onSplitAlbumSubfolders,
   highlightDriveAuth = false,
   onClearHighlightDriveAuth,
@@ -197,6 +207,7 @@ export default function AlbumManager({
   setFlags,
   showFlagManager = false,
   onGoToFlag,
+  isActive: isViewActive = true,
 }: AlbumManagerProps) {
   const { displayVersion: appDisplayVersion } = useAppVersion();
   const [newAlbumName, setNewAlbumName] = useState('');
@@ -322,6 +333,19 @@ export default function AlbumManager({
 
   // Cached generated album cover thumbnails
   const [albumCoverCache, setAlbumCoverCache] = useState<Record<string, string>>({});
+  // Memoized photo cover object URLs so render does not allocate new blob URLs repeatedly
+  const photoCoverUrlCacheRef = useRef<Map<File, string>>(new Map());
+  useEffect(() => {
+    const cacheMap = photoCoverUrlCacheRef.current;
+    return () => {
+      cacheMap.forEach((url) => {
+        try {
+          if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+        } catch (e) {}
+      });
+      cacheMap.clear();
+    };
+  }, []);
   // Background filmstrip sprinkled thumbnails (albumId -> array of thumb URLs)
   const [filmstripCache, setFilmstripCache] = useState<Record<string, string[]>>({});
 
@@ -641,41 +665,30 @@ export default function AlbumManager({
     }
   };
 
-  // Helper matching function
-  const getAlbumVideos = (album: Album): VideoFile[] => {
-    if (isMobileView) {
-      // In mobile view, we only show stats via mobileStats. We return empty here to avoid dir logic.
+  // Helper matching function (memoized)
+  const getAlbumVideos = useCallback((album: Album): VideoFile[] => {
+    if (isMobileView || album.directories.length === 0) {
       return [];
     }
 
-    if (album.directories.length === 0) {
-      // If no directories are explicitly listed, return empty to encourage setup
+    const sourceVideos = albumVideosCache[album.id] || videos;
+    if (sourceVideos.length === 0) {
       return [];
     }
-    
+
     const albumIncludePhotos = album.includePhotos !== undefined ? album.includePhotos : false;
     const albumIncludeVideos = album.includeVideos !== undefined ? album.includeVideos : true;
-    
-    const sourceVideos = albumVideosCache[album.id] || videos;
-    
-    return sourceVideos.filter(v => {
+    const entries = album.directories.map((d) => d.trim()).filter(Boolean);
+    if (entries.length === 0) return [];
+
+    return sourceVideos.filter((v) => {
       const isPic = isPhoto(v.file);
       if (isPic && !albumIncludePhotos) return false;
       if (!isPic && !albumIncludeVideos) return false;
 
-      const relPath = (v.file.webkitRelativePath || '').replace(/\\/g, '/').toLowerCase();
-      const absPath = (v.absolutePath || '').replace(/\\/g, '/').toLowerCase();
-      const name = v.name.toLowerCase();
-      
-      return album.directories.some(dir => {
-        const normDir = dir.replace(/\\/g, '/').toLowerCase().trim();
-        if (!normDir) return false;
-        
-        // Match base name, absolute path or relative path
-        return relPath.includes(normDir) || absPath.includes(normDir) || name.includes(normDir);
-      });
+      return entries.some((entry) => doesMediaMatchAlbumEntry(v, entry));
     });
-  };
+  }, [isMobileView, albumVideosCache, videos]);
 
   // Real-time multi-word search (matches ANY word)
   const searchTerms = useMemo(() => {
@@ -693,29 +706,77 @@ export default function AlbumManager({
     return albums.filter(isAlbumMatchSearch);
   }, [albums, isAlbumMatchSearch]);
 
-  // Album metrics calculation helper
-  const getAlbumMetrics = useCallback((album: Album) => {
-    const albumVids = getAlbumVideos(album);
-    const sortedVids = [...albumVids].sort((a, b) => a.startTime - b.startTime);
-    const durationTotal = sortedVids.reduce((acc, v) => acc + v.duration, 0);
-    const sizeTotal = sortedVids.reduce((acc, v) => acc + v.size, 0);
-    const photoCount = sortedVids.filter(v => isPhoto(v.file as unknown as File)).length;
-    const videoCount = sortedVids.length - photoCount;
-    const earliest = sortedVids.length > 0 ? sortedVids[0].startTime : null;
-    const latest = sortedVids.length > 0 ? sortedVids[sortedVids.length - 1].startTime : null;
-    return {
-      albumVids,
-      sortedVids,
-      durationTotal,
-      sizeTotal,
-      photoCount,
-      videoCount,
-      earliest,
-      latest,
-    };
-  }, [getAlbumVideos]);
+  // Pre-compute metrics once per album so sorting and cards do O(1) lookups instead of O(N log N) rescans per frame
+  const albumMetricsById = useMemo(() => {
+    const map: Record<string, {
+      albumVids: VideoFile[];
+      sortedVids: VideoFile[];
+      durationTotal: number;
+      sizeTotal: number;
+      photoCount: number;
+      videoCount: number;
+      earliest: number | null;
+      latest: number | null;
+    }> = {};
 
-  // Sorting helper for List and Thumbnail views
+    for (const album of albums) {
+      const albumVids = getAlbumVideos(album);
+      if (albumVids.length === 0) {
+        map[album.id] = {
+          albumVids,
+          sortedVids: albumVids,
+          durationTotal: 0,
+          sizeTotal: 0,
+          photoCount: 0,
+          videoCount: 0,
+          earliest: null,
+          latest: null,
+        };
+        continue;
+      }
+
+      const sortedVids = [...albumVids].sort((a, b) => a.startTime - b.startTime);
+      let durationTotal = 0;
+      let sizeTotal = 0;
+      let photoCount = 0;
+      for (let i = 0; i < sortedVids.length; i++) {
+        const v = sortedVids[i];
+        durationTotal += v.duration;
+        sizeTotal += v.size;
+        if (isPhoto(v.file as unknown as File)) {
+          photoCount++;
+        }
+      }
+      map[album.id] = {
+        albumVids,
+        sortedVids,
+        durationTotal,
+        sizeTotal,
+        photoCount,
+        videoCount: sortedVids.length - photoCount,
+        earliest: sortedVids[0].startTime,
+        latest: sortedVids[sortedVids.length - 1].startTime,
+      };
+    }
+
+    return map;
+  }, [albums, getAlbumVideos]);
+
+  // Album metrics lookup helper
+  const getAlbumMetrics = useCallback((album: Album) => {
+    return albumMetricsById[album.id] || {
+      albumVids: [],
+      sortedVids: [],
+      durationTotal: 0,
+      sizeTotal: 0,
+      photoCount: 0,
+      videoCount: 0,
+      earliest: null,
+      latest: null,
+    };
+  }, [albumMetricsById]);
+
+  // Sorting helper for List and Thumbnail views (O(1) metric lookup per comparison)
   const getSortedAlbumList = useCallback((list: Album[], sortKey: string, sortDir: 'asc' | 'desc') => {
     return [...list].sort((a, b) => {
       let diff = 0;
@@ -761,16 +822,24 @@ export default function AlbumManager({
     if (albumCoverCache[album.id]) return albumCoverCache[album.id];
 
     const firstPhoto = sortedVids.find(v => isPhoto(v.file as unknown as File));
-    if (firstPhoto) {
+    if (firstPhoto?.file) {
+      const f = firstPhoto.file as unknown as File;
+      const existing = photoCoverUrlCacheRef.current.get(f);
+      if (existing) return existing;
       try {
-        return URL.createObjectURL(firstPhoto.file as unknown as File);
+        const url = createPlayableMediaUrl(f);
+        if (url) {
+          photoCoverUrlCacheRef.current.set(f, url);
+          return url;
+        }
       } catch (e) {}
     }
     return null;
   }, [albumCoverCache]);
 
-  // Background thumbnail generation for single album cover
+  // Background thumbnail generation for single album cover (only when AlbumManager view is active)
   useEffect(() => {
+    if (!isViewActive || isMobileView) return;
     let cancelled = false;
     const generateCovers = async () => {
       for (const album of albums) {
@@ -793,7 +862,7 @@ export default function AlbumManager({
     };
     generateCovers();
     return () => { cancelled = true; };
-  }, [albums, albumCoverCache, getAlbumVideos]);
+  }, [isViewActive, isMobileView, albums, albumCoverCache, getAlbumVideos]);
 
   // 20 Candidate Random Thumbnail Generator
   const handleOpen20CandidatePicker = async (album: Album) => {
@@ -816,8 +885,8 @@ export default function AlbumManager({
       if (!randomVid?.file) continue;
       try {
         if (isPhoto(randomVid.file as unknown as File)) {
-          const url = URL.createObjectURL(randomVid.file as unknown as File);
-          candidateUrls.push(url);
+          const url = createPlayableMediaUrl(randomVid.file as unknown as File);
+          if (url) candidateUrls.push(url);
         } else {
           const dur = randomVid.duration || 3;
           const seek = dur > 1 ? Math.random() * Math.max(0.5, dur - 0.5) : 0.5;
@@ -838,9 +907,9 @@ export default function AlbumManager({
     setCandidatePickerState(null);
   };
 
-  // Background random thumbnail sprinkler for List view filmstrips (10-20 images per album)
+  // Background random thumbnail sprinkler for List view filmstrips (only when AlbumManager view is active)
   useEffect(() => {
-    if (!listShowFilmstrip) return;
+    if (!isViewActive || !listShowFilmstrip || isMobileView) return;
     let cancelled = false;
     let timerId: any = null;
 
@@ -860,7 +929,7 @@ export default function AlbumManager({
             try {
               let thumb: string | null = null;
               if (isPhoto(randVid.file as unknown as File)) {
-                thumb = URL.createObjectURL(randVid.file as unknown as File);
+                thumb = createPlayableMediaUrl(randVid.file as unknown as File);
               } else {
                 const dur = randVid.duration || 3;
                 const seekTime = dur > 1 ? Math.random() * Math.max(0.5, dur - 0.5) : 0.5;
@@ -888,7 +957,7 @@ export default function AlbumManager({
       cancelled = true;
       if (timerId) clearTimeout(timerId);
     };
-  }, [listShowFilmstrip, filteredAlbums, filmstripCache, getAlbumVideos]);
+  }, [isViewActive, isMobileView, listShowFilmstrip, filteredAlbums, filmstripCache, getAlbumVideos]);
 
   // Sorted album memos for List & Thumbnail views
   const sortedListAlbums = useMemo(() => {
@@ -1676,7 +1745,7 @@ export default function AlbumManager({
             {/* Hard Drive Access section positioned directly to the right */}
             {!isMobileView && (
               <div className="relative shrink-0">
-                {highlightDriveAuth && (
+                {highlightDriveAuth && !isDesktopMode && (
                   <div 
                     className="absolute -top-11 left-1/2 -translate-x-1/2 bg-blue-600 text-white text-[11px] font-bold px-3 py-1 rounded-lg shadow-[0_0_15px_rgba(59,130,246,0.5)] flex items-center gap-1.5 animate-bounce z-10 whitespace-nowrap border border-blue-400 select-none"
                     onClick={() => onClearHighlightDriveAuth?.()}
@@ -1690,8 +1759,17 @@ export default function AlbumManager({
                   authorizedDrives={authorizedDrives}
                   expiredDrives={expiredDrives}
                   albums={albums}
-                  highlight={highlightDriveAuth}
-                  onAuthorizeDrive={(letter) => onAuthorizeDrive?.(letter)}
+                  isDesktopMode={isDesktopMode}
+                  systemDrives={systemDrives}
+                  isScanningDrives={isScanningDrives}
+                  onRescanDrives={onRescanDrives}
+                  highlight={!isDesktopMode && highlightDriveAuth}
+                  onAuthorizeDrive={(letter) => onAuthorizeDrive ? onAuthorizeDrive(letter) : undefined}
+                  onOpenDriveExplorer={(drv) =>
+                    window.dispatchEvent(
+                      new CustomEvent('stitch-open-drive-explorer', { detail: { drive: drv } })
+                    )
+                  }
                   onInteract={() => onClearHighlightDriveAuth?.()}
                   className="self-start lg:self-auto"
                 />
@@ -2130,7 +2208,7 @@ export default function AlbumManager({
                                 return sampleVids.map((v, i) => (
                                   <div key={i} className="flex-1 min-w-[18px] h-full relative overflow-hidden bg-zinc-950">
                                     {isPhoto(v.file as unknown as File) ? (
-                                      <img src={URL.createObjectURL(v.file as unknown as File)} alt="" className="w-full h-full object-cover" />
+                                      <img src={createPlayableMediaUrl(v.file as unknown as File) || ''} alt="" className="w-full h-full object-cover" />
                                     ) : (
                                       <div className="w-full h-full flex items-center justify-center bg-blue-950/20">
                                         <Play className="w-2.5 h-2.5 text-blue-400 opacity-60 fill-current" />
@@ -2429,13 +2507,8 @@ export default function AlbumManager({
         ) : (
           <div data-font-group="album_grid_cards" className="grid grid-cols-1 gap-4 font-group-hover-highlight">
             {filteredAlbums.map((album, index) => {
-              const albumVids = getAlbumVideos(album);
               const isEditing = editingAlbumId === album.id;
-              
-              // Sort photos/videos within the album chronologically
-              const sortedVids = [...albumVids].sort((a, b) => a.startTime - b.startTime);
-              const durationTotal = sortedVids.reduce((acc, v) => acc + v.duration, 0);
-              const sizeTotal = sortedVids.reduce((acc, v) => acc + v.size, 0);
+              const { albumVids, sortedVids, durationTotal, sizeTotal } = getAlbumMetrics(album);
 
               const earliestY = sortedVids.length > 0 ? new Date(sortedVids[0].startTime).getFullYear() : null;
               const latestY = sortedVids.length > 0 ? new Date(sortedVids[sortedVids.length - 1].startTime).getFullYear() : null;
@@ -2860,7 +2933,7 @@ export default function AlbumManager({
                                 >
                                   {isPic ? (
                                     <img 
-                                      src={URL.createObjectURL(v.file as unknown as File)} 
+                                      src={createPlayableMediaUrl(v.file as unknown as File) || ''} 
                                       alt="" 
                                       referrerPolicy="no-referrer"
                                       className="absolute inset-0 w-full h-full object-cover opacity-70 group-hover/cell:opacity-100 transition-all duration-350 scale-100 group-hover/cell:scale-110"
@@ -3062,7 +3135,7 @@ export default function AlbumManager({
           <div className="w-full h-24 bg-black flex items-center justify-center relative overflow-hidden shrink-0 border-b border-zinc-900">
             {isPhoto(hoverValueRef.file as unknown as File) ? (
               <img 
-                src={URL.createObjectURL(hoverValueRef.file as unknown as File)} 
+                src={createPlayableMediaUrl(hoverValueRef.file as unknown as File) || ''} 
                 alt="preview" 
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
@@ -3157,9 +3230,9 @@ export default function AlbumManager({
 
                 <div className="flex-1 overflow-y-auto p-5 space-y-4 flex flex-col">
                   <div className="bg-blue-600/10 border border-blue-500/20 rounded-xl p-3.5 space-y-1 shrink-0">
-                    <h4 className="text-xs font-bold text-blue-400 uppercase tracking-wider font-mono">Linked Folder Destinations</h4>
+                    <h4 className="text-xs font-bold text-blue-400 uppercase tracking-wider font-mono">Linked Folder &amp; Media File Destinations</h4>
                     <p className="text-[11px] text-zinc-300 leading-normal">
-                      All videos and photos residing in any of these paths will be actively scanned and matched chronologically. Enter absolute hard drive paths (e.g. <code>D:/CameraRoll/2026</code>) or matching directory strings, one per line below.
+                      All videos and photos inside any listed folder path—as well as any individual photo or video file paths—will be actively scanned and matched chronologically. Enter absolute paths (e.g. <code>D:/CameraRoll/2026</code> or <code>D:/CameraRoll/clip.mp4</code>), one per line below.
                     </p>
                   </div>
 

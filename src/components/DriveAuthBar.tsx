@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
-import { HardDrive, Plus, Check, X } from "lucide-react";
+import { HardDrive, Plus, Check, X, RefreshCw, Usb } from "lucide-react";
 import { Album } from "../types";
+import { SystemDriveInfo, isTauriDesktop } from "../platformFs";
 
 interface DriveAuthBarProps {
   authorizedDrives: string[];
@@ -10,6 +11,11 @@ interface DriveAuthBarProps {
   requiredDrives?: string[];
   highlight?: boolean;
   onAuthorizeDrive: (letter: string) => void | Promise<any>;
+  onOpenDriveExplorer?: (driveRootOrLetter: string) => void;
+  isDesktopMode?: boolean;
+  systemDrives?: SystemDriveInfo[];
+  isScanningDrives?: boolean;
+  onRescanDrives?: () => void;
   onInteract?: () => void;
   showHint?: boolean;
   onClearHint?: () => void;
@@ -24,11 +30,17 @@ export const DriveAuthBar: React.FC<DriveAuthBarProps> = ({
   requiredDrives = [],
   highlight = false,
   onAuthorizeDrive,
+  onOpenDriveExplorer,
+  isDesktopMode,
+  systemDrives = [],
+  isScanningDrives = false,
+  onRescanDrives,
   onInteract,
   className = "",
 }) => {
   const [isAddingCustom, setIsAddingCustom] = useState(false);
   const [customLetter, setCustomLetter] = useState("");
+  const desktop = isDesktopMode ?? isTauriDesktop();
 
   const driveLetters = useMemo(() => {
     const albumDirs = (albums || [])
@@ -60,6 +72,90 @@ export const DriveAuthBar: React.FC<DriveAuthBarProps> = ({
     setIsAddingCustom(false);
   };
 
+  if (desktop) {
+    return (
+      <div
+        onClick={() => onInteract?.()}
+        className={`flex flex-wrap items-center gap-2 border px-3 py-1.5 rounded-xl transition-all duration-300 ${
+          highlight
+            ? "border-blue-500 bg-blue-950/20 ring-2 ring-blue-500/50 shadow-[0_0_20px_rgba(59,130,246,0.45)]"
+            : "border-zinc-800 bg-zinc-950/40"
+        } ${className}`}
+      >
+        <div className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider flex items-center gap-1.5 mr-1">
+          <HardDrive
+            className={`w-3.5 h-3.5 ${highlight ? "text-blue-300" : "text-emerald-400"}`}
+          />
+          <span>Drives:</span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {systemDrives.length === 0 ? (
+            <span className="text-[10px] font-mono text-zinc-500">
+              {isScanningDrives ? "Scanning Windows drives..." : "No drives found"}
+            </span>
+          ) : (
+            systemDrives.map((drv) => (
+              <button
+                key={drv.letter}
+                type="button"
+                onClick={() => {
+                  onInteract?.();
+                  if (onOpenDriveExplorer) {
+                    onOpenDriveExplorer(drv.rootPath);
+                  } else {
+                    window.dispatchEvent(
+                      new CustomEvent("stitch-open-drive-explorer", {
+                        detail: { drive: drv.rootPath },
+                      }),
+                    );
+                  }
+                }}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[10px] font-mono transition-all cursor-pointer active:scale-95 ${
+                  drv.isRemovable
+                    ? "bg-emerald-950/40 border-emerald-700/50 text-emerald-300 hover:bg-emerald-900/40"
+                    : "bg-zinc-900 border-zinc-800 text-zinc-200 hover:text-white hover:border-zinc-700 hover:bg-zinc-800"
+                }`}
+                title={`Browse ${drv.rootPath}${drv.label ? ` (${drv.label})` : ""} (${drv.driveType})`}
+              >
+                {drv.isRemovable ? (
+                  <Usb className="w-3 h-3 text-emerald-400 shrink-0" />
+                ) : (
+                  <HardDrive className="w-3 h-3 text-blue-400 shrink-0" />
+                )}
+                <span className="font-bold">{drv.letter}:</span>
+                {drv.label && (
+                  <span className="text-[9px] text-zinc-400 max-w-[90px] truncate font-sans">
+                    {drv.label}
+                  </span>
+                )}
+              </button>
+            ))
+          )}
+
+          {onRescanDrives && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onInteract?.();
+                onRescanDrives();
+              }}
+              disabled={isScanningDrives}
+              className="bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white rounded-lg border border-zinc-800 hover:border-zinc-700 px-2.5 py-1 text-[10px] font-mono leading-none transition-colors cursor-pointer active:scale-95 inline-flex items-center gap-1 disabled:opacity-50"
+              title="Re-scan connected internal, USB, and SD card drives"
+            >
+              <RefreshCw
+                className={`w-2.5 h-2.5 text-emerald-400 ${isScanningDrives ? "animate-spin" : ""}`}
+              />
+              <span>Re-Scan Drives</span>
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       onClick={() => onInteract?.()}
@@ -88,9 +184,16 @@ export const DriveAuthBar: React.FC<DriveAuthBarProps> = ({
             <button
               key={letter}
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 onInteract?.();
-                onAuthorizeDrive(letter);
+                if (isAuth && onOpenDriveExplorer) {
+                  onOpenDriveExplorer(letter);
+                } else {
+                  const res = await onAuthorizeDrive(letter);
+                  if (res === true && onOpenDriveExplorer) {
+                    onOpenDriveExplorer(letter);
+                  }
+                }
               }}
               className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[10px] font-mono transition-all group cursor-pointer active:scale-95 ${
                 isAuth
@@ -101,7 +204,7 @@ export const DriveAuthBar: React.FC<DriveAuthBarProps> = ({
               }`}
               title={
                 isAuth
-                  ? `Drive ${letter}: is Authorized.`
+                  ? `Drive ${letter}: is Authorized. Click to browse folders & media.`
                   : isExpired
                     ? `Drive ${letter}: permission expired after reload/reboot. Click to re-authorize.`
                     : `Authorize local ${letter}: drive.`
