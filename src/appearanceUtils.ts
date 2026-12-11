@@ -852,31 +852,48 @@ const updateElementFontStylesheet = (sizes: ElementFontSizeMap): void => {
   styleTag.textContent = css;
 };
 
-/**
- * Scans the active DOM tree and ensures all elements matching stored keys receive their attribute tags and exact sizes.
- */
-export const applyAllElementFontScales = (): void => {
-  if (typeof document === "undefined") return;
+let lastElementFontCssHash = "";
 
-  const sizes = getElementFontSizes();
-  updateElementFontStylesheet(sizes);
+const applyFontScalesToSubtree = (
+  root: Document | HTMLElement,
+  sizes: ElementFontSizeMap,
+): void => {
+  if (root instanceof HTMLElement) {
+    const explicitKey = root.getAttribute("data-font-id");
+    if (explicitKey && sizes[explicitKey] !== undefined) {
+      const px = sizes[explicitKey];
+      root.setAttribute("data-font-key", explicitKey);
+      root.setAttribute("data-font-size-px", String(px));
+      root.style.fontSize = `${px}px`;
+    } else if (
+      !root.hasAttribute("data-font-key") &&
+      root.matches("span, p, small, code, strong, label, h1, h2, h3, h4")
+    ) {
+      const generatedKey = getElementFontKey(root);
+      if (sizes[generatedKey] !== undefined) {
+        const px = sizes[generatedKey];
+        root.setAttribute("data-font-key", generatedKey);
+        root.setAttribute("data-font-size-px", String(px));
+        root.style.fontSize = `${px}px`;
+      }
+    }
+  }
 
-  const keys = Object.keys(sizes);
-  if (keys.length === 0) return;
-
-  // Apply to matching data-font-id elements
-  keys.forEach((key) => {
-    const explicitEls = document.querySelectorAll(`[data-font-id="${key}"]`);
-    explicitEls.forEach((el) => {
-      const htmlEl = el as HTMLElement;
+  const explicitEls = root.querySelectorAll("[data-font-id]");
+  explicitEls.forEach((el) => {
+    const htmlEl = el as HTMLElement;
+    const key = htmlEl.getAttribute("data-font-id");
+    if (key && sizes[key] !== undefined) {
+      const px = sizes[key];
       htmlEl.setAttribute("data-font-key", key);
-      htmlEl.setAttribute("data-font-size-px", String(sizes[key]));
-      htmlEl.style.fontSize = `${sizes[key]}px`;
-    });
+      htmlEl.setAttribute("data-font-size-px", String(px));
+      htmlEl.style.fontSize = `${px}px`;
+    }
   });
 
-  // Query common text tags and attach key if text matches fingerprint
-  const textCandidates = document.querySelectorAll("span, p, small, code, strong, label, h1, h2, h3, h4");
+  const textCandidates = root.querySelectorAll(
+    "span, p, small, code, strong, label, h1, h2, h3, h4",
+  );
   textCandidates.forEach((cand) => {
     const el = cand as HTMLElement;
     if (!el.hasAttribute("data-font-key")) {
@@ -890,6 +907,23 @@ export const applyAllElementFontScales = (): void => {
   });
 };
 
+/**
+ * Scans the active DOM tree (or newly mounted subtrees) and ensures elements matching stored keys receive their attribute tags and exact sizes.
+ */
+export const applyAllElementFontScales = (): void => {
+  if (typeof document === "undefined") return;
+
+  const sizes = getElementFontSizes();
+  const hash = JSON.stringify(sizes);
+  if (hash !== lastElementFontCssHash) {
+    lastElementFontCssHash = hash;
+    updateElementFontStylesheet(sizes);
+  }
+
+  if (Object.keys(sizes).length === 0) return;
+  applyFontScalesToSubtree(document, sizes);
+};
+
 let wheelHandlerInstalled = false;
 let mutationObserver: MutationObserver | null = null;
 let lastWheelTimestamp = 0;
@@ -899,14 +933,42 @@ export const initAppearanceEngine = (): (() => void) => {
   applyAllAppearanceSettings();
   applyAllElementFontScales();
 
-  // Set up throttled MutationObserver to attach keys when components mount or tabs change
+  // Set up throttled MutationObserver that only inspects newly added subtrees and no-ops when no custom element font sizes exist
   if (typeof MutationObserver !== "undefined" && !mutationObserver) {
     let mutTimeout: any = null;
-    mutationObserver = new MutationObserver(() => {
+    const pendingRoots = new Set<HTMLElement>();
+
+    mutationObserver = new MutationObserver((mutations) => {
+      const sizes = getElementFontSizes();
+      if (Object.keys(sizes).length === 0) {
+        pendingRoots.clear();
+        return;
+      }
+
+      for (let i = 0; i < mutations.length; i++) {
+        const added = mutations[i].addedNodes;
+        for (let j = 0; j < added.length; j++) {
+          const node = added[j];
+          if (node instanceof HTMLElement && node.isConnected) {
+            pendingRoots.add(node);
+          }
+        }
+      }
+
+      if (pendingRoots.size === 0) return;
+
       if (mutTimeout) clearTimeout(mutTimeout);
       mutTimeout = setTimeout(() => {
-        applyAllElementFontScales();
-      }, 100);
+        const latestSizes = getElementFontSizes();
+        if (Object.keys(latestSizes).length > 0) {
+          pendingRoots.forEach((rootEl) => {
+            if (rootEl.isConnected) {
+              applyFontScalesToSubtree(rootEl, latestSizes);
+            }
+          });
+        }
+        pendingRoots.clear();
+      }, 150);
     });
     mutationObserver.observe(document.body, { childList: true, subtree: true });
   }

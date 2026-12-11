@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useMemo, useCallback, DragEvent } from "react";
+import { useState, useRef, useEffect, useMemo, useCallback, DragEvent, Profiler } from "react";
 import UnifiedPlayer from "./components/UnifiedPlayer";
 import CalendarSidebar from "./components/CalendarSidebar";
 import DetailedListView from "./components/DetailedListView";
@@ -9,6 +9,13 @@ import SettingsManager from "./components/SettingsManager";
 import SessionManager from "./components/SessionManager";
 import FlagManager from "./components/FlagManager";
 import { SessionsPhotosIcon } from "./components/SessionsPhotosIcon";
+import { SelectedExplorerMedia } from "./components/LeftDriveExplorer";
+import {
+  isTauriDesktop,
+  useSystemDrives,
+  scanNativePaths,
+  createNativeFileProxy,
+} from "./platformFs";
 import { VideoFile, Album, AlbumScanStats } from "./types";
 import { SavedFlag, verifyFlagInCurrentAlbum, buildStitchedPlaylistForFlags } from "./flagsUtils";
 import { isVideoMatchingSearch, getSearchEngineConfig, SearchScope } from "./searchUtils";
@@ -73,6 +80,10 @@ import {
   BACKGROUND_PROCESSING_PAUSE_EVENT,
   isBackgroundProcessingPaused,
   setBackgroundProcessingPaused,
+  resetBackgroundProcessingPaused,
+  doesMediaMatchAlbumEntry,
+  normalizeMediaPathForMatch,
+  clearAllBackgroundMediaQueuesAndCaches,
 } from "./utils";
 
 const getMediaDurationMs = (v?: VideoFile | null, photoDurationSec: number = 1): number => {
@@ -130,7 +141,13 @@ import { get, set, keys, del } from "idb-keyval";
 import DiagnosticsModal from "./components/DiagnosticsModal";
 import ScanGeekMetricsModal, { ScanTelemetrySample } from "./components/ScanGeekMetricsModal";
 import UpdatePromptModal from "./components/UpdatePromptModal";
-import { reportDiagnostic, getDiagnostics } from "./diagnostics";
+import {
+  reportDiagnostic,
+  getDiagnostics,
+  registerAppPerformanceInspector,
+  onReactProfileRender,
+  recordSubsystemActivity,
+} from "./diagnostics";
 import {
   getCurrentDisplayVersion,
   resolveRuntimeAppVersion,
@@ -427,10 +444,13 @@ export default function App() {
   useEffect(() => {
     const updateStats = () => {
       const logs = getDiagnostics();
-      setDiagnosticCounts({
-        errors: logs.filter((l) => l.level === "ERROR").length,
-        warns: logs.filter((l) => l.level === "WARN").length,
-      });
+      const nextErrors = logs.filter((l) => l.level === "ERROR").length;
+      const nextWarns = logs.filter((l) => l.level === "WARN").length;
+      setDiagnosticCounts((prev) =>
+        prev.errors === nextErrors && prev.warns === nextWarns
+          ? prev
+          : { errors: nextErrors, warns: nextWarns }
+      );
     };
     updateStats();
     window.addEventListener("stitch-diagnostic-event", updateStats);
@@ -947,11 +967,30 @@ export default function App() {
   } | null>(null);
 
   // Hard Drive state tracking for descriptive pre-authorization
+  const {
+    isDesktopMode,
+    drives: systemDrives,
+    isScanningDrives: isRescanningSystemDrives,
+    rescanDrives: handleRescanSystemDrives,
+  } = useSystemDrives();
   const [authorizedDrives, setAuthorizedDrives] = useState<string[]>([]);
   const [expiredDrives, setExpiredDrives] = useState<string[]>([]);
   const [linkedFolders, setLinkedFolders] = useState<
     { key: string; name: string }[]
   >([]);
+  const effectiveAuthorizedDrives = useMemo(() => {
+    if (isDesktopMode) {
+      return systemDrives
+        .filter((d) => d.isAccessible)
+        .map((d) => d.letter.toUpperCase());
+    }
+    return authorizedDrives;
+  }, [isDesktopMode, systemDrives, authorizedDrives]);
+
+  const effectiveExpiredDrives = useMemo(() => {
+    if (isDesktopMode) return [];
+    return expiredDrives;
+  }, [isDesktopMode, expiredDrives]);
   const [driveAuthError, setDriveAuthError] = useState<{
     code: string;
     album: Album | null;
@@ -986,6 +1025,7 @@ export default function App() {
   };
 
   const loadAuthorizations = async () => {
+    if (isTauriDesktop()) return;
     try {
       const ks = await keys();
       const drivesFound: string[] = [];
@@ -1304,22 +1344,10 @@ export default function App() {
     return null;
   };
 
-  // Helper to check if a folder dir rule is matching any of the loaded videos
+  // Helper to check if a folder/file entry is matching any of the loaded videos
   const checkForScannedFolder = (dir: string) => {
-    const normDir = dir.replace(/\\/g, "/").toLowerCase().trim();
-    if (!normDir) return false;
-    return videos.some((v) => {
-      const relPath = (v.file.webkitRelativePath || "")
-        .replace(/\\/g, "/")
-        .toLowerCase();
-      const absPath = (v.absolutePath || "").replace(/\\/g, "/").toLowerCase();
-      const name = v.name.toLowerCase();
-      return (
-        relPath.includes(normDir) ||
-        absPath.includes(normDir) ||
-        name.includes(normDir)
-      );
-    });
+    if (!dir || !dir.trim()) return false;
+    return videos.some((v) => doesMediaMatchAlbumEntry(v, dir));
   };
 
   const logTerminal = (msg: string) => {
@@ -2733,6 +2761,8 @@ export default function App() {
 
   // Cleanly unload currently active album and media state
   const handleUnloadCurrentAlbum = async (nextAlbumName?: string) => {
+    resetBackgroundProcessingPaused();
+    setIsBackgroundPaused(false);
     if (!activeAlbumIdRef.current && videosRef.current.length === 0) return;
     const prevName = activeAlbum?.name || activeAlbumNameRef.current || "Current Album";
 
@@ -2755,11 +2785,24 @@ export default function App() {
       await new Promise((r) => setTimeout(r, 25));
     }
 
-    // 3. Clear active video player & prioritization
+    // 3. Clear active video player, background decode queues, and cached thumbnails/filmstrips
     setActivePlayingVideo(null);
-    ThumbnailPrioritization.activeVideo = null;
-    ThumbnailPrioritization.visibleVideos = [];
-    ThumbnailPrioritization.userPriorityIds.clear();
+    clearAllBackgroundMediaQueuesAndCaches({ clearCaches: true });
+    setBackgroundProgress({
+      loaded: 0,
+      total: 0,
+      isRunning: false,
+      message: "",
+      subMessage: "",
+    });
+
+    // If explicitly unloading all albums (not switching to another album), also release retained LRU album caches
+    if (!nextAlbumName) {
+      albumVideosCacheRef.current = {};
+      albumLruOrderRef.current = [];
+      setCorruptFiles([]);
+      setEditedVideos([]);
+    }
 
     // 4. Detach video sources from DOM to release OS file locks
     if (typeof document !== "undefined") {
@@ -2804,6 +2847,8 @@ export default function App() {
 
   // Direct Playback of an Album's sub-timeline
   const handleOpenAlbum = async (album: Album, preservePos?: number | null): Promise<boolean> => {
+    resetBackgroundProcessingPaused();
+    setIsBackgroundPaused(false);
     // Clear any prior 500ms drive-access watchdog or error popup
     if (openAlbumWatchdogRef.current) {
       clearTimeout(openAlbumWatchdogRef.current);
@@ -2987,82 +3032,91 @@ export default function App() {
       }
     }
 
-    // Arm the 500ms watchdog ONLY around direct permission verification so dead/hung browser handles trigger immediately
-    armDriveAccessWatchdog();
-
-    // PRE-CHECK REAL BROWSER PERMISSIONS DIRECTLY AGAINST INDEXEDDB DRIVE/SESSION HANDLES
-    // (Check drive permissions once per drive letter without slow subfolder traversal before unload)
-    const precheckProblems: string[] = [];
-    const missingDrivesSet = new Set<string>();
-
     if (cleanedDirs.length === 0) {
       triggerDriveAuthPopup(
         "ERR_ALBUM_NO_FOLDERS",
         [],
         [],
-        `Album "${cleanAlbum.name}" has no folders configured. Edit the album to link folders or authorize a drive.`,
+        `Album "${cleanAlbum.name}" has no folders configured. Edit the album to link folders or media paths.`,
       );
       return false;
     }
 
-    const drivePermissionCache = new Map<string, boolean>();
-    for (const driveLetter of albumDriveLetters) {
-      if (thisScanId !== currentAlbumScanIdRef.current) return false;
-      const rootHandle = (await get(`drive_${driveLetter.toLowerCase()}`)) as any;
-      if (!rootHandle) {
-        drivePermissionCache.set(driveLetter, false);
-        missingDrivesSet.add(driveLetter);
-      } else {
-        const perm = await queryHandlePermissionSafe(rootHandle, 450);
-        const isGranted = perm === "granted";
-        drivePermissionCache.set(driveLetter, isGranted);
-        if (!isGranted) {
-          missingDrivesSet.add(driveLetter);
-        }
-      }
-    }
+    const nativeDesktop = isTauriDesktop();
 
-    for (const dir of cleanedDirs) {
-      if (thisScanId !== currentAlbumScanIdRef.current) return false;
-      const driveMatch = dir.trim().match(/^([A-Za-z]):/);
-      if (driveMatch) {
-        const driveLetter = driveMatch[1].toUpperCase();
-        if (!drivePermissionCache.get(driveLetter)) {
-          precheckProblems.push(dir);
-        }
-      } else {
-        const handle = await findDirectoryHandle(dir);
-        if (!handle) {
-          precheckProblems.push(dir);
+    if (nativeDesktop) {
+      // Windows Tauri Desktop EXE: native direct filesystem access without browser Drive Authorization prompts
+      driveAccessConfirmed = true;
+      if (openAlbumWatchdogRef.current) {
+        clearTimeout(openAlbumWatchdogRef.current);
+        openAlbumWatchdogRef.current = null;
+      }
+    } else {
+      // Arm the 500ms watchdog ONLY around direct browser handle verification
+      armDriveAccessWatchdog();
+
+      const precheckProblems: string[] = [];
+      const missingDrivesSet = new Set<string>();
+
+      const drivePermissionCache = new Map<string, boolean>();
+      for (const driveLetter of albumDriveLetters) {
+        if (thisScanId !== currentAlbumScanIdRef.current) return false;
+        const rootHandle = (await get(`drive_${driveLetter.toLowerCase()}`)) as any;
+        if (!rootHandle) {
+          drivePermissionCache.set(driveLetter, false);
+          missingDrivesSet.add(driveLetter);
         } else {
-          const perm = await queryHandlePermissionSafe(handle, 450);
-          if (perm !== "granted") {
-            precheckProblems.push(dir);
+          const perm = await queryHandlePermissionSafe(rootHandle, 450);
+          const isGranted = perm === "granted";
+          drivePermissionCache.set(driveLetter, isGranted);
+          if (!isGranted) {
+            missingDrivesSet.add(driveLetter);
           }
         }
       }
-    }
 
-    if (thisScanId !== currentAlbumScanIdRef.current) return false;
+      for (const dir of cleanedDirs) {
+        if (thisScanId !== currentAlbumScanIdRef.current) return false;
+        const driveMatch = dir.trim().match(/^([A-Za-z]):/);
+        if (driveMatch) {
+          const driveLetter = driveMatch[1].toUpperCase();
+          if (!drivePermissionCache.get(driveLetter)) {
+            precheckProblems.push(dir);
+          }
+        } else {
+          const handle = await findDirectoryHandle(dir);
+          if (!handle) {
+            precheckProblems.push(dir);
+          } else {
+            const perm = await queryHandlePermissionSafe(handle, 450);
+            if (perm !== "granted") {
+              precheckProblems.push(dir);
+            }
+          }
+        }
+      }
 
-    if (precheckProblems.length > 0) {
-      const missingDrivesArr = Array.from(missingDrivesSet).sort();
-      triggerDriveAuthPopup(
-        "ERR_DRIVE_AUTH_REQUIRED",
-        missingDrivesArr,
-        precheckProblems,
-        missingDrivesArr.length > 0
-          ? `Cannot open "${cleanAlbum.name}" because the browser does not currently have read permission for Drive ${missingDrivesArr.map((d) => `${d}:`).join(", ")} (this often happens after closing and reopening the browser). Re-authorize the drive(s) below.`
-          : `Cannot open "${cleanAlbum.name}" because the browser no longer has permission to access the album's folder(s). Re-authorize the appropriate drive(s) or linked folders below.`,
-      );
-      return false;
-    }
+      if (thisScanId !== currentAlbumScanIdRef.current) return false;
 
-    // All required drive/session permissions are confirmed active in this browser session!
-    driveAccessConfirmed = true;
-    if (openAlbumWatchdogRef.current) {
-      clearTimeout(openAlbumWatchdogRef.current);
-      openAlbumWatchdogRef.current = null;
+      if (precheckProblems.length > 0) {
+        const missingDrivesArr = Array.from(missingDrivesSet).sort();
+        triggerDriveAuthPopup(
+          "ERR_DRIVE_AUTH_REQUIRED",
+          missingDrivesArr,
+          precheckProblems,
+          missingDrivesArr.length > 0
+            ? `Cannot open "${cleanAlbum.name}" because the browser does not currently have read permission for Drive ${missingDrivesArr.map((d) => `${d}:`).join(", ")} (this often happens after closing and reopening the browser). Re-authorize the drive(s) below.`
+            : `Cannot open "${cleanAlbum.name}" because the browser no longer has permission to access the album's folder(s). Re-authorize the appropriate drive(s) or linked folders below.`,
+        );
+        return false;
+      }
+
+      // All required drive/session permissions are confirmed active in this browser session!
+      driveAccessConfirmed = true;
+      if (openAlbumWatchdogRef.current) {
+        clearTimeout(openAlbumWatchdogRef.current);
+        openAlbumWatchdogRef.current = null;
+      }
     }
 
     const isSameAlbum = activeAlbumIdRef.current === cleanAlbum.id && videosRef.current.length > 0;
@@ -3123,21 +3177,7 @@ export default function App() {
         if (isPic && !albumIncludePhotos) return false;
         if (!isPic && !albumIncludeVideos) return false;
 
-        const relPath = (v.file.webkitRelativePath || "")
-          .replace(/\\/g, "/")
-          .toLowerCase();
-        const absPath = (v.absolutePath || "").replace(/\\/g, "/").toLowerCase();
-        const name = v.name.toLowerCase();
-
-        return album.directories.some((dir) => {
-          const lowerDir = dir.replace(/\\/g, "/").toLowerCase();
-          return (
-            relPath.includes(lowerDir) ||
-            absPath.startsWith(lowerDir) ||
-            lowerDir.endsWith(`/${name}`) ||
-            lowerDir === name
-          );
-        });
+        return album.directories.some((dir) => doesMediaMatchAlbumEntry(v, dir));
       });
 
       if (albumVids.length > 0) {
@@ -3292,98 +3332,21 @@ export default function App() {
       }
     };
 
-    // Automatically try to scan directories if we have handles
+    // Automatically scan configured folders & individual media paths
     logTerminal(`[SCAN] Initializing scan for album: "${album.name}"`);
     logTerminal(
-      `[SCAN] Found ${album.directories.length} target directories to scan.`,
+      `[SCAN] Found ${album.directories.length} target paths to scan.`,
     );
 
+    let scannedSourceCount = cleanedDirs.length;
     const handlesList: { dir: string; handle: any }[] = [];
-    const handleLookupAuthMissingDrives = new Set<string>();
-    let hasNonDriveAuthFailure = false;
-
-    // Resolve folder handles once (generous 5000ms timeout so multi-folder / external drives never time out prematurely)
-    for (let i = 0; i < album.directories.length; i++) {
-      if (cancelScanRef.current || thisScanId !== currentAlbumScanIdRef.current) break;
-      const dir = album.directories[i];
-      setCurrentScanDir(dir);
-
-      const driveMatch = dir.trim().match(/^([A-Za-z]):/);
-      let handle = null;
-
-      if (driveMatch) {
-        const driveLetter = driveMatch[1].toUpperCase();
-        try {
-          handle = await resolveAbsoluteFolderHandle(dir, {
-            promptIfNeeded: false,
-            timeoutMs: 5000,
-          });
-          if (!handle) {
-            problems.push(dir);
-            continue;
-          }
-        } catch (err: any) {
-          if (err?.isAuthError) {
-            handleLookupAuthMissingDrives.add(driveLetter);
-          }
-          problems.push(dir);
-          continue;
-        }
-      } else {
-        handle = await findDirectoryHandle(dir);
-        if (!handle) {
-          hasNonDriveAuthFailure = true;
-          problems.push(dir);
-          continue;
-        }
-        const perm = await queryHandlePermissionSafe(handle, 1000);
-        if (perm !== "granted") {
-          hasNonDriveAuthFailure = true;
-          problems.push(dir);
-          continue;
-        }
-      }
-
-      if (handle) {
-        handlesList.push({ dir, handle });
-      }
-    }
-
-    if (handlesList.length === 0 && !hasCache) {
-      if (handleLookupAuthMissingDrives.size > 0 || hasNonDriveAuthFailure) {
-        const missingArr = Array.from(handleLookupAuthMissingDrives).sort();
-        triggerDriveAuthPopup(
-          "ERR_DRIVE_AUTH_REQUIRED",
-          missingArr,
-          problems.length > 0 ? problems : cleanedDirs,
-          missingArr.length > 0
-            ? `Unable to access drive data for "${cleanAlbum.name}". Please re-authorize Drive ${missingArr.map((d) => `${d}:`).join(", ")}.`
-            : `Unable to access any folder handles for "${cleanAlbum.name}". Please re-authorize the appropriate drive(s) or re-link the folders.`,
-        );
-      } else {
-        // Drive itself is authorized; folders were simply missing/moved on disk
-        isScanningDirsRef.current = false;
-        setIsScanningDirs(false);
-        setIsScanningDirsMinimized(false);
-        setProblemFolders(problems.length > 0 ? problems : cleanedDirs);
-        setViewMode("albums");
-      }
-      return false;
-    }
-
-    if (hasCache && cached.length > 0) {
-      driveAccessConfirmed = true;
-      if (openAlbumWatchdogRef.current) {
-        clearTimeout(openAlbumWatchdogRef.current);
-        openAlbumWatchdogRef.current = null;
-      }
-    }
+    const scanAccessErrors: { dir: string; err: any }[] = [];
 
     const updateProgress = (currFile?: string) => {
       const prog = computeScanProgress(
         totalFilesAcc,
         completedFoldersAcc,
-        handlesList.length || album.directories.length,
+        Math.max(1, scannedSourceCount),
         scanStartTimestamp,
         album.scanStats
       );
@@ -3392,80 +3355,212 @@ export default function App() {
       if (currFile) setCurrentFileScanned(currFile);
     };
 
-    // Single-Pass Fast Streaming Scan across ALL directories
-    logTerminal(`[SCAN] Starting high-speed streaming scan across ${handlesList.length} folders...`);
-    const scanAccessErrors: { dir: string; err: any }[] = [];
+    if (nativeDesktop) {
+      logTerminal(`[SCAN] Using native desktop scanner across ${cleanedDirs.length} target path(s)...`);
+      setScanningStatusText(`Scanning ${cleanedDirs.length} native path(s)...`);
+      try {
+        const nativeEntries = await scanNativePaths(
+          cleanedDirs,
+          albumIncludePhotos,
+          albumIncludeVideos,
+          cleanAlbum.includeSubfolders !== false,
+        );
+        if (thisScanId !== currentAlbumScanIdRef.current) return false;
 
-    for (let i = 0; i < handlesList.length; i++) {
-      if (cancelScanRef.current || thisScanId !== currentAlbumScanIdRef.current) break;
-      const { dir, handle } = handlesList[i];
-      setCurrentScanDir(dir);
-      setScanningStatusText(`Scanning folder ${i + 1}/${handlesList.length}: "${dir}"...`);
-      let thisDirHadError = false;
-      const found = await scanDirHandle(
-        handle,
-        (stats) => {
-          driveAccessConfirmed = true;
-          if (openAlbumWatchdogRef.current) {
-            clearTimeout(openAlbumWatchdogRef.current);
-            openAlbumWatchdogRef.current = null;
-          }
-          totalFilesAcc += stats.count;
-          totalVideosAcc += stats.videos;
-          totalPhotosAcc += stats.photos;
-          totalBytesAcc += stats.bytes || 0;
+        const nativeFiles = nativeEntries.map(createNativeFileProxy);
+        newFilesFound.push(...nativeFiles);
 
-          const now = Date.now();
-          if (now - lastScanUiFlushTime >= 90 || lastScanUiFlushTime === 0) {
-            lastScanUiFlushTime = now;
-            setScannedFilesCount(totalFilesAcc);
-            setScannedVideosCount(totalVideosAcc);
-            setScannedPhotosCount(totalPhotosAcc);
-            setScannedBytesCount(totalBytesAcc);
-            updateProgress(stats.currentFileName);
+        const BATCH_SIZE = 200;
+        for (let b = 0; b < nativeFiles.length; b += BATCH_SIZE) {
+          if (cancelScanRef.current || thisScanId !== currentAlbumScanIdRef.current) break;
+          const batch = nativeFiles.slice(b, b + BATCH_SIZE);
+          for (const f of batch) {
+            totalFilesAcc += 1;
+            if (isPhoto(f)) totalPhotosAcc += 1;
+            else totalVideosAcc += 1;
+            totalBytesAcc += f.size || 0;
+          }
+          setScannedFilesCount(totalFilesAcc);
+          setScannedVideosCount(totalVideosAcc);
+          setScannedPhotosCount(totalPhotosAcc);
+          setScannedBytesCount(totalBytesAcc);
+          updateProgress(batch[batch.length - 1]?.name);
 
-            const elapsed = Math.max(0.1, (now - scanStartTimestamp) / 1000);
-            const fRate = Math.round((totalFilesAcc / elapsed) * 10) / 10;
-            const bRate = Math.round(totalBytesAcc / elapsed);
-            pushTelemetrySample(elapsed, totalFilesAcc, totalBytesAcc, fRate, bRate);
-          }
-        },
-        albumIncludePhotos,
-        albumIncludeVideos,
-        (subDirName) => {
-          driveAccessConfirmed = true;
-          if (openAlbumWatchdogRef.current) {
-            clearTimeout(openAlbumWatchdogRef.current);
-            openAlbumWatchdogRef.current = null;
-          }
-          setCurrentScanDir(subDirName);
-          setScanningStatusText(`Scanning "${subDirName}"...`);
-        },
-        dir,
-        () => cancelScanRef.current,
-        handleStreamBatch,
-        undefined, // Fast single-pass scan
-        (err) => {
-          thisDirHadError = true;
-          scanAccessErrors.push({ dir, err });
+          const elapsed = Math.max(0.1, (Date.now() - scanStartTimestamp) / 1000);
+          pushTelemetrySample(
+            elapsed,
+            totalFilesAcc,
+            totalBytesAcc,
+            Math.round((totalFilesAcc / elapsed) * 10) / 10,
+            Math.round(totalBytesAcc / elapsed),
+          );
+
+          await handleStreamBatch(batch);
         }
-      );
-      if (!thisDirHadError) {
+        completedFoldersAcc = cleanedDirs.length;
+        setScannedFoldersCount(completedFoldersAcc);
+        updateProgress();
+      } catch (nativeErr: any) {
+        logTerminal(`[ERROR] Native desktop scan failed: ${nativeErr?.message || String(nativeErr)}`);
+        problems.push(...cleanedDirs);
+      }
+    } else {
+      const handleLookupAuthMissingDrives = new Set<string>();
+      let hasNonDriveAuthFailure = false;
+
+      // Resolve folder handles once (generous 5000ms timeout so multi-folder / external drives never time out prematurely)
+      for (let i = 0; i < album.directories.length; i++) {
+        if (cancelScanRef.current || thisScanId !== currentAlbumScanIdRef.current) break;
+        const dir = album.directories[i];
+        setCurrentScanDir(dir);
+
+        const driveMatch = dir.trim().match(/^([A-Za-z]):/);
+        let handle = null;
+
+        if (driveMatch) {
+          const driveLetter = driveMatch[1].toUpperCase();
+          try {
+            handle = await resolveAbsoluteFolderHandle(dir, {
+              promptIfNeeded: false,
+              timeoutMs: 5000,
+            });
+            if (!handle) {
+              problems.push(dir);
+              continue;
+            }
+          } catch (err: any) {
+            if (err?.isAuthError) {
+              handleLookupAuthMissingDrives.add(driveLetter);
+            }
+            problems.push(dir);
+            continue;
+          }
+        } else {
+          handle = await findDirectoryHandle(dir);
+          if (!handle) {
+            hasNonDriveAuthFailure = true;
+            problems.push(dir);
+            continue;
+          }
+          const perm = await queryHandlePermissionSafe(handle, 1000);
+          if (perm !== "granted") {
+            hasNonDriveAuthFailure = true;
+            problems.push(dir);
+            continue;
+          }
+        }
+
+        if (handle) {
+          handlesList.push({ dir, handle });
+        }
+      }
+
+      if (handlesList.length === 0 && !hasCache) {
+        if (handleLookupAuthMissingDrives.size > 0 || hasNonDriveAuthFailure) {
+          const missingArr = Array.from(handleLookupAuthMissingDrives).sort();
+          triggerDriveAuthPopup(
+            "ERR_DRIVE_AUTH_REQUIRED",
+            missingArr,
+            problems.length > 0 ? problems : cleanedDirs,
+            missingArr.length > 0
+              ? `Unable to access drive data for "${cleanAlbum.name}". Please re-authorize Drive ${missingArr.map((d) => `${d}:`).join(", ")}.`
+              : `Unable to access any folder handles for "${cleanAlbum.name}". Please re-authorize the appropriate drive(s) or re-link the folders.`,
+          );
+        } else {
+          // Drive itself is authorized; folders were simply missing/moved on disk
+          isScanningDirsRef.current = false;
+          setIsScanningDirs(false);
+          setIsScanningDirsMinimized(false);
+          setProblemFolders(problems.length > 0 ? problems : cleanedDirs);
+          setViewMode("albums");
+        }
+        return false;
+      }
+
+      if (hasCache && cached.length > 0) {
         driveAccessConfirmed = true;
         if (openAlbumWatchdogRef.current) {
           clearTimeout(openAlbumWatchdogRef.current);
           openAlbumWatchdogRef.current = null;
         }
       }
-      newFilesFound.push(...found);
-      completedFoldersAcc++;
-      setScannedFoldersCount(completedFoldersAcc);
-      updateProgress();
+
+      scannedSourceCount = handlesList.length || album.directories.length;
+
+      // Single-Pass Fast Streaming Scan across ALL directories
+      logTerminal(`[SCAN] Starting high-speed streaming scan across ${handlesList.length} folders...`);
+
+      for (let i = 0; i < handlesList.length; i++) {
+        if (cancelScanRef.current || thisScanId !== currentAlbumScanIdRef.current) break;
+        const { dir, handle } = handlesList[i];
+        setCurrentScanDir(dir);
+        setScanningStatusText(`Scanning folder ${i + 1}/${handlesList.length}: "${dir}"...`);
+        let thisDirHadError = false;
+        const found = await scanDirHandle(
+          handle,
+          (stats) => {
+            driveAccessConfirmed = true;
+            if (openAlbumWatchdogRef.current) {
+              clearTimeout(openAlbumWatchdogRef.current);
+              openAlbumWatchdogRef.current = null;
+            }
+            totalFilesAcc += stats.count;
+            totalVideosAcc += stats.videos;
+            totalPhotosAcc += stats.photos;
+            totalBytesAcc += stats.bytes || 0;
+
+            const now = Date.now();
+            if (now - lastScanUiFlushTime >= 90 || lastScanUiFlushTime === 0) {
+              lastScanUiFlushTime = now;
+              setScannedFilesCount(totalFilesAcc);
+              setScannedVideosCount(totalVideosAcc);
+              setScannedPhotosCount(totalPhotosAcc);
+              setScannedBytesCount(totalBytesAcc);
+              updateProgress(stats.currentFileName);
+
+              const elapsed = Math.max(0.1, (now - scanStartTimestamp) / 1000);
+              const fRate = Math.round((totalFilesAcc / elapsed) * 10) / 10;
+              const bRate = Math.round(totalBytesAcc / elapsed);
+              pushTelemetrySample(elapsed, totalFilesAcc, totalBytesAcc, fRate, bRate);
+            }
+          },
+          albumIncludePhotos,
+          albumIncludeVideos,
+          (subDirName) => {
+            driveAccessConfirmed = true;
+            if (openAlbumWatchdogRef.current) {
+              clearTimeout(openAlbumWatchdogRef.current);
+              openAlbumWatchdogRef.current = null;
+            }
+            setCurrentScanDir(subDirName);
+            setScanningStatusText(`Scanning "${subDirName}"...`);
+          },
+          dir,
+          () => cancelScanRef.current,
+          handleStreamBatch,
+          undefined, // Fast single-pass scan
+          (err) => {
+            thisDirHadError = true;
+            scanAccessErrors.push({ dir, err });
+          }
+        );
+        if (!thisDirHadError) {
+          driveAccessConfirmed = true;
+          if (openAlbumWatchdogRef.current) {
+            clearTimeout(openAlbumWatchdogRef.current);
+            openAlbumWatchdogRef.current = null;
+          }
+        }
+        newFilesFound.push(...found);
+        completedFoldersAcc++;
+        setScannedFoldersCount(completedFoldersAcc);
+        updateProgress();
+      }
     }
 
     if (thisScanId !== currentAlbumScanIdRef.current) return false;
 
-    if (scanAccessErrors.length > 0 && newFilesFound.length === 0 && !hasCache) {
+    if (!nativeDesktop && scanAccessErrors.length > 0 && newFilesFound.length === 0 && !hasCache) {
       const authFailureEntries = scanAccessErrors.filter(
         ({ err }) =>
           !err ||
@@ -3498,7 +3593,7 @@ export default function App() {
       return false;
     }
 
-    if (problems.length > 0 && !hasCache) {
+    if (!nativeDesktop && problems.length > 0 && !hasCache) {
       setProblemFolders(problems);
       setHighlightDriveAuth(true);
     }
@@ -3509,7 +3604,7 @@ export default function App() {
         totalFiles: totalFilesAcc,
         totalVideos: totalVideosAcc,
         totalPhotos: totalPhotosAcc,
-        totalFolders: handlesList.length,
+        totalFolders: scannedSourceCount,
         scanDurationMs,
         lastScannedTimestamp: Date.now(),
       };
@@ -3547,21 +3642,7 @@ export default function App() {
       if (isPic && !albumIncludePhotos) return false;
       if (!isPic && !albumIncludeVideos) return false;
 
-      const relPath = (v.file.webkitRelativePath || "")
-        .replace(/\\/g, "/")
-        .toLowerCase();
-      const absPath = (v.absolutePath || "").replace(/\\/g, "/").toLowerCase();
-      const name = v.name.toLowerCase();
-
-      return album.directories.some((dir) => {
-        const normDir = dir.replace(/\\/g, "/").toLowerCase().trim();
-        if (!normDir) return false;
-        return (
-          relPath.includes(normDir) ||
-          absPath.includes(normDir) ||
-          name.includes(normDir)
-        );
-      });
+      return album.directories.some((dir) => doesMediaMatchAlbumEntry(v, dir));
     });
 
     const userEnteredPlayerEarly = isFastBackgroundScanRef.current;
@@ -3604,6 +3685,8 @@ export default function App() {
   };
 
   const handlePlayAlbum = async (album: Album, startVideo?: VideoFile) => {
+    resetBackgroundProcessingPaused();
+    setIsBackgroundPaused(false);
     if (activeAlbumIdRef.current !== album.id || videosRef.current.length === 0) {
       const opened = await handleOpenAlbum(album);
       if (!opened) return;
@@ -3644,27 +3727,13 @@ export default function App() {
         albumVids = newVideoData;
       }
     } else {
-      // Retrieve files linked to this album's directories
+      // Retrieve files linked to this album's folder and single-file entries
       albumVids = videosRef.current.filter((v) => {
         const isPic = v.file.name.match(/\.(jpg|jpeg|png|heic|gif)$/i);
         if (isPic && !albumIncludePhotos) return false;
         if (!isPic && !albumIncludeVideos) return false;
 
-        const relPath = (v.file.webkitRelativePath || "")
-          .replace(/\\/g, "/")
-          .toLowerCase();
-        const absPath = (v.absolutePath || "").replace(/\\/g, "/").toLowerCase();
-        const name = v.name.toLowerCase();
-
-        return album.directories.some((dir) => {
-          const normDir = dir.replace(/\\/g, "/").toLowerCase().trim();
-          if (!normDir) return false;
-          return (
-            relPath.includes(normDir) ||
-            absPath.includes(normDir) ||
-            name.includes(normDir)
-          );
-        });
+        return album.directories.some((dir) => doesMediaMatchAlbumEntry(v, dir));
       });
     }
 
@@ -3703,6 +3772,108 @@ export default function App() {
     refinerRef.current.isCancelled = true;
     startBackgroundRefiner(videosRef.current);
   };
+
+  // Add a folder OR individual photo/video path cleanly into a target album
+  const handleAddPathToAlbum = useCallback((albumId: string, targetPath: string) => {
+    const cleanPath = formatWindowsPath(targetPath.trim());
+    if (!cleanPath) return;
+    const normTarget = normalizeMediaPathForMatch(cleanPath);
+
+    setAlbums((prev) =>
+      prev.map((alb) => {
+        if (alb.id !== albumId) return alb;
+        const already = (alb.directories || []).some(
+          (d) => normalizeMediaPathForMatch(d) === normTarget,
+        );
+        if (already) return alb;
+        const nextDirs = [...(alb.directories || []), cleanPath];
+        return { ...alb, directories: nextDirs };
+      }),
+    );
+
+    if (activeAlbumIdRef.current === albumId) {
+      setActiveAlbum((prev) => {
+        if (!prev || prev.id !== albumId) return prev;
+        const already = (prev.directories || []).some(
+          (d) => normalizeMediaPathForMatch(d) === normTarget,
+        );
+        if (already) return prev;
+        return { ...prev, directories: [...prev.directories, cleanPath] };
+      });
+    }
+  }, []);
+
+  // Immediately play a single clicked photo or video from the left Drive Explorer
+  const handlePlaySingleMedia = useCallback(async (media: SelectedExplorerMedia) => {
+    resetBackgroundProcessingPaused();
+    setIsBackgroundPaused(false);
+
+    try {
+      if (activeAlbumIdRef.current || videosRef.current.length > 0) {
+        await handleUnloadCurrentAlbum();
+      }
+
+      let fileObj: File;
+      if (isTauriDesktop()) {
+        fileObj = createNativeFileProxy({
+          path: media.path,
+          relativePath: media.path,
+          name: media.name,
+          size: media.size,
+          modifiedMs: media.modifiedMs,
+        });
+      } else if (media.browserFileHandle) {
+        fileObj = await media.browserFileHandle.getFile();
+        (fileObj as any).absolutePath = media.path;
+      } else {
+        return;
+      }
+
+      if (media.mediaType === "photo") {
+        setIncludePhotos(true);
+      } else {
+        setIncludeVideos(true);
+      }
+
+      const scanned = await scanFiles(
+        [fileObj],
+        () => {},
+        true,
+        "Quick Play",
+        pictureDuration,
+        true,
+        undefined,
+        false,
+      );
+
+      if (scanned.length === 0) return;
+
+      const item = scanned[0];
+      const durMs = getMediaDurationMs(item, pictureDuration);
+      setActiveAlbum(null);
+      activeAlbumIdRef.current = null;
+      setFolderFilterContext(null);
+      setVideos(scanned);
+      videosRef.current = scanned;
+      setLiveScannedMedia(scanned);
+      const nextRange = { start: item.startTime, end: item.startTime + durMs };
+      setTimeRange(nextRange);
+      timeRangeRef.current = nextRange;
+      setForceContinuousPlay(false);
+      setStartPaused(false);
+      setJumpToTime({
+        timestamp: item.startTime,
+        videoId: item.id,
+        videoName: item.name,
+        reqId: Date.now() + Math.random(),
+        autoPlay: true,
+        fromSearch: false,
+      });
+      setViewMode("player");
+    } catch (err: any) {
+      logTerminal(`[ERROR] Single media playback failed: ${err?.message || String(err)}`);
+    }
+  }, [pictureDuration]);
 
   // Automatically create separate albums for each subdirectory in memory
   const performAlbumsSplit = (
@@ -4124,8 +4295,9 @@ export default function App() {
   };
 
   const handleClearCacheInApp = () => {
-    thumbnailCache.clear();
-    filmstripCache.clear();
+    clearAllBackgroundMediaQueuesAndCaches({ clearCaches: true });
+    albumVideosCacheRef.current = {};
+    albumLruOrderRef.current = [];
     safeLocalStorage.clear();
     
     const wipePromises: Promise<any>[] = [];
@@ -4531,24 +4703,9 @@ export default function App() {
       if (isMobileView) {
         list = list.filter((v) => (v as any).albumId === activeAlbum.id);
       } else {
-        list = list.filter((v) => {
-          const relPath = (v.file.webkitRelativePath || "")
-            .replace(/\\/g, "/")
-            .toLowerCase();
-          const absPath = (v.absolutePath || "")
-            .replace(/\\/g, "/")
-            .toLowerCase();
-          const name = v.name.toLowerCase();
-          return activeAlbum.directories.some((dir) => {
-            const normDir = dir.replace(/\\/g, "/").toLowerCase().trim();
-            if (!normDir) return false;
-            return (
-              relPath.includes(normDir) ||
-              absPath.includes(normDir) ||
-              name.includes(normDir)
-            );
-          });
-        });
+        list = list.filter((v) =>
+          activeAlbum.directories.some((dir) => doesMediaMatchAlbumEntry(v, dir))
+        );
       }
     }
 
@@ -4561,24 +4718,9 @@ export default function App() {
     if (isMobileView) {
       return videos.filter((v) => (v as any).albumId === activeAlbum.id);
     }
-    return videos.filter((v) => {
-      const relPath = (v.file.webkitRelativePath || "")
-        .replace(/\\/g, "/")
-        .toLowerCase();
-      const absPath = (v.absolutePath || "")
-        .replace(/\\/g, "/")
-        .toLowerCase();
-      const name = v.name.toLowerCase();
-      return activeAlbum.directories.some((dir) => {
-        const normDir = dir.replace(/\\/g, "/").toLowerCase().trim();
-        if (!normDir) return false;
-        return (
-          relPath.includes(normDir) ||
-          absPath.includes(normDir) ||
-          name.includes(normDir)
-        );
-      });
-    });
+    return videos.filter((v) =>
+      activeAlbum.directories.some((dir) => doesMediaMatchAlbumEntry(v, dir))
+    );
   }, [videos, activeAlbum, isMobileView]);
 
   const isEntireAlbumRange = useMemo(() => {
@@ -4599,6 +4741,70 @@ export default function App() {
   const unfilteredActiveVideos = useMemo(() => {
     return allAlbumVideos.filter((v) => !v.excluded);
   }, [allAlbumVideos]);
+
+  const perfInspectorSnapshotRef = useRef({
+    version: appDisplayVersion,
+    viewMode,
+    activeAlbumName: activeAlbum?.name || null,
+    totalVideos: unfilteredActiveVideos.length,
+    allAlbumVideosCount: allAlbumVideos.length,
+    corruptFilesCount: corruptFiles.length,
+    editedVideosCount: editedVideos.length,
+    isScanningDirs,
+    backgroundRunning: backgroundProgress.isRunning,
+    backgroundMessage: backgroundProgress.message,
+    timeRange,
+    activeVideoId: activePlayingVideo?.id || null,
+    searchQuery,
+    isTimelineFiltered,
+  });
+  perfInspectorSnapshotRef.current = {
+    version: appDisplayVersion,
+    viewMode,
+    activeAlbumName: activeAlbum?.name || null,
+    totalVideos: unfilteredActiveVideos.length,
+    allAlbumVideosCount: allAlbumVideos.length,
+    corruptFilesCount: corruptFiles.length,
+    editedVideosCount: editedVideos.length,
+    isScanningDirs,
+    backgroundRunning: backgroundProgress.isRunning,
+    backgroundMessage: backgroundProgress.message,
+    timeRange,
+    activeVideoId: activePlayingVideo?.id || null,
+    searchQuery,
+    isTimelineFiltered,
+  };
+
+  useEffect(() => {
+    registerAppPerformanceInspector(() => {
+      const snap = perfInspectorSnapshotRef.current;
+      const cacheEntries = Object.values(albumVideosCacheRef.current || {}) as VideoFile[][];
+      let cacheTotalItems = 0;
+      for (let i = 0; i < cacheEntries.length; i++) {
+        cacheTotalItems += cacheEntries[i]?.length || 0;
+      }
+      return {
+        version: snap.version,
+        viewMode: snap.viewMode,
+        activeAlbum: snap.activeAlbumName,
+        totalVideos: snap.totalVideos,
+        allAlbumVideosCount: snap.allAlbumVideosCount,
+        albumVideosCacheCount: cacheEntries.length,
+        albumVideosCacheTotalItems: cacheTotalItems,
+        corruptFilesCount: snap.corruptFilesCount,
+        editedVideosCount: snap.editedVideosCount,
+        isScanningDirs: snap.isScanningDirs,
+        backgroundRunning: snap.backgroundRunning,
+        backgroundMessage: snap.backgroundMessage,
+        timeRange: snap.timeRange,
+        currentTimestamp: getGlobalFocusTime(),
+        activeVideoId: snap.activeVideoId,
+        searchQuery: snap.searchQuery,
+        isTimelineFiltered: snap.isTimelineFiltered,
+      };
+    });
+    return () => registerAppPerformanceInspector(null);
+  }, []);
 
   const activeVideos = useMemo(() => {
     let list = unfilteredActiveVideos;
@@ -5288,7 +5494,8 @@ export default function App() {
 
       {!isMobileView && (
         <div className="font-group-ui font-group-hover-highlight h-full flex flex-col shrink-0 min-w-0">
-          <CalendarSidebar
+          <Profiler id="CalendarSidebar" onRender={onReactProfileRender}>
+            <CalendarSidebar
             videos={unfilteredActiveVideos}
             activeViewMode={viewMode}
             activeAlbumName={activeAlbum?.name}
@@ -5363,13 +5570,22 @@ export default function App() {
               refinerRef.current.isCancelled = true;
               startBackgroundRefiner(videosRef.current);
             }}
-            authorizedDrives={authorizedDrives}
+            authorizedDrives={effectiveAuthorizedDrives}
+            expiredDrives={effectiveExpiredDrives}
             onAuthorizeDrive={handleAuthorizeDrive}
+            isDesktopMode={isDesktopMode}
+            systemDrives={systemDrives}
+            isScanningDrives={isRescanningSystemDrives}
+            onRescanDrives={() => handleRescanSystemDrives(false)}
+            albums={albums}
+            onPlaySingleMedia={handlePlaySingleMedia}
+            onAddPathToAlbum={handleAddPathToAlbum}
             linkedFolders={linkedFolders}
             onAuthorizeFolder={handleAuthorizeFolder}
             onAddFolderToAlbums={handleAddFolderToAlbums}
             onRemoveFolder={handleRemoveFolder}
           />
+          </Profiler>
         </div>
       )}
 
@@ -5380,6 +5596,7 @@ export default function App() {
             <div data-font-group="top_nav" className="flex items-center gap-1 bg-zinc-900 border border-zinc-800 rounded-lg p-1 shrink-0 font-group-hover-highlight">
               <button
                 onClick={() => {
+                  recordSubsystemActivity("UI", `Switched view -> albums (from ${viewMode})`);
                   setViewMode("albums");
                   if (isMobileView) setIsMobileMenuOpen(false);
                 }}
@@ -5394,6 +5611,7 @@ export default function App() {
               </button>
               <button
                 onClick={() => {
+                  recordSubsystemActivity("UI", `Switched view -> player (from ${viewMode})`);
                   setViewMode("player");
                   setFolderFilterContext(null);
                   if (isMobileView) setIsMobileMenuOpen(false);
@@ -5409,6 +5627,7 @@ export default function App() {
               </button>
               <button
                 onClick={() => {
+                  recordSubsystemActivity("UI", `Switched view -> thumbnails (from ${viewMode})`);
                   setViewMode("thumbnails");
                   if (isMobileView) setIsMobileMenuOpen(false);
                 }}
@@ -5424,6 +5643,7 @@ export default function App() {
               </button>
               <button
                 onClick={() => {
+                  recordSubsystemActivity("UI", `Switched view -> list (from ${viewMode})`);
                   setViewMode("list");
                   if (isMobileView) setIsMobileMenuOpen(false);
                 }}
@@ -5478,6 +5698,7 @@ export default function App() {
               </button>
               <button
                 onClick={() => {
+                  recordSubsystemActivity("UI", `Switched view -> settings (from ${viewMode})`);
                   setViewMode("settings");
                   if (isMobileView) setIsMobileMenuOpen(false);
                 }}
@@ -5569,20 +5790,12 @@ export default function App() {
                     {activeAlbum.directories.map((dir, idx) => {
                       const isScanned = checkForScannedFolder(dir);
                       const winDir = formatWindowsPath(dir);
-                      const normDir = dir.replace(/\\/g, "/").toLowerCase().trim();
-                      const isActiveDir = activePlayingVideo && (
-                        (activePlayingVideo.file.webkitRelativePath || "").replace(/\\/g, "/").toLowerCase().includes(normDir) ||
-                        (activePlayingVideo.absolutePath || "").replace(/\\/g, "/").toLowerCase().includes(normDir)
-                      );
+                      const isActiveDir = activePlayingVideo && doesMediaMatchAlbumEntry(activePlayingVideo, dir);
                       return (
                         <div
                           key={idx}
                           onClick={() => {
-                            const matches = videos.filter(v => {
-                              const relPath = (v.file.webkitRelativePath || "").replace(/\\/g, "/").toLowerCase();
-                              const absPath = (v.absolutePath || "").replace(/\\/g, "/").toLowerCase();
-                              return relPath.includes(normDir) || absPath.includes(normDir);
-                            });
+                            const matches = videos.filter((v) => doesMediaMatchAlbumEntry(v, dir));
                             if (matches.length > 0) {
                               const start = Math.min(...matches.map(v => v.startTime));
                               const end = Math.max(...matches.map(v => v.startTime + getMediaDurationMs(v)));
@@ -5727,33 +5940,42 @@ export default function App() {
         {/* Video Player Segment and right panel */}
         <div className="flex-grow overflow-hidden min-h-0 relative z-20 flex flex-row gap-4 mb-2 mx-2">
           <div className="flex-grow overflow-hidden min-h-0 bg-zinc-900 border border-zinc-800 rounded-2xl relative flex flex-col">
-            <div
-              className={`flex flex-col flex-1 h-full min-h-0 font-group-ui font-group-hover-highlight ${viewMode === "albums" ? "flex" : "hidden"}`}
-            >
-              <AlbumManager
-                albums={albums}
-                setAlbums={setAlbums}
-                videos={videos}
-                albumVideosCache={albumVideosCacheRef.current}
-                onPlayAlbum={handlePlayAlbum}
-                onOpenAlbum={handleOpenAlbum}
-                authorizedDrives={authorizedDrives}
-                expiredDrives={expiredDrives}
-                onAuthorizeDrive={(letter) => {
-                  setHighlightDriveAuth(false);
-                  handleAuthorizeDrive(letter);
-                }}
-                onSplitAlbumSubfolders={handleSplitAlbumSubfoldersInApp}
-                highlightDriveAuth={highlightDriveAuth}
-                onClearHighlightDriveAuth={() => setHighlightDriveAuth(false)}
-                isMobileView={isMobileView}
-              />
-            </div>
-            <div
-              className={`flex flex-col flex-1 h-full min-h-0 font-group-video font-group-hover-highlight ${viewMode === "player" ? "flex" : "hidden"}`}
-            >
-              <UnifiedPlayer
-                isActive={viewMode === "player"}
+            {viewMode === "albums" && (
+              <div className="flex flex-col flex-1 h-full min-h-0 font-group-ui font-group-hover-highlight">
+                <Profiler id="AlbumManager" onRender={onReactProfileRender}>
+                  <AlbumManager
+                    isActive={viewMode === "albums"}
+                    albums={albums}
+                    setAlbums={setAlbums}
+                    videos={videos}
+                    albumVideosCache={albumVideosCacheRef.current}
+                    onPlayAlbum={handlePlayAlbum}
+                    onOpenAlbum={handleOpenAlbum}
+                    authorizedDrives={effectiveAuthorizedDrives}
+                    expiredDrives={effectiveExpiredDrives}
+                    isDesktopMode={isDesktopMode}
+                    systemDrives={systemDrives}
+                    isScanningDrives={isRescanningSystemDrives}
+                    onRescanDrives={() => handleRescanSystemDrives(false)}
+                    onAuthorizeDrive={(letter) => {
+                      setHighlightDriveAuth(false);
+                      return handleAuthorizeDrive(letter);
+                    }}
+                    onSplitAlbumSubfolders={handleSplitAlbumSubfoldersInApp}
+                    highlightDriveAuth={highlightDriveAuth}
+                    onClearHighlightDriveAuth={() => setHighlightDriveAuth(false)}
+                    isMobileView={isMobileView}
+                  />
+                </Profiler>
+              </div>
+            )}
+            {(viewMode === "player" || videos.length > 0) && (
+              <div
+                className={`flex flex-col flex-1 h-full min-h-0 font-group-video font-group-hover-highlight ${viewMode === "player" ? "flex" : "hidden"}`}
+              >
+                <Profiler id="UnifiedPlayer" onRender={onReactProfileRender}>
+                  <UnifiedPlayer
+                    isActive={viewMode === "player"}
                 volume={globalVolume}
                 onVolumeChange={handleGlobalVolumeChange}
                 videos={currentViewVideos}
@@ -5780,6 +6002,8 @@ export default function App() {
                 hoverThumbnailOffset={hoverThumbnailOffset}
                 thumbnailLimit={thumbnailLimit}
                 setThumbnailLimit={setThumbnailLimit}
+                autoplayDelay={autoplayDelay}
+                preloadBuffer={preloadBuffer}
                 transitionDelay={transitionDelay}
                 timeRangeStart={timeRange ? timeRange.start : 0}
                 timeRangeEnd={timeRange ? timeRange.end : 0}
@@ -5871,15 +6095,17 @@ export default function App() {
                 slowScrub12h={slowScrub12h}
                 includePhotos={includePhotos}
                 onTogglePhotos={togglePhotos}
-                includeVideos={includeVideos}
-                onToggleVideos={toggleVideos}
-                onSaveCombinedVideo={handleSaveCombinedVideo}
-              />
-            </div>
-            <div
-              className={`flex flex-col flex-1 h-full min-h-0 overflow-hidden font-group-ui font-group-hover-highlight ${viewMode === "settings" ? "flex" : "hidden"}`}
-            >
-              <SettingsManager
+                    includeVideos={includeVideos}
+                    onToggleVideos={toggleVideos}
+                    onSaveCombinedVideo={handleSaveCombinedVideo}
+                  />
+                </Profiler>
+              </div>
+            )}
+            {viewMode === "settings" && (
+              <div className="flex flex-col flex-1 h-full min-h-0 overflow-hidden font-group-ui font-group-hover-highlight">
+                <Profiler id="SettingsManager" onRender={onReactProfileRender}>
+                  <SettingsManager
                 albums={albums}
                 setAlbums={setAlbums}
                 isMobileView={isMobileView}
@@ -5951,20 +6177,22 @@ export default function App() {
                     startBackgroundRefiner(videosRef.current);
                   }, 100);
                 }}
-                authorizedDrives={authorizedDrives}
+                authorizedDrives={effectiveAuthorizedDrives}
                 albumsCount={albums.length}
                 videosCount={videos.length}
                 onClearCache={handleClearCacheInApp}
                 onResetAllSettings={handleResetAllSettings}
               />
-            </div>
-            <div
-              className={`flex flex-col flex-1 h-full min-h-0 font-group-ui font-group-hover-highlight ${viewMode === "list" ? "flex" : "hidden"}`}
-            >
-              <DetailedListView
+                </Profiler>
+              </div>
+            )}
+            {viewMode === "list" && (
+              <div className="flex flex-col flex-1 h-full min-h-0 font-group-ui font-group-hover-highlight">
+                <Profiler id="DetailedListView" onRender={onReactProfileRender}>
+                  <DetailedListView
                 isActive={viewMode === "list"}
                 activeAlbum={activeAlbum}
-                authorizedDrives={authorizedDrives}
+                authorizedDrives={effectiveAuthorizedDrives}
                 listFocusSeq={listFocusSeq}
                 volume={globalVolume}
                 onVolumeChange={handleGlobalVolumeChange}
@@ -6054,11 +6282,13 @@ export default function App() {
                   setViewMode("player");
                 }}
               />
-            </div>
-            <div
-              className={`flex flex-col flex-1 h-full min-h-0 overflow-hidden font-group-ui font-group-hover-highlight ${viewMode === "thumbnails" ? "flex" : "hidden"}`}
-            >
-              <ThumbnailGridView
+                </Profiler>
+              </div>
+            )}
+            {viewMode === "thumbnails" && (
+              <div className="flex flex-col flex-1 h-full min-h-0 overflow-hidden font-group-ui font-group-hover-highlight">
+                <Profiler id="ThumbnailGridView" onRender={onReactProfileRender}>
+                  <ThumbnailGridView
                 isActive={viewMode === "thumbnails"}
                 videos={allAlbumMediaForThumbnails}
                 timeRange={timeRange}
@@ -6141,7 +6371,9 @@ export default function App() {
                   setViewMode("player");
                 }}
               />
-            </div>
+                </Profiler>
+              </div>
+            )}
           </div>
         </div>
       </main>
@@ -7173,8 +7405,20 @@ export default function App() {
           onClose={() => setIsDiagnosticsOpen(false)}
           appContext={{
             version: appDisplayVersion,
+            viewMode,
             activeAlbum: activeAlbum?.name,
             totalVideos: unfilteredActiveVideos.length,
+            allAlbumVideosCount: allAlbumVideos.length,
+            albumVideosCacheCount: Object.keys(albumVideosCacheRef.current || {}).length,
+            albumVideosCacheTotalItems: (Object.values(albumVideosCacheRef.current || {}) as VideoFile[][]).reduce(
+              (sum, list) => sum + (list?.length || 0),
+              0
+            ),
+            corruptFilesCount: corruptFiles.length,
+            editedVideosCount: editedVideos.length,
+            isScanningDirs,
+            backgroundRunning: backgroundProgress.isRunning,
+            backgroundMessage: backgroundProgress.message,
             timeRange,
             currentTimestamp: getGlobalFocusTime(),
             activeVideoId: activePlayingVideo?.id,

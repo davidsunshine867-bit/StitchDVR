@@ -1,26 +1,98 @@
 // Stitch DVR Central Diagnostics and Fail-Safe Telemetry Engine
-// Captures system errors, jump telemetry, playback state, advanced playback tracing, and background refiner diagnostics
-import { safeLocalStorage, safeCopyToClipboard } from "./utils";
+// Captures system errors, jump telemetry, UI click-to-paint latency, browser Long Tasks,
+// React render durations, background queue/cache snapshots, and playback diagnostics.
+import {
+  safeLocalStorage,
+  safeCopyToClipboard,
+  getRuntimeResourceSnapshot,
+  registerPerfSpanObserver,
+} from "./utils";
 import { getCurrentDisplayVersion } from "./config/version";
 
 export type DiagnosticLevel = "INFO" | "WARN" | "ERROR" | "SUCCESS";
+
+export type DiagnosticSubsystem =
+  | "JUMP"
+  | "PLAYER"
+  | "SEARCH"
+  | "ALBUM"
+  | "TIMELINE"
+  | "ENGINE"
+  | "GLOBAL"
+  | "ADVANCED"
+  | "TRANSITION"
+  | "BUFFER"
+  | "PHOTO"
+  | "SEEK"
+  | "STREAM"
+  | "WEBGL"
+  | "PERF"
+  | "UI"
+  | "CACHE";
 
 export interface DiagnosticEvent {
   id: string;
   timestamp: number;
   timeStr: string;
   level: DiagnosticLevel;
-  subsystem: "JUMP" | "PLAYER" | "SEARCH" | "ALBUM" | "TIMELINE" | "ENGINE" | "GLOBAL" | "ADVANCED" | "TRANSITION" | "BUFFER" | "PHOTO" | "SEEK" | "STREAM" | "WEBGL";
+  subsystem: DiagnosticSubsystem;
   message: string;
   data?: any;
+}
+
+export interface AppInspectorContext {
+  version?: string;
+  viewMode?: string;
+  activeAlbum?: string | null;
+  totalVideos?: number;
+  allAlbumVideosCount?: number;
+  albumVideosCacheCount?: number;
+  albumVideosCacheTotalItems?: number;
+  corruptFilesCount?: number;
+  editedVideosCount?: number;
+  isScanningDirs?: boolean;
+  backgroundRunning?: boolean;
+  backgroundMessage?: string;
+  timeRange?: { start: number; end: number } | null;
+  currentTimestamp?: number;
+  activeVideoId?: string | null;
+  searchQuery?: string;
+  isTimelineFiltered?: boolean;
+}
+
+interface ActivitySpan {
+  perfTs: number;
+  timeStr: string;
+  subsystem: string;
+  detail: string;
+  durationMs?: number;
+}
+
+interface LongTaskRecord {
+  perfTs: number;
+  timeStr: string;
+  durationMs: number;
+  name: string;
+  attribution: string;
+}
+
+interface SlowClickRecord {
+  timeStr: string;
+  target: string;
+  viewMode: string;
+  paintMs: number;
+  rafMs: number;
+  longTaskCount: number;
+  blockingLongTaskMs: number;
+  processesInBetween: string[];
 }
 
 const MAX_LOGS = 300;
 const diagnosticLogs: DiagnosticEvent[] = [];
 
-// Advanced Diagnostics Stream (High-frequency playback tracing with memory limit)
+// Advanced Diagnostics Stream (High-frequency playback & UI performance tracing with memory limit)
 let advancedDiagEnabled = safeLocalStorage.getItem("stitch_dvr_advanced_diag_enabled") === "true";
-let advancedDiagMaxBytes = parseInt(safeLocalStorage.getItem("stitch_dvr_advanced_diag_max_bytes") || "1048576", 10); // Default 1 MB (1,048,576 bytes)
+let advancedDiagMaxBytes = parseInt(safeLocalStorage.getItem("stitch_dvr_advanced_diag_max_bytes") || "1048576", 10);
 if (isNaN(advancedDiagMaxBytes) || advancedDiagMaxBytes < 102400) {
   advancedDiagMaxBytes = 1048576;
 }
@@ -29,8 +101,358 @@ const advancedDiagnosticLogs: DiagnosticEvent[] = [];
 let advancedDiagCurrentBytes = 0;
 let advancedDiagAutoStopped = false;
 
-// Initialize global window error handlers once
+// Live activity & Long Task ring buffers for explaining what ran between a click and paint
+const MAX_ACTIVITY_RING = 160;
+const recentActivityRing: ActivitySpan[] = [];
+const MAX_LONGTASK_RING = 80;
+const recentLongTasks: LongTaskRecord[] = [];
+const MAX_CLICK_HISTORY = 30;
+const recentClickBenchmarks: SlowClickRecord[] = [];
+
+let appInspectorProvider: (() => AppInspectorContext) | null = null;
+let interactionTracersInstalled = false;
+
+function formatClockTime(d: Date = new Date()): string {
+  return (
+    d.toLocaleTimeString([], {
+      hour12: false,
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    }) +
+    "." +
+    String(d.getMilliseconds()).padStart(3, "0")
+  );
+}
+
+export function registerAppPerformanceInspector(provider: (() => AppInspectorContext) | null): void {
+  appInspectorProvider = provider;
+}
+
+export function recordSubsystemActivity(subsystem: string, detail: string, durationMs?: number): void {
+  const entry: ActivitySpan = {
+    perfTs: typeof performance !== "undefined" ? performance.now() : Date.now(),
+    timeStr: formatClockTime(),
+    subsystem,
+    detail,
+    durationMs,
+  };
+  recentActivityRing.push(entry);
+  if (recentActivityRing.length > MAX_ACTIVITY_RING) {
+    recentActivityRing.shift();
+  }
+}
+
+function getDomAndMemorySnapshot() {
+  if (typeof document === "undefined") {
+    return {
+      domNodes: 0,
+      videoElements: 0,
+      imgElements: 0,
+      canvasElements: 0,
+      jsHeapUsedMB: null as number | null,
+      jsHeapTotalMB: null as number | null,
+      jsHeapLimitMB: null as number | null,
+    };
+  }
+  const domNodes = document.getElementsByTagName("*").length;
+  const videoElements = document.getElementsByTagName("video").length;
+  const imgElements = document.getElementsByTagName("img").length;
+  const canvasElements = document.getElementsByTagName("canvas").length;
+
+  const perfMem = (performance as any)?.memory;
+  const jsHeapUsedMB = perfMem?.usedJSHeapSize
+    ? Math.round((perfMem.usedJSHeapSize / (1024 * 1024)) * 10) / 10
+    : null;
+  const jsHeapTotalMB = perfMem?.totalJSHeapSize
+    ? Math.round((perfMem.totalJSHeapSize / (1024 * 1024)) * 10) / 10
+    : null;
+  const jsHeapLimitMB = perfMem?.jsHeapSizeLimit
+    ? Math.round((perfMem.jsHeapSizeLimit / (1024 * 1024)) * 10) / 10
+    : null;
+
+  return {
+    domNodes,
+    videoElements,
+    imgElements,
+    canvasElements,
+    jsHeapUsedMB,
+    jsHeapTotalMB,
+    jsHeapLimitMB,
+  };
+}
+
+export function getFullSystemPerfSnapshot(appContextOverride?: AppInspectorContext) {
+  const inspectorCtx = appInspectorProvider ? appInspectorProvider() : {};
+  const ctx: AppInspectorContext = { ...inspectorCtx, ...(appContextOverride || {}) };
+  const resources = getRuntimeResourceSnapshot();
+  const domMem = getDomAndMemorySnapshot();
+
+  return {
+    app: ctx,
+    resources,
+    domMem,
+    recentLongTasksCount: recentLongTasks.length,
+    recentClicksCount: recentClickBenchmarks.length,
+  };
+}
+
+function describeTargetElement(el: EventTarget | null): string {
+  if (!el || !(el instanceof HTMLElement)) return "window/non-element";
+  const explicitLabel = el.getAttribute("data-diag-label");
+  if (explicitLabel) return explicitLabel;
+
+  const clickable = (el.closest("button, a, [role='button'], [role='tab'], input, select, label") as HTMLElement) || el;
+  const tag = clickable.tagName.toLowerCase();
+  const idPart = clickable.id ? `#${clickable.id}` : "";
+  const aria = clickable.getAttribute("aria-label") || clickable.getAttribute("title") || "";
+  const rawText = (clickable.innerText || clickable.textContent || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 48);
+
+  const label = aria || rawText;
+  return label ? `${tag}${idPart} ("${label}")` : `${tag}${idPart}`;
+}
+
+export function onReactProfileRender(
+  id: string,
+  phase: "mount" | "update" | "nested-update",
+  actualDuration: number,
+  baseDuration: number,
+): void {
+  const actMs = Math.round(actualDuration * 10) / 10;
+  const baseMs = Math.round(baseDuration * 10) / 10;
+  if (actMs < 6) return;
+
+  recordSubsystemActivity("REACT", `${id} [${phase}] commit ${actMs}ms (base ${baseMs}ms)`, actMs);
+
+  if (advancedDiagEnabled && !advancedDiagAutoStopped && actMs >= 12) {
+    reportAdvancedDiagnostic(
+      actMs >= 50 ? "WARN" : "INFO",
+      "PERF",
+      `[RENDER] <${id}> (${phase}) took ${actMs}ms (unmemoized base ${baseMs}ms)`,
+      { component: id, phase, actualDurationMs: actMs, baseDurationMs: baseMs },
+    );
+  } else if (actMs >= 150) {
+    reportDiagnostic(
+      "WARN",
+      "PERF",
+      `Slow React render <${id}> (${phase}) blocked UI for ${actMs}ms`,
+      { component: id, phase, actualDurationMs: actMs, baseDurationMs: baseMs },
+    );
+  }
+}
+
+export function installPerformanceDiagnostics(): void {
+  if (interactionTracersInstalled || typeof window === "undefined") return;
+  interactionTracersInstalled = true;
+
+  // Hook utils background spans into recentActivityRing & Advanced stream
+  registerPerfSpanObserver((subsystem, detail, durationMs) => {
+    recordSubsystemActivity(subsystem, detail, durationMs);
+    if (advancedDiagEnabled && !advancedDiagAutoStopped && (durationMs === undefined || durationMs >= 20)) {
+      reportAdvancedDiagnostic(
+        durationMs && durationMs >= 100 ? "WARN" : "INFO",
+        subsystem === "CACHE" ? "CACHE" : "ENGINE",
+        durationMs !== undefined ? `${detail} (${durationMs}ms)` : detail,
+        durationMs !== undefined ? { durationMs } : undefined,
+      );
+    }
+  });
+
+  // 1. Browser Long Task Observer (captures main-thread blocks > 50ms natively)
+  if (typeof PerformanceObserver !== "undefined") {
+    try {
+      const longTaskObs = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          const dur = Math.round(entry.duration);
+          if (dur < 20) continue;
+          const attrList = (entry as any).attribution as Array<any> | undefined;
+          const attribution =
+            attrList && attrList.length > 0
+              ? attrList.map((a) => `${a.name || "script"}:${a.containerName || a.containerSrc || "main"}`).join(", ")
+              : "main-thread";
+
+          const rec: LongTaskRecord = {
+            perfTs: entry.startTime,
+            timeStr: formatClockTime(),
+            durationMs: dur,
+            name: entry.name || "self",
+            attribution,
+          };
+          recentLongTasks.push(rec);
+          if (recentLongTasks.length > MAX_LONGTASK_RING) {
+            recentLongTasks.shift();
+          }
+
+          recordSubsystemActivity("LONGTASK", `Main-thread LongTask (${attribution})`, dur);
+
+          if (advancedDiagEnabled && !advancedDiagAutoStopped) {
+            reportAdvancedDiagnostic(
+              dur >= 100 ? "WARN" : "INFO",
+              "PERF",
+              `[LONGTASK] Main thread blocked for ${dur}ms (${attribution})`,
+              { durationMs: dur, startTime: Math.round(entry.startTime), attribution },
+            );
+          } else if (dur >= 180) {
+            reportDiagnostic(
+              "WARN",
+              "PERF",
+              `Main-thread freeze detected: ${dur}ms LongTask (${attribution})`,
+              { durationMs: dur, attribution },
+            );
+          }
+        }
+      });
+      longTaskObs.observe({ entryTypes: ["longtask"] });
+    } catch {
+      // PerformanceObserver('longtask') not supported in all webviews
+    }
+  }
+
+  // 2. Automatic Click / Menu-Open Latency Tracer
+  // Measures pointerdown -> microtask -> rAF -> post-paint rAF and lists all processes in between
+  let lastClickPerfTs = 0;
+  const handleUserActionCapture = (ev: MouseEvent | PointerEvent) => {
+    const startPerf = performance.now();
+    // Dedupe paired pointerdown + click within 25ms when pointerdown already started a trace
+    if (ev.type === "click" && startPerf - lastClickPerfTs < 25) return;
+    if (ev.type === "pointerdown") {
+      lastClickPerfTs = startPerf;
+    }
+
+    const targetLabel = describeTargetElement(ev.target);
+    const appCtxBefore = appInspectorProvider ? appInspectorProvider() : {};
+    const viewBefore = appCtxBefore.viewMode || "unknown";
+    const resBefore = getRuntimeResourceSnapshot();
+    const domBefore = getDomAndMemorySnapshot();
+    const eventTimeStr = formatClockTime();
+
+    let microtaskMs = 0;
+    let rafMs = 0;
+
+    Promise.resolve().then(() => {
+      microtaskMs = Math.round((performance.now() - startPerf) * 10) / 10;
+    });
+
+    requestAnimationFrame(() => {
+      rafMs = Math.round((performance.now() - startPerf) * 10) / 10;
+      requestAnimationFrame(() => {
+        const endPerf = performance.now();
+        const paintMs = Math.round((endPerf - startPerf) * 10) / 10;
+        const appCtxAfter = appInspectorProvider ? appInspectorProvider() : {};
+        const viewAfter = appCtxAfter.viewMode || viewBefore;
+        const resAfter = getRuntimeResourceSnapshot();
+        const domAfter = getDomAndMemorySnapshot();
+
+        // Gather processes / LongTasks / React renders / Background tasks that ran between click and paint
+        const processesInBetween: string[] = [];
+        for (let i = 0; i < recentActivityRing.length; i++) {
+          const item = recentActivityRing[i];
+          if (item.perfTs >= startPerf - 2 && item.perfTs <= endPerf + 2) {
+            const offsetMs = Math.max(0, Math.round(item.perfTs - startPerf));
+            const durPart = item.durationMs !== undefined ? ` [${item.durationMs}ms]` : "";
+            processesInBetween.push(`+${offsetMs}ms [${item.subsystem}] ${item.detail}${durPart}`);
+          }
+        }
+
+        const overlappingLongTasks = recentLongTasks.filter(
+          (lt) => lt.perfTs + lt.durationMs >= startPerf && lt.perfTs <= endPerf,
+        );
+        const blockingLongTaskMs = overlappingLongTasks.reduce((sum, lt) => sum + lt.durationMs, 0);
+
+        const clickSummary: SlowClickRecord = {
+          timeStr: eventTimeStr,
+          target: targetLabel,
+          viewMode: viewBefore === viewAfter ? viewAfter : `${viewBefore} -> ${viewAfter}`,
+          paintMs,
+          rafMs,
+          longTaskCount: overlappingLongTasks.length,
+          blockingLongTaskMs,
+          processesInBetween: processesInBetween.slice(0, 25),
+        };
+        recentClickBenchmarks.unshift(clickSummary);
+        if (recentClickBenchmarks.length > MAX_CLICK_HISTORY) {
+          recentClickBenchmarks.pop();
+        }
+
+        const shouldLogAdvanced = advancedDiagEnabled && !advancedDiagAutoStopped;
+        const isSlow = paintMs >= 100 || blockingLongTaskMs >= 80;
+
+        if (shouldLogAdvanced) {
+          const payload = {
+            target: targetLabel,
+            view: clickSummary.viewMode,
+            timingsMs: {
+              microtask: microtaskMs,
+              nextFrame: rafMs,
+              paintComplete: paintMs,
+              longTasksTotal: blockingLongTaskMs,
+            },
+            domDelta: {
+              nodesBefore: domBefore.domNodes,
+              nodesAfter: domAfter.domNodes,
+              diff: domAfter.domNodes - domBefore.domNodes,
+              videosAfter: domAfter.videoElements,
+              imgsAfter: domAfter.imgElements,
+              heapUsedMB: domAfter.jsHeapUsedMB,
+            },
+            queuesAfter: {
+              videoThumbQueue: resAfter.videoThumbQueueLen,
+              photoThumbQueue: resAfter.photoThumbQueueLen,
+              filmstripQueue: resAfter.filmstripQueueLen,
+              activeDecoders: resAfter.activeVideoThumbDecoders + resAfter.activePhotoThumbDecoders + resAfter.activeFilmstripWorkers,
+              paused: resAfter.isBackgroundPaused,
+            },
+            cachesDelta: {
+              thumbs: `${resBefore.thumbnailCacheSize} -> ${resAfter.thumbnailCacheSize}`,
+              filmstrips: `${resBefore.filmstripCacheSize} -> ${resAfter.filmstripCacheSize}`,
+              albumCacheItems: appCtxAfter.albumVideosCacheTotalItems ?? 0,
+            },
+            processesInBetween,
+            longTasksInWindow: overlappingLongTasks.map((lt) => `${lt.durationMs}ms (${lt.attribution})`),
+          };
+
+          reportAdvancedDiagnostic(
+            paintMs >= 180 ? "WARN" : "INFO",
+            "UI",
+            `[CLICK -> PAINT] ${targetLabel} in [${clickSummary.viewMode}] took ${paintMs}ms (rAF=${rafMs}ms, inBetween=${processesInBetween.length}, longTasks=${overlappingLongTasks.length}/${blockingLongTaskMs}ms)`,
+            payload,
+          );
+        } else if (isSlow) {
+          reportDiagnostic(
+            paintMs >= 250 ? "WARN" : "INFO",
+            "PERF",
+            `Slow UI response: click on ${targetLabel} in [${clickSummary.viewMode}] took ${paintMs}ms to paint (longTasks=${blockingLongTaskMs}ms, processes=${processesInBetween.length})`,
+            {
+              target: targetLabel,
+              view: clickSummary.viewMode,
+              paintMs,
+              rafMs,
+              domNodes: domAfter.domNodes,
+              albumCacheItems: appCtxAfter.albumVideosCacheTotalItems ?? 0,
+              queues: {
+                videoThumbs: resAfter.videoThumbQueueLen,
+                photoThumbs: resAfter.photoThumbQueueLen,
+                filmstrips: resAfter.filmstripQueueLen,
+              },
+              processesInBetween: processesInBetween.slice(0, 12),
+            },
+          );
+        }
+      });
+    });
+  };
+
+  window.addEventListener("pointerdown", handleUserActionCapture, { capture: true, passive: true });
+  window.addEventListener("click", handleUserActionCapture, { capture: true, passive: true });
+}
+
+// Initialize global window error handlers & interaction latency tracers once
 if (typeof window !== "undefined") {
+  installPerformanceDiagnostics();
+
   window.addEventListener("error", (event) => {
     const msg = String(event.message || "");
     if (
@@ -63,7 +485,7 @@ if (typeof window !== "undefined") {
 
 export function reportDiagnostic(
   level: DiagnosticLevel,
-  subsystem: DiagnosticEvent["subsystem"],
+  subsystem: DiagnosticSubsystem,
   message: string,
   data?: any
 ) {
@@ -80,8 +502,7 @@ export function reportDiagnostic(
   const event: DiagnosticEvent = {
     id: `${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
     timestamp: now.getTime(),
-    timeStr: now.toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" }) +
-      "." + String(now.getMilliseconds()).padStart(3, "0"),
+    timeStr: formatClockTime(now),
     level,
     subsystem,
     message,
@@ -93,22 +514,23 @@ export function reportDiagnostic(
     diagnosticLogs.pop();
   }
 
+  recordSubsystemActivity(subsystem, message);
+
   // Also record to advanced diagnostics stream if active
   if (advancedDiagEnabled && !advancedDiagAutoStopped) {
     recordToAdvancedStream(event);
   }
 
-  // Also print to browser console for non-verbose events
+  // Print concise logs to console
   const consolePrefix = `[STITCH-DVR][${subsystem}][${level}]`;
   if (level === "ERROR") {
     console.error(`${consolePrefix} ${message}`, data || "");
   } else if (level === "WARN") {
     console.warn(consolePrefix, message, data || "");
-  } else if (subsystem !== "ADVANCED") {
+  } else if (subsystem !== "ADVANCED" && subsystem !== "UI" && subsystem !== "PERF") {
     console.log(consolePrefix, message, data || "");
   }
 
-  // Dispatch custom event for UI updates
   if (typeof window !== "undefined") {
     window.dispatchEvent(
       new CustomEvent("stitch-diagnostic-event", {
@@ -122,7 +544,7 @@ export function reportDiagnostic(
 
 export function reportAdvancedDiagnostic(
   level: DiagnosticLevel,
-  subsystem: DiagnosticEvent["subsystem"],
+  subsystem: DiagnosticSubsystem,
   message: string,
   data?: any
 ) {
@@ -143,8 +565,7 @@ export function reportAdvancedDiagnostic(
   const event: DiagnosticEvent = {
     id: `${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
     timestamp: now.getTime(),
-    timeStr: now.toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" }) +
-      "." + String(now.getMilliseconds()).padStart(3, "0"),
+    timeStr: formatClockTime(now),
     level,
     subsystem,
     message,
@@ -172,7 +593,7 @@ function recordToAdvancedStream(event: DiagnosticEvent) {
     const stopEvent: DiagnosticEvent = {
       id: `stop-${Date.now()}`,
       timestamp: Date.now(),
-      timeStr: new Date().toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" }) + ".000",
+      timeStr: formatClockTime(),
       level: "WARN",
       subsystem: "ADVANCED",
       message: stopMsg,
@@ -203,7 +624,13 @@ export function setAdvancedDiagEnabled(enabled: boolean): void {
     window.dispatchEvent(new CustomEvent("stitch-advanced-diag-toggle", { detail: { enabled } }));
   }
   if (enabled) {
-    reportDiagnostic("INFO", "ADVANCED", `[ADVANCED DIAGNOSTICS] Enabled recording trace. Max file size: ${(advancedDiagMaxBytes / (1024 * 1024)).toFixed(2)} MB. High-frequency playback ticks, seeks, and dual-buffer transitions will be captured.`);
+    const snap = getFullSystemPerfSnapshot();
+    reportDiagnostic(
+      "INFO",
+      "ADVANCED",
+      `[ADVANCED DIAGNOSTICS] Enabled click-to-paint & performance trace (max ${(advancedDiagMaxBytes / (1024 * 1024)).toFixed(2)} MB). Capturing mouse clicks, menu/tab open latency, main-thread Long Tasks, React renders, queues & cache sizes.`,
+      snap,
+    );
   }
 }
 
@@ -249,6 +676,8 @@ export function getDiagnostics(): DiagnosticEvent[] {
 
 export function clearDiagnostics(): void {
   diagnosticLogs.length = 0;
+  recentClickBenchmarks.length = 0;
+  recentLongTasks.length = 0;
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("stitch-diagnostic-event", { detail: null }));
   }
@@ -267,50 +696,100 @@ function getCircularReplacer() {
   };
 }
 
-export function generateDiagnosticReport(appContext?: {
-  version?: string;
-  activeAlbum?: string | null;
-  totalVideos?: number;
-  timeRange?: { start: number; end: number } | null;
-  currentTimestamp?: number;
-  activeVideoId?: string | null;
-  searchQuery?: string;
-  isTimelineFiltered?: boolean;
-}): string {
+function formatRuntimeSnapshotSection(appContext?: AppInspectorContext): string {
+  const snap = getFullSystemPerfSnapshot(appContext);
+  const { app, resources, domMem } = snap;
+  let out = `### LIVE RUNTIME, MEMORY, DOM & CACHE SNAPSHOT:\n`;
+  out += `- Current View Mode: ${app.viewMode || "Unknown"}\n`;
+  out += `- Active Album: ${app.activeAlbum || "None (Unloaded)"}\n`;
+  out += `- Loaded Videos (in active state): ${app.totalVideos ?? 0} (All Album Scope: ${app.allAlbumVideosCount ?? "N/A"})\n`;
+  out += `- Retained Album LRU Cache: ${app.albumVideosCacheCount ?? 0} album(s), ${app.albumVideosCacheTotalItems ?? 0} retained VideoFile objects\n`;
+  out += `- Background Engine Paused: ${resources.isBackgroundPaused ? "YES" : "NO"} | Scanning Dirs: ${app.isScanningDirs ? "YES" : "NO"} | Refiner Running: ${app.backgroundRunning ? "YES" : "NO"}\n`;
+  if (app.backgroundMessage) {
+    out += `- Background Status Banner: ${app.backgroundMessage}\n`;
+  }
+  out += `- Input / Activity State: isPlaying=${resources.isPlaying}, isScrubbing=${resources.isScrubbing}, isUiBusy=${resources.isUiBusy}, isMouseMoving=${resources.isMouseMoving} (idleWait=${resources.mouseIdleRemainingMs}ms)\n`;
+  out += `- Caches: thumbnailCache=${resources.thumbnailCacheSize}, filmstripCache=${resources.filmstripCacheSize}, stageMap=${resources.thumbnailStageSize}, metadataCache=${resources.metadataCacheSize}\n`;
+  out += `- Queues & Workers: videoThumbQueue=${resources.videoThumbQueueLen} (active=${resources.activeVideoThumbDecoders}), photoThumbQueue=${resources.photoThumbQueueLen} (active=${resources.activePhotoThumbDecoders}), filmstripQueue=${resources.filmstripQueueLen} (active=${resources.activeFilmstripWorkers})\n`;
+  out += `- Prioritization Tracking: visibleVideos=${resources.visibleVideosCount}, userPriorityIds=${resources.userPriorityIdsCount}, activeVideoId=${resources.activeVideoId || "None"}\n`;
+  out += `- DOM Footprint: ${domMem.domNodes} total nodes | <video>=${domMem.videoElements} | <img>=${domMem.imgElements} | <canvas>=${domMem.canvasElements}\n`;
+  if (domMem.jsHeapUsedMB !== null) {
+    out += `- JS Heap Memory: ${domMem.jsHeapUsedMB} MB used / ${domMem.jsHeapTotalMB} MB allocated (limit ${domMem.jsHeapLimitMB} MB)\n`;
+  } else {
+    out += `- JS Heap Memory: N/A (performance.memory unavailable in this WebView)\n`;
+  }
+  out += `\n`;
+
+  out += `### RECENT INTERACTION LATENCY BENCHMARKS (Click -> Paint, latest ${recentClickBenchmarks.length}):\n`;
+  if (recentClickBenchmarks.length === 0) {
+    out += `  (No click benchmarks recorded yet)\n\n`;
+  } else {
+    recentClickBenchmarks.slice(0, 20).forEach((c, idx) => {
+      out += `  [${idx + 1}] [${c.timeStr}] ${c.target} @ ${c.viewMode} => paint=${c.paintMs}ms (rAF=${c.rafMs}ms, longTasks=${c.longTaskCount}/${c.blockingLongTaskMs}ms)\n`;
+      if (c.processesInBetween.length > 0) {
+        c.processesInBetween.slice(0, 8).forEach((p) => {
+          out += `       -> ${p}\n`;
+        });
+      }
+    });
+    out += `\n`;
+  }
+
+  out += `### RECENT MAIN-THREAD LONG TASKS (>=20ms, latest ${recentLongTasks.length}):\n`;
+  if (recentLongTasks.length === 0) {
+    out += `  (None captured yet)\n\n`;
+  } else {
+    recentLongTasks
+      .slice(-20)
+      .reverse()
+      .forEach((lt, idx) => {
+        out += `  [${idx + 1}] [${lt.timeStr}] ${lt.durationMs}ms (${lt.attribution})\n`;
+      });
+    out += `\n`;
+  }
+
+  return out;
+}
+
+export function generateDiagnosticReport(appContext?: AppInspectorContext): string {
   const now = new Date();
+  const inspectorCtx = appInspectorProvider ? appInspectorProvider() : {};
+  const mergedCtx: AppInspectorContext = { ...inspectorCtx, ...(appContext || {}) };
   const errors = diagnosticLogs.filter((l) => l.level === "ERROR");
   const warnings = diagnosticLogs.filter((l) => l.level === "WARN");
 
   let report = `=======================================================\n`;
   report += ` STITCH DVR SYSTEM DIAGNOSTIC REPORT\n`;
   report += ` Generated: ${now.toISOString()} (${now.toLocaleString()})\n`;
-  report += ` App Version: ${appContext?.version || getCurrentDisplayVersion()}\n`;
+  report += ` App Version: ${mergedCtx.version || getCurrentDisplayVersion()}\n`;
   report += ` Status: ${errors.length} Error(s), ${warnings.length} Warning(s), ${diagnosticLogs.length} Total Events\n`;
   report += ` User Agent: ${typeof navigator !== "undefined" ? navigator.userAgent : "N/A"}\n`;
   report += `=======================================================\n\n`;
 
   report += `### ENVIRONMENT STATE:\n`;
-  report += `- Active Album: ${appContext?.activeAlbum || "None (Loose Files)"}\n`;
-  report += `- Total Media Items: ${appContext?.totalVideos ?? "Unknown"}\n`;
-  if (appContext?.timeRange) {
-    const s = new Date(appContext.timeRange.start).toLocaleString();
-    const e = new Date(appContext.timeRange.end).toLocaleString();
-    const spanHours = ((appContext.timeRange.end - appContext.timeRange.start) / 3600000).toFixed(1);
+  report += `- Active Album: ${mergedCtx.activeAlbum || "None (Loose Files / Unloaded)"}\n`;
+  report += `- Total Media Items: ${mergedCtx.totalVideos ?? "Unknown"}\n`;
+  if (mergedCtx.timeRange) {
+    const s = new Date(mergedCtx.timeRange.start).toLocaleString();
+    const e = new Date(mergedCtx.timeRange.end).toLocaleString();
+    const spanHours = ((mergedCtx.timeRange.end - mergedCtx.timeRange.start) / 3600000).toFixed(1);
     report += `- Active Timeline Range: ${s} to ${e} (${spanHours} hours span)\n`;
   } else {
     report += `- Active Timeline Range: Full Media Scope (Unrestricted)\n`;
   }
-  if (appContext?.currentTimestamp) {
-    report += `- Current Playhead Time: ${new Date(appContext.currentTimestamp).toLocaleString()} (${appContext.currentTimestamp})\n`;
+  if (mergedCtx.currentTimestamp) {
+    report += `- Current Playhead Time: ${new Date(mergedCtx.currentTimestamp).toLocaleString()} (${mergedCtx.currentTimestamp})\n`;
   }
-  report += `- Active Playing Video ID: ${appContext?.activeVideoId || "None"}\n`;
-  report += `- Search Query: "${appContext?.searchQuery || ""}" (Timeline Filtered: ${appContext?.isTimelineFiltered ? "YES" : "NO"})\n\n`;
+  report += `- Active Playing Video ID: ${mergedCtx.activeVideoId || "None"}\n`;
+  report += `- Search Query: "${mergedCtx.searchQuery || ""}" (Timeline Filtered: ${mergedCtx.isTimelineFiltered ? "YES" : "NO"})\n\n`;
+
+  report += formatRuntimeSnapshotSection(mergedCtx);
 
   report += `### RECENT DIAGNOSTIC EVENTS (Latest first):\n`;
   if (diagnosticLogs.length === 0) {
     report += `  (No events or warnings logged - systems normal)\n`;
   } else {
-    diagnosticLogs.slice(0, 100).forEach((entry, idx) => {
+    diagnosticLogs.slice(0, 150).forEach((entry, idx) => {
       report += `[#${idx + 1}] [${entry.timeStr}] [${entry.level}] [${entry.subsystem}] ${entry.message}\n`;
       if (entry.data) {
         try {
@@ -327,53 +806,48 @@ export function generateDiagnosticReport(appContext?: {
   return report;
 }
 
-export function generateAdvancedDiagnosticReport(appContext?: {
-  version?: string;
-  activeAlbum?: string | null;
-  totalVideos?: number;
-  timeRange?: { start: number; end: number } | null;
-  currentTimestamp?: number;
-  activeVideoId?: string | null;
-  searchQuery?: string;
-  isTimelineFiltered?: boolean;
-}): string {
+export function generateAdvancedDiagnosticReport(appContext?: AppInspectorContext): string {
   const now = new Date();
-  const allEvents = [...advancedDiagnosticLogs].reverse(); // Chronological (oldest to newest) for replay analysis
+  const inspectorCtx = appInspectorProvider ? appInspectorProvider() : {};
+  const mergedCtx: AppInspectorContext = { ...inspectorCtx, ...(appContext || {}) };
+  const allEvents = [...advancedDiagnosticLogs].reverse(); // Chronological (oldest to newest)
 
   let text = `================================================================================\n`;
-  text += ` STITCH DVR - ADVANCED PLAYBACK & TRANSITION DIAGNOSTIC TRACE\n`;
+  text += ` STITCH DVR - ADVANCED PERFORMANCE, CLICK LATENCY & PLAYBACK TRACE\n`;
   text += ` Generated At : ${now.toISOString()} (${now.toLocaleString()})\n`;
-  text += ` App Version  : ${appContext?.version || getCurrentDisplayVersion()}\n`;
+  text += ` App Version  : ${mergedCtx.version || getCurrentDisplayVersion()}\n`;
   text += ` Log Buffer   : ${allEvents.length} Events captured (${(advancedDiagCurrentBytes / 1024).toFixed(1)} KB / ${(advancedDiagMaxBytes / (1024 * 1024)).toFixed(2)} MB max)\n`;
   text += ` Auto-Stopped : ${advancedDiagAutoStopped ? "YES (Target limit reached to prevent memory overflow)" : "NO (Actively recording)"}\n`;
   text += ` User Agent   : ${typeof navigator !== "undefined" ? navigator.userAgent : "N/A"}\n`;
   text += `================================================================================\n\n`;
 
   text += `--------------------------------------------------------------------------------\n`;
-  text += ` 1. ACTIVE PLAYER CONTEXT & SCOPE\n`;
+  text += ` 1. ACTIVE PLAYER CONTEXT, MEMORY & CACHE TELEMETRY\n`;
   text += `--------------------------------------------------------------------------------\n`;
-  text += `Active Album Name        : ${appContext?.activeAlbum || "None (Loose Files)"}\n`;
-  text += `Total Media Items        : ${appContext?.totalVideos ?? 0}\n`;
-  if (appContext?.timeRange) {
-    const s = new Date(appContext.timeRange.start).toLocaleString();
-    const e = new Date(appContext.timeRange.end).toLocaleString();
-    const spanHours = ((appContext.timeRange.end - appContext.timeRange.start) / 3600000).toFixed(2);
+  text += `Active Album Name        : ${mergedCtx.activeAlbum || "None (Loose Files / Unloaded)"}\n`;
+  text += `Total Media Items        : ${mergedCtx.totalVideos ?? 0}\n`;
+  if (mergedCtx.timeRange) {
+    const s = new Date(mergedCtx.timeRange.start).toLocaleString();
+    const e = new Date(mergedCtx.timeRange.end).toLocaleString();
+    const spanHours = ((mergedCtx.timeRange.end - mergedCtx.timeRange.start) / 3600000).toFixed(2);
     text += `Active Time Range        : ${s} -> ${e} (${spanHours} hours total)\n`;
   } else {
     text += `Active Time Range        : Unrestricted Full Timeline\n`;
   }
-  if (appContext?.currentTimestamp) {
-    text += `Current Playhead Time    : ${new Date(appContext.currentTimestamp).toLocaleString()} (${appContext.currentTimestamp})\n`;
+  if (mergedCtx.currentTimestamp) {
+    text += `Current Playhead Time    : ${new Date(mergedCtx.currentTimestamp).toLocaleString()} (${mergedCtx.currentTimestamp})\n`;
   }
-  text += `Active Playing Video ID  : ${appContext?.activeVideoId || "None"}\n`;
-  text += `Active Search Query      : "${appContext?.searchQuery || ""}"\n\n`;
+  text += `Active Playing Video ID  : ${mergedCtx.activeVideoId || "None"}\n`;
+  text += `Active Search Query      : "${mergedCtx.searchQuery || ""}"\n\n`;
+
+  text += formatRuntimeSnapshotSection(mergedCtx);
 
   text += `--------------------------------------------------------------------------------\n`;
   text += ` 2. CHRONOLOGICAL HIGH-RESOLUTION EVENT LOG (${allEvents.length} events)\n`;
   text += `--------------------------------------------------------------------------------\n`;
 
   if (allEvents.length === 0) {
-    text += `(No events recorded yet. Turn on "Advanced Details" and play/scrub media to collect live trace data).\n`;
+    text += `(No events recorded yet. Turn on "Advanced Details" and click menus/tabs or play/scrub media to collect live trace data).\n`;
   } else {
     allEvents.forEach((ev, i) => {
       text += `[${String(i + 1).padStart(5, "0")}] [${ev.timeStr}] [${ev.level.padEnd(7)}] [${ev.subsystem.padEnd(10)}] ${ev.message}\n`;
@@ -394,12 +868,14 @@ export function generateAdvancedDiagnosticReport(appContext?: {
   return text;
 }
 
-export async function copyDiagnosticReportToClipboard(appContext?: any): Promise<boolean> {
-  const text = generateDiagnosticReport(appContext);
+export async function copyDiagnosticReportToClipboard(appContext?: AppInspectorContext): Promise<boolean> {
+  const text = advancedDiagEnabled
+    ? generateAdvancedDiagnosticReport(appContext)
+    : generateDiagnosticReport(appContext);
   return await safeCopyToClipboard(text);
 }
 
-export function downloadDiagnosticFile(appContext?: any, isAdvanced: boolean = false): void {
+export function downloadDiagnosticFile(appContext?: AppInspectorContext, isAdvanced: boolean = false): void {
   const text = isAdvanced
     ? generateAdvancedDiagnosticReport(appContext)
     : generateDiagnosticReport(appContext);
@@ -420,4 +896,3 @@ export function downloadDiagnosticFile(appContext?: any, isAdvanced: boolean = f
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
 }
-

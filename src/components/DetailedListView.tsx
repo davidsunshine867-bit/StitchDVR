@@ -5,7 +5,8 @@ import {
   formatInfoDuration,
   thumbnailCache,
   setGlobalFocusTime,
-  getPlayableFile,
+  createPlayableMediaUrl,
+  revokePlayableMediaUrl,
   ThumbnailPrioritization,
   isPhoto,
   safeLocalStorage,
@@ -1317,15 +1318,14 @@ export default function DetailedListView({
       return;
     }
     try {
-      const playableFile = getPlayableFile(activePreviewVideo.file);
-      if (!playableFile) {
+      const url = createPlayableMediaUrl(activePreviewVideo.file);
+      if (!url) {
         setPreviewUrl(null);
         return;
       }
-      const url = URL.createObjectURL(playableFile);
       setPreviewUrl(url);
       return () => {
-        URL.revokeObjectURL(url);
+        revokePlayableMediaUrl(url);
       };
     } catch {
       setPreviewUrl(null);

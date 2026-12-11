@@ -1,5 +1,5 @@
 import { VideoFile } from "./types";
-import { safeLocalStorage, isPhoto, getPlayableFile, formatDuration } from "./utils";
+import { safeLocalStorage, isPhoto, createPlayableMediaUrl, revokePlayableMediaUrl, formatDuration } from "./utils";
 
 export interface SearchScope {
   includeFolders: boolean;
@@ -1251,7 +1251,13 @@ class SafeSearchThumbnailQueue {
       }
 
       if (isPhoto(video.file as any)) {
-        const url = URL.createObjectURL(video.file);
+        const url = createPlayableMediaUrl(video.file) || "";
+        if (!url) {
+          task.resolve("");
+          this.isProcessing = false;
+          this.processNext();
+          return;
+        }
         const img = new Image();
         img.onload = () => {
           const canvas = document.createElement("canvas");
@@ -1265,12 +1271,12 @@ class SafeSearchThumbnailQueue {
           } else {
             task.resolve("");
           }
-          URL.revokeObjectURL(url);
+          revokePlayableMediaUrl(url);
           this.isProcessing = false;
           this.processNext();
         };
         img.onerror = () => {
-          URL.revokeObjectURL(url);
+          revokePlayableMediaUrl(url);
           task.resolve("");
           this.isProcessing = false;
           this.processNext();
@@ -1280,8 +1286,13 @@ class SafeSearchThumbnailQueue {
       }
 
       // Strictly single-worker HTML5 video decoder
-      const playableFile = getPlayableFile(video.file);
-      const url = URL.createObjectURL(playableFile);
+      const url = createPlayableMediaUrl(video.file) || "";
+      if (!url) {
+        task.resolve("");
+        this.isProcessing = false;
+        this.processNext();
+        return;
+      }
       const vEl = document.createElement("video");
       vEl.muted = true;
       vEl.playsInline = true;
@@ -1296,7 +1307,7 @@ class SafeSearchThumbnailQueue {
         vEl.onerror = null;
         vEl.removeAttribute("src");
         vEl.load();
-        URL.revokeObjectURL(url);
+        revokePlayableMediaUrl(url);
       };
 
       const timer = setTimeout(() => {

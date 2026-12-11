@@ -9,13 +9,13 @@ export function normalizeSemver(raw?: string | null): string {
     .replace(/^[vV]+/, "");
 }
 
-export const PACKAGE_VERSION: string = normalizeSemver(packageJson?.version) || "1.0.4";
+export const PACKAGE_VERSION: string = normalizeSemver(packageJson?.version) || "1.0.5";
 
 /**
  * Formats a semver string for display:
- * - Normalizes any leading v/V prefix ("1.0.4", "v1.0.4", "V1.0.4" -> "V1.0.4")
+ * - Normalizes any leading v/V prefix ("1.0.5", "v1.0.5", "V1.0.5" -> "V1.0.5")
  * - "X.Y.0" -> "VX.Y" (e.g. "1.0.0" -> "V1.0", "1.1.0" -> "V1.1")
- * - Non-zero patch -> "VX.Y.Z" (e.g. "1.0.4" -> "V1.0.4")
+ * - Non-zero patch -> "VX.Y.Z" (e.g. "1.0.5" -> "V1.0.5")
  */
 export function formatDisplayVersion(semver?: string | null): string {
   const cleaned = normalizeSemver(semver);

@@ -4,7 +4,8 @@ import {
   thumbnailCache,
   generateThumb,
   isPhoto,
-  getPlayableFile,
+  createPlayableMediaUrl,
+  revokePlayableMediaUrl,
 } from './utils';
 import { getCleanFolderPath } from './searchUtils';
 
@@ -533,8 +534,8 @@ async function captureVideoFramesForAi(
   }
 
   // Multi-frame sampling (15%, 50%, 85%) for thorough video scanning
-  const playable = getPlayableFile(file) || file;
-  const objUrl = URL.createObjectURL(playable);
+  const objUrl = createPlayableMediaUrl(file) || '';
+  if (!objUrl) return [];
   try {
     const frames = await new Promise<string[]>((resolve) => {
       const vid = document.createElement('video');
@@ -609,7 +610,7 @@ async function captureVideoFramesForAi(
 
     if (frames.length > 0) return frames;
   } finally {
-    URL.revokeObjectURL(objUrl);
+    revokePlayableMediaUrl(objUrl);
   }
 
   // Fallback to thumbnail if multi-frame seek failed

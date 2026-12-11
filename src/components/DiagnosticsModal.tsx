@@ -22,6 +22,7 @@ import {
 import { useAppVersion } from "../config/version";
 import { 
   DiagnosticEvent, 
+  AppInspectorContext,
   getDiagnostics, 
   clearDiagnostics, 
   copyDiagnosticReportToClipboard,
@@ -33,22 +34,14 @@ import {
   isAdvancedDiagAutoStopped,
   getAdvancedDiagnostics,
   clearAdvancedDiagnostics,
-  downloadDiagnosticFile
+  downloadDiagnosticFile,
+  getFullSystemPerfSnapshot,
 } from "../diagnostics";
 
 interface DiagnosticsModalProps {
   isOpen: boolean;
   onClose: () => void;
-  appContext?: {
-    version?: string;
-    activeAlbum?: string | null;
-    totalVideos?: number;
-    timeRange?: { start: number; end: number } | null;
-    currentTimestamp?: number;
-    activeVideoId?: string | null;
-    searchQuery?: string;
-    isTimelineFiltered?: boolean;
-  };
+  appContext?: AppInspectorContext;
 }
 
 export default function DiagnosticsModal({
@@ -63,7 +56,8 @@ export default function DiagnosticsModal({
   const [currentBytes, setCurrentBytes] = useState<number>(() => getAdvancedDiagCurrentBytes());
   const [autoStopped, setAutoStopped] = useState<boolean>(() => isAdvancedDiagAutoStopped());
   const [copied, setCopied] = useState(false);
-  const [filterLevel, setFilterLevel] = useState<"ALL" | "ERROR" | "WARN" | "JUMP" | "ADVANCED" | "TRANSITION">("ALL");
+  const [filterLevel, setFilterLevel] = useState<"ALL" | "ERROR" | "WARN" | "PERF" | "JUMP" | "TRANSITION">("ALL");
+  const [perfSnapshot, setPerfSnapshot] = useState<ReturnType<typeof getFullSystemPerfSnapshot> | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -76,6 +70,7 @@ export default function DiagnosticsModal({
       }
       setCurrentBytes(getAdvancedDiagCurrentBytes());
       setAutoStopped(isAdvancedDiagAutoStopped());
+      setPerfSnapshot(getFullSystemPerfSnapshot(appContext));
     };
 
     refreshData();
@@ -96,7 +91,7 @@ export default function DiagnosticsModal({
     window.addEventListener("stitch-advanced-diag-autostop", handleAutoStop);
     window.addEventListener("stitch-advanced-diag-toggle", handleToggle);
 
-    const interval = setInterval(refreshData, 250);
+    const interval = setInterval(refreshData, 500);
 
     return () => {
       window.removeEventListener("stitch-diagnostic-event", handleDiagEvent);
@@ -105,21 +100,22 @@ export default function DiagnosticsModal({
       window.removeEventListener("stitch-advanced-diag-toggle", handleToggle);
       clearInterval(interval);
     };
-  }, [isOpen, isAdvanced]);
+  }, [isOpen, isAdvanced, appContext]);
 
   if (!isOpen) return null;
 
   const errorCount = logs.filter((l) => l.level === "ERROR").length;
   const warnCount = logs.filter((l) => l.level === "WARN").length;
+  const perfCount = logs.filter((l) => l.subsystem === "PERF" || l.subsystem === "UI" || l.subsystem === "CACHE").length;
   const jumpCount = logs.filter((l) => l.subsystem === "JUMP").length;
   const transitionCount = logs.filter((l) => l.subsystem === "TRANSITION" || l.subsystem === "PHOTO" || l.subsystem === "SEEK").length;
 
   const filteredLogs = logs.filter((l) => {
     if (filterLevel === "ERROR") return l.level === "ERROR";
     if (filterLevel === "WARN") return l.level === "WARN" || l.level === "ERROR";
+    if (filterLevel === "PERF") return l.subsystem === "PERF" || l.subsystem === "UI" || l.subsystem === "CACHE";
     if (filterLevel === "JUMP") return l.subsystem === "JUMP";
     if (filterLevel === "TRANSITION") return l.subsystem === "TRANSITION" || l.subsystem === "PHOTO" || l.subsystem === "SEEK";
-    if (filterLevel === "ADVANCED") return l.subsystem === "ADVANCED" || l.subsystem === "TRANSITION" || l.subsystem === "BUFFER";
     return true;
   });
 
@@ -360,10 +356,41 @@ export default function DiagnosticsModal({
             <div className="bg-zinc-900/70 border border-zinc-800 p-2 rounded-xl">
               <span className="text-zinc-500 block text-[10px] uppercase tracking-wider">Playback Events</span>
               <span className="text-blue-400 font-medium block mt-0.5">
-                {logs.length} events ({transitionCount} transitions/seeks)
+                {logs.length} events ({perfCount} perf/clicks)
               </span>
             </div>
           </div>
+
+          {perfSnapshot && (
+            <div className="px-3 py-1.5 bg-zinc-950/80 border-b border-zinc-850 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-zinc-400">
+              <span>
+                DOM: <b className={perfSnapshot.domMem.domNodes > 4000 ? "text-amber-400" : "text-zinc-200"}>{perfSnapshot.domMem.domNodes}</b> nodes
+                ({perfSnapshot.domMem.videoElements}v/{perfSnapshot.domMem.imgElements}i)
+              </span>
+              <span>
+                Caches: <b className="text-zinc-200">{perfSnapshot.resources.thumbnailCacheSize}</b> thumbs /{" "}
+                <b className="text-zinc-200">{perfSnapshot.resources.filmstripCacheSize}</b> strips
+              </span>
+              <span>
+                Queues: <b className={(perfSnapshot.resources.videoThumbQueueLen + perfSnapshot.resources.photoThumbQueueLen + perfSnapshot.resources.filmstripQueueLen) > 0 ? "text-amber-300" : "text-emerald-400"}>
+                  {perfSnapshot.resources.videoThumbQueueLen + perfSnapshot.resources.photoThumbQueueLen + perfSnapshot.resources.filmstripQueueLen}
+                </b> queued /{" "}
+                <b className="text-zinc-200">
+                  {perfSnapshot.resources.activeVideoThumbDecoders + perfSnapshot.resources.activePhotoThumbDecoders + perfSnapshot.resources.activeFilmstripWorkers}
+                </b> active
+              </span>
+              <span>
+                Retained LRU: <b className={(perfSnapshot.app.albumVideosCacheTotalItems ?? 0) > 0 ? "text-cyan-300" : "text-zinc-300"}>
+                  {perfSnapshot.app.albumVideosCacheCount ?? 0} albums ({perfSnapshot.app.albumVideosCacheTotalItems ?? 0} items)
+                </b>
+              </span>
+              {perfSnapshot.domMem.jsHeapUsedMB !== null && (
+                <span>
+                  Heap: <b className="text-zinc-200">{perfSnapshot.domMem.jsHeapUsedMB} MB</b> / {perfSnapshot.domMem.jsHeapTotalMB} MB
+                </span>
+              )}
+            </div>
+          )}
 
           {/* Log Filter and Actions Bar */}
           <div className="flex items-center justify-between px-4 py-2 bg-zinc-900/40 border-b border-zinc-850 text-xs">
@@ -376,6 +403,14 @@ export default function DiagnosticsModal({
                 }`}
               >
                 All ({logs.length})
+              </button>
+              <button
+                onClick={() => setFilterLevel("PERF")}
+                className={`px-2 py-1 rounded text-xs cursor-pointer transition-colors ${
+                  filterLevel === "PERF" ? "bg-cyan-900/60 text-cyan-200 border border-cyan-700/50 font-bold" : "text-zinc-400 hover:text-cyan-300 hover:bg-zinc-800"
+                }`}
+              >
+                Perf & Clicks ({perfCount})
               </button>
               <button
                 onClick={() => setFilterLevel("ERROR")}
@@ -445,6 +480,8 @@ export default function DiagnosticsModal({
                       ? "bg-yellow-950/20 border-yellow-900/40 text-yellow-200"
                       : item.subsystem === "JUMP"
                       ? "bg-blue-950/20 border-blue-900/40 text-blue-200"
+                      : item.subsystem === "PERF" || item.subsystem === "UI" || item.subsystem === "CACHE"
+                      ? "bg-cyan-950/20 border-cyan-900/40 text-cyan-200"
                       : item.subsystem === "TRANSITION" || item.subsystem === "PHOTO"
                       ? "bg-purple-950/25 border-purple-800/40 text-purple-200"
                       : item.subsystem === "ADVANCED"
