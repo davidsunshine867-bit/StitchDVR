@@ -220,8 +220,8 @@ export const flushMetadataCache = async (force: boolean = false) => {
     cacheSaveTimeout = null;
   }
   if (!cacheSaveDirty) return;
-  if (!force && (ThumbnailPrioritization.isPlaying || isUiBusy() || isMouseMoving(MOUSE_IDLE_HALT_MS))) {
-    const waitMs = Math.max(800, getMouseIdleRemainingMs(MOUSE_IDLE_HALT_MS) + 250);
+  if (!force && (ThumbnailPrioritization.isPlaying || isUiBusy() || isMouseMoving())) {
+    const waitMs = Math.max(800, getMouseIdleRemainingMs() + 250);
     cacheSaveTimeout = setTimeout(() => {
       cacheSaveTimeout = null;
       void flushMetadataCache(false);
@@ -254,12 +254,92 @@ export const saveMetadataCache = (immediate: boolean = false) => {
 };
 
 // Lightweight coordinator to keep UI clicks, scrubbing, and active video playback Priority 1
+export const THUMB_IDLE_CONFIG_KEY = "stitch_dvr_thumb_idle_config";
+export const THUMB_IDLE_CONFIG_EVENT = "stitch-thumb-idle-config-changed";
+export const MOUSE_IDLE_EVENT = "stitch-mouse-idle";
+export const MOUSE_IDLE_HALT_MS = 500;
+
+export interface ThumbIdleConfig {
+  mouseIdleHaltEnabled: boolean;
+  mouseIdleDelayMs: number;
+  prioritizeVisibleOnIdle: boolean;
+  pauseVisibleDuringMouseMove: boolean;
+  visibleThumbConcurrency: number;
+  thumbnailTimeoutMs: number;
+  showThumbnailTimeoutPrompts: boolean;
+}
+
+export const DEFAULT_THUMB_IDLE_CONFIG: ThumbIdleConfig = {
+  mouseIdleHaltEnabled: true,
+  mouseIdleDelayMs: 500,
+  prioritizeVisibleOnIdle: true,
+  pauseVisibleDuringMouseMove: true,
+  visibleThumbConcurrency: 2,
+  thumbnailTimeoutMs: 20000,
+  showThumbnailTimeoutPrompts: true,
+};
+
+let cachedThumbIdleConfig: ThumbIdleConfig | null = null;
+
+const normalizeThumbIdleConfig = (raw?: Partial<ThumbIdleConfig> | null): ThumbIdleConfig => {
+  const delay = Number(raw?.mouseIdleDelayMs);
+  const conc = Number(raw?.visibleThumbConcurrency);
+  const timeout = Number(raw?.thumbnailTimeoutMs);
+  return {
+    mouseIdleHaltEnabled: raw?.mouseIdleHaltEnabled !== undefined ? Boolean(raw.mouseIdleHaltEnabled) : DEFAULT_THUMB_IDLE_CONFIG.mouseIdleHaltEnabled,
+    mouseIdleDelayMs: Number.isFinite(delay) ? Math.min(5000, Math.max(50, Math.round(delay))) : DEFAULT_THUMB_IDLE_CONFIG.mouseIdleDelayMs,
+    prioritizeVisibleOnIdle: raw?.prioritizeVisibleOnIdle !== undefined ? Boolean(raw.prioritizeVisibleOnIdle) : DEFAULT_THUMB_IDLE_CONFIG.prioritizeVisibleOnIdle,
+    pauseVisibleDuringMouseMove: raw?.pauseVisibleDuringMouseMove !== undefined ? Boolean(raw.pauseVisibleDuringMouseMove) : DEFAULT_THUMB_IDLE_CONFIG.pauseVisibleDuringMouseMove,
+    visibleThumbConcurrency: Number.isFinite(conc) ? Math.min(4, Math.max(1, Math.round(conc))) : DEFAULT_THUMB_IDLE_CONFIG.visibleThumbConcurrency,
+    thumbnailTimeoutMs: Number.isFinite(timeout) ? Math.min(180000, Math.max(5000, Math.round(timeout))) : DEFAULT_THUMB_IDLE_CONFIG.thumbnailTimeoutMs,
+    showThumbnailTimeoutPrompts: raw?.showThumbnailTimeoutPrompts !== undefined ? Boolean(raw.showThumbnailTimeoutPrompts) : DEFAULT_THUMB_IDLE_CONFIG.showThumbnailTimeoutPrompts,
+  };
+};
+
+export const getThumbIdleConfig = (): ThumbIdleConfig => {
+  if (cachedThumbIdleConfig) return cachedThumbIdleConfig;
+  try {
+    const raw = safeLocalStorage.getItem(THUMB_IDLE_CONFIG_KEY);
+    if (raw) {
+      cachedThumbIdleConfig = normalizeThumbIdleConfig(JSON.parse(raw));
+      return cachedThumbIdleConfig;
+    }
+  } catch {
+    // Fallback to defaults
+  }
+  cachedThumbIdleConfig = { ...DEFAULT_THUMB_IDLE_CONFIG };
+  return cachedThumbIdleConfig;
+};
+
+export const saveThumbIdleConfig = (partial: Partial<ThumbIdleConfig>): ThumbIdleConfig => {
+  const next = normalizeThumbIdleConfig({ ...getThumbIdleConfig(), ...partial });
+  cachedThumbIdleConfig = next;
+  safeLocalStorage.setItem(THUMB_IDLE_CONFIG_KEY, JSON.stringify(next));
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(THUMB_IDLE_CONFIG_EVENT, { detail: next }));
+    // Immediately re-evaluate queues with updated settings
+    pumpVideoThumbQueue();
+    pumpPhotoThumbQueue();
+    void processFilmstripQueue();
+  }
+  return next;
+};
+
+export const resetThumbIdleConfig = (): ThumbIdleConfig => {
+  return saveThumbIdleConfig({ ...DEFAULT_THUMB_IDLE_CONFIG });
+};
+
+export const getMouseIdleHaltMs = (): number => {
+  return getThumbIdleConfig().mouseIdleDelayMs;
+};
+
 let uiBusyUntil = 0;
 let playbackSettlingUntil = 0;
 let lastMouseMoveAt = 0;
 let lastMouseClientX = -1;
 let lastMouseClientY = -1;
 let activeVideoFilmstripHoldUntil = 0;
+let mouseIdleDispatchTimer: ReturnType<typeof setTimeout> | null = null;
 let uiListenersInstalled = false;
 
 export const installUiActivityListeners = () => {
@@ -273,6 +353,26 @@ export const installUiActivityListeners = () => {
     const target = performance.now() + 450;
     if (target > uiBusyUntil) uiBusyUntil = target;
   };
+  const scheduleIdleWake = () => {
+    if (mouseIdleDispatchTimer !== null) {
+      clearTimeout(mouseIdleDispatchTimer);
+      mouseIdleDispatchTimer = null;
+    }
+    const cfg = getThumbIdleConfig();
+    if (!cfg.mouseIdleHaltEnabled) return;
+    mouseIdleDispatchTimer = setTimeout(() => {
+      mouseIdleDispatchTimer = null;
+      const latestCfg = getThumbIdleConfig();
+      if (latestCfg.mouseIdleHaltEnabled && performance.now() - lastMouseMoveAt < latestCfg.mouseIdleDelayMs - 10) {
+        scheduleIdleWake();
+        return;
+      }
+      window.dispatchEvent(new CustomEvent(MOUSE_IDLE_EVENT));
+      pumpVideoThumbQueue();
+      pumpPhotoThumbQueue();
+      void processFilmstripQueue();
+    }, cfg.mouseIdleDelayMs + 15);
+  };
   const markPointerMotion = (e: PointerEvent | MouseEvent) => {
     if (typeof e.clientX === "number" && typeof e.clientY === "number") {
       if (e.clientX === lastMouseClientX && e.clientY === lastMouseClientY) {
@@ -282,6 +382,7 @@ export const installUiActivityListeners = () => {
       lastMouseClientY = e.clientY;
     }
     lastMouseMoveAt = performance.now();
+    scheduleIdleWake();
   };
   window.addEventListener("pointerdown", markBrief, { passive: true, capture: true });
   window.addEventListener("keydown", markBrief, { passive: true, capture: true });
@@ -300,23 +401,27 @@ export const markUiActivity = (durationMs: number = 400) => {
   if (target > uiBusyUntil) uiBusyUntil = target;
 };
 
-export const MOUSE_IDLE_HALT_MS = 500;
-
 export const isUiBusy = (): boolean => {
   return ThumbnailPrioritization.isScrubbing || performance.now() < uiBusyUntil;
 };
 
-export const isMouseMoving = (withinMs: number = MOUSE_IDLE_HALT_MS): boolean => {
+export const isMouseMoving = (withinMs?: number): boolean => {
+  const cfg = getThumbIdleConfig();
+  if (!cfg.mouseIdleHaltEnabled) return false;
   if (lastMouseMoveAt === 0) return false;
-  return performance.now() - lastMouseMoveAt < withinMs;
+  const threshold = withinMs !== undefined ? withinMs : cfg.mouseIdleDelayMs;
+  return performance.now() - lastMouseMoveAt < threshold;
 };
 
-export const getMouseIdleRemainingMs = (requiredIdleMs: number = MOUSE_IDLE_HALT_MS): number => {
+export const getMouseIdleRemainingMs = (requiredIdleMs?: number): number => {
+  const cfg = getThumbIdleConfig();
+  if (!cfg.mouseIdleHaltEnabled) return 0;
   if (lastMouseMoveAt === 0) return 0;
-  return Math.max(0, requiredIdleMs - (performance.now() - lastMouseMoveAt));
+  const threshold = requiredIdleMs !== undefined ? requiredIdleMs : cfg.mouseIdleDelayMs;
+  return Math.max(0, threshold - (performance.now() - lastMouseMoveAt));
 };
 
-export const isMouseIdle = (requiredIdleMs: number = MOUSE_IDLE_HALT_MS): boolean => {
+export const isMouseIdle = (requiredIdleMs?: number): boolean => {
   return !isMouseMoving(requiredIdleMs);
 };
 
@@ -938,6 +1043,8 @@ interface QueuedThumbTask {
   dedupeKey: string;
   enqueuedAt: number;
   resolve: (url: string) => void;
+  onActiveStart?: () => void;
+  extraOnActiveStarts?: Array<() => void>;
 }
 
 const videoThumbQueue: QueuedThumbTask[] = [];
@@ -946,7 +1053,6 @@ let activeVideoThumbDecoders = 0;
 
 const photoThumbQueue: QueuedThumbTask[] = [];
 let activePhotoThumbDecoders = 0;
-const MAX_PHOTO_THUMB_DECODERS = 2;
 
 const getThumbPriorityWeight = (tier: ThumbPriorityTier): number => {
   if (tier === 'immediate') return 0;
@@ -970,23 +1076,25 @@ const runVideoThumbDecode = (file: File, stage: number, seekTimeSeconds?: number
      const video = document.createElement('video');
      video.muted = true;
      video.playsInline = true;
-     video.preload = 'metadata';
+     video.preload = 'auto';
      video.src = url;
-     
+
      let hasFinished = false;
+     let seekInitiated = false;
      const cleanup = () => {
         if (hasFinished) return;
         hasFinished = true;
         clearTimeout(timeout);
         clearTimeout(fallbackTimer);
         video.onerror = null;
+        video.onloadedmetadata = null;
         video.onloadeddata = null;
         video.onseeked = null;
         video.removeAttribute('src');
         video.load();
         revokePlayableMediaUrl(url);
      };
-     
+
      const timeout = setTimeout(() => {
         cleanup();
         resolve('');
@@ -1018,8 +1126,10 @@ const runVideoThumbDecode = (file: File, stage: number, seekTimeSeconds?: number
            resolve('');
         }
      };
-     
-     video.onloadeddata = () => {
+
+     const initiateSeekOrCapture = () => {
+        if (hasFinished || seekInitiated) return;
+        seekInitiated = true;
         let safeTime = 0.2;
         if (seekTimeSeconds !== undefined && seekTimeSeconds >= 0) {
           safeTime = Math.min(seekTimeSeconds, Math.max(0.1, (video.duration || 10) - 0.2));
@@ -1031,7 +1141,27 @@ const runVideoThumbDecode = (file: File, stage: number, seekTimeSeconds?: number
         if (Math.abs(video.currentTime - safeTime) < 0.05 && video.readyState >= 2) {
           doCapture();
         } else {
-          video.currentTime = safeTime;
+          try {
+            video.currentTime = safeTime;
+          } catch {
+            if (video.readyState >= 2) doCapture();
+          }
+        }
+     };
+
+     video.onloadedmetadata = () => {
+        if (!hasFinished && !seekInitiated && video.duration && !isNaN(video.duration)) {
+          initiateSeekOrCapture();
+        }
+     };
+
+     video.onloadeddata = () => {
+        if (!hasFinished) {
+          if (!seekInitiated) {
+            initiateSeekOrCapture();
+          } else if (video.readyState >= 2 && !video.seeking) {
+            doCapture();
+          }
         }
      };
 
@@ -1059,28 +1189,47 @@ const runPhotoThumbDecode = (file: File, stage: number): Promise<string> => {
       resolve('');
       return;
     }
+    let finished = false;
     const img = new Image();
+    const timer = setTimeout(() => {
+      if (finished) return;
+      finished = true;
+      img.onload = null;
+      img.onerror = null;
+      revokePlayableMediaUrl(url);
+      resolve('');
+    }, 8000);
+    const finish = (res: string) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      img.onload = null;
+      img.onerror = null;
+      revokePlayableMediaUrl(url);
+      resolve(res);
+    };
     img.onload = () => {
-       const canvas = document.createElement('canvas');
-       const { width, height, quality } = getStageThumbDimensions(stage, img.width || 640, img.height || 360);
-       canvas.width = width;
-       canvas.height = height;
-       const ctx = canvas.getContext('2d');
-       if (ctx) {
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = stage <= 1 ? 'medium' : 'high';
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          const dataUrl = canvas.toDataURL('image/jpeg', quality);
-          resolve(dataUrl);
-          revokePlayableMediaUrl(url);
-       } else {
-          resolve('');
-          revokePlayableMediaUrl(url);
+       try {
+         const canvas = document.createElement('canvas');
+         const { width, height, quality } = getStageThumbDimensions(stage, img.width || 640, img.height || 360);
+         canvas.width = width;
+         canvas.height = height;
+         const ctx = canvas.getContext('2d');
+         if (ctx) {
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = stage <= 1 ? 'medium' : 'high';
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            const dataUrl = canvas.toDataURL('image/jpeg', quality);
+            finish(dataUrl);
+         } else {
+            finish('');
+         }
+       } catch {
+         finish('');
        }
     };
     img.onerror = () => {
-       resolve('');
-       revokePlayableMediaUrl(url);
+       finish('');
     };
     img.src = url;
   });
@@ -1130,14 +1279,15 @@ export const pumpVideoThumbQueue = () => {
     return;
   }
 
+  const idleCfg = getThumbIdleConfig();
   const isPlaying = ThumbnailPrioritization.isPlaying;
   const uiBusy = isUiBusy();
-  const mouseMoving = isMouseMoving(MOUSE_IDLE_HALT_MS);
+  const mouseMoving = idleCfg.mouseIdleHaltEnabled && isMouseMoving(idleCfg.mouseIdleDelayMs);
   const hasImmediate = videoThumbQueue.some((q) => q.priorityTier === 'immediate');
   const hasVisible = videoThumbQueue.some((q) => q.priorityTier === 'visible');
 
-  // Immediate hover previews bypass idle waits. Visible thumbnails bypass the 500ms mouse-idle halt
-  // so on-screen thumbnails load promptly, yielding briefly only during active drag scrubbing or playback.
+  // Immediate hover previews bypass idle waits. Visible thumbnails wait cleanly during mouse movement when
+  // pauseVisibleDuringMouseMove is enabled, then burst immediately once the mouse is idle.
   if (!hasImmediate) {
     if (uiBusy) {
       scheduleVideoThumbPump(160);
@@ -1147,14 +1297,18 @@ export const pumpVideoThumbQueue = () => {
       scheduleVideoThumbPump(320);
       return;
     }
+    if (hasVisible && mouseMoving && idleCfg.pauseVisibleDuringMouseMove) {
+      scheduleVideoThumbPump(Math.max(40, getMouseIdleRemainingMs(idleCfg.mouseIdleDelayMs) + 15));
+      return;
+    }
     if (!hasVisible && mouseMoving) {
-      scheduleVideoThumbPump(Math.max(40, getMouseIdleRemainingMs(MOUSE_IDLE_HALT_MS) + 15));
+      scheduleVideoThumbPump(Math.max(40, getMouseIdleRemainingMs(idleCfg.mouseIdleDelayMs) + 15));
       return;
     }
   }
 
-  // Keep concurrency gentle: 1 worker during mouse movement or background processing so UI stays 60fps
-  const maxWorkers = hasImmediate ? 2 : (!hasVisible || mouseMoving || isPlaying ? 1 : 2);
+  const visibleLimit = Math.max(1, Math.min(4, idleCfg.visibleThumbConcurrency || 2));
+  const maxWorkers = hasImmediate ? Math.max(2, visibleLimit) : hasVisible ? (mouseMoving ? 1 : visibleLimit) : 1;
 
   while (activeVideoThumbDecoders < maxWorkers && videoThumbQueue.length > 0) {
     // Pick highest priority (immediate -> visible -> background)
@@ -1168,14 +1322,16 @@ export const pumpVideoThumbQueue = () => {
       }
     }
 
-    // Immediate thumbnails always proceed right away; visible thumbnails yield during drag/playback;
-    // background thumbnails strictly halt while mouse is moving and wait 500ms after mouse stops.
     if (bestWeight >= 1 && (uiBusy || isPlaying)) {
       scheduleVideoThumbPump(220);
       break;
     }
-    if (bestWeight >= 2 && (mouseMoving || ThumbnailPrioritization.hoveredVideo !== null)) {
-      scheduleVideoThumbPump(Math.max(50, getMouseIdleRemainingMs(MOUSE_IDLE_HALT_MS) + 20));
+    if (bestWeight === 1 && mouseMoving && idleCfg.pauseVisibleDuringMouseMove) {
+      scheduleVideoThumbPump(Math.max(40, getMouseIdleRemainingMs(idleCfg.mouseIdleDelayMs) + 15));
+      break;
+    }
+    if (bestWeight >= 2 && mouseMoving) {
+      scheduleVideoThumbPump(Math.max(50, getMouseIdleRemainingMs(idleCfg.mouseIdleDelayMs) + 20));
       break;
     }
 
@@ -1183,6 +1339,13 @@ export const pumpVideoThumbQueue = () => {
     if (!task) break;
 
     activeVideoThumbDecoders++;
+    try {
+      task.onActiveStart?.();
+      task.extraOnActiveStarts?.forEach((fn) => fn());
+    } catch {
+      // Ignore callback errors
+    }
+
     const thumbT0 = performance.now();
     runVideoThumbDecode(task.file, task.stage, task.seekTimeSeconds)
       .then((res) => {
@@ -1201,8 +1364,8 @@ export const pumpVideoThumbQueue = () => {
           const nextDelay = ThumbnailPrioritization.isPlaying
             ? 160
             : task.priorityTier === 'background'
-              ? 45
-              : 12;
+              ? 35
+              : 8;
           scheduleVideoThumbPump(nextDelay);
         }
       });
@@ -1216,22 +1379,28 @@ const pumpPhotoThumbQueue = () => {
     return;
   }
 
+  const idleCfg = getThumbIdleConfig();
   const uiBusy = isUiBusy();
-  const mouseMoving = isMouseMoving(MOUSE_IDLE_HALT_MS);
-  const hasPriorityPhoto = photoThumbQueue.some(
-    (q) => q.priorityTier === 'immediate' || q.priorityTier === 'visible',
-  );
+  const mouseMoving = idleCfg.mouseIdleHaltEnabled && isMouseMoving(idleCfg.mouseIdleDelayMs);
+  const hasImmediate = photoThumbQueue.some((q) => q.priorityTier === 'immediate');
+  const hasVisible = photoThumbQueue.some((q) => q.priorityTier === 'visible');
+  const hasPriorityPhoto = hasImmediate || hasVisible;
 
   if (ThumbnailPrioritization.isScrubbing || (!hasPriorityPhoto && uiBusy)) {
     schedulePhotoThumbPump(140);
     return;
   }
+  if (!hasImmediate && hasVisible && mouseMoving && idleCfg.pauseVisibleDuringMouseMove) {
+    schedulePhotoThumbPump(Math.max(40, getMouseIdleRemainingMs(idleCfg.mouseIdleDelayMs) + 15));
+    return;
+  }
   if (!hasPriorityPhoto && mouseMoving) {
-    schedulePhotoThumbPump(Math.max(40, getMouseIdleRemainingMs(MOUSE_IDLE_HALT_MS) + 15));
+    schedulePhotoThumbPump(Math.max(40, getMouseIdleRemainingMs(idleCfg.mouseIdleDelayMs) + 15));
     return;
   }
 
-  const maxWorkers = hasPriorityPhoto && !mouseMoving ? MAX_PHOTO_THUMB_DECODERS : 1;
+  const visibleLimit = Math.max(1, Math.min(4, idleCfg.visibleThumbConcurrency || 2));
+  const maxWorkers = hasPriorityPhoto && !mouseMoving ? visibleLimit : 1;
 
   while (activePhotoThumbDecoders < maxWorkers && photoThumbQueue.length > 0) {
     let bestIdx = 0;
@@ -1244,14 +1413,23 @@ const pumpPhotoThumbQueue = () => {
       }
     }
 
+    if (bestWeight === 1 && mouseMoving && idleCfg.pauseVisibleDuringMouseMove) {
+      schedulePhotoThumbPump(Math.max(40, getMouseIdleRemainingMs(idleCfg.mouseIdleDelayMs) + 15));
+      break;
+    }
     if (bestWeight >= 2 && (mouseMoving || uiBusy || ThumbnailPrioritization.isPlaying)) {
-      schedulePhotoThumbPump(Math.max(50, getMouseIdleRemainingMs(MOUSE_IDLE_HALT_MS) + 20));
+      schedulePhotoThumbPump(Math.max(50, getMouseIdleRemainingMs(idleCfg.mouseIdleDelayMs) + 20));
       break;
     }
 
     const task = photoThumbQueue.splice(bestIdx, 1)[0];
     if (!task) break;
     activePhotoThumbDecoders++;
+    try {
+      task.onActiveStart?.();
+    } catch {
+      // Ignore callback errors
+    }
     runPhotoThumbDecode(task.file, task.stage)
       .then((res) => {
         if (res) invalidateThumbnailCount();
@@ -1261,7 +1439,7 @@ const pumpPhotoThumbQueue = () => {
       .finally(() => {
         activePhotoThumbDecoders = Math.max(0, activePhotoThumbDecoders - 1);
         if (photoThumbQueue.length > 0) {
-          schedulePhotoThumbPump(task.priorityTier === 'background' ? 28 : 4);
+          schedulePhotoThumbPump(task.priorityTier === 'background' ? 24 : 4);
         }
       });
   }
@@ -1271,7 +1449,8 @@ export const generateThumb = (
   file?: File | null,
   stage: number = 2,
   seekTimeSeconds?: number,
-  priorityTier: ThumbPriorityTier = 'background'
+  priorityTier: ThumbPriorityTier = 'background',
+  onActiveStart?: () => void
 ): Promise<string> => {
   if (!file) return Promise.reject("No file");
 
@@ -1288,6 +1467,7 @@ export const generateThumb = (
         dedupeKey,
         enqueuedAt: performance.now(),
         resolve,
+        onActiveStart,
       });
       pumpPhotoThumbQueue();
     });
@@ -1296,9 +1476,19 @@ export const generateThumb = (
   const existingInFlight = videoThumbInFlight.get(dedupeKey);
   if (existingInFlight) {
     const queued = videoThumbQueue.find((q) => q.dedupeKey === dedupeKey);
-    if (queued && getThumbPriorityWeight(priorityTier) < getThumbPriorityWeight(queued.priorityTier)) {
-      queued.priorityTier = priorityTier;
-      queued.enqueuedAt = performance.now();
+    if (queued) {
+      if (getThumbPriorityWeight(priorityTier) < getThumbPriorityWeight(queued.priorityTier)) {
+        queued.priorityTier = priorityTier;
+        queued.enqueuedAt = performance.now();
+        pumpVideoThumbQueue();
+      }
+      if (onActiveStart) {
+        queued.extraOnActiveStarts = queued.extraOnActiveStarts || [];
+        queued.extraOnActiveStarts.push(onActiveStart);
+      }
+    } else {
+      // Already actively decoding; start timer immediately
+      onActiveStart?.();
     }
     return existingInFlight;
   }
@@ -1312,6 +1502,7 @@ export const generateThumb = (
       dedupeKey,
       enqueuedAt: performance.now(),
       resolve,
+      onActiveStart,
     });
     pumpVideoThumbQueue();
   });
@@ -1520,20 +1711,23 @@ export const wasLastFilmstripPreempted = (file?: File | null): boolean => {
 };
 
 const shouldPauseNonActiveFilmstrips = (): boolean => {
+  const idleCfg = getThumbIdleConfig();
   return (
     isBackgroundProcessingPaused() ||
     isUiBusy() ||
     ThumbnailPrioritization.isScrubbing ||
-    isMouseMoving(MOUSE_IDLE_HALT_MS) ||
-    ThumbnailPrioritization.hoveredVideo !== null ||
+    (idleCfg.mouseIdleHaltEnabled && isMouseMoving(idleCfg.mouseIdleDelayMs)) ||
     ThumbnailPrioritization.isPlaying ||
     isActiveVideoFilmstripHeldOff()
   );
 };
 
 const getNonActiveFilmstripWaitMs = (): number => {
+  const idleCfg = getThumbIdleConfig();
   const holdRem = isActiveVideoFilmstripHeldOff() ? getActiveVideoFilmstripHoldRemainingMs() : 0;
-  const idleRem = isMouseMoving(MOUSE_IDLE_HALT_MS) ? getMouseIdleRemainingMs(MOUSE_IDLE_HALT_MS) : 0;
+  const idleRem = idleCfg.mouseIdleHaltEnabled && isMouseMoving(idleCfg.mouseIdleDelayMs)
+    ? getMouseIdleRemainingMs(idleCfg.mouseIdleDelayMs)
+    : 0;
   return Math.max(80, holdRem, idleRem) + 20;
 };
 
@@ -1755,8 +1949,8 @@ export const getRuntimeResourceSnapshot = (): RuntimeResourceSnapshot => ({
   activeFilmstripWorkers,
   isBackgroundPaused: isBackgroundProcessingPaused(),
   isUiBusy: isUiBusy(),
-  isMouseMoving: isMouseMoving(MOUSE_IDLE_HALT_MS),
-  mouseIdleRemainingMs: Math.round(getMouseIdleRemainingMs(MOUSE_IDLE_HALT_MS)),
+  isMouseMoving: isMouseMoving(),
+  mouseIdleRemainingMs: Math.round(getMouseIdleRemainingMs()),
   isPlaying: ThumbnailPrioritization.isPlaying,
   isScrubbing: ThumbnailPrioritization.isScrubbing,
   visibleVideosCount: ThumbnailPrioritization.visibleVideos?.length || 0,

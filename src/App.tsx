@@ -72,7 +72,8 @@ import {
   isUiBusy,
   isMouseMoving,
   getMouseIdleRemainingMs,
-  MOUSE_IDLE_HALT_MS,
+  getThumbIdleConfig,
+  MOUSE_IDLE_EVENT,
   isActiveVideoFilmstripHeldOff,
   wasLastFilmstripPreempted,
   isPlaybackSettling,
@@ -1754,9 +1755,9 @@ export default function App() {
       ) {
         return;
       }
-      // Halt background directory scanning in fullscreen, during playback, or while user is interacting/moving mouse (< 500ms idle)
+      // Halt background directory scanning in fullscreen, during playback, or while user is interacting/moving mouse
       if (typeof document !== "undefined" && document.fullscreenElement) return;
-      if (ThumbnailPrioritization.isPlaying || isUiBusy() || isMouseMoving(MOUSE_IDLE_HALT_MS)) return;
+      if (ThumbnailPrioritization.isPlaying || isUiBusy() || isMouseMoving()) return;
       if (!globalDirHandle || refinerRef.current.isRunning) return;
       try {
         const newFiles = await scanDirHandle(globalDirHandle, undefined, includePhotos, includeVideos, undefined, undefined, () => cancelScanRef.current);
@@ -1875,12 +1876,7 @@ export default function App() {
         continue;
       }
 
-      // Priority 1: Pause all background work during fullscreen, scrubbing, or active UI interaction
-      if (typeof document !== "undefined" && document.fullscreenElement) {
-        await new Promise((r) => setTimeout(r, 500));
-        continue;
-      }
-
+      // Priority 1: Pause background work during scrubbing or active UI interaction
       if (isUiBusy() || ThumbnailPrioritization.isScrubbing) {
         await new Promise((r) => setTimeout(r, 220));
         continue;
@@ -1900,10 +1896,12 @@ export default function App() {
         safeLocalStorage.getItem("engine_task_filmstrip_enabled") !== "false" &&
         safeLocalStorage.getItem("engine_task_filmstrip_paused") !== "true";
 
+      const idleCfg = getThumbIdleConfig();
+      const mouseMoving = idleCfg.mouseIdleHaltEnabled && isMouseMoving(idleCfg.mouseIdleDelayMs);
       const activeVid = ThumbnailPrioritization.activeVideo;
       const activeFilmstripVisible = ThumbnailPrioritization.activeFilmstripVisible !== false;
       const activeHoldOff = isActiveVideoFilmstripHeldOff();
-      const userMovingOrHovering = isMouseMoving(MOUSE_IDLE_HALT_MS) || ThumbnailPrioritization.hoveredVideo !== null;
+      const userMovingOrHovering = mouseMoving;
       const activeNeedsFilmstrip = !!(
         isFilmstripEn &&
         activeFilmstripVisible &&
@@ -2049,8 +2047,20 @@ export default function App() {
           const isVisible = visibleIndices.has(i) || isExactHovered;
           const dist = Math.abs(i - focusIndex);
 
-          // Step 2: Visible / mouse-over thumbnails take top generation priority while moving mouse
-          if (isPreGenEn && isS1En && thumbStage < 1 && (isVisible || isForceRenderAll)) {
+          const deferVisibleForMouseMove =
+            idleCfg.mouseIdleHaltEnabled &&
+            idleCfg.pauseVisibleDuringMouseMove &&
+            mouseMoving;
+          const allowVisibleThumbStage1 =
+            isPreGenEn &&
+            isS1En &&
+            thumbStage < 1 &&
+            (isVisible || isForceRenderAll) &&
+            !deferVisibleForMouseMove &&
+            (idleCfg.prioritizeVisibleOnIdle || !userMovingOrHovering);
+
+          // Visible thumbnails take priority once mouse stops moving (or immediately if deferral is off)
+          if (allowVisibleThumbStage1) {
             priorityTasks.push({
               v,
               type: "thumb_stage1",
@@ -2077,7 +2087,14 @@ export default function App() {
         if (priorityTasks.length > 0) {
           priorityTasks.sort((a, b) => (a.priority !== b.priority ? a.priority - b.priority : a.dist - b.dist));
           const topType = priorityTasks[0].type;
-          const limit = topType === "filmstrip" ? 1 : topType === "duration" ? Math.min(6, configuredWorkers) : safeVideoWorkers;
+          const limit =
+            topType === "filmstrip"
+              ? 1
+              : topType === "duration"
+                ? Math.min(6, configuredWorkers)
+                : topType === "thumb_stage1" && priorityTasks[0].priority < 0
+                  ? Math.max(safeVideoWorkers, idleCfg.visibleThumbConcurrency)
+                  : safeVideoWorkers;
           batchToProcess = priorityTasks.filter((t) => t.type === topType).slice(0, limit);
           minPrio = batchToProcess[0].priority;
           minTaskType = batchToProcess[0].type;
@@ -2182,12 +2199,23 @@ export default function App() {
       }
 
       if (batchToProcess.length === 0) {
-        // If halted temporarily due to mouse movement (< 500ms idle) or active hold-off, wait precisely until idle
+        // If halted temporarily due to mouse movement or active hold-off, wake immediately upon idle
         if (userMovingOrHovering || activeHoldOff || isScanningFilterOnly) {
           const waitMs = userMovingOrHovering
-            ? Math.max(60, getMouseIdleRemainingMs(MOUSE_IDLE_HALT_MS) + 20)
+            ? Math.max(40, getMouseIdleRemainingMs(idleCfg.mouseIdleDelayMs) + 15)
             : 180;
-          await new Promise((r) => setTimeout(r, waitMs));
+          await new Promise<void>((resolve) => {
+            let settled = false;
+            const done = () => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              window.removeEventListener(MOUSE_IDLE_EVENT, done);
+              resolve();
+            };
+            const timer = setTimeout(done, waitMs);
+            window.addEventListener(MOUSE_IDLE_EVENT, done, { once: true });
+          });
           continue;
         }
         if (hasPendingConstructionNoticeRef.current) {
@@ -2306,7 +2334,8 @@ export default function App() {
               if (isSettled) return;
               if (refinerRef.current.isCancelled || refinerRef.current.runId !== currentRunId) return;
 
-              if (Date.now() < snoozeTimeoutUntilRef.current) {
+              const cfgNow = getThumbIdleConfig();
+              if (!cfgNow.showThumbnailTimeoutPrompts || Date.now() < snoozeTimeoutUntilRef.current) {
                 scheduleTimer();
                 return;
               }
@@ -2475,12 +2504,11 @@ export default function App() {
           try {
             const stage = task.type === "thumb_stage1" ? 1 : task.type === "thumb_stage2" ? 2 : 3;
             const thumbTier = task.priority < 0 ? 'visible' : 'background';
+            const thumbTimeoutMs = Math.max(5000, idleCfg.thumbnailTimeoutMs || 20000);
             const url = await withUserConfirmTimeout(
-              (onActive) => {
-                onActive();
-                return generateThumb(task.v.file, stage, undefined, thumbTier);
-              },
-              20000,
+              (onActive) =>
+                generateThumb(task.v.file, stage, undefined, thumbTier, onActive),
+              thumbTimeoutMs,
               "generating thumbnail",
               task.v
             ).catch((e) => {
@@ -2661,7 +2689,7 @@ export default function App() {
           albumVideosCacheRef.current[activeAlbumIdRef.current] = newVideos;
         }
         const nowFlush = Date.now();
-        if (ThumbnailPrioritization.isPlaying || isUiBusy() || isMouseMoving(MOUSE_IDLE_HALT_MS)) {
+        if (ThumbnailPrioritization.isPlaying || isUiBusy() || isMouseMoving()) {
           hasDeferredVideoStateFlush = true;
         } else if (nowFlush - lastVideoStateUpdateTime > 2500) {
           hasDeferredVideoStateFlush = false;
@@ -4442,6 +4470,21 @@ export default function App() {
     }
   }, [timeoutPrompts]);
 
+  const hasBlockingAppModal =
+    timeoutPrompts.length > 0 ||
+    Boolean(driveAuthError) ||
+    (problemFolders.length > 0 && !isScanningDirs && !driveAuthError) ||
+    timeCalibrationQueue.length > 0 ||
+    showConstructionWarningModal;
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.classList.toggle("stitch-modal-cursor-visible", hasBlockingAppModal);
+    return () => {
+      document.documentElement.classList.remove("stitch-modal-cursor-visible");
+    };
+  }, [hasBlockingAppModal]);
+
   const [corruptFiles, setCorruptFiles] = useState<{id: string; name: string; directoryPath: string; album: string; fileSize: number; timeThrown: number; error: string; video?: VideoFile}[]>([]);
   const [editedVideos, setEditedVideos] = useState<VideoFile[]>([]);
   
@@ -5976,6 +6019,7 @@ export default function App() {
                 <Profiler id="UnifiedPlayer" onRender={onReactProfileRender}>
                   <UnifiedPlayer
                     isActive={viewMode === "player"}
+                    isSystemModalOpen={hasBlockingAppModal}
                 volume={globalVolume}
                 onVolumeChange={handleGlobalVolumeChange}
                 videos={currentViewVideos}
@@ -6602,7 +6646,7 @@ export default function App() {
 
       {/* Timeline Construction Warning Modal (v22.4d) */}
       {showConstructionWarningModal && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/80 p-4 animate-in fade-in duration-150">
+        <div className="stitch-force-cursor fixed inset-0 z-[110] flex items-center justify-center bg-black/80 p-4 animate-in fade-in duration-150">
           <div className="bg-zinc-900 border border-amber-500/40 p-5 rounded-2xl max-w-sm w-full shadow-2xl flex flex-col gap-3.5 relative animate-in zoom-in-95 duration-150">
             <div className="flex items-start gap-3">
               <div className="p-2 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-400 shrink-0">
@@ -6806,7 +6850,7 @@ export default function App() {
 
       {/* Drive Re-Authorization Required Modal */}
       {driveAuthError && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-150">
+        <div className="stitch-force-cursor fixed inset-0 z-[110] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-150">
           <div className="bg-zinc-900 border border-red-700/80 p-6 rounded-2xl max-w-2xl w-full shadow-2xl flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
@@ -6953,7 +6997,7 @@ export default function App() {
 
       {/* Problem Folders Error Modal */}
       {problemFolders.length > 0 && !isScanningDirs && !driveAuthError && (
-        <div className="fixed inset-0 z-[105] flex items-center justify-center bg-black/80 p-4">
+        <div className="stitch-force-cursor fixed inset-0 z-[105] flex items-center justify-center bg-black/80 p-4">
           <div className="bg-zinc-900 border border-red-900 p-6 rounded-xl max-w-lg w-full shadow-2xl flex flex-col gap-4">
             <h3 className="text-xl font-medium text-red-500 flex items-center gap-3">
               <X className="w-6 h-6" />
@@ -6986,7 +7030,7 @@ export default function App() {
 
       {/* Timeout Prompts Modal */}
       {timeoutPrompts.length > 0 && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4">
+        <div className="stitch-force-cursor fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4">
           <div className="bg-zinc-900 border border-amber-900 p-6 rounded-xl max-w-2xl w-full shadow-2xl flex flex-col gap-4 max-h-[90vh]">
             <div className="flex items-center justify-between">
               <h3 className="text-xl font-medium text-amber-500 flex items-center gap-3">
@@ -7167,7 +7211,7 @@ export default function App() {
         };
 
         return (
-          <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4 animate-fadeIn">
+          <div className="stitch-force-cursor fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4 animate-fadeIn">
             <div className="bg-zinc-900 border border-amber-600/50 p-6 rounded-2xl max-w-xl w-full shadow-2xl flex flex-col gap-4 text-left font-sans">
               <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
                 <div className="flex items-center gap-3">

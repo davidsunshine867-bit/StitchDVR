@@ -15,6 +15,11 @@ import {
   getTotalGeneratedThumbnailCount,
   safeAlert,
   safeCopyToClipboard,
+  ThumbIdleConfig,
+  getThumbIdleConfig,
+  saveThumbIdleConfig,
+  resetThumbIdleConfig,
+  THUMB_IDLE_CONFIG_EVENT,
 } from "../utils";
 import { ensurePictureModesPersisted } from "../videoAdjustments";
 import { DEVIANCE_FORMAT_PRESETS, DevianceFormatOption } from "../clockUtils";
@@ -661,6 +666,23 @@ export default function SettingsManager({
   useEffect(() => {
     safeLocalStorage.setItem("stitch_dvr_worker_count", workerCount.toString());
   }, [workerCount]);
+
+  const [thumbIdleConfig, setThumbIdleConfig] = useState<ThumbIdleConfig>(() => getThumbIdleConfig());
+
+  useEffect(() => {
+    const syncIdleConfig = () => {
+      setThumbIdleConfig(getThumbIdleConfig());
+    };
+    window.addEventListener(THUMB_IDLE_CONFIG_EVENT, syncIdleConfig);
+    return () => {
+      window.removeEventListener(THUMB_IDLE_CONFIG_EVENT, syncIdleConfig);
+    };
+  }, []);
+
+  const updateThumbIdleSetting = (partial: Partial<ThumbIdleConfig>) => {
+    const updated = saveThumbIdleConfig(partial);
+    setThumbIdleConfig(updated);
+  };
 
   // Core Options
   const [coreIndexing, setCoreIndexing] = useState(
@@ -5743,6 +5765,285 @@ export default function SettingsManager({
                     }
                     className="bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-1.5 text-xs font-mono text-zinc-300 focus:border-blue-500 focus:outline-none w-24 text-right"
                   />
+                </div>
+              </div>
+            </div>
+
+            {/* MOUSE-IDLE THUMBNAIL & PRIORITY CONTROLS */}
+            <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800 pb-4">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <div className="w-7 h-7 rounded-lg bg-blue-500/10 border border-blue-500/30 flex items-center justify-center text-blue-400">
+                      <Clock className="w-4 h-4" />
+                    </div>
+                    <h3 className="text-sm font-semibold text-zinc-200 flex items-center">
+                      Mouse-Idle Thumbnail &amp; Priority Controls
+                      <SettingInfoTooltip
+                        title="Mouse-Idle Thumbnail Controls"
+                        description="Pauses background and visible thumbnail decoding while you move the cursor, then bursts visible thumbnails with top priority once your cursor stops for the configured interval."
+                        defaultValue="Enabled (500ms idle wait, 2 visible decoders, 20,000ms timeout)"
+                        recommendation="500ms keeps clicking and scrubbing responsive while letting visible thumbnails fill in automatically whenever you stop moving the mouse."
+                      />
+                    </h3>
+                  </div>
+                  <p className="text-xs text-zinc-500 mt-1">
+                    Keep UI interactions snappy while moving the cursor and automatically prioritize all visible thumbnails when mouse movement stops.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const reset = resetThumbIdleConfig();
+                    setThumbIdleConfig(reset);
+                  }}
+                  className="self-start sm:self-auto text-xs font-mono text-zinc-400 hover:text-zinc-200 bg-zinc-950 border border-zinc-800 hover:border-zinc-700 px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1.5"
+                  title="Reset mouse-idle & timeout tuning to defaults"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset Idle Defaults</span>
+                </button>
+              </div>
+
+              <div className="space-y-4">
+                {/* Master Mouse-Idle Toggle */}
+                <label className="flex items-center justify-between gap-4 p-4 bg-zinc-950/60 rounded-xl border border-zinc-800/80 cursor-pointer hover:border-zinc-700 transition-colors">
+                  <div>
+                    <span className="text-sm font-medium text-zinc-200 flex items-center">
+                      Pause Thumbnail Processing While Moving Mouse
+                      <SettingInfoTooltip
+                        title="Mouse-Idle Generation Gate"
+                        description="When enabled, moving your cursor resets an idle countdown so background extraction pauses and starts immediately once your cursor settles."
+                        defaultValue="Enabled"
+                      />
+                    </span>
+                    <p className="text-xs text-zinc-500 mt-0.5">
+                      Suspends background extraction during pointer motion and resumes once cursor stays still for the interval below.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={thumbIdleConfig.mouseIdleHaltEnabled}
+                    onChange={(e) =>
+                      updateThumbIdleSetting({ mouseIdleHaltEnabled: e.target.checked })
+                    }
+                    className="form-checkbox bg-zinc-900 border-zinc-700 text-blue-500 rounded w-4 h-4 shrink-0 cursor-pointer"
+                  />
+                </label>
+
+                {/* Idle Interval Slider + Presets */}
+                <div className={`p-4 bg-zinc-950/60 rounded-xl border border-zinc-800/80 space-y-3 transition-opacity ${thumbIdleConfig.mouseIdleHaltEnabled ? "opacity-100" : "opacity-55"}`}>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <span className="text-sm font-medium text-zinc-200 flex items-center">
+                        Mouse Idle Interval (ms)
+                        <SettingInfoTooltip
+                          title="Mouse Idle Wait Interval"
+                          description="How long the pointer must remain still (in milliseconds) after moving before thumbnail generation resumes."
+                          defaultValue="500ms"
+                        />
+                      </span>
+                      <p className="text-xs text-zinc-500 mt-0.5">
+                        Lower values start thumbnails faster after stopping; higher values prevent decodes during short pointer pauses.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center bg-zinc-900 border border-zinc-700/80 rounded-lg px-2.5 py-1 gap-1.5">
+                        <input
+                          type="number"
+                          min={50}
+                          max={5000}
+                          step={50}
+                          disabled={!thumbIdleConfig.mouseIdleHaltEnabled}
+                          value={thumbIdleConfig.mouseIdleDelayMs}
+                          onChange={(e) => {
+                            const val = parseInt(e.target.value, 10);
+                            if (!isNaN(val)) {
+                              updateThumbIdleSetting({ mouseIdleDelayMs: val });
+                            }
+                          }}
+                          className="w-16 bg-transparent text-xs text-blue-400 font-mono font-bold outline-none text-right disabled:opacity-50"
+                        />
+                        <span className="text-[11px] text-zinc-400 font-mono">ms</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                    <input
+                      type="range"
+                      min={100}
+                      max={3000}
+                      step={50}
+                      disabled={!thumbIdleConfig.mouseIdleHaltEnabled}
+                      value={Math.min(3000, Math.max(100, thumbIdleConfig.mouseIdleDelayMs))}
+                      onChange={(e) =>
+                        updateThumbIdleSetting({
+                          mouseIdleDelayMs: parseInt(e.target.value, 10) || 500,
+                        })
+                      }
+                      className="flex-1 h-1.5 bg-zinc-800 rounded-lg appearance-none cursor-pointer accent-blue-500 disabled:cursor-not-allowed"
+                    />
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {[250, 500, 1000, 1500].map((presetMs) => (
+                        <button
+                          key={presetMs}
+                          type="button"
+                          disabled={!thumbIdleConfig.mouseIdleHaltEnabled}
+                          onClick={() => updateThumbIdleSetting({ mouseIdleDelayMs: presetMs })}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-mono border transition-colors cursor-pointer disabled:opacity-50 ${
+                            thumbIdleConfig.mouseIdleDelayMs === presetMs
+                              ? "bg-blue-600/25 border-blue-500/60 text-blue-300 font-bold"
+                              : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700"
+                          }`}
+                        >
+                          {presetMs}ms
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Visible Priorities & Concurrency */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <label className="flex items-start justify-between gap-3 p-4 bg-zinc-950/60 rounded-xl border border-zinc-800/80 cursor-pointer hover:border-zinc-700 transition-colors">
+                    <div>
+                      <span className="text-sm font-medium text-zinc-200 block">
+                        Prioritize Visible Thumbnails on Idle
+                      </span>
+                      <p className="text-xs text-zinc-500 mt-1">
+                        Immediately sweep and generate every visible scrub bar and grid card thumbnail ahead of background albums as soon as the mouse stops.
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={thumbIdleConfig.prioritizeVisibleOnIdle}
+                      onChange={(e) =>
+                        updateThumbIdleSetting({ prioritizeVisibleOnIdle: e.target.checked })
+                      }
+                      className="form-checkbox bg-zinc-900 border-zinc-700 text-blue-500 rounded w-4 h-4 mt-0.5 shrink-0 cursor-pointer"
+                    />
+                  </label>
+
+                  <label className={`flex items-start justify-between gap-3 p-4 bg-zinc-950/60 rounded-xl border border-zinc-800/80 cursor-pointer hover:border-zinc-700 transition-colors ${thumbIdleConfig.mouseIdleHaltEnabled ? "opacity-100" : "opacity-55"}`}>
+                    <div>
+                      <span className="text-sm font-medium text-zinc-200 block">
+                        Hold Visible Decodes During Mouse Move
+                      </span>
+                      <p className="text-xs text-zinc-500 mt-1">
+                        Wait until cursor idle before decoding visible thumbnails too, preventing frame stutter when sweeping across bars or grids.
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      disabled={!thumbIdleConfig.mouseIdleHaltEnabled}
+                      checked={thumbIdleConfig.pauseVisibleDuringMouseMove}
+                      onChange={(e) =>
+                        updateThumbIdleSetting({ pauseVisibleDuringMouseMove: e.target.checked })
+                      }
+                      className="form-checkbox bg-zinc-900 border-zinc-700 text-blue-500 rounded w-4 h-4 mt-0.5 shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                    />
+                  </label>
+                </div>
+
+                {/* Concurrency & Slow Timeout Controls */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="p-4 bg-zinc-950/60 rounded-xl border border-zinc-800/80 flex flex-col justify-between gap-3">
+                    <div>
+                      <span className="text-sm font-medium text-zinc-200 flex items-center">
+                        Visible Thumbnail Concurrency
+                        <SettingInfoTooltip
+                          title="Visible Thumbnail Concurrency"
+                          description="Maximum simultaneous video thumbnail decoders used to fill visible thumbnails once the mouse becomes idle."
+                          defaultValue="2"
+                        />
+                      </span>
+                      <p className="text-xs text-zinc-500 mt-1">
+                        Parallel decoders dedicated to visible thumbnails during idle bursts.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {[1, 2, 3, 4].map((count) => (
+                        <button
+                          key={count}
+                          type="button"
+                          onClick={() =>
+                            updateThumbIdleSetting({ visibleThumbConcurrency: count })
+                          }
+                          className={`flex-1 py-1.5 rounded-lg text-xs font-mono border transition-colors cursor-pointer ${
+                            thumbIdleConfig.visibleThumbConcurrency === count
+                              ? "bg-blue-600/25 border-blue-500/60 text-blue-300 font-bold"
+                              : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700"
+                          }`}
+                        >
+                          {count}x
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="p-4 bg-zinc-950/60 rounded-xl border border-zinc-800/80 flex flex-col justify-between gap-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <span className="text-sm font-medium text-zinc-200 flex items-center">
+                          Slow Thumbnail Timeout Prompt
+                          <SettingInfoTooltip
+                            title="Slow Thumbnail Timeout Prompt"
+                            description="Warns you if an individual file actively spends longer than this duration decoding a thumbnail, allowing you to wait, snooze, or exclude stalled files."
+                            defaultValue="Enabled (20,000ms)"
+                          />
+                        </span>
+                        <p className="text-xs text-zinc-500 mt-1">
+                          Prompt threshold once active thumbnail decoding begins.
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={thumbIdleConfig.showThumbnailTimeoutPrompts}
+                        onChange={(e) =>
+                          updateThumbIdleSetting({ showThumbnailTimeoutPrompts: e.target.checked })
+                        }
+                        className="form-checkbox bg-zinc-900 border-zinc-700 text-blue-500 rounded w-4 h-4 mt-0.5 shrink-0 cursor-pointer"
+                      />
+                    </div>
+                    <div className={`flex items-center justify-between gap-2 flex-wrap ${thumbIdleConfig.showThumbnailTimeoutPrompts ? "opacity-100" : "opacity-50"}`}>
+                      <div className="flex items-center gap-1.5">
+                        {[10000, 20000, 45000, 60000].map((tMs) => (
+                          <button
+                            key={tMs}
+                            type="button"
+                            disabled={!thumbIdleConfig.showThumbnailTimeoutPrompts}
+                            onClick={() => updateThumbIdleSetting({ thumbnailTimeoutMs: tMs })}
+                            className={`px-2 py-1 rounded-lg text-[11px] font-mono border transition-colors cursor-pointer disabled:opacity-50 ${
+                              thumbIdleConfig.thumbnailTimeoutMs === tMs
+                                ? "bg-amber-600/20 border-amber-500/60 text-amber-300 font-bold"
+                                : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700"
+                            }`}
+                          >
+                            {tMs / 1000}s
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex items-center bg-zinc-900 border border-zinc-700/80 rounded-lg px-2 py-1 gap-1">
+                        <input
+                          type="number"
+                          min={5000}
+                          max={180000}
+                          step={1000}
+                          disabled={!thumbIdleConfig.showThumbnailTimeoutPrompts}
+                          value={thumbIdleConfig.thumbnailTimeoutMs}
+                          onChange={(e) => {
+                            const val = parseInt(e.target.value, 10);
+                            if (!isNaN(val)) {
+                              updateThumbIdleSetting({ thumbnailTimeoutMs: val });
+                            }
+                          }}
+                          className="w-16 bg-transparent text-xs text-amber-300 font-mono font-bold outline-none text-right disabled:opacity-50"
+                        />
+                        <span className="text-[11px] text-zinc-400 font-mono">ms</span>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
