@@ -1414,5 +1414,16 @@ html.stitch-modal-cursor-visible .stitch-force-cursor *,
   cursor: text !important;
 }
 
+/* Remove borders, outlines, and shadows in native or windowed fullscreen mode */
+:fullscreen,
+:-webkit-full-screen,
+:-moz-full-screen,
+.fixed.inset-0.z-\[9999\] {
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+}
+
 
 
