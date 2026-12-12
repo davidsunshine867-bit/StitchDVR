@@ -66,6 +66,7 @@ import {
   ThumbnailPrioritization,
   isPhoto,
   thumbnailFailCountMap,
+  filmstripFailCountMap,
   extractDateFromName,
   DaypartFilter,
   isVideoMatchingDaypart,
@@ -1902,13 +1903,16 @@ export default function App() {
       const activeFilmstripVisible = ThumbnailPrioritization.activeFilmstripVisible !== false;
       const activeHoldOff = isActiveVideoFilmstripHeldOff();
       const userMovingOrHovering = mouseMoving;
+      const activeFsVal = activeVid ? filmstripCache.get(activeVid.id) : undefined;
+      const hasValidActiveFs = Boolean(activeFsVal && activeFsVal !== "error" && activeFsVal.length > 20);
       const activeNeedsFilmstrip = !!(
         isFilmstripEn &&
         activeFilmstripVisible &&
         !activeHoldOff &&
         activeVid &&
         !isPhoto(activeVid.file) &&
-        !filmstripCache.has(activeVid.id)
+        !hasValidActiveFs &&
+        (filmstripFailCountMap.get(activeVid.id) || 0) < 2
       );
 
       // Priority 1 & 2 during playback:
@@ -2035,6 +2039,43 @@ export default function App() {
 
         const isForceRenderAll = ThumbnailPrioritization.forceRenderAllActive;
         const priorityTasks: RefinerTask[] = [];
+        const deferActiveForMouseMove =
+          idleCfg.mouseIdleHaltEnabled &&
+          idleCfg.pauseVisibleDuringMouseMove &&
+          mouseMoving;
+
+        // Kick off active video's filmstrip asynchronously in its dedicated filmstripQueue
+        // so it never blocks visible scrub-bar thumbnail batches in batchToProcess.
+        if (
+          activeNeedsFilmstrip &&
+          activeVid &&
+          activeVid.file &&
+          !isPhoto(activeVid.file) &&
+          !deferActiveForMouseMove
+        ) {
+          void generateFilmstrip(
+            activeVid.file,
+            8,
+            activeVid.startTime,
+            undefined,
+            undefined,
+            true
+          ).then((u) => {
+            if (u && u.length > 20) {
+              filmstripFailCountMap.delete(activeVid.id);
+              filmstripCache.set(activeVid.id, u);
+              invalidateThumbnailCount();
+              window.dispatchEvent(new CustomEvent("filmstrip-generated", { detail: { id: activeVid.id } }));
+              emitThumbCountThrottled();
+            } else if (!wasLastFilmstripPreempted(activeVid.file) && !isBackgroundProcessingPaused()) {
+              const fails = (filmstripFailCountMap.get(activeVid.id) || 0) + 1;
+              filmstripFailCountMap.set(activeVid.id, fails);
+              if (fails >= 2) {
+                filmstripCache.set(activeVid.id, "error");
+              }
+            }
+          }).catch(() => {});
+        }
 
         for (const i of priorityIndices) {
           const v = currentVideos[i];
@@ -2068,12 +2109,11 @@ export default function App() {
               priority: isExactHovered ? -600 : -200 + dist,
               index: i,
             });
-          } else if (isAct && activeNeedsFilmstrip && !isPhoto(v.file)) {
-            // Active video filmstrip waits out the 500ms hold-off and only prioritizes when visible
-            priorityTasks.push({ v, type: "filmstrip", dist: 0, priority: -500, index: i });
           } else if (!userMovingOrHovering && !activeHoldOff) {
             if (!v.refined && !isScanningFilterOnly) {
               priorityTasks.push({ v, type: "duration", dist, priority: isAct ? -400 : -350 + dist, index: i });
+            } else if (isAct && activeNeedsFilmstrip && !isPhoto(v.file)) {
+              priorityTasks.push({ v, type: "filmstrip", dist: 0, priority: -150, index: i });
             } else if (isPreGenEn && isForceRenderAll && thumbStage < 2 && isS2En) {
               priorityTasks.push({ v, type: "thumb_stage2", dist, priority: -80 + dist, index: i });
             }
@@ -2124,9 +2164,10 @@ export default function App() {
 
             const cachedThumb = thumbnailCache.get(v.id);
             const hasValidThumb = !!(cachedThumb && cachedThumb !== "error" && cachedThumb.length > 20);
+            const thumbFailedPermanent = cachedThumb === "error";
             const thumbStage = hasValidThumb ? (thumbnailStageMap.get(v.id) || 1) : 0;
 
-            if (isPreGenEn && isS1En && thumbStage < 1) {
+            if (isPreGenEn && isS1En && thumbStage < 1 && !thumbFailedPermanent) {
               if (s1Batch.length < safeVideoWorkers) {
                 s1Batch.push({ v, type: "thumb_stage1", dist: Math.abs(idx - focusIndex), priority: 200, index: idx });
               }
@@ -2136,7 +2177,9 @@ export default function App() {
                 gpsBatch.push({ v, type: "gps", dist: Math.abs(idx - focusIndex), priority: 300, index: idx });
               }
             }
-            if (isPreGenEn && isFilmstripEn && !filmstripCache.has(v.id)) {
+            const cachedFs = filmstripCache.get(v.id);
+            const hasFsOrFailed = Boolean(cachedFs && (cachedFs === "error" || cachedFs.length > 20));
+            if (isPreGenEn && isFilmstripEn && !hasFsOrFailed) {
               if (filmBatch.length < 1) {
                 filmBatch.push({ v, type: "filmstrip", dist: Math.abs(idx - focusIndex), priority: 400, index: idx });
               }
@@ -2176,8 +2219,11 @@ export default function App() {
                 if (!v.refined) { foundIdx = i; break; }
                 const cachedThumb = thumbnailCache.get(v.id);
                 const hasValidThumb = !!(cachedThumb && cachedThumb !== "error" && cachedThumb.length > 20);
+                const thumbFailedPermanent = cachedThumb === "error";
                 const thumbStage = hasValidThumb ? (thumbnailStageMap.get(v.id) || 1) : 0;
-                if (isPreGenEn && ((isS1En && thumbStage < 1) || (isGpsEn && !v.gpsRefined) || (isFilmstripEn && !filmstripCache.has(v.id)) || (isS2En && thumbStage < 2) || (isS3En && thumbStage < 3))) {
+                const cachedFs = filmstripCache.get(v.id);
+                const hasFsOrFailed = Boolean(cachedFs && (cachedFs === "error" || cachedFs.length > 20));
+                if (isPreGenEn && ((isS1En && thumbStage < 1 && !thumbFailedPermanent) || (isGpsEn && !v.gpsRefined) || (isFilmstripEn && !hasFsOrFailed) || (isS2En && !thumbFailedPermanent && thumbStage < 2) || (isS3En && !thumbFailedPermanent && thumbStage < 3))) {
                   foundIdx = i;
                   break;
                 }
@@ -2242,7 +2288,8 @@ export default function App() {
             tPossible += stageWeight;
             if (v.refined) tCompleted++;
             if (v.gpsRefined) tCompleted++;
-            if (filmstripCache.has(v.id)) tCompleted++;
+            const cf = filmstripCache.get(v.id);
+            if (cf && cf !== "error" && cf.length > 20) tCompleted++;
             const ct = thumbnailCache.get(v.id);
             const st = ct && ct !== "error" && ct.length > 20 ? (thumbnailStageMap.get(v.id) || 1) : 0;
             if (isS1En && st >= 1) tCompleted++;
@@ -2520,7 +2567,7 @@ export default function App() {
               thumbnailCache.set(task.v.id, url);
               thumbnailStageMap.set(task.v.id, stage);
               invalidateThumbnailCount();
-            } else {
+            } else if (!isBackgroundProcessingPaused() && !ThumbnailPrioritization.isPlaying) {
               const failCount = (thumbnailFailCountMap.get(task.v.id) || 0) + 1;
               thumbnailFailCountMap.set(task.v.id, failCount);
               if (failCount >= 3) {
@@ -2562,11 +2609,16 @@ export default function App() {
               if (e.message.includes("Timeout")) throw e;
               return "";
             });
-            if (url) {
+            if (url && url.length > 20) {
+              filmstripFailCountMap.delete(task.v.id);
               filmstripCache.set(task.v.id, url);
               invalidateThumbnailCount();
-            } else if (!wasLastFilmstripPreempted(task.v.file)) {
-              filmstripCache.set(task.v.id, "error");
+            } else if (!wasLastFilmstripPreempted(task.v.file) && !isBackgroundProcessingPaused()) {
+              const fails = (filmstripFailCountMap.get(task.v.id) || 0) + 1;
+              filmstripFailCountMap.set(task.v.id, fails);
+              if (fails >= 2) {
+                filmstripCache.set(task.v.id, "error");
+              }
             }
             window.dispatchEvent(
               new CustomEvent("filmstrip-generated", {
@@ -4501,6 +4553,25 @@ export default function App() {
   const [scanProgressPercent, setScanProgressPercent] = useState(0);
   const [scanCompletionEstimate, setScanCompletionEstimate] = useState("");
   const [scanningStatusText, setScanningStatusText] = useState("");
+
+  const [autoCloseLoading, setAutoCloseLoading] = useState(() => {
+    return safeLocalStorage.getItem("stitch_dvr_auto_close_loading") !== "false";
+  });
+
+  useEffect(() => {
+    safeLocalStorage.setItem("stitch_dvr_auto_close_loading", String(autoCloseLoading));
+  }, [autoCloseLoading]);
+
+  useEffect(() => {
+    if (isScanningDirs && scanProgressPercent >= 100 && autoCloseLoading) {
+      const timer = setTimeout(() => {
+        if (isScanningDirs && scanProgressPercent >= 100) {
+          setIsScanningDirs(false);
+        }
+      }, 700);
+      return () => clearTimeout(timer);
+    }
+  }, [isScanningDirs, scanProgressPercent, autoCloseLoading]);
 
   const [showInitialConstruction, setShowInitialConstruction] = useState(false);
   const showInitialConstructionRef = useRef(false);
@@ -6608,6 +6679,15 @@ export default function App() {
                 <span>Scanning Details</span>
               </button>
               <div className="flex items-center gap-2.5">
+                <label className="flex items-center gap-1.5 text-xs text-zinc-300 select-none cursor-pointer px-1">
+                  <input
+                    type="checkbox"
+                    checked={autoCloseLoading}
+                    onChange={(e) => setAutoCloseLoading(e.target.checked)}
+                    className="form-checkbox bg-zinc-900 border-zinc-700 text-emerald-500 rounded w-3.5 h-3.5 cursor-pointer"
+                  />
+                  <span>Auto Close when Complete</span>
+                </label>
                 {scanProgressPercent < 100 && (
                   <button
                     type="button"

@@ -121,7 +121,11 @@ import {
   getThumbIdleConfig,
   MOUSE_IDLE_EVENT,
   THUMB_IDLE_CONFIG_EVENT,
+  BACKGROUND_PROCESSING_PAUSE_EVENT,
   isBackgroundProcessingPaused,
+  applyMediaCorsForUrl,
+  filmstripFailCountMap,
+  wasLastFilmstripPreempted,
 } from "../utils";
 import { ThumbnailGeneratorModal } from "./ThumbnailGeneratorModal";
 import { DateTimeHudOverlay, OverlayBounds } from "./DateTimeHudOverlay";
@@ -582,7 +586,7 @@ export default function UnifiedPlayer({
       if (candidate) {
         const effDuration = getEffectiveDurationSec(candidate);
         const end = candidate.startTime + effDuration * 1000;
-        const toleranceMs = Math.min(60, effDuration * 1000 * 0.15);
+        const toleranceMs = Math.min(180, effDuration * 1000 * 0.25);
         if (currentTimestamp >= candidate.startTime - toleranceMs && currentTimestamp <= end + toleranceMs) {
           const explicitIdx = sortedVideos.indexOf(candidate);
           if (explicitIdx !== -1) return explicitIdx;
@@ -634,7 +638,7 @@ export default function UnifiedPlayer({
       if (foundInSorted) {
         const effDuration = getEffectiveDurationSec(foundInSorted);
         const end = foundInSorted.startTime + effDuration * 1000;
-        const tolerance = Math.min(60, effDuration * 1000 * 0.15);
+        const tolerance = Math.min(180, effDuration * 1000 * 0.25);
         if (currentTimestamp >= foundInSorted.startTime - tolerance && currentTimestamp <= end + tolerance) {
           return foundInSorted;
         }
@@ -643,7 +647,7 @@ export default function UnifiedPlayer({
       if (foundInFull) {
         const effDuration = getEffectiveDurationSec(foundInFull);
         const end = foundInFull.startTime + effDuration * 1000;
-        const tolerance = Math.min(60, effDuration * 1000 * 0.15);
+        const tolerance = Math.min(180, effDuration * 1000 * 0.25);
         if (currentTimestamp >= foundInFull.startTime - tolerance && currentTimestamp <= end + tolerance) {
           return foundInFull;
         }
@@ -1315,11 +1319,15 @@ export default function UnifiedPlayer({
         if (activeVideoIndex === 1 && videoRef1.current) {
           if (objectUrl1Ref.current) revokePlayableMediaUrl(objectUrl1Ref.current);
           objectUrl1Ref.current = newUrl;
+          delete videoRef1.current.dataset.corsFallback;
+          applyMediaCorsForUrl(videoRef1.current, newUrl);
           videoRef1.current.src = newUrl;
           videoRef1.current.load();
         } else if (videoRef2.current) {
           if (objectUrl2Ref.current) revokePlayableMediaUrl(objectUrl2Ref.current);
           objectUrl2Ref.current = newUrl;
+          delete videoRef2.current.dataset.corsFallback;
+          applyMediaCorsForUrl(videoRef2.current, newUrl);
           videoRef2.current.src = newUrl;
           videoRef2.current.load();
         }
@@ -1371,6 +1379,8 @@ export default function UnifiedPlayer({
             lastJumpTimeRef.current = performance.now();
           }
           videoEl.dataset.videoId = vid.id;
+          delete videoEl.dataset.corsFallback;
+          applyMediaCorsForUrl(videoEl, retryUrl);
           videoEl.src = retryUrl;
           videoEl.load();
           return true;
@@ -1519,6 +1529,14 @@ export default function UnifiedPlayer({
     }
 
     const el = index === 1 ? videoRef1.current : videoRef2.current;
+    if (el && el.crossOrigin && !el.dataset.corsFallback) {
+      el.dataset.corsFallback = "1";
+      el.removeAttribute("crossorigin");
+      try {
+        el.load();
+        return;
+      } catch {}
+    }
 
     try {
       const reader = new FileReader();
@@ -2152,6 +2170,113 @@ export default function UnifiedPlayer({
     safeLocalStorage.setItem("stitch_dvr_scrub_bar_mode", scrubBarModeState);
   }, [scrubBarModeState]);
 
+  const [compactScrubSource, setCompactScrubSource] = useState<"gapless" | "current" | "timeline">(() => {
+    const saved = safeLocalStorage.getItem("stitch_dvr_compact_scrub_source");
+    if (saved === "gapless" || saved === "current" || saved === "timeline") {
+      return saved;
+    }
+    return "gapless";
+  });
+
+  useEffect(() => {
+    safeLocalStorage.setItem("stitch_dvr_compact_scrub_source", compactScrubSource);
+  }, [compactScrubSource]);
+
+  const activeTimelineViewLabel = useMemo<"Day" | "Week" | "Month" | "Year" | "Album" | "Custom">(() => {
+    const albumStart = albumBounds.start;
+    const albumEnd = albumBounds.end;
+    const isExactAlbum = timeRangeStart === albumStart && timeRangeEnd === albumEnd;
+    const isExactDay = getStartOfDay(timeRangeStart) === timeRangeStart && getEndOfDay(timeRangeStart) === timeRangeEnd;
+    const isExactWeek = getStartOfWeek(timeRangeStart) === timeRangeStart && getEndOfWeek(timeRangeStart) === timeRangeEnd;
+    const isExactMonth = getStartOfMonth(timeRangeStart) === timeRangeStart && getEndOfMonth(timeRangeStart) === timeRangeEnd;
+    const isExactYear = getStartOfYear(timeRangeStart) === timeRangeStart && getEndOfYear(timeRangeStart) === timeRangeEnd;
+
+    if (isExactAlbum) return "Album";
+    if (isExactYear) return "Year";
+    if (isExactMonth) return "Month";
+    if (isExactWeek) return "Week";
+    if (isExactDay) return "Day";
+    return "Custom";
+  }, [albumBounds.start, albumBounds.end, timeRangeStart, timeRangeEnd]);
+
+  const timelineViewHeaderTitle = useMemo(() => {
+    const s = new Date(timeRangeStart);
+    const e = new Date(timeRangeEnd);
+    const d = (timeRangeEnd - timeRangeStart) / 86400000;
+    if (d <= 1) {
+      const dateStr = s.toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      });
+      return `Day View: ${dateStr}`;
+    }
+    if (d <= 8) {
+      const sMonth = s.toLocaleDateString("en-US", { month: "short" });
+      const eMonth = e.toLocaleDateString("en-US", { month: "short" });
+      const sYear = s.getFullYear();
+      const eYear = e.getFullYear();
+      const sDay = s.getDate();
+      const eDay = e.getDate();
+
+      if (sYear === eYear) {
+        if (sMonth === eMonth) {
+          return `Week View: ${sMonth} ${sDay} to ${eDay}, ${sYear}`;
+        }
+        return `Week View: ${sMonth} ${sDay} to ${eMonth} ${eDay}, ${sYear}`;
+      }
+      return `Week View: ${sMonth} ${sDay}, ${sYear} to ${eMonth} ${eDay}, ${eYear}`;
+    }
+    if (d <= 32) {
+      const sMonth = s.toLocaleDateString("en-US", { month: "short" });
+      const eMonth = e.toLocaleDateString("en-US", { month: "short" });
+      const sYear = s.getFullYear();
+      const eYear = e.getFullYear();
+      const sDay = s.getDate();
+      const eDay = e.getDate();
+
+      const isFullMonth =
+        sDay === 1 &&
+        eDay === new Date(eYear, e.getMonth() + 1, 0).getDate() &&
+        sMonth === eMonth &&
+        sYear === eYear;
+
+      if (isFullMonth) {
+        return `Month View: ${sMonth} ${sYear}`;
+      } else if (sYear === eYear && sMonth === eMonth) {
+        return `Month View: ${sMonth} ${sDay} to ${eDay}, ${sYear}`;
+      } else if (sYear === eYear) {
+        return `Month View: ${sMonth} ${sDay} to ${eMonth} ${eDay}, ${sYear}`;
+      }
+      return `Month View: ${sMonth} ${sDay}, ${sYear} to ${eMonth} ${eDay}, ${eYear}`;
+    }
+    if (d <= 366) {
+      const sMonth = s.toLocaleDateString("en-US", { month: "short" });
+      const eMonth = e.toLocaleDateString("en-US", { month: "short" });
+      const sYear = s.getFullYear();
+      const eYear = e.getFullYear();
+      const sDay = s.getDate();
+      const eDay = e.getDate();
+
+      const isFullYear =
+        sDay === 1 &&
+        s.getMonth() === 0 &&
+        eDay === 31 &&
+        e.getMonth() === 11 &&
+        sYear === eYear;
+
+      if (isFullYear) {
+        return `Year View: ${sYear}`;
+      } else if (sYear === eYear && sMonth === eMonth) {
+        return `Year View: ${sMonth} ${sDay} to ${eDay}, ${sYear}`;
+      } else if (sYear === eYear) {
+        return `Year View: ${sMonth} ${sDay} to ${eMonth} ${eDay}, ${sYear}`;
+      }
+      return `Year View: ${sMonth} ${sDay}, ${sYear} to ${eMonth} ${eDay}, ${eYear}`;
+    }
+    return `Custom View: ${s.toLocaleDateString("en-US", { month: "short", year: "numeric" })} to ${e.toLocaleDateString("en-US", { month: "short", year: "numeric" })}`;
+  }, [timeRangeStart, timeRangeEnd]);
+
   const globalScrubRef = useRef<HTMLDivElement>(null);
   const [globalWidth, setGlobalWidth] = useState<number>(600);
   const clickTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -2261,17 +2386,6 @@ export default function UnifiedPlayer({
     setShowCustomRangeModal(false);
   };
 
-  useEffect(() => {
-    if (!globalScrubRef.current) return;
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        setGlobalWidth(entry.contentRect.width);
-      }
-    });
-    observer.observe(globalScrubRef.current);
-    return () => observer.disconnect();
-  }, [scrubBarMode]);
-
   const renderableGlobalBlocks = useMemo(() => {
     if (!durationMs || durationMs === 0) return [];
 
@@ -2365,6 +2479,7 @@ export default function UnifiedPlayer({
     durationMs,
     minScrubThumbnailSize,
     globalWidth,
+    thumbnailLimit,
   ]);
 
   const timelineTicks = useMemo(() => {
@@ -2798,6 +2913,17 @@ export default function UnifiedPlayer({
     safeLocalStorage.setItem("stitch_dvr_full_viewport", String(isFullViewport));
   }, [isFullViewport]);
 
+  useEffect(() => {
+    if (!globalScrubRef.current) return;
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        setGlobalWidth(entry.contentRect.width);
+      }
+    });
+    observer.observe(globalScrubRef.current);
+    return () => observer.disconnect();
+  }, [scrubBarMode, compactScrubSource, isExpandedMode]);
+
   const [playheadConfig, setPlayheadConfig] = useState<PlayheadConfig>(() => getPlayheadConfig());
   const [scrubHudConfig, setScrubHudConfig] = useState<ScrubHudConfig>(() => getScrubHudConfig());
 
@@ -2968,6 +3094,7 @@ export default function UnifiedPlayer({
     );
   }, [isFullWindow]);
   const [isMouseMovingFullscreen, setIsMouseMovingFullscreen] = useState(true);
+  const [isPointerOverVideoWindow, setIsPointerOverVideoWindow] = useState(false);
   const [isScrubBarPinned, setIsScrubBarPinned] = useState<boolean>(() => {
     return safeLocalStorage.getItem("stitch_dvr_scrub_bar_pinned") === "true";
   });
@@ -2977,6 +3104,7 @@ export default function UnifiedPlayer({
   const [infoViewMode, setInfoViewMode] = useState<"basic" | "full">("basic");
   const mouseMoveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
+  const lastGlobalPointerPosRef = useRef<{ x: number; y: number } | null>(null);
   const isDraggingLowerPanelRef = useRef<boolean>(false);
   const activeGripResizeRef = useRef<"current" | "footage" | "album" | null>(null);
   const hasActivePlayerMenuRef = useRef<boolean>(false);
@@ -3553,7 +3681,7 @@ export default function UnifiedPlayer({
     generatingThumbIdsRef.current.add(targetId);
     if (b.id) generatingThumbIdsRef.current.add(b.id);
 
-    const seekSec = b.seekTimeSeconds !== undefined ? b.seekTimeSeconds : 0.2;
+    const seekSec = b.seekTimeSeconds;
     generateThumb(targetFile, 1, seekSec, "visible")
       .then((dataUrl) => {
         generatingThumbIdsRef.current.delete(targetId);
@@ -3694,11 +3822,19 @@ export default function UnifiedPlayer({
     const handleIdleOrConfigChange = () => {
       sweepVisibleThumbnails();
     };
+    const handleBgPauseChange = (e: Event) => {
+      const paused = (e as CustomEvent)?.detail?.paused;
+      if (!paused) {
+        sweepVisibleThumbnails();
+      }
+    };
     window.addEventListener(MOUSE_IDLE_EVENT, handleIdleOrConfigChange);
     window.addEventListener(THUMB_IDLE_CONFIG_EVENT, handleIdleOrConfigChange);
+    window.addEventListener(BACKGROUND_PROCESSING_PAUSE_EVENT, handleBgPauseChange);
     return () => {
       window.removeEventListener(MOUSE_IDLE_EVENT, handleIdleOrConfigChange);
       window.removeEventListener(THUMB_IDLE_CONFIG_EVENT, handleIdleOrConfigChange);
+      window.removeEventListener(BACKGROUND_PROCESSING_PAUSE_EVENT, handleBgPauseChange);
     };
   }, [sweepVisibleThumbnails]);
 
@@ -3726,13 +3862,18 @@ export default function UnifiedPlayer({
       );
     }
 
-    const activeFilmstripShown = !scrubBarsHiddenNow && (scrubBarMode === "detailed" || scrubBarMode === "advanced" || scrubBarMode === "compact" || scrubBarMode === "minimal");
+    const isDetailedOrAdvanced = scrubBarMode === "detailed" || scrubBarMode === "advanced";
+    // Keep Current Video filmstrip active in Detailed/Advanced mode or when Current Video is selected in Basic/Compact/Minimal
+    const activeFilmstripShown =
+      timelineActive &&
+      !isPlayerLocked &&
+      (isDetailedOrAdvanced || compactScrubSource === "current");
     ThumbnailPrioritization.activeFilmstripVisible = activeFilmstripShown;
 
     if (!timelineActive) {
       ThumbnailPrioritization.visibleVideos = [];
       ThumbnailPrioritization.syncVisiblePriorityIds([]);
-      syncQueuedVisibleThumbTiers([]);
+      syncQueuedVisibleThumbTiers([], null, null);
       ThumbnailPrioritization.activeVideo = activeVideo;
       if (zoomRebuildTimerRef.current) {
         clearTimeout(zoomRebuildTimerRef.current);
@@ -3751,8 +3892,11 @@ export default function UnifiedPlayer({
     const visibleMap = new Map<string, any>();
     const visiblePriorityIds = new Set<string>();
     const visibleFiles: File[] = [];
-    const isContinuousVisible = scrubBarMode !== "basic" && continuousMap.totalContig > 0;
-    const isGlobalVisible = scrubBarMode === "detailed" || scrubBarMode === "advanced";
+    const isContinuousVisible =
+      (isDetailedOrAdvanced || (!isDetailedOrAdvanced && compactScrubSource === "gapless")) &&
+      continuousMap.totalContig > 0;
+    const isGlobalVisible =
+      isDetailedOrAdvanced || (!isDetailedOrAdvanced && compactScrubSource === "timeline");
 
     if (isContinuousVisible) {
       renderableContinuousBlocks.forEach((b) => {
@@ -3787,21 +3931,28 @@ export default function UnifiedPlayer({
       });
     }
 
+    const resolvedActive = activeVideo ? resolveVideoFile(activeVideo) : null;
+    const activeFileForTier = resolvedActive?.file || activeVideo?.file || null;
+    const hoveredObj = ThumbnailPrioritization.hoveredVideo;
+    const resolvedHovered = hoveredObj ? resolveVideoFile(hoveredObj) : null;
+    const hoveredFileForTier = hoveredObj?.file || resolvedHovered?.file || null;
+
     if (activeVideo && activeVideo.id) {
       visibleMap.set(activeVideo.id, activeVideo);
       visiblePriorityIds.add(activeVideo.id);
-      if (activeVideo.file) visibleFiles.push(activeVideo.file);
+      if (resolvedActive?.id) visiblePriorityIds.add(resolvedActive.id);
+      if (activeFileForTier) visibleFiles.push(activeFileForTier);
     }
-    if (ThumbnailPrioritization.hoveredVideo?.id) {
-      visiblePriorityIds.add(ThumbnailPrioritization.hoveredVideo.id);
-      if (ThumbnailPrioritization.hoveredVideo.file) {
-        visibleFiles.push(ThumbnailPrioritization.hoveredVideo.file);
+    if (hoveredObj?.id) {
+      visiblePriorityIds.add(hoveredObj.id);
+      if (hoveredFileForTier) {
+        visibleFiles.push(hoveredFileForTier);
       }
     }
 
     ThumbnailPrioritization.visibleVideos = Array.from(visibleMap.values());
     ThumbnailPrioritization.syncVisiblePriorityIds(visiblePriorityIds);
-    syncQueuedVisibleThumbTiers(visibleFiles);
+    syncQueuedVisibleThumbTiers(visibleFiles, activeFileForTier, hoveredFileForTier);
     ThumbnailPrioritization.activeVideo = activeVideo;
 
     // Clear any previous debounce timer for zoom slices
@@ -3886,6 +4037,7 @@ export default function UnifiedPlayer({
     activeGripResize,
     isGrowthChartOverlayOpen,
     scrubBarMode,
+    compactScrubSource,
     continuousMap.totalContig,
   ]);
 
@@ -4722,6 +4874,7 @@ export default function UnifiedPlayer({
     }
 
     if (targetVideo) {
+      activeVideoRef.current = targetVideo;
       setActiveVideoId(targetVideo.id);
       currentTimestampRef.current = targetTime;
       setCurrentTimestamp(targetTime);
@@ -5821,17 +5974,94 @@ export default function UnifiedPlayer({
     !isGrowthChartOverlayOpen &&
     !hasActivePlayerMenu;
 
-  const shouldHideCursor = !isPlayerLocked && !isSystemModalOpen && shouldAutoHideControls;
+  const evaluatePointerOverVideoWindow = useCallback(
+    (clientX: number, clientY: number, eventTarget?: EventTarget | null): boolean => {
+      if (!isActive) return false;
+      const viewport = videoViewportRef.current;
+      if (!viewport) return false;
+      const rect = viewport.getBoundingClientRect();
+      if (
+        rect.width <= 0 ||
+        rect.height <= 0 ||
+        clientX < rect.left ||
+        clientX > rect.right ||
+        clientY < rect.top ||
+        clientY > rect.bottom
+      ) {
+        return false;
+      }
+      const topEl =
+        (typeof document !== "undefined" ? document.elementFromPoint(clientX, clientY) : null) ||
+        (eventTarget instanceof Element ? eventTarget : null);
+      if (!topEl || !viewport.contains(topEl)) {
+        return false;
+      }
+      if (
+        topEl.closest(
+          "button, a, input, select, textarea, label, [role='button'], [data-interactive], [data-picture-mode-ui], [data-picture-mode-trigger], [data-stopwatch-interactive], [data-growth-interactive], .no-drag-stopwatch, .stopwatch-hud, .no-drag-clock, .no-drag-age-clock, .growth-hud, .stitch-force-cursor",
+        )
+      ) {
+        return false;
+      }
+      return true;
+    },
+    [isActive],
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleGlobalPointerTrack = (e: MouseEvent) => {
+      lastGlobalPointerPosRef.current = { x: e.clientX, y: e.clientY };
+      const overVideo = evaluatePointerOverVideoWindow(e.clientX, e.clientY, e.target);
+      setIsPointerOverVideoWindow((prev) => (prev === overVideo ? prev : overVideo));
+    };
+    const handlePointerExitDocument = () => {
+      lastGlobalPointerPosRef.current = null;
+      setIsPointerOverVideoWindow(false);
+    };
+    window.addEventListener("mousemove", handleGlobalPointerTrack, true);
+    window.addEventListener("pointermove", handleGlobalPointerTrack, true);
+    document.addEventListener("mouseleave", handlePointerExitDocument);
+    window.addEventListener("blur", handlePointerExitDocument);
+    return () => {
+      window.removeEventListener("mousemove", handleGlobalPointerTrack, true);
+      window.removeEventListener("pointermove", handleGlobalPointerTrack, true);
+      document.removeEventListener("mouseleave", handlePointerExitDocument);
+      window.removeEventListener("blur", handlePointerExitDocument);
+    };
+  }, [evaluatePointerOverVideoWindow]);
+
+  useEffect(() => {
+    const coords = lastGlobalPointerPosRef.current;
+    if (!coords) {
+      setIsPointerOverVideoWindow(false);
+      return;
+    }
+    const rafId = requestAnimationFrame(() => {
+      const overVideo = evaluatePointerOverVideoWindow(coords.x, coords.y);
+      setIsPointerOverVideoWindow((prev) => (prev === overVideo ? prev : overVideo));
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [
+    shouldAutoHideControls,
+    scrubBarMode,
+    isExpandedMode,
+    isFullscreen,
+    isFullWindow,
+    isActive,
+    evaluatePointerOverVideoWindow,
+  ]);
+
+  const shouldHideCursor =
+    !isPlayerLocked &&
+    !isSystemModalOpen &&
+    shouldAutoHideControls &&
+    isPointerOverVideoWindow;
 
   useEffect(() => {
     if (typeof document === "undefined") return;
-    const hideFullscreenCursor =
-      isActive && !isSystemModalOpen && shouldHideCursor && (isFullscreen || isFullWindow || isExpandedMode);
-    document.documentElement.classList.toggle("stitch-fullscreen-cursor-none", hideFullscreenCursor);
-    return () => {
-      document.documentElement.classList.remove("stitch-fullscreen-cursor-none");
-    };
-  }, [isActive, isSystemModalOpen, shouldHideCursor, isFullscreen, isFullWindow, isExpandedMode]);
+    document.documentElement.classList.remove("stitch-fullscreen-cursor-none");
+  }, []);
 
   const registerPlayerActivity = useCallback(() => {
     if (isPlayerLocked) {
@@ -5923,12 +6153,37 @@ export default function UnifiedPlayer({
   // so opening or clicking around inside a clip remains completely instantaneous.
   // Surrounding/adjacent videos are NOT eagerly queued.
   useEffect(() => {
-    if (!activeVideo) return;
+    if (!activeVideo) {
+      setActiveFilmstrip(null);
+      return;
+    }
 
-    if (filmstripCache.has(activeVideo.id)) {
-      setActiveFilmstrip(filmstripCache.get(activeVideo.id)!);
+    const resolvedActive = resolveVideoFile(activeVideo) || activeVideo;
+    const targetFile = resolvedActive?.file || activeVideo.file;
+    const activeOrigId = (activeVideo as any).originalId as string | undefined;
+    const resolvedId = resolvedActive?.id;
+
+    const getValidCachedFilmstrip = (): string | null => {
+      const candidates = [activeVideo.id, activeOrigId, resolvedId];
+      for (const cid of candidates) {
+        if (!cid) continue;
+        const val = filmstripCache.get(cid);
+        if (val && val !== "error" && val.length > 20) {
+          return val;
+        }
+      }
+      return null;
+    };
+
+    const cachedFs = getValidCachedFilmstrip();
+    if (cachedFs) {
+      setActiveFilmstrip(cachedFs);
     } else {
       setActiveFilmstrip(null);
+    }
+
+    if (!isActive || !coreTimelineConstruction || isPlayerLocked) {
+      return;
     }
 
     const rawPlaybackPrio = safeLocalStorage.getItem("stitch_dvr_playback_priority");
@@ -5965,17 +6220,28 @@ export default function UnifiedPlayer({
           return;
         }
 
-        if (!filmstripCache.has(activeVideo.id) && !isPhoto(activeVideo.file as any)) {
+        const alreadyValid = getValidCachedFilmstrip();
+        if (alreadyValid) {
+          if (!cancelled && activeVideoRef.current?.id === activeVideo.id) {
+            setActiveFilmstrip(alreadyValid);
+          }
+          return;
+        }
+
+        if (targetFile && !isPhoto(targetFile)) {
           generateFilmstrip(
-            activeVideo.file,
+            targetFile,
             8,
             activeVideo.startTime,
             undefined,
             undefined,
             true
           ).then((u) => {
-            if (u) {
+            if (u && u.length > 20) {
+              filmstripFailCountMap.delete(activeVideo.id);
               filmstripCache.set(activeVideo.id, u);
+              if (activeOrigId) filmstripCache.set(activeOrigId, u);
+              if (resolvedId) filmstripCache.set(resolvedId, u);
               invalidateThumbnailCount();
               if (!cancelled && activeVideoRef.current?.id === activeVideo.id) {
                 setActiveFilmstrip(u);
@@ -5985,6 +6251,12 @@ export default function UnifiedPlayer({
                   detail: { id: activeVideo.id },
                 }),
               );
+            } else if (!wasLastFilmstripPreempted(targetFile) && !isBackgroundProcessingPaused()) {
+              const fails = (filmstripFailCountMap.get(activeVideo.id) || 0) + 1;
+              filmstripFailCountMap.set(activeVideo.id, fails);
+              if (fails >= 2) {
+                filmstripCache.set(activeVideo.id, "error");
+              }
             }
           }).catch(() => {});
         }
@@ -5998,7 +6270,7 @@ export default function UnifiedPlayer({
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [activeVideo?.id, isPlaying, shouldAutoHideControls, scrubBarMode, isPlayerLocked]);
+  }, [activeVideo?.id, isActive, coreTimelineConstruction, isPlaying, scrubBarMode, compactScrubSource, isPlayerLocked, resolveVideoFile]);
 
   // Sync cached thumbnails/filmstrips only when the video list changes (never on clip boundary switches)
   useEffect(() => {
@@ -6007,18 +6279,18 @@ export default function UnifiedPlayer({
     for (let i = 0; i < videos.length; i++) {
       const v = videos[i];
       const t = thumbnailCache.get(v.id);
-      if (t) initialThumbs[v.id] = t;
+      if (t && t !== "error" && t.length > 20) initialThumbs[v.id] = t;
       const f = filmstripCache.get(v.id);
-      if (f) initialFilmstrips[v.id] = f;
+      if (f && f !== "error" && f.length > 20) initialFilmstrips[v.id] = f;
     }
     const blocks = renderableContinuousBlocksRef.current || [];
     for (let i = 0; i < blocks.length; i++) {
       const b = blocks[i];
       if (b.originalId) {
         const f = filmstripCache.get(b.originalId);
-        if (f) initialFilmstrips[b.id] = f;
+        if (f && f !== "error" && f.length > 20) initialFilmstrips[b.id] = f;
         const t = thumbnailCache.get(b.originalId);
-        if (t) initialThumbs[b.id] = t;
+        if (t && t !== "error" && t.length > 20) initialThumbs[b.id] = t;
       }
     }
     setThumbnails(initialThumbs);
@@ -6052,8 +6324,9 @@ export default function UnifiedPlayer({
       if (e.detail?.fromUnifiedPlayer) return;
       const id = e.detail?.id || e.detail?.videoId;
       const url = e.detail?.url;
-      if (id && (url || thumbnailCache.has(id))) {
-        const thumbVal = url || thumbnailCache.get(id)!;
+      const rawVal = url || (id ? thumbnailCache.get(id) : undefined);
+      if (id && rawVal && rawVal !== "error" && rawVal.length > 20) {
+        const thumbVal = rawVal;
         const batch: Record<string, string> = { [id]: thumbVal };
         const blocks = renderableContinuousBlocksRef.current || [];
         for (let i = 0; i < blocks.length; i++) {
@@ -6070,7 +6343,9 @@ export default function UnifiedPlayer({
       } else if (!id) {
         const next: Record<string, string> = {};
         for (const [k, val] of thumbnailCache.entries()) {
-          next[k] = val;
+          if (val && val !== "error" && val.length > 20) {
+            next[k] = val;
+          }
         }
         setThumbnails(next);
       }
@@ -6078,8 +6353,8 @@ export default function UnifiedPlayer({
 
     const handleFilmstripGen = (e: CustomEvent) => {
       const id = e.detail?.id;
-      if (id && filmstripCache.has(id)) {
-        const u = filmstripCache.get(id)!;
+      const u = id ? filmstripCache.get(id) : undefined;
+      if (id && u && u !== "error" && u.length > 20) {
         setFilmstrips((prev) => {
           const next = { ...prev, [id]: u };
           const blocks = renderableContinuousBlocksRef.current || [];
@@ -6398,7 +6673,9 @@ export default function UnifiedPlayer({
       const offset = Math.max(0, baseOffset + (hoverState.time - hoverState.video.startTime) / 1000);
       if (videoEl.dataset.videoId !== hoverState.video.id) {
         pendingHoverSeekRef.current = { videoId: hoverState.video.id, targetSec: offset };
-        videoEl.src = getFileUrl(hoverState.video.file);
+        const hoverUrl = getFileUrl(hoverState.video.file);
+        applyMediaCorsForUrl(videoEl, hoverUrl);
+        videoEl.src = hoverUrl;
         videoEl.dataset.videoId = hoverState.video.id;
         return;
       }
@@ -6533,6 +6810,8 @@ export default function UnifiedPlayer({
 
                 if (inactiveEl) {
                   inactiveEl.dataset.videoId = activeVideo.id;
+                  delete inactiveEl.dataset.corsFallback;
+                  applyMediaCorsForUrl(inactiveEl, newUrl);
                   inactiveEl.preload = "auto";
                   inactiveEl.src = newUrl;
                   inactiveEl.load();
@@ -6551,6 +6830,8 @@ export default function UnifiedPlayer({
 
                 if (activeEl) {
                   activeEl.dataset.videoId = activeVideo.id;
+                  delete activeEl.dataset.corsFallback;
+                  applyMediaCorsForUrl(activeEl, newUrl);
                   activeEl.preload = "auto";
                   activeEl.src = newUrl;
                   activeEl.load();
@@ -7146,10 +7427,16 @@ export default function UnifiedPlayer({
       if (zoomPlaybackMode === "loop") {
         // In Loop mode: repeat playback within the magnified zoom window
         if (ct >= endContig - 40 || ct < startContig - 200) {
-          const loopStartTime = getGlobalTimeFromContig(Math.max(0, startContig));
+          const clampedStartContig = Math.max(0, startContig);
+          const startBlock = findContigBlockBinarySearch(clampedStartContig) || continuousMap.blocks[0];
+          const loopStartTime = startBlock
+            ? startBlock.startTime + Math.max(0, clampedStartContig - startBlock.contigStart)
+            : getGlobalTimeFromContig(clampedStartContig);
           if (loopStartTime !== null) {
-            const closestVid = getClosestVideoBinarySearch(loopStartTime);
-            const startBlock = (closestVid ? continuousMap.blockById.get(closestVid.id) : null) || continuousMap.blocks[0];
+            if (startBlock) {
+              activeVideoRef.current = startBlock;
+              setActiveVideoId(startBlock.id);
+            }
 
             const targetOffsetSec = startBlock ? Math.max(0, (loopStartTime - startBlock.startTime) / 1000) : 0;
             setLastManualScrubTime(null);
@@ -7204,6 +7491,8 @@ export default function UnifiedPlayer({
   continuousMapRef.current = continuousMap;
   const getGlobalTimeFromContigRef = useRef(getGlobalTimeFromContig);
   getGlobalTimeFromContigRef.current = getGlobalTimeFromContig;
+  const findContigBlockBinarySearchRef = useRef(findContigBlockBinarySearch);
+  findContigBlockBinarySearchRef.current = findContigBlockBinarySearch;
   const isRepeatingActiveVideoRef = useRef(isRepeatingActiveVideo);
   isRepeatingActiveVideoRef.current = isRepeatingActiveVideo;
   const codecWarningRef = useRef(codecWarning);
@@ -7308,6 +7597,8 @@ export default function UnifiedPlayer({
     inactiveEl.volume = 0;
     inactiveEl.preload = "auto";
     inactiveEl.dataset.videoId = nextVid.id;
+    delete inactiveEl.dataset.corsFallback;
+    applyMediaCorsForUrl(inactiveEl, nextUrl);
     inactiveEl.src = nextUrl;
     inactiveEl.load();
     reportAdvancedDiagnostic("INFO", "BUFFER", `[PREBUFFER-START] Pre-loading next clip "${nextVid.name}" (${nextVid.id}) onto videoRef${inactiveIndex} (buffer=${preloadBufferRef.current}).`);
@@ -7323,6 +7614,7 @@ export default function UnifiedPlayer({
     const nextBaseOffset = (nextVid as any)?.flagStartOffsetSec || 0;
     const targetTime = nextVid.startTime;
 
+    activeVideoRef.current = nextVid;
     setLastManualScrubTime(null);
     setActiveVideoId(nextVid.id);
     currentTimestampRef.current = targetTime;
@@ -7334,6 +7626,8 @@ export default function UnifiedPlayer({
 
     if (nextIsPhoto) {
       pendingJumpRef.current = null;
+      if (videoRef1.current && !videoRef1.current.paused) videoRef1.current.pause();
+      if (videoRef2.current && !videoRef2.current.paused) videoRef2.current.pause();
       reportAdvancedDiagnostic("INFO", "TRANSITION", `[SEAMLESS-ADVANCE] (${reason}) -> photo "${nextVid.name}".`);
       return;
     }
@@ -7667,14 +7961,18 @@ export default function UnifiedPlayer({
             if (zoomPlaybackModeRef.current === "loop") {
               // In Loop mode: when playhead reaches the end of the zoomed range (or falls outside), loop back to beginning
               if (currentContig >= endContig - 40 || currentContig < startContig - 200) {
-                const loopStartTime = getGlobalTimeFromContigRef.current(Math.max(0, startContig));
+                const clampedStartContig = Math.max(0, startContig);
+                const startBlock = findContigBlockBinarySearchRef.current(clampedStartContig) || curContinuousMap.blocks[0];
+                const loopStartTime = startBlock
+                  ? startBlock.startTime + Math.max(0, clampedStartContig - startBlock.contigStart)
+                  : getGlobalTimeFromContigRef.current(clampedStartContig);
                 if (loopStartTime !== null) {
-                  const startBlock = curContinuousMap.blocks.find(
-                    (b) => b.startTime <= loopStartTime && b.startTime + b.duration * 1000 > loopStartTime
-                  ) || curContinuousMap.blocks[0];
-
                   const targetOffsetSec = startBlock ? Math.max(0, (loopStartTime - startBlock.startTime) / 1000) : 0;
                   setLastManualScrubTime(null);
+                  if (startBlock) {
+                    activeVideoRef.current = startBlock;
+                    setActiveVideoId(startBlock.id);
+                  }
                   currentTimestampRef.current = loopStartTime;
                   setCurrentTimestamp(loopStartTime);
                   setGlobalFocusTime(loopStartTime);
@@ -7895,10 +8193,52 @@ export default function UnifiedPlayer({
                     if (prev >= curActiveVideo.startTime - 100 && prev <= end + 200) {
                       return prev;
                     }
+                  } else {
+                    if (
+                      continuousZoomStateRef.current &&
+                      zoomSliderRef.current > 0 &&
+                      zoomPlaybackModeRef.current === "loop"
+                    ) {
+                      const curBlock = curContinuousMap.blockById.get(curActiveVideo.id);
+                      const { startContig, endContig } = continuousZoomStateRef.current;
+                      if (curBlock && curBlock.contigEnd >= endContig - 40) {
+                        const clampedStartContig = Math.max(0, startContig);
+                        const startBlock = findContigBlockBinarySearchRef.current(clampedStartContig) || curContinuousMap.blocks[0];
+                        if (startBlock) {
+                          const loopStartTime = startBlock.startTime + Math.max(0, clampedStartContig - startBlock.contigStart);
+                          const targetOffsetSec = Math.max(0, (loopStartTime - startBlock.startTime) / 1000);
+                          activeVideoRef.current = startBlock;
+                          setActiveVideoId(startBlock.id);
+                          currentTimestampRef.current = loopStartTime;
+                          if (activeEl.dataset.videoId === startBlock.id && activeEl.readyState >= 1) {
+                            activeEl.currentTime = targetOffsetSec;
+                            activeEl.play().catch(() => {});
+                          } else {
+                            pendingJumpRef.current = {
+                              timestamp: loopStartTime,
+                              videoId: startBlock.id,
+                              offsetSec: targetOffsetSec,
+                              reqId: Date.now() + Math.random(),
+                              requestedAt: Date.now(),
+                              autoPlay: true,
+                              fromSearch: false,
+                            };
+                            lastJumpTimeRef.current = performance.now();
+                            executeJumpRef.current("zoom-loop");
+                          }
+                          return loopStartTime;
+                        }
+                      }
+                    }
+                    transitionToNextItemOrGapRef.current(curActiveVideo, "auto-advance", activeEl);
+                    return currentTimestampRef.current;
                   }
                 } else if (prev >= curActiveVideo.startTime - 100 && prev < end - 50) {
                   // Waiting for DOM element to bind to curActiveVideo
                   return prev;
+                } else {
+                  transitionToNextItemOrGapRef.current(curActiveVideo, "auto-advance", activeEl);
+                  return currentTimestampRef.current;
                 }
               }
 
@@ -7983,7 +8323,89 @@ export default function UnifiedPlayer({
 
               let next = prev + dt * playbackRate;
 
-              // Gap skipping logic
+              // If currently playing a photo (curActiveVideo in photo mode), keep playback anchored
+              // strictly to the active photo and advance sequentially in sortedVideos upon completion
+              // instead of binary-searching wall-clock time (which can jump backward into overlapping videos).
+              if (curActiveVideo && isPhotoMode) {
+                const effDur = getEffectiveDurationSec(curActiveVideo);
+                const photoEnd = curActiveVideo.startTime + effDur * 1000;
+
+                if (
+                  searchPlaybackRef.current?.active &&
+                  searchPlaybackRef.current.videoId === curActiveVideo.id &&
+                  next >= photoEnd
+                ) {
+                  const handled = handleSearchVideoEndedRef.current(searchPlaybackRef.current.videoId);
+                  if (handled) {
+                    return Math.max(curActiveVideo.startTime, photoEnd - 150);
+                  }
+                }
+
+                if (next < photoEnd) {
+                  if (timeRangeEnd > 0 && next > timeRangeEnd) {
+                    if (
+                      continuousZoomStateRef.current &&
+                      zoomSliderRef.current > 0 &&
+                      zoomPlaybackModeRef.current === "loop"
+                    ) {
+                      const clampedStartContig = Math.max(0, continuousZoomStateRef.current.startContig);
+                      const startBlock = findContigBlockBinarySearchRef.current(clampedStartContig) || curContinuousMap.blocks[0];
+                      if (startBlock) {
+                        activeVideoRef.current = startBlock;
+                        setActiveVideoId(startBlock.id);
+                        return startBlock.startTime + Math.max(0, clampedStartContig - startBlock.contigStart);
+                      }
+                    }
+                    if (forceContinuousPlay && curSortedVideos.length > 0) {
+                      const loopTargetTime = timeRangeStart > 0 ? timeRangeStart : curSortedVideos[0].startTime;
+                      const targetBlock = curSortedVideos.find(
+                        (v) => v.startTime <= loopTargetTime && v.startTime + v.duration * 1000 > loopTargetTime
+                      ) || curSortedVideos[0];
+                      if (targetBlock) {
+                        activeVideoRef.current = targetBlock;
+                        setActiveVideoId(targetBlock.id);
+                      }
+                      return loopTargetTime;
+                    } else {
+                      setIsPlaying(false);
+                      return Math.max(curActiveVideo.startTime, Math.min(photoEnd - 50, timeRangeEnd));
+                    }
+                  }
+                  return next;
+                }
+
+                // Photo duration completed -> zoom loop or sequential stitch advance
+                if (
+                  continuousZoomStateRef.current &&
+                  zoomSliderRef.current > 0 &&
+                  zoomPlaybackModeRef.current === "loop"
+                ) {
+                  const curBlock = curContinuousMap.blockById.get(curActiveVideo.id);
+                  const { startContig, endContig } = continuousZoomStateRef.current;
+                  if (curBlock && curBlock.contigEnd >= endContig - 40) {
+                    const clampedStartContig = Math.max(0, startContig);
+                    const startBlock = findContigBlockBinarySearchRef.current(clampedStartContig) || curContinuousMap.blocks[0];
+                    if (startBlock) {
+                      const loopStartTime = startBlock.startTime + Math.max(0, clampedStartContig - startBlock.contigStart);
+                      activeVideoRef.current = startBlock;
+                      setActiveVideoId(startBlock.id);
+                      return loopStartTime;
+                    }
+                  }
+                }
+
+                transitionToNextItemOrGapRef.current(curActiveVideo, "auto-advance", activeEl);
+                if (
+                  gapHoldRef.current ||
+                  activeVideoRef.current?.id !== curActiveVideo.id ||
+                  isRepeatingActiveVideoRef.current
+                ) {
+                  return currentTimestampRef.current;
+                }
+                return Math.max(curActiveVideo.startTime, photoEnd - 50);
+              }
+
+              // Gap skipping logic (only reached when there is no active item, e.g. timeline gap)
               let currentVid: VideoFile | undefined = undefined;
               let bLow = 0,
                 bHigh = curSortedVideos.length - 1;
@@ -8512,6 +8934,413 @@ export default function UnifiedPlayer({
     }
   }, [activeFlagPlayback, sortedVideos, onActiveVideoChange, isPlaying, executeJump]);
 
+  const renderScrubSourceToggle = (variant: "overlay" | "panel") => {
+    const containerClass =
+      variant === "overlay"
+        ? "bg-black/65 border-white/20 backdrop-blur-md"
+        : isExpandedMode
+        ? "bg-black/65 border-white/15 backdrop-blur-md"
+        : "bg-zinc-950/90 border-zinc-700/80";
+
+    const options: Array<{
+      id: "gapless" | "current" | "timeline";
+      label: string;
+      title: string;
+      activeClass: string;
+    }> = [
+      {
+        id: "gapless",
+        label: "Gapless",
+        title: "Show Gapless Footage Scrub bar",
+        activeClass: "bg-amber-500/25 border-amber-400/60 text-amber-200 shadow-sm",
+      },
+      {
+        id: "current",
+        label: "Current Video",
+        title: "Show Current Video / Photo Scrub bar",
+        activeClass: "bg-emerald-500/25 border-emerald-400/60 text-emerald-200 shadow-sm",
+      },
+      {
+        id: "timeline",
+        label: activeTimelineViewLabel,
+        title: `Show ${activeTimelineViewLabel} View timeline scrub bar`,
+        activeClass: "bg-blue-500/25 border-blue-400/60 text-blue-200 shadow-sm",
+      },
+    ];
+
+    return (
+      <div
+        className={`inline-flex items-center p-0.5 rounded-lg border shadow-sm select-none ${containerClass}`}
+        role="group"
+        aria-label="Select Scrub Bar"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {options.map((opt) => {
+          const isSelected = compactScrubSource === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setCompactScrubSource(opt.id);
+              }}
+              className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold tracking-tight whitespace-nowrap transition-all cursor-pointer active:scale-95 ${
+                isSelected
+                  ? opt.activeClass
+                  : "border-transparent text-zinc-400 hover:text-zinc-100 hover:bg-white/5"
+              }`}
+              title={opt.title}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const renderCurrentVideoTrackBody = () => {
+    if (!activeVideo) return null;
+
+    if (isFlagActive && activeFlagSegments.length > 1) {
+      return (
+        <div className="absolute inset-0 flex w-full h-full overflow-hidden rounded">
+          {activeFlagSegments.map((seg: any, idx: number) => {
+            const segWidthPct = Math.max(1, (seg.duration / Math.max(0.01, activeFlagDurationSec)) * 100);
+            const segFilmstrip = getBlockFilmstrip(seg) || filmstripCache.get(seg.id);
+            const segThumb = getBlockThumbnail(seg) || thumbnailCache.get(seg.id);
+            return (
+              <div
+                key={seg.id || idx}
+                className={`relative h-full overflow-hidden ${idx > 0 ? "border-l border-amber-500/50" : ""}`}
+                style={{ width: `${segWidthPct}%` }}
+                title={`Flag Segment ${idx + 1}: ${seg.name} (${seg.duration.toFixed(1)}s)`}
+              >
+                {segFilmstrip ? (
+                  <div
+                    className="w-full h-full opacity-70 group-hover:opacity-100 transition-opacity"
+                    style={{
+                      backgroundImage: `url(${segFilmstrip})`,
+                      backgroundSize: "cover",
+                      backgroundPosition: "center",
+                      backgroundRepeat: "no-repeat",
+                    }}
+                  />
+                ) : segThumb ? (
+                  <div
+                    className="w-full h-full opacity-70 group-hover:opacity-100 transition-opacity"
+                    style={{
+                      backgroundImage: `url(${segThumb})`,
+                      backgroundSize: "cover",
+                      backgroundPosition: "center",
+                    }}
+                  />
+                ) : (
+                  <div className="w-full h-full bg-zinc-850 flex items-center justify-center text-[9px] text-zinc-400 font-mono">
+                    {seg.duration.toFixed(1)}s
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
+
+    const isPicture = isPhoto(activeVideo.file as any);
+    const photoThumb = isPicture
+      ? (getBlockThumbnail(activeVideo) || thumbnailCache.get(activeVideo.id) || getFileUrl(activeVideo.file as unknown as File))
+      : null;
+
+    if (isPicture && photoThumb) {
+      return (
+        <div
+          className="absolute inset-0 w-full h-full opacity-90 group-hover:opacity-100 transition-opacity rounded select-none flex items-center justify-center bg-zinc-950 overflow-hidden"
+          draggable={false}
+          onDragStart={(e) => e.preventDefault()}
+        >
+          <img
+            src={photoThumb}
+            alt={activeVideo.name}
+            className="w-full h-full object-contain pointer-events-none select-none"
+            draggable={false}
+          />
+        </div>
+      );
+    }
+
+    if (activeFilmstrip) {
+      return (
+        <div
+          className="absolute inset-0 w-full h-full opacity-60 group-hover:opacity-100 transition-opacity rounded select-none"
+          draggable={false}
+          onDragStart={(e) => e.preventDefault()}
+          style={{
+            backgroundImage: `url(${activeFilmstrip})`,
+            backgroundSize: "cover",
+            backgroundPosition: "left center",
+            backgroundRepeat: "no-repeat",
+          }}
+        />
+      );
+    }
+
+    return (
+      <div className="absolute inset-0 flex items-center justify-center opacity-40 text-[10px] text-zinc-400 font-mono">
+        {isPicture ? "Loading photo..." : "Loading filmstrip..."}
+      </div>
+    );
+  };
+
+  const renderMinimalScrubStrip = (variant: "overlay" | "docked") => {
+    const stripHeight = Math.max(18, Math.round(26 * thumbnailScale * 0.75));
+    const isOverlay = variant === "overlay";
+    const wrapperClass = isOverlay ? "flex-1 min-w-0 pointer-events-auto mb-1" : "flex-1 min-w-0";
+    const boxClass = isOverlay
+      ? "w-full bg-zinc-900/90 rounded-lg relative cursor-pointer overflow-visible border border-white/20 shadow-2xl backdrop-blur-sm touch-none group"
+      : "w-full bg-zinc-800 rounded-lg relative cursor-pointer overflow-visible border border-zinc-700 shadow-inner touch-none group";
+
+    if (!coreTimelineConstruction) {
+      return <div className="flex-1" />;
+    }
+
+    if (compactScrubSource === "current") {
+      if (!activeVideo) {
+        return <div className="flex-1" />;
+      }
+      const pct = isFlagActive
+        ? Math.max(0, Math.min(100, (activeFlagElapsedSec / Math.max(0.01, activeFlagDurationSec)) * 100))
+        : Math.max(
+            0,
+            Math.min(
+              100,
+              ((currentTimestamp - activeVideo.startTime) /
+                Math.max(100, (activeVideo.duration || pictureDuration || 3) * 1000)) *
+                100
+            )
+          );
+
+      return (
+        <div className={wrapperClass}>
+          <div
+            className={boxClass}
+            style={{ height: `${stripHeight}px` }}
+            onPointerDown={(e) => handleScrubPointerDown(e, "active")}
+            onPointerMove={(e) => handleScrubPointerMove(e, "active")}
+            onPointerUp={handleScrubPointerUp}
+            onMouseLeave={handleMouseLeave}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              const realVid = resolveVideoFile(activeVideo);
+              if (realVid) {
+                setContextMenu({
+                  x: e.clientX,
+                  y: e.clientY,
+                  video: realVid,
+                });
+              }
+            }}
+          >
+            <div className="absolute inset-0 rounded-lg overflow-hidden">
+              {renderCurrentVideoTrackBody()}
+            </div>
+            {renderPlayhead(pct, "#4ADE80", isOverlay)}
+          </div>
+        </div>
+      );
+    }
+
+    if (compactScrubSource === "timeline") {
+      const safeDur = Math.max(1, durationMs);
+      const pct = Math.max(0, Math.min(100, ((currentTimestamp - timeRangeStart) / safeDur) * 100));
+
+      return (
+        <div className={wrapperClass}>
+          <div
+            ref={globalScrubRef}
+            className={boxClass}
+            style={{ height: `${stripHeight}px` }}
+            onPointerDown={(e) => handleScrubPointerDown(e, "global")}
+            onPointerMove={(e) => handleScrubPointerMove(e, "global")}
+            onPointerUp={handleScrubPointerUp}
+            onMouseLeave={handleMouseLeave}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              const realVid = resolveVideoFile(activeVideo);
+              if (realVid) {
+                setContextMenu({
+                  x: e.clientX,
+                  y: e.clientY,
+                  video: realVid,
+                });
+              }
+            }}
+          >
+            <div className="absolute inset-0 rounded-lg overflow-hidden">
+              {renderableGlobalBlocks.map((v, i) => {
+                const thumbUrl = getBlockThumbnail(v);
+                const hasValidThumb = !!(thumbUrl && thumbUrl !== "error");
+
+                return (
+                  <div
+                    key={v.clusterCount ? `minimal_gcluster_${variant}_${i}` : `minimal_global_${variant}_${v.id}`}
+                    className="absolute h-full bg-blue-500/80 border-r border-black/20 hover:brightness-110 transition-all cursor-pointer select-none overflow-hidden rounded-sm"
+                    draggable={false}
+                    onDragStart={(e) => e.preventDefault()}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const realVid = resolveVideoFile(v);
+                      if (realVid) {
+                        setContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          video: realVid,
+                          targetBlock: v,
+                        });
+                      }
+                    }}
+                    style={{
+                      left: `${Math.max(0, v.startPct)}%`,
+                      width: `${Math.min(100, v.widthPct)}%`,
+                    }}
+                    title={`${v.clusterCount ? `${v.clusterCount} Media Files` : formatTimelineTime(v.startTime)}`}
+                  >
+                    {hasValidThumb && v.widthPct >= 5 && (
+                      <div
+                        className="w-full h-full opacity-60 rounded-sm select-none"
+                        draggable={false}
+                        onDragStart={(e) => e.preventDefault()}
+                        style={{
+                          backgroundImage: `url(${thumbUrl})`,
+                          backgroundSize: "cover",
+                          backgroundPosition: "left center",
+                          backgroundRepeat: "no-repeat",
+                        }}
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {renderPlayhead(pct, "#EF4444", isOverlay)}
+          </div>
+        </div>
+      );
+    }
+
+    if (!(videos.length > 0 && continuousMap.totalContig > 0)) {
+      return <div className="flex-1" />;
+    }
+
+    return (
+      <div className={wrapperClass}>
+        <div
+          className={boxClass}
+          style={{ height: `${stripHeight}px` }}
+          onPointerDown={(e) => handleScrubPointerDown(e, "continuous", 0)}
+          onPointerMove={(e) => handleScrubPointerMove(e, "continuous", 0)}
+          onPointerUp={handleScrubPointerUp}
+          onMouseLeave={handleMouseLeave}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const realVid = resolveVideoFile(activeVideo);
+            if (realVid) {
+              setContextMenu({
+                x: e.clientX,
+                y: e.clientY,
+                video: realVid,
+              });
+            }
+          }}
+        >
+          <div className="absolute inset-0 rounded-lg overflow-hidden">
+            {renderableContinuousBlocks
+              .map((v, i) => ({ ...v, originalIndex: i }))
+              .map((v, i) => {
+                const blockStartInRow = Math.max(0, v.contigStart);
+                const blockEndInRow = Math.min(continuousMap.totalContig, v.contigEnd);
+                const startPct = (blockStartInRow / continuousMap.totalContig) * 100;
+                const widthPct = ((blockEndInRow - blockStartInRow) / continuousMap.totalContig) * 100;
+
+                const thumbUrl = getBlockThumbnail(v);
+                const blockFilmstrip = getBlockFilmstrip(v);
+                const hasValidThumb = !!(thumbUrl && thumbUrl !== "error");
+
+                return (
+                  <div
+                    key={`minimal_${variant}_block_${v.id}_${i}`}
+                    className={`absolute h-full border-r border-black/80 transition-all select-none cursor-pointer ${
+                      !hasValidThumb && !blockFilmstrip ? (isOverlay ? "bg-zinc-800" : "bg-zinc-700") : ""
+                    }`}
+                    draggable={false}
+                    onDragStart={(e) => e.preventDefault()}
+                    style={{
+                      left: `${startPct}%`,
+                      width: `${widthPct}%`,
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const realVid = resolveVideoFile(v);
+                      if (realVid) {
+                        setContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          video: realVid,
+                          targetBlock: v,
+                        });
+                      }
+                    }}
+                  >
+                    {blockFilmstrip ? (
+                      <div
+                        className="w-full h-full brightness-85 hover:brightness-110 transition-all select-none"
+                        draggable={false}
+                        onDragStart={(e) => e.preventDefault()}
+                        style={{
+                          backgroundImage: `url(${blockFilmstrip})`,
+                          backgroundSize: "cover",
+                          backgroundPosition: "left center",
+                          backgroundRepeat: "no-repeat",
+                        }}
+                      />
+                    ) : hasValidThumb ? (
+                      <div
+                        className="w-full h-full brightness-85 hover:brightness-110 transition-all select-none"
+                        draggable={false}
+                        onDragStart={(e) => e.preventDefault()}
+                        style={{
+                          backgroundImage: `url(${thumbUrl})`,
+                          backgroundSize: "cover",
+                          backgroundPosition: "left center",
+                          backgroundRepeat: "no-repeat",
+                        }}
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center opacity-10">
+                        <ImageIcon className="w-3 h-3 text-white" />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+          </div>
+
+          {(() => {
+            const currentContigOffset = getCurrentContigTimeMs();
+            const rowPct = Math.max(0, Math.min(100, (currentContigOffset / continuousMap.totalContig) * 100));
+            return renderPlayhead(rowPct, "#FACC15", isOverlay);
+          })()}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div
       ref={playerContainerRef}
@@ -8539,11 +9368,9 @@ export default function UnifiedPlayer({
         isFullWindow
           ? "fixed inset-0 z-[9999] w-screen h-screen rounded-none border-none"
           : "h-full rounded-2xl border border-zinc-800"
-      } ${
-        shouldHideCursor ? "stitch-hide-cursor !cursor-none [&_*]:!cursor-none" : ""
       } ${isPlayerLocked ? "!cursor-default [&_*]:!cursor-default" : ""}`}
       style={{
-        cursor: isPlayerLocked ? "default" : (shouldHideCursor ? "none" : "auto"),
+        cursor: isPlayerLocked ? "default" : undefined,
       }}
     >
       {/* V22.7: Loop / Flag Playback Notification Banner (Auto-hides in fullscreen when scrub bars hide) */}
@@ -8653,12 +9480,22 @@ export default function UnifiedPlayer({
             : isGrowthChartOverlayOpen
             ? "overflow-visible"
             : "overflow-hidden"
-        }`}
+        } ${shouldHideCursor ? "stitch-hide-cursor !cursor-none [&_*]:!cursor-none" : ""}`}
+        style={{
+          cursor: isPlayerLocked ? "default" : shouldHideCursor ? "none" : undefined,
+        }}
+        onMouseEnter={(e) => {
+          lastGlobalPointerPosRef.current = { x: e.clientX, y: e.clientY };
+          hoverPosRef.current = { clientX: e.clientX, clientY: e.clientY };
+          const overVideo = evaluatePointerOverVideoWindow(e.clientX, e.clientY, e.target);
+          setIsPointerOverVideoWindow(overVideo);
+        }}
         onMouseMove={(e) => {
           hoverPosRef.current = { clientX: e.clientX, clientY: e.clientY };
         }}
         onMouseLeave={() => {
           hoverPosRef.current = null;
+          setIsPointerOverVideoWindow(false);
         }}
         onClick={(e) => {
           if (hasActivelyPannedRef.current) return;
@@ -8808,6 +9645,11 @@ export default function UnifiedPlayer({
               <img
                 ref={assignPhotoImgRef}
                 src={getFileUrl(activeVideo.file as unknown as File)}
+                crossOrigin={
+                  /^(blob|data):/i.test(getFileUrl(activeVideo.file as unknown as File) || "")
+                    ? undefined
+                    : "anonymous"
+                }
                 className={`w-full h-full object-contain ${shouldHideCursor ? "cursor-none" : (videoZoom > 1 ? "cursor-move" : "cursor-grab active:cursor-grabbing")}`}
                 style={{
                   transform: `translate(${videoPan.x}px, ${videoPan.y}px) scale(${videoZoom}) rotate(${activeVideo?.rotation || 0}deg)`,
@@ -10376,133 +11218,31 @@ export default function UnifiedPlayer({
               </button>
             </div>
 
-            {/* Gapless Footage Scrub Strip (No times, no text) */}
-            {coreTimelineConstruction && videos.length > 0 && continuousMap.totalContig > 0 && (
-              <div className="flex-1 min-w-0 pointer-events-auto mb-1">
-                <div
-                  className="w-full bg-zinc-900/90 rounded-lg relative cursor-pointer overflow-visible border border-white/20 shadow-2xl backdrop-blur-sm touch-none"
-                  style={{
-                    height: `${Math.max(18, Math.round(26 * thumbnailScale * 0.75))}px`,
-                  }}
-                  onPointerDown={(e) => handleScrubPointerDown(e, "continuous", 0)}
-                  onPointerMove={(e) => handleScrubPointerMove(e, "continuous", 0)}
-                  onPointerUp={handleScrubPointerUp}
-                  onMouseLeave={handleMouseLeave}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
+            {/* Active Minimal Scrub Strip (Gapless / Current Video / Timeline View) */}
+            {renderMinimalScrubStrip("overlay")}
+
+            {/* Scrub Bar Source Switcher + Pin / Unpin button for Minimal overlay */}
+            <div className="flex items-center gap-1.5 shrink-0 mb-1 pointer-events-auto">
+              {renderScrubSourceToggle("overlay")}
+              {!isMobileView && (
+                <button
+                  type="button"
+                  onClick={(e) => {
                     e.stopPropagation();
-                    const realVid = resolveVideoFile(activeVideo);
-                    if (realVid) {
-                      setContextMenu({
-                        x: e.clientX,
-                        y: e.clientY,
-                        video: realVid,
-                      });
-                    }
+                    setIsScrubBarPinned((prev) => !prev);
                   }}
+                  className={`p-2 rounded-lg border transition-all cursor-pointer shrink-0 flex items-center justify-center shadow-lg ${
+                    isScrubBarPinned
+                      ? "bg-blue-600/35 border-blue-400 text-blue-200 shadow-[0_0_10px_rgba(59,130,246,0.4)]"
+                      : "bg-black/60 hover:bg-black/80 border-white/20 text-zinc-300 hover:text-white"
+                  }`}
+                  title={isScrubBarPinned ? "Unpin controls (Auto-hide after inactivity)" : "Pin controls (Keep always visible)"}
+                  aria-label={isScrubBarPinned ? "Unpin controls" : "Pin controls"}
                 >
-                  <div className="absolute inset-0 rounded-lg overflow-hidden">
-                    {renderableContinuousBlocks
-                      .map((v, i) => ({ ...v, originalIndex: i }))
-                      .map((v, i) => {
-                        const blockStartInRow = Math.max(0, v.contigStart);
-                        const blockEndInRow = Math.min(continuousMap.totalContig, v.contigEnd);
-                        const startPct = (blockStartInRow / continuousMap.totalContig) * 100;
-                        const widthPct = ((blockEndInRow - blockStartInRow) / continuousMap.totalContig) * 100;
-
-                        const thumbUrl = getBlockThumbnail(v);
-                        const blockFilmstrip = getBlockFilmstrip(v);
-                        const hasValidThumb = !!(thumbUrl && thumbUrl !== "error");
-
-                        return (
-                          <div
-                            key={`minimal_block_${v.id}_${i}`}
-                            className={`absolute h-full border-r border-black/80 transition-all select-none cursor-pointer ${
-                              !hasValidThumb && !blockFilmstrip ? "bg-zinc-800" : ""
-                            }`}
-                            draggable={false}
-                            onDragStart={(e) => e.preventDefault()}
-                            style={{
-                              left: `${startPct}%`,
-                              width: `${widthPct}%`,
-                            }}
-                            onContextMenu={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              const realVid = resolveVideoFile(v);
-                              if (realVid) {
-                                setContextMenu({
-                                  x: e.clientX,
-                                  y: e.clientY,
-                                  video: realVid,
-                                  targetBlock: v,
-                                });
-                              }
-                            }}
-                          >
-                            {blockFilmstrip ? (
-                              <div
-                                className="w-full h-full brightness-85 hover:brightness-110 transition-all select-none"
-                                draggable={false}
-                                onDragStart={(e) => e.preventDefault()}
-                                style={{
-                                  backgroundImage: `url(${blockFilmstrip})`,
-                                  backgroundSize: "cover",
-                                  backgroundPosition: "left center",
-                                  backgroundRepeat: "no-repeat",
-                                }}
-                              />
-                            ) : hasValidThumb ? (
-                              <div
-                                className="w-full h-full brightness-85 hover:brightness-110 transition-all select-none"
-                                draggable={false}
-                                onDragStart={(e) => e.preventDefault()}
-                                style={{
-                                  backgroundImage: `url(${thumbUrl})`,
-                                  backgroundSize: "cover",
-                                  backgroundPosition: "left center",
-                                  backgroundRepeat: "no-repeat",
-                                }}
-                              />
-                            ) : (
-                              <div className="w-full h-full flex items-center justify-center opacity-10">
-                                <ImageIcon className="w-3 h-3 text-white" />
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                  </div>
-
-                  {/* Playhead Scrubber */}
-                  {(() => {
-                    const currentContigOffset = getCurrentContigTimeMs();
-                    const rowPct = Math.max(0, Math.min(100, (currentContigOffset / continuousMap.totalContig) * 100));
-                    return renderPlayhead(rowPct, "#FACC15", true);
-                  })()}
-                </div>
-              </div>
-            )}
-
-            {/* Pin / Unpin button for Minimal overlay */}
-            {!isMobileView && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setIsScrubBarPinned((prev) => !prev);
-                }}
-                className={`p-2 rounded-lg border transition-all cursor-pointer shrink-0 mb-1 flex items-center justify-center shadow-lg ${
-                  isScrubBarPinned
-                    ? "bg-blue-600/35 border-blue-400 text-blue-200 shadow-[0_0_10px_rgba(59,130,246,0.4)]"
-                    : "bg-black/60 hover:bg-black/80 border-white/20 text-zinc-300 hover:text-white"
-                }`}
-                title={isScrubBarPinned ? "Unpin controls (Auto-hide after inactivity)" : "Pin controls (Keep always visible)"}
-                aria-label={isScrubBarPinned ? "Unpin controls" : "Pin controls"}
-              >
-                {isScrubBarPinned ? <Pin className="w-3.5 h-3.5" /> : <PinOff className="w-3.5 h-3.5" />}
-              </button>
-            )}
+                  {isScrubBarPinned ? <Pin className="w-3.5 h-3.5" /> : <PinOff className="w-3.5 h-3.5" />}
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -10545,132 +11285,29 @@ export default function UnifiedPlayer({
             </button>
           </div>
 
-          {coreTimelineConstruction && videos.length > 0 && continuousMap.totalContig > 0 ? (
-            <div className="flex-1 min-w-0">
-              <div
-                className="w-full bg-zinc-800 rounded-lg relative cursor-pointer overflow-visible border border-zinc-700 shadow-inner touch-none"
-                style={{
-                  height: `${Math.max(18, Math.round(26 * thumbnailScale * 0.75))}px`,
-                }}
-                onPointerDown={(e) => handleScrubPointerDown(e, "continuous", 0)}
-                onPointerMove={(e) => handleScrubPointerMove(e, "continuous", 0)}
-                onPointerUp={handleScrubPointerUp}
-                onMouseLeave={handleMouseLeave}
-                onContextMenu={(e) => {
-                  e.preventDefault();
+          {renderMinimalScrubStrip("docked")}
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {renderScrubSourceToggle("panel")}
+            {!isMobileView && (
+              <button
+                type="button"
+                onClick={(e) => {
                   e.stopPropagation();
-                  const realVid = resolveVideoFile(activeVideo);
-                  if (realVid) {
-                    setContextMenu({
-                      x: e.clientX,
-                      y: e.clientY,
-                      video: realVid,
-                    });
-                  }
+                  setIsScrubBarPinned((prev) => !prev);
                 }}
+                className={`p-1.5 rounded-lg border transition-all cursor-pointer shrink-0 flex items-center justify-center shadow-sm ${
+                  isScrubBarPinned
+                    ? "bg-blue-600/30 border-blue-400/70 text-blue-300 shadow-[0_0_8px_rgba(59,130,246,0.35)]"
+                    : "bg-zinc-950/90 hover:bg-zinc-800 border-zinc-700/80 text-zinc-400 hover:text-white"
+                }`}
+                title={isScrubBarPinned ? "Unpin controls (Auto-hide after inactivity)" : "Pin controls (Keep always visible)"}
+                aria-label={isScrubBarPinned ? "Unpin controls" : "Pin controls"}
               >
-                <div className="absolute inset-0 rounded-lg overflow-hidden">
-                  {renderableContinuousBlocks
-                    .map((v, i) => ({ ...v, originalIndex: i }))
-                    .map((v, i) => {
-                      const blockStartInRow = Math.max(0, v.contigStart);
-                      const blockEndInRow = Math.min(continuousMap.totalContig, v.contigEnd);
-                      const startPct = (blockStartInRow / continuousMap.totalContig) * 100;
-                      const widthPct = ((blockEndInRow - blockStartInRow) / continuousMap.totalContig) * 100;
-
-                      const thumbUrl = getBlockThumbnail(v);
-                      const blockFilmstrip = getBlockFilmstrip(v);
-                      const hasValidThumb = !!(thumbUrl && thumbUrl !== "error");
-
-                      return (
-                        <div
-                          key={`minimal_docked_block_${v.id}_${i}`}
-                          className={`absolute h-full border-r border-black/80 transition-all select-none cursor-pointer ${
-                            !hasValidThumb && !blockFilmstrip ? "bg-zinc-700" : ""
-                          }`}
-                          draggable={false}
-                          onDragStart={(e) => e.preventDefault()}
-                          style={{
-                            left: `${startPct}%`,
-                            width: `${widthPct}%`,
-                          }}
-                          onContextMenu={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            const realVid = resolveVideoFile(v);
-                            if (realVid) {
-                              setContextMenu({
-                                x: e.clientX,
-                                y: e.clientY,
-                                video: realVid,
-                                targetBlock: v,
-                              });
-                            }
-                          }}
-                        >
-                          {blockFilmstrip ? (
-                            <div
-                              className="w-full h-full brightness-85 hover:brightness-110 transition-all select-none"
-                              draggable={false}
-                              onDragStart={(e) => e.preventDefault()}
-                              style={{
-                                backgroundImage: `url(${blockFilmstrip})`,
-                                backgroundSize: "cover",
-                                backgroundPosition: "left center",
-                                backgroundRepeat: "no-repeat",
-                              }}
-                            />
-                          ) : hasValidThumb ? (
-                            <div
-                              className="w-full h-full brightness-85 hover:brightness-110 transition-all select-none"
-                              draggable={false}
-                              onDragStart={(e) => e.preventDefault()}
-                              style={{
-                                backgroundImage: `url(${thumbUrl})`,
-                                backgroundSize: "cover",
-                                backgroundPosition: "left center",
-                                backgroundRepeat: "no-repeat",
-                              }}
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center opacity-10">
-                              <ImageIcon className="w-3 h-3 text-white" />
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                </div>
-
-                {(() => {
-                  const currentContigOffset = getCurrentContigTimeMs();
-                  const rowPct = Math.max(0, Math.min(100, (currentContigOffset / continuousMap.totalContig) * 100));
-                  return renderPlayhead(rowPct, "#FACC15", true);
-                })()}
-              </div>
-            </div>
-          ) : (
-            <div className="flex-1" />
-          )}
-
-          {!isMobileView && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setIsScrubBarPinned((prev) => !prev);
-              }}
-              className={`p-1.5 rounded-lg border transition-all cursor-pointer shrink-0 flex items-center justify-center shadow-sm ${
-                isScrubBarPinned
-                  ? "bg-blue-600/30 border-blue-400/70 text-blue-300 shadow-[0_0_8px_rgba(59,130,246,0.35)]"
-                  : "bg-zinc-950/90 hover:bg-zinc-800 border-zinc-700/80 text-zinc-400 hover:text-white"
-              }`}
-              title={isScrubBarPinned ? "Unpin controls (Auto-hide after inactivity)" : "Pin controls (Keep always visible)"}
-              aria-label={isScrubBarPinned ? "Unpin controls" : "Pin controls"}
-            >
-              {isScrubBarPinned ? <Pin className="w-3.5 h-3.5" /> : <PinOff className="w-3.5 h-3.5" />}
-            </button>
-          )}
+                {isScrubBarPinned ? <Pin className="w-3.5 h-3.5" /> : <PinOff className="w-3.5 h-3.5" />}
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -10695,34 +11332,37 @@ export default function UnifiedPlayer({
               : "flex",
         }}
       >
-        {/* Top-Right Pin / Unpin Scrub Bar & HUD Controls Button */}
+        {/* Top-Right Scrub Bar Switcher + Pin / Unpin Scrub Bar & HUD Controls Button */}
         {!isMobileView && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setIsScrubBarPinned((prev) => !prev);
-            }}
-            className={`absolute top-2 right-3 z-40 p-1.5 rounded-lg border transition-all cursor-pointer flex items-center justify-center shadow-sm ${
-              isScrubBarPinned
-                ? "bg-blue-600/30 border-blue-400/70 text-blue-300 shadow-[0_0_8px_rgba(59,130,246,0.35)]"
-                : isExpandedMode
-                ? "bg-black/60 hover:bg-black/80 border-white/15 text-zinc-300 hover:text-white"
-                : "bg-zinc-950/90 hover:bg-zinc-800 border-zinc-700/80 text-zinc-400 hover:text-white"
-            }`}
-            title={
-              isScrubBarPinned
-                ? "Unpin controls (Auto-hide after inactivity)"
-                : "Pin controls (Keep always visible)"
-            }
-            aria-label={isScrubBarPinned ? "Unpin controls" : "Pin controls"}
-          >
-            {isScrubBarPinned ? (
-              <Pin className="w-3.5 h-3.5" />
-            ) : (
-              <PinOff className="w-3.5 h-3.5" />
-            )}
-          </button>
+          <div className="absolute top-2 right-3 z-40 flex items-center gap-1.5">
+            {(scrubBarMode === "basic" || scrubBarMode === "compact") && renderScrubSourceToggle("panel")}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setIsScrubBarPinned((prev) => !prev);
+              }}
+              className={`p-1.5 rounded-lg border transition-all cursor-pointer flex items-center justify-center shadow-sm ${
+                isScrubBarPinned
+                  ? "bg-blue-600/30 border-blue-400/70 text-blue-300 shadow-[0_0_8px_rgba(59,130,246,0.35)]"
+                  : isExpandedMode
+                  ? "bg-black/60 hover:bg-black/80 border-white/15 text-zinc-300 hover:text-white"
+                  : "bg-zinc-950/90 hover:bg-zinc-800 border-zinc-700/80 text-zinc-400 hover:text-white"
+              }`}
+              title={
+                isScrubBarPinned
+                  ? "Unpin controls (Auto-hide after inactivity)"
+                  : "Pin controls (Keep always visible)"
+              }
+              aria-label={isScrubBarPinned ? "Unpin controls" : "Pin controls"}
+            >
+              {isScrubBarPinned ? (
+                <Pin className="w-3.5 h-3.5" />
+              ) : (
+                <PinOff className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
         )}
         {/* Wheel Action Overlays */}
         <div className="absolute bottom-full mb-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 pointer-events-none z-[100]">
@@ -11411,6 +12051,11 @@ export default function UnifiedPlayer({
         <div className={`flex flex-col gap-1 flex-1 relative min-w-0 ${
           isExpandedMode && scrubBarMode === "basic" ? "justify-end pb-0.5" : "justify-center"
         }`}>
+          {isMobileView && (scrubBarMode === "basic" || scrubBarMode === "compact") && (
+            <div className="flex justify-end mb-0.5">
+              {renderScrubSourceToggle("panel")}
+            </div>
+          )}
           {!coreTimelineConstruction && (
             <div className="flex flex-col items-center justify-center h-48 bg-zinc-950/85 border border-red-950/80 text-red-400 p-6 rounded-2xl font-mono text-center shadow-inner select-none relative overflow-hidden">
               <div className="absolute inset-0 bg-[radial-gradient(#991b1b_1px,transparent_1px)] [background-size:16px_16px] opacity-10" />
@@ -11426,10 +12071,13 @@ export default function UnifiedPlayer({
             </div>
           )}
 
-          {/* Active Video / Photo Media Scrub (Detailed Mode) */}
+          {/* Active Video / Photo Media Scrub (Detailed, Basic, or Compact when toggled to Current Video) */}
           {coreTimelineConstruction &&
             activeVideo &&
-            (scrubBarMode === "detailed" || scrubBarMode === "advanced") && (
+            (scrubBarMode === "detailed" ||
+              scrubBarMode === "advanced" ||
+              ((scrubBarMode === "basic" || scrubBarMode === "compact") &&
+                compactScrubSource === "current")) && (
               <div
                 className="transition-opacity duration-300"
                 style={{
@@ -11437,7 +12085,13 @@ export default function UnifiedPlayer({
                   pointerEvents: shouldAutoHideControls ? "none" : "auto",
                 }}
               >
-                <div className="relative flex flex-wrap justify-between items-center mb-0.5 mt-0.5 gap-x-4 gap-y-2 pr-10">
+                <div
+                  className={`relative flex flex-wrap justify-between items-center mb-0.5 mt-0.5 gap-x-4 gap-y-2 ${
+                    (scrubBarMode === "basic" || scrubBarMode === "compact") && !isMobileView
+                      ? "pr-[270px]"
+                      : "pr-10"
+                  }`}
+                >
                   <div data-font-group="scrub_video_header" className="flex items-center gap-1.5 text-xs min-w-0 mr-auto shrink max-w-full overflow-hidden font-group-hover-highlight">
                     <span className="text-xs font-semibold text-zinc-100 capitalize shrink-0 z-10 flex items-center gap-1">
                       {isFlagActive ? (
@@ -11554,7 +12208,17 @@ export default function UnifiedPlayer({
 
                 <div
                   className="w-full bg-zinc-800 rounded relative cursor-pointer overflow-visible border border-zinc-700 shadow-inner group touch-none mb-1 mt-0.5"
-                  style={{ height: `${isMobileView ? 40 : Math.max(16, Math.round(26 * currentFootageScale))}px` }}
+                  style={{
+                    height: `${
+                      isMobileView
+                        ? scrubBarMode === "compact"
+                          ? 20
+                          : 40
+                        : scrubBarMode === "compact"
+                        ? Math.max(14, Math.round(26 * currentFootageScale * 0.5))
+                        : Math.max(16, Math.round(26 * currentFootageScale))
+                    }px`,
+                  }}
                   onPointerDown={(e) => handleScrubPointerDown(e, "active")}
                   onPointerMove={(e) => handleScrubPointerMove(e, "active")}
                   onPointerUp={handleScrubPointerUp}
@@ -11572,94 +12236,7 @@ export default function UnifiedPlayer({
                     }
                   }}
                 >
-                  {(() => {
-                    if (isFlagActive && activeFlagSegments.length > 1) {
-                      return (
-                        <div className="absolute inset-0 flex w-full h-full overflow-hidden rounded">
-                          {activeFlagSegments.map((seg: any, idx: number) => {
-                            const segWidthPct = Math.max(1, (seg.duration / Math.max(0.01, activeFlagDurationSec)) * 100);
-                            const segFilmstrip = getBlockFilmstrip(seg) || filmstripCache.get(seg.id);
-                            const segThumb = getBlockThumbnail(seg) || thumbnailCache.get(seg.id);
-                            return (
-                              <div
-                                key={seg.id || idx}
-                                className={`relative h-full overflow-hidden ${idx > 0 ? "border-l border-amber-500/50" : ""}`}
-                                style={{ width: `${segWidthPct}%` }}
-                                title={`Flag Segment ${idx + 1}: ${seg.name} (${seg.duration.toFixed(1)}s)`}
-                              >
-                                {segFilmstrip ? (
-                                  <div
-                                    className="w-full h-full opacity-70 group-hover:opacity-100 transition-opacity"
-                                    style={{
-                                      backgroundImage: `url(${segFilmstrip})`,
-                                      backgroundSize: "cover",
-                                      backgroundPosition: "center",
-                                      backgroundRepeat: "no-repeat",
-                                    }}
-                                  />
-                                ) : segThumb ? (
-                                  <div
-                                    className="w-full h-full opacity-70 group-hover:opacity-100 transition-opacity"
-                                    style={{
-                                      backgroundImage: `url(${segThumb})`,
-                                      backgroundSize: "cover",
-                                      backgroundPosition: "center",
-                                    }}
-                                  />
-                                ) : (
-                                  <div className="w-full h-full bg-zinc-850 flex items-center justify-center text-[9px] text-zinc-400 font-mono">
-                                    {seg.duration.toFixed(1)}s
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      );
-                    }
-
-                    const isPicture = isPhoto(activeVideo.file as any);
-                    const photoThumb = isPicture ? (getBlockThumbnail(activeVideo) || thumbnailCache.get(activeVideo.id) || getFileUrl(activeVideo.file as unknown as File)) : null;
-
-                    if (isPicture && photoThumb) {
-                      return (
-                        <div
-                          className="absolute inset-0 w-full h-full opacity-90 group-hover:opacity-100 transition-opacity rounded select-none flex items-center justify-center bg-zinc-950 overflow-hidden"
-                          draggable={false}
-                          onDragStart={(e) => e.preventDefault()}
-                        >
-                          <img
-                            src={photoThumb}
-                            alt={activeVideo.name}
-                            className="w-full h-full object-contain pointer-events-none select-none"
-                            draggable={false}
-                          />
-                        </div>
-                      );
-                    }
-
-                    if (activeFilmstrip) {
-                      return (
-                        <div
-                          className="absolute inset-0 w-full h-full opacity-60 group-hover:opacity-100 transition-opacity rounded select-none"
-                          draggable={false}
-                          onDragStart={(e) => e.preventDefault()}
-                          style={{
-                            backgroundImage: `url(${activeFilmstrip})`,
-                            backgroundSize: "cover",
-                            backgroundPosition: "left center",
-                            backgroundRepeat: "no-repeat",
-                          }}
-                        />
-                      );
-                    }
-
-                    return (
-                      <div className="absolute inset-0 flex items-center justify-center opacity-40 text-[10px] text-zinc-400 font-mono">
-                        {isPicture ? "Loading photo..." : "Loading filmstrip..."}
-                      </div>
-                    );
-                  })()}
+                  {renderCurrentVideoTrackBody()}
 
                   {renderPlayhead(
                     isFlagActive
@@ -11706,10 +12283,20 @@ export default function UnifiedPlayer({
           {/* Continuous Footage Track */}
           {coreTimelineConstruction &&
             scrubBarMode !== "minimal" &&
+            (scrubBarMode === "detailed" ||
+              scrubBarMode === "advanced" ||
+              ((scrubBarMode === "basic" || scrubBarMode === "compact") &&
+                compactScrubSource === "gapless")) &&
             videos.length > 0 &&
             continuousMap.totalContig > 0 && (
               <div>
-                <div className="relative flex flex-wrap items-center justify-between mb-0.5 mt-0.5 gap-x-4 gap-y-2 pr-10">
+                <div
+                  className={`relative flex flex-wrap items-center justify-between mb-0.5 mt-0.5 gap-x-4 gap-y-2 ${
+                    (scrubBarMode === "basic" || scrubBarMode === "compact") && !isMobileView
+                      ? "pr-[270px]"
+                      : "pr-10"
+                  }`}
+                >
                   <div data-font-group="scrub_footage_header" className="flex items-center gap-3 shrink-0 flex-wrap z-10 font-group-hover-highlight">
                     <span className="text-xs font-semibold text-zinc-100 capitalize">
                       Footage Scrub (Gaps Removed)
@@ -12053,110 +12640,29 @@ export default function UnifiedPlayer({
               </div>
             )}
 
-          {/* Global Timeline Header & Track (Detailed & Basic Only) */}
-          {(scrubBarMode === "detailed" || scrubBarMode === "advanced" || scrubBarMode === "basic") && (
+          {/* Global Timeline Header & Track */}
+          {(scrubBarMode === "detailed" ||
+            scrubBarMode === "advanced" ||
+            scrubBarMode === "basic" ||
+            (scrubBarMode === "compact" && compactScrubSource === "timeline")) && (
             <div>
-              <div data-font-group="scrub_album_header" className="relative flex flex-wrap items-center mb-1 mt-0.5 gap-x-4 gap-y-2 min-h-[32px] font-group-hover-highlight">
+              <div
+                data-font-group="scrub_album_header"
+                className={`relative flex flex-wrap items-center mb-1 mt-0.5 gap-x-4 gap-y-2 min-h-[32px] font-group-hover-highlight ${
+                  !isMobileView &&
+                  (scrubBarMode === "compact" ||
+                    (scrubBarMode === "basic" &&
+                      (compactScrubSource === "timeline" || videos.length === 0)))
+                    ? "pr-[270px]"
+                    : ""
+                }`}
+              >
               <div className="flex items-center gap-2 md:gap-3 shrink-0 flex-wrap mr-auto z-10">
                 
                 {/* Day/Week/Month/Year Scrub Bar Label (now left-most) */}
                 <div className="shrink-0 pr-1">
                   <span className="text-xs font-semibold text-zinc-100 capitalize text-left">
-                    {(() => {
-                      const s = new Date(timeRangeStart);
-                      const e = new Date(timeRangeEnd);
-                      const d = (timeRangeEnd - timeRangeStart) / 86400000;
-                      if (d <= 1) {
-                        const dateStr = s.toLocaleDateString("en-US", {
-                          month: "short",
-                          day: "numeric",
-                          year: "numeric",
-                        });
-                        return `Day View: ${dateStr}`;
-                      }
-                      if (d <= 8) {
-                        const sMonth = s.toLocaleDateString("en-US", {
-                          month: "short",
-                        });
-                        const eMonth = e.toLocaleDateString("en-US", {
-                          month: "short",
-                        });
-                        const sYear = s.getFullYear();
-                        const eYear = e.getFullYear();
-                        const sDay = s.getDate();
-                        const eDay = e.getDate();
-
-                        if (sYear === eYear) {
-                          if (sMonth === eMonth) {
-                            return `Week View: ${sMonth} ${sDay} to ${eDay}, ${sYear}`;
-                          } else {
-                            return `Week View: ${sMonth} ${sDay} to ${eMonth} ${eDay}, ${sYear}`;
-                          }
-                        } else {
-                          return `Week View: ${sMonth} ${sDay}, ${sYear} to ${eMonth} ${eDay}, ${eYear}`;
-                        }
-                      }
-                      if (d <= 32) {
-                        const sMonth = s.toLocaleDateString("en-US", {
-                          month: "short",
-                        });
-                        const eMonth = e.toLocaleDateString("en-US", {
-                          month: "short",
-                        });
-                        const sYear = s.getFullYear();
-                        const eYear = e.getFullYear();
-                        const sDay = s.getDate();
-                        const eDay = e.getDate();
-
-                        const isFullMonth =
-                          sDay === 1 &&
-                          eDay ===
-                            new Date(eYear, e.getMonth() + 1, 0).getDate() &&
-                          sMonth === eMonth &&
-                          sYear === eYear;
-
-                        if (isFullMonth) {
-                          return `Month View: ${sMonth} ${sYear}`;
-                        } else if (sYear === eYear && sMonth === eMonth) {
-                          return `Month View: ${sMonth} ${sDay} to ${eDay}, ${sYear}`;
-                        } else if (sYear === eYear) {
-                          return `Month View: ${sMonth} ${sDay} to ${eMonth} ${eDay}, ${sYear}`;
-                        } else {
-                          return `Month View: ${sMonth} ${sDay}, ${sYear} to ${eMonth} ${eDay}, ${eYear}`;
-                        }
-                      }
-                      if (d <= 366) {
-                        const sMonth = s.toLocaleDateString("en-US", {
-                          month: "short",
-                        });
-                        const eMonth = e.toLocaleDateString("en-US", {
-                          month: "short",
-                        });
-                        const sYear = s.getFullYear();
-                        const eYear = e.getFullYear();
-                        const sDay = s.getDate();
-                        const eDay = e.getDate();
-
-                        const isFullYear =
-                          sDay === 1 &&
-                          s.getMonth() === 0 &&
-                          eDay === 31 &&
-                          e.getMonth() === 11 &&
-                          sYear === eYear;
-
-                        if (isFullYear) {
-                          return `Year View: ${sYear}`;
-                        } else if (sYear === eYear && sMonth === eMonth) {
-                          return `Year View: ${sMonth} ${sDay} to ${eDay}, ${sYear}`;
-                        } else if (sYear === eYear) {
-                          return `Year View: ${sMonth} ${sDay} to ${eMonth} ${eDay}, ${sYear}`;
-                        } else {
-                          return `Year View: ${sMonth} ${sDay}, ${sYear} to ${eMonth} ${eDay}, ${eYear}`;
-                        }
-                      }
-                      // Spans multiple years
-                      return `Custom View: ${s.toLocaleDateString("en-US", { month: "short", year: "numeric" })} to ${e.toLocaleDateString("en-US", { month: "short", year: "numeric" })}`;
-                    })()}
+                    {timelineViewHeaderTitle}
                   </span>
                 </div>
                 {daypartFilter !== "all" && (
@@ -12354,7 +12860,10 @@ export default function UnifiedPlayer({
                 )}
               </div>
             </div>
-            {(scrubBarMode === "detailed" || scrubBarMode === "advanced") && (
+            {(scrubBarMode === "detailed" ||
+              scrubBarMode === "advanced" ||
+              ((scrubBarMode === "basic" || scrubBarMode === "compact") &&
+                compactScrubSource === "timeline")) && (
               <div className="flex items-center gap-2 relative">
                 {onChangeTimeRange && (
                   <button
@@ -12398,7 +12907,17 @@ export default function UnifiedPlayer({
                   <div
                     ref={globalScrubRef}
                     className="w-full bg-zinc-800 rounded relative cursor-pointer overflow-visible border border-zinc-700/50 touch-none my-1"
-                    style={{ height: `${isMobileView ? 40 : Math.max(16, Math.round(26 * albumScrubScale))}px` }}
+                    style={{
+                      height: `${
+                        isMobileView
+                          ? scrubBarMode === "compact"
+                            ? 20
+                            : 40
+                          : scrubBarMode === "compact"
+                          ? Math.max(14, Math.round(26 * albumScrubScale * 0.5))
+                          : Math.max(16, Math.round(26 * albumScrubScale))
+                      }px`,
+                    }}
                     onPointerDown={(e) => handleScrubPointerDown(e, "global")}
                     onPointerMove={(e) => handleScrubPointerMove(e, "global")}
                     onPointerUp={handleScrubPointerUp}

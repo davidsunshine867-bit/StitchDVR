@@ -1,0 +1,695 @@
+================================================================================
+ STITCH DVR - ADVANCED PERFORMANCE, CLICK LATENCY & PLAYBACK TRACE
+ Generated At : 2026-12-12T19:57:29.483Z (12/12/2026, 12:57:29 PM)
+ App Version  : V1.0.6
+ Log Buffer   : 102 Events captured (29.0 KB / 1.00 MB max)
+ Auto-Stopped : NO (Actively recording)
+ User Agent   : Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0
+================================================================================
+
+--------------------------------------------------------------------------------
+ 1. ACTIVE PLAYER CONTEXT, MEMORY & CACHE TELEMETRY
+--------------------------------------------------------------------------------
+Active Album Name        : Track Lighting
+Total Media Items        : 13383
+Active Time Range        : 11/10/2013, 11:07:49 AM -> 11/14/2025, 10:34:38 PM (105299.45 hours total)
+Current Playhead Time    : 6/21/2025, 6:22:38 PM (1750555358778.799)
+Active Playing Video ID  : 20250621_182238.jpg-3322510-1750555358000
+Active Search Query      : ""
+
+### LIVE RUNTIME, MEMORY, DOM & CACHE SNAPSHOT:
+- Current View Mode: settings
+- Active Album: Track Lighting
+- Loaded Videos (in active state): 13383 (All Album Scope: 13383)
+- Retained Album LRU Cache: 1 album(s), 13383 retained VideoFile objects
+- Background Engine Paused: NO | Scanning Dirs: NO | Refiner Running: YES
+- Background Status Banner: Step 2: Thumbnail Creation for 2013-2025 - 16.7% complete - Time Remaining: 12h 4m
+- Input / Activity State: isPlaying=false, isScrubbing=false, isUiBusy=true, isMouseMoving=false (idleWait=0ms)
+- Caches: thumbnailCache=25, filmstripCache=0, stageMap=177, metadataCache=18642
+- Queues & Workers: videoThumbQueue=1 (active=1), photoThumbQueue=0 (active=0), filmstripQueue=35 (active=1)
+- Prioritization Tracking: visibleVideos=0, userPriorityIds=0, activeVideoId=20250621_182238.jpg-3322510-1750555358000
+- DOM Footprint: 2006 total nodes | <video>=0 | <img>=2 | <canvas>=1
+- JS Heap Memory: 69.7 MB used / 167.3 MB allocated (limit 4192 MB)
+
+### RECENT INTERACTION LATENCY BENCHMARKS (Click -> Paint, latest 10):
+  [1] [12:57:29.384] button ("Save TXT File") @ settings => paint=8.9ms (rAF=1.9ms, longTasks=0/0ms)
+  [2] [12:57:26.910] button ("System Diagnostics & Error Logs") @ settings => paint=153.5ms (rAF=140.7ms, longTasks=1/140ms)
+       -> +152ms [LONGTASK] Main-thread LongTask (unknown:main) [140ms]
+  [3] [12:57:26.847] button ("System Diagnostics & Error Logs") @ settings => paint=3.6ms (rAF=1.9ms, longTasks=0/0ms)
+  [4] [12:57:23.790] button ("Settings") @ player -> settings => paint=136.2ms (rAF=105.3ms, longTasks=1/105ms)
+       -> +1ms [UI] Switched view -> settings (from player)
+       -> +136ms [LONGTASK] Main-thread LongTask (unknown:main) [105ms]
+  [5] [12:57:23.696] button ("Settings") @ player => paint=20.3ms (rAF=2.6ms, longTasks=0/0ms)
+  [6] [12:57:02.718] button ("Player") @ settings -> player => paint=220.1ms (rAF=197.2ms, longTasks=1/195ms)
+       -> +1ms [UI] Switched view -> player (from settings)
+       -> +218ms [LONGTASK] Main-thread LongTask (unknown:main) [195ms]
+  [7] [12:57:02.651] button ("Player") @ settings => paint=8.3ms (rAF=2.1ms, longTasks=0/0ms)
+  [8] [12:57:01.741] window/non-element @ settings => paint=102.3ms (rAF=95.6ms, longTasks=1/95ms)
+       -> +102ms [LONGTASK] Main-thread LongTask (unknown:main) [95ms]
+  [9] [12:57:01.659] window/non-element @ settings => paint=6.8ms (rAF=1.4ms, longTasks=0/0ms)
+  [10] [12:56:59.406] button ("Clear all logged events") @ settings => paint=9.3ms (rAF=5.6ms, longTasks=0/0ms)
+
+### RECENT MAIN-THREAD LONG TASKS (>=20ms, latest 20):
+  [1] [12:57:27.442] 97ms (unknown:main)
+  [2] [12:57:27.061] 140ms (unknown:main)
+  [3] [12:57:26.239] 95ms (unknown:main)
+  [4] [12:57:26.066] 117ms (unknown:main)
+  [5] [12:57:24.824] 183ms (unknown:main)
+  [6] [12:57:24.256] 68ms (unknown:main)
+  [7] [12:57:23.925] 105ms (unknown:main)
+  [8] [12:57:22.388] 295ms (unknown:main)
+  [9] [12:57:17.722] 84ms (unknown:main)
+  [10] [12:57:17.058] 99ms (unknown:main)
+  [11] [12:57:15.890] 153ms (unknown:main)
+  [12] [12:57:11.432] 84ms (unknown:main)
+  [13] [12:57:10.664] 112ms (unknown:main)
+  [14] [12:57:09.383] 195ms (unknown:main)
+  [15] [12:57:04.033] 90ms (unknown:main)
+  [16] [12:57:03.830] 275ms (unknown:main)
+  [17] [12:57:03.528] 134ms (unknown:main)
+  [18] [12:57:03.162] 80ms (unknown:main)
+  [19] [12:57:02.935] 195ms (unknown:main)
+  [20] [12:57:01.842] 95ms (unknown:main)
+
+--------------------------------------------------------------------------------
+ 2. CHRONOLOGICAL HIGH-RESOLUTION EVENT LOG (102 events)
+--------------------------------------------------------------------------------
+[00001] [12:56:59.415] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Clear all logged events") in [settings] took 9.3ms (rAF=5.6ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Clear all logged events\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 5.6,
+           "paintComplete": 9.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1381,
+           "nodesAfter": 1243,
+           "diff": -138,
+           "videosAfter": 0,
+           "imgsAfter": 2,
+           "heapUsedMB": 87.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 15,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 35,
+           "activeDecoders": 1,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 13383
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00002] [12:57:00.076] [WARN   ] [ENGINE    ] videoThumb(background, s1) 20241130_140616.mp4 (262ms)
+       DATA: {
+         "durationMs": 262
+       }
+[00003] [12:57:00.321] [WARN   ] [ENGINE    ] videoThumb(background, s1) 20241225_163905.mp4 (209ms)
+       DATA: {
+         "durationMs": 209
+       }
+[00004] [12:57:00.572] [WARN   ] [ENGINE    ] videoThumb(background, s1) 20250120_161214.mp4 (214ms)
+       DATA: {
+         "durationMs": 214
+       }
+[00005] [12:57:00.706] [INFO   ] [ENGINE    ] videoThumb(background, s1) VID-20250509-WA0022.mp4 (99ms)
+       DATA: {
+         "durationMs": 99
+       }
+[00006] [12:57:00.902] [WARN   ] [ENGINE    ] videoThumb(background, s1) 20250614_112605.mp4 (159ms)
+       DATA: {
+         "durationMs": 159
+       }
+[00007] [12:57:01.044] [WARN   ] [ENGINE    ] videoThumb(background, s1) Screen_Recording_20250620_122859_Chrome.mp4 (107ms)
+       DATA: {
+         "durationMs": 107
+       }
+[00008] [12:57:01.252] [WARN   ] [ENGINE    ] videoThumb(background, s1) 20250705_141119.mp4 (172ms)
+       DATA: {
+         "durationMs": 172
+       }
+[00009] [12:57:01.458] [WARN   ] [ENGINE    ] videoThumb(background, s1) 20250711_164809.mp4 (169ms)
+       DATA: {
+         "durationMs": 169
+       }
+[00010] [12:57:01.666] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [settings] took 6.8ms (rAF=1.4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 1.4,
+           "paintComplete": 6.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1309,
+           "nodesAfter": 1309,
+           "diff": 0,
+           "videosAfter": 0,
+           "imgsAfter": 2,
+           "heapUsedMB": 89.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 6,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 35,
+           "activeDecoders": 2,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 13383
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00011] [12:57:01.694] [WARN   ] [ENGINE    ] videoThumb(background, s1) 20250809_173419.mp4 (200ms)
+       DATA: {
+         "durationMs": 200
+       }
+[00012] [12:57:01.842] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 95ms (unknown:main)
+       DATA: {
+         "durationMs": 95,
+         "startTime": 8679414,
+         "attribution": "unknown:main"
+       }
+[00013] [12:57:01.843] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [settings] took 102.3ms (rAF=95.6ms, inBetween=1, longTasks=1/95ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 95.6,
+           "paintComplete": 102.3,
+           "longTasksTotal": 95
+         },
+         "domDelta": {
+           "nodesBefore": 1325,
+           "nodesAfter": 1114,
+           "diff": -211,
+           "videosAfter": 0,
+           "imgsAfter": 2,
+           "heapUsedMB": 87.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 6,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 35,
+           "activeDecoders": 1,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 13383
+         },
+         "processesInBetween": [
+           "+102ms [LONGTASK] Main-thread LongTask (unknown:main) [95ms]"
+         ],
+         "longTasksInWindow": [
+           "95ms (unknown:main)"
+         ]
+       }
+[00014] [12:57:02.215] [WARN   ] [ENGINE    ] videoThumb(background, s1) 2025_0824_120156_050B.MP4 (141ms)
+       DATA: {
+         "durationMs": 141
+       }
+[00015] [12:57:02.433] [WARN   ] [ENGINE    ] videoThumb(background, s1) 20250921_122557.mp4 (182ms)
+       DATA: {
+         "durationMs": 182
+       }
+[00016] [12:57:02.659] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Player") in [settings] took 8.3ms (rAF=2.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Player\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 2.1,
+           "paintComplete": 8.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1114,
+           "nodesAfter": 1114,
+           "diff": 0,
+           "videosAfter": 0,
+           "imgsAfter": 2,
+           "heapUsedMB": 65.6
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 3,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 35,
+           "activeDecoders": 2,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 13383
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00017] [12:57:02.915] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 6:22:38 PM (1750555358639.2996ms). Active: "20250621_182238.jpg" (20250621_182238.jpg-3322510-1750555358000, isPhoto=true, dur=0.75s). Video1: [id=undefined, time=undefineds, paused=undefined, state=undefined]. Video2: [id=undefined, time=undefineds, paused=undefined, state=undefined]. ActiveIndex=1
+[00018] [12:57:02.936] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 195ms (unknown:main)
+       DATA: {
+         "durationMs": 195,
+         "startTime": 8680390,
+         "attribution": "unknown:main"
+       }
+[00019] [12:57:02.938] [WARN   ] [UI        ] [CLICK -> PAINT] button ("Player") in [settings -> player] took 220.1ms (rAF=197.2ms, inBetween=2, longTasks=1/195ms)
+       DATA: {
+         "target": "button (\"Player\")",
+         "view": "settings -> player",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 197.2,
+           "paintComplete": 220.1,
+           "longTasksTotal": 195
+         },
+         "domDelta": {
+           "nodesBefore": 1114,
+           "nodesAfter": 1007,
+           "diff": -107,
+           "videosAfter": 0,
+           "imgsAfter": 2,
+           "heapUsedMB": 92.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 12,
+           "photoThumbQueue": 10,
+           "filmstripQueue": 35,
+           "activeDecoders": 4,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 13383
+         },
+         "processesInBetween": [
+           "+1ms [UI] Switched view -> player (from settings)",
+           "+218ms [LONGTASK] Main-thread LongTask (unknown:main) [195ms]"
+         ],
+         "longTasksInWindow": [
+           "195ms (unknown:main)"
+         ]
+       }
+[00020] [12:57:02.942] [WARN   ] [ENGINE    ] videoThumb(background, s1) GX010706_1759696940666.MP4 (474ms)
+       DATA: {
+         "durationMs": 474
+       }
+[00021] [12:57:03.162] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 80ms (unknown:main)
+       DATA: {
+         "durationMs": 80,
+         "startTime": 8680731,
+         "attribution": "unknown:main"
+       }
+[00022] [12:57:03.351] [INFO   ] [BUFFER    ] [PINGPONG-LOAD-ACTIVE] Loading source directly on active videoRef1 for item "20250621_182212.mp4" (20250621_182212.mp4-54464239-1750555348000).
+[00023] [12:57:03.501] [INFO   ] [TRANSITION] [HANDOFF-ITEM-CHANGED] Media item switched: "20250621_182238.jpg-3322510-1750555358000" -> "20250621_182212.mp4-54464239-1750555348000" (20250621_182212.mp4, type=VIDEO, duration=15.3945s, start=6:22:28 PM). Playhead: 6:22:38 PM
+[00024] [12:57:03.529] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 134ms (unknown:main)
+       DATA: {
+         "durationMs": 134,
+         "startTime": 8680998,
+         "attribution": "unknown:main"
+       }
+[00025] [12:57:03.830] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 275ms (unknown:main)
+       DATA: {
+         "durationMs": 275,
+         "startTime": 8681203,
+         "attribution": "unknown:main"
+       }
+[00026] [12:57:03.997] [INFO   ] [STREAM    ] [STREAM-PROBE] "20250621_182212.mp4": MP4 • Video: HEVC / H.265 • Audio: AAC
+[00027] [12:57:04.001] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 6:22:38 PM (1750555358840.2576ms). Active: "20250621_182212.mp4" (20250621_182212.mp4-54464239-1750555348000, isPhoto=false, dur=15.3945s). Video1: [id=20250621_182212.mp4-54464239-1750555348000, time=10.84s, paused=false, state=1]. Video2: [id=undefined, time=0.00s, paused=true, state=0]. ActiveIndex=1
+[00028] [12:57:04.033] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 90ms (unknown:main)
+       DATA: {
+         "durationMs": 90,
+         "startTime": 8681581,
+         "attribution": "unknown:main"
+       }
+[00029] [12:57:04.693] [WARN   ] [ENGINE    ] videoThumb(immediate, s1) 20250621_182212.mp4 (693ms)
+       DATA: {
+         "durationMs": 693
+       }
+[00030] [12:57:04.944] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 6:22:39 PM (1750555359152.942ms). Active: "20250621_182212.mp4" (20250621_182212.mp4-54464239-1750555348000, isPhoto=false, dur=15.3945s). Video1: [id=20250621_182212.mp4-54464239-1750555348000, time=11.19s, paused=false, state=4]. Video2: [id=undefined, time=0.00s, paused=true, state=0]. ActiveIndex=1
+[00031] [12:57:05.953] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 6:22:40 PM (1750555360163.581ms). Active: "20250621_182212.mp4" (20250621_182212.mp4-54464239-1750555348000, isPhoto=false, dur=15.3945s). Video1: [id=20250621_182212.mp4-54464239-1750555348000, time=12.20s, paused=false, state=4]. Video2: [id=undefined, time=0.00s, paused=true, state=0]. ActiveIndex=1
+[00032] [12:57:06.603] [INFO   ] [PLAYER    ] Recorded watch history for "20250621_182212.mp4" after 2s playback at 6:22:38 PM
+[00033] [12:57:06.962] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 6:22:41 PM (1750555361173.762ms). Active: "20250621_182212.mp4" (20250621_182212.mp4-54464239-1750555348000, isPhoto=false, dur=15.3945s). Video1: [id=20250621_182212.mp4-54464239-1750555348000, time=13.21s, paused=false, state=4]. Video2: [id=undefined, time=0.00s, paused=true, state=0]. ActiveIndex=1
+[00034] [12:57:07.973] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 6:22:42 PM (1750555362184.577ms). Active: "20250621_182212.mp4" (20250621_182212.mp4-54464239-1750555348000, isPhoto=false, dur=15.3945s). Video1: [id=20250621_182212.mp4-54464239-1750555348000, time=14.22s, paused=false, state=4]. Video2: [id=undefined, time=0.00s, paused=true, state=0]. ActiveIndex=1
+[00035] [12:57:09.007] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 6:22:43 PM (1750555363201.761ms). Active: "20250621_182212.mp4" (20250621_182212.mp4-54464239-1750555348000, isPhoto=false, dur=15.3945s). Video1: [id=20250621_182212.mp4-54464239-1750555348000, time=15.25s, paused=false, state=4]. Video2: [id=undefined, time=0.00s, paused=true, state=0]. ActiveIndex=1
+[00036] [12:57:09.166] [INFO   ] [TRANSITION] [SEAMLESS-ADVANCE] (native-ended) -> photo "20250621_182238.jpg".
+[00037] [12:57:09.267] [INFO   ] [PHOTO     ] [PHOTO-ACTIVE] Active item is photo "20250621_182238.jpg" (20250621_182238.jpg-3322510-1750555358000). Paused videoRef1 and videoRef2 elements.
+[00038] [12:57:09.364] [INFO   ] [TRANSITION] [HANDOFF-ITEM-CHANGED] Media item switched: "20250621_182212.mp4-54464239-1750555348000" -> "20250621_182238.jpg-3322510-1750555358000" (20250621_182238.jpg, type=PHOTO, duration=0.75s, start=6:22:38 PM). Playhead: 6:22:38 PM
+[00039] [12:57:09.364] [WARN   ] [JUMP      ] [PLAYBACK-REVERT-DETECTED] Playhead jumped backward by 5356ms! From 6:22:43 PM -> 6:22:38 PM. Active item: "20250621_182238.jpg" (20250621_182238.jpg-3322510-1750555358000). Video1 time: undefineds, Video2 time: undefineds, ActiveIndex: 1
+[00040] [12:57:09.383] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 195ms (unknown:main)
+       DATA: {
+         "durationMs": 195,
+         "startTime": 8686840,
+         "attribution": "unknown:main"
+       }
+[00041] [12:57:10.009] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 6:22:38 PM (1750555358298.3994ms). Active: "20250621_182238.jpg" (20250621_182238.jpg-3322510-1750555358000, isPhoto=true, dur=0.75s). Video1: [id=undefined, time=undefineds, paused=undefined, state=undefined]. Video2: [id=undefined, time=undefineds, paused=undefined, state=undefined]. ActiveIndex=1
+[00042] [12:57:10.567] [INFO   ] [BUFFER    ] [PINGPONG-LOAD-ACTIVE] Loading source directly on active videoRef1 for item "20250621_182212.mp4" (20250621_182212.mp4-54464239-1750555348000).
+[00043] [12:57:10.653] [INFO   ] [TRANSITION] [HANDOFF-ITEM-CHANGED] Media item switched: "20250621_182238.jpg-3322510-1750555358000" -> "20250621_182212.mp4-54464239-1750555348000" (20250621_182212.mp4, type=VIDEO, duration=15.3945s, start=6:22:28 PM). Playhead: 6:22:38 PM
+[00044] [12:57:10.665] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 112ms (unknown:main)
+       DATA: {
+         "durationMs": 112,
+         "startTime": 8688213,
+         "attribution": "unknown:main"
+       }
+[00045] [12:57:10.993] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 6:22:38 PM (1750555358826.5999ms). Active: "20250621_182212.mp4" (20250621_182212.mp4-54464239-1750555348000, isPhoto=false, dur=15.3945s). Video1: [id=20250621_182212.mp4-54464239-1750555348000, time=10.83s, paused=false, state=1]. Video2: [id=undefined, time=0.00s, paused=true, state=0]. ActiveIndex=1
+[00046] [12:57:11.403] [INFO   ] [STREAM    ] [STREAM-PROBE] "20250621_182212.mp4": MP4 • Video: HEVC / H.265 • Audio: AAC
+[00047] [12:57:11.432] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 84ms (unknown:main)
+       DATA: {
+         "durationMs": 84,
+         "startTime": 8688993,
+         "attribution": "unknown:main"
+       }
+[00048] [12:57:12.013] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 6:22:39 PM (1750555359726.226ms). Active: "20250621_182212.mp4" (20250621_182212.mp4-54464239-1750555348000, isPhoto=false, dur=15.3945s). Video1: [id=20250621_182212.mp4-54464239-1750555348000, time=11.77s, paused=false, state=4]. Video2: [id=undefined, time=0.00s, paused=true, state=0]. ActiveIndex=1
+[00049] [12:57:13.004] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 6:22:40 PM (1750555360744.261ms). Active: "20250621_182212.mp4" (20250621_182212.mp4-54464239-1750555348000, isPhoto=false, dur=15.3945s). Video1: [id=20250621_182212.mp4-54464239-1750555348000, time=12.76s, paused=false, state=4]. Video2: [id=undefined, time=0.00s, paused=true, state=0]. ActiveIndex=1
+[00050] [12:57:13.035] [INFO   ] [PLAYER    ] Recorded watch history for "20250621_182212.mp4" after 2s playback at 6:22:38 PM
+[00051] [12:57:14.031] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 6:22:41 PM (1750555361744.909ms). Active: "20250621_182212.mp4" (20250621_182212.mp4-54464239-1750555348000, isPhoto=false, dur=15.3945s). Video1: [id=20250621_182212.mp4-54464239-1750555348000, time=13.79s, paused=false, state=4]. Video2: [id=undefined, time=0.00s, paused=true, state=0]. ActiveIndex=1
+[00052] [12:57:15.048] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 6:22:42 PM (1750555362758.142ms). Active: "20250621_182212.mp4" (20250621_182212.mp4-54464239-1750555348000, isPhoto=false, dur=15.3945s). Video1: [id=20250621_182212.mp4-54464239-1750555348000, time=14.80s, paused=false, state=4]. Video2: [id=undefined, time=0.00s, paused=true, state=0]. ActiveIndex=1
+[00053] [12:57:15.666] [INFO   ] [TRANSITION] [SEAMLESS-ADVANCE] (auto-advance) -> photo "20250621_182238.jpg".
+[00054] [12:57:15.717] [INFO   ] [TRANSITION] [SEAMLESS-ADVANCE] (native-ended) -> photo "20250621_182238.jpg".
+[00055] [12:57:15.797] [INFO   ] [PHOTO     ] [PHOTO-ACTIVE] Active item is photo "20250621_182238.jpg" (20250621_182238.jpg-3322510-1750555358000). Paused videoRef1 and videoRef2 elements.
+[00056] [12:57:15.872] [INFO   ] [TRANSITION] [HANDOFF-ITEM-CHANGED] Media item switched: "20250621_182212.mp4-54464239-1750555348000" -> "20250621_182238.jpg-3322510-1750555358000" (20250621_182238.jpg, type=PHOTO, duration=0.75s, start=6:22:38 PM). Playhead: 6:22:38 PM
+[00057] [12:57:15.872] [WARN   ] [JUMP      ] [PLAYBACK-REVERT-DETECTED] Playhead jumped backward by 5394ms! From 6:22:43 PM -> 6:22:38 PM. Active item: "20250621_182238.jpg" (20250621_182238.jpg-3322510-1750555358000). Video1 time: undefineds, Video2 time: undefineds, ActiveIndex: 1
+[00058] [12:57:15.890] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 153ms (unknown:main)
+       DATA: {
+         "durationMs": 153,
+         "startTime": 8693391,
+         "attribution": "unknown:main"
+       }
+[00059] [12:57:16.028] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 6:22:38 PM (1750555358242.7998ms). Active: "20250621_182238.jpg" (20250621_182238.jpg-3322510-1750555358000, isPhoto=true, dur=0.75s). Video1: [id=undefined, time=undefineds, paused=undefined, state=undefined]. Video2: [id=undefined, time=undefineds, paused=undefined, state=undefined]. ActiveIndex=1
+[00060] [12:57:16.945] [INFO   ] [BUFFER    ] [PINGPONG-LOAD-ACTIVE] Loading source directly on active videoRef1 for item "20250621_182212.mp4" (20250621_182212.mp4-54464239-1750555348000).
+[00061] [12:57:17.028] [INFO   ] [TRANSITION] [HANDOFF-ITEM-CHANGED] Media item switched: "20250621_182238.jpg-3322510-1750555358000" -> "20250621_182212.mp4-54464239-1750555348000" (20250621_182212.mp4, type=VIDEO, duration=15.3945s, start=6:22:28 PM). Playhead: 6:22:38 PM
+[00062] [12:57:17.058] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 99ms (unknown:main)
+       DATA: {
+         "durationMs": 99,
+         "startTime": 8694601,
+         "attribution": "unknown:main"
+       }
+[00063] [12:57:17.058] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 6:22:38 PM (1750555358812.1997ms). Active: "20250621_182212.mp4" (20250621_182212.mp4-54464239-1750555348000, isPhoto=false, dur=15.3945s). Video1: [id=20250621_182212.mp4-54464239-1750555348000, time=0.00s, paused=true, state=0]. Video2: [id=undefined, time=0.00s, paused=true, state=0]. ActiveIndex=1
+[00064] [12:57:17.705] [INFO   ] [STREAM    ] [STREAM-PROBE] "20250621_182212.mp4": MP4 • Video: HEVC / H.265 • Audio: AAC
+[00065] [12:57:17.722] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 84ms (unknown:main)
+       DATA: {
+         "durationMs": 84,
+         "startTime": 8695294,
+         "attribution": "unknown:main"
+       }
+[00066] [12:57:18.054] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 6:22:39 PM (1750555359346.764ms). Active: "20250621_182212.mp4" (20250621_182212.mp4-54464239-1750555348000, isPhoto=false, dur=15.3945s). Video1: [id=20250621_182212.mp4-54464239-1750555348000, time=11.39s, paused=false, state=4]. Video2: [id=undefined, time=0.00s, paused=true, state=0]. ActiveIndex=1
+[00067] [12:57:19.060] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 6:22:40 PM (1750555360360.531ms). Active: "20250621_182212.mp4" (20250621_182212.mp4-54464239-1750555348000, isPhoto=false, dur=15.3945s). Video1: [id=20250621_182212.mp4-54464239-1750555348000, time=12.40s, paused=false, state=4]. Video2: [id=undefined, time=0.00s, paused=true, state=0]. ActiveIndex=1
+[00068] [12:57:19.442] [INFO   ] [PLAYER    ] Recorded watch history for "20250621_182212.mp4" after 2s playback at 6:22:38 PM
+[00069] [12:57:20.068] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 6:22:41 PM (1750555361370.417ms). Active: "20250621_182212.mp4" (20250621_182212.mp4-54464239-1750555348000, isPhoto=false, dur=15.3945s). Video1: [id=20250621_182212.mp4-54464239-1750555348000, time=13.41s, paused=false, state=4]. Video2: [id=undefined, time=0.00s, paused=true, state=0]. ActiveIndex=1
+[00070] [12:57:21.077] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 6:22:42 PM (1750555362371.756ms). Active: "20250621_182212.mp4" (20250621_182212.mp4-54464239-1750555348000, isPhoto=false, dur=15.3945s). Video1: [id=20250621_182212.mp4-54464239-1750555348000, time=14.42s, paused=false, state=4]. Video2: [id=undefined, time=0.00s, paused=true, state=0]. ActiveIndex=1
+[00071] [12:57:22.068] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 6:22:43 PM (1750555363386.705ms). Active: "20250621_182212.mp4" (20250621_182212.mp4-54464239-1750555348000, isPhoto=false, dur=15.3945s). Video1: [id=20250621_182212.mp4-54464239-1750555348000, time=15.39s, paused=true, state=4]. Video2: [id=undefined, time=0.00s, paused=true, state=0]. ActiveIndex=1
+[00072] [12:57:22.068] [INFO   ] [TRANSITION] [SEAMLESS-ADVANCE] (auto-advance) -> photo "20250621_182238.jpg".
+[00073] [12:57:22.071] [INFO   ] [TRANSITION] [SEAMLESS-ADVANCE] (native-ended) -> photo "20250621_182238.jpg".
+[00074] [12:57:22.272] [INFO   ] [PHOTO     ] [PHOTO-ACTIVE] Active item is photo "20250621_182238.jpg" (20250621_182238.jpg-3322510-1750555358000). Paused videoRef1 and videoRef2 elements.
+[00075] [12:57:22.366] [INFO   ] [TRANSITION] [HANDOFF-ITEM-CHANGED] Media item switched: "20250621_182212.mp4-54464239-1750555348000" -> "20250621_182238.jpg-3322510-1750555358000" (20250621_182238.jpg, type=PHOTO, duration=0.75s, start=6:22:38 PM). Playhead: 6:22:38 PM
+[00076] [12:57:22.367] [WARN   ] [JUMP      ] [PLAYBACK-REVERT-DETECTED] Playhead jumped backward by 5387ms! From 6:22:43 PM -> 6:22:38 PM. Active item: "20250621_182238.jpg" (20250621_182238.jpg-3322510-1750555358000). Video1 time: undefineds, Video2 time: undefineds, ActiveIndex: 1
+[00077] [12:57:22.388] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 295ms (unknown:main)
+       DATA: {
+         "durationMs": 295,
+         "startTime": 8699745,
+         "attribution": "unknown:main"
+       }
+[00078] [12:57:23.098] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 6:22:38 PM (1750555358375.4993ms). Active: "20250621_182238.jpg" (20250621_182238.jpg-3322510-1750555358000, isPhoto=true, dur=0.75s). Video1: [id=undefined, time=undefineds, paused=undefined, state=undefined]. Video2: [id=undefined, time=undefineds, paused=undefined, state=undefined]. ActiveIndex=1
+[00079] [12:57:23.716] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Settings") in [player] took 20.3ms (rAF=2.6ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Settings\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 2.6,
+           "paintComplete": 20.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1238,
+           "nodesAfter": 1238,
+           "diff": 0,
+           "videosAfter": 0,
+           "imgsAfter": 2,
+           "heapUsedMB": 115.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 12,
+           "photoThumbQueue": 7,
+           "filmstripQueue": 35,
+           "activeDecoders": 1,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 13383
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00080] [12:57:23.925] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 105ms (unknown:main)
+       DATA: {
+         "durationMs": 105,
+         "startTime": 8701463,
+         "attribution": "unknown:main"
+       }
+[00081] [12:57:23.926] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Settings") in [player -> settings] took 136.2ms (rAF=105.3ms, inBetween=2, longTasks=1/105ms)
+       DATA: {
+         "target": "button (\"Settings\")",
+         "view": "player -> settings",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 105.3,
+           "paintComplete": 136.2,
+           "longTasksTotal": 105
+         },
+         "domDelta": {
+           "nodesBefore": 1238,
+           "nodesAfter": 1119,
+           "diff": -119,
+           "videosAfter": 0,
+           "imgsAfter": 2,
+           "heapUsedMB": 119.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 12,
+           "photoThumbQueue": 7,
+           "filmstripQueue": 35,
+           "activeDecoders": 1,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 13383
+         },
+         "processesInBetween": [
+           "+1ms [UI] Switched view -> settings (from player)",
+           "+136ms [LONGTASK] Main-thread LongTask (unknown:main) [105ms]"
+         ],
+         "longTasksInWindow": [
+           "105ms (unknown:main)"
+         ]
+       }
+[00082] [12:57:24.256] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 68ms (unknown:main)
+       DATA: {
+         "durationMs": 68,
+         "startTime": 8701860,
+         "attribution": "unknown:main"
+       }
+[00083] [12:57:24.824] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 183ms (unknown:main)
+       DATA: {
+         "durationMs": 183,
+         "startTime": 8702313,
+         "attribution": "unknown:main"
+       }
+[00084] [12:57:24.905] [WARN   ] [ENGINE    ] videoThumb(background, s1) 20251013_195124.mp4 (817ms)
+       DATA: {
+         "durationMs": 817
+       }
+[00085] [12:57:25.668] [WARN   ] [ENGINE    ] videoThumb(background, s1) VIDEO0018.mp4 (726ms)
+       DATA: {
+         "durationMs": 726
+       }
+[00086] [12:57:26.057] [WARN   ] [ENGINE    ] videoThumb(background, s1) VIDEO0019.mp4 (353ms)
+       DATA: {
+         "durationMs": 353
+       }
+[00087] [12:57:26.067] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 117ms (unknown:main)
+       DATA: {
+         "durationMs": 117,
+         "startTime": 8703614,
+         "attribution": "unknown:main"
+       }
+[00088] [12:57:26.239] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 95ms (unknown:main)
+       DATA: {
+         "durationMs": 95,
+         "startTime": 8703806,
+         "attribution": "unknown:main"
+       }
+[00089] [12:57:26.329] [WARN   ] [ENGINE    ] videoThumb(background, s1) Cardio Week 6-BTS.mp4 (236ms)
+       DATA: {
+         "durationMs": 236
+       }
+[00090] [12:57:26.850] [INFO   ] [UI        ] [CLICK -> PAINT] button ("System Diagnostics & Error Logs") in [settings] took 3.6ms (rAF=1.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"System Diagnostics & Error Logs\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.9,
+           "nextFrame": 1.9,
+           "paintComplete": 3.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1114,
+           "nodesAfter": 1114,
+           "diff": 0,
+           "videosAfter": 0,
+           "imgsAfter": 2,
+           "heapUsedMB": 67.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 7,
+           "photoThumbQueue": 1,
+           "filmstripQueue": 35,
+           "activeDecoders": 2,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "25 -> 25",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 13383
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00091] [12:57:27.062] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 140ms (unknown:main)
+       DATA: {
+         "durationMs": 140,
+         "startTime": 8704583,
+         "attribution": "unknown:main"
+       }
+[00092] [12:57:27.063] [INFO   ] [UI        ] [CLICK -> PAINT] button ("System Diagnostics & Error Logs") in [settings] took 153.5ms (rAF=140.7ms, inBetween=1, longTasks=1/140ms)
+       DATA: {
+         "target": "button (\"System Diagnostics & Error Logs\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 140.7,
+           "paintComplete": 153.5,
+           "longTasksTotal": 140
+         },
+         "domDelta": {
+           "nodesBefore": 1114,
+           "nodesAfter": 1910,
+           "diff": 796,
+           "videosAfter": 0,
+           "imgsAfter": 2,
+           "heapUsedMB": 97.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 7,
+           "photoThumbQueue": 1,
+           "filmstripQueue": 35,
+           "activeDecoders": 2,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "25 -> 25",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 13383
+         },
+         "processesInBetween": [
+           "+152ms [LONGTASK] Main-thread LongTask (unknown:main) [140ms]"
+         ],
+         "longTasksInWindow": [
+           "140ms (unknown:main)"
+         ]
+       }
+[00093] [12:57:27.186] [WARN   ] [ENGINE    ] videoThumb(background, s1) Lullabу and Calming Undersea Animation. Lullaby Aquarium . Soothing fishes. Baby Sleep Music..mp4 (781ms)
+       DATA: {
+         "durationMs": 781
+       }
+[00094] [12:57:27.442] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 97ms (unknown:main)
+       DATA: {
+         "durationMs": 97,
+         "startTime": 8705007,
+         "attribution": "unknown:main"
+       }
+[00095] [12:57:27.742] [WARN   ] [ENGINE    ] videoThumb(background, s1) Baby-Safety Class (C2024-01-06).mp4 (519ms)
+       DATA: {
+         "durationMs": 519
+       }
+[00096] [12:57:28.058] [WARN   ] [ENGINE    ] videoThumb(background, s1) Baby Solids Class (C2023-12-02).mp4 (279ms)
+       DATA: {
+         "durationMs": 279
+       }
+[00097] [12:57:28.249] [WARN   ] [ENGINE    ] videoThumb(background, s1) 1736537428039.mp4 (155ms)
+       DATA: {
+         "durationMs": 155
+       }
+[00098] [12:57:28.406] [WARN   ] [ENGINE    ] videoThumb(background, s1) 20250608_204838.mp4 (121ms)
+       DATA: {
+         "durationMs": 121
+       }
+[00099] [12:57:28.709] [WARN   ] [ENGINE    ] videoThumb(background, s1) 20250927_190852.mp4 (267ms)
+       DATA: {
+         "durationMs": 267
+       }
+[00100] [12:57:28.852] [WARN   ] [ENGINE    ] videoThumb(background, s1) Screen_Recording_20251020_161206_Chrome.mp4 (107ms)
+       DATA: {
+         "durationMs": 107
+       }
+[00101] [12:57:29.133] [WARN   ] [ENGINE    ] videoThumb(background, s1) 20251108_154452.mp4 (244ms)
+       DATA: {
+         "durationMs": 244
+       }
+[00102] [12:57:29.393] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Save TXT File") in [settings] took 8.9ms (rAF=1.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Save TXT File\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 1.9,
+           "paintComplete": 8.9,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1998,
+           "nodesAfter": 1998,
+           "diff": 0,
+           "videosAfter": 0,
+           "imgsAfter": 2,
+           "heapUsedMB": 69.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 1,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 35,
+           "activeDecoders": 2,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "25 -> 25",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 13383
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+
+================================================================================
+ END OF ADVANCED DIAGNOSTIC TRACE
+================================================================================

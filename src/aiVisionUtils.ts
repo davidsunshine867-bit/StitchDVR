@@ -6,6 +6,7 @@ import {
   isPhoto,
   createPlayableMediaUrl,
   revokePlayableMediaUrl,
+  applyMediaCorsForUrl,
 } from './utils';
 import { getCleanFolderPath } from './searchUtils';
 
@@ -478,6 +479,7 @@ function resizeDataUrlToJpegBase64(
 ): Promise<string> {
   return new Promise((resolve) => {
     const img = new Image();
+    applyMediaCorsForUrl(img, sourceDataUrl);
     img.onload = () => {
       const w = img.naturalWidth || img.width || 640;
       const h = img.naturalHeight || img.height || 360;
@@ -542,6 +544,7 @@ async function captureVideoFramesForAi(
       vid.muted = true;
       vid.playsInline = true;
       vid.preload = 'auto';
+      applyMediaCorsForUrl(vid, objUrl);
       vid.src = objUrl;
 
       let settled = false;

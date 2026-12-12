@@ -709,7 +709,7 @@ function formatRuntimeSnapshotSection(appContext?: AppInspectorContext): string 
     out += `- Background Status Banner: ${app.backgroundMessage}\n`;
   }
   out += `- Input / Activity State: isPlaying=${resources.isPlaying}, isScrubbing=${resources.isScrubbing}, isUiBusy=${resources.isUiBusy}, isMouseMoving=${resources.isMouseMoving} (idleWait=${resources.mouseIdleRemainingMs}ms)\n`;
-  out += `- Caches: thumbnailCache=${resources.thumbnailCacheSize}, filmstripCache=${resources.filmstripCacheSize}, stageMap=${resources.thumbnailStageSize}, metadataCache=${resources.metadataCacheSize}\n`;
+  out += `- Caches: thumbnailCache=${resources.thumbnailCacheSize} (valid=${resources.validThumbnailCount}), filmstripCache=${resources.filmstripCacheSize} (valid=${resources.validFilmstripCount}), stageMap=${resources.thumbnailStageSize}, metadataCache=${resources.metadataCacheSize}\n`;
   out += `- Queues & Workers: videoThumbQueue=${resources.videoThumbQueueLen} (active=${resources.activeVideoThumbDecoders}), photoThumbQueue=${resources.photoThumbQueueLen} (active=${resources.activePhotoThumbDecoders}), filmstripQueue=${resources.filmstripQueueLen} (active=${resources.activeFilmstripWorkers})\n`;
   out += `- Prioritization Tracking: visibleVideos=${resources.visibleVideosCount}, userPriorityIds=${resources.userPriorityIdsCount}, activeVideoId=${resources.activeVideoId || "None"}\n`;
   out += `- DOM Footprint: ${domMem.domNodes} total nodes | <video>=${domMem.videoElements} | <img>=${domMem.imgElements} | <canvas>=${domMem.canvasElements}\n`;
