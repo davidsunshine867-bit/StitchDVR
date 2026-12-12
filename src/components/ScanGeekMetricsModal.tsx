@@ -16,7 +16,7 @@ import {
   CheckCircle2,
   Film,
 } from 'lucide-react';
-import { formatBytes, isPhoto, getPlayableFile, createPlayableMediaUrl, revokePlayableMediaUrl, thumbnailCache } from '../utils';
+import { formatBytes, isPhoto, getPlayableFile, createPlayableMediaUrl, revokePlayableMediaUrl, applyMediaCorsForUrl, isNativeTauriFile, thumbnailCache } from '../utils';
 import { VideoFile } from '../types';
 import { useAppVersion } from '../config/version';
 
@@ -362,7 +362,41 @@ export default function ScanGeekMetricsModal({
           pumpMicroThumbQueue();
         };
 
-        if (typeof createImageBitmap === 'function') {
+        const decodePhotoViaImage = () => {
+          const objUrl = createPlayableMediaUrl(item.file);
+          if (!objUrl) {
+            finishPhoto('');
+            return;
+          }
+          const img = new Image();
+          applyMediaCorsForUrl(img, objUrl);
+          img.onload = () => {
+            try {
+              const canvas = document.createElement('canvas');
+              canvas.width = 96;
+              canvas.height = Math.max(48, Math.round((img.height / Math.max(1, img.width)) * 96));
+              const ctx = canvas.getContext('2d');
+              if (ctx) {
+                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                revokePlayableMediaUrl(objUrl);
+                finishPhoto(canvas.toDataURL('image/jpeg', 0.68));
+              } else {
+                revokePlayableMediaUrl(objUrl);
+                finishPhoto('');
+              }
+            } catch {
+              revokePlayableMediaUrl(objUrl);
+              finishPhoto('');
+            }
+          };
+          img.onerror = () => {
+            revokePlayableMediaUrl(objUrl);
+            finishPhoto('');
+          };
+          img.src = objUrl;
+        };
+
+        if (typeof createImageBitmap === 'function' && !isNativeTauriFile(item.file)) {
           createImageBitmap(item.file, { resizeWidth: 96, resizeQuality: 'low' } as any)
             .then((bmp) => {
               const w = Math.max(24, bmp.width);
@@ -380,33 +414,9 @@ export default function ScanGeekMetricsModal({
                 finishPhoto('');
               }
             })
-            .catch(() => finishPhoto(''));
+            .catch(() => decodePhotoViaImage());
         } else {
-          const objUrl = createPlayableMediaUrl(item.file);
-          if (!objUrl) {
-            finishPhoto('');
-            continue;
-          }
-          const img = new Image();
-          img.onload = () => {
-            const canvas = document.createElement('canvas');
-            canvas.width = 96;
-            canvas.height = Math.max(48, Math.round((img.height / Math.max(1, img.width)) * 96));
-            const ctx = canvas.getContext('2d');
-            if (ctx) {
-              ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-              revokePlayableMediaUrl(objUrl);
-              finishPhoto(canvas.toDataURL('image/jpeg', 0.68));
-            } else {
-              revokePlayableMediaUrl(objUrl);
-              finishPhoto('');
-            }
-          };
-          img.onerror = () => {
-            revokePlayableMediaUrl(objUrl);
-            finishPhoto('');
-          };
-          img.src = objUrl;
+          decodePhotoViaImage();
         }
       } else {
         const objUrl = createPlayableMediaUrl(item.file) || '';
@@ -420,6 +430,7 @@ export default function ScanGeekMetricsModal({
         vid.muted = true;
         vid.playsInline = true;
         vid.preload = 'metadata';
+        applyMediaCorsForUrl(vid, objUrl);
 
         const cleanupVid = (capturedUrl: string) => {
           if (settled) return;

@@ -17,6 +17,7 @@ import {
 import {
   createPlayableMediaUrl,
   revokePlayableMediaUrl,
+  applyMediaCorsForUrl,
   formatInfoDuration,
   formatInfoSize,
   thumbnailCache,
@@ -166,6 +167,7 @@ export function ThumbnailGeneratorModal({
     v.muted = true;
     v.playsInline = true;
     v.preload = 'auto';
+    applyMediaCorsForUrl(v, mediaUrl);
     v.src = mediaUrl;
 
     const cleanup = () => {
@@ -334,6 +336,7 @@ export function ThumbnailGeneratorModal({
       const v = document.createElement('video');
       v.muted = true;
       v.playsInline = true;
+      applyMediaCorsForUrl(v, mediaUrl);
       v.src = mediaUrl;
 
       v.onloadedmetadata = () => {

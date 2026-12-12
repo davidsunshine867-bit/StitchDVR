@@ -1382,13 +1382,23 @@ body, div, header, aside, section, main, button, nav {
   }
 }
 
-/* Auto-hide cursor across video/canvas/controls whenever scrub bars hide */
+/* Auto-hide cursor strictly inside the video viewport when idle overtop the video */
 .stitch-hide-cursor,
-.stitch-hide-cursor *,
-html.stitch-fullscreen-cursor-none,
-html.stitch-fullscreen-cursor-none body,
-html.stitch-fullscreen-cursor-none * {
+.stitch-hide-cursor * {
   cursor: none !important;
+}
+
+.stitch-hide-cursor button,
+.stitch-hide-cursor [role="button"],
+.stitch-hide-cursor a,
+.stitch-hide-cursor select,
+.stitch-hide-cursor label {
+  cursor: pointer !important;
+}
+
+.stitch-hide-cursor input,
+.stitch-hide-cursor textarea {
+  cursor: auto !important;
 }
 
 /* Force cursor visible whenever system/timeout modals are open, even if background scrub bars are hidden */

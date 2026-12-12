@@ -525,6 +525,7 @@ export const ThumbnailPrioritization = {
   forceRenderAllVisible(allVideos?: any[]) {
     this.forceRenderAllActive = true;
     thumbnailFailCountMap.clear();
+    filmstripFailCountMap.clear();
     const listToTag = (allVideos && allVideos.length > 0) ? allVideos : this.visibleVideos;
     if (Array.isArray(listToTag)) {
       for (const v of listToTag) {
@@ -534,6 +535,10 @@ export const ThumbnailPrioritization = {
           if (!cached || cached === "error") {
             thumbnailCache.delete(v.id);
             thumbnailStageMap.delete(v.id);
+          }
+          const fsCached = filmstripCache.get(v.id);
+          if (!fsCached || fsCached === "error") {
+            filmstripCache.delete(v.id);
           }
         }
       }
@@ -546,6 +551,10 @@ export const ThumbnailPrioritization = {
           if (!cached || cached === "error") {
             thumbnailCache.delete(v.id);
             thumbnailStageMap.delete(v.id);
+          }
+          const fsCached = filmstripCache.get(v.id);
+          if (!fsCached || fsCached === "error") {
+            filmstripCache.delete(v.id);
           }
         }
       }
@@ -964,6 +973,74 @@ export const thumbnailCache = new Map<string, string>();
 export const thumbnailStageMap = new Map<string, number>();
 export const thumbnailFailCountMap = new Map<string, number>();
 export const filmstripCache = new Map<string, string>();
+export const filmstripFailCountMap = new Map<string, number>();
+
+export const isNativeTauriFile = (file?: File | null): boolean => {
+  if (!file) return false;
+  const f = file as any;
+  return (
+    (typeof f.__tauriPath === 'string' && f.__tauriPath.length > 0) ||
+    (typeof f.absolutePath === 'string' && f.absolutePath.length > 0)
+  );
+};
+
+export const applyMediaCorsForUrl = (
+  el: HTMLMediaElement | HTMLImageElement | null | undefined,
+  url?: string | null
+): void => {
+  if (!el || !url) return;
+  if (/^(blob|data):/i.test(url)) {
+    try {
+      el.removeAttribute('crossorigin');
+    } catch {}
+  } else {
+    el.crossOrigin = 'anonymous';
+  }
+};
+
+export const createBlobMediaUrlFallback = async (
+  file?: File | null,
+  maxBytes: number = 150 * 1024 * 1024
+): Promise<string | null> => {
+  if (!file) return null;
+  const tauriPath = (file as any)?.__tauriPath || (file as any)?.absolutePath;
+  if (typeof tauriPath === 'string' && tauriPath.length > 0) {
+    try {
+      const size = Number(file.size || 0);
+      if (size > maxBytes) return null;
+      const chunkSize = 16 * 1024 * 1024;
+      const parts: ArrayBuffer[] = [];
+      if (size > 0) {
+        for (let offset = 0; offset < size; offset += chunkSize) {
+          const end = Math.min(size, offset + chunkSize);
+          const buf = await readNativeFileSlice(tauriPath, offset, end);
+          if (!buf || buf.byteLength === 0) break;
+          parts.push(buf);
+        }
+      } else {
+        const buf = await readNativeFileSlice(tauriPath, 0, chunkSize);
+        if (buf && buf.byteLength > 0) parts.push(buf);
+      }
+      if (parts.length === 0) return null;
+      const blob = new Blob(parts, { type: file.type || 'application/octet-stream' });
+      return URL.createObjectURL(blob);
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const playable = getPlayableFile(file);
+    return playable ? URL.createObjectURL(playable) : null;
+  } catch {
+    return null;
+  }
+};
+
+const isCanvasSecurityError = (err: any): boolean => {
+  const name = String(err?.name || '');
+  const msg = String(err?.message || '');
+  return name === 'SecurityError' || /tainted|cross-origin/i.test(msg);
+};
 
 /**
  * Returns the configured Thumbnail Generation Threshold from local storage.
@@ -1060,179 +1137,215 @@ const getThumbPriorityWeight = (tier: ThumbPriorityTier): number => {
   return 2;
 };
 
-const runVideoThumbDecode = (file: File, stage: number, seekTimeSeconds?: number): Promise<string> => {
-  return new Promise(resolve => {
-     let url = '';
-     try {
-        url = createPlayableMediaUrl(file) || '';
-     } catch (e) {
-        resolve('');
-        return;
-     }
-     if (!url) {
-        resolve('');
-        return;
-     }
-     const video = document.createElement('video');
-     video.muted = true;
-     video.playsInline = true;
-     video.preload = 'auto';
-     video.src = url;
+const attemptVideoThumbDecode = (
+  url: string,
+  stage: number,
+  seekTimeSeconds?: number
+): Promise<{ dataUrl: string; shouldRetryBlob: boolean }> => {
+  return new Promise((resolve) => {
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+    applyMediaCorsForUrl(video, url);
+    video.src = url;
 
-     let hasFinished = false;
-     let seekInitiated = false;
-     const cleanup = () => {
-        if (hasFinished) return;
-        hasFinished = true;
-        clearTimeout(timeout);
-        clearTimeout(fallbackTimer);
-        video.onerror = null;
-        video.onloadedmetadata = null;
-        video.onloadeddata = null;
-        video.onseeked = null;
-        video.removeAttribute('src');
-        video.load();
-        revokePlayableMediaUrl(url);
-     };
+    let hasFinished = false;
+    let seekInitiated = false;
+    const cleanup = () => {
+      if (hasFinished) return;
+      hasFinished = true;
+      clearTimeout(timeout);
+      clearTimeout(fallbackTimer);
+      video.onerror = null;
+      video.onloadedmetadata = null;
+      video.onloadeddata = null;
+      video.onseeked = null;
+      video.removeAttribute('src');
+      video.load();
+      revokePlayableMediaUrl(url);
+    };
 
-     const timeout = setTimeout(() => {
+    const timeout = setTimeout(() => {
+      cleanup();
+      resolve({ dataUrl: '', shouldRetryBlob: false });
+    }, 10000);
+
+    const doCapture = () => {
+      if (hasFinished) return;
+      try {
+        const canvas = document.createElement('canvas');
+        const vw = video.videoWidth || 640;
+        const vh = video.videoHeight || 360;
+        const { width, height, quality } = getStageThumbDimensions(stage, vw, vh);
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (ctx && vw > 0) {
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = stage <= 1 ? 'medium' : 'high';
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const dataUrl = canvas.toDataURL('image/jpeg', quality);
+          cleanup();
+          resolve({ dataUrl, shouldRetryBlob: false });
+        } else {
+          cleanup();
+          resolve({ dataUrl: '', shouldRetryBlob: false });
+        }
+      } catch (err) {
+        const secErr = isCanvasSecurityError(err);
+        if (secErr) {
+          emitPerfSpan("ERROR", `videoThumb SecurityError on cross-origin canvas export`);
+        }
         cleanup();
-        resolve('');
-     }, 10000);
+        resolve({ dataUrl: '', shouldRetryBlob: secErr && !url.startsWith('blob:') });
+      }
+    };
 
-     const doCapture = () => {
-        if (hasFinished) return;
-        try {
-           const canvas = document.createElement('canvas');
-           const vw = video.videoWidth || 640;
-           const vh = video.videoHeight || 360;
-           const { width, height, quality } = getStageThumbDimensions(stage, vw, vh);
-           canvas.width = width;
-           canvas.height = height;
-           const ctx = canvas.getContext('2d');
-           if (ctx && vw > 0) {
-              ctx.imageSmoothingEnabled = true;
-              ctx.imageSmoothingQuality = stage <= 1 ? 'medium' : 'high';
-              ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-              const dataUrl = canvas.toDataURL('image/jpeg', quality);
-              cleanup();
-              resolve(dataUrl);
-           } else {
-              cleanup();
-              resolve('');
-           }
-        } catch (err) {
-           cleanup();
-           resolve('');
-        }
-     };
+    const initiateSeekOrCapture = () => {
+      if (hasFinished || seekInitiated) return;
+      seekInitiated = true;
+      let safeTime = 0.2;
+      if (seekTimeSeconds !== undefined && seekTimeSeconds >= 0) {
+        safeTime = Math.min(seekTimeSeconds, Math.max(0.1, (video.duration || 10) - 0.2));
+      } else {
+        const dur = video.duration;
+        safeTime = dur && !isNaN(dur) && dur > 2 ? Math.min(1.0, dur / 2) : 0.2;
+      }
 
-     const initiateSeekOrCapture = () => {
-        if (hasFinished || seekInitiated) return;
-        seekInitiated = true;
-        let safeTime = 0.2;
-        if (seekTimeSeconds !== undefined && seekTimeSeconds >= 0) {
-          safeTime = Math.min(seekTimeSeconds, Math.max(0.1, (video.duration || 10) - 0.2));
-        } else {
-          const dur = video.duration;
-          safeTime = (dur && !isNaN(dur) && dur > 2) ? Math.min(1.0, dur / 2) : 0.2;
-        }
-
-        if (Math.abs(video.currentTime - safeTime) < 0.05 && video.readyState >= 2) {
-          doCapture();
-        } else {
-          try {
-            video.currentTime = safeTime;
-          } catch {
-            if (video.readyState >= 2) doCapture();
-          }
-        }
-     };
-
-     video.onloadedmetadata = () => {
-        if (!hasFinished && !seekInitiated && video.duration && !isNaN(video.duration)) {
-          initiateSeekOrCapture();
-        }
-     };
-
-     video.onloadeddata = () => {
-        if (!hasFinished) {
-          if (!seekInitiated) {
-            initiateSeekOrCapture();
-          } else if (video.readyState >= 2 && !video.seeking) {
-            doCapture();
-          }
-        }
-     };
-
-     video.onseeked = () => {
+      if (Math.abs(video.currentTime - safeTime) < 0.05 && video.readyState >= 2) {
         doCapture();
-     };
-
-     const fallbackTimer = setTimeout(() => {
-        if (!hasFinished && video.readyState >= 2 && video.videoWidth > 0) {
-           doCapture();
+      } else {
+        try {
+          video.currentTime = safeTime;
+        } catch {
+          if (video.readyState >= 2) doCapture();
         }
-     }, 2500);
+      }
+    };
 
-     video.onerror = () => {
-        cleanup();
-        resolve('');
-     };
+    video.onloadedmetadata = () => {
+      if (!hasFinished && !seekInitiated && video.duration && !isNaN(video.duration)) {
+        initiateSeekOrCapture();
+      }
+    };
+
+    video.onloadeddata = () => {
+      if (!hasFinished) {
+        if (!seekInitiated) {
+          initiateSeekOrCapture();
+        } else if (video.readyState >= 2 && !video.seeking) {
+          doCapture();
+        }
+      }
+    };
+
+    video.onseeked = () => {
+      doCapture();
+    };
+
+    const fallbackTimer = setTimeout(() => {
+      if (!hasFinished && video.readyState >= 2 && video.videoWidth > 0) {
+        doCapture();
+      }
+    }, 2500);
+
+    video.onerror = () => {
+      const nonBlob = !url.startsWith('blob:') && !url.startsWith('data:');
+      cleanup();
+      resolve({ dataUrl: '', shouldRetryBlob: nonBlob });
+    };
   });
 };
 
-const runPhotoThumbDecode = (file: File, stage: number): Promise<string> => {
+const runVideoThumbDecode = async (file: File, stage: number, seekTimeSeconds?: number): Promise<string> => {
+  let url = '';
+  try {
+    url = createPlayableMediaUrl(file) || '';
+  } catch {
+    url = '';
+  }
+  if (url) {
+    const first = await attemptVideoThumbDecode(url, stage, seekTimeSeconds);
+    if (first.dataUrl) return first.dataUrl;
+    if (!first.shouldRetryBlob) return '';
+  }
+
+  // Belt-and-suspenders same-origin Blob fallback if cross-origin asset streaming failed CORS
+  const blobUrl = await createBlobMediaUrlFallback(file, 150 * 1024 * 1024);
+  if (!blobUrl) return '';
+  const second = await attemptVideoThumbDecode(blobUrl, stage, seekTimeSeconds);
+  return second.dataUrl || '';
+};
+
+const attemptPhotoThumbDecode = (
+  url: string,
+  stage: number
+): Promise<{ dataUrl: string; shouldRetryBlob: boolean }> => {
   return new Promise((resolve) => {
-    const url = createPlayableMediaUrl(file);
-    if (!url) {
-      resolve('');
-      return;
-    }
     let finished = false;
     const img = new Image();
+    applyMediaCorsForUrl(img, url);
     const timer = setTimeout(() => {
       if (finished) return;
       finished = true;
       img.onload = null;
       img.onerror = null;
       revokePlayableMediaUrl(url);
-      resolve('');
+      resolve({ dataUrl: '', shouldRetryBlob: false });
     }, 8000);
-    const finish = (res: string) => {
+    const finish = (res: string, shouldRetryBlob: boolean = false) => {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
       img.onload = null;
       img.onerror = null;
       revokePlayableMediaUrl(url);
-      resolve(res);
+      resolve({ dataUrl: res, shouldRetryBlob });
     };
     img.onload = () => {
-       try {
-         const canvas = document.createElement('canvas');
-         const { width, height, quality } = getStageThumbDimensions(stage, img.width || 640, img.height || 360);
-         canvas.width = width;
-         canvas.height = height;
-         const ctx = canvas.getContext('2d');
-         if (ctx) {
-            ctx.imageSmoothingEnabled = true;
-            ctx.imageSmoothingQuality = stage <= 1 ? 'medium' : 'high';
-            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-            const dataUrl = canvas.toDataURL('image/jpeg', quality);
-            finish(dataUrl);
-         } else {
-            finish('');
-         }
-       } catch {
-         finish('');
-       }
+      try {
+        const canvas = document.createElement('canvas');
+        const { width, height, quality } = getStageThumbDimensions(stage, img.width || 640, img.height || 360);
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = stage <= 1 ? 'medium' : 'high';
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const dataUrl = canvas.toDataURL('image/jpeg', quality);
+          finish(dataUrl, false);
+        } else {
+          finish('', false);
+        }
+      } catch (err) {
+        const secErr = isCanvasSecurityError(err);
+        if (secErr) {
+          emitPerfSpan("ERROR", `photoThumb SecurityError on cross-origin canvas export`);
+        }
+        finish('', secErr && !url.startsWith('blob:'));
+      }
     };
     img.onerror = () => {
-       finish('');
+      finish('', !url.startsWith('blob:') && !url.startsWith('data:'));
     };
     img.src = url;
   });
+};
+
+const runPhotoThumbDecode = async (file: File, stage: number): Promise<string> => {
+  const url = createPlayableMediaUrl(file);
+  if (url) {
+    const first = await attemptPhotoThumbDecode(url, stage);
+    if (first.dataUrl) return first.dataUrl;
+    if (!first.shouldRetryBlob) return '';
+  }
+
+  const blobUrl = await createBlobMediaUrlFallback(file, 96 * 1024 * 1024);
+  if (!blobUrl) return '';
+  const second = await attemptPhotoThumbDecode(blobUrl, stage);
+  return second.dataUrl || '';
 };
 
 let pumpVideoThumbScheduled: any = null;
@@ -1253,22 +1366,69 @@ const schedulePhotoThumbPump = (delayMs: number = 120) => {
   }, delayMs);
 };
 
-// Demote any queued 'visible' video/photo thumbnail requests that scrolled or zoomed out of view
-export const syncQueuedVisibleThumbTiers = (visibleFiles: File[]) => {
+// Synchronize queue priority tiers with currently visible/active/hovered items so
+// old hover trails never starve visible scrub-bar thumbnails.
+export const syncQueuedVisibleThumbTiers = (
+  visibleFiles: File[],
+  activeFile?: File | null,
+  hoveredFile?: File | null
+) => {
   if (videoThumbQueue.length === 0 && photoThumbQueue.length === 0) return;
-  const visibleFileSet = new Set<File>(visibleFiles);
-  for (let i = 0; i < videoThumbQueue.length; i++) {
-    const q = videoThumbQueue[i];
-    if (q.priorityTier === 'visible' && !visibleFileSet.has(q.file)) {
-      q.priorityTier = 'background';
+
+  const visibleFileSet = new Set<File>();
+  const visibleKeySet = new Set<string>();
+  for (let i = 0; i < visibleFiles.length; i++) {
+    const f = visibleFiles[i];
+    if (f) {
+      visibleFileSet.add(f);
+      visibleKeySet.add(getFileDedupeKey(f));
     }
   }
-  for (let i = 0; i < photoThumbQueue.length; i++) {
-    const q = photoThumbQueue[i];
-    if (q.priorityTier === 'visible' && !visibleFileSet.has(q.file)) {
-      q.priorityTier = 'background';
+
+  const activeKey = activeFile ? getFileDedupeKey(activeFile) : '';
+  const hoveredKey = hoveredFile ? getFileDedupeKey(hoveredFile) : '';
+
+  const isFileMatch = (qFile: File, targetFile?: File | null, targetKey?: string): boolean => {
+    if (!targetFile) return false;
+    return qFile === targetFile || (Boolean(targetKey) && getFileDedupeKey(qFile) === targetKey);
+  };
+
+  const syncQueue = (queue: QueuedThumbTask[]): boolean => {
+    let promoted = false;
+    for (let i = 0; i < queue.length; i++) {
+      const q = queue[i];
+      const isHovered = isFileMatch(q.file, hoveredFile, hoveredKey);
+      const isActive = isFileMatch(q.file, activeFile, activeKey);
+      const isVisible = visibleFileSet.has(q.file) || visibleKeySet.has(getFileDedupeKey(q.file));
+
+      if (q.priorityTier === 'immediate') {
+        if (!isHovered && !isActive) {
+          q.priorityTier = isVisible ? 'visible' : 'background';
+        }
+      } else if (q.priorityTier === 'visible') {
+        if (isHovered) {
+          q.priorityTier = 'immediate';
+          promoted = true;
+        } else if (!isVisible && !isActive) {
+          q.priorityTier = 'background';
+        }
+      } else if (q.priorityTier === 'background') {
+        if (isHovered) {
+          q.priorityTier = 'immediate';
+          promoted = true;
+        } else if (isVisible || isActive) {
+          q.priorityTier = 'visible';
+          promoted = true;
+        }
+      }
     }
-  }
+    return promoted;
+  };
+
+  const vPromoted = syncQueue(videoThumbQueue);
+  const pPromoted = syncQueue(photoThumbQueue);
+  if (vPromoted) pumpVideoThumbQueue();
+  if (pPromoted) pumpPhotoThumbQueue();
 };
 
 export const pumpVideoThumbQueue = () => {
@@ -1540,6 +1700,7 @@ export const generateMultipleThumbsForFile = async (
   video.muted = true;
   video.playsInline = true;
   video.preload = 'auto';
+  applyMediaCorsForUrl(video, url);
   video.src = url;
 
   const canvas = document.createElement('canvas');
@@ -1558,7 +1719,11 @@ export const generateMultipleThumbsForFile = async (
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         return canvas.toDataURL('image/jpeg', quality);
       }
-    } catch (e) {}
+    } catch (e) {
+      if (isCanvasSecurityError(e)) {
+        emitPerfSpan("ERROR", `zoomThumb SecurityError on cross-origin canvas export`);
+      }
+    }
     return '';
   };
 
@@ -1765,13 +1930,17 @@ export const processFilmstripQueue = async () => {
 
   // Check if the currently visible active video still needs its filmstrip (Priority 2)
   const activeFile = ThumbnailPrioritization.activeVideo?.file;
+  const activeFileKey = activeFile ? getFileDedupeKey(activeFile) : '';
   const canRunActiveFilmstrip =
     ThumbnailPrioritization.activeFilmstripVisible !== false &&
     Boolean(activeFile) &&
     !isActiveVideoFilmstripHeldOff();
 
+  const isMatchesActiveItem = (item: FilmstripQueueItem) =>
+    Boolean(activeFile) && (item.file === activeFile || item.fileKey === activeFileKey);
+
   const hasActiveVideoWaiting = canRunActiveFilmstrip &&
-    filmstripQueue.some((item) => item.file === activeFile);
+    filmstripQueue.some((item) => isMatchesActiveItem(item));
 
   // Stop non-active/adjacent filmstrips whenever user moves mouse (< 500ms idle), hovers, plays, or holds off
   if (!hasActiveVideoWaiting && shouldPauseNonActiveFilmstrips()) {
@@ -1814,11 +1983,12 @@ export const processFilmstripQueue = async () => {
       }
 
       const activeVidFile = ThumbnailPrioritization.activeVideo?.file;
+      const activeVidFileKey = activeVidFile ? getFileDedupeKey(activeVidFile) : '';
       const activeBarVisible = ThumbnailPrioritization.activeFilmstripVisible !== false;
       const focus = getGlobalFocusTime();
       filmstripQueue.sort((a, b) => {
-        const aIsActive = activeBarVisible && activeVidFile ? a.file === activeVidFile : false;
-        const bIsActive = activeBarVisible && activeVidFile ? b.file === activeVidFile : false;
+        const aIsActive = activeBarVisible && activeVidFile ? (a.file === activeVidFile || a.fileKey === activeVidFileKey) : false;
+        const bIsActive = activeBarVisible && activeVidFile ? (b.file === activeVidFile || b.fileKey === activeVidFileKey) : false;
         if (aIsActive !== bIsActive) return aIsActive ? -1 : 1;
         if (a.isHighPriority !== b.isHighPriority) return a.isHighPriority ? -1 : 1;
         return Math.abs(a.focusTime - focus) - Math.abs(b.focusTime - focus);
@@ -1826,7 +1996,7 @@ export const processFilmstripQueue = async () => {
 
       const nextCandidate = filmstripQueue[0];
       if (!nextCandidate) break;
-      const nextIsActive = activeBarVisible && activeVidFile ? nextCandidate.file === activeVidFile : false;
+      const nextIsActive = activeBarVisible && activeVidFile ? (nextCandidate.file === activeVidFile || nextCandidate.fileKey === activeVidFileKey) : false;
 
       if (nextIsActive) {
         if (isActiveVideoFilmstripHeldOff()) {
@@ -1849,7 +2019,8 @@ export const processFilmstripQueue = async () => {
         const shouldAbortTask = () => {
           if (isBackgroundProcessingPaused()) return true;
           const curActiveFile = ThumbnailPrioritization.activeVideo?.file;
-          const isCurActive = ThumbnailPrioritization.activeFilmstripVisible !== false && curActiveFile && file === curActiveFile;
+          const curActiveKey = curActiveFile ? getFileDedupeKey(curActiveFile) : '';
+          const isCurActive = ThumbnailPrioritization.activeFilmstripVisible !== false && curActiveFile && (file === curActiveFile || fileKey === curActiveKey);
           if (isCurActive) {
             return isActiveVideoFilmstripHeldOff() || ThumbnailPrioritization.isScrubbing;
           }
@@ -1910,7 +2081,9 @@ export const resetBackgroundProcessingPaused = (): void => {
 
 export interface RuntimeResourceSnapshot {
   thumbnailCacheSize: number;
+  validThumbnailCount: number;
   filmstripCacheSize: number;
+  validFilmstripCount: number;
   thumbnailStageSize: number;
   thumbnailFailCountSize: number;
   metadataCacheSize: number;
@@ -1933,30 +2106,42 @@ export interface RuntimeResourceSnapshot {
   activeVideoId: string | null;
 }
 
-export const getRuntimeResourceSnapshot = (): RuntimeResourceSnapshot => ({
-  thumbnailCacheSize: thumbnailCache.size,
-  filmstripCacheSize: filmstripCache.size,
-  thumbnailStageSize: thumbnailStageMap.size,
-  thumbnailFailCountSize: thumbnailFailCountMap.size,
-  metadataCacheSize: memoryMetadataCache.size,
-  videoThumbQueueLen: videoThumbQueue.length,
-  photoThumbQueueLen: photoThumbQueue.length,
-  filmstripQueueLen: filmstripQueue.length,
-  videoThumbInFlightSize: videoThumbInFlight.size,
-  filmstripInFlightSize: filmstripInFlightPromises.size,
-  activeVideoThumbDecoders,
-  activePhotoThumbDecoders,
-  activeFilmstripWorkers,
-  isBackgroundPaused: isBackgroundProcessingPaused(),
-  isUiBusy: isUiBusy(),
-  isMouseMoving: isMouseMoving(),
-  mouseIdleRemainingMs: Math.round(getMouseIdleRemainingMs()),
-  isPlaying: ThumbnailPrioritization.isPlaying,
-  isScrubbing: ThumbnailPrioritization.isScrubbing,
-  visibleVideosCount: ThumbnailPrioritization.visibleVideos?.length || 0,
-  userPriorityIdsCount: ThumbnailPrioritization.userPriorityIds.size,
-  activeVideoId: ThumbnailPrioritization.activeVideo?.id || null,
-});
+export const getRuntimeResourceSnapshot = (): RuntimeResourceSnapshot => {
+  let validThumbs = 0;
+  for (const url of thumbnailCache.values()) {
+    if (url && url !== 'error' && url.length > 20) validThumbs++;
+  }
+  let validFilmstrips = 0;
+  for (const url of filmstripCache.values()) {
+    if (url && url !== 'error' && url.length > 20) validFilmstrips++;
+  }
+  return {
+    thumbnailCacheSize: thumbnailCache.size,
+    validThumbnailCount: validThumbs,
+    filmstripCacheSize: filmstripCache.size,
+    validFilmstripCount: validFilmstrips,
+    thumbnailStageSize: thumbnailStageMap.size,
+    thumbnailFailCountSize: thumbnailFailCountMap.size,
+    metadataCacheSize: memoryMetadataCache.size,
+    videoThumbQueueLen: videoThumbQueue.length,
+    photoThumbQueueLen: photoThumbQueue.length,
+    filmstripQueueLen: filmstripQueue.length,
+    videoThumbInFlightSize: videoThumbInFlight.size,
+    filmstripInFlightSize: filmstripInFlightPromises.size,
+    activeVideoThumbDecoders,
+    activePhotoThumbDecoders,
+    activeFilmstripWorkers,
+    isBackgroundPaused: isBackgroundProcessingPaused(),
+    isUiBusy: isUiBusy(),
+    isMouseMoving: isMouseMoving(),
+    mouseIdleRemainingMs: Math.round(getMouseIdleRemainingMs()),
+    isPlaying: ThumbnailPrioritization.isPlaying,
+    isScrubbing: ThumbnailPrioritization.isScrubbing,
+    visibleVideosCount: ThumbnailPrioritization.visibleVideos?.length || 0,
+    userPriorityIdsCount: ThumbnailPrioritization.userPriorityIds.size,
+    activeVideoId: ThumbnailPrioritization.activeVideo?.id || null,
+  };
+};
 
 export const clearAllBackgroundMediaQueuesAndCaches = (options?: { clearCaches?: boolean }) => {
   const clearCaches = options?.clearCaches !== false;
@@ -2015,6 +2200,7 @@ export const clearAllBackgroundMediaQueuesAndCaches = (options?: { clearCaches?:
     thumbnailStageMap.clear();
     thumbnailFailCountMap.clear();
     filmstripCache.clear();
+    filmstripFailCountMap.clear();
     invalidateThumbnailCount();
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("thumbnail_count_change", { detail: 0 }));
@@ -2034,9 +2220,11 @@ export const generateFilmstrip = (
 ): Promise<string> => {
   if (!file) return Promise.resolve('');
   const activeBarVisible = ThumbnailPrioritization.activeFilmstripVisible !== false;
-  const highPrio = activeBarVisible && (isHighPriority || (ThumbnailPrioritization.activeVideo?.file === file));
-  const frames = Math.min(10, Math.max(4, requestedFrames || 6));
+  const activeFile = ThumbnailPrioritization.activeVideo?.file;
   const fileKey = getFileDedupeKey(file);
+  const matchesActive = Boolean(activeFile) && (file === activeFile || getFileDedupeKey(activeFile) === fileKey);
+  const highPrio = activeBarVisible && (isHighPriority || matchesActive);
+  const frames = Math.min(10, Math.max(4, requestedFrames || 6));
 
   const existingPromise = filmstripInFlightPromises.get(fileKey);
   if (existingPromise) {
@@ -2074,38 +2262,27 @@ export const generateFilmstrip = (
   return p;
 };
 
-const doGenerateFilmstrip = (
+const attemptGenerateFilmstrip = (
   file: File,
-  frames: number = 6,
+  url: string,
+  frames: number,
   reportError?: (error: string) => void,
   shouldAbort?: () => boolean,
   onPreempted?: () => void
-): Promise<string> => {
+): Promise<{ dataUrl: string; shouldRetryBlob: boolean }> => {
   return new Promise((resolve) => {
-    if (isPhoto(file)) {
-      generateThumb(file, 1, undefined, 'visible').then(resolve).catch(() => resolve(''));
-      return;
-    }
     if (shouldAbort && shouldAbort()) {
       onPreempted?.();
-      resolve('');
+      revokePlayableMediaUrl(url);
+      resolve({ dataUrl: '', shouldRetryBlob: false });
       return;
     }
-    let url = '';
-    try {
-      url = createPlayableMediaUrl(file) || '';
-    } catch (e) {
-      resolve('');
-      return;
-    }
-    if (!url) {
-      resolve('');
-      return;
-    }
+
     const video = document.createElement('video');
     video.muted = true;
     video.playsInline = true;
     video.preload = 'metadata';
+    applyMediaCorsForUrl(video, url);
     video.src = url;
 
     let isCleanedUp = false;
@@ -2128,7 +2305,7 @@ const doGenerateFilmstrip = (
     const overallTimeout = setTimeout(() => {
       reportError?.("Filmstrip generation timed out");
       cleanup();
-      resolve('');
+      resolve({ dataUrl: '', shouldRetryBlob: false });
     }, 15000);
 
     const resetSeekTimer = (frameIdx: number, targetTime: number) => {
@@ -2137,7 +2314,7 @@ const doGenerateFilmstrip = (
         reportError?.(`Seek stall: Video failed to seek to frame ${frameIdx + 1}/${frames} (${targetTime.toFixed(1)}s) within 5s`);
         clearTimeout(overallTimeout);
         cleanup();
-        resolve('');
+        resolve({ dataUrl: '', shouldRetryBlob: false });
       }, 5000);
     };
 
@@ -2151,10 +2328,13 @@ const doGenerateFilmstrip = (
         else if (err.code === 4) errorMsg = "MEDIA_ERR_SRC_NOT_SUPPORTED: Format/codec (e.g. H.265/HEVC) is not natively supported by this browser";
         if (err.message) errorMsg += ` (${err.message})`;
       }
-      reportError?.(errorMsg);
+      const nonBlob = !url.startsWith('blob:') && !url.startsWith('data:');
+      if (!nonBlob) {
+        reportError?.(errorMsg);
+      }
       clearTimeout(overallTimeout);
       cleanup();
-      resolve('');
+      resolve({ dataUrl: '', shouldRetryBlob: nonBlob });
     };
 
     video.onerror = handleVideoError;
@@ -2164,7 +2344,7 @@ const doGenerateFilmstrip = (
         reportError?.("Video loaded with zero or invalid duration");
         clearTimeout(overallTimeout);
         cleanup();
-        resolve('');
+        resolve({ dataUrl: '', shouldRetryBlob: false });
         return;
       }
 
@@ -2172,7 +2352,7 @@ const doGenerateFilmstrip = (
         onPreempted?.();
         clearTimeout(overallTimeout);
         cleanup();
-        resolve('');
+        resolve({ dataUrl: '', shouldRetryBlob: false });
         return;
       }
 
@@ -2187,12 +2367,12 @@ const doGenerateFilmstrip = (
         actualFrames = Math.min(frames, 10);
       }
       actualFrames = Math.max(4, actualFrames);
-      
+
       const canvas = document.createElement('canvas');
       // 320px per frame balances crisp scrub-bar detail with fast CPU/GPU decode & JPEG encode
       const frameWidth = 320;
       const frameHeight = Math.round(((video.videoHeight || 360) / (video.videoWidth || 640)) * frameWidth) || 180;
-      
+
       canvas.width = frameWidth * actualFrames;
       canvas.height = frameHeight;
       const ctx = canvas.getContext('2d');
@@ -2200,17 +2380,17 @@ const doGenerateFilmstrip = (
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'medium';
       }
-      
+
       let currentFrame = 0;
       const timestamps = Array.from({ length: actualFrames }, (_, i) => (video.duration / actualFrames) * (i + 0.5));
-      
+
       const advanceSeek = () => {
         if (isCleanedUp) return;
         if (shouldAbort && shouldAbort()) {
           onPreempted?.();
           clearTimeout(overallTimeout);
           cleanup();
-          resolve('');
+          resolve({ dataUrl: '', shouldRetryBlob: false });
           return;
         }
         // Cooperative pause while user is dragging/clicking so playback & UI remain responsive
@@ -2221,7 +2401,7 @@ const doGenerateFilmstrip = (
             onPreempted?.();
             clearTimeout(overallTimeout);
             cleanup();
-            resolve('');
+            resolve({ dataUrl: '', shouldRetryBlob: false });
             return;
           }
           if (isUiBusy()) {
@@ -2237,24 +2417,83 @@ const doGenerateFilmstrip = (
         if (isCleanedUp) return;
         if (seekTimer) clearTimeout(seekTimer);
         if (ctx) {
-          ctx.drawImage(video, currentFrame * frameWidth, 0, frameWidth, frameHeight);
+          try {
+            ctx.drawImage(video, currentFrame * frameWidth, 0, frameWidth, frameHeight);
+          } catch {}
         }
         currentFrame++;
-        
+
         if (currentFrame < actualFrames) {
           advanceSeek();
         } else {
           clearTimeout(overallTimeout);
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-          resolve(dataUrl);
-          cleanup();
+          try {
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+            cleanup();
+            resolve({ dataUrl, shouldRetryBlob: false });
+          } catch (err: any) {
+            const secErr = isCanvasSecurityError(err);
+            if (secErr) {
+              emitPerfSpan("ERROR", `filmstrip SecurityError on cross-origin canvas export`);
+            }
+            if (!secErr || url.startsWith('blob:')) {
+              reportError?.(err?.message || "Failed to export filmstrip canvas");
+            }
+            cleanup();
+            resolve({ dataUrl: '', shouldRetryBlob: secErr && !url.startsWith('blob:') });
+          }
         }
       };
-      
+
       resetSeekTimer(0, timestamps[0]);
       video.currentTime = timestamps[0];
     };
   });
+};
+
+const doGenerateFilmstrip = async (
+  file: File,
+  frames: number = 6,
+  reportError?: (error: string) => void,
+  shouldAbort?: () => boolean,
+  onPreempted?: () => void
+): Promise<string> => {
+  if (isPhoto(file)) {
+    try {
+      return await generateThumb(file, 1, undefined, 'visible');
+    } catch {
+      return '';
+    }
+  }
+  if (shouldAbort && shouldAbort()) {
+    onPreempted?.();
+    return '';
+  }
+
+  let url = '';
+  try {
+    url = createPlayableMediaUrl(file) || '';
+  } catch {
+    url = '';
+  }
+  if (url) {
+    const first = await attemptGenerateFilmstrip(file, url, frames, reportError, shouldAbort, onPreempted);
+    if (first.dataUrl) return first.dataUrl;
+    if (!first.shouldRetryBlob) return '';
+  }
+
+  if (shouldAbort && shouldAbort()) {
+    onPreempted?.();
+    return '';
+  }
+
+  const blobUrl = await createBlobMediaUrlFallback(file, 150 * 1024 * 1024);
+  if (!blobUrl) {
+    reportError?.("Cross-origin filmstrip export blocked and file exceeds safe fallback buffer");
+    return '';
+  }
+  const second = await attemptGenerateFilmstrip(file, blobUrl, frames, reportError, shouldAbort, onPreempted);
+  return second.dataUrl || '';
 };
 
 export const sanitizeFileName = (name: string): string => {

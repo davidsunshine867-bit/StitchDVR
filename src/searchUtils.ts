@@ -1,5 +1,5 @@
 import { VideoFile } from "./types";
-import { safeLocalStorage, isPhoto, createPlayableMediaUrl, revokePlayableMediaUrl, formatDuration } from "./utils";
+import { safeLocalStorage, isPhoto, createPlayableMediaUrl, revokePlayableMediaUrl, applyMediaCorsForUrl, formatDuration } from "./utils";
 
 export interface SearchScope {
   includeFolders: boolean;
@@ -1259,16 +1259,21 @@ class SafeSearchThumbnailQueue {
           return;
         }
         const img = new Image();
+        applyMediaCorsForUrl(img, url);
         img.onload = () => {
-          const canvas = document.createElement("canvas");
-          canvas.width = 240;
-          canvas.height = (img.height / (img.width || 1)) * 240 || 135;
-          const ctx = canvas.getContext("2d");
-          if (ctx) {
-            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-            const dataUrl = canvas.toDataURL("image/jpeg", 0.88);
-            task.resolve(dataUrl);
-          } else {
+          try {
+            const canvas = document.createElement("canvas");
+            canvas.width = 240;
+            canvas.height = (img.height / (img.width || 1)) * 240 || 135;
+            const ctx = canvas.getContext("2d");
+            if (ctx) {
+              ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+              const dataUrl = canvas.toDataURL("image/jpeg", 0.88);
+              task.resolve(dataUrl);
+            } else {
+              task.resolve("");
+            }
+          } catch {
             task.resolve("");
           }
           revokePlayableMediaUrl(url);
@@ -1349,6 +1354,7 @@ class SafeSearchThumbnailQueue {
         this.processNext();
       };
 
+      applyMediaCorsForUrl(vEl, url);
       vEl.src = url;
     } catch {
       task.resolve("");
