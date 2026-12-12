@@ -1391,4 +1391,28 @@ html.stitch-fullscreen-cursor-none * {
   cursor: none !important;
 }
 
+/* Force cursor visible whenever system/timeout modals are open, even if background scrub bars are hidden */
+html.stitch-modal-cursor-visible,
+html.stitch-modal-cursor-visible body,
+html.stitch-modal-cursor-visible .stitch-force-cursor,
+html.stitch-modal-cursor-visible .stitch-force-cursor *,
+.stitch-force-cursor,
+.stitch-force-cursor * {
+  cursor: auto !important;
+}
+
+.stitch-force-cursor button,
+.stitch-force-cursor [role="button"],
+.stitch-force-cursor a,
+.stitch-force-cursor select,
+.stitch-force-cursor label {
+  cursor: pointer !important;
+}
+
+.stitch-force-cursor input[type="text"],
+.stitch-force-cursor input[type="number"] {
+  cursor: text !important;
+}
+
+
 

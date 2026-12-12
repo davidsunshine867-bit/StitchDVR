@@ -22,7 +22,9 @@ import {
   isUiBusy,
   isMouseMoving,
   getMouseIdleRemainingMs,
-  MOUSE_IDLE_HALT_MS,
+  getThumbIdleConfig,
+  MOUSE_IDLE_EVENT,
+  THUMB_IDLE_CONFIG_EVENT,
   isBackgroundProcessingPaused,
   invalidateThumbnailCount,
 } from '../utils';
@@ -123,7 +125,16 @@ function pumpThumbQueue() {
     return;
   }
 
-  const maxWorkers = isMouseMoving(MOUSE_IDLE_HALT_MS) ? 1 : MAX_CONCURRENT_THUMB_JOBS;
+  const idleCfg = getThumbIdleConfig();
+  const mouseMoving = idleCfg.mouseIdleHaltEnabled && isMouseMoving(idleCfg.mouseIdleDelayMs);
+  if (mouseMoving && idleCfg.pauseVisibleDuringMouseMove) {
+    scheduleThumbQueueRetry(Math.max(40, getMouseIdleRemainingMs(idleCfg.mouseIdleDelayMs) + 15));
+    return;
+  }
+
+  const maxWorkers = mouseMoving
+    ? 1
+    : Math.max(1, Math.min(4, idleCfg.visibleThumbConcurrency || MAX_CONCURRENT_THUMB_JOBS));
   while (activeThumbJobs < maxWorkers && thumbQueue.length > 0) {
     // When video playback is active, allow photos cleanly but keep video thumbnail decoding paused
     let bestIdx = -1;
@@ -180,6 +191,12 @@ if (typeof window !== 'undefined') {
       pumpThumbQueue();
     }
   }) as EventListener);
+  window.addEventListener(MOUSE_IDLE_EVENT, () => {
+    if (thumbQueue.length > 0) pumpThumbQueue();
+  });
+  window.addEventListener(THUMB_IDLE_CONFIG_EVENT, () => {
+    if (thumbQueue.length > 0) pumpThumbQueue();
+  });
 }
 
 let priorityCounter = 1;
@@ -449,11 +466,12 @@ const ThumbnailCard: React.FC<ThumbnailCardProps> = React.memo(
         return;
       }
       const triggerHoverStrip = () => {
+        const idleCfg = getThumbIdleConfig();
         if (!video.file || isBackgroundProcessingPaused() || (ThumbnailPrioritization.isPlaying && !isActivePlaying)) return;
-        if (!isActivePlaying && (isUiBusy() || isMouseMoving(MOUSE_IDLE_HALT_MS))) {
+        if (!isActivePlaying && (isUiBusy() || (idleCfg.mouseIdleHaltEnabled && isMouseMoving(idleCfg.mouseIdleDelayMs)))) {
           hoverTimerRef.current = window.setTimeout(
             triggerHoverStrip,
-            Math.max(80, getMouseIdleRemainingMs(MOUSE_IDLE_HALT_MS) + 25),
+            Math.max(80, getMouseIdleRemainingMs(idleCfg.mouseIdleDelayMs) + 25),
           );
           return;
         }
@@ -468,7 +486,8 @@ const ThumbnailCard: React.FC<ThumbnailCardProps> = React.memo(
           })
           .catch(() => {});
       };
-      hoverTimerRef.current = window.setTimeout(triggerHoverStrip, MOUSE_IDLE_HALT_MS);
+      const initialIdleDelay = Math.max(120, getThumbIdleConfig().mouseIdleDelayMs);
+      hoverTimerRef.current = window.setTimeout(triggerHoverStrip, initialIdleDelay);
     };
 
     const handleMouseLeave = () => {

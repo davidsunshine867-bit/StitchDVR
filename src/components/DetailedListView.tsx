@@ -18,7 +18,8 @@ import {
   isUiBusy,
   isMouseMoving,
   getMouseIdleRemainingMs,
-  MOUSE_IDLE_HALT_MS,
+  MOUSE_IDLE_EVENT,
+  THUMB_IDLE_CONFIG_EVENT,
   isBackgroundProcessingPaused,
 } from '../utils';
 import {
@@ -183,8 +184,8 @@ const FileFilmstripBar: React.FC<FileFilmstripBarProps> = ({
       if (!isPic && isActivelyPlayingOther) {
         return;
       }
-      if (!isPic && (isUiBusy() || isMouseMoving(MOUSE_IDLE_HALT_MS))) {
-        scheduleRetry(Math.max(80, getMouseIdleRemainingMs(MOUSE_IDLE_HALT_MS) + 25));
+      if (!isPic && (isUiBusy() || isMouseMoving())) {
+        scheduleRetry(Math.max(80, getMouseIdleRemainingMs() + 25));
         return;
       }
 
@@ -221,8 +222,21 @@ const FileFilmstripBar: React.FC<FileFilmstripBarProps> = ({
     };
 
     attemptLoad();
+    const handleIdleWake = () => {
+      if (!cancelled) {
+        if (retryTimer !== null) {
+          clearTimeout(retryTimer);
+          retryTimer = null;
+        }
+        attemptLoad();
+      }
+    };
+    window.addEventListener(MOUSE_IDLE_EVENT, handleIdleWake);
+    window.addEventListener(THUMB_IDLE_CONFIG_EVENT, handleIdleWake);
     return () => {
       cancelled = true;
+      window.removeEventListener(MOUSE_IDLE_EVENT, handleIdleWake);
+      window.removeEventListener(THUMB_IDLE_CONFIG_EVENT, handleIdleWake);
       if (retryTimer !== null) {
         clearTimeout(retryTimer);
         retryTimer = null;

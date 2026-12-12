@@ -118,7 +118,9 @@ import {
   isUiBusy,
   isMouseMoving,
   getMouseIdleRemainingMs,
-  MOUSE_IDLE_HALT_MS,
+  getThumbIdleConfig,
+  MOUSE_IDLE_EVENT,
+  THUMB_IDLE_CONFIG_EVENT,
   isBackgroundProcessingPaused,
 } from "../utils";
 import { ThumbnailGeneratorModal } from "./ThumbnailGeneratorModal";
@@ -255,6 +257,7 @@ interface UnifiedPlayerProps {
   }) => void;
   daypartFilter?: DaypartFilter;
   onClearDaypartFilter?: () => void;
+  isSystemModalOpen?: boolean;
 }
 
 function EditableText({
@@ -459,6 +462,7 @@ export default function UnifiedPlayer({
   onFlagPlaybackProgressChange,
   daypartFilter = "all",
   onClearDaypartFilter,
+  isSystemModalOpen = false,
 }: UnifiedPlayerProps) {
   const [searchInput, setSearchInput] = useState(searchQuery);
   const [isNewFlagModalOpen, setIsNewFlagModalOpen] = useState(false);
@@ -3352,6 +3356,23 @@ export default function UnifiedPlayer({
     renderableContinuousBlocksRef.current = renderableContinuousBlocks;
   }, [renderableContinuousBlocks]);
 
+  const renderableGlobalBlocksRef = useRef(renderableGlobalBlocks);
+  useEffect(() => {
+    renderableGlobalBlocksRef.current = renderableGlobalBlocks;
+  }, [renderableGlobalBlocks]);
+
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
+
+  const coreTimelineConstructionRef = useRef(coreTimelineConstruction);
+  coreTimelineConstructionRef.current = coreTimelineConstruction;
+
+  const scrubBarModeRef = useRef(scrubBarMode);
+  scrubBarModeRef.current = scrubBarMode;
+
+  const continuousTotalContigRef = useRef(continuousMap.totalContig);
+  continuousTotalContigRef.current = continuousMap.totalContig;
+
   const handleStartRegenerateModal = useCallback((targetVideo: any, block?: any) => {
     const realVid = resolveVideoFile(targetVideo);
     if (realVid) {
@@ -3519,6 +3540,16 @@ export default function UnifiedPlayer({
       return;
     }
 
+    // Defer starting queued visible decode while actively moving mouse if configured
+    const idleCfg = getThumbIdleConfig();
+    if (
+      idleCfg.mouseIdleHaltEnabled &&
+      idleCfg.pauseVisibleDuringMouseMove &&
+      isMouseMoving(idleCfg.mouseIdleDelayMs)
+    ) {
+      return;
+    }
+
     generatingThumbIdsRef.current.add(targetId);
     if (b.id) generatingThumbIdsRef.current.add(b.id);
 
@@ -3624,12 +3655,59 @@ export default function UnifiedPlayer({
   const zoomRebuildTimerRefHook = true;
   void zoomRebuildTimerRefHook;
 
+  const sweepVisibleThumbnails = useCallback(() => {
+    const idleCfg = getThumbIdleConfig();
+    if (!isActiveRef.current || !coreTimelineConstructionRef.current) return;
+    if (isPlayingRef.current || scrubStateRef.current !== null || isBackgroundProcessingPaused()) return;
+    if (!idleCfg.prioritizeVisibleOnIdle) return;
+    if (
+      idleCfg.mouseIdleHaltEnabled &&
+      idleCfg.pauseVisibleDuringMouseMove &&
+      isMouseMoving(idleCfg.mouseIdleDelayMs)
+    ) {
+      return;
+    }
+
+    const mode = scrubBarModeRef.current;
+    const isContinuousVisible = mode !== "basic" && continuousTotalContigRef.current > 0;
+    const isGlobalVisible = mode === "detailed" || mode === "advanced";
+
+    if (isContinuousVisible) {
+      renderableContinuousBlocksRef.current.forEach((b) => {
+        ensureBlockThumbnail(b);
+      });
+    }
+    if (isGlobalVisible) {
+      renderableGlobalBlocksRef.current.forEach((b) => {
+        if ((b.widthPct ?? 0) >= 5) {
+          ensureBlockThumbnail(b);
+        }
+      });
+    }
+    if (activeVideoRef.current) {
+      ensureBlockThumbnail(activeVideoRef.current);
+    }
+    pumpVideoThumbQueue();
+  }, [ensureBlockThumbnail]);
+
+  useEffect(() => {
+    const handleIdleOrConfigChange = () => {
+      sweepVisibleThumbnails();
+    };
+    window.addEventListener(MOUSE_IDLE_EVENT, handleIdleOrConfigChange);
+    window.addEventListener(THUMB_IDLE_CONFIG_EVENT, handleIdleOrConfigChange);
+    return () => {
+      window.removeEventListener(MOUSE_IDLE_EVENT, handleIdleOrConfigChange);
+      window.removeEventListener(THUMB_IDLE_CONFIG_EVENT, handleIdleOrConfigChange);
+    };
+  }, [sweepVisibleThumbnails]);
+
   // Synchronize prioritization queues strictly for rendered/visible bars:
   useEffect(() => {
+    const timelineActive = Boolean(isActive && coreTimelineConstruction);
     const scrubBarsHiddenNow =
-      !isActive ||
+      !timelineActive ||
       isPlayerLocked ||
-      !coreTimelineConstruction ||
       (!isMobileView && !isScrubBarPinned && !isMouseMovingFullscreen && scrubState === null && !isDraggingLowerPanel && activeGripResize === null && !isGrowthChartOverlayOpen && !hasActivePlayerMenuStateFallback());
 
     function hasActivePlayerMenuStateFallback() {
@@ -3651,7 +3729,7 @@ export default function UnifiedPlayer({
     const activeFilmstripShown = !scrubBarsHiddenNow && (scrubBarMode === "detailed" || scrubBarMode === "advanced" || scrubBarMode === "compact" || scrubBarMode === "minimal");
     ThumbnailPrioritization.activeFilmstripVisible = activeFilmstripShown;
 
-    if (scrubBarsHiddenNow) {
+    if (!timelineActive) {
       ThumbnailPrioritization.visibleVideos = [];
       ThumbnailPrioritization.syncVisiblePriorityIds([]);
       syncQueuedVisibleThumbTiers([]);
@@ -3662,6 +3740,13 @@ export default function UnifiedPlayer({
       }
       return;
     }
+
+    const idleCfg = getThumbIdleConfig();
+    const canEnsureVisibleNow =
+      !isPlaying &&
+      scrubStateRef.current === null &&
+      !isBackgroundProcessingPaused() &&
+      !(idleCfg.mouseIdleHaltEnabled && idleCfg.pauseVisibleDuringMouseMove && isMouseMoving(idleCfg.mouseIdleDelayMs));
 
     const visibleMap = new Map<string, any>();
     const visiblePriorityIds = new Set<string>();
@@ -3678,7 +3763,7 @@ export default function UnifiedPlayer({
         if (b.originalId) visiblePriorityIds.add(b.originalId);
         const f = b.file || b.originalVideo?.file || b.clusterVideos?.[0]?.file;
         if (f) visibleFiles.push(f);
-        if (!isPlaying && scrubStateRef.current === null && !isBackgroundProcessingPaused()) {
+        if (canEnsureVisibleNow) {
           ensureBlockThumbnail(b);
         }
       });
@@ -3695,7 +3780,7 @@ export default function UnifiedPlayer({
           if (b.originalId) visiblePriorityIds.add(b.originalId);
           const f = b.file || b.originalVideo?.file || b.clusterVideos?.[0]?.file;
           if (f) visibleFiles.push(f);
-          if (!isPlaying && scrubStateRef.current === null && !isBackgroundProcessingPaused()) {
+          if (canEnsureVisibleNow) {
             ensureBlockThumbnail(b);
           }
         }
@@ -5716,6 +5801,7 @@ export default function UnifiedPlayer({
     contextMenu !== null ||
     showCastDashboard ||
     showLockSetupModal ||
+    regenModalVideo !== null ||
     isClockMenuOpen ||
     isAgeClockMenuOpen ||
     isStopwatchMenuOpen ||
@@ -5735,17 +5821,17 @@ export default function UnifiedPlayer({
     !isGrowthChartOverlayOpen &&
     !hasActivePlayerMenu;
 
-  const shouldHideCursor = !isPlayerLocked && shouldAutoHideControls;
+  const shouldHideCursor = !isPlayerLocked && !isSystemModalOpen && shouldAutoHideControls;
 
   useEffect(() => {
     if (typeof document === "undefined") return;
     const hideFullscreenCursor =
-      isActive && shouldHideCursor && (isFullscreen || isFullWindow || isExpandedMode);
+      isActive && !isSystemModalOpen && shouldHideCursor && (isFullscreen || isFullWindow || isExpandedMode);
     document.documentElement.classList.toggle("stitch-fullscreen-cursor-none", hideFullscreenCursor);
     return () => {
       document.documentElement.classList.remove("stitch-fullscreen-cursor-none");
     };
-  }, [isActive, shouldHideCursor, isFullscreen, isFullWindow, isExpandedMode]);
+  }, [isActive, isSystemModalOpen, shouldHideCursor, isFullscreen, isFullWindow, isExpandedMode]);
 
   const registerPlayerActivity = useCallback(() => {
     if (isPlayerLocked) {
@@ -6037,7 +6123,7 @@ export default function UnifiedPlayer({
         safeLocalStorage.getItem("engine_task_cache_pruner_paused") === "true" ||
         ThumbnailPrioritization.isPlaying ||
         isUiBusy() ||
-        isMouseMoving(MOUSE_IDLE_HALT_MS)
+        isMouseMoving()
       ) {
         return;
       }
@@ -6363,8 +6449,8 @@ export default function UnifiedPlayer({
           const scheduleStreamProbe = (delayMs: number) => {
             probeDelayTimer = setTimeout(() => {
               if (currentVideoIdRef.current !== probeVidId) return;
-              if (scrubStateRef.current !== null || isWheelScrubbingActiveRef.current || isUiBusy() || isMouseMoving(MOUSE_IDLE_HALT_MS)) {
-                scheduleStreamProbe(Math.max(120, getMouseIdleRemainingMs(MOUSE_IDLE_HALT_MS) + 40));
+              if (scrubStateRef.current !== null || isWheelScrubbingActiveRef.current || isUiBusy() || isMouseMoving()) {
+                scheduleStreamProbe(Math.max(120, getMouseIdleRemainingMs() + 40));
                 return;
               }
               probeVideoStreamInfo(probeFile)
