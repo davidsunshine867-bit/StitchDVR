@@ -2927,6 +2927,7 @@ export default function App() {
 
   // Direct Playback of an Album's sub-timeline
   const handleOpenAlbum = async (album: Album, preservePos?: number | null): Promise<boolean> => {
+    const wasInAlbumsTab = viewMode === "albums";
     resetBackgroundProcessingPaused();
     setIsBackgroundPaused(false);
     // Clear any prior 500ms drive-access watchdog or error popup
@@ -3288,18 +3289,33 @@ export default function App() {
       
       startBackgroundRefiner(cached);
 
-      if (missingPhotosScan || missingVideosScan) {
-        const newlySelectedType = missingVideosScan && missingPhotosScan ? 'Videos & Photos' : missingVideosScan ? 'Videos' : 'Photos';
-        logTerminal(`[SCAN] Newly selected media type detected (${newlySelectedType}). Initiating scan for remaining media...`);
+      const shouldPresentAlbumLoading =
+        missingPhotosScan || missingVideosScan || !isSameAlbum || wasInAlbumsTab;
+      if (shouldPresentAlbumLoading) {
+        albumLoadOpenedAtRef.current = Date.now();
+        setTotalFoldersCount(cleanedDirs.length);
+        setScannedFilesCount(cached.length);
+        setScannedVideosCount(cached.filter((v) => !v.file.name.match(/\.(jpg|jpeg|png|heic|gif)$/i)).length);
+        setScannedPhotosCount(cached.filter((v) => Boolean(v.file.name.match(/\.(jpg|jpeg|png|heic|gif)$/i))).length);
+        setScannedBytesCount(cached.reduce((acc, v) => acc + (v.file?.size || 0), 0));
         setIsScanningDirs(true);
-        setScanningStatusText(`Scanning folder for newly selected media (${newlySelectedType})...`);
+        setIsGeekMetricsOpen(true);
         setIsScanningDirsMinimized(false);
+        if (missingPhotosScan || missingVideosScan) {
+          const newlySelectedType = missingVideosScan && missingPhotosScan ? 'Videos & Photos' : missingVideosScan ? 'Videos' : 'Photos';
+          logTerminal(`[SCAN] Newly selected media type detected (${newlySelectedType}). Initiating scan for remaining media...`);
+          setScanningStatusText(`Scanning folder for newly selected media (${newlySelectedType})...`);
+        } else {
+          setScanningStatusText(`Loading album "${cleanAlbum.name}"...`);
+        }
       }
       // We do NOT return here, we proceed to do a scan for new/missing media files
     } else {
-      // Set up massive UI scanning overlay
+      // Open unified album loading screen
+      albumLoadOpenedAtRef.current = Date.now();
       setHasClosedInitialConstruction(false);
       setIsScanningDirs(true);
+      setIsGeekMetricsOpen(true);
       setScanStartTime(Date.now());
       setTotalFoldersCount(album.directories.length);
       cancelScanRef.current = false;
@@ -3667,6 +3683,7 @@ export default function App() {
         isScanningDirsRef.current = false;
         setIsScanningDirs(false);
         setIsScanningDirsMinimized(false);
+        setIsGeekMetricsOpen(false);
         setProblemFolders(scanAccessErrors.map((e) => e.dir));
         setViewMode("albums");
       }
@@ -4419,20 +4436,35 @@ export default function App() {
   const [isScanning, setIsScanning] = useState(false);
   const [isScanningDirs, setIsScanningDirs] = useState(false);
   const isScanningDirsRef = useRef(false);
+  const albumLoadOpenedAtRef = useRef<number>(0);
+  const [isScanningDirsMinimized, setIsScanningDirsMinimized] = useState(false);
+  const [isGeekMetricsOpen, setIsGeekMetricsOpen] = useState(false);
 
   useEffect(() => {
     isScanningDirsRef.current = isScanningDirs;
-    if (isScanningDirs) {
+    if (isScanningDirs && !isScanningDirsMinimized) {
+      if (albumLoadOpenedAtRef.current === 0) {
+        albumLoadOpenedAtRef.current = Date.now();
+      }
       setIsGeekMetricsOpen(true);
     }
-  }, [isScanningDirs]);
+  }, [isScanningDirs, isScanningDirsMinimized]);
   const [scannedFoldersCount, setScannedFoldersCount] = useState(0);
   const [totalFoldersCount, setTotalFoldersCount] = useState(0);
   const [scannedBytesCount, setScannedBytesCount] = useState(0);
   const [scanStartTime, setScanStartTime] = useState<number | null>(null);
   const [scanTimeSeriesData, setScanTimeSeriesData] = useState<ScanTelemetrySample[]>([]);
   const [liveScannedMedia, setLiveScannedMedia] = useState<VideoFile[]>([]);
-  const [isGeekMetricsOpen, setIsGeekMetricsOpen] = useState(false);
+
+  useEffect(() => {
+    if (isGeekMetricsOpen) {
+      if (albumLoadOpenedAtRef.current === 0) {
+        albumLoadOpenedAtRef.current = Date.now();
+      }
+    } else {
+      albumLoadOpenedAtRef.current = 0;
+    }
+  }, [isGeekMetricsOpen]);
   const [currentScanDir, setCurrentScanDir] = useState("");
   const [problemFolders, setProblemFolders] = useState<string[]>([]);
   const [timeoutPrompts, setTimeoutPrompts] = useState<{
@@ -4446,7 +4478,6 @@ export default function App() {
   }[]>([]);
   const [timeoutCountdown, setTimeoutCountdown] = useState(20);
 
-  const [isScanningDirsMinimized, setIsScanningDirsMinimized] = useState(false);
   const cancelScanRef = useRef(false);
   const [showConstructionWarningModal, setShowConstructionWarningModal] = useState(false);
   const [timelineConstructionCompleteNotice, setTimelineConstructionCompleteNotice] = useState(false);
@@ -4456,6 +4487,7 @@ export default function App() {
   const handleConfirmBackgroundConstruction = () => {
     setShowConstructionWarningModal(false);
     setIsScanningDirsMinimized(true);
+    setIsGeekMetricsOpen(false);
     isFastBackgroundScanRef.current = true;
     hasPendingConstructionNoticeRef.current = true;
 
@@ -4480,6 +4512,7 @@ export default function App() {
     } else {
       setIsScanningDirs(false);
       setIsScanningDirsMinimized(false);
+      setIsGeekMetricsOpen(false);
     }
   };
 
@@ -4555,7 +4588,7 @@ export default function App() {
   const [scanningStatusText, setScanningStatusText] = useState("");
 
   const [autoCloseLoading, setAutoCloseLoading] = useState(() => {
-    return safeLocalStorage.getItem("stitch_dvr_auto_close_loading") !== "false";
+    return safeLocalStorage.getItem("stitch_dvr_auto_close_loading") === "true";
   });
 
   useEffect(() => {
@@ -4563,15 +4596,19 @@ export default function App() {
   }, [autoCloseLoading]);
 
   useEffect(() => {
-    if (isScanningDirs && scanProgressPercent >= 100 && autoCloseLoading) {
-      const timer = setTimeout(() => {
-        if (isScanningDirs && scanProgressPercent >= 100) {
-          setIsScanningDirs(false);
-        }
-      }, 700);
-      return () => clearTimeout(timer);
+    if (!isGeekMetricsOpen || scanProgressPercent < 100 || !autoCloseLoading || isScanningDirsMinimized) {
+      return;
     }
-  }, [isScanningDirs, scanProgressPercent, autoCloseLoading]);
+    const openedAt = albumLoadOpenedAtRef.current || Date.now();
+    const elapsed = Date.now() - openedAt;
+    const remaining = Math.max(0, 1000 - elapsed);
+    const timer = setTimeout(() => {
+      setIsGeekMetricsOpen(false);
+      setIsScanningDirs(false);
+      setIsScanningDirsMinimized(false);
+    }, remaining);
+    return () => clearTimeout(timer);
+  }, [isGeekMetricsOpen, scanProgressPercent, autoCloseLoading, isScanningDirsMinimized]);
 
   const [showInitialConstruction, setShowInitialConstruction] = useState(false);
   const showInitialConstructionRef = useRef(false);
@@ -5968,17 +6005,23 @@ export default function App() {
                   <Loader2 className="w-3 h-3 animate-spin" />
                   <span>Scanning Dirs ({scanProgressPercent}%) • {scanCompletionEstimate || "Estimating..."}</span>
                   <button
-                    onClick={() => setIsGeekMetricsOpen(true)}
+                    onClick={() => {
+                      setIsScanningDirsMinimized(false);
+                      setIsGeekMetricsOpen(true);
+                    }}
                     className="px-1.5 py-0.5 rounded bg-emerald-950/70 border border-emerald-600/60 text-emerald-300 hover:text-white text-[10px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
-                    title="Open Live Geek Metrics & Dual-Y Graph"
+                    title="Open Album Loading Details"
                   >
                     <Activity className="w-3 h-3 text-emerald-400 animate-pulse" />
                     <span>Details</span>
                   </button>
                   <button
-                    onClick={() => setIsScanningDirsMinimized(false)}
+                    onClick={() => {
+                      setIsScanningDirsMinimized(false);
+                      setIsGeekMetricsOpen(true);
+                    }}
                     className="p-0.5 hover:text-white transition-colors cursor-pointer ml-0.5"
-                    title="Expand Scanning Overlay"
+                    title="Expand Album Loading Window"
                   >
                     <Info className="w-3.5 h-3.5" />
                   </button>
@@ -6226,6 +6269,8 @@ export default function App() {
                 isMobileView={isMobileView}
                 setIsMobileView={setIsMobileView}
                 activeAlbumName={activeAlbum?.name || "None"}
+                autoCloseLoading={autoCloseLoading}
+                setAutoCloseLoading={setAutoCloseLoading}
                 onOpenDiagnostics={() => setIsDiagnosticsOpen(true)}
                 diagnosticCounts={diagnosticCounts}
                 thumbnailScale={thumbnailScale}
@@ -6555,178 +6600,9 @@ export default function App() {
         </div>
       )}
 
-      {/* Massive Scanning Overlay */}
-      {isScanningDirs && !isScanningDirsMinimized && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4">
-          <div className="bg-zinc-900 border border-zinc-800 p-8 rounded-xl max-w-4xl w-full min-h-[640px] h-[680px] shadow-2xl flex flex-col gap-6 resize overflow-hidden relative animate-in zoom-in-95 duration-150 ds-processing-modal">
-            {/* Close / Minimize Button in Top-Right */}
-            <button
-              type="button"
-              onClick={handleAttemptMinimizeScan}
-              className="absolute top-4 right-4 text-zinc-400 hover:text-white transition-colors cursor-pointer p-1.5 rounded-lg bg-zinc-800/30 hover:bg-zinc-800"
-              title="Continue Scanning in Background"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            {scanProgressPercent >= 100 ? (
-              <h3 className="text-xl font-bold text-emerald-400 flex items-center gap-3 shrink-0">
-                <div className="relative flex items-center justify-center w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 shadow-[0_0_15px_rgba(16,185,129,0.3)]">
-                  <Flag className="w-5 h-5 text-emerald-400 fill-emerald-400 animate-bounce" />
-                </div>
-                <span>100% Complete</span>
-                <span className="text-xs bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 px-3 py-1 rounded-full font-mono uppercase tracking-wider ml-auto flex items-center gap-1.5 shadow-lg shadow-emerald-950/50">
-                  🏁 Race Finish Line
-                </span>
-              </h3>
-            ) : (
-              <h3 className="text-xl font-medium text-white flex items-center gap-3 shrink-0">
-                <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
-                Scanning Directories...
-              </h3>
-            )}
-
-            {scanProgressPercent >= 100 && (
-              <div className="bg-gradient-to-r from-emerald-950/90 via-zinc-900 to-emerald-950/90 border border-emerald-500/50 p-4 rounded-xl flex items-center justify-between gap-4 shadow-[0_0_25px_rgba(16,185,129,0.2)] shrink-0">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-2xl shadow-[0_0_15px_rgba(16,185,129,0.3)]">
-                    🏁
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-bold text-emerald-300 tracking-wide uppercase flex items-center gap-2">
-                      <span>Race Finish Line</span>
-                      <span className="text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-1.5 py-0.2 rounded font-mono">100% DONE</span>
-                    </h4>
-                    <p className="text-xs text-zinc-300">All directory handles scanned, media cataloged, and timeline generated successfully.</p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsScanningDirs(false)}
-                  className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold rounded-lg text-xs transition-all shadow-lg shadow-emerald-500/25 shrink-0 cursor-pointer hover:scale-105 active:scale-95 flex items-center gap-1.5"
-                >
-                  <Check className="w-4 h-4 stroke-[3]" />
-                  <span>Done / View Timeline</span>
-                </button>
-              </div>
-            )}
-
-            <div className="space-y-2 shrink-0">
-              <div className="flex justify-between text-sm text-zinc-400 mb-1">
-                <span>
-                  Progress: {scannedFoldersCount} of {totalFoldersCount} folders • {scannedFilesCount.toLocaleString()} files
-                </span>
-                <span className={`font-mono font-bold ${scanProgressPercent >= 100 ? "text-emerald-400" : "text-blue-400"}`}>
-                  {scanProgressPercent}%
-                </span>
-              </div>
-              <div className="h-2.5 w-full bg-zinc-800 rounded-full overflow-hidden p-0.5 border border-zinc-700/50">
-                <div
-                  className={`h-full rounded-full transition-all duration-300 ${
-                    scanProgressPercent >= 100
-                      ? "bg-gradient-to-r from-emerald-500 to-teal-300 shadow-[0_0_12px_rgba(16,185,129,0.6)]"
-                      : "bg-blue-500"
-                  }`}
-                  style={{ width: `${scanProgressPercent}%` }}
-                />
-              </div>
-            </div>
-
-            <div className="bg-black/50 rounded-lg p-4 text-sm font-mono text-zinc-300 space-y-3 border border-zinc-800 flex-1 overflow-y-auto">
-              <div>
-                <span className="text-zinc-500 block mb-1">Current Dir:</span>{" "}
-                <div className="text-blue-400 break-all bg-black/40 p-2 rounded border border-zinc-800/50 min-h-[3rem]">
-                  {currentScanDir || "Preparing..."}
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <p>
-                  <span className="text-zinc-500 block mb-1">Videos Found:</span>{" "}
-                  <span className="text-white text-lg">
-                    {scannedVideosCount.toLocaleString()}
-                  </span>
-                </p>
-                <p>
-                  <span className="text-zinc-500 block mb-1">Photos Found:</span>{" "}
-                  <span className="text-white text-lg">
-                    {scannedPhotosCount.toLocaleString()}
-                  </span>
-                </p>
-              </div>
-              <p className="break-all pt-2 border-t border-zinc-800/50">
-                <span className="text-zinc-500">Current File:</span>{" "}
-                <span className="text-amber-400">{currentFileScanned || "..."}</span>
-              </p>
-              {scanStartTime &&
-                scanProgressPercent < 100 && (
-                  <p>
-                    <span className="text-zinc-500">Estimated Completion:</span>{" "}
-                    <span className="text-amber-400 font-mono font-semibold">
-                      {scanCompletionEstimate || formatETA(scanStartTime, scanProgressPercent)}
-                    </span>
-                  </p>
-                )}
-            </div>
-            
-            <div className="flex justify-between items-center gap-3 shrink-0">
-              <button
-                type="button"
-                onClick={() => setIsGeekMetricsOpen(true)}
-                className="px-4 py-2.5 bg-emerald-950/70 hover:bg-emerald-900/80 text-emerald-300 border border-emerald-600/50 rounded-lg text-sm font-semibold transition-all cursor-pointer shadow-lg shadow-emerald-950/40 flex items-center gap-2 hover:scale-[1.02] active:scale-95"
-                title="View scanning details & live progress graph"
-              >
-                <Activity className="w-4 h-4 text-emerald-400 animate-pulse" />
-                <span>Scanning Details</span>
-              </button>
-              <div className="flex items-center gap-2.5">
-                <label className="flex items-center gap-1.5 text-xs text-zinc-300 select-none cursor-pointer px-1">
-                  <input
-                    type="checkbox"
-                    checked={autoCloseLoading}
-                    onChange={(e) => setAutoCloseLoading(e.target.checked)}
-                    className="form-checkbox bg-zinc-900 border-zinc-700 text-emerald-500 rounded w-3.5 h-3.5 cursor-pointer"
-                  />
-                  <span>Auto Close when Complete</span>
-                </label>
-                {scanProgressPercent < 100 && (
-                  <button
-                    type="button"
-                    onClick={handleCancelAlbumScan}
-                    className="px-4 py-2.5 bg-red-950/50 hover:bg-red-900/60 text-red-300 hover:text-white border border-red-800/60 rounded-lg text-xs font-semibold transition-all cursor-pointer shadow-lg active:scale-95 flex items-center gap-1.5"
-                    title="Cancel loading album and keep player clean and empty"
-                  >
-                    <X className="w-4 h-4 text-red-400" />
-                    <span>Cancel Album Load</span>
-                  </button>
-                )}
-                {scanProgressPercent >= 100 ? (
-                  <button
-                    type="button"
-                    onClick={() => setIsScanningDirs(false)}
-                    className="px-6 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold rounded-lg text-xs transition-all shadow-lg shadow-emerald-500/20 flex items-center gap-2 hover:scale-[1.02] active:scale-95 text-center cursor-pointer"
-                  >
-                    <Check className="w-4 h-4 stroke-[3]" />
-                    <span>Close Window & Open Player</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleAttemptMinimizeScan}
-                    className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold transition-all cursor-pointer shadow-lg shadow-blue-600/20 flex flex-col items-center gap-0.5 hover:scale-[1.01] active:scale-95 text-center"
-                  >
-                    <span>Continue Scanning in Background</span>
-                    <span className="text-[10px] text-blue-200 font-normal">(Timeline is still being built, playback may not be smooth)</span>
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Timeline Construction Warning Modal (v22.4d) */}
       {showConstructionWarningModal && (
-        <div className="stitch-force-cursor fixed inset-0 z-[110] flex items-center justify-center bg-black/80 p-4 animate-in fade-in duration-150">
+        <div className="stitch-force-cursor fixed inset-0 z-[220] flex items-center justify-center bg-black/80 p-4 animate-in fade-in duration-150">
           <div className="bg-zinc-900 border border-amber-500/40 p-5 rounded-2xl max-w-sm w-full shadow-2xl flex flex-col gap-3.5 relative animate-in zoom-in-95 duration-150">
             <div className="flex items-start gap-3">
               <div className="p-2 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-400 shrink-0">
@@ -7552,11 +7428,18 @@ export default function App() {
         />
       )}
 
-      {/* Scan Geek Metrics Modal */}
+      {/* Unified Album Loading & Scanning Screen */}
       <ScanGeekMetricsModal
         isOpen={isGeekMetricsOpen}
-        onClose={() => setIsGeekMetricsOpen(false)}
+        onClose={() => {
+          setIsGeekMetricsOpen(false);
+          setIsScanningDirs(false);
+          setIsScanningDirsMinimized(false);
+        }}
+        onMinimizeScan={handleAttemptMinimizeScan}
         onCancelScan={scanProgressPercent < 100 ? handleCancelAlbumScan : undefined}
+        autoCloseLoading={autoCloseLoading}
+        onToggleAutoClose={setAutoCloseLoading}
         scannedFolders={scannedFoldersCount}
         totalFolders={totalFoldersCount}
         scannedFiles={scannedFilesCount}

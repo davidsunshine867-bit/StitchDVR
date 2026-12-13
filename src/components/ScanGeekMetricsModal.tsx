@@ -121,7 +121,10 @@ export interface ScanTelemetrySample {
 interface ScanGeekMetricsModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onMinimizeScan?: () => void;
   onCancelScan?: () => void;
+  autoCloseLoading?: boolean;
+  onToggleAutoClose?: (checked: boolean) => void;
   scannedFolders: number;
   totalFolders: number;
   scannedFiles: number;
@@ -154,7 +157,10 @@ interface FlyingThumbnailParticle {
 export default function ScanGeekMetricsModal({
   isOpen,
   onClose,
+  onMinimizeScan,
   onCancelScan,
+  autoCloseLoading = false,
+  onToggleAutoClose,
   scannedFolders,
   totalFolders,
   scannedFiles,
@@ -1163,11 +1169,17 @@ export default function ScanGeekMetricsModal({
               {isFullScreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
             </button>
 
-            {/* Close Button */}
+            {/* Close / Minimize Button */}
             <button
-              onClick={onClose}
+              onClick={() => {
+                if (!isComplete && onMinimizeScan) {
+                  onMinimizeScan();
+                } else {
+                  onClose();
+                }
+              }}
               className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-400 hover:text-white transition-colors cursor-pointer"
-              title="Close Details Window"
+              title={!isComplete && onMinimizeScan ? "Continue Scanning in Background" : "Close Window"}
             >
               <X className="w-4 h-4" />
             </button>
@@ -1590,12 +1602,26 @@ export default function ScanGeekMetricsModal({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 border-t border-zinc-800 bg-zinc-950 flex items-center justify-between shrink-0 font-mono text-sm gap-3">
+        <div className="px-5 py-3 border-t border-zinc-800 bg-zinc-950 flex flex-wrap items-center justify-between shrink-0 font-mono text-sm gap-3">
           <span className="text-zinc-500 text-[13px] hidden sm:inline">
             StitchDVR {appDisplayVersion}
           </span>
-          <div className="flex items-center gap-2.5 ml-auto">
-            {onCancelScan && (
+          <div className="flex flex-wrap items-center gap-3 ml-auto">
+            {onToggleAutoClose && (
+              <label
+                className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-zinc-900/90 hover:bg-zinc-800/90 border border-zinc-700/80 text-xs font-sans font-medium text-zinc-200 hover:text-white select-none cursor-pointer transition-colors"
+                title="Automatically close this loading screen after completion (minimum 1,000ms display)"
+              >
+                <input
+                  type="checkbox"
+                  checked={Boolean(autoCloseLoading)}
+                  onChange={(e) => onToggleAutoClose(e.target.checked)}
+                  className="form-checkbox bg-zinc-950 border-zinc-600 text-emerald-500 rounded w-4 h-4 cursor-pointer accent-emerald-500"
+                />
+                <span>Auto Close Upon Completion</span>
+              </label>
+            )}
+            {onCancelScan && !isComplete && (
               <button
                 type="button"
                 onClick={onCancelScan}
@@ -1606,17 +1632,16 @@ export default function ScanGeekMetricsModal({
                 <span>Cancel Album Load</span>
               </button>
             )}
-            <button
-              onClick={onClose}
-              className={`px-4 py-1.5 rounded-lg text-sm font-sans font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
-                isComplete
-                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white font-bold shadow-lg shadow-emerald-950 animate-pulse'
-                  : 'bg-zinc-800 hover:bg-zinc-700 text-white'
-              }`}
-            >
-              {isComplete && <CheckCircle2 className="w-4 h-4" />}
-              <span>{isComplete ? 'Complete: Close Window' : 'Close Details'}</span>
-            </button>
+            {isComplete && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-1.5 rounded-lg text-sm font-sans font-bold transition-all cursor-pointer flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-950 animate-pulse active:scale-95"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Complete: Close Window</span>
+              </button>
+            )}
           </div>
         </div>
 

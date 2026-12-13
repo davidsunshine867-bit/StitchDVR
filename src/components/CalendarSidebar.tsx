@@ -1164,10 +1164,10 @@ export default function CalendarSidebar({
         width: `${sidebarWidth}px`,
         ['--sidebar-adaptive-scale' as any]: String(adaptiveScale),
       }}
-      className="stitch-adaptive-sidebar bg-zinc-950 border-r border-zinc-800 flex flex-col h-screen overflow-hidden relative shrink-0 select-none"
+      className="stitch-adaptive-sidebar bg-zinc-950 border-r border-zinc-800 flex flex-col h-screen overflow-visible relative shrink-0 select-none"
     >
       
-      {/* Resizer Handle */}
+      {/* Resizer Handle — positioned strictly to the right of the left panel border so it never overlaps internal scrollbars */}
       {!isFullWindowActive && (
         <div
           onMouseDown={(e) => {
@@ -1181,19 +1181,23 @@ export default function CalendarSidebar({
             setSidebarWidth(defaultWidth);
             safeLocalStorage.setItem('stitch_dvr_sidebar_width', String(defaultWidth));
           }}
-          className="absolute top-0 right-0 w-2 h-full cursor-col-resize hover:bg-blue-500/20 transition-all z-30 active:bg-blue-600 shadow-[2px_0_10px_rgba(59,130,246,0.3)] group select-none"
+          style={{ left: 'calc(100% + 1px)' }}
+          className="absolute top-0 w-2.5 h-full cursor-col-resize hover:bg-blue-500/20 transition-all z-40 active:bg-blue-600/35 group select-none flex items-center justify-center"
           title={`Drag to resize sidebar width (${sidebarWidth}px • ${Math.round(adaptiveScale * 100)}% font scale, min font 8) • Double-click to reset`}
         >
-          <div className="w-[1.5px] h-full bg-zinc-800/80 hover:bg-blue-400 group-active:bg-blue-500 mx-auto transition-colors" />
+          <div className="w-[2px] h-full bg-transparent group-hover:bg-blue-400/90 group-active:bg-blue-400 transition-colors" />
+          <div className="absolute top-1/2 -translate-y-1/2 w-1 h-10 rounded-full bg-zinc-700/75 group-hover:bg-blue-400 group-active:bg-blue-300 shadow-sm transition-colors pointer-events-none" />
           
           {/* Subtle live indicator badge during dragging */}
           {isResizing && (
-            <div className="absolute top-1/2 -translate-y-1/2 right-3 pointer-events-none bg-blue-600 text-white text-[11px] font-mono px-2 py-1 rounded shadow-xl whitespace-nowrap z-40 border border-blue-400/80">
+            <div className="absolute top-1/2 -translate-y-1/2 left-4 pointer-events-none bg-blue-600 text-white text-[11px] font-mono px-2 py-1 rounded shadow-xl whitespace-nowrap z-50 border border-blue-400/80">
               {sidebarWidth}px • {Math.round(adaptiveScale * 100)}% (min font 8)
             </div>
           )}
         </div>
       )}
+
+      <div className="flex flex-col flex-1 min-h-0 min-w-0 overflow-hidden">
       
       {/* Header */}
       <div data-font-group="app_title" className="px-3.5 py-2.5 border-b border-zinc-800 flex items-center justify-between shrink-0 bg-zinc-950 font-group-hover-highlight min-w-0">
@@ -1295,6 +1299,7 @@ export default function CalendarSidebar({
           onRescanDrives={onRescanDrives}
           onAuthorizeDrive={(letter) => onAuthorizeDrive ? onAuthorizeDrive(letter) : undefined}
           albums={albums}
+          loadedVideos={videos}
           onClose={() => setExplorerDrive(null)}
           onPlaySingleMedia={(media) => onPlaySingleMedia?.(media)}
           onAddPathToAlbum={(albumId, targetPath) => onAddPathToAlbum?.(albumId, targetPath)}
@@ -2407,6 +2412,7 @@ export default function CalendarSidebar({
         onClose={() => setIsAiSettingsOpen(false)}
         onConfigUpdated={(next) => setAiConfig(next)}
       />
+      </div>
     </div>
   );
 }
