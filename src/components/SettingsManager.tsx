@@ -30,7 +30,7 @@ import {
   saveAiVisionConfig,
 } from "../aiVisionUtils";
 import AiVisionSettingsModal from "./AiVisionSettingsModal";
-import React, { useState, useEffect, useRef, FormEvent } from "react";
+import React, { useState, useEffect, useMemo, useRef, FormEvent } from "react";
 import { createPortal } from "react-dom";
 import {
   Settings,
@@ -380,6 +380,304 @@ const SettingInfoTooltip: React.FC<SettingInfoTooltipProps> = ({
   );
 };
 
+type SettingsTabId =
+  | "ui"
+  | "engine_options"
+  | "engine_status"
+  | "audio_codec"
+  | "storage"
+  | "terminal"
+  | "about";
+
+interface SettingsSectionMeta {
+  id: string;
+  tabId: SettingsTabId;
+  tabLabel: string;
+  title: string;
+  keywords: string;
+}
+
+const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
+  {
+    id: "ui_mobile",
+    tabId: "ui",
+    tabLabel: "Appearance & Settings",
+    title: "Responsive Layout & Mobile View Mode",
+    keywords: "mobile view responsive touch phone desktop layout switch single column preview",
+  },
+  {
+    id: "ui_album_load",
+    tabId: "ui",
+    tabLabel: "Appearance & Settings",
+    title: "Album Loading Screen (Auto Close Upon Completion)",
+    keywords: "album loading screen auto close upon completion 1000ms minimum modal checkbox enable disable scan finish",
+  },
+  {
+    id: "ui_themes",
+    tabId: "ui",
+    tabLabel: "Appearance & Settings",
+    title: "Visual Theme & Color Customization",
+    keywords: "theme dark light mode obsidian studio midnight navy amber cinema cyber matrix crimson monochrome accent color ui density compact comfortable spacious high contrast accessibility wcag",
+  },
+  {
+    id: "ui_playhead",
+    tabId: "ui",
+    tabLabel: "Appearance & Settings",
+    title: "Playhead & Timeline Scrubber Customization",
+    keywords: "playhead needle scrubber cursor handle line diamond triangle pill arrow glow neon pulse animation thickness width color opacity border style reset",
+  },
+  {
+    id: "ui_scrub_hud",
+    tabId: "ui",
+    tabLabel: "Appearance & Settings",
+    title: "Scrubbing HUD Overlay (Transparency & Blur)",
+    keywords: "scrub hud overlay card background transparency opacity frosted glass blur rate badge speed indicator auto off latch",
+  },
+  {
+    id: "ui_min_font",
+    tabId: "ui",
+    tabLabel: "Appearance & Settings",
+    title: "Minimum Font Size (Accessibility Pt)",
+    keywords: "minimum font size floor point pt px 12pt typography readable accessibility text scale",
+  },
+  {
+    id: "ui_global_font",
+    tabId: "ui",
+    tabLabel: "Appearance & Settings",
+    title: "Global Font Scale Multiplier",
+    keywords: "global font scale multiplier zoom text ui size percent 100%",
+  },
+  {
+    id: "ui_wheel_font",
+    tabId: "ui",
+    tabLabel: "Appearance & Settings",
+    title: "Font Wheel Zoom Feature",
+    keywords: "font wheel zoom mouse scroll allow scaling lock unlock interactive red box group reset",
+  },
+  {
+    id: "ui_font_groups",
+    tabId: "ui",
+    tabLabel: "Appearance & Settings",
+    title: "Individual Font Groups (All UI Blocks & Details)",
+    keywords: "font groups independent header sidebar player scrubbers list albums modals dialogs system toasts individual scale",
+  },
+  {
+    id: "ui_time_clock",
+    tabId: "ui",
+    tabLabel: "Appearance & Settings",
+    title: "Time Display & Clock HUD Settings",
+    keywords: "time display clock 12h 24h am pm military format frames fps seconds milliseconds deviance age drift overlay",
+  },
+  {
+    id: "ui_scrub_heights",
+    tabId: "ui",
+    tabLabel: "Appearance & Settings",
+    title: "Timeline Scrub Bar Heights, Thumbnail Floor & Rows",
+    keywords: "scrub bar height current footage gaps removed album scrub px scale minimum scrub thumbnail size width rows experimental multi-row",
+  },
+  {
+    id: "ui_hover_thumb",
+    tabId: "ui",
+    tabLabel: "Appearance & Settings",
+    title: "Mouse-Over Hover Thumbnail Preview",
+    keywords: "hover thumbnail preview mouse over popup card scale multiplier size cursor bottom offset px spacing",
+  },
+  {
+    id: "ui_scrub_dynamics",
+    tabId: "ui",
+    tabLabel: "Appearance & Settings",
+    title: "Scrub Dynamics & Wheel Mouse Delay",
+    keywords: "scrub dynamics behavior wheel mouse scrub delay ms slow scrub 1h 4h 12h drag sensitivity rate",
+  },
+  {
+    id: "ui_photo_duration",
+    tabId: "ui",
+    tabLabel: "Appearance & Settings",
+    title: "Slideshow / Photo Feed Duration",
+    keywords: "slideshow photo feed duration picture lifespan jpg png seconds ms milliseconds presets",
+  },
+  {
+    id: "ui_preload_offset",
+    tabId: "ui",
+    tabLabel: "Appearance & Settings",
+    title: "Photo Preload Offset & Auto-Calibrate",
+    keywords: "preload offset photo load latency ms auto calibrate adaptive manual override slow system",
+  },
+  {
+    id: "ui_import_filters",
+    tabId: "ui",
+    tabLabel: "Appearance & Settings",
+    title: "Global Import Filters (Photos & Stream Recordings)",
+    keywords: "global import filters include graphics photos snapshots stream recordings videos mp4 webm jpg png",
+  },
+  {
+    id: "eng_core",
+    tabId: "engine_options",
+    tabLabel: "Engine Options",
+    title: "Core Engine Capabilities (Indexing, Timeline, Sync)",
+    keywords: "core engine capabilities file indexing recursive directory timeline construction chronological position syncing playhead",
+  },
+  {
+    id: "eng_extra",
+    tabId: "engine_options",
+    tabLabel: "Engine Options",
+    title: "Extra Capabilities & Metadata Optimizations",
+    keywords: "extra capabilities optimizations background worker thread pre-generation live mouse-over previews filmstrips generation gps metadata codec bitrate resolution",
+  },
+  {
+    id: "eng_stages",
+    tabId: "engine_options",
+    tabLabel: "Engine Options",
+    title: "Thumbnail Stage Scale, Limit Threshold & Priorities",
+    keywords: "processing stage 1 2 3 scale resolution thumbnail generation threshold limit 10000 memory playback priority generation aggressive lazy balanced background worker threads cpu cores",
+  },
+  {
+    id: "eng_mouse_idle",
+    tabId: "engine_options",
+    tabLabel: "Engine Options",
+    title: "Mouse-Idle Thumbnail & Priority Controls",
+    keywords: "mouse idle thumbnail priority pause while moving cursor wait interval ms visible concurrency decoders slow timeout prompt",
+  },
+  {
+    id: "eng_search",
+    tabId: "engine_options",
+    tabLabel: "Engine Options",
+    title: "Search Engine, Car DVR Incident Detection & AI Visual Search",
+    keywords: "search engine car dvr incident timestamp parsing auto play auto advance pre-roll lead-in offset file size restriction mb gb duration filter token match all any exact case sensitive ai visual search gemini ollama lm studio grid contact sheet",
+  },
+  {
+    id: "status_historian",
+    tabId: "engine_status",
+    tabLabel: "Engine Status",
+    title: "Engine Orchestrator, Historian Telemetry & Error Monitor",
+    keywords: "engine status orchestrator historian telemetry directory file scanner background refiner filmstrip storyboard cache pruner pause resume active queue log audit corrupt files error report csv oldest valid year max future hours",
+  },
+  {
+    id: "ac_codec",
+    tabId: "audio_codec",
+    tabLabel: "Codec & Audio Settings",
+    title: "Preferred Codec Decode Queue",
+    keywords: "preferred codec decode queue auto h264 avc h265 hevc vp9 webm av1 decoder video",
+  },
+  {
+    id: "ac_audio",
+    tabId: "audio_codec",
+    tabLabel: "Codec & Audio Settings",
+    title: "Audio Output Device Port",
+    keywords: "audio output device port speaker headset physical sink mixer sound",
+  },
+  {
+    id: "ac_hw_accel",
+    tabId: "audio_codec",
+    tabLabel: "Codec & Audio Settings",
+    title: "Hardware Acceleration (GPU)",
+    keywords: "hardware acceleration hw gpu webgl 2d canvas rendering cpu decoding",
+  },
+  {
+    id: "ac_playback_gap",
+    tabId: "audio_codec",
+    tabLabel: "Codec & Audio Settings",
+    title: "Playback Gap / Clip Delay",
+    keywords: "playback gap clip delay buffering seconds pause between videos custom",
+  },
+  {
+    id: "ac_prebuffer",
+    tabId: "audio_codec",
+    tabLabel: "Codec & Audio Settings",
+    title: "Pre-Buffer Settings (Lookahead)",
+    keywords: "pre-buffer standby lookahead next clip preload off minimal balanced high ultra",
+  },
+  {
+    id: "ac_transition_delay",
+    tabId: "audio_codec",
+    tabLabel: "Codec & Audio Settings",
+    title: "Transition Frame Delay",
+    keywords: "transition frame delay ms milliseconds flicker last frame hold swap",
+  },
+  {
+    id: "st_drives",
+    tabId: "storage",
+    tabLabel: "Drive & Storage Caches",
+    title: "Logical Drive Authorities & Config Export/Import",
+    keywords: "logical drive authorities permissions mount filesystem export import config txt album directories",
+  },
+  {
+    id: "st_pruner",
+    tabId: "storage",
+    tabLabel: "Drive & Storage Caches",
+    title: "Adaptive Memory Management (Pruner Settings)",
+    keywords: "adaptive memory management pruner aggressiveness minimal medium aggressive custom max thumbnails filmstrips object urls ram",
+  },
+  {
+    id: "st_clear_cache",
+    tabId: "storage",
+    tabLabel: "Drive & Storage Caches",
+    title: "Clear Local Storage & Caches",
+    keywords: "clear local storage caches indexeddb filmstrips flush erase purge memory",
+  },
+  {
+    id: "st_reset",
+    tabId: "storage",
+    tabLabel: "Drive & Storage Caches",
+    title: "Factory Master System Reset",
+    keywords: "factory master system reset erase wipe hard format restore defaults",
+  },
+  {
+    id: "term_main",
+    tabId: "terminal",
+    tabLabel: "System Terminal",
+    title: "System Terminal & Live Debug Engine",
+    keywords: "system terminal console command line debug live info diagnostics export logs",
+  },
+  {
+    id: "ab_updates",
+    tabId: "about",
+    tabLabel: "About",
+    title: "Updates, Snooze Preferences & Version Info",
+    keywords: "about updates check for updates auto update snooze weeks compilation version changelog release notes developer license",
+  },
+];
+
+const SETTINGS_SECTION_MAP: Record<string, SettingsSectionMeta> = Object.fromEntries(
+  SETTINGS_SEARCH_SECTIONS.map((s) => [s.id, s]),
+);
+
+const SearchableSettingCard: React.FC<{
+  sectionId: string;
+  isSearching: boolean;
+  isMatched: boolean;
+  onOpenTab: (tabId: SettingsTabId) => void;
+  children: React.ReactNode;
+}> = ({ sectionId, isSearching, isMatched, onOpenTab, children }) => {
+  if (isSearching && !isMatched) return null;
+  if (!isSearching) return <>{children}</>;
+
+  const meta = SETTINGS_SECTION_MAP[sectionId];
+  return (
+    <div className="space-y-1.5">
+      {meta && (
+        <div className="flex items-center justify-between gap-2 px-1">
+          <div className="flex items-center gap-2 text-[11px] font-mono min-w-0">
+            <span className="px-2 py-0.5 rounded-md bg-blue-600/20 border border-blue-500/40 text-blue-300 font-semibold shrink-0">
+              {meta.tabLabel}
+            </span>
+            <span className="text-zinc-300 font-semibold truncate">{meta.title}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenTab(meta.tabId)}
+            className="text-[10px] font-mono text-zinc-400 hover:text-white px-2 py-0.5 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 transition-colors cursor-pointer shrink-0"
+            title={`Jump to ${meta.tabLabel} tab`}
+          >
+            Open Tab →
+          </button>
+        </div>
+      )}
+      {children}
+    </div>
+  );
+};
+
 interface SettingsManagerProps {
   activeAlbumName?: string;
   thumbnailScale: number;
@@ -443,6 +741,8 @@ interface SettingsManagerProps {
   allVideos?: VideoFile[];
   onOpenDiagnostics?: () => void;
   diagnosticCounts?: { errors: number; warns: number };
+  autoCloseLoading?: boolean;
+  setAutoCloseLoading?: (value: boolean) => void;
 }
 
 export default function SettingsManager({
@@ -460,6 +760,8 @@ export default function SettingsManager({
   allVideos = [],
   onOpenDiagnostics,
   diagnosticCounts,
+  autoCloseLoading = false,
+  setAutoCloseLoading,
   hoverThumbnailScale,
   setHoverThumbnailScale,
   hoverThumbnailOffset,
@@ -836,6 +1138,39 @@ export default function SettingsManager({
     } catch {}
     return "ui";
   });
+
+  const [settingsSearchQuery, setSettingsSearchQuery] = useState("");
+  const settingsSearchTokens = useMemo(
+    () =>
+      settingsSearchQuery
+        .trim()
+        .toLowerCase()
+        .split(/\s+/)
+        .filter(Boolean),
+    [settingsSearchQuery],
+  );
+  const isSettingsSearching = settingsSearchTokens.length > 0;
+
+  const { matchingSectionIds, matchCountByTab } = useMemo(() => {
+    const ids = new Set<string>();
+    const byTab: Record<string, number> = {};
+    if (settingsSearchTokens.length === 0) {
+      return { matchingSectionIds: ids, matchCountByTab: byTab };
+    }
+    for (const sec of SETTINGS_SEARCH_SECTIONS) {
+      const haystack = `${sec.tabLabel} ${sec.title} ${sec.keywords}`.toLowerCase();
+      if (settingsSearchTokens.every((tok) => haystack.includes(tok))) {
+        ids.add(sec.id);
+        byTab[sec.tabId] = (byTab[sec.tabId] || 0) + 1;
+      }
+    }
+    return { matchingSectionIds: ids, matchCountByTab: byTab };
+  }, [settingsSearchTokens]);
+
+  const handleSelectSettingsTab = (tab: SettingsTabId) => {
+    setSettingsSearchQuery("");
+    setActiveTab(tab);
+  };
 
   useEffect(() => {
     try {
@@ -2844,8 +3179,72 @@ export default function SettingsManager({
   return (
     <div
       id="settings-manager-root"
-      className="grid grid-cols-1 lg:grid-cols-[minmax(260px,max-content)_1fr] gap-6 bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden p-1 min-h-[600px] shadow-2xl h-full"
+      className="flex flex-col bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden p-1 min-h-[600px] shadow-2xl h-full"
     >
+      {/* Global Word Search Header Across All Settings */}
+      <div className="px-4 py-2.5 bg-zinc-900/95 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-3 shrink-0 rounded-t-xl">
+        <div className="flex items-center gap-2.5 flex-1 min-w-[240px]">
+          <div className="relative flex-1 max-w-2xl flex items-center">
+            <Search className="w-4 h-4 text-blue-400 absolute left-3 pointer-events-none" />
+            <input
+              type="text"
+              value={settingsSearchQuery}
+              onChange={(e) => setSettingsSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && settingsSearchQuery) {
+                  e.stopPropagation();
+                  setSettingsSearchQuery("");
+                }
+              }}
+              placeholder="Search all settings by word(s) — e.g. thumbnail, mouse idle, scrub height, audio, auto close, duration..."
+              className="w-full bg-zinc-950 border border-zinc-700/90 focus:border-blue-500 rounded-xl pl-9 pr-9 py-2 text-xs font-mono text-zinc-100 placeholder-zinc-500 focus:outline-none shadow-inner"
+            />
+            {settingsSearchQuery && (
+              <button
+                type="button"
+                onClick={() => setSettingsSearchQuery("")}
+                className="absolute right-2.5 p-0.5 rounded-md text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer transition-colors"
+                title="Clear settings search"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap text-xs font-mono">
+          {isSettingsSearching ? (
+            <>
+              <span className="px-2.5 py-1 rounded-lg bg-blue-600/20 border border-blue-500/40 text-blue-300 font-semibold">
+                {matchingSectionIds.size} matching {matchingSectionIds.size === 1 ? "section" : "sections"}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSettingsSearchQuery("")}
+                className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 cursor-pointer transition-colors"
+              >
+                Exit Search
+              </button>
+            </>
+          ) : (
+            <div className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+              <span>Quick find:</span>
+              {["thumbnail", "idle", "scrub", "font", "codec"].map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => setSettingsSearchQuery(q)}
+                  className="px-2 py-0.5 rounded-md bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-zinc-200 cursor-pointer transition-colors"
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(260px,max-content)_1fr] gap-6 flex-1 min-h-0">
       {/* Settings Navigation Rails - Auto-resizes smoothly to fit larger/smaller text */}
       <div data-font-group="settings_nav_tabs" className="bg-zinc-900 border-b lg:border-b-0 lg:border-r border-zinc-800 p-4 flex flex-row lg:flex-col gap-1 overflow-x-auto justify-start shrink-0 min-w-[260px] w-full">
         <div className="hidden lg:flex items-center gap-2 px-3 py-3 border-b border-zinc-800/60 mb-4 select-none shrink-0">
@@ -2856,94 +3255,143 @@ export default function SettingsManager({
         </div>
 
         <button
-          onClick={() => setActiveTab("ui")}
+          onClick={() => handleSelectSettingsTab("ui")}
           data-font-id="tab_appearance_settings"
-          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-mono font-medium transition-all cursor-pointer whitespace-nowrap active:scale-95 w-full text-left ${
-            activeTab === "ui"
+          className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-xs font-mono font-medium transition-all cursor-pointer whitespace-nowrap active:scale-95 w-full text-left ${
+            !isSettingsSearching && activeTab === "ui"
               ? "bg-blue-600 text-white shadow-[0_0_15px_rgba(59,130,246,0.25)]"
               : "text-zinc-400 hover:text-white hover:bg-zinc-800/50"
           }`}
         >
-          <Sliders className="w-4 h-4 shrink-0" />
-          <span className="whitespace-nowrap">Appearance & Settings</span>
+          <span className="flex items-center gap-3">
+            <Sliders className="w-4 h-4 shrink-0" />
+            <span className="whitespace-nowrap">Appearance & Settings</span>
+          </span>
+          {isSettingsSearching && (matchCountByTab["ui"] || 0) > 0 && (
+            <span className="px-1.5 py-0.5 rounded bg-blue-600/30 text-blue-300 text-[10px] font-bold">
+              {matchCountByTab["ui"]}
+            </span>
+          )}
         </button>
 
         <button
-          onClick={() => setActiveTab("engine_options")}
+          onClick={() => handleSelectSettingsTab("engine_options")}
           data-font-id="tab_engine_options"
-          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-mono font-medium transition-all cursor-pointer whitespace-nowrap active:scale-95 w-full text-left ${
-            activeTab === "engine_options"
+          className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-xs font-mono font-medium transition-all cursor-pointer whitespace-nowrap active:scale-95 w-full text-left ${
+            !isSettingsSearching && activeTab === "engine_options"
               ? "bg-blue-600 text-white shadow-[0_0_15px_rgba(59,130,246,0.25)]"
               : "text-zinc-400 hover:text-white hover:bg-zinc-800/50"
           }`}
         >
-          <Cpu className="w-4 h-4 shrink-0" />
-          <span className="whitespace-nowrap">Engine Options</span>
+          <span className="flex items-center gap-3">
+            <Cpu className="w-4 h-4 shrink-0" />
+            <span className="whitespace-nowrap">Engine Options</span>
+          </span>
+          {isSettingsSearching && (matchCountByTab["engine_options"] || 0) > 0 && (
+            <span className="px-1.5 py-0.5 rounded bg-blue-600/30 text-blue-300 text-[10px] font-bold">
+              {matchCountByTab["engine_options"]}
+            </span>
+          )}
         </button>
 
         <button
-          onClick={() => setActiveTab("engine_status")}
+          onClick={() => handleSelectSettingsTab("engine_status")}
           data-font-id="tab_engine_status"
-          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-mono font-medium transition-all cursor-pointer whitespace-nowrap active:scale-95 w-full text-left ${
-            activeTab === "engine_status"
+          className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-xs font-mono font-medium transition-all cursor-pointer whitespace-nowrap active:scale-95 w-full text-left ${
+            !isSettingsSearching && activeTab === "engine_status"
               ? "bg-blue-600 text-white shadow-[0_0_15px_rgba(59,130,246,0.25)]"
               : "text-zinc-400 hover:text-white hover:bg-zinc-800/50"
           }`}
         >
-          <Activity className="w-4 h-4 shrink-0" />
-          <span className="whitespace-nowrap">Engine Status</span>
+          <span className="flex items-center gap-3">
+            <Activity className="w-4 h-4 shrink-0" />
+            <span className="whitespace-nowrap">Engine Status</span>
+          </span>
+          {isSettingsSearching && (matchCountByTab["engine_status"] || 0) > 0 && (
+            <span className="px-1.5 py-0.5 rounded bg-blue-600/30 text-blue-300 text-[10px] font-bold">
+              {matchCountByTab["engine_status"]}
+            </span>
+          )}
         </button>
 
         <button
-          onClick={() => setActiveTab("audio_codec")}
+          onClick={() => handleSelectSettingsTab("audio_codec")}
           data-font-id="tab_audio_codec"
-          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-mono font-medium transition-all cursor-pointer whitespace-nowrap active:scale-95 w-full text-left ${
-            activeTab === "audio_codec"
+          className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-xs font-mono font-medium transition-all cursor-pointer whitespace-nowrap active:scale-95 w-full text-left ${
+            !isSettingsSearching && activeTab === "audio_codec"
               ? "bg-blue-600 text-white shadow-[0_0_15px_rgba(59,130,246,0.25)]"
               : "text-zinc-400 hover:text-white hover:bg-zinc-800/50"
           }`}
         >
-          <Volume2 className="w-4 h-4 shrink-0" />
-          <span className="whitespace-nowrap">Codec & Audio Settings</span>
+          <span className="flex items-center gap-3">
+            <Volume2 className="w-4 h-4 shrink-0" />
+            <span className="whitespace-nowrap">Codec & Audio Settings</span>
+          </span>
+          {isSettingsSearching && (matchCountByTab["audio_codec"] || 0) > 0 && (
+            <span className="px-1.5 py-0.5 rounded bg-blue-600/30 text-blue-300 text-[10px] font-bold">
+              {matchCountByTab["audio_codec"]}
+            </span>
+          )}
         </button>
 
         <button
-          onClick={() => setActiveTab("storage")}
+          onClick={() => handleSelectSettingsTab("storage")}
           data-font-id="tab_storage"
-          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-mono font-medium transition-all cursor-pointer whitespace-nowrap active:scale-95 w-full text-left ${
-            activeTab === "storage"
+          className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-xs font-mono font-medium transition-all cursor-pointer whitespace-nowrap active:scale-95 w-full text-left ${
+            !isSettingsSearching && activeTab === "storage"
               ? "bg-blue-600 text-white shadow-[0_0_15px_rgba(59,130,246,0.25)]"
               : "text-zinc-400 hover:text-white hover:bg-zinc-800/50"
           }`}
         >
-          <HardDrive className="w-4 h-4 shrink-0" />
-          <span className="whitespace-nowrap">Drive & Storage Caches</span>
+          <span className="flex items-center gap-3">
+            <HardDrive className="w-4 h-4 shrink-0" />
+            <span className="whitespace-nowrap">Drive & Storage Caches</span>
+          </span>
+          {isSettingsSearching && (matchCountByTab["storage"] || 0) > 0 && (
+            <span className="px-1.5 py-0.5 rounded bg-blue-600/30 text-blue-300 text-[10px] font-bold">
+              {matchCountByTab["storage"]}
+            </span>
+          )}
         </button>
 
         <button
-          onClick={() => setActiveTab("terminal")}
+          onClick={() => handleSelectSettingsTab("terminal")}
           data-font-id="tab_terminal"
-          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-mono font-medium transition-all cursor-pointer whitespace-nowrap active:scale-95 w-full text-left ${
-            activeTab === "terminal"
+          className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-xs font-mono font-medium transition-all cursor-pointer whitespace-nowrap active:scale-95 w-full text-left ${
+            !isSettingsSearching && activeTab === "terminal"
               ? "bg-blue-600 text-white shadow-[0_0_15px_rgba(59,130,246,0.25)] animate-pulse"
               : "text-zinc-400 hover:text-white hover:bg-zinc-800/50"
           }`}
         >
-          <Terminal className="w-4 h-4 shrink-0" />
-          <span className="whitespace-nowrap">System Terminal</span>
+          <span className="flex items-center gap-3">
+            <Terminal className="w-4 h-4 shrink-0" />
+            <span className="whitespace-nowrap">System Terminal</span>
+          </span>
+          {isSettingsSearching && (matchCountByTab["terminal"] || 0) > 0 && (
+            <span className="px-1.5 py-0.5 rounded bg-blue-600/30 text-blue-300 text-[10px] font-bold">
+              {matchCountByTab["terminal"]}
+            </span>
+          )}
         </button>
 
         <button
-          onClick={() => setActiveTab("about")}
+          onClick={() => handleSelectSettingsTab("about")}
           data-font-id="tab_about"
-          className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-mono font-medium transition-all cursor-pointer whitespace-nowrap active:scale-95 w-full text-left ${
-            activeTab === "about"
+          className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-xs font-mono font-medium transition-all cursor-pointer whitespace-nowrap active:scale-95 w-full text-left ${
+            !isSettingsSearching && activeTab === "about"
               ? "bg-blue-600 text-white shadow-[0_0_15px_rgba(59,130,246,0.25)]"
               : "text-zinc-400 hover:text-white hover:bg-zinc-800/50"
           }`}
         >
-          <User className="w-4 h-4 shrink-0" />
-          <span className="whitespace-nowrap">About</span>
+          <span className="flex items-center gap-3">
+            <User className="w-4 h-4 shrink-0" />
+            <span className="whitespace-nowrap">About</span>
+          </span>
+          {isSettingsSearching && (matchCountByTab["about"] || 0) > 0 && (
+            <span className="px-1.5 py-0.5 rounded bg-blue-600/30 text-blue-300 text-[10px] font-bold">
+              {matchCountByTab["about"]}
+            </span>
+          )}
         </button>
       </div>
 
@@ -2952,25 +3400,64 @@ export default function SettingsManager({
         id="settings-pannel-content-root"
         data-font-group="settings_section_content"
         className={`h-full min-h-0 flex flex-col justify-start min-w-0 ${
-          activeTab === "terminal" && !isTerminalPoppedOut
+          !isSettingsSearching && activeTab === "terminal" && !isTerminalPoppedOut
             ? "overflow-hidden p-4 space-y-3"
             : "p-6 space-y-6 overflow-y-auto"
         }`}
       >
-        {/* TAB 1: APPEARANCE & UI */}
-        {activeTab === "ui" && (
-          <div className="space-y-6">
-            <div data-font-group="modal_headers" className="border-b border-zinc-800 pb-4 font-group-hover-highlight">
+        {isSettingsSearching && (
+          <div className="border-b border-zinc-800 pb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
               <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                <Sliders className="w-5 h-5 text-blue-400" />
-                <span>Appearance & UI Configuration</span>
+                <Search className="w-5 h-5 text-blue-400" />
+                <span>Settings Search Results for &ldquo;{trimmedSettingsSearch}&rdquo;</span>
               </h2>
-              <p className="text-xs text-zinc-500 mt-1 font-mono">
-                Control viewport dimensions, font standardization, color themes, responsive modes, and scaling behaviors.
+              <p className="text-xs text-zinc-400 mt-1 font-mono">
+                All matching settings across every tab are live and editable directly below.
               </p>
             </div>
+            {matchingSectionIds.size === 0 && (
+              <div className="w-full mt-2 bg-zinc-900/50 border border-zinc-800 rounded-2xl p-6 text-center space-y-3">
+                <p className="text-sm font-semibold text-zinc-200">
+                  No settings matched &ldquo;{trimmedSettingsSearch}&rdquo;.
+                </p>
+                <p className="text-xs text-zinc-500 font-mono">
+                  Try fewer words or click one of these common topics:
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {["thumbnail", "mouse idle", "scrub", "font", "audio", "codec", "cache", "auto close", "duration", "search", "update"].map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => setSettingsSearchQuery(chip)}
+                      className="px-3 py-1 rounded-lg bg-zinc-950 hover:bg-zinc-800 border border-zinc-700 text-xs font-mono text-zinc-300 hover:text-white cursor-pointer transition-colors"
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 1: APPEARANCE & UI */}
+        {(activeTab === "ui" || isSettingsSearching) && (
+          <div className="space-y-6">
+            {!isSettingsSearching && (
+              <div data-font-group="modal_headers" className="border-b border-zinc-800 pb-4 font-group-hover-highlight">
+                <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                  <Sliders className="w-5 h-5 text-blue-400" />
+                  <span>Appearance & UI Configuration</span>
+                </h2>
+                <p className="text-xs text-zinc-500 mt-1 font-mono">
+                  Control viewport dimensions, font standardization, color themes, responsive modes, and scaling behaviors.
+                </p>
+              </div>
+            )}
 
             {/* RESPONSIVE LAYOUT & MOBILE VIEW MODE TESTER */}
+            <SearchableSettingCard sectionId="ui_mobile" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_mobile")} onOpenTab={handleSelectSettingsTab}>
             <div data-font-group="settings_appearance_cards" className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-3 font-group-hover-highlight">
               <div className="flex justify-between items-start flex-wrap gap-2">
                 <div>
@@ -3001,8 +3488,41 @@ export default function SettingsManager({
                 </button>
               </div>
             </div>
+            </SearchableSettingCard>
+
+            {/* ALBUM LOADING SCREEN BEHAVIOR */}
+            <SearchableSettingCard sectionId="ui_album_load" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_album_load")} onOpenTab={handleSelectSettingsTab}>
+            <div data-font-group="settings_appearance_cards" className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-3 font-group-hover-highlight">
+              <div className="flex justify-between items-center flex-wrap gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
+                    <Activity className="w-4 h-4 text-emerald-400" />
+                    <span>Album Loading Screen</span>
+                    <SettingInfoTooltip
+                      title="Auto Close Upon Completion"
+                      description="When enabled, the album loading window automatically closes once scanning reaches 100% (after a 1,000ms minimum display time). Disable this if you want the 100% completion summary to remain visible until closed manually."
+                      defaultValue="Disabled"
+                    />
+                  </h3>
+                  <p className="text-xs text-zinc-500 mt-1">
+                    Stays visible for at least 1,000ms on each album load so you can always inspect or toggle completion behavior.
+                  </p>
+                </div>
+                <label className="flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-zinc-950/70 hover:bg-zinc-900 border border-zinc-800 hover:border-zinc-700 text-xs font-mono text-zinc-200 select-none cursor-pointer transition-colors">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(autoCloseLoading)}
+                    onChange={(e) => setAutoCloseLoading?.(e.target.checked)}
+                    className="form-checkbox bg-zinc-900 border-zinc-600 text-emerald-500 rounded w-4 h-4 cursor-pointer accent-emerald-500"
+                  />
+                  <span>Auto Close Upon Completion</span>
+                </label>
+              </div>
+            </div>
+            </SearchableSettingCard>
 
             {/* THEME & COLOR CUSTOMIZATION SUITE */}
+            <SearchableSettingCard sectionId="ui_themes" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_themes")} onOpenTab={handleSelectSettingsTab}>
             <div data-font-group="settings_appearance_cards" className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-5 font-group-hover-highlight">
               <div className="flex justify-between items-start flex-wrap gap-2">
                 <div>
@@ -3175,8 +3695,10 @@ export default function SettingsManager({
                 </div>
               </div>
             </div>
+            </SearchableSettingCard>
 
             {/* PLAYHEAD & SCRUBBER CUSTOMIZATION SUITE */}
+            <SearchableSettingCard sectionId="ui_playhead" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_playhead")} onOpenTab={handleSelectSettingsTab}>
             <div data-font-group="settings_appearance_cards" className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-5 font-group-hover-highlight">
               <div className="flex justify-between items-start flex-wrap gap-2">
                 <div>
@@ -3599,8 +4121,10 @@ export default function SettingsManager({
                 </div>
               </div>
             </div>
+            </SearchableSettingCard>
 
             {/* SCRUBBING HUD OVERLAY CUSTOMIZATION (TRANSPARENCY & BLUR) */}
+            <SearchableSettingCard sectionId="ui_scrub_hud" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_scrub_hud")} onOpenTab={handleSelectSettingsTab}>
             <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-5">
               <div className="flex justify-between items-start flex-wrap gap-2">
                 <div>
@@ -3809,8 +4333,10 @@ export default function SettingsManager({
                 </div>
               </div>
             </div>
+            </SearchableSettingCard>
 
             {/* FONT STANDARDIZATION & MINIMUM FONT SIZE SETTING */}
+            <SearchableSettingCard sectionId="ui_min_font" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_min_font")} onOpenTab={handleSelectSettingsTab}>
             <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-5">
               <div className="flex justify-between items-start flex-wrap gap-2">
                 <div>
@@ -3906,8 +4432,10 @@ export default function SettingsManager({
                 </div>
               </div>
             </div>
+            </SearchableSettingCard>
 
             {/* GLOBAL FONT SCALE SETTING */}
+            <SearchableSettingCard sectionId="ui_global_font" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_global_font")} onOpenTab={handleSelectSettingsTab}>
             <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4">
               <div className="flex justify-between items-start flex-wrap gap-2">
                 <div>
@@ -3982,8 +4510,10 @@ export default function SettingsManager({
                 </div>
               </div>
             </div>
+            </SearchableSettingCard>
 
             {/* FONT WHEEL ZOOM MODE & LOCK SWITCH */}
+            <SearchableSettingCard sectionId="ui_wheel_font" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_wheel_font")} onOpenTab={handleSelectSettingsTab}>
             <div className={`p-5 rounded-2xl border transition-all space-y-5 ${
               wheelZoomEnabled
                 ? "bg-emerald-950/20 border-emerald-500/60 shadow-[0_0_25px_rgba(16,185,129,0.15)]"
@@ -4091,8 +4621,10 @@ export default function SettingsManager({
                 </div>
               </div>
             </div>
+            </SearchableSettingCard>
 
             {/* 40 INDEPENDENT FONT GROUPS FINE-TUNING PANEL */}
+            <SearchableSettingCard sectionId="ui_font_groups" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_font_groups")} onOpenTab={handleSelectSettingsTab}>
             <div data-font-group="settings_appearance_cards" className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4 font-group-hover-highlight">
               <div className="flex justify-between items-start flex-wrap gap-2">
                 <div>
@@ -4242,8 +4774,10 @@ export default function SettingsManager({
                 })}
               </div>
             </div>
+            </SearchableSettingCard>
 
             {/* Time Format & Clock HUD Settings Card */}
+            <SearchableSettingCard sectionId="ui_time_clock" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_time_clock")} onOpenTab={handleSelectSettingsTab}>
             <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4">
               <div className="flex justify-between items-start">
                 <div>
@@ -4406,10 +4940,12 @@ export default function SettingsManager({
                 </div>
               </div>
             </div>
+            </SearchableSettingCard>
 
             {/* Thumbnail Scaling Panels */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className={isSettingsSearching ? "space-y-4" : "grid grid-cols-1 md:grid-cols-2 gap-4"}>
               {/* Scrubber Base Options - 3-Way Independent Height Adjustments */}
+              <SearchableSettingCard sectionId="ui_scrub_heights" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_scrub_heights")} onOpenTab={handleSelectSettingsTab}>
               <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4 flex flex-col h-full">
                 <div className="border-b border-zinc-800/60 pb-2">
                   <h3 className="text-sm font-semibold text-zinc-100 leading-tight flex items-center">
@@ -4705,9 +5241,11 @@ export default function SettingsManager({
                   </div>
                 </div>
               </div>
+              </SearchableSettingCard>
 
               {/* Hover Options */}
-              <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 flex flex-col h-full col-span-1 md:col-span-2">
+              <SearchableSettingCard sectionId="ui_hover_thumb" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_hover_thumb")} onOpenTab={handleSelectSettingsTab}>
+              <div className={`bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 flex flex-col h-full ${isSettingsSearching ? "" : "col-span-1 md:col-span-2"}`}>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 h-full">
                   <div className="flex flex-col space-y-4">
                     <div className="flex justify-between items-start">
@@ -4850,9 +5388,11 @@ export default function SettingsManager({
                   </div>
                 </div>
               </div>
+              </SearchableSettingCard>
             </div>
 
             {/* Scrub Dynamics Settings */}
+            <SearchableSettingCard sectionId="ui_scrub_dynamics" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_scrub_dynamics")} onOpenTab={handleSelectSettingsTab}>
             <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-6">
               <div className="flex justify-between items-start">
                 <div>
@@ -4975,8 +5515,10 @@ export default function SettingsManager({
                 </div>
               </div>
             </div>
+            </SearchableSettingCard>
 
             {/* Picture Slideshow Loop Duration */}
+            <SearchableSettingCard sectionId="ui_photo_duration" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_photo_duration")} onOpenTab={handleSelectSettingsTab}>
             <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4">
               <div className="flex justify-between items-center">
                 <div>
@@ -5035,8 +5577,10 @@ export default function SettingsManager({
                 ))}
               </div>
             </div>
+            </SearchableSettingCard>
 
             {/* Photo Preload Offset Setting with System Auto-Adjustment */}
+            <SearchableSettingCard sectionId="ui_preload_offset" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_preload_offset")} onOpenTab={handleSelectSettingsTab}>
             <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4">
               <div className="flex items-center justify-between">
                 <div>
@@ -5139,6 +5683,8 @@ export default function SettingsManager({
                 </div>
               </div>
             </div>
+            </SearchableSettingCard>
+            <SearchableSettingCard sectionId="ui_import_filters" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_import_filters")} onOpenTab={handleSelectSettingsTab}>
             <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-3">
               <h3 className="text-sm font-semibold text-zinc-200 mb-1">
                 Global Import Filters
@@ -5189,25 +5735,28 @@ export default function SettingsManager({
                 </label>
               </div>
             </div>
+            </SearchableSettingCard>
           </div>
         )}
 
         {/* TAB 1.5: ENGINE OPTIONS */}
-        {activeTab === "engine_options" && (
+        {(activeTab === "engine_options" || isSettingsSearching) && (
           <div className="space-y-6">
-            <div className="border-b border-zinc-800 pb-4">
-              <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                <Cpu className="w-5 h-5 text-blue-400" />
-                <span>Engine Performance & Capabilities</span>
-              </h2>
-              <p className="text-xs text-zinc-500 mt-1 font-mono">
-                List and toggle background threads, metadata extractors, and
-                core player functions.
-              </p>
-            </div>
+            {!isSettingsSearching && (
+              <div className="border-b border-zinc-800 pb-4">
+                <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                  <Cpu className="w-5 h-5 text-blue-400" />
+                  <span>Engine Performance & Capabilities</span>
+                </h2>
+                <p className="text-xs text-zinc-500 mt-1 font-mono">
+                  List and toggle background threads, metadata extractors, and
+                  core player functions.
+                </p>
+              </div>
+            )}
 
             {/* Core Capabilities Warning */}
-            {(!coreIndexing || !coreTimeline || !coreSync) && (
+            {!isSettingsSearching && (!coreIndexing || !coreTimeline || !coreSync) && (
               <div className="bg-amber-950/40 border border-amber-900/60 rounded-2xl p-4 flex gap-3 text-amber-400 text-xs font-mono shadow-md">
                 <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
                 <div>
@@ -5224,6 +5773,7 @@ export default function SettingsManager({
             )}
 
             {/* Core Capabilities Section */}
+            <SearchableSettingCard sectionId="eng_core" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("eng_core")} onOpenTab={handleSelectSettingsTab}>
             <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4">
               <div>
                 <h3 className="text-sm font-semibold text-zinc-200">
@@ -5327,8 +5877,10 @@ export default function SettingsManager({
                 </label>
               </div>
             </div>
+            </SearchableSettingCard>
 
             {/* Extra Features and Metadata Section */}
+            <SearchableSettingCard sectionId="eng_extra" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("eng_extra")} onOpenTab={handleSelectSettingsTab}>
             <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4">
               <div>
                 <h3 className="text-sm font-semibold text-zinc-200">
@@ -5458,8 +6010,10 @@ export default function SettingsManager({
                 </label>
               </div>
             </div>
+            </SearchableSettingCard>
 
             {/* Thumbnail Stage Resolutions (Moved here from Tab 1!) */}
+            <SearchableSettingCard sectionId="eng_stages" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("eng_stages")} onOpenTab={handleSelectSettingsTab}>
             <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4">
               <div className="flex justify-between items-start">
                 <div>
@@ -5768,8 +6322,10 @@ export default function SettingsManager({
                 </div>
               </div>
             </div>
+            </SearchableSettingCard>
 
             {/* MOUSE-IDLE THUMBNAIL & PRIORITY CONTROLS */}
+            <SearchableSettingCard sectionId="eng_mouse_idle" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("eng_mouse_idle")} onOpenTab={handleSelectSettingsTab}>
             <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800 pb-4">
                 <div>
@@ -6047,8 +6603,10 @@ export default function SettingsManager({
                 </div>
               </div>
             </div>
+            </SearchableSettingCard>
 
             {/* V6.02: SEARCH ENGINE & CAR DVR ACTION DETECTION SECTION */}
+            <SearchableSettingCard sectionId="eng_search" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("eng_search")} onOpenTab={handleSelectSettingsTab}>
             <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800 pb-4">
                 <div>
@@ -6628,31 +7186,38 @@ export default function SettingsManager({
                 </div>
               </div>
             </div>
+            </SearchableSettingCard>
           </div>
         )}
 
         {/* TAB 1.75: ENGINE STATUS & HISTORIAN */}
-        {activeTab === "engine_status" &&
-          (isEngineStatusPoppedOut
-            ? renderPoppedOutPlaceholder("Engine Status & Historian", () =>
-                setIsEngineStatusPoppedOut(false),
-              )
-            : renderEngineStatusContent(false))}
+        {(activeTab === "engine_status" || isSettingsSearching) && (
+          <SearchableSettingCard sectionId="status_historian" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("status_historian")} onOpenTab={handleSelectSettingsTab}>
+            {isEngineStatusPoppedOut
+              ? renderPoppedOutPlaceholder("Engine Status & Historian", () =>
+                  setIsEngineStatusPoppedOut(false),
+                )
+              : renderEngineStatusContent(false)}
+          </SearchableSettingCard>
+        )}
 
         {/* TAB 2: CODECS & AUDIO ENGINE */}
-        {activeTab === "audio_codec" && (
+        {(activeTab === "audio_codec" || isSettingsSearching) && (
           <div className="space-y-6">
-            <div className="border-b border-zinc-800 pb-4">
-              <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                <Volume2 className="w-5 h-5 text-blue-400" />
-                <span>Video Codec Profiles & Sound Ports</span>
-              </h2>
-              <p className="text-xs text-zinc-500 mt-1 font-mono">
-                Fine tune hardware decoder priority queues and sound interfaces.
-              </p>
-            </div>
+            {!isSettingsSearching && (
+              <div className="border-b border-zinc-800 pb-4">
+                <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                  <Volume2 className="w-5 h-5 text-blue-400" />
+                  <span>Video Codec Profiles & Sound Ports</span>
+                </h2>
+                <p className="text-xs text-zinc-500 mt-1 font-mono">
+                  Fine tune hardware decoder priority queues and sound interfaces.
+                </p>
+              </div>
+            )}
 
             {/* Codec Selection Dropdown */}
+            <SearchableSettingCard sectionId="ac_codec" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ac_codec")} onOpenTab={handleSelectSettingsTab}>
             <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4">
               <div>
                 <h3 className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
@@ -6703,8 +7268,10 @@ export default function SettingsManager({
                 </span>
               </div>
             </div>
+            </SearchableSettingCard>
 
             {/* Audio output device dropdown selector */}
+            <SearchableSettingCard sectionId="ac_audio" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ac_audio")} onOpenTab={handleSelectSettingsTab}>
             <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4">
               <div>
                 <h3 className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
@@ -6757,9 +7324,11 @@ export default function SettingsManager({
                 </select>
               )}
             </div>
+            </SearchableSettingCard>
 
             {/* Toggles */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className={isSettingsSearching ? "space-y-4" : "grid grid-cols-1 md:grid-cols-2 gap-4"}>
+              <SearchableSettingCard sectionId="ac_hw_accel" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ac_hw_accel")} onOpenTab={handleSelectSettingsTab}>
               <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-3">
                 <span className="text-xs font-bold font-mono text-zinc-400 uppercase tracking-widest flex items-center gap-2">
                   <Cpu className="w-4 h-4 text-purple-400" />
@@ -6792,7 +7361,9 @@ export default function SettingsManager({
                   />
                 </button>
               </div>
+              </SearchableSettingCard>
 
+              <SearchableSettingCard sectionId="ac_playback_gap" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ac_playback_gap")} onOpenTab={handleSelectSettingsTab}>
               <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-3">
                 <span className="text-xs font-bold font-mono text-zinc-400 uppercase tracking-widest flex items-center gap-2">
                   <PlaySquare className="w-4 h-4 text-amber-400" />
@@ -6846,7 +7417,9 @@ export default function SettingsManager({
                   </div>
                 </div>
               </div>
+              </SearchableSettingCard>
 
+              <SearchableSettingCard sectionId="ac_prebuffer" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ac_prebuffer")} onOpenTab={handleSelectSettingsTab}>
               <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-3">
                 <span className="text-xs font-bold font-mono text-zinc-400 uppercase tracking-widest flex items-center gap-2">
                   <PlaySquare className="w-4 h-4 text-emerald-400" />
@@ -6875,7 +7448,9 @@ export default function SettingsManager({
                   </select>
                 </div>
               </div>
+              </SearchableSettingCard>
 
+              <SearchableSettingCard sectionId="ac_transition_delay" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ac_transition_delay")} onOpenTab={handleSelectSettingsTab}>
               <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-3">
                 <span className="text-xs font-bold font-mono text-zinc-400 uppercase tracking-widest flex items-center gap-2">
                   <PlaySquare className="w-4 h-4 text-pink-400" />
@@ -6908,13 +7483,16 @@ export default function SettingsManager({
                   </span>
                 </div>
               </div>
+              </SearchableSettingCard>
             </div>
           </div>
         )}
 
         {/* TAB 3: DRIVE & STORAGE CACHES */}
-        {activeTab === "storage" && (
+        {(activeTab === "storage" || isSettingsSearching) && (
           <div className="space-y-6">
+            <SearchableSettingCard sectionId="st_drives" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("st_drives")} onOpenTab={handleSelectSettingsTab}>
+            <div className="space-y-6">
             <div className="border-b border-zinc-800 pb-4">
               <h2 className="text-lg font-bold text-white flex items-center justify-between gap-2 flex-wrap">
                 <span className="flex items-center gap-2">
@@ -6992,8 +7570,11 @@ export default function SettingsManager({
                 )}
               </div>
             </div>
+            </div>
+            </SearchableSettingCard>
 
             {/* Adaptive Memory Management */}
+            <SearchableSettingCard sectionId="st_pruner" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("st_pruner")} onOpenTab={handleSelectSettingsTab}>
             <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4">
               <div>
                 <h3 className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
@@ -7109,8 +7690,10 @@ export default function SettingsManager({
                 </div>
               </div>
             </div>
+            </SearchableSettingCard>
 
             {/* Performance cache and structural settings */}
+            <SearchableSettingCard sectionId="st_clear_cache" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("st_clear_cache")} onOpenTab={handleSelectSettingsTab}>
             <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4">
               <div>
                 <h3 className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
@@ -7167,8 +7750,10 @@ export default function SettingsManager({
                 )}
               </div>
             </div>
+            </SearchableSettingCard>
 
             {/* Factory resetting */}
+            <SearchableSettingCard sectionId="st_reset" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("st_reset")} onOpenTab={handleSelectSettingsTab}>
             <div className="bg-red-950/20 border border-red-900/30 p-5 rounded-2xl space-y-3.5">
               <div className="flex items-start gap-3">
                 <AlertTriangle className="w-5 h-5 text-red-500 shrink-0 mt-0.5" />
@@ -7221,29 +7806,36 @@ export default function SettingsManager({
                 </button>
               )}
             </div>
+            </SearchableSettingCard>
           </div>
         )}
 
         {/* TAB 4: SYSTEM TERMINAL */}
-        {activeTab === "terminal" &&
-          (isTerminalPoppedOut
-            ? renderPoppedOutPlaceholder("System Terminal", () =>
-                setIsTerminalPoppedOut(false),
-              )
-            : renderTerminalContent(false))}
+        {(activeTab === "terminal" || isSettingsSearching) && (
+          <SearchableSettingCard sectionId="term_main" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("term_main")} onOpenTab={handleSelectSettingsTab}>
+            {isTerminalPoppedOut
+              ? renderPoppedOutPlaceholder("System Terminal", () =>
+                  setIsTerminalPoppedOut(false),
+                )
+              : renderTerminalContent(false)}
+          </SearchableSettingCard>
+        )}
 
         {/* TAB 5: ABOUT */}
-        {activeTab === "about" && (
+        {(activeTab === "about" || isSettingsSearching) && (
+          <SearchableSettingCard sectionId="ab_updates" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ab_updates")} onOpenTab={handleSelectSettingsTab}>
           <div className="space-y-6">
-            <div className="border-b border-zinc-800 pb-4">
-              <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                <Info className="w-5 h-5 text-blue-400" />
-                <span>About StitchDVR</span>
-              </h2>
-              <p className="text-xs text-zinc-500 mt-1 font-mono">
-                Program overview, compilation version, release details, and developer credits.
-              </p>
-            </div>
+            {!isSettingsSearching && (
+              <div className="border-b border-zinc-800 pb-4">
+                <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                  <Info className="w-5 h-5 text-blue-400" />
+                  <span>About StitchDVR</span>
+                </h2>
+                <p className="text-xs text-zinc-500 mt-1 font-mono">
+                  Program overview, compilation version, release details, and developer credits.
+                </p>
+              </div>
+            )}
 
             {/* About the Program overview */}
             <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-2.5">
@@ -7725,6 +8317,7 @@ export default function SettingsManager({
               </div>
             </div>
           </div>
+          </SearchableSettingCard>
         )}
 
         {/* Footer info bar */}
@@ -7732,6 +8325,7 @@ export default function SettingsManager({
           <span>Stitch DVR Master System UI Suite</span>
           <span>Logged Console: DavidSunshine867</span>
         </div>
+      </div>
       </div>
 
       {/* V3.46: Floating Portalled Windows */}
