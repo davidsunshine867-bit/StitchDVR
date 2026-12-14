@@ -317,6 +317,18 @@ export default function App() {
   const [isWheelZoomActive, setIsWheelZoomActive] = useState<boolean>(() => isWheelFontZoomEnabled());
   const [currentTheme, setCurrentTheme] = useState<string>(() => getColorTheme());
   const [isAppFullscreen, setIsAppFullscreen] = useState<boolean>(false);
+  const [isPlayerFullWindow, setIsPlayerFullWindow] = useState<boolean>(false);
+
+  useEffect(() => {
+    const handleFullWindowSync = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail && typeof detail.isFullWindow === "boolean") {
+        setIsPlayerFullWindow(detail.isFullWindow);
+      }
+    };
+    window.addEventListener("stitch-fullwindow-change", handleFullWindowSync);
+    return () => window.removeEventListener("stitch-fullwindow-change", handleFullWindowSync);
+  }, []);
 
   const handleToggleFullscreen = useCallback(async () => {
     const nextState = await toggleFullscreenNative();
@@ -777,6 +789,16 @@ export default function App() {
       hwAcceleration.toString(),
     );
   }, [hwAcceleration]);
+
+  useEffect(() => {
+    const syncPerfHw = (e: Event) => {
+      const mode = (e as CustomEvent<{ hardwareAccelerationMode?: string }>)?.detail?.hardwareAccelerationMode;
+      if (mode === "software") setHwAcceleration(false);
+      else if (mode === "auto" || mode === "hardware") setHwAcceleration(true);
+    };
+    window.addEventListener("stitch-performance-settings-changed", syncPerfHw);
+    return () => window.removeEventListener("stitch-performance-settings-changed", syncPerfHw);
+  }, []);
 
   const [autoplayDelay, setAutoplayDelay] = useState<number>(() => {
     const saved = safeLocalStorage.getItem("stitch_dvr_autoplay_delay");
@@ -1887,7 +1909,7 @@ export default function App() {
       const playbackPriority = (rawPlaybackPriority && rawPlaybackPriority !== "default" ? rawPlaybackPriority : "high") as "off" | "default" | "med" | "high" | "ultra";
       const isPlayerPlaying = ThumbnailPrioritization.isPlaying;
 
-      if (isPlayerPlaying && playbackPriority === "ultra") {
+      if (isPlayerPlaying && (playbackPriority === "ultra" || ThumbnailPrioritization.isFullscreenPriorityActive)) {
         await new Promise((r) => setTimeout(r, 400));
         continue;
       }
@@ -4445,6 +4467,7 @@ export default function App() {
     safeLocalStorage.removeItem("stitch_dvr_preferred_codec");
     safeLocalStorage.removeItem("stitch_dvr_audio_device_id");
     safeLocalStorage.removeItem("stitch_dvr_hw_acceleration");
+    safeLocalStorage.removeItem("stitch_dvr_performance_settings");
     safeLocalStorage.removeItem("stitch_dvr_autoplay_delay");
     safeLocalStorage.removeItem("stitch_dvr_preload_buffer");
     safeLocalStorage.removeItem("pictureDuration");
@@ -6369,8 +6392,8 @@ export default function App() {
         </header>
 
         {/* Video Player Segment and right panel */}
-        <div className="flex-grow overflow-hidden min-h-0 relative z-20 flex flex-row gap-4 mb-2 mx-2">
-          <div className={`flex-grow overflow-hidden min-h-0 bg-zinc-900 relative flex flex-col ${isAppFullscreen && viewMode === "player" ? "rounded-none border-0" : "border border-zinc-800 rounded-2xl"}`}>
+        <div className={`flex-grow overflow-hidden min-h-0 relative flex flex-col gap-4 mb-2 mx-2 ${(isPlayerFullWindow || (isAppFullscreen && viewMode === "player")) ? "z-[65]" : "z-20"}`}>
+          <div className={`flex-grow overflow-hidden min-h-0 bg-zinc-900 relative flex flex-col ${(isAppFullscreen || isPlayerFullWindow) && viewMode === "player" ? "rounded-none border-0" : "border border-zinc-800 rounded-2xl"}`}>
             {viewMode === "albums" && (
               <div className="flex flex-col flex-1 h-full min-h-0 font-group-ui font-group-hover-highlight">
                 <Profiler id="AlbumManager" onRender={onReactProfileRender}>

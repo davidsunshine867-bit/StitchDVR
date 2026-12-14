@@ -477,6 +477,7 @@ export const ThumbnailPrioritization = {
   hoveredTime: 0,
   isScrubbing: false,
   isPlaying: false,
+  isFullscreenPriorityActive: false,
   userPriorityIds: new Set<string>(),
   forceRenderAllActive: false,
   lastInteractedId: null as string | null,
@@ -1916,8 +1917,8 @@ export const processFilmstripQueue = async () => {
     return;
   }
 
-  // Enforce Ultra (100%) playback priority: pause ALL background filmstrip decoders while playing
-  if (isPlaying && playbackPriority === "ultra") {
+  // Enforce Ultra (100%) or Fullscreen Exclusive playback priority: pause ALL background filmstrip decoders while playing
+  if (isPlaying && (playbackPriority === "ultra" || ThumbnailPrioritization.isFullscreenPriorityActive)) {
     scheduleFilmstripQueueRetry(400);
     return;
   }
@@ -1973,7 +1974,7 @@ export const processFilmstripQueue = async () => {
         scheduleFilmstripQueueRetry(400);
         break;
       }
-      if (playingNow && curPrio === "ultra") {
+      if (playingNow && (curPrio === "ultra" || ThumbnailPrioritization.isFullscreenPriorityActive)) {
         scheduleFilmstripQueueRetry(400);
         break;
       }
@@ -2049,7 +2050,7 @@ export const processFilmstripQueue = async () => {
     activeFilmstripWorkers--;
     const rawP = safeLocalStorage.getItem("stitch_dvr_playback_priority");
     const curPrio = rawP && rawP !== "default" ? rawP : "high";
-    if (filmstripQueue.length > 0 && !(ThumbnailPrioritization.isPlaying && curPrio === "ultra") && !isBackgroundProcessingPaused()) {
+    if (filmstripQueue.length > 0 && !(ThumbnailPrioritization.isPlaying && (curPrio === "ultra" || ThumbnailPrioritization.isFullscreenPriorityActive)) && !isBackgroundProcessingPaused()) {
       scheduleFilmstripQueueRetry(ThumbnailPrioritization.isPlaying ? 250 : 120);
     }
   }
@@ -2183,6 +2184,7 @@ export const clearAllBackgroundMediaQueuesAndCaches = (options?: { clearCaches?:
   ThumbnailPrioritization.lastInteractedId = null;
   ThumbnailPrioritization.forceRenderAllActive = false;
   ThumbnailPrioritization.isPlaying = false;
+  ThumbnailPrioritization.isFullscreenPriorityActive = false;
   ThumbnailPrioritization.isScrubbing = false;
 
   if (clearCaches) {

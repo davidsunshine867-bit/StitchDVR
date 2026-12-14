@@ -22,6 +22,23 @@ import {
   THUMB_IDLE_CONFIG_EVENT,
 } from "../utils";
 import { ensurePictureModesPersisted } from "../videoAdjustments";
+import {
+  VideoPerformanceSettings,
+  HardwareAccelerationMode,
+  EnvironmentPerformanceCapabilities,
+  PERFORMANCE_SETTINGS_EVENT,
+  PERFORMANCE_CAPABILITIES_EVENT,
+  TARGET_FPS_PRESETS,
+  MIN_CUSTOM_FPS,
+  MAX_CUSTOM_FPS,
+  clampCustomFps,
+  getPerformanceSettings,
+  savePerformanceSettings,
+  getCachedPerformanceCapabilities,
+  runPerformanceDetection,
+  getTargetFpsLabel,
+  getEffectiveTargetFps,
+} from "../performanceSettings";
 import { DEVIANCE_FORMAT_PRESETS, DevianceFormatOption } from "../clockUtils";
 import {
   AiVisionConfig,
@@ -570,8 +587,22 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     id: "ac_hw_accel",
     tabId: "audio_codec",
     tabLabel: "Codec & Audio Settings",
-    title: "Hardware Acceleration (GPU)",
-    keywords: "hardware acceleration hw gpu webgl 2d canvas rendering cpu decoding",
+    title: "Hardware Acceleration (GPU) & Driver Optimization",
+    keywords: "hardware acceleration hw gpu auto software fallback webgl 2d canvas rendering cpu decoding nvidia geforce rtx nvdec nvenc amd radeon vcn amf intel arc d3d11 webview2 fullscreen priority low latency",
+  },
+  {
+    id: "ac_fps_smoothing",
+    tabId: "audio_codec",
+    tabLabel: "Codec & Audio Settings",
+    title: "Target Frame Rate & Motion Smoothing",
+    keywords: "target frame rate fps motion smoothing source native 60 90 120 144 240 custom refresh rate hz interpolation windows fallback cadence",
+  },
+  {
+    id: "ac_perf_diag",
+    tabId: "audio_codec",
+    tabLabel: "Codec & Audio Settings",
+    title: "GPU, Codec & Frame-Pacing Diagnostics",
+    keywords: "diagnostics readout environment windows web gpu vendor renderer refresh rate hz webcodecs videodecoder hevc h265 av1 vp9 ffmpeg fallback rerun detection",
   },
   {
     id: "ac_playback_gap",
@@ -1199,6 +1230,56 @@ export default function SettingsManager({
   const [selectedGroupCategory, setSelectedGroupCategory] = useState<string>("all");
   const [aiVisionConfig, setAiVisionConfig] = useState<AiVisionConfig>(() => getAiVisionConfig());
   const [isAiVisionModalOpen, setIsAiVisionModalOpen] = useState<boolean>(false);
+
+  const [perfSettings, setPerfSettings] = useState<VideoPerformanceSettings>(() =>
+    getPerformanceSettings(),
+  );
+  const [perfCaps, setPerfCaps] = useState<EnvironmentPerformanceCapabilities | null>(() =>
+    getCachedPerformanceCapabilities(),
+  );
+  const [isProbingPerf, setIsProbingPerf] = useState<boolean>(false);
+  const [customFpsInput, setCustomFpsInput] = useState<string>(() =>
+    String(getPerformanceSettings().customTargetFps),
+  );
+  const [customFpsError, setCustomFpsError] = useState<string | null>(null);
+
+  const triggerPerformanceDetection = async (nextSettings?: VideoPerformanceSettings) => {
+    setIsProbingPerf(true);
+    try {
+      const caps = await runPerformanceDetection(nextSettings || perfSettings);
+      setPerfCaps(caps);
+    } finally {
+      setIsProbingPerf(false);
+    }
+  };
+
+  useEffect(() => {
+    void triggerPerformanceDetection();
+    const onPerfSettings = (e: Event) => {
+      const detail = (e as CustomEvent<VideoPerformanceSettings>)?.detail || getPerformanceSettings();
+      setPerfSettings(detail);
+      setCustomFpsInput(String(detail.customTargetFps));
+    };
+    const onPerfCaps = (e: Event) => {
+      const detail = (e as CustomEvent<EnvironmentPerformanceCapabilities>)?.detail;
+      if (detail) setPerfCaps(detail);
+    };
+    window.addEventListener(PERFORMANCE_SETTINGS_EVENT, onPerfSettings);
+    window.addEventListener(PERFORMANCE_CAPABILITIES_EVENT, onPerfCaps);
+    return () => {
+      window.removeEventListener(PERFORMANCE_SETTINGS_EVENT, onPerfSettings);
+      window.removeEventListener(PERFORMANCE_CAPABILITIES_EVENT, onPerfCaps);
+    };
+  }, []);
+
+  const updatePerfSetting = (partial: Partial<VideoPerformanceSettings>) => {
+    const updated = savePerformanceSettings(partial);
+    setPerfSettings(updated);
+    if (partial.hardwareAccelerationMode !== undefined) {
+      setHwAcceleration(updated.hardwareAccelerationMode !== "software");
+    }
+    void triggerPerformanceDetection(updated);
+  };
 
   useEffect(() => {
     const onAiCfg = (e: Event) => {
@@ -7326,42 +7407,428 @@ export default function SettingsManager({
             </div>
             </SearchableSettingCard>
 
-            {/* Toggles */}
-            <div className={isSettingsSearching ? "space-y-4" : "grid grid-cols-1 md:grid-cols-2 gap-4"}>
-              <SearchableSettingCard sectionId="ac_hw_accel" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ac_hw_accel")} onOpenTab={handleSelectSettingsTab}>
-              <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-3">
-                <span className="text-xs font-bold font-mono text-zinc-400 uppercase tracking-widest flex items-center gap-2">
-                  <Cpu className="w-4 h-4 text-purple-400" />
-                  <span>HW Acceleration</span>
-                  <SettingInfoTooltip
-                    title="Hardware Acceleration"
-                    description="Leverages local GPU WebGL / 2D Canvas pipelines for video rendering and frame decoding rather than standard CPU software rendering."
-                    defaultValue="Enabled"
-                  />
-                </span>
-                <p className="text-xs text-zinc-500 font-mono">
-                  Utilize graphics processing pipelines directly where possible.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setHwAcceleration(!hwAcceleration)}
-                  className={`w-full text-left p-3 rounded-xl border text-xs font-mono font-medium flex justify-between items-center transition-all ${
-                    hwAcceleration
-                      ? "bg-purple-950/20 border-purple-800/50 text-purple-400"
-                      : "bg-zinc-950 border-zinc-800 text-zinc-500"
-                  }`}
-                >
-                  <span>
-                    {hwAcceleration
-                      ? "Acceleration Enabled"
-                      : "Soft GPU Acceleration Suspended"}
-                  </span>
-                  <div
-                    className={`w-2.5 h-2.5 rounded-full ${hwAcceleration ? "bg-purple-400 animate-pulse" : "bg-zinc-700"}`}
-                  />
-                </button>
+            {/* Hardware Acceleration, GPU Optimization & Motion Smoothing */}
+            <SearchableSettingCard sectionId="ac_hw_accel" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ac_hw_accel")} onOpenTab={handleSelectSettingsTab}>
+              <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b border-zinc-800/80 pb-4">
+                  <div>
+                    <h3 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
+                      <Cpu className="w-4 h-4 text-purple-400" />
+                      <span>GPU Hardware Acceleration &amp; Fullscreen Priority</span>
+                      <SettingInfoTooltip
+                        title="GPU Hardware Acceleration & Fullscreen Priority"
+                        description="Uses your NVIDIA NVDEC/CUDA or AMD Radeon VCN/Direct3D 11 GPU pipeline for zero-stutter video decoding, frame-locked WebGL2 shader grading, and background task suspension in fullscreen."
+                        defaultValue="Auto (Recommended)"
+                      />
+                    </h3>
+                    <p className="text-xs text-zinc-400 mt-1">
+                      {perfCaps?.desktopOverridesAllowed
+                        ? "Windows Desktop (.exe) detected: Direct3D 11 GPU shader grading, NVDEC/VCN hardware decode flags, and frame-rate overrides are unlocked."
+                        : "Browser web build detected: Hardware acceleration and frame pacing are managed directly by your browser compositor."}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void triggerPerformanceDetection()}
+                    disabled={isProbingPerf}
+                    className="px-3 py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 border border-zinc-700 text-xs font-mono text-zinc-200 flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isProbingPerf ? "animate-spin text-blue-400" : "text-zinc-400"}`} />
+                    <span>{isProbingPerf ? "Detecting..." : "Re-run Detection"}</span>
+                  </button>
+                </div>
+
+                {!perfCaps?.desktopOverridesAllowed && (
+                  <div className="p-3.5 rounded-xl bg-amber-950/25 border border-amber-800/40 text-xs text-amber-200 flex items-start gap-2.5">
+                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <span className="font-semibold block">
+                        Desktop-Only Overrides Locked in Browser Web Build
+                      </span>
+                      <span className="text-zinc-300 text-[11px] block leading-relaxed">
+                        In standard browsers, GPU acceleration and monitor frame pacing are controlled by browser flags and OS settings. Install/launch the Windows desktop (.exe) build to unlock desktop GPU mode switches and custom/high-FPS targets.
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Hardware Acceleration Mode Selector */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-zinc-300">
+                      Hardware Acceleration Mode
+                    </span>
+                    <span className="text-[11px] font-mono text-zinc-400">
+                      {perfCaps?.desktopOverridesAllowed
+                        ? "Applies to WebGL2 & WebView2 GPU pipeline"
+                        : "Managed by Browser"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {(
+                      [
+                        {
+                          id: "auto",
+                          label: "Auto (Recommended)",
+                          desc: "Uses GPU when healthy; falls back safely if software rasterizer is detected",
+                        },
+                        {
+                          id: "hardware",
+                          label: "Hardware Accelerated",
+                          desc: "Forces high-performance GPU WebGL2 shaders & D3D11 WebView2 flags",
+                        },
+                        {
+                          id: "software",
+                          label: "Software Fallback",
+                          desc: "Bypasses WebGL shader pipeline; uses native video + CSS filter fallback",
+                        },
+                      ] as Array<{ id: HardwareAccelerationMode; label: string; desc: string }>
+                    ).map((opt) => {
+                      const active = perfSettings.hardwareAccelerationMode === opt.id;
+                      const locked = !perfCaps?.desktopOverridesAllowed;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          disabled={locked}
+                          onClick={() => updatePerfSetting({ hardwareAccelerationMode: opt.id })}
+                          className={`p-3 rounded-xl border text-left transition-all ${
+                            locked
+                              ? "opacity-55 cursor-not-allowed bg-zinc-950/60 border-zinc-800/70 text-zinc-500"
+                              : active
+                                ? "bg-purple-950/35 border-purple-500/70 text-white cursor-pointer"
+                                : "bg-zinc-950/80 border-zinc-800 text-zinc-300 hover:border-zinc-700 cursor-pointer"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold">{opt.label}</span>
+                            {active && !locked && <Check className="w-3.5 h-3.5 text-purple-400 shrink-0" />}
+                            {locked && <Lock className="w-3 h-3 text-zinc-500 shrink-0" />}
+                          </div>
+                          <p className="text-[11px] text-zinc-400 mt-1 leading-snug">
+                            {opt.desc}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {perfCaps?.requiresRestartForHwChange && (
+                    <p className="text-[11px] font-mono text-amber-300 bg-amber-950/30 border border-amber-800/40 rounded-lg px-3 py-2">
+                      WebView2 process-level GPU mode changed — WebGL shader mode applied immediately; restart StitchDVR desktop (.exe) to apply WebView2 process flags cleanly.
+                    </p>
+                  )}
+                </div>
+
+                {/* Fullscreen & Shader Performance Switches */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                  <label className="flex items-start gap-3 p-3.5 rounded-xl bg-zinc-950/70 border border-zinc-800 cursor-pointer hover:border-zinc-700 transition-colors">
+                    <input
+                      type="checkbox"
+                      checked={perfSettings.prioritizeFullscreenPlayback}
+                      onChange={(e) =>
+                        updatePerfSetting({ prioritizeFullscreenPlayback: e.target.checked })
+                      }
+                      className="mt-0.5 w-4 h-4 rounded border-zinc-700 bg-zinc-900 text-blue-500 focus:ring-blue-500 shrink-0"
+                    />
+                    <div>
+                      <span className="text-xs font-semibold text-zinc-100 block">
+                        Prioritize Smooth Fullscreen Playback (100% Exclusive)
+                      </span>
+                      <span className="text-[11px] text-zinc-400 block mt-0.5 leading-snug">
+                        Suspends all background thumbnail and filmstrip decoders whenever fullscreen video playback is active so GPU decode bandwidth never stutters.
+                      </span>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-3 p-3.5 rounded-xl bg-zinc-950/70 border border-zinc-800 cursor-pointer hover:border-zinc-700 transition-colors">
+                    <input
+                      type="checkbox"
+                      checked={perfSettings.lowLatencyWebGL}
+                      onChange={(e) =>
+                        updatePerfSetting({ lowLatencyWebGL: e.target.checked })
+                      }
+                      className="mt-0.5 w-4 h-4 rounded border-zinc-700 bg-zinc-900 text-purple-500 focus:ring-purple-500 shrink-0"
+                    />
+                    <div>
+                      <span className="text-xs font-semibold text-zinc-100 block">
+                        Low-Latency Desynchronized WebGL2 Grading
+                      </span>
+                      <span className="text-[11px] text-zinc-400 block mt-0.5 leading-snug">
+                        Locks brightness, contrast, and color shader uploads 1:1 to decoded video frames without redundant texture copies or GPU pipeline stalls.
+                      </span>
+                    </div>
+                  </label>
+                </div>
+
+                {/* NVIDIA NVDEC/NVENC & AMD Radeon VCN/AMF Hardware Decode Advisor */}
+                <div className="p-4 rounded-xl bg-zinc-950/80 border border-zinc-800 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-zinc-200">
+                      NVIDIA &amp; AMD Radeon Hardware Decode Readiness
+                    </span>
+                    <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
+                      {perfCaps
+                        ? `${perfCaps.gpuVendorLabel} · ${perfCaps.webglVersion}`
+                        : "Probing GPU..."}
+                    </span>
+                  </div>
+
+                  {perfCaps && perfCaps.codecCapabilities.length > 0 && (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {perfCaps.codecCapabilities.map((c) => {
+                        const hwSupported =
+                          c.webcodecsHardware === true ||
+                          (c.mediaCapSupported === true && c.mediaCapPowerEfficient === true);
+                        const swSupported =
+                          c.mediaCapSupported === true && !hwSupported;
+                        return (
+                          <div
+                            key={c.codec}
+                            className="px-3 py-2 rounded-lg bg-zinc-900/80 border border-zinc-800/80 text-[11px] font-mono"
+                          >
+                            <div className="font-semibold text-zinc-200">{c.codec}</div>
+                            <div
+                              className={`mt-0.5 ${
+                                hwSupported
+                                  ? "text-emerald-400"
+                                  : swSupported
+                                    ? "text-amber-300"
+                                    : "text-zinc-500"
+                              }`}
+                            >
+                              {hwSupported
+                                ? "HW Decode Ready"
+                                : swSupported
+                                  ? "Software / Partial"
+                                  : "Not Detected"}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="text-[11px] text-zinc-400 leading-relaxed space-y-1">
+                    {perfCaps?.gpuVendor === "nvidia" ? (
+                      <p>
+                        <strong className="text-emerald-300">NVIDIA GPU Detected:</strong> StitchDVR enables WebView2 Direct3D 11 (`D3D11VideoDecoder`) and `PlatformHEVCDecoderSupport` to utilize your GPU&apos;s NVDEC hardware decoder. For 4K 60/120fps H.265/HEVC or NVENC workflows, keep <span className="text-zinc-200">NVIDIA Studio or Game Ready Drivers</span> and <span className="text-zinc-200">Microsoft HEVC Video Extensions</span> installed.
+                      </p>
+                    ) : perfCaps?.gpuVendor === "amd" ? (
+                      <p>
+                        <strong className="text-red-300">AMD Radeon GPU Detected:</strong> StitchDVR routes video decode and WebGL2 shaders through Direct3D 11 (`D3D11VideoDecoder`) to engage Radeon VCN/AMF hardware acceleration. Keep <span className="text-zinc-200">AMD Software: Adrenalin Edition</span> drivers and <span className="text-zinc-200">Microsoft HEVC Video Extensions</span> installed for smooth 4K H.265 playback.
+                      </p>
+                    ) : (
+                      <p>
+                        On Windows with NVIDIA GeForce/RTX or AMD Radeon GPUs, keep your latest vendor GPU drivers (NVIDIA Studio/Game Ready or AMD Adrenalin) and <span className="text-zinc-200">Microsoft HEVC Video Extensions</span> installed so WebView2 D3D11VA hardware decode engages automatically.
+                      </p>
+                    )}
+                    {perfCaps?.isDesktopTauri && (
+                      <p className="text-zinc-500 font-mono text-[10px]">
+                        Native Sidecar Probe:{" "}
+                        {perfCaps.ffmpegSidecarAvailable
+                          ? `FFmpeg detected (hwaccels: ${perfCaps.ffmpegHwAccels.length > 0 ? perfCaps.ffmpegHwAccels.join(", ") : "CPU only"})`
+                          : "Bundled FFmpeg sidecar not found in app directory (playback uses WebView2 D3D11 GPU decoder directly)."}
+                      </p>
+                    )}
+                  </div>
+                </div>
               </div>
-              </SearchableSettingCard>
+            </SearchableSettingCard>
+
+            {/* Target Frame Rate & Motion Smoothing */}
+            <SearchableSettingCard sectionId="ac_fps_smoothing" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ac_fps_smoothing")} onOpenTab={handleSelectSettingsTab}>
+              <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
+                      <MonitorPlay className="w-4 h-4 text-blue-400" />
+                      <span>Target Frame Rate / Motion Smoothing</span>
+                      <SettingInfoTooltip
+                        title="Target Frame Rate & Motion Smoothing"
+                        description="Configures frame presentation cadence on Windows desktop builds (Source Native, 60, 90, 120, 144, 240, or Custom 24–480 FPS). When the active playback pipeline does not perform live optical-flow synthesis, StitchDVR falls back cleanly to display-synced native playback."
+                        defaultValue="Source (Native)"
+                      />
+                    </h3>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      {perfCaps?.desktopOverridesAllowed
+                        ? "Select target frame cadence for high-refresh monitors and dedicated GPUs."
+                        : "Desktop-only setting: Browser web builds automatically pace frames via the browser compositor."}
+                    </p>
+                  </div>
+                  <span className="text-xs font-mono text-blue-300 tabular-nums">
+                    Active: {getTargetFpsLabel(perfSettings, Boolean(perfCaps?.desktopOverridesAllowed))}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+                  {TARGET_FPS_PRESETS.map((preset) => {
+                    const locked = !perfCaps?.desktopOverridesAllowed;
+                    const selected = perfSettings.targetFrameRatePreset === preset.value;
+                    return (
+                      <button
+                        key={preset.value}
+                        type="button"
+                        disabled={locked}
+                        title={preset.shortDesc}
+                        onClick={() => {
+                          setCustomFpsError(null);
+                          updatePerfSetting({ targetFrameRatePreset: preset.value });
+                        }}
+                        className={`px-3 py-2 rounded-xl border text-xs font-mono font-medium transition-all tabular-nums whitespace-nowrap ${
+                          locked
+                            ? "opacity-55 cursor-not-allowed bg-zinc-950/60 border-zinc-800/70 text-zinc-500"
+                            : selected
+                              ? "bg-blue-600/25 border-blue-500 text-white cursor-pointer"
+                              : "bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-700 cursor-pointer"
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {perfCaps?.desktopOverridesAllowed &&
+                  perfSettings.targetFrameRatePreset === "custom" && (
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-3.5 rounded-xl bg-zinc-950/80 border border-zinc-800">
+                      <label className="text-xs font-medium text-zinc-300 whitespace-nowrap">
+                        Custom Target FPS ({MIN_CUSTOM_FPS}–{MAX_CUSTOM_FPS}):
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min={MIN_CUSTOM_FPS}
+                          max={MAX_CUSTOM_FPS}
+                          step={1}
+                          value={customFpsInput}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCustomFpsInput(val);
+                            const parsed = Number(val);
+                            if (val.trim() === "" || !Number.isFinite(parsed)) {
+                              setCustomFpsError(`Enter a valid number between ${MIN_CUSTOM_FPS} and ${MAX_CUSTOM_FPS} FPS.`);
+                              return;
+                            }
+                            if (parsed < MIN_CUSTOM_FPS || parsed > MAX_CUSTOM_FPS) {
+                              setCustomFpsError(`Target FPS must be between ${MIN_CUSTOM_FPS} and ${MAX_CUSTOM_FPS}.`);
+                              return;
+                            }
+                            setCustomFpsError(null);
+                            updatePerfSetting({ customTargetFps: clampCustomFps(parsed) });
+                          }}
+                          onBlur={() => {
+                            const clamped = clampCustomFps(customFpsInput, perfSettings.customTargetFps);
+                            setCustomFpsInput(String(clamped));
+                            setCustomFpsError(null);
+                            if (clamped !== perfSettings.customTargetFps) {
+                              updatePerfSetting({ customTargetFps: clamped });
+                            }
+                          }}
+                          className="w-28 bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-1.5 text-xs font-mono text-white text-right tabular-nums focus:border-blue-500 focus:outline-none"
+                          aria-label="Custom Target FPS"
+                        />
+                        <span className="text-xs font-mono text-zinc-400">FPS</span>
+                      </div>
+                      {customFpsError && (
+                        <span className="text-[11px] text-red-400 font-mono">
+                          {customFpsError}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                {perfCaps?.desktopOverridesAllowed && (() => {
+                  const effFps = getEffectiveTargetFps(perfSettings, true);
+                  const isHighDemand = effFps !== null && effFps >= 144;
+                  const exceedsDisplay =
+                    effFps !== null &&
+                    perfCaps.displayRefreshRateHz !== null &&
+                    effFps > perfCaps.displayRefreshRateHz;
+                  if (!isHighDemand && !exceedsDisplay) return null;
+                  return (
+                    <div className="p-3 rounded-xl bg-amber-950/25 border border-amber-800/40 text-[11px] text-amber-200 flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      <span>
+                        {exceedsDisplay
+                          ? `Selected target (${effFps} FPS) exceeds your detected display refresh rate (${perfCaps.displayRefreshRateHz} Hz). Extra frames above panel refresh will not be displayed.`
+                          : `High frame-rate target (${effFps} FPS) on 1440p/4K footage demands high GPU shader throughput and sustained memory bandwidth (recommended: RTX / Radeon RX class GPU).`}
+                      </span>
+                    </div>
+                  );
+                })()}
+
+                {perfCaps?.interpolationSupport.fallbackReason && (
+                  <div className="p-3 rounded-xl bg-zinc-950/80 border border-zinc-800 text-[11px] text-zinc-300 flex items-start gap-2">
+                    <Info className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-semibold text-zinc-200 block">
+                        Pipeline Status: {perfCaps.interpolationSupport.statusLabel}
+                      </span>
+                      <span className="text-zinc-400 block mt-0.5 leading-relaxed">
+                        {perfCaps.interpolationSupport.fallbackReason}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </SearchableSettingCard>
+
+            {/* Compact Video Performance Diagnostics Readout */}
+            <SearchableSettingCard sectionId="ac_perf_diag" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ac_perf_diag")} onOpenTab={handleSelectSettingsTab}>
+              <div className="bg-zinc-950/90 p-4 rounded-2xl border border-zinc-800 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-zinc-200 flex items-center gap-2">
+                    <Activity className="w-4 h-4 text-emerald-400" />
+                    <span>Video Performance Diagnostics Readout</span>
+                  </span>
+                  <span className="text-[11px] font-mono text-zinc-500 tabular-nums">
+                    {perfCaps?.detectedAt
+                      ? `Updated ${new Date(perfCaps.detectedAt).toLocaleTimeString()}`
+                      : "Pending"}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs font-mono tabular-nums pt-1 border-t border-zinc-800/80">
+                  <div>
+                    <span className="text-[10px] text-zinc-500 block">Environment</span>
+                    <span className="text-zinc-200">
+                      {perfCaps?.environmentLabel || "Detecting..."}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-zinc-500 block">Display Refresh Rate</span>
+                    <span className="text-zinc-200">
+                      {perfCaps?.displayRefreshRateHz ? `${perfCaps.displayRefreshRateHz} Hz` : "Unavailable"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-zinc-500 block">HW Acceleration</span>
+                    <span className={perfCaps?.isSoftwareRenderer ? "text-amber-300" : "text-emerald-300"}>
+                      {perfCaps?.hwAccelEffectiveStatus || "Detecting..."}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-zinc-500 block">Target FPS</span>
+                    <span className="text-blue-300">
+                      {getTargetFpsLabel(perfSettings, Boolean(perfCaps?.desktopOverridesAllowed))}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-zinc-500 block">Pacing / Fallback Status</span>
+                    <span className="text-zinc-200">
+                      {perfCaps?.interpolationSupport.statusLabel || "Native"}
+                    </span>
+                  </div>
+                </div>
+                {perfCaps?.gpuRenderer && (
+                  <div className="text-[11px] font-mono text-zinc-400 pt-2 border-t border-zinc-800/60 truncate" title={perfCaps.gpuRenderer}>
+                    GPU Adapter: <span className="text-zinc-200">{perfCaps.gpuRenderer}</span>
+                  </div>
+                )}
+              </div>
+            </SearchableSettingCard>
+
+            {/* Playback Gap / Pre-Buffer / Transition Controls */}
+            <div className={isSettingsSearching ? "space-y-4" : "grid grid-cols-1 md:grid-cols-3 gap-4"}>
 
               <SearchableSettingCard sectionId="ac_playback_gap" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ac_playback_gap")} onOpenTab={handleSelectSettingsTab}>
               <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-3">
