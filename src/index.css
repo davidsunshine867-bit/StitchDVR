@@ -518,10 +518,10 @@
   box-shadow: 0 0 14px rgba(34, 197, 94, 0.35), 0 0 2px rgba(255, 107, 0, 0.4) !important;
 }
 
-/* Popups & Modals Neon Green Glow for DavidSunshine Themes */
-.theme-davidsunshine867 div[class*="fixed"] > div,
-.theme-davidsunshine868 div[class*="fixed"] > div,
-[data-theme*="davidsunshine"] div[class*="fixed"] > div,
+/* Popups & Modals Neon Green Glow for DavidSunshine Themes (never apply to fullscreen video player or viewport) */
+.theme-davidsunshine867 div[class*="fixed"]:not([data-fullscreen-player="true"]) > div:not([data-video-viewport="true"]),
+.theme-davidsunshine868 div[class*="fixed"]:not([data-fullscreen-player="true"]) > div:not([data-video-viewport="true"]),
+[data-theme*="davidsunshine"] div[class*="fixed"]:not([data-fullscreen-player="true"]) > div:not([data-video-viewport="true"]),
 [data-theme*="davidsunshine"] .modal-content,
 [data-theme*="davidsunshine"] [role="dialog"] {
   box-shadow: 0 0 30px rgba(34, 197, 94, 0.6), 0 0 65px rgba(34, 197, 94, 0.25), inset 0 0 20px rgba(34, 197, 94, 0.15) !important;
@@ -543,8 +543,8 @@
 .theme-davidsunshine867 .ds-processing-modal,
 .theme-davidsunshine868 .ds-processing-modal,
 [data-theme*="davidsunshine"] .ds-processing-modal,
-[data-theme*="davidsunshine"] div[class*="fixed"] > div:has(.animate-spin),
-[data-theme*="davidsunshine"] div[class*="fixed"] > div:has(.animate-pulse) {
+[data-theme*="davidsunshine"] div[class*="fixed"]:not([data-fullscreen-player="true"]) > div:not([data-video-viewport="true"]):has(.animate-spin),
+[data-theme*="davidsunshine"] div[class*="fixed"]:not([data-fullscreen-player="true"]) > div:not([data-video-viewport="true"]):has(.animate-pulse) {
   animation: dsProcessingGlow 1.5s infinite ease-in-out !important;
 }
 
@@ -1428,11 +1428,26 @@ html.stitch-modal-cursor-visible .stitch-force-cursor *,
 :fullscreen,
 :-webkit-full-screen,
 :-moz-full-screen,
-.fixed.inset-0.z-\[9999\] {
+[data-fullscreen-player="true"],
+[data-fullscreen-player="true"]:hover,
+[data-fullscreen-player="true"] > [data-video-viewport="true"],
+[data-fullscreen-player="true"] > [data-video-viewport="true"]:hover,
+[data-video-viewport="true"],
+[data-video-viewport="true"]:hover,
+.fixed.inset-0.z-\[9999\],
+.fixed.inset-0.z-\[9999\]:hover,
+.fixed.inset-0.z-\[9999\] > [data-video-viewport="true"] {
   border: none !important;
+  border-width: 0 !important;
+  border-color: transparent !important;
   outline: none !important;
   box-shadow: none !important;
   border-radius: 0 !important;
+}
+
+[data-fullscreen-player="true"],
+[data-fullscreen-player="true"] > [data-video-viewport="true"] {
+  animation: none !important;
 }
 
 

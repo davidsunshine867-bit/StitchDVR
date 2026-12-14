@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import {
   SlidersHorizontal,
   X,
@@ -339,13 +340,13 @@ export const PictureModePopover: React.FC<PictureModePopoverProps> = ({
     }
   };
 
-  return (
+  const content = (
     <div
       ref={popRef}
       data-picture-mode-ui="true"
       onClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
-      className="absolute right-4 top-14 z-[195] w-[430px] max-w-[96vw] max-h-[82vh] overflow-y-auto overflow-x-hidden bg-zinc-950/95 backdrop-blur-md border border-zinc-700/80 rounded-2xl shadow-2xl p-4 text-zinc-100 space-y-3 animate-in fade-in zoom-in-95 duration-150"
+      className="fixed right-4 top-16 z-[100050] w-[430px] max-w-[96vw] max-h-[82vh] overflow-y-auto overflow-x-hidden bg-zinc-950/95 backdrop-blur-md border border-zinc-700/80 rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.9)] p-4 text-zinc-100 space-y-3 animate-in fade-in zoom-in-95 duration-150"
     >
       {/* Header */}
       <div className="space-y-2 pb-2.5 border-b border-zinc-800">
@@ -587,6 +588,8 @@ export const PictureModePopover: React.FC<PictureModePopoverProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(content, document.body) : null;
 };
 
 export interface AdvancedVideoStudioProps {
