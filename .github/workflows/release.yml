@@ -60,7 +60,6 @@ jobs:
             @{
               Name       = "gyan.dev FFmpeg release essentials"
               Url        = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.7z"
-              FileName   = "ffmpeg-release-essentials.7z"
               Sha256Url  = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.7z.sha256"
               Sha256Kind = "single"
               Extension  = ".7z"
@@ -143,6 +142,44 @@ jobs:
             exit 1
           }
 
+      - name: Download RIFE Vulkan sidecar and models
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          New-Item -ItemType Directory -Force -Path "src-tauri/binaries" | Out-Null
+          $rifeUrl = "https://github.com/nihui/rife-ncnn-vulkan/releases/download/20221029/rife-ncnn-vulkan-20221029-windows.zip"
+          $rifeZip = Join-Path $env:TEMP "rife-ncnn-vulkan-windows.zip"
+          $rifeExtract = Join-Path $env:TEMP "rife_extracted"
+
+          Remove-Item -Force -ErrorAction SilentlyContinue $rifeZip
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $rifeExtract
+
+          & curl.exe -fL --retry 3 --retry-delay 5 --connect-timeout 30 "$rifeUrl" -o "$rifeZip"
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path $rifeZip)) {
+            throw "Failed to download rife-ncnn-vulkan archive."
+          }
+
+          & 7z x "$rifeZip" "-o$rifeExtract" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to extract rife-ncnn-vulkan archive."
+          }
+
+          $rifeExe = Get-ChildItem -Path $rifeExtract -Recurse -Filter "rife-ncnn-vulkan.exe" | Select-Object -First 1
+          if ($null -eq $rifeExe) {
+            throw "rife-ncnn-vulkan.exe not found in archive."
+          }
+
+          $rifeSidecarDest = "src-tauri/binaries/rife-ncnn-vulkan-x86_64-pc-windows-msvc.exe"
+          Copy-Item -Path $rifeExe.FullName -Destination $rifeSidecarDest -Force
+
+          $modelDirs = Get-ChildItem -Path $rifeExtract -Recurse -Directory | Where-Object { $_.Name -like "rife*" }
+          foreach ($dir in $modelDirs) {
+            Copy-Item -Path $dir.FullName -Destination (Join-Path "src-tauri/binaries" $dir.Name) -Recurse -Force
+          }
+
+          Write-Host "Staged RIFE sidecar ($([math]::Round((Get-Item $rifeSidecarDest).Length / 1MB, 1)) MB) and $($modelDirs.Count) model folder(s)."
+
       - name: Install frontend dependencies
         run: npm install
 
@@ -158,5 +195,4 @@ jobs:
           releaseBody: 'Automated release of Stitch DVR v__VERSION__. Existing installations will update automatically.'
           releaseDraft: false
           prerelease: false
-          
           uploadUpdaterJson: true
