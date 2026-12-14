@@ -1,9 +1,12 @@
-use serde::Serialize;
+﻿use serde::Serialize;
+use std::collections::hash_map::DefaultHasher;
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::UNIX_EPOCH;
+use tauri::{Emitter, Manager};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,6 +38,14 @@ pub struct NativeMediaEntry {
   pub name: String,
   pub size: u64,
   pub modified_ms: u64,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InterpolationProgress {
+  stage: String,
+  percent: u8,
+  message: String,
 }
 
 fn extension_lower(path: &Path) -> String {
@@ -158,16 +169,14 @@ fn enumerate_windows_drives() -> Vec<SystemDriveInfo> {
 
 #[cfg(not(target_os = "windows"))]
 fn enumerate_windows_drives() -> Vec<SystemDriveInfo> {
-  let mut drives = Vec::new();
-  drives.push(SystemDriveInfo {
+  vec![SystemDriveInfo {
     letter: "/".to_string(),
     root_path: "/".to_string(),
     label: "Root".to_string(),
     drive_type: "Fixed".to_string(),
     is_removable: false,
     is_accessible: true,
-  });
-  drives
+  }]
 }
 
 #[tauri::command]
@@ -438,19 +447,29 @@ fn apply_windows_webview2_gpu_flags() {
   }
 }
 
-fn probe_ffmpeg_hw_accels() -> (bool, Vec<String>) {
+fn find_sidecar_binary(base_names: &[&str]) -> Option<PathBuf> {
   let mut candidates: Vec<PathBuf> = Vec::new();
   if let Ok(exe) = std::env::current_exe() {
     if let Some(dir) = exe.parent() {
-      candidates.push(dir.join("ffmpeg.exe"));
-      candidates.push(dir.join("ffmpeg"));
-      candidates.push(dir.join("binaries").join("ffmpeg.exe"));
-      candidates.push(dir.join("binaries").join("ffmpeg"));
+      for name in base_names {
+        candidates.push(dir.join(name));
+        candidates.push(dir.join("binaries").join(name));
+      }
     }
   }
+  for name in base_names {
+    candidates.push(PathBuf::from("src-tauri/binaries").join(name));
+    candidates.push(PathBuf::from("binaries").join(name));
+  }
+  candidates.into_iter().find(|p| p.is_file())
+}
 
-  let target_bin = candidates.into_iter().find(|p| p.is_file());
-  let Some(bin_path) = target_bin else {
+fn probe_ffmpeg_hw_accels() -> (bool, Vec<String>) {
+  let Some(bin_path) = find_sidecar_binary(&[
+    "ffmpeg-x86_64-pc-windows-msvc.exe",
+    "ffmpeg.exe",
+    "ffmpeg",
+  ]) else {
     return (false, Vec::new());
   };
 
@@ -514,6 +533,244 @@ fn get_desktop_gpu_capabilities() -> DesktopNativeProbeResult {
   }
 }
 
+fn find_rife_model_dir() -> String {
+  let mut candidates: Vec<PathBuf> = Vec::new();
+  if let Ok(exe) = std::env::current_exe() {
+    if let Some(dir) = exe.parent() {
+      candidates.push(dir.join("rife-v4.6"));
+      candidates.push(dir.join("binaries").join("rife-v4.6"));
+      candidates.push(dir.join("rife-v4"));
+      candidates.push(dir.join("binaries").join("rife-v4"));
+    }
+  }
+  candidates.push(PathBuf::from("src-tauri/binaries/rife-v4.6"));
+  candidates.push(PathBuf::from("binaries/rife-v4.6"));
+  candidates.push(PathBuf::from("src-tauri/binaries/rife-v4"));
+  candidates.push(PathBuf::from("binaries/rife-v4"));
+
+  for c in candidates {
+    if c.exists() {
+      return c.to_string_lossy().to_string();
+    }
+  }
+  "rife-v4.6".to_string()
+}
+
+fn cache_key(source_path: &str, target_fps: u32, gpu_index: u32) -> String {
+  let mut hasher = DefaultHasher::new();
+  source_path.hash(&mut hasher);
+  target_fps.hash(&mut hasher);
+  gpu_index.hash(&mut hasher);
+  if let Ok(meta) = fs::metadata(source_path) {
+    meta.len().hash(&mut hasher);
+  }
+  format!("{:x}", hasher.finish())
+}
+
+#[tauri::command]
+async fn interpolate_clip_fps(
+  app: tauri::AppHandle,
+  source_path: String,
+  target_fps: u32,
+  gpu_index: Option<u32>,
+) -> Result<String, String> {
+  let gpu = gpu_index.unwrap_or(0);
+  let target_fps = target_fps.clamp(24, 240);
+
+  if !Path::new(&source_path).exists() {
+    return Err(format!("Source video not found: {source_path}"));
+  }
+
+  let cache_root = app
+    .path()
+    .app_cache_dir()
+    .map_err(|e| format!("Failed to resolve app cache dir: {e}"))?
+    .join("rife_interpolated");
+  fs::create_dir_all(&cache_root).map_err(|e| format!("Failed to create cache dir: {e}"))?;
+
+  let key = cache_key(&source_path, target_fps, gpu);
+  let out_mp4 = cache_root.join(format!("{key}_{target_fps}fps.mp4"));
+  if out_mp4.exists() {
+    let _ = app.emit(
+      "interpolation-progress",
+      InterpolationProgress {
+        stage: "cached".into(),
+        percent: 100,
+        message: "Loaded interpolated clip from cache".into(),
+      },
+    );
+    return Ok(out_mp4.to_string_lossy().to_string());
+  }
+
+  let ffmpeg = find_sidecar_binary(&[
+    "ffmpeg-x86_64-pc-windows-msvc.exe",
+    "ffmpeg.exe",
+    "ffmpeg",
+  ])
+  .ok_or_else(|| "Could not locate ffmpeg sidecar binary.".to_string())?;
+
+  let rife = find_sidecar_binary(&[
+    "rife-ncnn-vulkan-x86_64-pc-windows-msvc.exe",
+    "rife-ncnn-vulkan.exe",
+    "rife-ncnn-vulkan",
+  ])
+  .ok_or_else(|| "Could not locate rife-ncnn-vulkan sidecar binary.".to_string())?;
+
+  let model_dir = find_rife_model_dir();
+
+  let work_dir = cache_root.join(format!("work_{key}"));
+  let in_frames = work_dir.join("in_frames");
+  let out_frames = work_dir.join("out_frames");
+  fs::create_dir_all(&in_frames).map_err(|e| e.to_string())?;
+  fs::create_dir_all(&out_frames).map_err(|e| e.to_string())?;
+
+  let _ = app.emit(
+    "interpolation-progress",
+    InterpolationProgress {
+      stage: "extract".into(),
+      percent: 15,
+      message: "Extracting source frames with FFmpeg...".into(),
+    },
+  );
+
+  let mut extract_cmd = Command::new(&ffmpeg);
+  extract_cmd.args([
+    "-y",
+    "-i",
+    &source_path,
+    "-qscale:v",
+    "2",
+    in_frames.join("frame_%08d.png").to_str().unwrap(),
+  ]);
+  #[cfg(target_os = "windows")]
+  {
+    use std::os::windows::process::CommandExt;
+    extract_cmd.creation_flags(0x08000000);
+  }
+  let extract_status = extract_cmd
+    .status()
+    .map_err(|e| format!("Failed to run FFmpeg frame extraction: {e}"))?;
+
+  if !extract_status.success() {
+    let _ = fs::remove_dir_all(&work_dir);
+    return Err("FFmpeg failed to extract frames from source video.".into());
+  }
+
+  let input_count = fs::read_dir(&in_frames)
+    .map_err(|e| e.to_string())?
+    .count() as u64;
+  let total_target_frames = ((input_count.max(1) as f64) * 2.0).ceil() as u64;
+
+  let _ = app.emit(
+    "interpolation-progress",
+    InterpolationProgress {
+      stage: "interpolate".into(),
+      percent: 45,
+      message: format!("Running RIFE Vulkan interpolation (GPU {gpu})..."),
+    },
+  );
+
+  let mut rife_cmd = Command::new(&rife);
+  rife_cmd.args([
+    "-i",
+    in_frames.to_str().unwrap(),
+    "-o",
+    out_frames.to_str().unwrap(),
+    "-n",
+    &total_target_frames.to_string(),
+    "-m",
+    &model_dir,
+    "-g",
+    &gpu.to_string(),
+  ]);
+  #[cfg(target_os = "windows")]
+  {
+    use std::os::windows::process::CommandExt;
+    rife_cmd.creation_flags(0x08000000);
+  }
+  let rife_status = rife_cmd
+    .status()
+    .map_err(|e| format!("Failed to run rife-ncnn-vulkan: {e}"))?;
+
+  if !rife_status.success() {
+    let _ = fs::remove_dir_all(&work_dir);
+    return Err("rife-ncnn-vulkan exited with a non-zero status.".into());
+  }
+
+  let _ = app.emit(
+    "interpolation-progress",
+    InterpolationProgress {
+      stage: "encode".into(),
+      percent: 80,
+      message: format!("Muxing {target_fps} FPS MP4 with FFmpeg..."),
+    },
+  );
+
+  let mut mux_cmd = Command::new(&ffmpeg);
+  mux_cmd.args([
+    "-y",
+    "-framerate",
+    &target_fps.to_string(),
+    "-i",
+    out_frames.join("%08d.png").to_str().unwrap(),
+    "-i",
+    &source_path,
+    "-map",
+    "0:v:0",
+    "-map",
+    "1:a?",
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-preset",
+    "fast",
+    "-c:a",
+    "aac",
+    "-shortest",
+    out_mp4.to_str().unwrap(),
+  ]);
+  #[cfg(target_os = "windows")]
+  {
+    use std::os::windows::process::CommandExt;
+    mux_cmd.creation_flags(0x08000000);
+  }
+  let mux_status = mux_cmd
+    .status()
+    .map_err(|e| format!("Failed to encode final MP4 with FFmpeg: {e}"))?;
+
+  let _ = fs::remove_dir_all(&work_dir);
+
+  if !mux_status.success() {
+    return Err("FFmpeg failed to encode interpolated video.".into());
+  }
+
+  let _ = app.emit(
+    "interpolation-progress",
+    InterpolationProgress {
+      stage: "done".into(),
+      percent: 100,
+      message: "Interpolation complete".into(),
+    },
+  );
+
+  Ok(out_mp4.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+async fn clear_interpolated_cache(app: tauri::AppHandle) -> Result<String, String> {
+  let cache_root = app
+    .path()
+    .app_cache_dir()
+    .map_err(|e| format!("Failed to resolve app cache dir: {e}"))?
+    .join("rife_interpolated");
+  if cache_root.exists() {
+    fs::remove_dir_all(&cache_root)
+      .map_err(|e| format!("Failed to clear cache dir: {e}"))?;
+  }
+  Ok("Cleared interpolated clip cache.".into())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   apply_windows_webview2_gpu_flags();
@@ -525,7 +782,9 @@ pub fn run() {
       scan_native_paths,
       read_native_file_slice,
       set_desktop_gpu_mode,
-      get_desktop_gpu_capabilities
+      get_desktop_gpu_capabilities,
+      interpolate_clip_fps,
+      clear_interpolated_cache
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {
