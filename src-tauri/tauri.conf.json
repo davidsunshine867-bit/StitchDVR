@@ -41,7 +41,11 @@
       "icons/icon.ico"
     ],
     "externalBin": [
-      "binaries/ffmpeg"
+      "binaries/ffmpeg",
+      "binaries/rife-ncnn-vulkan"
+    ],
+    "resources": [
+      "binaries/rife-v4.6/**/*"
     ]
   },
   "plugins": {
@@ -56,3 +60,4 @@
     }
   }
 }
+```[cite: 8]
