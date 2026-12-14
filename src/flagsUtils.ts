@@ -304,51 +304,101 @@ export function calculateFlagPlaybackTimeRange(flags: SavedFlag[]): { start: num
   const startDate = new Date(minStartMs);
   const endDate = new Date(maxEndMs);
 
+  let range: { start: number; end: number };
+
   // 1. Single Day: Same year, month, and day
   if (
     startDate.getFullYear() === endDate.getFullYear() &&
     startDate.getMonth() === endDate.getMonth() &&
     startDate.getDate() === endDate.getDate()
   ) {
-    return {
+    range = {
       start: getStartOfDay(minStartMs),
       end: getEndOfDay(minStartMs),
     };
+  } else {
+    // 2. Week View: Span is 7 days or less
+    const spanMs = maxEndMs - minStartMs;
+    if (spanMs <= 7 * 86400000) {
+      range = {
+        start: getStartOfWeek(minStartMs),
+        end: getEndOfWeek(maxEndMs),
+      };
+    } else if (
+      // 3. Month View: Same calendar year and month
+      startDate.getFullYear() === endDate.getFullYear() &&
+      startDate.getMonth() === endDate.getMonth()
+    ) {
+      range = {
+        start: getStartOfMonth(minStartMs),
+        end: getEndOfMonth(minStartMs),
+      };
+    } else if (startDate.getFullYear() === endDate.getFullYear()) {
+      // 4. Year View: Same calendar year
+      range = {
+        start: getStartOfYear(minStartMs),
+        end: getEndOfYear(minStartMs),
+      };
+    } else {
+      // 5. Custom View: Spans across multiple calendar years
+      range = {
+        start: getStartOfMonth(minStartMs),
+        end: getEndOfMonth(maxEndMs),
+      };
+    }
   }
 
-  // 2. Week View: Span is 7 days or less
-  const spanMs = maxEndMs - minStartMs;
-  if (spanMs <= 7 * 86400000) {
-    return {
-      start: getStartOfWeek(minStartMs),
-      end: getEndOfWeek(maxEndMs),
-    };
-  }
-
-  // 3. Month View: Same calendar year and month
-  if (
-    startDate.getFullYear() === endDate.getFullYear() &&
-    startDate.getMonth() === endDate.getMonth()
-  ) {
-    return {
-      start: getStartOfMonth(minStartMs),
-      end: getEndOfMonth(minStartMs),
-    };
-  }
-
-  // 4. Year View: Same calendar year (e.g., Feb 2025 to Dec 2025)
-  if (startDate.getFullYear() === endDate.getFullYear()) {
-    return {
-      start: getStartOfYear(minStartMs),
-      end: getEndOfYear(minStartMs),
-    };
-  }
-
-  // 5. Custom View: Spans across multiple calendar years (e.g., Feb 2024 to July 2026)
   return {
-    start: getStartOfMonth(minStartMs),
-    end: getEndOfMonth(maxEndMs),
+    start: Math.min(range.start, minStartMs),
+    end: Math.max(range.end, maxEndMs + 1000),
   };
+}
+
+/**
+ * Resolves the parent Album for a SavedFlag via albumId, albumName, or directory match.
+ */
+export function resolveFlagParentAlbum(flag: SavedFlag, albums: Album[]): Album | null {
+  if (!albums || albums.length === 0 || !flag) return null;
+
+  if (flag.albumId) {
+    const byId = albums.find((a) => a.id === flag.albumId);
+    if (byId) return byId;
+  }
+
+  if (flag.albumName) {
+    const targetName = flag.albumName.trim().toLowerCase();
+    const byName = albums.find((a) => a.name.trim().toLowerCase() === targetName);
+    if (byName) return byName;
+  }
+
+  const normalizeDir = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const flagDirs = new Set<string>();
+  (flag.directoryPaths || []).forEach((d) => { if (d) flagDirs.add(normalizeDir(d)); });
+  (flag.directoryNames || []).forEach((d) => { if (d) flagDirs.add(normalizeDir(d)); });
+  (flag.mediaFiles || []).forEach((mf) => {
+    if (mf.directoryPath) flagDirs.add(normalizeDir(mf.directoryPath));
+    if (mf.folderPath) flagDirs.add(normalizeDir(mf.folderPath));
+    if (mf.absolutePath) flagDirs.add(normalizeDir(mf.absolutePath));
+    if (mf.relativePath) flagDirs.add(normalizeDir(mf.relativePath));
+  });
+
+  if (flagDirs.size > 0) {
+    for (const album of albums) {
+      const matched = (album.directories || []).some((dir) => {
+        const cleanAlbumDir = normalizeDir(dir);
+        if (!cleanAlbumDir) return false;
+        for (const fd of flagDirs) {
+          if (fd === cleanAlbumDir || fd.startsWith(cleanAlbumDir + '/') || fd.endsWith('/' + cleanAlbumDir)) {
+            return true;
+          }
+        }
+        return false;
+      });
+      if (matched) return album;
+    }
+  }
+
+  return null;
 }
 
 /**
@@ -364,54 +414,121 @@ export function buildStitchedPlaylistForFlags(
   defaultPhotoDurationSec: number = 3
 ): {
   stitchedVideos: VideoFile[];
+  includedFlags: SavedFlag[];
+  missingFlags: SavedFlag[];
   totalDurationSec: number;
   timeRange: { start: number; end: number };
 } {
   if (!flags || flags.length === 0) {
-    return { stitchedVideos: [], totalDurationSec: 0, timeRange: { start: 0, end: 0 } };
+    return {
+      stitchedVideos: [],
+      includedFlags: [],
+      missingFlags: [],
+      totalDurationSec: 0,
+      timeRange: { start: 0, end: 0 },
+    };
   }
 
-  // Sort flags chronologically
-  const sortedFlags = [...flags].sort((a, b) => a.startMs - b.startMs);
+  // Deduplicate by flag ID and sort chronologically
+  const uniqueFlagsMap = new Map<string, SavedFlag>();
+  for (const f of flags) {
+    if (f && !uniqueFlagsMap.has(f.id)) {
+      uniqueFlagsMap.set(f.id, f);
+    }
+  }
+  const sortedFlags = Array.from(uniqueFlagsMap.values()).sort((a, b) => a.startMs - b.startMs);
 
-  // Pool of all known videos to find playable File references
+  // Pool of all known real videos (never let a 0-byte stitched placeholder shadow a playable File)
   const filePool = new Map<string, VideoFile>();
+  const allPoolVideos: VideoFile[] = [];
+  const setIfBetter = (key: string, candidate: VideoFile) => {
+    if (!key) return;
+    const existing = filePool.get(key);
+    const candPlayable = Boolean(candidate.file && candidate.file.size > 0);
+    const existingPlayable = Boolean(existing?.file && existing.file.size > 0);
+    if (!existing || (candPlayable && !existingPlayable)) {
+      filePool.set(key, candidate);
+    }
+  };
   const addVideoToPool = (v: VideoFile) => {
     if (!v) return;
-    filePool.set(v.id, v);
-    filePool.set(v.name.toLowerCase(), v);
-    if (v.originalName) filePool.set(v.originalName.toLowerCase(), v);
-    if (v.relativePath) filePool.set(v.relativePath.toLowerCase(), v);
-    if (v.absolutePath) filePool.set(v.absolutePath.toLowerCase(), v);
+    // Skip zero-byte synthetic placeholders so they never pollute lookups
+    const isSyntheticEmpty = !v.file || v.file.size === 0;
+    if (!isSyntheticEmpty) {
+      allPoolVideos.push(v);
+    }
+    setIfBetter(v.id, v);
+    if ((v as any).sourceFileId) {
+      setIfBetter((v as any).sourceFileId, v);
+    }
+    if (v.name) setIfBetter(v.name.toLowerCase(), v);
+    if (v.originalName) setIfBetter(v.originalName.toLowerCase(), v);
+    if (v.relativePath) setIfBetter(v.relativePath.replace(/\\/g, '/').toLowerCase(), v);
+    if (v.absolutePath) setIfBetter(v.absolutePath.replace(/\\/g, '/').toLowerCase(), v);
   };
-
-  (currentVideos || []).forEach(addVideoToPool);
 
   Object.values(albumVideosCache || {}).forEach((list) => {
     (list || []).forEach(addVideoToPool);
   });
+  (currentVideos || []).forEach(addVideoToPool);
+
+  const findPlayableMatch = (mf: FlagMediaFile): VideoFile | undefined => {
+    const normalizePath = (p?: string) => (p || '').replace(/\\/g, '/').toLowerCase();
+    const candidates = [
+      filePool.get(mf.id),
+      mf.absolutePath ? filePool.get(normalizePath(mf.absolutePath)) : undefined,
+      mf.relativePath ? filePool.get(normalizePath(mf.relativePath)) : undefined,
+      mf.filePath ? filePool.get(normalizePath(mf.filePath)) : undefined,
+      mf.webkitRelativePath ? filePool.get(normalizePath(mf.webkitRelativePath)) : undefined,
+      mf.name ? filePool.get(mf.name.toLowerCase()) : undefined,
+    ].filter((c): c is VideoFile => Boolean(c && c.file && c.file.size > 0));
+
+    if (candidates.length > 0) {
+      // If multiple matches exist, prefer exact id or closest timestamp
+      if (candidates.length === 1) return candidates[0];
+      const exactId = candidates.find((c) => c.id === mf.id);
+      if (exactId) return exactId;
+      return candidates.sort((a, b) => Math.abs(a.startTime - mf.startTime) - Math.abs(b.startTime - mf.startTime))[0];
+    }
+
+    // Fallback search across allPoolVideos by filename + close startTime
+    if (mf.name) {
+      const lowerName = mf.name.toLowerCase();
+      const byName = allPoolVideos.filter((v) => v.name.toLowerCase() === lowerName || v.originalName?.toLowerCase() === lowerName);
+      if (byName.length > 0) {
+        return byName.sort((a, b) => Math.abs(a.startTime - mf.startTime) - Math.abs(b.startTime - mf.startTime))[0];
+      }
+    }
+
+    return undefined;
+  };
 
   const stitchedVideos: VideoFile[] = [];
+  const includedFlags: SavedFlag[] = [];
+  const missingFlags: SavedFlag[] = [];
   let totalDurationSec = 0;
+  let globalCursorMs = 0;
 
   for (const flag of sortedFlags) {
-    let mediaFilesList = flag.mediaFiles;
+    let mediaFilesList = flag.mediaFiles && flag.mediaFiles.length > 0 ? flag.mediaFiles : undefined;
+
     // Fallback: If mediaFiles is empty, synthesize from filePool matching by name or time
-    if (!mediaFilesList || mediaFilesList.length === 0) {
+    if (!mediaFilesList) {
       let matchedVid: VideoFile | undefined;
       if (flag.fileNames && flag.fileNames.length > 0) {
         matchedVid = filePool.get(flag.fileNames[0].toLowerCase());
       }
       if (!matchedVid) {
-        for (const v of filePool.values()) {
-          if (v.startTime <= flag.startMs && v.startTime + v.duration * 1000 >= flag.startMs) {
+        for (const v of allPoolVideos) {
+          if (v.startTime <= flag.startMs && v.startTime + (v.duration || 1) * 1000 >= flag.startMs) {
             matchedVid = v;
             break;
           }
         }
       }
-      if (matchedVid) {
+      if (matchedVid && matchedVid.file && matchedVid.file.size > 0) {
         const flagOffsetSec = Math.max(0, (flag.startMs - matchedVid.startTime) / 1000);
+        const flagDur = flag.duration > 0 ? flag.duration : 3;
         mediaFilesList = [
           {
             id: matchedVid.id,
@@ -421,26 +538,28 @@ export function buildStitchedPlaylistForFlags(
             duration: matchedVid.duration,
             isPhoto: isPhoto(matchedVid.file),
             startOffsetSec: flagOffsetSec,
-            endOffsetSec: flagOffsetSec + (flag.duration > 0 ? flag.duration : 3),
+            endOffsetSec: Math.min(matchedVid.duration || flagOffsetSec + flagDur, flagOffsetSec + flagDur),
             size: matchedVid.size,
           },
         ];
       } else {
+        missingFlags.push(flag);
         continue;
       }
     }
 
+    const flagProducedSegments: VideoFile[] = [];
+    // Ensure consecutive flags never overlap chronologically in sortedVideos if they share or touch timestamps
+    const flagBaseStartMs = Math.max(flag.startMs, globalCursorMs);
     let flagOffsetAccumulatorMs = 0;
-    for (const mf of mediaFilesList) {
-      // Find matching source video with playable file handle
-      const sourceVideo =
-        filePool.get(mf.id) ||
-        filePool.get(mf.name.toLowerCase()) ||
-        (mf.relativePath ? filePool.get(mf.relativePath.toLowerCase()) : null) ||
-        (mf.filePath ? filePool.get(mf.filePath.toLowerCase()) : null) ||
-        (mf.absolutePath ? filePool.get(mf.absolutePath.toLowerCase()) : null);
 
-      const isPic = mf.isPhoto || (sourceVideo ? isPhoto(sourceVideo.file) : false);
+    for (const mf of mediaFilesList) {
+      const sourceVideo = findPlayableMatch(mf);
+      if (!sourceVideo || !sourceVideo.file || sourceVideo.file.size === 0) {
+        continue;
+      }
+
+      const isPic = mf.isPhoto || isPhoto(sourceVideo.file);
 
       const segmentDurationSec = Math.max(
         0.1,
@@ -453,28 +572,30 @@ export function buildStitchedPlaylistForFlags(
           : 3
       );
 
-      const effectiveStartOffsetSec = Math.max(0, mf.startOffsetSec || 0);
-      const effectiveEndOffsetSec = mf.endOffsetSec > effectiveStartOffsetSec
+      const effectiveStartOffsetSec = isPic ? 0 : Math.max(0, mf.startOffsetSec || 0);
+      const effectiveEndOffsetSec = isPic
+        ? segmentDurationSec
+        : mf.endOffsetSec > effectiveStartOffsetSec
         ? mf.endOffsetSec
         : effectiveStartOffsetSec + segmentDurationSec;
 
-      const segmentStartTime = flag.startMs + flagOffsetAccumulatorMs;
+      const segmentStartTime = flagBaseStartMs + flagOffsetAccumulatorMs;
 
       const segmentVideo: VideoFile = {
-        id: `stitched_${flag.id}_${mf.id}_${stitchedVideos.length}`,
-        file: sourceVideo?.file || (new File([], mf.name) as File),
-        name: mf.name,
-        originalName: sourceVideo?.originalName || mf.name,
-        size: mf.size || sourceVideo?.size || 0,
-        lastModified: sourceVideo?.lastModified || mf.startTime,
+        id: `stitched_${flag.id}_${mf.id}_${stitchedVideos.length + flagProducedSegments.length}`,
+        file: sourceVideo.file,
+        name: sourceVideo.name || mf.name,
+        originalName: sourceVideo.originalName || mf.name,
+        size: sourceVideo.size || mf.size || 0,
+        lastModified: sourceVideo.lastModified || mf.startTime,
         startTime: segmentStartTime,
         duration: segmentDurationSec,
-        fps: sourceVideo?.fps || 30,
-        absolutePath: sourceVideo?.absolutePath || mf.absolutePath || mf.folderPath,
-        relativePath: sourceVideo?.relativePath || mf.relativePath || mf.folderPath,
-        rotation: sourceVideo?.rotation || 0,
-        cameraModel: sourceVideo?.cameraModel,
-        exposureTime: sourceVideo?.exposureTime,
+        fps: sourceVideo.fps || 30,
+        absolutePath: sourceVideo.absolutePath || mf.absolutePath || mf.folderPath,
+        relativePath: sourceVideo.relativePath || mf.relativePath || mf.folderPath,
+        rotation: sourceVideo.rotation || 0,
+        cameraModel: sourceVideo.cameraModel,
+        exposureTime: sourceVideo.exposureTime,
       };
 
       (segmentVideo as any).flagId = flag.id;
@@ -488,24 +609,37 @@ export function buildStitchedPlaylistForFlags(
       (segmentVideo as any).flagSegmentIndex = mediaFilesList.indexOf(mf);
       (segmentVideo as any).flagStartOffsetSec = effectiveStartOffsetSec;
       (segmentVideo as any).flagEndOffsetSec = effectiveEndOffsetSec;
-      (segmentVideo as any).sourceFileId = mf.id;
+      (segmentVideo as any).sourceFileId = sourceVideo.id || mf.id;
       (segmentVideo as any).sourceAlbumId = flag.albumId;
       (segmentVideo as any).sourceAlbumName = flag.albumName;
       (segmentVideo as any).directoryNames = flag.directoryNames;
       (segmentVideo as any).directoryPaths = flag.directoryPaths;
       (segmentVideo as any).fileNames = flag.fileNames;
 
-      stitchedVideos.push(segmentVideo);
+      flagProducedSegments.push(segmentVideo);
       totalDurationSec += segmentDurationSec;
-      flagOffsetAccumulatorMs += segmentDurationSec * 1000;
+      flagOffsetAccumulatorMs += Math.round(segmentDurationSec * 1000);
+    }
+
+    if (flagProducedSegments.length > 0) {
+      stitchedVideos.push(...flagProducedSegments);
+      includedFlags.push(flag);
+      globalCursorMs = Math.max(globalCursorMs, flagBaseStartMs + flagOffsetAccumulatorMs);
+    } else {
+      missingFlags.push(flag);
     }
   }
 
-  const timeRange = calculateFlagPlaybackTimeRange(sortedFlags);
+  const timeRange = calculateFlagPlaybackTimeRange(includedFlags.length > 0 ? includedFlags : sortedFlags);
 
   return {
     stitchedVideos,
+    includedFlags,
+    missingFlags,
     totalDurationSec,
-    timeRange,
+    timeRange: {
+      start: timeRange.start,
+      end: Math.max(timeRange.end, globalCursorMs + 1000),
+    },
   };
 }

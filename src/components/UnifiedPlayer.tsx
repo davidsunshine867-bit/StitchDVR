@@ -497,6 +497,9 @@ export default function UnifiedPlayer({
 
   const getEffectiveDurationSec = useCallback((v: VideoFile | undefined | null) => {
     if (!v) return 1;
+    if ((v as any).flagId !== undefined && v.duration && v.duration > 0) {
+      return v.duration;
+    }
     const isPic = isPhoto(v.file as any) || isPhoto(v.name);
     if (isPic) return (pictureDuration && pictureDuration > 0) ? pictureDuration : 3;
     if (v.duration && v.duration > 0) return v.duration;
@@ -5293,20 +5296,135 @@ export default function UnifiedPlayer({
     // forceContinuousPlay now purely means "loop to start on end".
   }, [forceContinuousPlay]);
 
+  const handlePlayPauseToggle = useCallback(() => {
+    if (!isPlaying) {
+      const curSorted = sortedVideosRef.current;
+      if (curSorted.length > 0) {
+        const lastVid = curSorted[curSorted.length - 1];
+        const lastEndMs = lastVid.startTime + getEffectiveDurationSec(lastVid) * 1000;
+        const effectiveEndMs = timeRangeEnd > 0 ? Math.min(lastEndMs, timeRangeEnd) : lastEndMs;
+        const nearEnd = currentTimestampRef.current >= effectiveEndMs - 150;
+        if (nearEnd) {
+          const firstVid =
+            timeRangeStart > 0
+              ? curSorted.find((v) => v.startTime + getEffectiveDurationSec(v) * 1000 > timeRangeStart) || curSorted[0]
+              : curSorted[0];
+          const restartTs = timeRangeStart > 0 ? Math.max(firstVid.startTime, timeRangeStart) : firstVid.startTime;
+          const restartOffset = Math.max(0, (restartTs - firstVid.startTime) / 1000);
+          clearGapHold();
+          activeVideoRef.current = firstVid;
+          setActiveVideoId(firstVid.id);
+          currentTimestampRef.current = restartTs;
+          setCurrentTimestamp(restartTs);
+          setGlobalFocusTime(restartTs);
+          setLastManualScrubTime(null);
+          pendingJumpRef.current = {
+            timestamp: restartTs,
+            videoId: firstVid.id,
+            offsetSec: restartOffset,
+            reqId: Date.now() + Math.random(),
+            requestedAt: Date.now(),
+            autoPlay: true,
+            fromSearch: false,
+          };
+          lastJumpTimeRef.current = performance.now();
+          executeJump("play-from-end-restart");
+          return;
+        }
+      }
+      setIsPlaying(true);
+      return;
+    }
+
+    setIsPlaying(false);
+    const activeEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
+    if (activeEl && !activeEl.paused) {
+      activeEl.pause();
+    }
+  }, [isPlaying, getEffectiveDurationSec, timeRangeStart, timeRangeEnd, clearGapHold, executeJump, setLastManualScrubTime]);
+
   const handleTogglePlayLoop = useCallback(() => {
     if (!setForceContinuousPlay) return;
     const nextVal = !forceContinuousPlay;
     setForceContinuousPlay(nextVal);
     if (nextVal) {
       if (!isPlaying) {
-        setIsPlaying(true);
-      }
-      const activeEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
-      if (activeEl && activeEl.paused) {
-        activeEl.play().catch(() => {});
+        handlePlayPauseToggle();
+      } else {
+        const activeEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
+        if (activeEl && activeEl.paused) {
+          activeEl.play().catch(() => {});
+        }
       }
     }
-  }, [setForceContinuousPlay, forceContinuousPlay, isPlaying]);
+  }, [setForceContinuousPlay, forceContinuousPlay, isPlaying, handlePlayPauseToggle]);
+
+  const handleToggleRepeatActiveVideo = useCallback(
+    (explicitVideo?: VideoFile | null) => {
+      const target = explicitVideo || activeVideoRef.current;
+      if (!target) return;
+
+      if (explicitVideo && explicitVideo.id !== activeVideoRef.current?.id) {
+        setIsRepeatingActiveVideo(true);
+        clearGapHold();
+        activeVideoRef.current = explicitVideo;
+        setActiveVideoId(explicitVideo.id);
+        currentTimestampRef.current = explicitVideo.startTime;
+        setCurrentTimestamp(explicitVideo.startTime);
+        setGlobalFocusTime(explicitVideo.startTime);
+        setLastManualScrubTime(null);
+        pendingJumpRef.current = {
+          timestamp: explicitVideo.startTime,
+          videoId: explicitVideo.id,
+          offsetSec: 0,
+          reqId: Date.now() + Math.random(),
+          requestedAt: Date.now(),
+          autoPlay: true,
+          fromSearch: false,
+        };
+        lastJumpTimeRef.current = performance.now();
+        executeJump("repeat-explicit-video");
+        return;
+      }
+
+      const nextRepeat = !isRepeatingActiveVideoRef.current;
+      setIsRepeatingActiveVideo(nextRepeat);
+      if (nextRepeat) {
+        clearGapHold();
+        const effDur = getEffectiveDurationSec(target);
+        const clipEndMs = target.startTime + effDur * 1000;
+        const atClipEnd = currentTimestampRef.current >= clipEndMs - 150;
+        if (atClipEnd) {
+          currentTimestampRef.current = target.startTime;
+          setCurrentTimestamp(target.startTime);
+          setGlobalFocusTime(target.startTime);
+          setLastManualScrubTime(null);
+          pendingJumpRef.current = {
+            timestamp: target.startTime,
+            videoId: target.id,
+            offsetSec: 0,
+            reqId: Date.now() + Math.random(),
+            requestedAt: Date.now(),
+            autoPlay: true,
+            fromSearch: false,
+          };
+          lastJumpTimeRef.current = performance.now();
+          executeJump("repeat-active-start");
+        } else {
+          setIsPlaying(true);
+          const el = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
+          if (el && el.dataset.videoId === target.id && el.paused) {
+            el.play().catch(() => {});
+          }
+        }
+      }
+    },
+    [clearGapHold, executeJump, getEffectiveDurationSec, setLastManualScrubTime],
+  );
+
+  const handleCancelRepeatActiveVideo = useCallback(() => {
+    setIsRepeatingActiveVideo(false);
+  }, []);
 
   const handleSliderChange = (val: number) => {
     const isSec = val > 300;
@@ -5915,7 +6033,7 @@ export default function UnifiedPlayer({
 
       if (e.code === "Space" || e.key === " " || e.key === "Spacebar") {
         e.preventDefault();
-        setIsPlaying((prev) => !prev);
+        handlePlayPauseToggle();
       } else if (e.key === "," || e.key === "<") {
         e.preventDefault();
         stepFrame(-1);
@@ -5944,7 +6062,7 @@ export default function UnifiedPlayer({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isActive, forceContinuousPlay, toggleFullscreen, isFullWindow, isFullViewport, isAdvancedStudioOpen, isPicturePopoverOpen, isPlaying, stepFrame, handleSkip, isPlayerLocked, triggerUnlockRequest]);
+  }, [isActive, forceContinuousPlay, toggleFullscreen, isFullWindow, isFullViewport, isAdvancedStudioOpen, isPicturePopoverOpen, isPlaying, handlePlayPauseToggle, stepFrame, handleSkip, isPlayerLocked, triggerUnlockRequest]);
 
   const hasActivePlayerMenu =
     isPicturePopoverOpen ||
@@ -7399,12 +7517,8 @@ export default function UnifiedPlayer({
           });
         }
       } else {
-        if (!forceContinuousPlay) {
-          if (!matchingEl.paused) {
-            matchingEl.pause();
-          }
-        } else {
-          setIsPlaying(true);
+        if (!matchingEl.paused) {
+          matchingEl.pause();
         }
       }
     }
@@ -7424,7 +7538,7 @@ export default function UnifiedPlayer({
       const ct = getCurrentContigTimeMs();
       const { startContig, endContig, spanContig } = continuousZoomStateRef.current;
 
-      if (zoomPlaybackMode === "loop") {
+      if (zoomPlaybackMode === "loop" && !isRepeatingActiveVideo) {
         // In Loop mode: repeat playback within the magnified zoom window
         if (ct >= endContig - 40 || ct < startContig - 200) {
           const clampedStartContig = Math.max(0, startContig);
@@ -7480,7 +7594,7 @@ export default function UnifiedPlayer({
         }
       }
     }
-  }, [currentTimestamp, isPlaying, getCurrentContigTimeMs, zoomPlaybackMode, getGlobalTimeFromContig, continuousMap.blocks, executeJump]);
+  }, [currentTimestamp, isPlaying, isRepeatingActiveVideo, getCurrentContigTimeMs, zoomPlaybackMode, getGlobalTimeFromContig, continuousMap.blocks, executeJump]);
 
   const lastDiagTickTimeRef = useRef<number>(0);
   const lastDiagActiveIdRef = useRef<string | null>(null);
@@ -7525,6 +7639,7 @@ export default function UnifiedPlayer({
 
   const preloadNextVideoIfReady = useCallback((explicitNextVid?: VideoFile | null) => {
     if (!isActive || scrubStateRef.current !== null || isWheelScrubbingActiveRef.current) return;
+    if (isRepeatingActiveVideoRef.current) return;
     if (!isPlayingRef.current && !gapHoldRef.current) return;
     const leadSec = getPreloadLeadSec(preloadBufferRef.current);
     if (leadSec <= 0) return;
@@ -7691,12 +7806,52 @@ export default function UnifiedPlayer({
       if (!finishedVid) return false;
 
       if (isRepeatingActiveVideoRef.current) {
+        gapHoldRef.current = null;
         const baseOffset = (finishedVid as any)?.flagStartOffsetSec || 0;
+        const isPic = isPhoto(finishedVid.file as any) || isPhoto(finishedVid.name);
+        setLastManualScrubTime(null);
         currentTimestampRef.current = finishedVid.startTime;
         setCurrentTimestamp(finishedVid.startTime);
-        if (finishedEl && finishedEl.dataset.videoId === finishedVid.id) {
-          finishedEl.currentTime = baseOffset;
-          finishedEl.play().catch(() => {});
+        setGlobalFocusTime(finishedVid.startTime);
+        if (isPic) {
+          return true;
+        }
+        const el1 = videoRef1.current;
+        const el2 = videoRef2.current;
+        const matchingEl =
+          finishedEl && finishedEl.dataset.videoId === finishedVid.id
+            ? finishedEl
+            : el1?.dataset.videoId === finishedVid.id
+            ? el1
+            : el2?.dataset.videoId === finishedVid.id
+            ? el2
+            : null;
+        if (matchingEl && matchingEl.readyState >= 1) {
+          const reqId = Date.now() + Math.random();
+          lastJumpTimeRef.current = performance.now();
+          pendingVideoSeekRef.current = {
+            videoId: finishedVid.id,
+            targetTime: baseOffset,
+            reqId,
+            autoPlay: isPlayingRef.current,
+            applied: true,
+          };
+          matchingEl.currentTime = baseOffset;
+          if (isPlayingRef.current) {
+            matchingEl.play().catch(() => {});
+          }
+        } else {
+          pendingJumpRef.current = {
+            timestamp: finishedVid.startTime,
+            videoId: finishedVid.id,
+            offsetSec: 0,
+            reqId: Date.now() + Math.random(),
+            requestedAt: Date.now(),
+            autoPlay: isPlayingRef.current,
+            fromSearch: false,
+          };
+          lastJumpTimeRef.current = performance.now();
+          executeJumpRef.current("repeat-active-fallback");
         }
         return true;
       }
@@ -7731,7 +7886,8 @@ export default function UnifiedPlayer({
       }
 
       const delaySec = autoplayDelayRef.current;
-      if (delaySec > 0 && nextVid) {
+      const isFlagTransition = Boolean((finishedVid as any)?.flagId !== undefined || (nextVid as any)?.flagId !== undefined);
+      if (delaySec > 0 && !isFlagTransition && nextVid) {
         if (gapHoldRef.current && gapHoldRef.current.fromVideoId === finishedVid.id) {
           return true;
         }
@@ -7958,9 +8114,12 @@ export default function UnifiedPlayer({
               currentContig = currentBlock.contigStart + timeInBlock;
             }
 
-            if (zoomPlaybackModeRef.current === "loop") {
-              // In Loop mode: when playhead reaches the end of the zoomed range (or falls outside), loop back to beginning
-              if (currentContig >= endContig - 40 || currentContig < startContig - 200) {
+          if (
+            zoomPlaybackModeRef.current === "loop" &&
+            !isRepeatingActiveVideoRef.current
+          ) {
+            // In Loop mode: when playhead reaches the end of the zoomed range (or falls outside), loop back to beginning
+            if (currentContig >= endContig - 40 || currentContig < startContig - 200) {
                 const clampedStartContig = Math.max(0, startContig);
                 const startBlock = findContigBlockBinarySearchRef.current(clampedStartContig) || curContinuousMap.blocks[0];
                 const loopStartTime = startBlock
@@ -8016,6 +8175,11 @@ export default function UnifiedPlayer({
 
           // Flag Range / Time Range Enforced Boundary & Continuous Loop
           if (timeRangeEnd > 0 && videoTimeMs >= timeRangeEnd) {
+            if (isRepeatingActiveVideoRef.current) {
+              transitionToNextItemOrGapRef.current(curActiveVideo, "repeat-active-range", activeEl);
+              animationFrameId = requestAnimationFrame(loop);
+              return;
+            }
             if (forceContinuousPlay) {
               const loopTargetTime = timeRangeStart > 0 ? timeRangeStart : (curSortedVideos[0]?.startTime || 0);
               const targetBlock = curSortedVideos.find(
@@ -8181,9 +8345,14 @@ export default function UnifiedPlayer({
                 }
 
                 if (activeEl && activeEl.dataset.videoId === curActiveVideo.id) {
+                  const baseOffsetForEnd = (curActiveVideo as any)?.flagStartOffsetSec || 0;
+                  const clipEndTargetSec =
+                    (curActiveVideo as any)?.flagEndOffsetSec !== undefined
+                      ? (curActiveVideo as any).flagEndOffsetSec
+                      : baseOffsetForEnd + effDur;
                   const reachedEnd =
                     activeEl.ended ||
-                    (activeEl.duration > 0 && effDur > 0 && activeEl.currentTime >= Math.min(activeEl.duration, effDur) - 0.08);
+                    (activeEl.duration > 0 && clipEndTargetSec > 0 && activeEl.currentTime >= Math.min(activeEl.duration, clipEndTargetSec) - 0.08);
                   if (!reachedEnd) {
                     if (activeEl.paused && activeEl.readyState >= 2 && !activeEl.seeking && now - lastPlayRetryTimeRef.current > 200) {
                       lastPlayRetryTimeRef.current = now;
@@ -8195,6 +8364,7 @@ export default function UnifiedPlayer({
                     }
                   } else {
                     if (
+                      !isRepeatingActiveVideoRef.current &&
                       continuousZoomStateRef.current &&
                       zoomSliderRef.current > 0 &&
                       zoomPlaybackModeRef.current === "loop"
@@ -8343,6 +8513,10 @@ export default function UnifiedPlayer({
 
                 if (next < photoEnd) {
                   if (timeRangeEnd > 0 && next > timeRangeEnd) {
+                    if (isRepeatingActiveVideoRef.current) {
+                      transitionToNextItemOrGapRef.current(curActiveVideo, "repeat-photo-range", activeEl);
+                      return currentTimestampRef.current;
+                    }
                     if (
                       continuousZoomStateRef.current &&
                       zoomSliderRef.current > 0 &&
@@ -8376,6 +8550,7 @@ export default function UnifiedPlayer({
 
                 // Photo duration completed -> zoom loop or sequential stitch advance
                 if (
+                  !isRepeatingActiveVideoRef.current &&
                   continuousZoomStateRef.current &&
                   zoomSliderRef.current > 0 &&
                   zoomPlaybackModeRef.current === "loop"
@@ -9444,24 +9619,87 @@ export default function UnifiedPlayer({
               )}
             </div>
 
-            {/* Cancel Button */}
+            {/* Loop Toggle & Cancel Buttons */}
+            <div className="flex items-center gap-1.5">
+              {setForceContinuousPlay && (
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleTogglePlayLoop();
+                  }}
+                  className={`px-2.5 py-1 rounded-md font-bold text-xs flex items-center gap-1 transition-all cursor-pointer border ${
+                    forceContinuousPlay
+                      ? "bg-emerald-500 text-black border-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.5)]"
+                      : "bg-red-900/70 hover:bg-red-800 text-red-100 border-red-500/50"
+                  }`}
+                  title={forceContinuousPlay ? "Loop is ON (click to play once)" : "Loop is OFF (click to loop flag playback)"}
+                >
+                  <Repeat className="w-3 h-3" />
+                  <span>{forceContinuousPlay ? "Loop: ON" : "Loop: OFF"}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  clearGapHold();
+                  pendingJumpRef.current = null;
+                  pendingVideoSeekRef.current = null;
+                  setIsPlaying(false);
+                  setIsRepeatingActiveVideo(false);
+                  setForceContinuousPlay?.(false);
+                  if (videoRef1.current && !videoRef1.current.paused) videoRef1.current.pause();
+                  if (videoRef2.current && !videoRef2.current.paused) videoRef2.current.pause();
+                  if (onCancelFlagPlayback) {
+                    onCancelFlagPlayback();
+                  }
+                }}
+                className="px-3 py-1 rounded-md bg-red-600 hover:bg-red-500 active:scale-95 text-white font-bold text-xs uppercase tracking-wider shadow-md transition-all cursor-pointer border border-red-400/50"
+                title="Stop flag playback and return to previous view"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Active Single-Video / Single-Clip Loop Banner */}
+      {isRepeatingActiveVideo && activeVideo && (
+        <div
+          className={`select-none transition-all duration-300 z-[178] ${
+            isExpandedMode
+              ? `absolute ${activeFlagPlayback && flagLoopStats ? "top-16" : "top-3"} left-1/2 -translate-x-1/2 max-w-2xl w-[90%] bg-amber-950/95 border-2 border-amber-500 px-4 py-1.5 rounded-xl shadow-[0_12px_32px_rgba(0,0,0,0.85)] backdrop-blur-md flex items-center justify-between gap-3 text-white ${
+                  shouldAutoHideControls
+                    ? "opacity-0 pointer-events-none -translate-y-2"
+                    : "opacity-100 pointer-events-auto translate-y-0"
+                }`
+              : "shrink-0 w-full bg-amber-950/95 border-b border-amber-500/80 px-4 py-1.5 flex items-center justify-between gap-3 text-white shadow-[0_4px_14px_rgba(245,158,11,0.3)]"
+          }`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <Repeat className="w-4 h-4 text-amber-400 animate-spin shrink-0" style={{ animationDuration: "4s" }} />
+            <span className="text-xs font-bold text-amber-100 truncate">
+              Looping Clip: <span className="text-white font-extrabold">{activeVideo.name}</span>
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
-                setIsPlaying(false);
-                const activeEl = activeVideoIndex === 1 ? videoRef1.current : videoRef2.current;
-                if (activeEl && !activeEl.paused) {
-                  activeEl.pause();
-                }
-                if (onCancelFlagPlayback) {
-                  onCancelFlagPlayback();
-                }
+                handleCancelRepeatActiveVideo();
               }}
-              className="px-3 py-1 rounded-md bg-red-600 hover:bg-red-500 active:scale-95 text-white font-bold text-xs uppercase tracking-wider shadow-md transition-all cursor-pointer border border-red-400/50"
-              title="Stop flag playback and return to previous view"
+              className="px-3 py-1 rounded-md bg-amber-600 hover:bg-amber-500 active:scale-95 text-black font-bold text-xs uppercase tracking-wider shadow-md transition-all cursor-pointer border border-amber-300/60"
+              title="Stop looping current clip and resume normal timeline playback"
             >
-              Cancel
+              Cancel Loop
             </button>
           </div>
         </div>
@@ -9519,7 +9757,7 @@ export default function UnifiedPlayer({
           if (e.detail === 1) {
             clickTimeoutRef.current = setTimeout(() => {
               if (activeVideo) {
-                setIsPlaying((prev) => !prev);
+                handlePlayPauseToggle();
               }
             }, 250);
           } else if (e.detail === 2) {
@@ -10966,7 +11204,7 @@ export default function UnifiedPlayer({
           activeAlbum={activeAlbum || null}
           pictureDuration={pictureDuration}
           isPlaying={isPlaying}
-          onTogglePlay={() => setIsPlaying((p) => !p)}
+          onTogglePlay={handlePlayPauseToggle}
         />
 
         {(() => {
@@ -11194,7 +11432,7 @@ export default function UnifiedPlayer({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setIsPlaying(!isPlaying);
+                  handlePlayPauseToggle();
                 }}
                 className="p-3.5 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/20 text-white shadow-2xl transition-all hover:scale-105 active:scale-95 flex items-center justify-center cursor-pointer"
                 title="Play / Pause (Space)"
@@ -11221,8 +11459,26 @@ export default function UnifiedPlayer({
             {/* Active Minimal Scrub Strip (Gapless / Current Video / Timeline View) */}
             {renderMinimalScrubStrip("overlay")}
 
-            {/* Scrub Bar Source Switcher + Pin / Unpin button for Minimal overlay */}
+            {/* Loop Clip + Scrub Bar Source Switcher + Pin / Unpin button for Minimal overlay */}
             <div className="flex items-center gap-1.5 shrink-0 mb-1 pointer-events-auto">
+              {activeVideo && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleToggleRepeatActiveVideo();
+                  }}
+                  className={`px-2 py-1.5 rounded-lg border text-[10px] font-bold flex items-center gap-1 transition-all cursor-pointer shrink-0 shadow-lg ${
+                    isRepeatingActiveVideo
+                      ? "bg-amber-500/35 border-amber-400 text-amber-200 shadow-[0_0_10px_rgba(245,158,11,0.45)]"
+                      : "bg-black/60 hover:bg-black/80 border-white/20 text-zinc-300 hover:text-white"
+                  }`}
+                  title={isRepeatingActiveVideo ? "Cancel Current Clip Loop" : "Loop Current Video/Photo"}
+                >
+                  <Repeat className="w-3.5 h-3.5" />
+                  <span>{isRepeatingActiveVideo ? "Cancel Loop" : "Loop Clip"}</span>
+                </button>
+              )}
               {renderScrubSourceToggle("overlay")}
               {!isMobileView && (
                 <button
@@ -11261,7 +11517,7 @@ export default function UnifiedPlayer({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                setIsPlaying(!isPlaying);
+                handlePlayPauseToggle();
               }}
               className="p-2.5 rounded-full bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-white shadow-md transition-all hover:scale-105 active:scale-95 flex items-center justify-center cursor-pointer"
               title="Play / Pause (Space)"
@@ -11288,6 +11544,24 @@ export default function UnifiedPlayer({
           {renderMinimalScrubStrip("docked")}
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {activeVideo && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleToggleRepeatActiveVideo();
+                }}
+                className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 transition-all cursor-pointer shrink-0 shadow-sm ${
+                  isRepeatingActiveVideo
+                    ? "bg-amber-500/30 border-amber-400/70 text-amber-200 shadow-[0_0_8px_rgba(245,158,11,0.35)]"
+                    : "bg-zinc-950/90 hover:bg-zinc-800 border-zinc-700/80 text-zinc-400 hover:text-white"
+                }`}
+                title={isRepeatingActiveVideo ? "Cancel Current Clip Loop" : "Loop Current Video/Photo"}
+              >
+                <Repeat className="w-3.5 h-3.5" />
+                <span>{isRepeatingActiveVideo ? "Cancel Loop" : "Loop Clip"}</span>
+              </button>
+            )}
             {renderScrubSourceToggle("panel")}
             {!isMobileView && (
               <button
@@ -11548,9 +11822,7 @@ export default function UnifiedPlayer({
                   <StepBack className="w-3.5 h-3.5" />
                 </button>
                 <button
-                  onClick={() => {
-                    setIsPlaying(!isPlaying);
-                  }}
+                  onClick={handlePlayPauseToggle}
                   className={`p-3 rounded-full transition-all transform flex items-center justify-center shrink-0 bg-white text-black shadow-[0_0_12px_rgba(255,255,255,0.25)] hover:bg-zinc-200 hover:scale-105 active:scale-95 cursor-pointer`}
                   title="Play / Pause (Space)"
                 >
@@ -11740,7 +12012,22 @@ export default function UnifiedPlayer({
                     Play Loop
                   </span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
+                  {activeVideo && (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleRepeatActiveVideo()}
+                      className={`px-2 py-1 rounded-lg font-bold text-xs flex items-center gap-1 cursor-pointer shadow-sm whitespace-nowrap border ${
+                        isRepeatingActiveVideo
+                          ? "bg-amber-500 text-black border-amber-300"
+                          : "bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-zinc-700"
+                      }`}
+                      title={isRepeatingActiveVideo ? "Cancel Loop Clip" : "Loop Current Video/Photo"}
+                    >
+                      <Repeat className="w-3 h-3" />
+                      <span>{isRepeatingActiveVideo ? "Cancel" : "Loop Clip"}</span>
+                    </button>
+                  )}
                   <button
                     onClick={() => setIsNewFlagModalOpen(true)}
                     className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-black font-bold text-xs flex items-center gap-1 cursor-pointer shadow-sm whitespace-nowrap"
@@ -11810,6 +12097,31 @@ export default function UnifiedPlayer({
                         Play Loop
                       </span>
                     </div>
+
+                    {/* Loop Current Clip Toggle Button */}
+                    {activeVideo && (
+                      <>
+                        <div className="h-4 w-[1px] bg-zinc-800/80 shrink-0" />
+                        <button
+                          id="toggle-repeat-active-btn"
+                          type="button"
+                          onClick={() => handleToggleRepeatActiveVideo()}
+                          className={`relative px-2 py-0.5 h-4 rounded font-bold text-[9px] tracking-wide transition-all duration-150 flex items-center gap-1 border select-none cursor-pointer whitespace-nowrap ${
+                            isRepeatingActiveVideo
+                              ? "bg-amber-500 text-black border-amber-300 shadow-[0_0_10px_rgba(245,158,11,0.5)]"
+                              : "bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-zinc-700"
+                          }`}
+                          title={
+                            isRepeatingActiveVideo
+                              ? "Currently looping active clip — click to cancel loop"
+                              : "Loop only the current active video or photo"
+                          }
+                        >
+                          <Repeat className="w-2.5 h-2.5" />
+                          <span>{isRepeatingActiveVideo ? "Cancel Loop" : "Loop Clip"}</span>
+                        </button>
+                      </>
+                    )}
 
                     {/* Divider line vertically */}
                     <div className="h-4 w-[1px] bg-zinc-800/80 shrink-0" />
@@ -12246,10 +12558,24 @@ export default function UnifiedPlayer({
                     false
                   )}
                   {isRepeatingActiveVideo && (
-                    <div className="absolute -bottom-7 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-red-950/80 border border-red-900/50 rounded-full px-2 py-0.5 z-30 animate-pulse backdrop-blur-sm cursor-default" onClick={(e) => e.stopPropagation()}>
-                        <Repeat className="w-3 h-3 text-red-400" />
-                        <span className="text-[10px] font-bold text-red-400 font-mono tracking-wider">Repeat Active</span>
-                        <button onClick={(e) => { e.stopPropagation(); setIsRepeatingActiveVideo(false); }} className="ml-1 text-[9px] bg-red-900 hover:bg-red-800 text-red-200 px-1.5 py-0.5 rounded cursor-pointer transition-colors active:scale-95">Cancel</button>
+                    <div
+                      className="absolute -bottom-7 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-amber-950/95 border border-amber-500/70 rounded-full px-2.5 py-0.5 z-30 shadow-lg backdrop-blur-sm cursor-default"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <Repeat className="w-3 h-3 text-amber-400" />
+                      <span className="text-[10px] font-bold text-amber-200 font-mono tracking-wider">Looping Clip</span>
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCancelRepeatActiveVideo();
+                        }}
+                        className="ml-1 text-[9px] font-bold bg-amber-500 hover:bg-amber-400 text-black px-2 py-0.5 rounded-full cursor-pointer transition-colors active:scale-95"
+                      >
+                        Cancel
+                      </button>
                     </div>
                   )}
                 </div>
@@ -13443,13 +13769,21 @@ export default function UnifiedPlayer({
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                setIsRepeatingActiveVideo(true);
+                if (isRepeatingActiveVideo && contextMenu.video.id === activeVideo?.id) {
+                  handleCancelRepeatActiveVideo();
+                } else {
+                  handleToggleRepeatActiveVideo(contextMenu.video);
+                }
                 setContextMenu(null);
               }}
               className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-zinc-900 hover:text-white rounded-lg transition-colors cursor-pointer text-left font-mono text-[10px]"
             >
-              <Repeat className="w-3.5 h-3.5 text-red-500" />
-              <span className="text-red-400">Repeat Active Video</span>
+              <Repeat className={`w-3.5 h-3.5 ${isRepeatingActiveVideo && contextMenu.video.id === activeVideo?.id ? "text-amber-400" : "text-red-500"}`} />
+              <span className={isRepeatingActiveVideo && contextMenu.video.id === activeVideo?.id ? "text-amber-300 font-bold" : "text-red-400"}>
+                {isRepeatingActiveVideo && contextMenu.video.id === activeVideo?.id
+                  ? "Cancel Clip Loop"
+                  : "Loop This Clip"}
+              </span>
             </button>
 
             <div className="border-t border-zinc-900 my-1" />
