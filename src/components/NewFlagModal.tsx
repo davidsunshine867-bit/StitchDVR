@@ -49,10 +49,13 @@ export default function NewFlagModal({
 
   const inputRef = useRef<HTMLInputElement | null>(null);
 
+  const [flagStartVideoId, setFlagStartVideoId] = useState<string | null>(activeVideo?.id || null);
+
   // When modal opens, initialize start timestamp to current playback point
   useEffect(() => {
     if (isOpen) {
       setFlagStartMs(currentTimestamp);
+      setFlagStartVideoId(activeVideo?.id || null);
       setTitle('');
       setNotes('');
       setShowCustomCatInput(false);
@@ -76,8 +79,8 @@ export default function NewFlagModal({
   const liveSpannedMedia = useMemo(() => {
     if (!isOpen || !videos || videos.length === 0) return [];
     const effEnd = rangeStart === rangeEnd ? rangeStart + 3000 : rangeEnd;
-    return getMediaFilesForRange(videos, rangeStart, effEnd, pictureDuration);
-  }, [isOpen, videos, rangeStart, rangeEnd, pictureDuration]);
+    return getMediaFilesForRange(videos, rangeStart, effEnd, pictureDuration, flagStartVideoId || activeVideo?.id);
+  }, [isOpen, videos, rangeStart, rangeEnd, pictureDuration, flagStartVideoId, activeVideo?.id]);
 
   const liveVideosCount = useMemo(() => liveSpannedMedia.filter(m => !m.isPhoto).length, [liveSpannedMedia]);
   const livePhotosCount = useMemo(() => liveSpannedMedia.filter(m => m.isPhoto).length, [liveSpannedMedia]);
@@ -122,7 +125,13 @@ export default function NewFlagModal({
     }
 
     // Inspect media files playing in this flag's time window
-    const mediaFiles = getMediaFilesForRange(videos, finalStartMs, finalEndMs, pictureDuration);
+    const mediaFiles = getMediaFilesForRange(
+      videos,
+      finalStartMs,
+      finalEndMs,
+      pictureDuration,
+      flagStartVideoId || activeVideo?.id
+    );
     const fileNames = Array.from(new Set(mediaFiles.map((m) => m.name)));
     const directoryNames = Array.from(
       new Set(
