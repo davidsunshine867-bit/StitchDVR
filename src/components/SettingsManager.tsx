@@ -1140,14 +1140,14 @@ export default function SettingsManager({
   });
 
   const [settingsSearchQuery, setSettingsSearchQuery] = useState("");
+  const trimmedSettingsSearch = settingsSearchQuery.trim();
   const settingsSearchTokens = useMemo(
     () =>
-      settingsSearchQuery
-        .trim()
+      trimmedSettingsSearch
         .toLowerCase()
         .split(/\s+/)
         .filter(Boolean),
-    [settingsSearchQuery],
+    [trimmedSettingsSearch],
   );
   const isSettingsSearching = settingsSearchTokens.length > 0;
 
