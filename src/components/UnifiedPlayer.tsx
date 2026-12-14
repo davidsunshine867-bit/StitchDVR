@@ -172,6 +172,16 @@ import {
 import { WebGLVideoCanvas } from "./WebGLVideoCanvas";
 import { PictureModePopover, AdvancedVideoStudio } from "./PictureModeControls";
 import {
+  AdvancedZoomModal,
+  AdvancedZoomGeometry,
+  DEFAULT_ADVANCED_ZOOM,
+  computeMediaClipPath,
+  hasActiveCropEdges,
+  isAdvancedZoomModified,
+  clamp2,
+  round2,
+} from "./AdvancedZoomModal";
+import {
   VideoStreamProbeResult,
   probeVideoStreamInfo,
   getStreamHealthSnapshot,
@@ -1070,7 +1080,7 @@ export default function UnifiedPlayer({
   const [isOriginalBypass, setIsOriginalBypass] = useState(false);
   const [webglAvailable, setWebglAvailable] = useState(true);
   const photoImgRef = useRef<HTMLImageElement | null>(null);
-  const [, setMediaMountTick] = useState(0);
+  const [mediaMountTick, setMediaMountTick] = useState(0);
 
   const assignPhotoImgRef = useCallback((el: HTMLImageElement | null) => {
     const wasNull = !photoImgRef.current;
@@ -1897,11 +1907,19 @@ export default function UnifiedPlayer({
   const wheelScrubOverlayTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const [wheelZoomOverlay, setWheelZoomOverlay] = useState<{ dir: number, zoomLevel: number, visible: boolean }>({ dir: 0, zoomLevel: 1, visible: false });
   const wheelZoomOverlayTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const [videoZoom, setVideoZoom] = useState(1);
-  const [videoPan, setVideoPan] = useState<{ x: number; y: number }>({
-    x: 0,
-    y: 0,
-  });
+  const [isAdvancedZoomOpen, setIsAdvancedZoomOpen] = useState(false);
+  const [advancedZoom, setAdvancedZoom] = useState<AdvancedZoomGeometry>(
+    DEFAULT_ADVANCED_ZOOM,
+  );
+  const videoZoom = advancedZoom.aspectLocked
+    ? advancedZoom.zoomX
+    : Math.max(advancedZoom.zoomX, advancedZoom.zoomY);
+  const videoPan = useMemo(
+    () => ({ x: advancedZoom.panX, y: advancedZoom.panY }),
+    [advancedZoom.panX, advancedZoom.panY],
+  );
+  const hasAnyZoomModification = isAdvancedZoomModified(advancedZoom);
+  const hasAnyCrop = hasActiveCropEdges(advancedZoom.crop);
   const [isPanningVideo, setIsPanningVideo] = useState(false);
   const videoPanRef = useRef<{
     startX: number;
@@ -1949,56 +1967,62 @@ export default function UnifiedPlayer({
 
   const handleZoomChange = useCallback(
     (newZoomRaw: number | ((prev: number) => number)) => {
-      // Before zooming, check if we have a live hover position, and update pivot if so
-      if (hoverPosRef.current && videoViewportRef.current) {
-        const rect = videoViewportRef.current.getBoundingClientRect();
-        const centerX = rect.left + rect.width / 2;
-        const centerY = rect.top + rect.height / 2;
-        // We must read the CURRENT pan state, but we only have it via state.
-        // To strictly use the latest, we will calculate the pivot using state pan variables inside setVideoZoom below.
-      }
-
-      setVideoZoom((prevZoom) => {
+      setAdvancedZoom((prev) => {
+        const prevUniform = prev.aspectLocked
+          ? prev.zoomX
+          : Math.max(prev.zoomX, prev.zoomY);
         const nextZoom =
-          typeof newZoomRaw === "function" ? newZoomRaw(prevZoom) : newZoomRaw;
-        const clampedZoom = Math.max(1, Math.min(10, nextZoom));
-        if (clampedZoom !== prevZoom) {
-          setVideoPan((prevPan) => {
-            if (clampedZoom === 1) {
-              return { x: 0, y: 0 };
-            }
+          typeof newZoomRaw === "function" ? newZoomRaw(prevUniform) : newZoomRaw;
+        const clampedZoom = clamp2(nextZoom, 0.1, 10);
+        if (clampedZoom === prevUniform) return prev;
 
-            let vx = zoomPivotRef.current.vx;
-            let vy = zoomPivotRef.current.vy;
-
-            if (hoverPosRef.current && videoViewportRef.current) {
-              const rect = videoViewportRef.current.getBoundingClientRect();
-              const centerX = rect.left + rect.width / 2;
-              const centerY = rect.top + rect.height / 2;
-              vx =
-                (hoverPosRef.current.clientX - centerX - prevPan.x) / prevZoom;
-              vy =
-                (hoverPosRef.current.clientY - centerY - prevPan.y) / prevZoom;
-              zoomPivotRef.current = { vx, vy }; // update it too
-            }
-
-            return {
-              x: prevPan.x + vx * (prevZoom - clampedZoom),
-              y: prevPan.y + vy * (prevZoom - clampedZoom),
-            };
-          });
+        let nextZoomX = clampedZoom;
+        let nextZoomY = clampedZoom;
+        if (!prev.aspectLocked) {
+          const ratio = prevUniform > 0.01 ? clampedZoom / prevUniform : 1;
+          nextZoomX = clamp2(prev.zoomX * ratio, 0.1, 10);
+          nextZoomY = clamp2(prev.zoomY * ratio, 0.1, 10);
         }
-        return clampedZoom;
+
+        if (
+          clampedZoom === 1 &&
+          prev.aspectLocked &&
+          !hasActiveCropEdges(prev.crop)
+        ) {
+          return {
+            ...prev,
+            zoomX: 1,
+            zoomY: 1,
+            panX: 0,
+            panY: 0,
+            activeAspectLabel: null,
+          };
+        }
+
+        let vx = zoomPivotRef.current.vx;
+        let vy = zoomPivotRef.current.vy;
+
+        if (hoverPosRef.current && videoViewportRef.current) {
+          const rect = videoViewportRef.current.getBoundingClientRect();
+          const centerX = rect.left + rect.width / 2;
+          const centerY = rect.top + rect.height / 2;
+          vx = (hoverPosRef.current.clientX - centerX - prev.panX) / prevUniform;
+          vy = (hoverPosRef.current.clientY - centerY - prev.panY) / prevUniform;
+          zoomPivotRef.current = { vx, vy };
+        }
+
+        return {
+          ...prev,
+          zoomX: nextZoomX,
+          zoomY: nextZoomY,
+          panX: round2(prev.panX + vx * (prevUniform - clampedZoom)),
+          panY: round2(prev.panY + vy * (prevUniform - clampedZoom)),
+          activeAspectLabel: null,
+        };
       });
     },
     [],
   );
-
-  useEffect(() => {
-    if (videoZoom === 1) {
-      setVideoPan({ x: 0, y: 0 });
-    }
-  }, [videoZoom]);
 
   useEffect(() => {
     if (prevIsPlayingRef.current !== isPlaying) {
@@ -2069,10 +2093,13 @@ export default function UnifiedPlayer({
         if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
           hasActivelyPannedRef.current = true;
         }
-        setVideoPan({
-          x: videoPanRef.current.startPanX + dx,
-          y: videoPanRef.current.startPanY + dy,
-        });
+        const nextX = round2(videoPanRef.current.startPanX + dx);
+        const nextY = round2(videoPanRef.current.startPanY + dy);
+        setAdvancedZoom((prev) => ({
+          ...prev,
+          panX: nextX,
+          panY: nextY,
+        }));
       }
       if (activeGripResize && gripResizeRef.current) {
         const dy = e.clientY - gripResizeRef.current.startY;
@@ -2905,6 +2932,28 @@ export default function UnifiedPlayer({
   }, []);
 
   const videoViewportRef = useRef<HTMLDivElement>(null);
+  const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({
+    w: 1280,
+    h: 720,
+  });
+  useEffect(() => {
+    const el = videoViewportRef.current;
+    if (!el) return;
+    const sync = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        setViewportSize((prev) =>
+          Math.abs(prev.w - r.width) < 1 && Math.abs(prev.h - r.height) < 1
+            ? prev
+            : { w: r.width, h: r.height },
+        );
+      }
+    };
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isFullWindow, setIsFullWindow] = useState(false);
   const [isFullViewport, setIsFullViewport] = useState<boolean>(() => {
@@ -5778,13 +5827,14 @@ export default function UnifiedPlayer({
       const rect = videoViewportRef.current.getBoundingClientRect();
       const centerX = rect.left + rect.width / 2;
       const centerY = rect.top + rect.height / 2;
+      const pivotScale = videoZoom > 0.01 ? videoZoom : 1;
       zoomPivotRef.current = {
-        vx: (e.clientX - centerX - videoPan.x) / videoZoom,
-        vy: (e.clientY - centerY - videoPan.y) / videoZoom,
+        vx: (e.clientX - centerX - videoPan.x) / pivotScale,
+        vy: (e.clientY - centerY - videoPan.y) / pivotScale,
       };
     }
 
-    if (videoZoom > 1) {
+    if (hasAnyZoomModification) {
       e.preventDefault();
       setIsPanningVideo(true);
       videoPanRef.current = {
@@ -6041,6 +6091,10 @@ export default function UnifiedPlayer({
       }
 
       if (e.key === "Escape") {
+        if (isAdvancedZoomOpen) {
+          setIsAdvancedZoomOpen(false);
+          return;
+        }
         if (isAdvancedStudioOpen) {
           setIsAdvancedStudioOpen(false);
           return;
@@ -6090,11 +6144,12 @@ export default function UnifiedPlayer({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isActive, forceContinuousPlay, toggleFullscreen, isFullWindow, isFullViewport, isAdvancedStudioOpen, isPicturePopoverOpen, isPlaying, handlePlayPauseToggle, stepFrame, handleSkip, isPlayerLocked, triggerUnlockRequest]);
+  }, [isActive, forceContinuousPlay, toggleFullscreen, isFullWindow, isFullViewport, isAdvancedZoomOpen, isAdvancedStudioOpen, isPicturePopoverOpen, isPlaying, handlePlayPauseToggle, stepFrame, handleSkip, isPlayerLocked, triggerUnlockRequest]);
 
   const hasActivePlayerMenu =
     isPicturePopoverOpen ||
     isAdvancedStudioOpen ||
+    isAdvancedZoomOpen ||
     isNewFlagModalOpen ||
     showCustomRangeModal ||
     contextMenu !== null ||
@@ -9593,6 +9648,7 @@ export default function UnifiedPlayer({
   return (
     <div
       ref={playerContainerRef}
+      data-fullscreen-player={isFullWindow || isFullscreen ? "true" : undefined}
       onMouseMoveCapture={handleFullscreenMouseMove}
       onWheelCapture={registerPlayerActivity}
       onPointerDownCapture={registerPlayerActivity}
@@ -9613,10 +9669,12 @@ export default function UnifiedPlayer({
         isGrowthChartOverlayOpen
           ? "overflow-visible"
           : "overflow-hidden"
-      } shadow-2xl transition-all ${
+      } transition-all ${
         isFullWindow
-          ? "fixed inset-0 z-[9999] w-screen h-screen rounded-none border-none"
-          : "h-full rounded-2xl border border-zinc-800"
+          ? "fixed inset-0 z-[9999] w-screen h-screen rounded-none border-0 outline-none shadow-none"
+          : isFullscreen
+            ? "h-full w-full rounded-none border-0 outline-none shadow-none"
+            : "h-full rounded-2xl border border-zinc-800 shadow-2xl"
       } ${isPlayerLocked ? "!cursor-default [&_*]:!cursor-default" : ""}`}
       style={{
         cursor: isPlayerLocked ? "default" : undefined,
@@ -9782,12 +9840,14 @@ export default function UnifiedPlayer({
       {/* Video Viewport - Default browser context menu preserved for Chromecast / native features */}
       <div
         ref={videoViewportRef}
-        className={`flex-grow min-h-0 bg-black relative flex items-center justify-center ${
+        data-video-viewport="true"
+        className={`flex-grow min-h-0 bg-black relative flex items-center justify-center border-0 outline-none shadow-none ${
           (isClockOverlayOpen && isClockMenuOpen) ||
           (isAgeClockOverlayOpen && isAgeClockMenuOpen) ||
           (isStopwatchOverlayOpen && isStopwatchMenuOpen) ||
           (isGrowthChartOverlayOpen && isGrowthChartMenuOpen) ||
-          isPicturePopoverOpen
+          isPicturePopoverOpen ||
+          isAdvancedZoomOpen
             ? "z-[160] overflow-visible"
             : isGrowthChartOverlayOpen
             ? "overflow-visible"
@@ -9951,9 +10011,39 @@ export default function UnifiedPlayer({
           </div>
         )}
 
-        {activeVideo ? (
+        {activeVideo ? (() => {
+          const isActivePhoto = isPhoto(activeVideo.file as unknown as File);
+          const activeRot = activeVideo?.rotation || 0;
+          const activeMediaEl = isActivePhoto
+            ? photoImgRef.current
+            : activeVideoIndex === 1
+              ? videoRef1.current
+              : videoRef2.current;
+          const natW =
+            activeMediaEl instanceof HTMLVideoElement
+              ? activeMediaEl.videoWidth || activeVideo.width || 1920
+              : activeMediaEl instanceof HTMLImageElement
+                ? activeMediaEl.naturalWidth || activeVideo.width || 1920
+                : activeVideo.width || 1920;
+          const natH =
+            activeMediaEl instanceof HTMLVideoElement
+              ? activeMediaEl.videoHeight || activeVideo.height || 1080
+              : activeMediaEl instanceof HTMLImageElement
+                ? activeMediaEl.naturalHeight || activeVideo.height || 1080
+                : activeVideo.height || 1080;
+          const activeClipPath = computeMediaClipPath(
+            advancedZoom.crop,
+            viewportSize.w,
+            viewportSize.h,
+            natW,
+            natH,
+            activeRot,
+          );
+          const mediaTransform = `translate(${advancedZoom.panX}px, ${advancedZoom.panY}px) scale(${advancedZoom.zoomX}, ${advancedZoom.zoomY}) rotate(${activeRot}deg)`;
+          void mediaMountTick;
+          return (
           <>
-            {isPhoto(activeVideo.file as unknown as File) ? (
+            {isActivePhoto ? (
               <img
                 ref={assignPhotoImgRef}
                 src={getFileUrl(activeVideo.file as unknown as File)}
@@ -9962,9 +10052,10 @@ export default function UnifiedPlayer({
                     ? undefined
                     : "anonymous"
                 }
-                className={`w-full h-full object-contain ${shouldHideCursor ? "cursor-none" : (videoZoom > 1 ? "cursor-move" : "cursor-grab active:cursor-grabbing")}`}
+                className={`w-full h-full object-contain ${shouldHideCursor ? "cursor-none" : (hasAnyZoomModification ? "cursor-move" : "cursor-grab active:cursor-grabbing")}`}
                 style={{
-                  transform: `translate(${videoPan.x}px, ${videoPan.y}px) scale(${videoZoom}) rotate(${activeVideo?.rotation || 0}deg)`,
+                  transform: mediaTransform,
+                  clipPath: activeClipPath,
                   filter:
                     !webglAvailable && !isOriginalBypass && isPictureAdjustmentActive
                       ? buildCssFilterFallback(activeShaderSettings)
@@ -9974,9 +10065,9 @@ export default function UnifiedPlayer({
                   transitionProperty: "none",
                 }}
                 onLoad={() => setMediaMountTick((t) => t + 1)}
-                draggable={videoZoom === 1}
+                draggable={!hasAnyZoomModification}
                 onDragStart={(e) => {
-                  if (videoZoom === 1) handleVideoDragStart(e, activeVideo);
+                  if (!hasAnyZoomModification) handleVideoDragStart(e, activeVideo);
                   else e.preventDefault();
                 }}
                 onMouseDown={handleVideoMouseDown}
@@ -9987,9 +10078,10 @@ export default function UnifiedPlayer({
               >
                 <video
                   ref={assignVideoRef1}
-                  className={`absolute inset-0 w-full h-full object-contain ${shouldHideCursor ? "cursor-none" : (videoZoom > 1 ? "cursor-move" : "cursor-grab active:cursor-grabbing")} ${codecWarning ? "opacity-0" : ""}`}
+                  className={`absolute inset-0 w-full h-full object-contain ${shouldHideCursor ? "cursor-none" : (hasAnyZoomModification ? "cursor-move" : "cursor-grab active:cursor-grabbing")} ${codecWarning ? "opacity-0" : ""}`}
                   style={{
-                    transform: `translate(${videoPan.x}px, ${videoPan.y}px) scale(${videoZoom}) rotate(${activeVideo?.rotation || 0}deg)`,
+                    transform: mediaTransform,
+                    clipPath: activeClipPath,
                     filter:
                       (!webglAvailable || webglSurfaceBypassed) &&
                       !isOriginalBypass &&
@@ -10005,9 +10097,9 @@ export default function UnifiedPlayer({
                     zIndex: activeVideoIndex === 1 ? 10 : 1,
                   }}
                   playsInline
-                  draggable={videoZoom === 1}
+                  draggable={!hasAnyZoomModification}
                   onDragStart={(e) => {
-                    if (videoZoom === 1) handleVideoDragStart(e, activeVideo);
+                    if (!hasAnyZoomModification) handleVideoDragStart(e, activeVideo);
                     else e.preventDefault();
                   }}
                   onMouseDown={handleVideoMouseDown}
@@ -10022,9 +10114,10 @@ export default function UnifiedPlayer({
                 />
                 <video
                   ref={assignVideoRef2}
-                  className={`absolute inset-0 w-full h-full object-contain ${shouldHideCursor ? "cursor-none" : (videoZoom > 1 ? "cursor-move" : "cursor-grab active:cursor-grabbing")} ${codecWarning || missingFileError ? "opacity-0" : ""}`}
+                  className={`absolute inset-0 w-full h-full object-contain ${shouldHideCursor ? "cursor-none" : (hasAnyZoomModification ? "cursor-move" : "cursor-grab active:cursor-grabbing")} ${codecWarning || missingFileError ? "opacity-0" : ""}`}
                   style={{
-                    transform: `translate(${videoPan.x}px, ${videoPan.y}px) scale(${videoZoom}) rotate(${activeVideo?.rotation || 0}deg)`,
+                    transform: mediaTransform,
+                    clipPath: activeClipPath,
                     filter:
                       (!webglAvailable || webglSurfaceBypassed) &&
                       !isOriginalBypass &&
@@ -10040,9 +10133,9 @@ export default function UnifiedPlayer({
                     zIndex: activeVideoIndex === 2 ? 10 : 1,
                   }}
                   playsInline
-                  draggable={videoZoom === 1}
+                  draggable={!hasAnyZoomModification}
                   onDragStart={(e) => {
-                    if (videoZoom === 1) handleVideoDragStart(e, activeVideo);
+                    if (!hasAnyZoomModification) handleVideoDragStart(e, activeVideo);
                     else e.preventDefault();
                   }}
                   onMouseDown={handleVideoMouseDown}
@@ -10061,22 +10154,19 @@ export default function UnifiedPlayer({
             {/* Real-Time 60fps WebGL Fragment Shader Canvas Overlay */}
             {!missingFileError && !codecWarning && (
               <WebGLVideoCanvas
-                sourceElement={
-                  isPhoto(activeVideo.file as unknown as File)
-                    ? photoImgRef.current
-                    : activeVideoIndex === 1
-                      ? videoRef1.current
-                      : videoRef2.current
-                }
-                isPhoto={isPhoto(activeVideo.file as unknown as File)}
+                sourceElement={activeMediaEl}
+                isPhoto={isActivePhoto}
                 isPlaying={isPlaying}
-                mediaKey={`${activeVideo.id}_${activeVideoIndex}_${isPhoto(activeVideo.file as unknown as File) ? "img" : "vid"}`}
+                mediaKey={`${activeVideo.id}_${activeVideoIndex}_${isActivePhoto ? "img" : "vid"}`}
                 settings={activeShaderSettings}
                 splitScreen={splitScreen}
                 isOriginalBypass={isOriginalBypass}
-                rotation={activeVideo?.rotation || 0}
+                rotation={activeRot}
                 zoom={videoZoom}
+                zoomX={advancedZoom.zoomX}
+                zoomY={advancedZoom.zoomY}
                 pan={videoPan}
+                clipPath={activeClipPath}
                 onWebGLStatusChange={setWebglAvailable}
                 onWebGLSurfaceBypassChange={(bypassed, reason) => {
                   setWebglSurfaceBypassed(bypassed);
@@ -10205,7 +10295,8 @@ export default function UnifiedPlayer({
               </div>
             )}
           </>
-        ) : (
+          );
+        })() : (
           <div className="text-zinc-600 font-mono text-sm flex flex-col items-center">
             <span className="mb-2 uppercase tracking-widest text-xs opacity-50">
               Signal Lost
@@ -11435,6 +11526,29 @@ export default function UnifiedPlayer({
               </button>
               <button
                 type="button"
+                data-advanced-zoom-trigger="true"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsAdvancedZoomOpen((prev) => !prev);
+                }}
+                className={`p-2 rounded backdrop-blur-sm border transition-colors flex items-center gap-1 cursor-pointer ${
+                  isAdvancedZoomOpen || hasAnyZoomModification
+                    ? "bg-emerald-600/35 border-emerald-400 text-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.35)]"
+                    : "bg-black/60 hover:bg-black/80 text-white border-zinc-800"
+                }`}
+                title="Advanced Zoom, Aspect Ratio & Edge Crop Controls"
+              >
+                <ZoomIn className="w-4 h-4" />
+                {hasAnyZoomModification && (
+                  <span className="text-[10px] font-mono hidden sm:inline">
+                    {advancedZoom.aspectLocked && !hasAnyCrop
+                      ? `${advancedZoom.zoomX.toFixed(2)}x`
+                      : `${advancedZoom.zoomX.toFixed(2)}×${advancedZoom.zoomY.toFixed(2)}`}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
                 data-picture-mode-trigger="true"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -11490,6 +11604,34 @@ export default function UnifiedPlayer({
           isOriginalBypass={isOriginalBypass}
           onSetOriginalBypass={setIsOriginalBypass}
           webglAvailable={webglAvailable && !webglSurfaceBypassed}
+        />
+
+        <AdvancedZoomModal
+          isOpen={isAdvancedZoomOpen && !isPlayerLocked}
+          onClose={() => setIsAdvancedZoomOpen(false)}
+          geometry={advancedZoom}
+          onChangeGeometry={setAdvancedZoom}
+          viewportSize={viewportSize}
+          mediaNaturalSize={(() => {
+            if (!activeVideo) return { w: 1920, h: 1080 };
+            const isActivePhoto = isPhoto(activeVideo.file as unknown as File);
+            const el = isActivePhoto
+              ? photoImgRef.current
+              : activeVideoIndex === 1
+                ? videoRef1.current
+                : videoRef2.current;
+            if (el instanceof HTMLVideoElement && el.videoWidth > 0 && el.videoHeight > 0) {
+              return { w: el.videoWidth, h: el.videoHeight };
+            }
+            if (el instanceof HTMLImageElement && el.naturalWidth > 0 && el.naturalHeight > 0) {
+              return { w: el.naturalWidth, h: el.naturalHeight };
+            }
+            return {
+              w: activeVideo.width || 1920,
+              h: activeVideo.height || 1080,
+            };
+          })()}
+          rotation={activeVideo?.rotation || 0}
         />
 
         {/* Minimal Mode (Full Viewport Overlay): Translucent Play/Pause & Compact Buttons at bottom-left + Gapless Footage Scrub */}
@@ -12370,8 +12512,12 @@ export default function UnifiedPlayer({
                     {/* Zoom Slider Inner wrapper */}
                     <div
                       className="flex-1 flex items-center gap-1.5 select-none min-w-0"
-                      title="Video zoom pan"
-                      onPointerDown={() => setWheelActionOverride("zoom")}
+                      title="Click ZOOM to open Advanced Zoom, Aspect Ratio & Crop Menu"
+                      onPointerDown={(e) => {
+                        if (!(e.target as HTMLElement).closest("[data-advanced-zoom-trigger]")) {
+                          setWheelActionOverride("zoom");
+                        }
+                      }}
                       onWheel={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -12382,28 +12528,55 @@ export default function UnifiedPlayer({
                         );
                       }}
                     >
-                      <span
-                        className={`text-[9px] font-semibold shrink-0 select-none ${wheelActionOverride === "zoom" ? "text-emerald-400" : "text-zinc-500"}`}
+                      <button
+                        type="button"
+                        data-advanced-zoom-trigger="true"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setIsAdvancedZoomOpen((prev) => !prev);
+                        }}
+                        className={`px-1.5 py-0.5 rounded border text-[9px] font-bold uppercase tracking-wide shrink-0 select-none flex items-center gap-1 transition-all cursor-pointer active:scale-95 ${
+                          isAdvancedZoomOpen || hasAnyZoomModification
+                            ? "bg-emerald-500/20 border-emerald-400/70 text-emerald-300 shadow-[0_0_8px_rgba(16,185,129,0.35)] hover:bg-emerald-500/30"
+                            : wheelActionOverride === "zoom"
+                              ? "bg-zinc-900 border-emerald-500/50 text-emerald-400 hover:bg-emerald-950/60 hover:border-emerald-400 underline decoration-emerald-400/60 underline-offset-2"
+                              : "bg-zinc-900/90 border-zinc-700/80 text-zinc-200 hover:text-emerald-300 hover:border-emerald-500/60 hover:bg-zinc-800 underline decoration-zinc-500/70 underline-offset-2"
+                        }`}
+                        title="Open Advanced Zoom (Unlock Aspect Ratio, H/V Zoom, H/V Position, Edge Crop & Monitor Aspect Presets)"
                       >
-                        Zoom
-                      </span>
+                        <SlidersHorizontal className="w-2.5 h-2.5 shrink-0" />
+                        <span>Zoom</span>
+                      </button>
                       <input
                         type="range"
                         min="1"
                         max="10"
-                        step="0.1"
-                        value={videoZoom}
+                        step="0.05"
+                        value={Math.max(1, Math.min(10, videoZoom))}
                         onChange={(e) => {
                           setWheelActionOverride("zoom");
                           handleZoomChange(parseFloat(e.target.value));
                         }}
                         className={`flex-1 min-w-0 h-1 bg-zinc-800 outline-none rounded appearance-none cursor-pointer select-none caret-transparent ${wheelActionOverride === "zoom" ? "accent-emerald-500" : "accent-zinc-500"}`}
                       />
-                      <span
-                        className={`text-[8px] font-mono shrink-0 w-10 text-right ${wheelActionOverride === "zoom" ? "text-emerald-300" : "text-zinc-400"}`}
+                      <button
+                        type="button"
+                        data-advanced-zoom-trigger="true"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setIsAdvancedZoomOpen((prev) => !prev);
+                        }}
+                        className={`text-[8px] font-mono shrink-0 min-w-[44px] text-right cursor-pointer hover:underline ${
+                          hasAnyZoomModification || wheelActionOverride === "zoom"
+                            ? "text-emerald-300 font-semibold"
+                            : "text-zinc-400"
+                        }`}
+                        title="Click to edit exact zoom, position & crop values"
                       >
-                        {videoZoom.toFixed(1)}x
-                      </span>
+                        {advancedZoom.aspectLocked
+                          ? `${advancedZoom.zoomX.toFixed(2)}x`
+                          : `${advancedZoom.zoomX.toFixed(2)}×${advancedZoom.zoomY.toFixed(2)}`}
+                      </button>
                     </div>
                   </div>
                 </div>

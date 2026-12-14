@@ -6370,7 +6370,7 @@ export default function App() {
 
         {/* Video Player Segment and right panel */}
         <div className="flex-grow overflow-hidden min-h-0 relative z-20 flex flex-row gap-4 mb-2 mx-2">
-          <div className="flex-grow overflow-hidden min-h-0 bg-zinc-900 border border-zinc-800 rounded-2xl relative flex flex-col">
+          <div className={`flex-grow overflow-hidden min-h-0 bg-zinc-900 relative flex flex-col ${isAppFullscreen && viewMode === "player" ? "rounded-none border-0" : "border border-zinc-800 rounded-2xl"}`}>
             {viewMode === "albums" && (
               <div className="flex flex-col flex-1 h-full min-h-0 font-group-ui font-group-hover-highlight">
                 <Profiler id="AlbumManager" onRender={onReactProfileRender}>

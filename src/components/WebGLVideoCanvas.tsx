@@ -17,7 +17,10 @@ interface WebGLVideoCanvasProps {
   isOriginalBypass: boolean;
   rotation: number;
   zoom: number;
+  zoomX?: number;
+  zoomY?: number;
   pan: { x: number; y: number };
+  clipPath?: string;
   onWebGLStatusChange?: (available: boolean) => void;
   onWebGLSurfaceBypassChange?: (bypassed: boolean, reason?: string) => void;
   onChangeSplitPos?: (pos: number) => void;
@@ -406,7 +409,10 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
   isOriginalBypass,
   rotation,
   zoom,
+  zoomX,
+  zoomY,
   pan,
+  clipPath,
   onWebGLStatusChange,
   onWebGLSurfaceBypassChange,
   onChangeSplitPos,
@@ -1060,6 +1066,9 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
 
   if (!webglReady) return null;
 
+  const effZoomX = zoomX !== undefined ? zoomX : zoom;
+  const effZoomY = zoomY !== undefined ? zoomY : zoom;
+
   // Compute exact fitted media box matching CSS object-contain + transform
   const normRot = ((rotation % 360) + 360) % 360;
   const baseScale =
@@ -1069,8 +1078,8 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
   const unrotatedW = baseScale > 0 ? sourceDims.w * baseScale : stageSize.w;
   const unrotatedH = baseScale > 0 ? sourceDims.h * baseScale : stageSize.h;
   const isQuarterTurn = normRot === 90 || normRot === 270;
-  const renderedW = (isQuarterTurn ? unrotatedH : unrotatedW) * zoom;
-  const renderedH = (isQuarterTurn ? unrotatedW : unrotatedH) * zoom;
+  const renderedW = (isQuarterTurn ? unrotatedH : unrotatedW) * effZoomX;
+  const renderedH = (isQuarterTurn ? unrotatedW : unrotatedH) * effZoomY;
 
   return (
     <>
@@ -1078,7 +1087,8 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
         ref={canvasRef}
         className="absolute inset-0 w-full h-full object-contain pointer-events-none select-none"
         style={{
-          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rotation}deg)`,
+          transform: `translate(${pan.x}px, ${pan.y}px) scale(${effZoomX}, ${effZoomY}) rotate(${rotation}deg)`,
+          clipPath: clipPath || undefined,
           transition: "none",
           zIndex: 15,
           opacity: shouldRenderCanvas ? 1 : 0,
