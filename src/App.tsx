@@ -17,7 +17,7 @@ import {
   createNativeFileProxy,
 } from "./platformFs";
 import { VideoFile, Album, AlbumScanStats } from "./types";
-import { SavedFlag, verifyFlagInCurrentAlbum, buildStitchedPlaylistForFlags } from "./flagsUtils";
+import { SavedFlag, verifyFlagInCurrentAlbum, buildStitchedPlaylistForFlags, resolveFlagParentAlbum } from "./flagsUtils";
 import { isVideoMatchingSearch, getSearchEngineConfig, SearchScope } from "./searchUtils";
 import {
   AgeSearchConfig,
@@ -2926,7 +2926,7 @@ export default function App() {
   };
 
   // Direct Playback of an Album's sub-timeline
-  const handleOpenAlbum = async (album: Album, preservePos?: number | null): Promise<boolean> => {
+  const handleOpenAlbum = async (album: Album, preservePos?: number | null, options?: { autoPlay?: boolean }): Promise<boolean> => {
     const wasInAlbumsTab = viewMode === "albums";
     resetBackgroundProcessingPaused();
     setIsBackgroundPaused(false);
@@ -3092,14 +3092,20 @@ export default function App() {
           const maxTime = sorted[sorted.length - 1].startTime + getMediaDurationMs(sorted[sorted.length - 1]);
           setFolderFilterContext(null);
           setTimeRange({ start: minTime, end: maxTime });
-          const focusPos = preservePos !== undefined ? preservePos : (activePlayingVideo?.startTime ?? getGlobalFocusTime());
-          if (focusPos !== null && focusPos !== undefined && activeAlbumIdRef.current === cleanAlbum.id) {
-            setJumpToTime(focusPos);
+          const focusPos = preservePos !== undefined && preservePos !== null ? preservePos : (activePlayingVideo?.startTime ?? getGlobalFocusTime());
+          const shouldAutoPlay = Boolean(options?.autoPlay);
+          if (focusPos !== null && focusPos !== undefined && (activeAlbumIdRef.current === cleanAlbum.id || preservePos !== undefined)) {
+            setJumpToTime({
+              timestamp: focusPos,
+              reqId: Date.now() + Math.random(),
+              autoPlay: shouldAutoPlay,
+              fromSearch: false,
+            });
           } else {
             setJumpToTime(minTime);
           }
           setForceContinuousPlay(false);
-          setStartPaused(true);
+          setStartPaused(!shouldAutoPlay);
         }
         return true;
       } else {
@@ -3274,14 +3280,20 @@ export default function App() {
         setTimeRange(newTimeRange);
         timeRangeRef.current = newTimeRange;
 
-        if (focusPos !== null && focusPos !== undefined && isSameAlbum) {
-          setJumpToTime(focusPos);
-          if (currentActiveVid) setActivePlayingVideo(currentActiveVid);
+        const shouldAutoPlay = Boolean(options?.autoPlay);
+        if (focusPos !== null && focusPos !== undefined && (isSameAlbum || (preservePos !== undefined && preservePos !== null))) {
+          setJumpToTime({
+            timestamp: focusPos,
+            reqId: Date.now() + Math.random(),
+            autoPlay: shouldAutoPlay,
+            fromSearch: false,
+          });
+          if (isSameAlbum && currentActiveVid) setActivePlayingVideo(currentActiveVid);
         } else {
           setJumpToTime(minTime);
         }
         setForceContinuousPlay(false);
-        setStartPaused(true);
+        setStartPaused(!shouldAutoPlay);
       } else {
         setFolderFilterContext(null);
         if (!isSameAlbum) setTimeRange(null);
@@ -3757,9 +3769,19 @@ export default function App() {
       setFolderFilterContext(null);
       setTimeRange({ start: targetStart, end: targetEnd });
       if (!userEnteredPlayerEarly) {
-        setJumpToTime(minTime);
+        const shouldAutoPlay = Boolean(options?.autoPlay);
+        if (preservePos !== undefined && preservePos !== null) {
+          setJumpToTime({
+            timestamp: preservePos,
+            reqId: Date.now() + Math.random(),
+            autoPlay: shouldAutoPlay,
+            fromSearch: false,
+          });
+        } else {
+          setJumpToTime(minTime);
+        }
         setForceContinuousPlay(false);
-        setStartPaused(true);
+        setStartPaused(!shouldAutoPlay);
       }
     } else if (!userEnteredPlayerEarly) {
       setTimeRange(null); // No videos currently loaded, player will show idle
@@ -4829,9 +4851,43 @@ export default function App() {
     });
   };
 
+  // Track active playing flag or flag group, plus prior view state for clean Cancel restoration
+  const previousViewStateRef = useRef<{
+    videos: VideoFile[];
+    activePlayingVideo: VideoFile | null;
+    activeAlbum: Album | null;
+    timeRange: { start: number; end: number } | null;
+    viewMode: "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions";
+    forceContinuousPlay: boolean;
+    resumeTimestampMs: number;
+  } | null>(null);
+
+  const [activeFlagPlayback, setActiveFlagPlayback] = useState<{
+    flags: SavedFlag[];
+    currentIndex: number;
+    activeFlag: SavedFlag;
+    totalFlags: number;
+  } | null>(null);
+
+  const [realtimeFlagState, setRealtimeFlagState] = useState<{
+    activeFlagId: string;
+    flagElapsedSec: number;
+    flagProgress: number;
+    currentIndex: number;
+    totalFlags: number;
+    loopElapsedSec: number;
+    loopTotalSec: number;
+    loopProgress: number;
+  } | null>(null);
+
   // All videos in active album scope (including excluded ones so List View can show them and toggle exclude back on)
   const allAlbumVideos = useMemo(() => {
     let list = videos;
+
+    // When isolated Flag Playback is active, preserve all stitched flag segments (photos & videos) intact
+    if (activeFlagPlayback) {
+      return list;
+    }
 
     const currentIncludePhotos = activeAlbum
       ? activeAlbum.includePhotos !== undefined
@@ -4861,7 +4917,7 @@ export default function App() {
     }
 
     return list;
-  }, [videos, activeAlbum, includePhotos, includeVideos, isMobileView]);
+  }, [videos, activeAlbum, includePhotos, includeVideos, isMobileView, activeFlagPlayback]);
 
   // All loaded media (videos + any scanned photos) in active album scope for Thumbnail Grid browsing
   const allAlbumMediaForThumbnails = useMemo(() => {
@@ -4960,6 +5016,10 @@ export default function App() {
   const activeVideos = useMemo(() => {
     let list = unfilteredActiveVideos;
 
+    if (activeFlagPlayback) {
+      return list;
+    }
+
     if (daypartFilter !== "all") {
       list = list.filter((v) => isVideoMatchingDaypart(v, daypartFilter));
     }
@@ -4984,11 +5044,11 @@ export default function App() {
     }
 
     return list;
-  }, [unfilteredActiveVideos, daypartFilter, searchQuery, isTimelineFiltered, ageSearchConfig, ageClockSubjects]);
+  }, [unfilteredActiveVideos, daypartFilter, searchQuery, isTimelineFiltered, ageSearchConfig, ageClockSubjects, activeFlagPlayback]);
 
   // When timeline filtering is active, automatically synchronize timeRange and active media to new search/age criteria
   useEffect(() => {
-    if (!isTimelineFiltered) return;
+    if (!isTimelineFiltered || activeFlagPlayback) return;
 
     const hasTextQuery = !!(searchQuery && searchQuery.trim());
     const isAgeSearchActive = ageSearchConfig.enabled && ageSearchConfig.ranges.length > 0;
@@ -5250,33 +5310,152 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  // V22.4e: Track active playing flag or flag group, plus prior view state for clean Cancel restoration
-  const previousViewStateRef = useRef<{
-    videos: VideoFile[];
-    activePlayingVideo: VideoFile | null;
-    activeAlbum: Album | null;
-    timeRange: { start: number; end: number };
-    viewMode: "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions";
-    forceContinuousPlay: boolean;
-  } | null>(null);
+  // Silent non-destructive hydrator so cross-album flags can load files directly into cache
+  // without tearing down the player UI or opening full-screen album loading modals.
+  const hydrateAlbumsForFlags = useCallback(async (flagsToHydrate: SavedFlag[]) => {
+    const missingDrives = new Set<string>();
+    const nativeDesktop = isTauriDesktop();
 
-  const [activeFlagPlayback, setActiveFlagPlayback] = useState<{
-    flags: SavedFlag[];
-    currentIndex: number;
-    activeFlag: SavedFlag;
-    totalFlags: number;
-  } | null>(null);
+    const poolForCheck: VideoFile[] = [
+      ...videosRef.current.filter((v) => !(v as any).flagId),
+      ...(previousViewStateRef.current?.videos || []),
+    ];
+    const initialCheck = buildStitchedPlaylistForFlags(
+      flagsToHydrate,
+      albumVideosCacheRef.current,
+      poolForCheck,
+      pictureDuration
+    );
+    if (initialCheck.missingFlags.length === 0) {
+      return { missingDrives: [] as string[] };
+    }
 
-  const [realtimeFlagState, setRealtimeFlagState] = useState<{
-    activeFlagId: string;
-    flagElapsedSec: number;
-    flagProgress: number;
-    currentIndex: number;
-    totalFlags: number;
-    loopElapsedSec: number;
-    loopTotalSec: number;
-    loopProgress: number;
-  } | null>(null);
+    const albumsToHydrate = new Map<string, Album>();
+    const looseDirsToHydrate = new Map<string, string[]>();
+
+    for (const mf of initialCheck.missingFlags) {
+      const parentAlbum = resolveFlagParentAlbum(mf, albums);
+      if (parentAlbum) {
+        albumsToHydrate.set(parentAlbum.id, parentAlbum);
+      } else {
+        const dirs = Array.from(
+          new Set([
+            ...(mf.directoryPaths || []),
+            ...(mf.directoryNames || []),
+            ...((mf.mediaFiles || [])
+              .map((m) => m.directoryPath || m.folderPath)
+              .filter(Boolean) as string[]),
+          ])
+        );
+        if (dirs.length > 0) {
+          looseDirsToHydrate.set(`__flag_dirs_${mf.id}`, dirs);
+        }
+      }
+    }
+
+    const hydrateDirsList = async (cacheKey: string, dirs: string[], albumName?: string, mobileAlbumId?: string) => {
+      if (albumVideosCacheRef.current[cacheKey]?.length > 0) {
+        // Also ensure photos are present if needed; if cached videos exist without photos, re-scan
+        const hasAllFlagMedia = initialCheck.missingFlags
+          .filter((f) => f.albumId === cacheKey || (albumName && f.albumName === albumName))
+          .every((f) =>
+            (f.mediaFiles || []).every((mf) =>
+              albumVideosCacheRef.current[cacheKey].some(
+                (v) => v.id === mf.id || v.name.toLowerCase() === mf.name.toLowerCase()
+              )
+            )
+          );
+        if (hasAllFlagMedia) return;
+      }
+
+      if (isMobileView && mobileAlbumId) {
+        try {
+          const { getMobileFiles } = await import("./utils");
+          const mobileFiles = await getMobileFiles(mobileAlbumId);
+          if (mobileFiles.length > 0) {
+            const scanned = await scanFiles(mobileFiles, () => {}, true, albumName || "Album", pictureDuration, true, undefined, false);
+            scanned.forEach((v) => { (v as any).albumId = mobileAlbumId; });
+            albumVideosCacheRef.current[cacheKey] = scanned;
+          }
+        } catch (err) {
+          console.warn("Mobile flag album hydration failed:", err);
+        }
+        return;
+      }
+
+      const collectedFiles: File[] = [];
+      if (nativeDesktop) {
+        try {
+          const entries = await scanNativePaths(dirs, true, true, true);
+          collectedFiles.push(...entries.map(createNativeFileProxy));
+        } catch (err) {
+          console.warn("Native desktop flag hydration failed:", err);
+        }
+      } else {
+        for (const dir of dirs) {
+          const driveMatch = dir.trim().match(/^([A-Za-z]):/);
+          let handle: any = null;
+          if (driveMatch) {
+            const dl = driveMatch[1].toUpperCase();
+            try {
+              handle = await resolveAbsoluteFolderHandle(dir, { promptIfNeeded: false, timeoutMs: 4000 });
+            } catch {
+              missingDrives.add(dl);
+              continue;
+            }
+            if (!handle) {
+              missingDrives.add(dl);
+              continue;
+            }
+          } else {
+            handle = await findDirectoryHandle(dir);
+            if (handle) {
+              const perm = await queryHandlePermissionSafe(handle, 800);
+              if (perm !== "granted") handle = null;
+            }
+          }
+          if (handle) {
+            try {
+              const files = await scanDirHandle(handle, () => {}, true, true, () => {}, dir);
+              collectedFiles.push(...files);
+            } catch (err) {
+              console.warn(`Flag hydration directory scan error for "${dir}":`, err);
+            }
+          }
+        }
+      }
+
+      if (collectedFiles.length > 0) {
+        const scanned = await scanFiles(
+          collectedFiles,
+          () => {},
+          true,
+          albumName,
+          pictureDuration,
+          true,
+          undefined,
+          false
+        );
+        if (scanned.length > 0) {
+          const existing = albumVideosCacheRef.current[cacheKey] || [];
+          const mergedMap = new Map<string, VideoFile>();
+          existing.forEach((v) => mergedMap.set(v.id, v));
+          scanned.forEach((v) => mergedMap.set(v.id, v));
+          const merged = Array.from(mergedMap.values()).sort((a, b) => a.startTime - b.startTime);
+          albumVideosCacheRef.current[cacheKey] = merged;
+        }
+      }
+    };
+
+    for (const album of albumsToHydrate.values()) {
+      await hydrateDirsList(album.id, album.directories || [], album.name, album.id);
+    }
+    for (const [cacheKey, dirs] of looseDirsToHydrate.entries()) {
+      await hydrateDirsList(cacheKey, dirs);
+    }
+
+    return { missingDrives: Array.from(missingDrives).sort() };
+  }, [albums, isMobileView, pictureDuration]);
 
   const handleCancelFlagPlayback = useCallback(() => {
     setActiveFlagPlayback(null);
@@ -5284,36 +5463,48 @@ export default function App() {
 
     if (previousViewStateRef.current) {
       const prev = previousViewStateRef.current;
+      previousViewStateRef.current = null;
+
       setVideos(prev.videos);
       videosRef.current = prev.videos;
       setTimeRange(prev.timeRange);
       timeRangeRef.current = prev.timeRange;
       setActivePlayingVideo(prev.activePlayingVideo);
       setActiveAlbum(prev.activeAlbum);
+      activeAlbumIdRef.current = prev.activeAlbum?.id || null;
       setViewMode(prev.viewMode);
-      setForceContinuousPlay(prev.forceContinuousPlay);
+      setForceContinuousPlay(false);
+      setStartPaused(true);
 
-      if (prev.activePlayingVideo) {
+      const targetVid = prev.activePlayingVideo || prev.videos[0] || null;
+      const resumeTs = prev.resumeTimestampMs || targetVid?.startTime || 0;
+      if (targetVid) {
+        const clampedTs = Math.max(
+          targetVid.startTime,
+          Math.min(targetVid.startTime + (targetVid.duration || 0) * 1000, resumeTs)
+        );
+        const offsetSec = Math.max(0, (clampedTs - targetVid.startTime) / 1000);
         setJumpToTime({
-          timestamp: prev.activePlayingVideo.startTime,
-          videoId: prev.activePlayingVideo.id,
-          videoName: prev.activePlayingVideo.name,
-          offsetSec: 0,
+          timestamp: clampedTs,
+          videoId: targetVid.id,
+          videoName: targetVid.name,
+          offsetSec,
           reqId: Date.now() + Math.random(),
           autoPlay: false,
           fromSearch: false,
         });
-        setGlobalFocusTime(prev.activePlayingVideo.startTime);
+        setGlobalFocusTime(clampedTs);
       }
-      setStartPaused(true);
-      previousViewStateRef.current = null;
     } else {
+      setForceContinuousPlay(false);
+      setStartPaused(true);
       if (albumLruOrderRef.current.length > 0) {
         const lastAlbumId = albumLruOrderRef.current[0];
         const cachedVids = albumVideosCacheRef.current[lastAlbumId];
         const albumObj = albums.find((a) => a.id === lastAlbumId);
         if (cachedVids && cachedVids.length > 0 && albumObj) {
           setActiveAlbum(albumObj);
+          activeAlbumIdRef.current = albumObj.id;
           setVideos(cachedVids);
           videosRef.current = cachedVids;
           const minTime = cachedVids[0].startTime;
@@ -5331,7 +5522,7 @@ export default function App() {
             autoPlay: false,
             fromSearch: false,
           });
-          setStartPaused(true);
+          setGlobalFocusTime(minTime);
           return;
         }
       }
@@ -5429,51 +5620,264 @@ export default function App() {
     }
   }, [albums, handleOpenAlbum, isFlagsOpen, isRightPanelPinned]);
 
-  const handlePlaySingleFlag = useCallback(async (flag: SavedFlag, loop = false) => {
-    // Check if user already has the flag's album open in the player
-    const isSameAlbumOpen = Boolean(
-      activeAlbum &&
-      ((flag.albumId && activeAlbum.id === flag.albumId) ||
-       (flag.albumName && activeAlbum.name.toLowerCase() === flag.albumName.toLowerCase())) &&
-      videosRef.current.length > 0
+  // Unified stitched flag playback starter (used for BOTH Play single flag and Stitch & Play multiple flags)
+  const startFlagPlayback = useCallback(async (rawFlags: SavedFlag[], loop = false) => {
+    if (!rawFlags || rawFlags.length === 0) return false;
+
+    const sortedFlags = [...rawFlags].sort((a, b) => a.startMs - b.startMs);
+
+    // Save prior view/album state ONLY once on entry so switching flags inside Flag Playback
+    // still preserves the user's true original workspace for Cancel!
+    const snapshotSavedHere = !previousViewStateRef.current;
+    if (snapshotSavedHere) {
+      previousViewStateRef.current = {
+        videos: [...videosRef.current],
+        activePlayingVideo,
+        activeAlbum,
+        timeRange: timeRangeRef.current ? { ...timeRangeRef.current } : null,
+        viewMode,
+        forceContinuousPlay,
+        resumeTimestampMs: getGlobalFocusTime(),
+      };
+    }
+
+    // Cache current active album before entering flag-isolated mode
+    if (activeAlbum && videosRef.current.length > 0 && !(videosRef.current[0] as any)?.flagId) {
+      cacheAlbumLru(activeAlbum.id, videosRef.current);
+    }
+
+    // Hydrate any unopened albums / folders referenced by selected flags silently into cache
+    const { missingDrives } = await hydrateAlbumsForFlags(sortedFlags);
+
+    // Build pool including previous real album files (critical if already in flag-isolated mode)
+    const originalPoolVideos = [
+      ...videosRef.current.filter((v) => !(v as any).flagId),
+      ...(previousViewStateRef.current?.videos || []).filter((v) => !(v as any).flagId),
+    ];
+
+    const { stitchedVideos, includedFlags, timeRange: scaledRange } = buildStitchedPlaylistForFlags(
+      sortedFlags,
+      albumVideosCacheRef.current,
+      originalPoolVideos,
+      pictureDuration
     );
 
-    if (isSameAlbumOpen) {
-      // Rule (c): If user has the album open for that flag, jump to that video in the album,
-      // staying in whatever view they have chosen (Entire Album, Day view, etc.) without zooming in to only the flag range
-      const allVids = videosRef.current;
-      const targetVid = allVids.find(
-        (v) => flag.startMs >= v.startTime && flag.startMs < v.startTime + Math.max((v.duration || 0) * 1000, 1000)
-      ) || allVids.find((v) => Math.abs(v.startTime - flag.startMs) < 15000) || allVids[0];
+    if (stitchedVideos.length === 0) {
+      if (snapshotSavedHere) {
+        previousViewStateRef.current = null;
+      }
+      if (missingDrives.length > 0) {
+        setHighlightDriveAuth(true);
+        safeAlert(
+          `Unable to load flag media because Drive ${missingDrives.map((d) => `${d}:`).join(", ")} is not authorized in this browser session. Re-authorize the drive in Albums and try again.`
+        );
+      } else {
+        safeAlert(
+          "Could not locate the media file(s) for the selected flag(s). Try opening the parent album first to re-index its folders."
+        );
+      }
+      return false;
+    }
+
+    // Enter Flag Playback mode cleanly
+    setActiveAlbum(null);
+    activeAlbumIdRef.current = null;
+    setRealtimeFlagState(null);
+    setActiveFlagPlayback({
+      flags: includedFlags,
+      currentIndex: 0,
+      activeFlag: includedFlags[0],
+      totalFlags: includedFlags.length,
+    });
+
+    setVideos(stitchedVideos);
+    videosRef.current = stitchedVideos;
+    setTimeRange(scaledRange);
+    timeRangeRef.current = scaledRange;
+
+    const firstVid = stitchedVideos[0];
+    setForceContinuousPlay(loop);
+    setActivePlayingVideo(firstVid);
+    setStartPaused(false);
+    setJumpToTime({
+      timestamp: firstVid.startTime,
+      videoId: firstVid.id,
+      videoName: firstVid.name,
+      offsetSec: 0,
+      reqId: Date.now() + Math.random(),
+      autoPlay: true,
+      fromSearch: false,
+    });
+    setGlobalFocusTime(firstVid.startTime);
+
+    setViewMode("player");
+    if (!isRightPanelPinned) {
+      setIsFlagsOpen(false);
+    }
+    return true;
+  }, [
+    albums,
+    pictureDuration,
+    hydrateAlbumsForFlags,
+    cacheAlbumLru,
+    activePlayingVideo,
+    activeAlbum,
+    viewMode,
+    forceContinuousPlay,
+    isRightPanelPinned,
+  ]);
+
+  // "Play Flag": ALWAYS isolates and loads strictly this flag's 3s point or custom range
+  const handlePlaySingleFlag = useCallback(async (flag: SavedFlag, loop = false) => {
+    await startFlagPlayback([flag], loop);
+  }, [startFlagPlayback]);
+
+  // "Stitch & Play": Isolates and plays all selected flags chronologically
+  const handlePlayStitchedFlags = useCallback(async (selectedFlags: SavedFlag[], loop = true) => {
+    await startFlagPlayback(selectedFlags, loop);
+  }, [startFlagPlayback]);
+
+  // "Open in Album": Exits flag-isolated mode and opens the full parent album jumped to the flag in-place
+  const handleOpenFlagInAlbum = useCallback(async (flag: SavedFlag) => {
+    const prevSnapshot = previousViewStateRef.current;
+    const targetAlbum = resolveFlagParentAlbum(flag, albums);
+
+    // Clear isolated flag state before jumping into full album context
+    setActiveFlagPlayback(null);
+    setRealtimeFlagState(null);
+    setForceContinuousPlay(false);
+    previousViewStateRef.current = null;
+
+    if (!targetAlbum) {
+      // Fallback for loose files without an album: restore prior real media list if it has the file
+      const candidateList = [
+        ...videosRef.current.filter((v) => !(v as any).flagId),
+        ...(prevSnapshot?.videos || []).filter((v) => !(v as any).flagId),
+      ];
+      if (candidateList.length > 0) {
+        setVideos(candidateList);
+        videosRef.current = candidateList;
+        const targetVid =
+          candidateList.find(
+            (v) => flag.startMs >= v.startTime && flag.startMs < v.startTime + Math.max((v.duration || 0) * 1000, 1000)
+          ) ||
+          candidateList.find((v) => Math.abs(v.startTime - flag.startMs) < 15000) ||
+          candidateList[0];
+
+        const minTime = candidateList[0].startTime;
+        const last = candidateList[candidateList.length - 1];
+        const maxTime = last.startTime + getMediaDurationMs(last, pictureDuration);
+        const restoredRange = prevSnapshot?.timeRange || { start: minTime, end: maxTime };
+        const finalRange =
+          flag.startMs < restoredRange.start || flag.startMs > restoredRange.end
+            ? { start: Math.min(restoredRange.start, getStartOfDay(flag.startMs)), end: Math.max(restoredRange.end, getEndOfDay(flag.startMs)) }
+            : restoredRange;
+        setTimeRange(finalRange);
+        timeRangeRef.current = finalRange;
+
+        if (targetVid) {
+          setActivePlayingVideo(targetVid);
+          setLastViewedVideoId(targetVid.id);
+          setLastPlayedVideoName(targetVid.name);
+          setStartPaused(false);
+          setJumpToTime({
+            timestamp: flag.startMs,
+            videoId: targetVid.id,
+            videoName: targetVid.name,
+            offsetSec: Math.max(0, (flag.startMs - targetVid.startTime) / 1000),
+            reqId: Date.now() + Math.random(),
+            autoPlay: true,
+            fromSearch: false,
+          });
+          setGlobalFocusTime(flag.startMs);
+        }
+        setViewMode("player");
+        if (!isRightPanelPinned) setIsFlagsOpen(false);
+      } else {
+        safeAlert("This flag does not have a linked album. Open the folder containing its media first.");
+      }
+      return;
+    }
+
+    // Fast path: if the target album is already open (or already cached with required media types),
+    // restore/jump directly into the album without flashing the full-screen loading modal!
+    const isCurrentlyStitched = Boolean((videosRef.current[0] as any)?.flagId);
+    const cachedForTarget = albumVideosCacheRef.current[targetAlbum.id];
+    const hasOpenTargetAlbum =
+      !isCurrentlyStitched &&
+      activeAlbum?.id === targetAlbum.id &&
+      videosRef.current.length > 0;
+    const canFastRestoreFromCache =
+      !hasOpenTargetAlbum &&
+      Boolean(cachedForTarget && cachedForTarget.length > 0) &&
+      (targetAlbum.includePhotos === true ? cachedForTarget!.some((v) => isPhoto(v.file)) : true);
+
+    if (hasOpenTargetAlbum || canFastRestoreFromCache) {
+      const sourceList = hasOpenTargetAlbum ? videosRef.current : cachedForTarget!;
+      const albumIncludePhotos = targetAlbum.includePhotos !== undefined ? targetAlbum.includePhotos : false;
+      const albumIncludeVideos = targetAlbum.includeVideos !== undefined ? targetAlbum.includeVideos : true;
+      setIncludePhotos(albumIncludePhotos);
+      setIncludeVideos(albumIncludeVideos);
+      setActiveAlbum(targetAlbum);
+      activeAlbumIdRef.current = targetAlbum.id;
+      if (!hasOpenTargetAlbum) {
+        setVideos(sourceList);
+        videosRef.current = sourceList;
+      }
+
+      const matchingVids = sourceList
+        .filter((v) => {
+          const isPic = isPhoto(v.file);
+          if (isPic && !albumIncludePhotos && !flag.mediaFiles?.some((m) => m.isPhoto)) return false;
+          if (!isPic && !albumIncludeVideos) return false;
+          return isMobileView
+            ? (v as any).albumId === targetAlbum.id
+            : targetAlbum.directories.some((dir) => doesMediaMatchAlbumEntry(v, dir));
+        })
+        .sort((a, b) => a.startTime - b.startTime);
+
+      const pool = matchingVids.length > 0 ? matchingVids : [...sourceList].sort((a, b) => a.startTime - b.startTime);
+      const targetVid =
+        pool.find(
+          (v) => flag.startMs >= v.startTime && flag.startMs < v.startTime + Math.max((v.duration || 0) * 1000, 1000)
+        ) ||
+        pool.find((v) => Math.abs(v.startTime - flag.startMs) < 15000) ||
+        pool[0];
+
+      // Ensure photos included in the flag remain visible if album excluded photos by default
+      if (flag.mediaFiles?.some((m) => m.isPhoto) && !albumIncludePhotos) {
+        setIncludePhotos(true);
+      }
+
+      const minTime = pool[0]?.startTime ?? flag.startMs;
+      const lastV = pool[pool.length - 1];
+      const maxTime = lastV ? lastV.startTime + getMediaDurationMs(lastV, pictureDuration) : flag.startMs + 60000;
+      const baseRange = hasOpenTargetAlbum && timeRangeRef.current ? timeRangeRef.current : { start: minTime, end: maxTime };
+      const nextRange =
+        flag.startMs < baseRange.start || flag.startMs > baseRange.end
+          ? { start: Math.min(baseRange.start, minTime), end: Math.max(baseRange.end, maxTime) }
+          : baseRange;
+
+      setFolderFilterContext(null);
+      setTimeRange(nextRange);
+      timeRangeRef.current = nextRange;
 
       if (targetVid) {
         setActivePlayingVideo(targetVid);
         setLastViewedVideoId(targetVid.id);
         setLastPlayedVideoName(targetVid.name);
-        setFolderFilterContext(null);
+        setStartPaused(false);
+        setJumpToTime({
+          timestamp: flag.startMs,
+          videoId: targetVid.id,
+          videoName: targetVid.name,
+          offsetSec: Math.max(0, (flag.startMs - targetVid.startTime) / 1000),
+          reqId: Date.now() + Math.random(),
+          autoPlay: true,
+          fromSearch: false,
+        });
+        setGlobalFocusTime(flag.startMs);
       }
-
-      // If current timeline range doesn't contain the flag, align to that day without zooming into just the flag range
-      setTimeRange((prevRange) => {
-        if (!prevRange || flag.startMs < prevRange.start || flag.startMs > prevRange.end) {
-          return {
-            start: getStartOfDay(flag.startMs),
-            end: getEndOfDay(flag.startMs),
-          };
-        }
-        return prevRange;
-      });
-
-      setForceContinuousPlay(loop);
-      setJumpToTime({
-        timestamp: flag.startMs,
-        videoId: targetVid?.id,
-        videoName: targetVid?.name,
-        offsetSec: targetVid ? Math.max(0, (flag.startMs - targetVid.startTime) / 1000) : 0,
-        reqId: Date.now() + Math.random(),
-        autoPlay: true,
-        fromSearch: false,
-      });
 
       setViewMode("player");
       if (!isRightPanelPinned) {
@@ -5482,161 +5886,31 @@ export default function App() {
       return;
     }
 
-    // Otherwise: Rule (a) - multi-album or external flag playback
-    // Save prior view and album state before flag playback starts so user can cleanly cancel and return
-    if (!previousViewStateRef.current) {
-      previousViewStateRef.current = {
-        videos: [...videosRef.current],
-        activePlayingVideo,
-        activeAlbum,
-        timeRange: { ...timeRangeRef.current },
-        viewMode,
-        forceContinuousPlay,
-      };
+    // Full album load & jump directly to flag startMs
+    if (!isRightPanelPinned) {
+      setIsFlagsOpen(false);
     }
-
-    // Cache current active album in background LRU cache before pretending to unload it
-    if (activeAlbum && videosRef.current.length > 0) {
-      cacheAlbumLru(activeAlbum.id, videosRef.current);
-    }
-    // Pretend to unload the last album the user had loaded
-    setActiveAlbum(null);
-    activeAlbumIdRef.current = null;
-
-    setActiveFlagPlayback({
-      flags: [flag],
-      currentIndex: 0,
-      activeFlag: flag,
-      totalFlags: 1,
-    });
-
-    // Build stitched flag playlist with exact clip segments (gaps removed for Footage Scrub)
-    // and multi-scale calendar timeline range (Day / Week / Month / Year / Custom)
-    let { stitchedVideos, timeRange: scaledRange } = buildStitchedPlaylistForFlags(
-      [flag],
-      albumVideosCacheRef.current,
-      videosRef.current,
-      pictureDuration
-    );
-
-    let hasPlayableFile = stitchedVideos.length > 0 && stitchedVideos.some((v) => v.file && v.file.size > 0);
-
-    // If media files not yet in memory pool, try opening target album first to hydrate cache
-    if (!hasPlayableFile && (flag.albumId || flag.albumName)) {
-      const targetAlbum =
-        (flag.albumId ? albums.find((a) => a.id === flag.albumId) : null) ||
-        (flag.albumName ? albums.find((a) => a.name.toLowerCase() === flag.albumName!.toLowerCase()) : null);
-      if (targetAlbum) {
-        await handleOpenAlbum(targetAlbum, flag.startMs);
-        const retryResult = buildStitchedPlaylistForFlags(
-          [flag],
-          albumVideosCacheRef.current,
-          videosRef.current,
-          pictureDuration
-        );
-        stitchedVideos = retryResult.stitchedVideos;
-        scaledRange = retryResult.timeRange;
-        hasPlayableFile = stitchedVideos.length > 0 && stitchedVideos.some((v) => v.file && v.file.size > 0);
-        // Reset activeAlbum to null again so we stay in flag-only playback mode
-        setActiveAlbum(null);
-        activeAlbumIdRef.current = null;
+    const opened = await handleOpenAlbum(targetAlbum, flag.startMs, { autoPlay: true });
+    if (opened) {
+      if (flag.mediaFiles?.some((m) => m.isPhoto) && targetAlbum.includePhotos === false) {
+        setIncludePhotos(true);
       }
-    }
-
-    if (stitchedVideos.length > 0) {
-      // Load flag segments into Footage Scrub (gaps removed) and scale timeline view
-      setVideos(stitchedVideos);
-      videosRef.current = stitchedVideos;
-      setTimeRange(scaledRange);
-      timeRangeRef.current = scaledRange;
-
-      const firstVid = stitchedVideos[0];
-      setForceContinuousPlay(loop);
+      setStartPaused(false);
       setJumpToTime({
-        timestamp: firstVid.startTime,
-        videoId: firstVid.id,
-        videoName: firstVid.name,
-        offsetSec: 0,
+        timestamp: flag.startMs,
         reqId: Date.now() + Math.random(),
         autoPlay: true,
         fromSearch: false,
       });
-
-      setActivePlayingVideo(firstVid);
-      setStartPaused(false);
-      setViewMode("player");
-      if (!isRightPanelPinned) {
-        setIsFlagsOpen(false);
-      }
     }
-  }, [albums, pictureDuration, handleOpenAlbum, cacheAlbumLru, activePlayingVideo, activeAlbum, viewMode, forceContinuousPlay, isRightPanelPinned]);
-
-  const handlePlayStitchedFlags = useCallback(async (selectedFlags: SavedFlag[], loop = true) => {
-    if (!selectedFlags || selectedFlags.length === 0) return;
-
-    if (!previousViewStateRef.current) {
-      previousViewStateRef.current = {
-        videos: [...videosRef.current],
-        activePlayingVideo,
-        activeAlbum,
-        timeRange: { ...timeRangeRef.current },
-        viewMode,
-        forceContinuousPlay,
-      };
-    }
-
-    // Cache current active album in background LRU cache before pretending to unload it
-    if (activeAlbum && videosRef.current.length > 0) {
-      cacheAlbumLru(activeAlbum.id, videosRef.current);
-    }
-    // Pretend to unload the last album the user had loaded
-    setActiveAlbum(null);
-    activeAlbumIdRef.current = null;
-
-    setActiveFlagPlayback({
-      flags: selectedFlags,
-      currentIndex: 0,
-      activeFlag: selectedFlags[0],
-      totalFlags: selectedFlags.length,
-    });
-
-    // Build seamless cross-album stitched playlist for all selected flags
-    // with exact clip ranges loaded into Footage Scrub (gaps removed)
-    // and Day View scaled to Day / Week / Month / Year / Custom as required
-    const { stitchedVideos, timeRange: scaledRange } = buildStitchedPlaylistForFlags(
-      selectedFlags,
-      albumVideosCacheRef.current,
-      videosRef.current,
-      pictureDuration
-    );
-
-    if (stitchedVideos.length > 0) {
-      setVideos(stitchedVideos);
-      videosRef.current = stitchedVideos;
-      setTimeRange(scaledRange);
-      timeRangeRef.current = scaledRange;
-
-      const firstVid = stitchedVideos[0];
-
-      setJumpToTime({
-        timestamp: firstVid.startTime,
-        videoId: firstVid.id,
-        videoName: firstVid.name,
-        offsetSec: 0,
-        reqId: Date.now() + Math.random(),
-        autoPlay: true,
-        fromSearch: false,
-      });
-
-      setActivePlayingVideo(firstVid);
-      setForceContinuousPlay(loop); // Loop smoothly across stitched flag footage scrub!
-      setStartPaused(false);
-      setViewMode("player");
-      if (!isRightPanelPinned) {
-        setIsFlagsOpen(false);
-      }
-    }
-  }, [pictureDuration, cacheAlbumLru, activePlayingVideo, activeAlbum, viewMode, forceContinuousPlay, isRightPanelPinned]);
+  }, [
+    albums,
+    activeAlbum,
+    isMobileView,
+    pictureDuration,
+    isRightPanelPinned,
+    handleOpenAlbum,
+  ]);
 
   return (
     <div
@@ -6588,6 +6862,11 @@ export default function App() {
               onPlaySingleFlag={handlePlaySingleFlag}
               onPlayStitchedFlags={handlePlayStitchedFlags}
               onOpenAlbum={handleOpenAlbumById}
+              onOpenFlagInAlbum={handleOpenFlagInAlbum}
+              onCancelFlagPlayback={handleCancelFlagPlayback}
+              isFlagPlaybackActive={Boolean(activeFlagPlayback)}
+              isPlayerLoopEnabled={forceContinuousPlay}
+              onTogglePlayerLoop={(nextLoop) => setForceContinuousPlay(nextLoop)}
               onScrubFlag={handleScrubFlag}
               timeFormat={getGlobalTimeFormat()}
               isPinned={isRightPanelPinned}
@@ -7388,6 +7667,11 @@ export default function App() {
             onPlaySingleFlag={handlePlaySingleFlag}
             onPlayStitchedFlags={handlePlayStitchedFlags}
             onOpenAlbum={handleOpenAlbumById}
+            onOpenFlagInAlbum={handleOpenFlagInAlbum}
+            onCancelFlagPlayback={handleCancelFlagPlayback}
+            isFlagPlaybackActive={Boolean(activeFlagPlayback)}
+            isPlayerLoopEnabled={forceContinuousPlay}
+            onTogglePlayerLoop={(nextLoop) => setForceContinuousPlay(nextLoop)}
             onScrubFlag={handleScrubFlag}
             timeFormat={getGlobalTimeFormat()}
             isPinned={isRightPanelPinned}

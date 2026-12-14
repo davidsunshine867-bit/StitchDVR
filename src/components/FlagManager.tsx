@@ -29,6 +29,8 @@ import {
   RotateCcw,
   Copy,
   AlertTriangle,
+  ExternalLink,
+  StopCircle,
 } from 'lucide-react';
 import { VideoFile, Album } from '../types';
 import { useAppVersion } from '../config/version';
@@ -43,6 +45,7 @@ import {
   DEFAULT_FLAG_CATEGORIES,
   verifyFlagInCurrentAlbum,
   getMediaFilesForRange,
+  resolveFlagParentAlbum,
 } from '../flagsUtils';
 import {
   recordFlagDelete,
@@ -65,6 +68,11 @@ interface FlagManagerProps {
   onPlaySingleFlag: (flag: SavedFlag, loop?: boolean) => void;
   onPlayStitchedFlags: (flags: SavedFlag[], loop?: boolean) => void;
   onOpenAlbum?: (albumId: string, focusTimeMs?: number) => void;
+  onOpenFlagInAlbum?: (flag: SavedFlag) => void;
+  onCancelFlagPlayback?: () => void;
+  isFlagPlaybackActive?: boolean;
+  isPlayerLoopEnabled?: boolean;
+  onTogglePlayerLoop?: (loop: boolean) => void;
   onScrubFlag?: (flag: SavedFlag, targetOffsetSec: number) => void;
   timeFormat?: '12h' | '24h';
   isPinned?: boolean;
@@ -84,6 +92,11 @@ export default function FlagManager({
   onPlaySingleFlag,
   onPlayStitchedFlags,
   onOpenAlbum,
+  onOpenFlagInAlbum,
+  onCancelFlagPlayback,
+  isFlagPlaybackActive = false,
+  isPlayerLoopEnabled,
+  onTogglePlayerLoop,
   onScrubFlag,
   timeFormat = '12h',
   isPinned = false,
@@ -96,6 +109,7 @@ export default function FlagManager({
   // Load saved flags from storage and listen for broadcast updates
   const [flags, setFlags] = useState<SavedFlag[]>(() => getSavedFlags());
   const [isLoopEnabled, setIsLoopEnabled] = useState<boolean>(() => safeLocalStorage.getItem('stitch_dvr_flags_loop') === 'true');
+  const effectiveLoop = isFlagPlaybackActive && isPlayerLoopEnabled !== undefined ? isPlayerLoopEnabled : isLoopEnabled;
 
   useEffect(() => {
     const handleUpdate = (e: any) => {
@@ -950,47 +964,74 @@ export default function FlagManager({
         </div>
 
         {/* Stitch & Play Multiple Selected Flags */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           {/* Loop Toggle Button */}
           <button
             type="button"
             onClick={() => {
-              const next = !isLoopEnabled;
+              const next = !effectiveLoop;
               setIsLoopEnabled(next);
               safeLocalStorage.setItem('stitch_dvr_flags_loop', next ? 'true' : 'false');
+              if (isFlagPlaybackActive && onTogglePlayerLoop) {
+                onTogglePlayerLoop(next);
+              }
             }}
             className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-              isLoopEnabled
+              effectiveLoop
                 ? 'bg-emerald-950/80 text-emerald-400 border-emerald-600 shadow-[0_0_10px_rgba(16,185,129,0.3)]'
                 : 'bg-zinc-850 text-zinc-400 hover:text-zinc-200 border-zinc-750'
             }`}
-            title={isLoopEnabled ? 'Loop Playback is ON (loops flag or stitched flags)' : 'Loop Playback is OFF'}
+            title={effectiveLoop ? 'Loop Playback is ON (loops flag or stitched flags)' : 'Loop Playback is OFF (plays once)'}
           >
-            <Repeat className={`w-3.5 h-3.5 ${isLoopEnabled ? 'text-emerald-400 stroke-[2.5px]' : 'text-zinc-500'}`} />
+            <Repeat className={`w-3.5 h-3.5 ${effectiveLoop ? 'text-emerald-400 stroke-[2.5px]' : 'text-zinc-500'}`} />
             <span className="hidden sm:inline">Loop:</span>
-            <span>{isLoopEnabled ? 'ON' : 'OFF'}</span>
+            <span>{effectiveLoop ? 'ON' : 'OFF'}</span>
           </button>
 
           {selectedFlagIds.size > 1 && (
             <button
               type="button"
-              onClick={() => onPlayStitchedFlags(selectedFlagsList, isLoopEnabled)}
+              onClick={() => onPlayStitchedFlags(selectedFlagsList, effectiveLoop)}
               className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 text-black font-bold text-xs shadow-[0_0_15px_rgba(16,185,129,0.35)] flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
-              title="Stitch and play all selected flags across albums chronologically"
+              title="Load and play only the selected flags/ranges sequentially"
             >
               <Layers className="w-3.5 h-3.5 stroke-[2.5px]" />
-              <span>Stitch & Play ({selectedFlagIds.size} Flags • {formatDuration(totalSelectedDurationSec)})</span>
+              <span>Play Selected ({selectedFlagIds.size} • {formatDuration(totalSelectedDurationSec)})</span>
             </button>
           )}
 
           {selectedFlagIds.size === 1 && (
             <button
               type="button"
-              onClick={() => onPlaySingleFlag(selectedFlagsList[0], isLoopEnabled)}
+              onClick={() => onPlaySingleFlag(selectedFlagsList[0], effectiveLoop)}
               className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-black font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-sm"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
               <span>Play Flag</span>
+            </button>
+          )}
+
+          {selectedFlagIds.size === 0 && filteredFlags.length > 1 && (
+            <button
+              type="button"
+              onClick={() => onPlayStitchedFlags(filteredFlags, effectiveLoop)}
+              className="px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-emerald-300 border border-emerald-700/60 font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-sm transition-all"
+              title="Play all filtered flags sequentially"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>Play Filtered ({filteredFlags.length})</span>
+            </button>
+          )}
+
+          {isFlagPlaybackActive && onCancelFlagPlayback && (
+            <button
+              type="button"
+              onClick={onCancelFlagPlayback}
+              className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-sm active:scale-95 transition-all"
+              title="Stop flag playback and return to previous album view"
+            >
+              <StopCircle className="w-3.5 h-3.5" />
+              <span>Cancel Playback</span>
             </button>
           )}
 
@@ -1007,6 +1048,24 @@ export default function FlagManager({
           )}
         </div>
       </div>
+
+      {/* Active Flag Playback Status Strip */}
+      {isFlagPlaybackActive && onCancelFlagPlayback && (
+        <div className="px-4 py-2 bg-red-950/60 border-b border-red-700/60 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 text-xs text-red-100 font-semibold min-w-0">
+            <span className="w-2 h-2 rounded-full bg-red-400 animate-ping shrink-0" />
+            <span className="truncate">Isolated Flag Playback Active</span>
+          </div>
+          <button
+            type="button"
+            onClick={onCancelFlagPlayback}
+            className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white font-bold text-[11px] flex items-center gap-1 cursor-pointer shrink-0 shadow"
+          >
+            <StopCircle className="w-3.5 h-3.5" />
+            <span>Stop &amp; Restore Timeline</span>
+          </button>
+        </div>
+      )}
 
       {/* Flag List View */}
       <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
@@ -1034,12 +1093,14 @@ export default function FlagManager({
 
             const verification = verifyFlagInCurrentAlbum(flag, activeAlbum, videos);
             const isDirectlyPlayableInAlbum = verification.valid;
-            const folderDisplayName = flag.albumName || (flag.directoryNames && flag.directoryNames[0]) || (flag.mediaFiles && flag.mediaFiles[0]?.folderPath) || 'Loose Files';
+            const resolvedParentAlbum = resolveFlagParentAlbum(flag, allAlbums);
+            const canOpenInAlbum = Boolean(resolvedParentAlbum || flag.albumId);
+            const folderDisplayName = flag.albumName || resolvedParentAlbum?.name || (flag.directoryNames && flag.directoryNames[0]) || (flag.mediaFiles && flag.mediaFiles[0]?.folderPath) || 'Loose Files';
 
             return (
               <div
                 key={flag.id}
-                onClick={() => onPlaySingleFlag(flag, isLoopEnabled)}
+                onClick={() => onPlaySingleFlag(flag, effectiveLoop)}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
@@ -1056,9 +1117,9 @@ export default function FlagManager({
                     ? 'bg-zinc-900/90 border-emerald-500/80 shadow-[0_0_12px_rgba(16,185,129,0.2)] ring-1 ring-emerald-500/30'
                     : 'bg-zinc-900/60 hover:bg-zinc-800/90 hover:border-zinc-700 border-zinc-800/90'
                 }`}
-                title={`${flag.title}${flag.notes ? `\n\nNotes:\n${flag.notes}` : ''}\n\nRight-click for options • Click to jump and play`}
+                title={`${flag.title}${flag.notes ? `\n\nNotes:\n${flag.notes}` : ''}\n\nClick to Play Flag (${flag.isPoint ? '3s Point' : `${flag.duration}s Range`}) • Right-click for options`}
               >
-                {/* Row 1 (Top): Checkbox, Play/Playing Button, Flag Title + Notes */}
+                {/* Row 1 (Top): Checkbox, Play/Stop Button, Flag Title + Open in Album + Edit/Delete */}
                 <div className="flex items-center gap-2 min-w-0">
                   {/* Checkbox */}
                   <button
@@ -1068,7 +1129,7 @@ export default function FlagManager({
                       handleToggleSelectFlag(flag.id);
                     }}
                     className="text-zinc-500 hover:text-white cursor-pointer shrink-0"
-                    title={isSelected ? 'Deselect flag' : 'Select flag for stitching'}
+                    title={isSelected ? 'Deselect flag' : 'Select flag for multi-flag playback'}
                   >
                     {isSelected ? (
                       <CheckSquare className="w-4 h-4 text-emerald-400" />
@@ -1077,30 +1138,41 @@ export default function FlagManager({
                     )}
                   </button>
 
-                  {/* Play / Playing Button (Requirement 6: update Play to say "Playing" and highlight) */}
+                  {/* Play Flag / Stop Button */}
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      onPlaySingleFlag(flag, isLoopEnabled);
+                      if (isCurrentlyPlaying && onCancelFlagPlayback) {
+                        onCancelFlagPlayback();
+                      } else {
+                        onPlaySingleFlag(flag, effectiveLoop);
+                      }
                     }}
                     className={`px-2.5 py-0.5 rounded-lg transition-all flex items-center gap-1 font-bold text-xs cursor-pointer shrink-0 shadow-sm ${
                       isCurrentlyPlaying
-                        ? 'bg-emerald-400 text-black shadow-[0_0_14px_rgba(16,185,129,0.7)] animate-pulse'
+                        ? 'bg-red-500 hover:bg-red-400 text-white shadow-[0_0_12px_rgba(239,68,68,0.6)]'
                         : isDirectlyPlayableInAlbum
                         ? 'bg-emerald-500 hover:bg-emerald-400 text-black shadow-[0_0_8px_rgba(16,185,129,0.3)]'
                         : 'bg-zinc-800 hover:bg-zinc-700 text-emerald-400 border border-zinc-700'
                     }`}
                     title={
                       isCurrentlyPlaying
-                        ? 'Flag is currently playing'
-                        : isDirectlyPlayableInAlbum
-                        ? 'Play flag immediately in current album'
-                        : 'Load required flag media to footage scrub and play'
+                        ? 'Stop active flag playback and return to previous view'
+                        : `Play strictly this ${flag.isPoint ? '3s point' : `${flag.duration}s`} flag`
                     }
                   >
-                    <Play className="w-3 h-3 fill-current" />
-                    <span>{isCurrentlyPlaying ? 'Playing' : 'Play'}</span>
+                    {isCurrentlyPlaying ? (
+                      <>
+                        <StopCircle className="w-3 h-3" />
+                        <span>Stop</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-3 h-3 fill-current" />
+                        <span>Play Flag</span>
+                      </>
+                    )}
                   </button>
 
                   {/* Flag Title */}
@@ -1110,8 +1182,26 @@ export default function FlagManager({
                     </span>
                   </div>
 
-                  {/* Direct Action buttons (Edit & Delete) */}
-                  <div className="flex items-center gap-1 shrink-0 opacity-70 group-hover:opacity-100 transition-opacity">
+                  {/* Direct Action buttons (Open in Album, Edit & Delete) */}
+                  <div className="flex items-center gap-1 shrink-0 opacity-85 group-hover:opacity-100 transition-opacity">
+                    {canOpenInAlbum && (onOpenFlagInAlbum || onOpenAlbum) && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (onOpenFlagInAlbum) {
+                            onOpenFlagInAlbum(flag);
+                          } else if (flag.albumId && onOpenAlbum) {
+                            onOpenAlbum(flag.albumId, flag.startMs);
+                          }
+                        }}
+                        className="px-2 py-0.5 rounded-md bg-blue-950/70 hover:bg-blue-600 text-blue-300 hover:text-white border border-blue-700/70 text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                        title="Load parent album and jump in-place to play full video / album timeline"
+                      >
+                        <ExternalLink className="w-3 h-3 shrink-0" />
+                        <span className="hidden sm:inline">Open in Album</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={(e) => {
@@ -1252,20 +1342,22 @@ export default function FlagManager({
                       <span className="text-[10px] text-zinc-500 italic">No files attached</span>
                     )}
 
-                    {/* Album / Folder Tag (Interactive Button with Open Album tooltip) */}
-                    {flag.albumId ? (
+                    {/* Album / Folder Tag (Interactive Button calling Open in Album) */}
+                    {canOpenInAlbum && (onOpenFlagInAlbum || onOpenAlbum) ? (
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          if (onOpenAlbum) {
-                            onOpenAlbum(flag.albumId!, flag.startMs);
+                          if (onOpenFlagInAlbum) {
+                            onOpenFlagInAlbum(flag);
+                          } else if (flag.albumId && onOpenAlbum) {
+                            onOpenAlbum(flag.albumId, flag.startMs);
                           }
                         }}
-                        className="px-2 py-0.5 rounded-full bg-zinc-800 hover:bg-emerald-950 text-zinc-300 hover:text-emerald-300 border border-zinc-700 hover:border-emerald-500/60 text-[10px] truncate max-w-[150px] font-mono cursor-pointer transition-all flex items-center gap-1 active:scale-95 group/albumtag shadow-xs"
-                        title="Open Album"
+                        className="px-2 py-0.5 rounded-full bg-zinc-800 hover:bg-blue-950 text-zinc-300 hover:text-blue-300 border border-zinc-700 hover:border-blue-500/60 text-[10px] truncate max-w-[160px] font-mono cursor-pointer transition-all flex items-center gap-1 active:scale-95 group/albumtag shadow-xs"
+                        title={`Open in Album: ${folderDisplayName}`}
                       >
-                        <FolderOpen className="w-2.5 h-2.5 text-zinc-400 group-hover/albumtag:text-emerald-400 shrink-0" />
+                        <FolderOpen className="w-2.5 h-2.5 text-zinc-400 group-hover/albumtag:text-blue-400 shrink-0" />
                         <span className="truncate">{folderDisplayName}</span>
                       </button>
                     ) : (
@@ -1312,7 +1404,7 @@ export default function FlagManager({
             className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-zinc-800 hover:text-white transition-colors cursor-pointer text-left"
           >
             <Play className="w-3.5 h-3.5 text-emerald-400 fill-current" />
-            <span>Play Flag</span>
+            <span>Play Flag (Isolated)</span>
           </button>
 
           <button
@@ -1323,8 +1415,39 @@ export default function FlagManager({
             className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-zinc-800 hover:text-white transition-colors cursor-pointer text-left"
           >
             <Repeat className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Loop Play Flag</span>
+            <span>Loop Play Flag (Isolated)</span>
           </button>
+
+          {(resolveFlagParentAlbum(contextMenu.flag, allAlbums) || contextMenu.flag.albumId) && (onOpenFlagInAlbum || onOpenAlbum) && (
+            <button
+              onClick={() => {
+                const targetFlag = contextMenu.flag;
+                setContextMenu(null);
+                if (onOpenFlagInAlbum) {
+                  onOpenFlagInAlbum(targetFlag);
+                } else if (targetFlag.albumId && onOpenAlbum) {
+                  onOpenAlbum(targetFlag.albumId, targetFlag.startMs);
+                }
+              }}
+              className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-zinc-800 hover:text-white transition-colors cursor-pointer text-left"
+            >
+              <ExternalLink className="w-3.5 h-3.5 text-blue-400" />
+              <span>Open in Album (Full Video)</span>
+            </button>
+          )}
+
+          {isFlagPlaybackActive && onCancelFlagPlayback && (
+            <button
+              onClick={() => {
+                setContextMenu(null);
+                onCancelFlagPlayback();
+              }}
+              className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-red-950/60 text-red-400 hover:text-red-300 transition-colors cursor-pointer text-left"
+            >
+              <StopCircle className="w-3.5 h-3.5" />
+              <span>Stop Flag Playback</span>
+            </button>
+          )}
 
           <button
             onClick={() => {
