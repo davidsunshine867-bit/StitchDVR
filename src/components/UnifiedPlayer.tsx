@@ -136,8 +136,10 @@ import { LockPinModal } from "./LockPinModal";
 import { reportDiagnostic, reportAdvancedDiagnostic, isAdvancedDiagEnabled } from "../diagnostics";
 import {
   toggleFullscreenNative,
+  exitFullscreenNative,
   isFullscreenActive,
   isDomFullscreenSupported,
+  isTauriEnvironment,
 } from "../tauriWindowUtils";
 import {
   PlayheadConfig,
@@ -187,6 +189,12 @@ import {
   getStreamHealthSnapshot,
   buildFallbackMimeCandidate,
 } from "../videoStreamCheck";
+import {
+  VideoPerformanceSettings,
+  PERFORMANCE_SETTINGS_EVENT,
+  detectRuntimeEnvironment,
+  getPerformanceSettings,
+} from "../performanceSettings";
 
 interface UnifiedPlayerProps {
   videos: VideoFile[];
@@ -951,6 +959,27 @@ export default function UnifiedPlayer({
   const hoverPreviewEn = useMemo(() => {
     return safeLocalStorage.getItem("stitch_dvr_hover_preview_en") !== "false";
   }, [engineOptionsSeq]);
+
+  const [perfSettings, setPerfSettings] = useState<VideoPerformanceSettings>(() =>
+    getPerformanceSettings(),
+  );
+  const desktopOverridesAllowed = useMemo(
+    () => detectRuntimeEnvironment().desktopOverridesAllowed,
+    [],
+  );
+  const effectiveHwAccel = desktopOverridesAllowed
+    ? perfSettings.hardwareAccelerationMode !== "software"
+    : true;
+
+  useEffect(() => {
+    const onPerfChanged = (e: Event) => {
+      const detail = (e as CustomEvent<VideoPerformanceSettings>)?.detail;
+      setPerfSettings(detail || getPerformanceSettings());
+    };
+    window.addEventListener(PERFORMANCE_SETTINGS_EVENT, onPerfChanged);
+    return () =>
+      window.removeEventListener(PERFORMANCE_SETTINGS_EVENT, onPerfChanged);
+  }, []);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const isPlayingRef = useRef<boolean>(false);
@@ -2960,6 +2989,18 @@ export default function UnifiedPlayer({
     return safeLocalStorage.getItem("stitch_dvr_full_viewport") === "true";
   });
   const isExpandedMode = isFullViewport;
+  const isAnyFullscreen = isFullscreen || isFullWindow || isExpandedMode;
+
+  useEffect(() => {
+    const active = Boolean(
+      isPlaying && isAnyFullscreen && perfSettings.prioritizeFullscreenPlayback,
+    );
+    ThumbnailPrioritization.isFullscreenPriorityActive = active;
+    if (!active && !isPlaying) {
+      processFilmstripQueue();
+      pumpVideoThumbQueue();
+    }
+  }, [isPlaying, isAnyFullscreen, perfSettings.prioritizeFullscreenPlayback]);
 
   useEffect(() => {
     safeLocalStorage.setItem("stitch_dvr_full_viewport", String(isFullViewport));
@@ -3157,6 +3198,10 @@ export default function UnifiedPlayer({
   const mouseMoveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
   const lastGlobalPointerPosRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressNextActivityRevealUntilRef = useRef<number>(0);
+  const suppressMoveOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const preFullscreenStateRef = useRef<{ fullViewport: boolean; active: boolean } | null>(null);
+  const fullscreenBlockedRef = useRef<boolean>(false);
   const isDraggingLowerPanelRef = useRef<boolean>(false);
   const activeGripResizeRef = useRef<"current" | "footage" | "album" | null>(null);
   const hasActivePlayerMenuRef = useRef<boolean>(false);
@@ -6059,9 +6104,63 @@ export default function UnifiedPlayer({
     ]
   );
 
-  const toggleFullscreen = useCallback(async () => {
-    await toggleFullscreenNative();
+  const exitCompleteFullscreen = useCallback(async () => {
+    suppressNextActivityRevealUntilRef.current = 0;
+    suppressMoveOriginRef.current = null;
+    fullscreenBlockedRef.current = false;
+    const saved = preFullscreenStateRef.current;
+    preFullscreenStateRef.current = null;
+    const nativeFs = await isFullscreenActive();
+    if (nativeFs) {
+      await exitFullscreenNative();
+    }
+    setIsFullWindow(false);
+    if (saved) {
+      setIsFullViewport(saved.fullViewport);
+    } else {
+      setIsFullViewport(false);
+    }
   }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    const nativeFs = await isFullscreenActive();
+    const isCompletelyFullscreen =
+      isFullWindow &&
+      isFullViewport &&
+      (nativeFs || fullscreenBlockedRef.current);
+
+    if (!isCompletelyFullscreen) {
+      if (!preFullscreenStateRef.current?.active) {
+        preFullscreenStateRef.current = {
+          fullViewport: isFullViewport,
+          active: true,
+        };
+      }
+      suppressNextActivityRevealUntilRef.current = performance.now() + 650;
+      suppressMoveOriginRef.current = lastGlobalPointerPosRef.current;
+      if (mouseMoveTimeoutRef.current) {
+        clearTimeout(mouseMoveTimeoutRef.current);
+        mouseMoveTimeoutRef.current = null;
+      }
+      setIsMouseMovingFullscreen(false);
+      setIsFullWindow(true);
+      setIsFullViewport(true);
+
+      if (!nativeFs) {
+        const canNativeOrDom = isTauriEnvironment() || isDomFullscreenSupported();
+        if (canNativeOrDom) {
+          const entered = await toggleFullscreenNative();
+          fullscreenBlockedRef.current = !entered;
+        } else {
+          fullscreenBlockedRef.current = true;
+        }
+      } else {
+        fullscreenBlockedRef.current = false;
+      }
+    } else {
+      await exitCompleteFullscreen();
+    }
+  }, [isFullWindow, isFullViewport, exitCompleteFullscreen]);
 
   useEffect(() => {
     if (!isActive) return;
@@ -6101,6 +6200,10 @@ export default function UnifiedPlayer({
         }
         if (isPicturePopoverOpen) {
           setIsPicturePopoverOpen(false);
+          return;
+        }
+        if (preFullscreenStateRef.current?.active) {
+          void exitCompleteFullscreen();
           return;
         }
         if (isFullWindow) {
@@ -6144,7 +6247,7 @@ export default function UnifiedPlayer({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isActive, forceContinuousPlay, toggleFullscreen, isFullWindow, isFullViewport, isAdvancedZoomOpen, isAdvancedStudioOpen, isPicturePopoverOpen, isPlaying, handlePlayPauseToggle, stepFrame, handleSkip, isPlayerLocked, triggerUnlockRequest]);
+  }, [isActive, forceContinuousPlay, toggleFullscreen, exitCompleteFullscreen, isFullWindow, isFullViewport, isAdvancedZoomOpen, isAdvancedStudioOpen, isPicturePopoverOpen, isPlaying, handlePlayPauseToggle, stepFrame, handleSkip, isPlayerLocked, triggerUnlockRequest]);
 
   const hasActivePlayerMenu =
     isPicturePopoverOpen ||
@@ -6270,6 +6373,9 @@ export default function UnifiedPlayer({
       handleLockedMouseMove();
       return;
     }
+    if (performance.now() < suppressNextActivityRevealUntilRef.current) {
+      return;
+    }
     setIsMouseMovingFullscreen(true);
     if (mouseMoveTimeoutRef.current) {
       clearTimeout(mouseMoveTimeoutRef.current);
@@ -6304,6 +6410,9 @@ export default function UnifiedPlayer({
       setIsMouseMovingFullscreen(true);
       return;
     }
+    if (performance.now() < suppressNextActivityRevealUntilRef.current) {
+      return;
+    }
     registerPlayerActivity();
     return () => {
       if (mouseMoveTimeoutRef.current) {
@@ -6317,9 +6426,15 @@ export default function UnifiedPlayer({
     const onFullscreenChange = async () => {
       const active = await isFullscreenActive();
       setIsFullscreen(active);
+      if (!active && preFullscreenStateRef.current?.active && !fullscreenBlockedRef.current) {
+        const saved = preFullscreenStateRef.current;
+        preFullscreenStateRef.current = null;
+        setIsFullWindow(false);
+        setIsFullViewport(saved.fullViewport);
+      }
       if (isMobileView) {
         setIsMouseMovingFullscreen(true);
-      } else {
+      } else if (performance.now() >= suppressNextActivityRevealUntilRef.current) {
         registerPlayerActivity();
       }
     };
@@ -6341,6 +6456,22 @@ export default function UnifiedPlayer({
           return;
         }
         lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
+
+        if (performance.now() < suppressNextActivityRevealUntilRef.current) {
+          const origin = suppressMoveOriginRef.current;
+          if (!origin) {
+            suppressMoveOriginRef.current = { x: e.clientX, y: e.clientY };
+            return;
+          }
+          const movedDist = Math.hypot(e.clientX - origin.x, e.clientY - origin.y);
+          if (movedDist < 24) {
+            return;
+          }
+          suppressNextActivityRevealUntilRef.current = 0;
+          suppressMoveOriginRef.current = null;
+        }
+      } else if (performance.now() < suppressNextActivityRevealUntilRef.current) {
+        return;
       }
       registerPlayerActivity();
     },
@@ -6389,7 +6520,7 @@ export default function UnifiedPlayer({
 
     const rawPlaybackPrio = safeLocalStorage.getItem("stitch_dvr_playback_priority");
     const playbackPrio = rawPlaybackPrio && rawPlaybackPrio !== "default" ? rawPlaybackPrio : "high";
-    if (isPlaying && playbackPrio === "ultra") {
+    if (isPlaying && (playbackPrio === "ultra" || (isAnyFullscreen && perfSettings.prioritizeFullscreenPlayback))) {
       return;
     }
 
@@ -6471,7 +6602,7 @@ export default function UnifiedPlayer({
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [activeVideo?.id, isActive, coreTimelineConstruction, isPlaying, scrubBarMode, compactScrubSource, isPlayerLocked, resolveVideoFile]);
+  }, [activeVideo?.id, isActive, coreTimelineConstruction, isPlaying, isAnyFullscreen, perfSettings.prioritizeFullscreenPlayback, scrubBarMode, compactScrubSource, isPlayerLocked, resolveVideoFile]);
 
   // Sync cached thumbnails/filmstrips only when the video list changes (never on clip boundary switches)
   useEffect(() => {
@@ -9881,14 +10012,14 @@ export default function UnifiedPlayer({
           ) {
             return;
           }
-          // Provide a bottom buffer zone of 100px from the bottom container boundary so scrolling/scrubbing
-          // or bottom control actions don't trigger accidental video pause/play toggles.
+          // Provide a bottom buffer zone of 100px from the bottom container boundary so single-clicks near
+          // bottom controls don't trigger accidental video pause/play toggles, while still allowing double-click fullscreen.
           const rect = e.currentTarget.getBoundingClientRect();
           const clickYFromBottom = rect.bottom - e.clientY;
-          if (clickYFromBottom < 100) {
-            return;
-          }
           if (e.detail === 1) {
+            if (clickYFromBottom < 100) {
+              return;
+            }
             clickTimeoutRef.current = setTimeout(() => {
               if (activeVideo) {
                 handlePlayPauseToggle();
@@ -10039,7 +10170,11 @@ export default function UnifiedPlayer({
             natH,
             activeRot,
           );
-          const mediaTransform = `translate(${advancedZoom.panX}px, ${advancedZoom.panY}px) scale(${advancedZoom.zoomX}, ${advancedZoom.zoomY}) rotate(${activeRot}deg)`;
+          const mediaTransform = `translate3d(${advancedZoom.panX}px, ${advancedZoom.panY}px, 0) scale(${advancedZoom.zoomX}, ${advancedZoom.zoomY}) rotate(${activeRot}deg)`;
+          const cssFilterFallbackActive =
+            (!effectiveHwAccel || !webglAvailable || webglSurfaceBypassed) &&
+            !isOriginalBypass &&
+            isPictureAdjustmentActive;
           void mediaMountTick;
           return (
           <>
@@ -10056,10 +10191,11 @@ export default function UnifiedPlayer({
                 style={{
                   transform: mediaTransform,
                   clipPath: activeClipPath,
-                  filter:
-                    !webglAvailable && !isOriginalBypass && isPictureAdjustmentActive
-                      ? buildCssFilterFallback(activeShaderSettings)
-                      : undefined,
+                  willChange: isAnyFullscreen ? "transform" : undefined,
+                  backfaceVisibility: "hidden",
+                  filter: cssFilterFallbackActive
+                    ? buildCssFilterFallback(activeShaderSettings)
+                    : undefined,
                   transition: "none",
                   transitionDuration: "0s",
                   transitionProperty: "none",
@@ -10082,12 +10218,11 @@ export default function UnifiedPlayer({
                   style={{
                     transform: mediaTransform,
                     clipPath: activeClipPath,
-                    filter:
-                      (!webglAvailable || webglSurfaceBypassed) &&
-                      !isOriginalBypass &&
-                      isPictureAdjustmentActive
-                        ? buildCssFilterFallback(activeShaderSettings)
-                        : undefined,
+                    willChange: isPlaying || isAnyFullscreen ? "transform" : undefined,
+                    backfaceVisibility: "hidden",
+                    filter: cssFilterFallbackActive
+                      ? buildCssFilterFallback(activeShaderSettings)
+                      : undefined,
                     transition: "none",
                     transitionDuration: "0s",
                     transitionProperty: "none",
@@ -10118,12 +10253,11 @@ export default function UnifiedPlayer({
                   style={{
                     transform: mediaTransform,
                     clipPath: activeClipPath,
-                    filter:
-                      (!webglAvailable || webglSurfaceBypassed) &&
-                      !isOriginalBypass &&
-                      isPictureAdjustmentActive
-                        ? buildCssFilterFallback(activeShaderSettings)
-                        : undefined,
+                    willChange: isPlaying || isAnyFullscreen ? "transform" : undefined,
+                    backfaceVisibility: "hidden",
+                    filter: cssFilterFallbackActive
+                      ? buildCssFilterFallback(activeShaderSettings)
+                      : undefined,
                     transition: "none",
                     transitionDuration: "0s",
                     transitionProperty: "none",
@@ -10151,7 +10285,7 @@ export default function UnifiedPlayer({
               </div>
             )}
 
-            {/* Real-Time 60fps WebGL Fragment Shader Canvas Overlay */}
+            {/* Real-Time GPU WebGL2 Fragment Shader Canvas Overlay */}
             {!missingFileError && !codecWarning && (
               <WebGLVideoCanvas
                 sourceElement={activeMediaEl}
@@ -10167,6 +10301,9 @@ export default function UnifiedPlayer({
                 zoomY={advancedZoom.zoomY}
                 pan={videoPan}
                 clipPath={activeClipPath}
+                hwAcceleration={effectiveHwAccel}
+                lowLatencyWebGL={perfSettings.lowLatencyWebGL}
+                isFullscreenMode={isAnyFullscreen}
                 onWebGLStatusChange={setWebglAvailable}
                 onWebGLSurfaceBypassChange={(bypassed, reason) => {
                   setWebglSurfaceBypassed(bypassed);
@@ -11500,25 +11637,14 @@ export default function UnifiedPlayer({
                 )}
               </button>
               <button
-                onClick={() => {
-                  try {
-                    if (!document.fullscreenElement) {
-                      if (!isDomFullscreenSupported()) {
-                        setIsFullWindow((prev) => !prev);
-                        return;
-                      }
-                      playerContainerRef.current
-                        ?.requestFullscreen()
-                        ?.catch((e) => console.warn("Fullscreen denied:", e));
-                    } else {
-                      document.exitFullscreen?.()?.catch?.(() => {});
-                    }
-                  } catch {}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void toggleFullscreen();
                 }}
-                className="bg-black/60 hover:bg-black/80 text-white p-2 rounded backdrop-blur-sm border border-zinc-800 transition-colors"
-                title="Toggle Fullscreen (Alt+Enter)"
+                className="bg-black/60 hover:bg-black/80 text-white p-2 rounded backdrop-blur-sm border border-zinc-800 transition-colors cursor-pointer"
+                title="Toggle Fullscreen (Alt+Enter / Double-Click Video)"
               >
-                {isFullscreen ? (
+                {isFullscreen && isFullWindow && isFullViewport ? (
                   <Minimize className="w-4 h-4" />
                 ) : (
                   <Maximize className="w-4 h-4" />

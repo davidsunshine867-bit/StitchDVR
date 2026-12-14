@@ -2,6 +2,7 @@ use serde::Serialize;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::UNIX_EPOCH;
 
 #[derive(Debug, Clone, Serialize)]
@@ -383,15 +384,148 @@ fn read_native_file_slice(path: String, start: u64, end: u64) -> Result<tauri::i
   Ok(tauri::ipc::Response::new(buf))
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopNativeProbeResult {
+  pub os: String,
+  pub webview2_args_applied: Option<String>,
+  pub persisted_gpu_mode: Option<String>,
+  pub ffmpeg_sidecar_available: bool,
+  pub ffmpeg_hw_accels: Vec<String>,
+  pub recommended_restart_mode: Option<String>,
+}
+
+fn gpu_mode_config_path() -> Option<PathBuf> {
+  #[cfg(target_os = "windows")]
+  {
+    let base = std::env::var_os("LOCALAPPDATA")?;
+    return Some(PathBuf::from(base).join("com.ds867.stitchdvr").join("gpu_mode.txt"));
+  }
+  #[cfg(not(target_os = "windows"))]
+  {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+      .map(PathBuf::from)
+      .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(base.join("com.ds867.stitchdvr").join("gpu_mode.txt"))
+  }
+}
+
+fn read_persisted_gpu_mode() -> Option<String> {
+  let path = gpu_mode_config_path()?;
+  let raw = fs::read_to_string(path).ok()?;
+  let trimmed = raw.trim().to_ascii_lowercase();
+  match trimmed.as_str() {
+    "auto" | "hardware" | "software" => Some(trimmed),
+    _ => None,
+  }
+}
+
+fn apply_windows_webview2_gpu_flags() {
+  #[cfg(target_os = "windows")]
+  {
+    if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_some() {
+      return;
+    }
+    let mode = read_persisted_gpu_mode().unwrap_or_else(|| "auto".to_string());
+    let args = if mode == "software" {
+      "--disable-gpu --disable-gpu-compositing"
+    } else {
+      "--ignore-gpu-blocklist --use-angle=d3d11 --enable-gpu-rasterization --enable-zero-copy --enable-features=D3D11VideoDecoder,PlatformHEVCDecoderSupport,CanvasOopRasterization"
+    };
+    unsafe {
+      std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", args);
+    }
+  }
+}
+
+fn probe_ffmpeg_hw_accels() -> (bool, Vec<String>) {
+  let mut candidates: Vec<PathBuf> = Vec::new();
+  if let Ok(exe) = std::env::current_exe() {
+    if let Some(dir) = exe.parent() {
+      candidates.push(dir.join("ffmpeg.exe"));
+      candidates.push(dir.join("ffmpeg"));
+      candidates.push(dir.join("binaries").join("ffmpeg.exe"));
+      candidates.push(dir.join("binaries").join("ffmpeg"));
+    }
+  }
+
+  let target_bin = candidates.into_iter().find(|p| p.is_file());
+  let Some(bin_path) = target_bin else {
+    return (false, Vec::new());
+  };
+
+  let mut cmd = Command::new(&bin_path);
+  cmd.args(["-hide_banner", "-hwaccels"]);
+  #[cfg(target_os = "windows")]
+  {
+    use std::os::windows::process::CommandExt;
+    cmd.creation_flags(0x08000000);
+  }
+
+  let Ok(out) = cmd.output() else {
+    return (true, Vec::new());
+  };
+  let stdout = String::from_utf8_lossy(&out.stdout);
+  let mut accels = Vec::new();
+  let mut in_list = false;
+  for line in stdout.lines() {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+      continue;
+    }
+    if trimmed.to_ascii_lowercase().starts_with("hardware acceleration methods") {
+      in_list = true;
+      continue;
+    }
+    if in_list {
+      accels.push(trimmed.to_string());
+    }
+  }
+  (true, accels)
+}
+
+#[tauri::command]
+fn set_desktop_gpu_mode(mode: String) -> Result<(), String> {
+  let normalized = mode.trim().to_ascii_lowercase();
+  if !matches!(normalized.as_str(), "auto" | "hardware" | "software") {
+    return Err("Invalid GPU mode".to_string());
+  }
+  if let Some(path) = gpu_mode_config_path() {
+    if let Some(parent) = path.parent() {
+      fs::create_dir_all(parent).map_err(|e| format!("Failed to create config dir: {}", e))?;
+    }
+    fs::write(&path, normalized).map_err(|e| format!("Failed to persist GPU mode: {}", e))?;
+  }
+  Ok(())
+}
+
+#[tauri::command]
+fn get_desktop_gpu_capabilities() -> DesktopNativeProbeResult {
+  let persisted_gpu_mode = read_persisted_gpu_mode();
+  let webview2_args_applied = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").ok();
+  let (ffmpeg_sidecar_available, ffmpeg_hw_accels) = probe_ffmpeg_hw_accels();
+  DesktopNativeProbeResult {
+    os: std::env::consts::OS.to_string(),
+    webview2_args_applied,
+    persisted_gpu_mode: persisted_gpu_mode.clone(),
+    ffmpeg_sidecar_available,
+    ffmpeg_hw_accels,
+    recommended_restart_mode: persisted_gpu_mode,
+  }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+  apply_windows_webview2_gpu_flags();
   tauri::Builder::default()
     .plugin(tauri_plugin_process::init())
     .invoke_handler(tauri::generate_handler![
       list_system_drives,
       list_directory_entries,
       scan_native_paths,
-      read_native_file_slice
+      read_native_file_slice,
+      set_desktop_gpu_mode,
+      get_desktop_gpu_capabilities
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {

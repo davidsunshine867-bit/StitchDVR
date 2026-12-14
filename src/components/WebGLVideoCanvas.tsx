@@ -24,6 +24,9 @@ interface WebGLVideoCanvasProps {
   onWebGLStatusChange?: (available: boolean) => void;
   onWebGLSurfaceBypassChange?: (bypassed: boolean, reason?: string) => void;
   onChangeSplitPos?: (pos: number) => void;
+  hwAcceleration?: boolean;
+  lowLatencyWebGL?: boolean;
+  isFullscreenMode?: boolean;
 }
 
 const VERTEX_SHADER_SOURCE = `
@@ -416,6 +419,9 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
   onWebGLStatusChange,
   onWebGLSurfaceBypassChange,
   onChangeSplitPos,
+  hwAcceleration = true,
+  lowLatencyWebGL = true,
+  isFullscreenMode = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
@@ -423,9 +429,14 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
   const programRef = useRef<WebGLProgram | null>(null);
   const textureRef = useRef<WebGLTexture | null>(null);
   const uniformsRef = useRef<Record<string, WebGLUniformLocation | null>>({});
+  const maxTexSizeRef = useRef<number>(4096);
   const hasUploadedTextureRef = useRef<boolean>(false);
+  const hasCheckedInitialUploadErrRef = useRef<boolean>(false);
   const lastMediaKeyRef = useRef<string>("");
   const lastVideoTimeRef = useRef<number>(-1);
+  const lastPresentedFramesRef = useRef<number>(-1);
+  const vfcActiveRef = useRef<boolean>(false);
+  const lastViewportDimsRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -439,6 +450,8 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
   sourceRef.current = sourceElement;
   const onSurfaceBypassRef = useRef(onWebGLSurfaceBypassChange);
   onSurfaceBypassRef.current = onWebGLSurfaceBypassChange;
+  const hwAccelRef = useRef(hwAcceleration);
+  hwAccelRef.current = hwAcceleration;
 
   const [webglReady, setWebglReady] = useState<boolean>(true);
   const [surfaceBlocked, setSurfaceBlocked] = useState<boolean>(false);
@@ -487,6 +500,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
 
   const isNeutral = areSettingsNeutral(settings);
   const shouldRenderCanvas =
+    hwAcceleration &&
     webglReady &&
     !surfaceBlocked &&
     Boolean(sourceElement) &&
@@ -500,19 +514,31 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     if (!canvas) return;
 
     const initGL = () => {
+      const baseAttrs: WebGLContextAttributes = {
+        alpha: false,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        preserveDrawingBuffer: false,
+        powerPreference: "high-performance",
+      };
+      const lowLatencyAttrs: WebGLContextAttributes = lowLatencyWebGL
+        ? { ...baseAttrs, desynchronized: true }
+        : baseAttrs;
+
+      const tryContext = (type: "webgl2" | "webgl", attrs: WebGLContextAttributes) => {
+        try {
+          return canvas.getContext(type, attrs) as WebGLRenderingContext | null;
+        } catch {
+          return null;
+        }
+      };
+
       const gl =
-        (canvas.getContext("webgl2", {
-          alpha: false,
-          antialias: false,
-          preserveDrawingBuffer: false,
-          powerPreference: "high-performance",
-        }) as WebGLRenderingContext | null) ||
-        (canvas.getContext("webgl", {
-          alpha: false,
-          antialias: false,
-          preserveDrawingBuffer: false,
-          powerPreference: "high-performance",
-        }) as WebGLRenderingContext | null);
+        tryContext("webgl2", lowLatencyAttrs) ||
+        (lowLatencyWebGL ? tryContext("webgl2", baseAttrs) : null) ||
+        tryContext("webgl", lowLatencyAttrs) ||
+        (lowLatencyWebGL ? tryContext("webgl", baseAttrs) : null);
 
       if (!gl) {
         setWebglReady(false);
@@ -638,7 +664,11 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       programRef.current = program;
       textureRef.current = tex;
       uniformsRef.current = locMap;
+      maxTexSizeRef.current = (gl.getParameter(gl.MAX_TEXTURE_SIZE) as number) || 4096;
       hasUploadedTextureRef.current = false;
+      hasCheckedInitialUploadErrRef.current = false;
+      lastViewportDimsRef.current = { w: 0, h: 0 };
+      if (locMap.u_texture) gl.uniform1i(locMap.u_texture, 0);
       setWebglReady(true);
       onWebGLStatusChange?.(true);
       return true;
@@ -649,6 +679,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     const handleLost = (e: Event) => {
       e.preventDefault();
       hasUploadedTextureRef.current = false;
+      hasCheckedInitialUploadErrRef.current = false;
     };
     const handleRestored = () => {
       initGL();
@@ -660,17 +691,18 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       canvas.removeEventListener("webglcontextlost", handleLost);
       canvas.removeEventListener("webglcontextrestored", handleRestored);
     };
-  }, [onWebGLStatusChange]);
+  }, [onWebGLStatusChange, lowLatencyWebGL]);
 
   // Draw helper
-  const drawFrame = useRef<(forceUpload?: boolean) => void>(() => {});
-  drawFrame.current = (forceUpload: boolean = false) => {
+  const drawFrame = useRef<(forceUpload?: boolean, presentedFrames?: number) => void>(() => {});
+  drawFrame.current = (forceUpload: boolean = false, presentedFrames?: number) => {
     const gl = glRef.current;
     const canvas = canvasRef.current;
     const program = programRef.current;
     const tex = textureRef.current;
     const src = sourceRef.current;
     if (!gl || !canvas || !program || !tex || !src) return;
+    if (!hwAccelRef.current) return;
 
     const s = settingsRef.current;
     const split = splitScreenRef.current;
@@ -692,7 +724,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     }
     if (!isSourceReady) return;
 
-    const maxTexSize = (gl.getParameter(gl.MAX_TEXTURE_SIZE) as number) || 4096;
+    const maxTexSize = maxTexSizeRef.current;
     if (naturalW > maxTexSize || naturalH > maxTexSize) {
       triggerSurfaceBypass(
         `Video resolution ${naturalW}×${naturalH} exceeds WebGL max texture limit (${maxTexSize}px); using native video renderer.`,
@@ -703,6 +735,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     if (canvas.width !== naturalW || canvas.height !== naturalH) {
       canvas.width = naturalW;
       canvas.height = naturalH;
+      hasCheckedInitialUploadErrRef.current = false;
     }
 
     if (gl.drawingBufferWidth === 0 || gl.drawingBufferHeight === 0) {
@@ -712,34 +745,55 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       return;
     }
 
-    gl.viewport(0, 0, canvas.width, canvas.height);
-    gl.useProgram(program);
-    gl.bindTexture(gl.TEXTURE_2D, tex);
+    const u = uniformsRef.current;
+    if (
+      lastViewportDimsRef.current.w !== canvas.width ||
+      lastViewportDimsRef.current.h !== canvas.height
+    ) {
+      lastViewportDimsRef.current = { w: canvas.width, h: canvas.height };
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      if (u.u_texSize) gl.uniform2f(u.u_texSize, canvas.width, canvas.height);
+    }
 
     let needsUpload = forceUpload || !hasUploadedTextureRef.current;
     if (!needsUpload && src instanceof HTMLVideoElement) {
-      if (Math.abs(src.currentTime - lastVideoTimeRef.current) > 0.0001 || !src.paused) {
+      if (
+        presentedFrames !== undefined &&
+        presentedFrames !== lastPresentedFramesRef.current
+      ) {
         needsUpload = true;
+      } else if (!vfcActiveRef.current) {
+        // Fallback when requestVideoFrameCallback has not triggered: upload only when media time advances
+        if (Math.abs(src.currentTime - lastVideoTimeRef.current) > 0.0001) {
+          needsUpload = true;
+        }
       }
     }
 
     if (needsUpload) {
       try {
-        while (gl.getError() !== gl.NO_ERROR) {
-          // Drain prior GL error state
+        if (!hasCheckedInitialUploadErrRef.current) {
+          while (gl.getError() !== gl.NO_ERROR) {
+            // Drain prior GL error state once per media source / resolution
+          }
         }
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
-        const texErr = gl.getError();
-        if (texErr !== gl.NO_ERROR) {
-          triggerSurfaceBypass(
-            `WebGL texImage2D returned error code ${texErr} on ${naturalW}×${naturalH} video surface; using native video renderer.`,
-          );
-          return;
+        if (!hasCheckedInitialUploadErrRef.current) {
+          const texErr = gl.getError();
+          hasCheckedInitialUploadErrRef.current = true;
+          if (texErr !== gl.NO_ERROR) {
+            triggerSurfaceBypass(
+              `WebGL texImage2D returned error code ${texErr} on ${naturalW}×${naturalH} video surface; using native video renderer.`,
+            );
+            return;
+          }
         }
         hasUploadedTextureRef.current = true;
         if (src instanceof HTMLVideoElement) {
           lastVideoTimeRef.current = src.currentTime;
+        }
+        if (presentedFrames !== undefined) {
+          lastPresentedFramesRef.current = presentedFrames;
         }
       } catch {
         triggerSurfaceBypass(
@@ -749,15 +803,13 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       }
     }
 
-    const u = uniformsRef.current;
     const set1f = (name: string, val: number) => {
       if (u[name] !== null && u[name] !== undefined) gl.uniform1f(u[name], val);
     };
 
-    if (u.u_texture) gl.uniform1i(u.u_texture, 0);
-    if (u.u_texSize) gl.uniform2f(u.u_texSize, canvas.width, canvas.height);
-
-    set1f("u_time", performance.now() * 0.001);
+    if (s.zebraEnabled && s.zebraAnimated) {
+      set1f("u_time", performance.now() * 0.001);
+    }
     set1f("u_rotation", ((rotationRef.current % 360) + 360) % 360);
     set1f("u_bypass", bypassRef.current ? 1.0 : 0.0);
     set1f("u_splitEnabled", split.enabled ? 1.0 : 0.0);
@@ -881,7 +933,10 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     if (lastMediaKeyRef.current !== mediaKey) {
       lastMediaKeyRef.current = mediaKey;
       hasUploadedTextureRef.current = false;
+      hasCheckedInitialUploadErrRef.current = false;
       lastVideoTimeRef.current = -1;
+      lastPresentedFramesRef.current = -1;
+      vfcActiveRef.current = false;
       hasVerifiedNonBlackRef.current = false;
       blackCheckCountRef.current = 0;
       blackCheckStartMediaTimeRef.current = -1;
@@ -924,13 +979,18 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
 
     if (sourceElement instanceof HTMLVideoElement) {
       const onFrameUpdate = () => syncDimsAndDraw(true);
+      // Avoid redundant timeupdate uploads during playback if rVFC is driving frame uploads
+      const onTimeUpdate = () => {
+        if (vfcActiveRef.current && !sourceElement.paused) return;
+        syncDimsAndDraw(false);
+      };
       sourceElement.addEventListener("loadedmetadata", onFrameUpdate);
       sourceElement.addEventListener("loadeddata", onFrameUpdate);
       sourceElement.addEventListener("seeked", onFrameUpdate);
       sourceElement.addEventListener("canplay", onFrameUpdate);
       sourceElement.addEventListener("resize", onFrameUpdate);
       sourceElement.addEventListener("playing", onFrameUpdate);
-      sourceElement.addEventListener("timeupdate", onFrameUpdate);
+      sourceElement.addEventListener("timeupdate", onTimeUpdate);
       return () => {
         sourceElement.removeEventListener("loadedmetadata", onFrameUpdate);
         sourceElement.removeEventListener("loadeddata", onFrameUpdate);
@@ -938,7 +998,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
         sourceElement.removeEventListener("canplay", onFrameUpdate);
         sourceElement.removeEventListener("resize", onFrameUpdate);
         sourceElement.removeEventListener("playing", onFrameUpdate);
-        sourceElement.removeEventListener("timeupdate", onFrameUpdate);
+        sourceElement.removeEventListener("timeupdate", onTimeUpdate);
       };
     } else if (sourceElement instanceof HTMLImageElement) {
       const onLoad = () => syncDimsAndDraw(true);
@@ -951,7 +1011,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
 
   // If bypassed due to black intro frames, periodically probe 2D surface in background to auto-resume WebGL once visible frames appear
   useEffect(() => {
-    if (!surfaceBlocked || isPhoto || !isPlaying) return;
+    if (!surfaceBlocked || isPhoto || !isPlaying || !hwAcceleration) return;
     const videoEl = sourceElement instanceof HTMLVideoElement ? sourceElement : null;
     if (!videoEl) return;
 
@@ -968,35 +1028,55 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, [surfaceBlocked, isPhoto, isPlaying, sourceElement]);
+  }, [surfaceBlocked, isPhoto, isPlaying, sourceElement, hwAcceleration]);
 
-  // Immediate uniform redraw whenever sliders, split view, bypass, or rotation change (even while paused!)
+  // Immediate uniform redraw whenever sliders, split view, bypass, or rotation change (zero texture re-upload!)
   useEffect(() => {
     if (!shouldRenderCanvas) return;
     drawFrame.current(false);
   }, [settings, splitScreen, isOriginalBypass, rotation, shouldRenderCanvas]);
 
-  // Continuous 60fps loop when playing OR animated zebra stripes are enabled
+  // Lock WebGL frame rendering 1:1 to decoded video frames via requestVideoFrameCallback
+  // (and fall back to rAF only when rVFC is inactive or animated zebra stripes require per-vsync updates).
   useEffect(() => {
     if (!shouldRenderCanvas) return;
-    const needsAnimationLoop = isPlaying || (settings.zebraEnabled && settings.zebraAnimated);
+    const animatedZebra = Boolean(settings.zebraEnabled && settings.zebraAnimated);
+    const needsAnimationLoop = isPlaying || animatedZebra;
     if (!needsAnimationLoop) return;
 
     let rafId = 0;
     let vfcId: number | null = null;
+    let cancelled = false;
     const videoEl = sourceElement instanceof HTMLVideoElement ? sourceElement : null;
+    const supportsVfc = Boolean(videoEl && "requestVideoFrameCallback" in videoEl);
+    vfcActiveRef.current = false;
 
-    const tick = () => {
-      drawFrame.current(false);
+    const startRaf = () => {
+      if (rafId !== 0 || cancelled) return;
+      const tick = () => {
+        if (cancelled) return;
+        // Once rVFC is confirmed active during playback and zebra animation isn't needed, stop redundant rAF ticks
+        if (!animatedZebra && vfcActiveRef.current) {
+          rafId = 0;
+          return;
+        }
+        drawFrame.current(false);
+        rafId = requestAnimationFrame(tick);
+      };
       rafId = requestAnimationFrame(tick);
     };
-    rafId = requestAnimationFrame(tick);
 
-    // Also hook requestVideoFrameCallback for frame-accurate sync on every decoded frame
-    if (videoEl && "requestVideoFrameCallback" in videoEl) {
-      const onVfc = () => {
-        drawFrame.current(true);
-        if (videoEl && "requestVideoFrameCallback" in videoEl) {
+    if (!supportsVfc || animatedZebra || !vfcActiveRef.current) {
+      startRaf();
+    }
+
+    if (videoEl && supportsVfc && isPlaying) {
+      const onVfc = (_now: number, metadata?: { presentedFrames?: number }) => {
+        if (cancelled) return;
+        vfcActiveRef.current = true;
+        const pf = metadata?.presentedFrames;
+        drawFrame.current(true, pf);
+        if ("requestVideoFrameCallback" in videoEl) {
           vfcId = (videoEl as any).requestVideoFrameCallback(onVfc);
         }
       };
@@ -1004,7 +1084,8 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     }
 
     return () => {
-      cancelAnimationFrame(rafId);
+      cancelled = true;
+      if (rafId !== 0) cancelAnimationFrame(rafId);
       if (vfcId !== null && videoEl && "cancelVideoFrameCallback" in videoEl) {
         (videoEl as any).cancelVideoFrameCallback(vfcId);
       }
@@ -1064,7 +1145,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     };
   }, [isDraggingSplit, isHorizontalSplit, onChangeSplitPos]);
 
-  if (!webglReady) return null;
+  if (!webglReady || !hwAcceleration) return null;
 
   const effZoomX = zoomX !== undefined ? zoomX : zoom;
   const effZoomY = zoomY !== undefined ? zoomY : zoom;
@@ -1087,8 +1168,10 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
         ref={canvasRef}
         className="absolute inset-0 w-full h-full object-contain pointer-events-none select-none"
         style={{
-          transform: `translate(${pan.x}px, ${pan.y}px) scale(${effZoomX}, ${effZoomY}) rotate(${rotation}deg)`,
+          transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${effZoomX}, ${effZoomY}) rotate(${rotation}deg)`,
           clipPath: clipPath || undefined,
+          willChange: isPlaying || isFullscreenMode ? "transform" : undefined,
+          backfaceVisibility: "hidden",
           transition: "none",
           zIndex: 15,
           opacity: shouldRenderCanvas ? 1 : 0,
