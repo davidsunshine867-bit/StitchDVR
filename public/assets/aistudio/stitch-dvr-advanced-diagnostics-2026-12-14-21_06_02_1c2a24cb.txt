@@ -1,0 +1,1021 @@
+================================================================================
+ STITCH DVR - ADVANCED PERFORMANCE, CLICK LATENCY & PLAYBACK TRACE
+ Generated At : 2026-12-14T04:06:02.329Z (12/13/2026, 9:06:02 PM)
+ App Version  : V1.0.13
+ Log Buffer   : 104 Events captured (46.9 KB / 1.00 MB max)
+ Auto-Stopped : NO (Actively recording)
+ User Agent   : Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0
+================================================================================
+
+--------------------------------------------------------------------------------
+ 1. ACTIVE PLAYER CONTEXT, MEMORY & CACHE TELEMETRY
+--------------------------------------------------------------------------------
+Active Album Name        : None (Loose Files / Unloaded)
+Total Media Items        : 2
+Active Time Range        : 11/4/2014, 12:00:00 AM -> 11/4/2014, 11:59:59 PM (24.00 hours total)
+Current Playhead Time    : 11/4/2014, 3:06:26 AM (1415099186660.8872)
+Active Playing Video ID  : stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0
+Active Search Query      : ""
+
+### LIVE RUNTIME, MEMORY, DOM & CACHE SNAPSHOT:
+- Current View Mode: settings
+- Active Album: None (Unloaded)
+- Loaded Videos (in active state): 2 (All Album Scope: 2)
+- Retained Album LRU Cache: 1 album(s), 4471 retained VideoFile objects
+- Background Engine Paused: NO | Scanning Dirs: NO | Refiner Running: NO
+- Background Status Banner: Complete
+- Input / Activity State: isPlaying=false, isScrubbing=false, isUiBusy=true, isMouseMoving=true (idleWait=451ms)
+- Caches: thumbnailCache=4150 (valid=4150), filmstripCache=4150 (valid=4150), stageMap=4150, metadataCache=52126
+- Queues & Workers: videoThumbQueue=0 (active=0), photoThumbQueue=0 (active=0), filmstripQueue=0 (active=0)
+- Prioritization Tracking: visibleVideos=0, userPriorityIds=0, activeVideoId=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0
+- DOM Footprint: 1985 total nodes | <video>=2 | <img>=0 | <canvas>=1
+- JS Heap Memory: 303.4 MB used / 473.4 MB allocated (limit 4192 MB)
+
+### RECENT INTERACTION LATENCY BENCHMARKS (Click -> Paint, latest 24):
+  [1] [21:06:02.250] button ("Save TXT File") @ settings => paint=11.5ms (rAF=4.6ms, longTasks=0/0ms)
+  [2] [21:06:00.751] button ("System Diagnostics & Error Logs") @ settings => paint=104.9ms (rAF=77.8ms, longTasks=1/74ms)
+       -> +104ms [LONGTASK] Main-thread LongTask (unknown:main) [74ms]
+  [3] [21:06:00.690] button ("System Diagnostics & Error Logs") @ settings => paint=8.3ms (rAF=2.3ms, longTasks=0/0ms)
+  [4] [21:05:59.117] button ("Settings") @ player -> settings => paint=39.1ms (rAF=26.4ms, longTasks=0/0ms)
+       -> +1ms [UI] Switched view -> settings (from player)
+  [5] [21:05:59.045] button ("Settings") @ player => paint=7.8ms (rAF=2.3ms, longTasks=0/0ms)
+  [6] [21:05:54.110] div @ player => paint=7.7ms (rAF=1.9ms, longTasks=0/0ms)
+  [7] [21:05:54.017] div @ player => paint=22.8ms (rAF=17.8ms, longTasks=0/0ms)
+  [8] [21:05:45.394] div ("Flag Scrub: 0.2s / 3.0s (7%) • Click anywhere or drag to scrub flag") @ player => paint=6.6ms (rAF=1.3ms, longTasks=0/0ms)
+  [9] [21:05:45.311] div ("Flag Scrub: 0.0s / 3.0s (0%) • Click anywhere or drag to scrub flag") @ player => paint=21ms (rAF=15.2ms, longTasks=0/0ms)
+       -> +7ms [JUMP] [JUMP-RESOLVED] Jumped to video "VIDEO0266 Gundam.mp4" at 3:06:24 AM
+  [10] [21:05:44.851] div @ player => paint=11.3ms (rAF=4.3ms, longTasks=0/0ms)
+  [11] [21:05:44.757] div @ player => paint=8.1ms (rAF=1.4ms, longTasks=0/0ms)
+  [12] [21:05:39.864] button ("Loop is OFF (click to loop flag playback)") @ player => paint=19.2ms (rAF=12.7ms, longTasks=0/0ms)
+  [13] [21:05:39.809] button ("Loop is OFF (click to loop flag playback)") @ player => paint=11.4ms (rAF=4.4ms, longTasks=0/0ms)
+  [14] [21:05:25.094] button ("Play strictly this 3s point flag") @ player => paint=155.5ms (rAF=136.3ms, longTasks=1/133ms)
+       -> +97ms [JUMP] [JUMP-RESOLVED] Jumped to video "VIDEO0266 Gundam.mp4" at 3:06:24 AM
+       -> +154ms [LONGTASK] Main-thread LongTask (unknown:main) [133ms]
+  [15] [21:05:25.030] button ("Play strictly this 3s point flag") @ player => paint=9.5ms (rAF=2.5ms, longTasks=0/0ms)
+  [16] [21:05:23.972] button ("Stop active flag playback and return to previous view") @ player => paint=198.6ms (rAF=176.1ms, longTasks=1/171ms)
+       -> +89ms [JUMP] [JUMP-RESOLVED] Jumped to video "IMG_2152.JPG" at 10:14:30 PM
+       -> +197ms [LONGTASK] Main-thread LongTask (unknown:main) [171ms]
+  [17] [21:05:23.908] button ("Stop active flag playback and return to previous view") @ player => paint=7.1ms (rAF=2ms, longTasks=0/0ms)
+  [18] [21:05:18.380] button ("Play strictly this 3s point flag") @ player => paint=170.4ms (rAF=153ms, longTasks=1/145ms)
+       -> +100ms [JUMP] [JUMP-RESOLVED] Jumped to video "VIDEO0266 Gundam.mp4" at 3:06:24 AM
+       -> +169ms [LONGTASK] Main-thread LongTask (unknown:main) [145ms]
+  [19] [21:05:18.309] button ("Play strictly this 3s point flag") @ player => paint=8ms (rAF=2.2ms, longTasks=0/0ms)
+  [20] [21:05:16.725] button ("Player") @ settings -> player => paint=119.3ms (rAF=46.9ms, longTasks=0/0ms)
+       -> +1ms [UI] Switched view -> player (from settings)
+
+### RECENT MAIN-THREAD LONG TASKS (>=20ms, latest 5):
+  [1] [21:06:00.854] 74ms (unknown:main)
+  [2] [21:05:55.348] 56ms (unknown:main)
+  [3] [21:05:25.248] 133ms (unknown:main)
+  [4] [21:05:24.168] 171ms (unknown:main)
+  [5] [21:05:18.548] 145ms (unknown:main)
+
+--------------------------------------------------------------------------------
+ 2. CHRONOLOGICAL HIGH-RESOLUTION EVENT LOG (104 events)
+--------------------------------------------------------------------------------
+[00001] [21:05:14.029] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Clear all logged events") in [settings] took 22ms (rAF=14.4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Clear all logged events\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 1.1,
+           "nextFrame": 14.4,
+           "paintComplete": 22,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 3197,
+           "nodesAfter": 1420,
+           "diff": -1777,
+           "videosAfter": 0,
+           "imgsAfter": 2,
+           "heapUsedMB": 310.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4150 -> 4150",
+           "filmstrips": "4150 -> 4150",
+           "albumCacheItems": 4471
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00002] [21:05:15.191] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [settings] took 10.7ms (rAF=3.6ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 3.6,
+           "paintComplete": 10.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1422,
+           "nodesAfter": 1422,
+           "diff": 0,
+           "videosAfter": 0,
+           "imgsAfter": 2,
+           "heapUsedMB": 311.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4150 -> 4150",
+           "filmstrips": "4150 -> 4150",
+           "albumCacheItems": 4471
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00003] [21:05:15.289] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [settings] took 25.5ms (rAF=22.4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 22.4,
+           "paintComplete": 25.5,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1430,
+           "nodesAfter": 1291,
+           "diff": -139,
+           "videosAfter": 0,
+           "imgsAfter": 2,
+           "heapUsedMB": 311.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4150 -> 4150",
+           "filmstrips": "4150 -> 4150",
+           "albumCacheItems": 4471
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00004] [21:05:16.670] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Player") in [settings] took 12.2ms (rAF=5.2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Player\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 1.2,
+           "nextFrame": 5.2,
+           "paintComplete": 12.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1291,
+           "nodesAfter": 1291,
+           "diff": 0,
+           "videosAfter": 0,
+           "imgsAfter": 2,
+           "heapUsedMB": 315.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4150 -> 4150",
+           "filmstrips": "4150 -> 4150",
+           "albumCacheItems": 4471
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00005] [21:05:16.845] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Player") in [settings -> player] took 119.3ms (rAF=46.9ms, inBetween=1, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Player\")",
+         "view": "settings -> player",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 46.9,
+           "paintComplete": 119.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1291,
+           "nodesAfter": 1202,
+           "diff": -89,
+           "videosAfter": 0,
+           "imgsAfter": 2,
+           "heapUsedMB": 322.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4150 -> 4150",
+           "filmstrips": "4150 -> 4150",
+           "albumCacheItems": 4471
+         },
+         "processesInBetween": [
+           "+1ms [UI] Switched view -> player (from settings)"
+         ],
+         "longTasksInWindow": []
+       }
+[00006] [21:05:18.316] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Play strictly this 3s point flag") in [player] took 8ms (rAF=2.2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Play strictly this 3s point flag\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.9,
+           "nextFrame": 2.2,
+           "paintComplete": 8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1202,
+           "nodesAfter": 1202,
+           "diff": 0,
+           "videosAfter": 0,
+           "imgsAfter": 2,
+           "heapUsedMB": 305.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4150 -> 4150",
+           "filmstrips": "4150 -> 4150",
+           "albumCacheItems": 4471
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00007] [21:05:18.479] [SUCCESS] [JUMP      ] [JUMP-RESOLVED] Jumped to video "VIDEO0266 Gundam.mp4" at 3:06:24 AM
+       DATA: {
+         "source": "jumpToTime-prop",
+         "targetTime": 1415099184755.993,
+         "videoId": "stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0"
+       }
+[00008] [21:05:18.479] [INFO   ] [SEEK      ] [JUMP-EXECUTE] Source: "jumpToTime-prop". Target Time: 3:06:24 AM (1415099184755.993ms), Video: "VIDEO0266 Gundam.mp4" (ID: stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0), OffsetSec: 0.00s, FileSeek: 23.76s, AutoPlay: true.
+[00009] [21:05:18.479] [INFO   ] [BUFFER    ] [PINGPONG-LOAD-ACTIVE] Loading source directly on active videoRef2 for item "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0).
+[00010] [21:05:18.517] [INFO   ] [BUFFER    ] [PREBUFFER-START] Pre-loading next clip "VIDEO0266.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1) onto videoRef1 (buffer=auto).
+[00011] [21:05:18.532] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:24 AM (1415099184755.993ms). Active: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=0.00s, paused=true, state=0]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=0.00s, paused=true, state=0]. ActiveIndex=2
+[00012] [21:05:18.548] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 145ms (unknown:main)
+       DATA: {
+         "durationMs": 145,
+         "startTime": 3771382,
+         "attribution": "unknown:main"
+       }
+[00013] [21:05:18.550] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Play strictly this 3s point flag") in [player] took 170.4ms (rAF=153ms, inBetween=2, longTasks=1/145ms)
+       DATA: {
+         "target": "button (\"Play strictly this 3s point flag\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 1,
+           "nextFrame": 153,
+           "paintComplete": 170.4,
+           "longTasksTotal": 145
+         },
+         "domDelta": {
+           "nodesBefore": 1202,
+           "nodesAfter": 1002,
+           "diff": -200,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 302.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4150 -> 4150",
+           "filmstrips": "4150 -> 4150",
+           "albumCacheItems": 4471
+         },
+         "processesInBetween": [
+           "+100ms [JUMP] [JUMP-RESOLVED] Jumped to video \"VIDEO0266 Gundam.mp4\" at 3:06:24 AM",
+           "+169ms [LONGTASK] Main-thread LongTask (unknown:main) [145ms]"
+         ],
+         "longTasksInWindow": [
+           "145ms (unknown:main)"
+         ]
+       }
+[00014] [21:05:18.777] [INFO   ] [BUFFER    ] [PINGPONG-SWAP] Swapped active video player index -> videoRef1 for item "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0).
+[00015] [21:05:18.782] [INFO   ] [BUFFER    ] [PINGPONG-SWAP] Swapped active video player index -> videoRef2 for item "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0).
+[00016] [21:05:23.914] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Stop active flag playback and return to previous view") in [player] took 7.1ms (rAF=2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Stop active flag playback and return to previous view\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 1.2,
+           "nextFrame": 2,
+           "paintComplete": 7.1,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 988,
+           "nodesAfter": 988,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 316.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4150 -> 4150",
+           "filmstrips": "4150 -> 4150",
+           "albumCacheItems": 4471
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00017] [21:05:24.060] [SUCCESS] [JUMP      ] [JUMP-RESOLVED] Jumped to video "IMG_2152.JPG" at 10:14:30 PM
+       DATA: {
+         "source": "jumpToTime-prop",
+         "targetTime": 1414386870000,
+         "videoId": "IMG_2152.JPG-2119058-1414390470000"
+       }
+[00018] [21:05:24.060] [INFO   ] [SEEK      ] [JUMP-EXECUTE] Source: "jumpToTime-prop". Target Time: 10:14:30 PM (1414386870000ms), Video: "IMG_2152.JPG" (ID: IMG_2152.JPG-2119058-1414390470000), OffsetSec: 0.00s, FileSeek: 0.00s, AutoPlay: false.
+[00019] [21:05:24.063] [INFO   ] [BUFFER    ] [PINGPONG-LOAD-INACTIVE] Loading source on videoRef1 for active item "VIDEO0266.mp4" (VIDEO0266.mp4-389458014-1415099161000). ActiveIndex is videoRef2.
+[00020] [21:05:24.127] [INFO   ] [PHOTO     ] [PHOTO-ACTIVE] Active item is photo "IMG_2152.JPG" (IMG_2152.JPG-2119058-1414390470000). Paused videoRef1 and videoRef2 elements.
+[00021] [21:05:24.168] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 171ms (unknown:main)
+       DATA: {
+         "durationMs": 171,
+         "startTime": 3776975,
+         "attribution": "unknown:main"
+       }
+[00022] [21:05:24.171] [WARN   ] [UI        ] [CLICK -> PAINT] button ("Stop active flag playback and return to previous view") in [player] took 198.6ms (rAF=176.1ms, inBetween=2, longTasks=1/171ms)
+       DATA: {
+         "target": "button (\"Stop active flag playback and return to previous view\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 176.1,
+           "paintComplete": 198.6,
+           "longTasksTotal": 171
+         },
+         "domDelta": {
+           "nodesBefore": 988,
+           "nodesAfter": 1193,
+           "diff": 205,
+           "videosAfter": 0,
+           "imgsAfter": 2,
+           "heapUsedMB": 317.6
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4150 -> 4150",
+           "filmstrips": "4150 -> 4150",
+           "albumCacheItems": 4471
+         },
+         "processesInBetween": [
+           "+89ms [JUMP] [JUMP-RESOLVED] Jumped to video \"IMG_2152.JPG\" at 10:14:30 PM",
+           "+197ms [LONGTASK] Main-thread LongTask (unknown:main) [171ms]"
+         ],
+         "longTasksInWindow": [
+           "171ms (unknown:main)"
+         ]
+       }
+[00023] [21:05:25.039] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Play strictly this 3s point flag") in [player] took 9.5ms (rAF=2.5ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Play strictly this 3s point flag\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.9,
+           "nextFrame": 2.5,
+           "paintComplete": 9.5,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1193,
+           "nodesAfter": 1193,
+           "diff": 0,
+           "videosAfter": 0,
+           "imgsAfter": 2,
+           "heapUsedMB": 321.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4150 -> 4150",
+           "filmstrips": "4150 -> 4150",
+           "albumCacheItems": 4471
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00024] [21:05:25.190] [SUCCESS] [JUMP      ] [JUMP-RESOLVED] Jumped to video "VIDEO0266 Gundam.mp4" at 3:06:24 AM
+       DATA: {
+         "source": "jumpToTime-prop",
+         "targetTime": 1415099184755.993,
+         "videoId": "stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0"
+       }
+[00025] [21:05:25.190] [INFO   ] [SEEK      ] [JUMP-EXECUTE] Source: "jumpToTime-prop". Target Time: 3:06:24 AM (1415099184755.993ms), Video: "VIDEO0266 Gundam.mp4" (ID: stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0), OffsetSec: 0.00s, FileSeek: 23.76s, AutoPlay: true.
+[00026] [21:05:25.191] [INFO   ] [BUFFER    ] [PINGPONG-LOAD-ACTIVE] Loading source directly on active videoRef2 for item "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0).
+[00027] [21:05:25.220] [INFO   ] [BUFFER    ] [PREBUFFER-START] Pre-loading next clip "VIDEO0266.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1) onto videoRef1 (buffer=auto).
+[00028] [21:05:25.230] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:24 AM (1415099184755.993ms). Active: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=0.00s, paused=true, state=0]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=0.00s, paused=true, state=0]. ActiveIndex=2
+[00029] [21:05:25.248] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 133ms (unknown:main)
+       DATA: {
+         "durationMs": 133,
+         "startTime": 3778097,
+         "attribution": "unknown:main"
+       }
+[00030] [21:05:25.249] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Play strictly this 3s point flag") in [player] took 155.5ms (rAF=136.3ms, inBetween=2, longTasks=1/133ms)
+       DATA: {
+         "target": "button (\"Play strictly this 3s point flag\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 136.3,
+           "paintComplete": 155.5,
+           "longTasksTotal": 133
+         },
+         "domDelta": {
+           "nodesBefore": 1193,
+           "nodesAfter": 993,
+           "diff": -200,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 322.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4150 -> 4150",
+           "filmstrips": "4150 -> 4150",
+           "albumCacheItems": 4471
+         },
+         "processesInBetween": [
+           "+97ms [JUMP] [JUMP-RESOLVED] Jumped to video \"VIDEO0266 Gundam.mp4\" at 3:06:24 AM",
+           "+154ms [LONGTASK] Main-thread LongTask (unknown:main) [133ms]"
+         ],
+         "longTasksInWindow": [
+           "133ms (unknown:main)"
+         ]
+       }
+[00031] [21:05:25.592] [INFO   ] [BUFFER    ] [PINGPONG-SWAP] Swapped active video player index -> videoRef1 for item "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0).
+[00032] [21:05:25.595] [INFO   ] [BUFFER    ] [PINGPONG-SWAP] Swapped active video player index -> videoRef2 for item "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0).
+[00033] [21:05:26.227] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:25 AM (1415099185329.677ms). Active: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=23.76s, paused=true, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=24.34s, paused=false, state=4]. ActiveIndex=2
+[00034] [21:05:27.228] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:26 AM (1415099186338.186ms). Active: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=23.76s, paused=true, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=25.34s, paused=false, state=4]. ActiveIndex=2
+[00035] [21:05:27.597] [INFO   ] [PLAYER    ] Recorded watch history for "VIDEO0266 Gundam.mp4" after 2s playback at 3:06:24 AM
+[00036] [21:05:28.232] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:27 AM (1415099187331.657ms). Active: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=23.76s, paused=true, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=26.35s, paused=false, state=4]. ActiveIndex=2
+[00037] [21:05:28.597] [INFO   ] [BUFFER    ] [PINGPONG-SWAP] Swapped active video player index -> videoRef1 for item "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0).
+[00038] [21:05:28.597] [INFO   ] [TRANSITION] [SEAMLESS-ADVANCE] (stitched-flag-advance) Instant swap to pre-buffered "VIDEO0266.mp4" (readyState=4).
+[00039] [21:05:28.610] [INFO   ] [BUFFER    ] [PREBUFFER-HIT] Instant swap to pre-buffered video "VIDEO0266.mp4" on videoRef1 (readyState=4).
+[00040] [21:05:28.620] [INFO   ] [TRANSITION] [HANDOFF-ITEM-CHANGED] Media item switched: "stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0" -> "stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1" (VIDEO0266.mp4, type=VIDEO, duration=3s, start=3:06:27 AM). Playhead: 3:06:27 AM
+[00041] [21:05:28.660] [INFO   ] [BUFFER    ] [PINGPONG-SWAP] Swapped active video player index -> videoRef1 for item "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0).
+[00042] [21:05:29.227] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:27 AM (1415099187755.993ms). Active: "VIDEO0266.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=24.32s, paused=false, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=26.71s, paused=true, state=4]. ActiveIndex=1
+[00043] [21:05:30.228] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:27 AM (1415099187755.993ms). Active: "VIDEO0266.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=25.32s, paused=false, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=26.71s, paused=true, state=4]. ActiveIndex=1
+[00044] [21:05:31.228] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:27 AM (1415099187755.993ms). Active: "VIDEO0266.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=26.32s, paused=false, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=26.71s, paused=true, state=4]. ActiveIndex=1
+[00045] [21:05:32.228] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:27 AM (1415099187755.993ms). Active: "VIDEO0266.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=27.32s, paused=false, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=26.71s, paused=true, state=4]. ActiveIndex=1
+[00046] [21:05:33.228] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:27 AM (1415099187755.993ms). Active: "VIDEO0266.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=28.32s, paused=false, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=26.71s, paused=true, state=4]. ActiveIndex=1
+[00047] [21:05:34.228] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:27 AM (1415099187755.993ms). Active: "VIDEO0266.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=29.32s, paused=false, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=26.71s, paused=true, state=4]. ActiveIndex=1
+[00048] [21:05:35.229] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:27 AM (1415099187755.993ms). Active: "VIDEO0266.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=30.32s, paused=false, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=26.71s, paused=true, state=4]. ActiveIndex=1
+[00049] [21:05:36.229] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:27 AM (1415099187755.993ms). Active: "VIDEO0266.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=31.32s, paused=false, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=26.71s, paused=true, state=4]. ActiveIndex=1
+[00050] [21:05:36.907] [INFO   ] [STREAM    ] [STREAM-PROBE] "VIDEO0266.mp4": MP4 • Video: H.264 / AVC • Audio: AAC
+[00051] [21:05:37.229] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:27 AM (1415099187755.993ms). Active: "VIDEO0266.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=32.32s, paused=false, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=26.71s, paused=true, state=4]. ActiveIndex=1
+[00052] [21:05:38.229] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:27 AM (1415099187755.993ms). Active: "VIDEO0266.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=33.32s, paused=false, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=26.71s, paused=true, state=4]. ActiveIndex=1
+[00053] [21:05:39.229] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:27 AM (1415099187755.993ms). Active: "VIDEO0266.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=34.32s, paused=false, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=26.71s, paused=true, state=4]. ActiveIndex=1
+[00054] [21:05:39.820] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Loop is OFF (click to loop flag playback)") in [player] took 11.4ms (rAF=4.4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Loop is OFF (click to loop flag playback)\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 1.1,
+           "nextFrame": 4.4,
+           "paintComplete": 11.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 989,
+           "nodesAfter": 989,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 327.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4150 -> 4150",
+           "filmstrips": "4150 -> 4150",
+           "albumCacheItems": 4471
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00055] [21:05:39.877] [INFO   ] [BUFFER    ] [PINGPONG-SWAP] Swapped active video player index -> videoRef2 for item "VIDEO0266.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1).
+[00056] [21:05:39.877] [INFO   ] [TRANSITION] [SEAMLESS-ADVANCE] (stitched-flag-advance) Instant swap to pre-buffered "VIDEO0266 Gundam.mp4" (readyState=1).
+[00057] [21:05:39.883] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Loop is OFF (click to loop flag playback)") in [player] took 19.2ms (rAF=12.7ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Loop is OFF (click to loop flag playback)\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.9,
+           "nextFrame": 12.7,
+           "paintComplete": 19.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 989,
+           "nodesAfter": 989,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 327.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4150 -> 4150",
+           "filmstrips": "4150 -> 4150",
+           "albumCacheItems": 4471
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00058] [21:05:39.884] [INFO   ] [TRANSITION] [HANDOFF-ITEM-CHANGED] Media item switched: "stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1" -> "stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0" (VIDEO0266 Gundam.mp4, type=VIDEO, duration=3s, start=3:06:24 AM). Playhead: 3:06:24 AM
+[00059] [21:05:39.884] [WARN   ] [JUMP      ] [PLAYBACK-REVERT-DETECTED] Playhead jumped backward by 3000ms! From 3:06:27 AM -> 3:06:24 AM. Active item: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0). Video1 time: 34.97s, Video2 time: 23.76s, ActiveIndex: 2
+[00060] [21:05:39.893] [INFO   ] [BUFFER    ] [PREBUFFER-HIT] Instant swap to pre-buffered video "VIDEO0266 Gundam.mp4" on videoRef2 (readyState=1).
+[00061] [21:05:40.229] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:24 AM (1415099184755.993ms). Active: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=34.97s, paused=true, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=23.86s, paused=false, state=4]. ActiveIndex=2
+[00062] [21:05:40.483] [INFO   ] [STREAM    ] [STREAM-PROBE] "VIDEO0266 Gundam.mp4": MP4 • Video: H.264 / AVC • Audio: AAC
+[00063] [21:05:41.229] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:24 AM (1415099184755.993ms). Active: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=34.97s, paused=true, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=24.86s, paused=false, state=4]. ActiveIndex=2
+[00064] [21:05:42.230] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:24 AM (1415099184755.993ms). Active: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=34.97s, paused=true, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=25.86s, paused=false, state=4]. ActiveIndex=2
+[00065] [21:05:43.230] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:24 AM (1415099184755.993ms). Active: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=34.97s, paused=true, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=26.86s, paused=false, state=4]. ActiveIndex=2
+[00066] [21:05:44.235] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:24 AM (1415099184755.993ms). Active: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=34.97s, paused=true, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=27.87s, paused=false, state=4]. ActiveIndex=2
+[00067] [21:05:44.765] [INFO   ] [UI        ] [CLICK -> PAINT] div in [player] took 8.1ms (rAF=1.4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 1.4,
+           "paintComplete": 8.1,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 989,
+           "nodesAfter": 989,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 336.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4150 -> 4150",
+           "filmstrips": "4150 -> 4150",
+           "albumCacheItems": 4471
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00068] [21:05:44.862] [INFO   ] [UI        ] [CLICK -> PAINT] div in [player] took 11.3ms (rAF=4.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 4.3,
+           "paintComplete": 11.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 989,
+           "nodesAfter": 989,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 336.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4150 -> 4150",
+           "filmstrips": "4150 -> 4150",
+           "albumCacheItems": 4471
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00069] [21:05:45.230] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:24 AM (1415099184755.993ms). Active: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=34.97s, paused=true, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=28.86s, paused=false, state=4]. ActiveIndex=2
+[00070] [21:05:45.317] [SUCCESS] [JUMP      ] [JUMP-RESOLVED] Jumped to video "VIDEO0266 Gundam.mp4" at 3:06:24 AM
+       DATA: {
+         "source": "jumpToTime-prop",
+         "targetTime": 1415099184962.993,
+         "videoId": "stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0"
+       }
+[00071] [21:05:45.317] [INFO   ] [SEEK      ] [JUMP-EXECUTE] Source: "jumpToTime-prop". Target Time: 3:06:24 AM (1415099184962.993ms), Video: "VIDEO0266 Gundam.mp4" (ID: stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0), OffsetSec: 0.21s, FileSeek: 23.96s, AutoPlay: true.
+[00072] [21:05:45.332] [INFO   ] [UI        ] [CLICK -> PAINT] div ("Flag Scrub: 0.0s / 3.0s (0%) • Click anywhere or drag to scrub flag") in [player] took 21ms (rAF=15.2ms, inBetween=1, longTasks=0/0ms)
+       DATA: {
+         "target": "div (\"Flag Scrub: 0.0s / 3.0s (0%) • Click anywhere or drag to scrub flag\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 15.2,
+           "paintComplete": 21,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 989,
+           "nodesAfter": 989,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 336.6
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4150 -> 4150",
+           "filmstrips": "4150 -> 4150",
+           "albumCacheItems": 4471
+         },
+         "processesInBetween": [
+           "+7ms [JUMP] [JUMP-RESOLVED] Jumped to video \"VIDEO0266 Gundam.mp4\" at 3:06:24 AM"
+         ],
+         "longTasksInWindow": []
+       }
+[00073] [21:05:45.401] [INFO   ] [UI        ] [CLICK -> PAINT] div ("Flag Scrub: 0.2s / 3.0s (7%) • Click anywhere or drag to scrub flag") in [player] took 6.6ms (rAF=1.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div (\"Flag Scrub: 0.2s / 3.0s (7%) • Click anywhere or drag to scrub flag\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 1.3,
+           "paintComplete": 6.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 989,
+           "nodesAfter": 989,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 340.6
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4150 -> 4150",
+           "filmstrips": "4150 -> 4150",
+           "albumCacheItems": 4471
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00074] [21:05:46.234] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:24 AM (1415099184962.993ms). Active: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=34.97s, paused=true, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=24.76s, paused=false, state=4]. ActiveIndex=2
+[00075] [21:05:47.230] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:24 AM (1415099184962.993ms). Active: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=34.97s, paused=true, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=25.75s, paused=false, state=4]. ActiveIndex=2
+[00076] [21:05:48.230] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:24 AM (1415099184962.993ms). Active: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=34.97s, paused=true, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=26.75s, paused=false, state=4]. ActiveIndex=2
+[00077] [21:05:49.231] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:24 AM (1415099184962.993ms). Active: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=34.97s, paused=true, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=27.75s, paused=false, state=4]. ActiveIndex=2
+[00078] [21:05:50.232] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:24 AM (1415099184962.993ms). Active: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=34.97s, paused=true, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=28.75s, paused=false, state=4]. ActiveIndex=2
+[00079] [21:05:51.231] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:24 AM (1415099184962.993ms). Active: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=34.97s, paused=true, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=29.75s, paused=false, state=4]. ActiveIndex=2
+[00080] [21:05:52.231] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:24 AM (1415099184962.993ms). Active: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=34.97s, paused=true, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=30.75s, paused=false, state=4]. ActiveIndex=2
+[00081] [21:05:53.232] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:24 AM (1415099184962.993ms). Active: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=34.97s, paused=true, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=31.75s, paused=false, state=4]. ActiveIndex=2
+[00082] [21:05:54.030] [INFO   ] [BUFFER    ] [PREBUFFER-HIT] Instant swap to pre-buffered video "VIDEO0266.mp4" on videoRef1 (readyState=1).
+[00083] [21:05:54.035] [INFO   ] [TRANSITION] [HANDOFF-ITEM-CHANGED] Media item switched: "stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0" -> "stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1" (VIDEO0266.mp4, type=VIDEO, duration=3s, start=3:06:27 AM). Playhead: 3:06:30 AM
+[00084] [21:05:54.040] [INFO   ] [UI        ] [CLICK -> PAINT] div in [player] took 22.8ms (rAF=17.8ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 17.8,
+           "paintComplete": 22.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 994,
+           "nodesAfter": 999,
+           "diff": 5,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 325.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4150 -> 4150",
+           "filmstrips": "4150 -> 4150",
+           "albumCacheItems": 4471
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00085] [21:05:54.095] [INFO   ] [BUFFER    ] [PINGPONG-SWAP] Swapped active video player index -> videoRef1 for item "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0).
+[00086] [21:05:54.118] [INFO   ] [UI        ] [CLICK -> PAINT] div in [player] took 7.7ms (rAF=1.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 1.9,
+           "paintComplete": 7.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 994,
+           "nodesAfter": 994,
+           "diff": 0,
+           "videosAfter": 3,
+           "imgsAfter": 0,
+           "heapUsedMB": 332.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4150 -> 4150",
+           "filmstrips": "4150 -> 4150",
+           "albumCacheItems": 4471
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00087] [21:05:54.158] [INFO   ] [BUFFER    ] [PINGPONG-SWAP] Swapped active video player index -> videoRef2 for item "VIDEO0266.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1).
+[00088] [21:05:54.158] [INFO   ] [TRANSITION] [SEAMLESS-ADVANCE] (stitched-flag-advance) Instant swap to pre-buffered "VIDEO0266 Gundam.mp4" (readyState=1).
+[00089] [21:05:54.169] [INFO   ] [BUFFER    ] [PREBUFFER-HIT] Instant swap to pre-buffered video "VIDEO0266 Gundam.mp4" on videoRef2 (readyState=1).
+[00090] [21:05:54.181] [INFO   ] [TRANSITION] [HANDOFF-ITEM-CHANGED] Media item switched: "stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1" -> "stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0" (VIDEO0266 Gundam.mp4, type=VIDEO, duration=3s, start=3:06:24 AM). Playhead: 3:06:24 AM
+[00091] [21:05:54.181] [WARN   ] [JUMP      ] [PLAYBACK-REVERT-DETECTED] Playhead jumped backward by 5950ms! From 3:06:30 AM -> 3:06:24 AM. Active item: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0). Video1 time: 26.71s, Video2 time: 23.76s, ActiveIndex: 2
+[00092] [21:05:54.232] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:24 AM (1415099184755.993ms). Active: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=26.71s, paused=true, state=3]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=23.76s, paused=false, state=1]. ActiveIndex=2
+[00093] [21:05:55.242] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:24 AM (1415099184755.993ms). Active: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=26.71s, paused=true, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=24.64s, paused=false, state=4]. ActiveIndex=2
+[00094] [21:05:55.349] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 56ms (unknown:main)
+       DATA: {
+         "durationMs": 56,
+         "startTime": 3808284,
+         "attribution": "unknown:main"
+       }
+[00095] [21:05:56.232] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:24 AM (1415099184755.993ms). Active: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=26.71s, paused=true, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=25.63s, paused=false, state=4]. ActiveIndex=2
+[00096] [21:05:57.109] [INFO   ] [STREAM    ] [STREAM-PROBE] "VIDEO0266 Gundam.mp4": MP4 • Video: H.264 / AVC • Audio: AAC
+[00097] [21:05:57.232] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:24 AM (1415099184755.993ms). Active: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=26.71s, paused=true, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=26.63s, paused=false, state=4]. ActiveIndex=2
+[00098] [21:05:58.233] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:24 AM (1415099184755.993ms). Active: "VIDEO0266 Gundam.mp4" (stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, isPhoto=false, dur=3s). Video1: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266.mp4-389458014-1415099161000_1, time=26.71s, paused=true, state=4]. Video2: [id=stitched_flag_1797218115970_0x0fq7_VIDEO0266 Gundam.mp4-389458014-1415099161000_0, time=27.63s, paused=false, state=4]. ActiveIndex=2
+[00099] [21:05:59.052] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Settings") in [player] took 7.8ms (rAF=2.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Settings\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 1,
+           "nextFrame": 2.3,
+           "paintComplete": 7.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 989,
+           "nodesAfter": 989,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 333.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4150 -> 4150",
+           "filmstrips": "4150 -> 4150",
+           "albumCacheItems": 4471
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00100] [21:05:59.156] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Settings") in [player -> settings] took 39.1ms (rAF=26.4ms, inBetween=1, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Settings\")",
+         "view": "player -> settings",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 26.4,
+           "paintComplete": 39.1,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 989,
+           "nodesAfter": 1106,
+           "diff": 117,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 333.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4150 -> 4150",
+           "filmstrips": "4150 -> 4150",
+           "albumCacheItems": 4471
+         },
+         "processesInBetween": [
+           "+1ms [UI] Switched view -> settings (from player)"
+         ],
+         "longTasksInWindow": []
+       }
+[00101] [21:06:00.698] [INFO   ] [UI        ] [CLICK -> PAINT] button ("System Diagnostics & Error Logs") in [settings] took 8.3ms (rAF=2.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"System Diagnostics & Error Logs\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 1.1,
+           "nextFrame": 2.3,
+           "paintComplete": 8.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1101,
+           "nodesAfter": 1101,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 339.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4150 -> 4150",
+           "filmstrips": "4150 -> 4150",
+           "albumCacheItems": 4471
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00102] [21:06:00.854] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 74ms (unknown:main)
+       DATA: {
+         "durationMs": 74,
+         "startTime": 3813753,
+         "attribution": "unknown:main"
+       }
+[00103] [21:06:00.856] [INFO   ] [UI        ] [CLICK -> PAINT] button ("System Diagnostics & Error Logs") in [settings] took 104.9ms (rAF=77.8ms, inBetween=1, longTasks=1/74ms)
+       DATA: {
+         "target": "button (\"System Diagnostics & Error Logs\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 77.8,
+           "paintComplete": 104.9,
+           "longTasksTotal": 74
+         },
+         "domDelta": {
+           "nodesBefore": 1101,
+           "nodesAfter": 1961,
+           "diff": 860,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 302
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4150 -> 4150",
+           "filmstrips": "4150 -> 4150",
+           "albumCacheItems": 4471
+         },
+         "processesInBetween": [
+           "+104ms [LONGTASK] Main-thread LongTask (unknown:main) [74ms]"
+         ],
+         "longTasksInWindow": [
+           "74ms (unknown:main)"
+         ]
+       }
+[00104] [21:06:02.261] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Save TXT File") in [settings] took 11.5ms (rAF=4.6ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Save TXT File\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 4.6,
+           "paintComplete": 11.5,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1977,
+           "nodesAfter": 1977,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 303.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4150 -> 4150",
+           "filmstrips": "4150 -> 4150",
+           "albumCacheItems": 4471
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+
+================================================================================
+ END OF ADVANCED DIAGNOSTIC TRACE
+================================================================================

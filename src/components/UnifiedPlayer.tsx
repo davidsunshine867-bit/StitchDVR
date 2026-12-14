@@ -2887,7 +2887,7 @@ export default function UnifiedPlayer({
 
   const videoRef = {
     get current() {
-      return activeVideoIndex === 1 ? videoRef1.current : videoRef2.current;
+      return activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
     },
   };
 
@@ -4912,6 +4912,7 @@ export default function UnifiedPlayer({
       if (shouldAutoPlay) {
         notifyPlaybackTransition(650);
       }
+      isPlayingRef.current = shouldAutoPlay;
       setIsPlaying(shouldAutoPlay);
 
       reportAdvancedDiagnostic("INFO", "SEEK", `[JUMP-EXECUTE] Source: "${source}". Target Time: ${new Date(targetTime).toLocaleTimeString()} (${targetTime}ms), Video: "${targetVideo.name}" (ID: ${targetVideo.id}), OffsetSec: ${targetOffsetWithinSegment.toFixed(2)}s, FileSeek: ${fileSeekTime.toFixed(2)}s, AutoPlay: ${shouldAutoPlay}.`);
@@ -5291,11 +5292,6 @@ export default function UnifiedPlayer({
     setGlobalFocusTime(currentTimestamp);
   }, [currentTimestamp]);
 
-  useEffect(() => {
-    // We removed the forced isPlaying=true here so the user can pause.
-    // forceContinuousPlay now purely means "loop to start on end".
-  }, [forceContinuousPlay]);
-
   const handlePlayPauseToggle = useCallback(() => {
     if (!isPlaying) {
       const curSorted = sortedVideosRef.current;
@@ -5303,7 +5299,7 @@ export default function UnifiedPlayer({
         const lastVid = curSorted[curSorted.length - 1];
         const lastEndMs = lastVid.startTime + getEffectiveDurationSec(lastVid) * 1000;
         const effectiveEndMs = timeRangeEnd > 0 ? Math.min(lastEndMs, timeRangeEnd) : lastEndMs;
-        const nearEnd = currentTimestampRef.current >= effectiveEndMs - 150;
+        const nearEnd = currentTimestampRef.current >= effectiveEndMs - 250;
         if (nearEnd) {
           const firstVid =
             timeRangeStart > 0
@@ -5332,10 +5328,16 @@ export default function UnifiedPlayer({
           return;
         }
       }
+      isPlayingRef.current = true;
       setIsPlaying(true);
+      const activeEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
+      if (activeEl && activeEl.paused && activeEl.readyState >= 1) {
+        activeEl.play().catch(() => {});
+      }
       return;
     }
 
+    isPlayingRef.current = false;
     setIsPlaying(false);
     const activeEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
     if (activeEl && !activeEl.paused) {
@@ -5343,12 +5345,38 @@ export default function UnifiedPlayer({
     }
   }, [isPlaying, getEffectiveDurationSec, timeRangeStart, timeRangeEnd, clearGapHold, executeJump, setLastManualScrubTime]);
 
+  const prevForceContinuousPlayRef = useRef(forceContinuousPlay);
+  useEffect(() => {
+    const wasFalse = !prevForceContinuousPlayRef.current;
+    prevForceContinuousPlayRef.current = forceContinuousPlay;
+    // If the user switched Loop ON from Flag Manager while a flag had finished playing at the end,
+    // immediately restart playback from the beginning of the flag/playlist.
+    if (
+      wasFalse &&
+      forceContinuousPlay &&
+      activeFlagPlayback &&
+      !isPlayingRef.current &&
+      !pendingJumpRef.current &&
+      !pendingVideoSeekRef.current
+    ) {
+      const curSorted = sortedVideosRef.current;
+      if (curSorted.length > 0) {
+        const lastVid = curSorted[curSorted.length - 1];
+        const lastEndMs = lastVid.startTime + getEffectiveDurationSec(lastVid) * 1000;
+        const effectiveEndMs = timeRangeEnd > 0 ? Math.min(lastEndMs, timeRangeEnd) : lastEndMs;
+        if (currentTimestampRef.current >= effectiveEndMs - 250) {
+          handlePlayPauseToggle();
+        }
+      }
+    }
+  }, [forceContinuousPlay, activeFlagPlayback, timeRangeEnd, getEffectiveDurationSec, handlePlayPauseToggle]);
+
   const handleTogglePlayLoop = useCallback(() => {
     if (!setForceContinuousPlay) return;
     const nextVal = !forceContinuousPlay;
     setForceContinuousPlay(nextVal);
     if (nextVal) {
-      if (!isPlaying) {
+      if (!isPlayingRef.current) {
         handlePlayPauseToggle();
       } else {
         const activeEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
@@ -5357,7 +5385,7 @@ export default function UnifiedPlayer({
         }
       }
     }
-  }, [setForceContinuousPlay, forceContinuousPlay, isPlaying, handlePlayPauseToggle]);
+  }, [setForceContinuousPlay, forceContinuousPlay, handlePlayPauseToggle]);
 
   const handleToggleRepeatActiveVideo = useCallback(
     (explicitVideo?: VideoFile | null) => {
@@ -7080,7 +7108,7 @@ export default function UnifiedPlayer({
   // Handle swap to make loaded background player active
   const swapToActiveIndex = useCallback(
     (index: number, immediate = false) => {
-      if (index !== activeVideoIndex) {
+      if (index !== activeVideoIndexRef.current) {
         // If a swap to this target index is already pending with a timer and not forced immediate,
         // do not cancel and reschedule on every 16ms animation frame!
         if (pendingSwapIndexRef.current === index && swapTimeoutRef.current && !immediate) {
@@ -7097,7 +7125,8 @@ export default function UnifiedPlayer({
           swapTimeoutRef.current = null;
           activeVideoIndexRef.current = index as 1 | 2;
           setActiveVideoIndex(index as 1 | 2);
-          reportAdvancedDiagnostic("INFO", "BUFFER", `[PINGPONG-SWAP] Swapped active video player index -> videoRef${index} for item "${activeVideo?.name}" (${activeVideo?.id}).`);
+          const curActiveItem = activeVideoRef.current;
+          reportAdvancedDiagnostic("INFO", "BUFFER", `[PINGPONG-SWAP] Swapped active video player index -> videoRef${index} for item "${curActiveItem?.name}" (${curActiveItem?.id}).`);
 
           const oldActiveEl =
             index === 1 ? videoRef2.current : videoRef1.current;
@@ -7115,7 +7144,7 @@ export default function UnifiedPlayer({
           if (newActiveEl) {
             newActiveEl.muted = volume === 0;
             newActiveEl.volume = volume;
-            if (isPlaying) {
+            if (isPlayingRef.current) {
               newActiveEl
                 .play()
                 .then(() => {
@@ -7150,7 +7179,7 @@ export default function UnifiedPlayer({
             oldActiveEl.muted = true;
           }
           executeSwap();
-        } else if (!immediate && transitionDelay > 0 && isPlaying && !isJumpRecent) {
+        } else if (!immediate && transitionDelay > 0 && isPlayingRef.current && !isJumpRecent) {
           pendingSwapIndexRef.current = index;
           swapTimeoutRef.current = setTimeout(executeSwap, transitionDelay);
         } else {
@@ -7160,7 +7189,7 @@ export default function UnifiedPlayer({
         pendingSwapIndexRef.current = null;
       }
     },
-    [activeVideoIndex, isPlaying, volume, transitionDelay],
+    [volume, transitionDelay],
   );
 
   useEffect(() => {
@@ -7759,12 +7788,31 @@ export default function UnifiedPlayer({
     if (preloadedEl) {
       pendingJumpRef.current = null;
       const targetIdx = preloadedEl === el1 ? 1 : 2;
-      if (preloadedEl.readyState >= 1 && Math.abs(preloadedEl.currentTime - nextBaseOffset) > 0.08) {
+      const needsSeek = preloadedEl.readyState >= 1 && Math.abs(preloadedEl.currentTime - nextBaseOffset) > 0.08;
+      if (needsSeek) {
+        const seekReqId = Date.now() + Math.random();
+        lastJumpTimeRef.current = performance.now();
+        pendingVideoSeekRef.current = {
+          videoId: nextVid.id,
+          targetTime: nextBaseOffset,
+          reqId: seekReqId,
+          autoPlay: isPlayingRef.current,
+          applied: true,
+        };
+        setTimeout(() => {
+          if (pendingVideoSeekRef.current?.reqId === seekReqId) {
+            pendingVideoSeekRef.current = null;
+          }
+        }, 2000);
         preloadedEl.currentTime = nextBaseOffset;
+      } else {
+        pendingVideoSeekRef.current = null;
       }
+      preloadedEl.muted = volume === 0;
+      preloadedEl.volume = volume;
       preloadedEl.playbackRate = playbackRate;
       swapToActiveIndex(targetIdx, true);
-      if (preloadedEl.readyState >= 2 && preloadedEl.paused && isPlayingRef.current) {
+      if (preloadedEl.readyState >= 1 && preloadedEl.paused && isPlayingRef.current) {
         preloadedEl.play().catch(() => {});
       }
       reportAdvancedDiagnostic("INFO", "TRANSITION", `[SEAMLESS-ADVANCE] (${reason}) Instant swap to pre-buffered "${nextVid.name}" (readyState=${preloadedEl.readyState}).`);
@@ -7796,7 +7844,7 @@ export default function UnifiedPlayer({
       lastJumpTimeRef.current = performance.now();
     }
     reportAdvancedDiagnostic("INFO", "TRANSITION", `[SEAMLESS-ADVANCE] (${reason}) Advancing to "${nextVid.name}".`);
-  }, [playbackRate, swapToActiveIndex, onActiveVideoChange, setLastManualScrubTime]);
+  }, [playbackRate, volume, swapToActiveIndex, onActiveVideoChange, setLastManualScrubTime]);
 
   const transitionToNextItemOrGap = useCallback(
     (finishedVid: VideoFile | null, reason: string, finishedEl?: HTMLVideoElement | null): boolean => {
@@ -7877,9 +7925,26 @@ export default function UnifiedPlayer({
               : curSorted[0];
         } else {
           gapHoldRef.current = null;
+          isPlayingRef.current = false;
           setIsPlaying(false);
           if (finishedEl && !finishedEl.paused) {
             finishedEl.pause();
+          }
+          if (videoRef1.current && !videoRef1.current.paused) {
+            videoRef1.current.pause();
+          }
+          if (videoRef2.current && !videoRef2.current.paused) {
+            videoRef2.current.pause();
+          }
+          const isFinishedFlag =
+            (finishedVid as any)?.flagId !== undefined ||
+            (finishedVid as any)?.flagStartOffsetSec !== undefined;
+          if (isFinishedFlag) {
+            const effDur = getEffectiveDurationSec(finishedVid);
+            const endTs = finishedVid.startTime + effDur * 1000;
+            currentTimestampRef.current = endTs;
+            setCurrentTimestamp(endTs);
+            setGlobalFocusTime(endTs);
           }
           return true;
         }
@@ -7913,7 +7978,7 @@ export default function UnifiedPlayer({
       advanceImmediatelyToVideo(nextVid, reason);
       return true;
     },
-    [forceContinuousPlay, timeRangeStart, timeRangeEnd, advanceImmediatelyToVideo],
+    [forceContinuousPlay, timeRangeStart, timeRangeEnd, advanceImmediatelyToVideo, getEffectiveDurationSec],
   );
 
   const transitionToNextItemOrGapRef = useRef(transitionToNextItemOrGap);
@@ -8023,7 +8088,7 @@ export default function UnifiedPlayer({
 
         const el1 = videoRef1.current;
         const el2 = videoRef2.current;
-        let activeEl = videoRef.current;
+        let activeEl = curActiveVideoIndex === 1 ? el1 : el2;
         if (
           !isPhotoMode &&
           curActiveVideo &&
@@ -8032,8 +8097,9 @@ export default function UnifiedPlayer({
           const altEl = curActiveVideoIndex === 1 ? el2 : el1;
           if (altEl && altEl.dataset.videoId === curActiveVideo.id) {
             activeEl = altEl;
-            if (curActiveVideoIndex !== (altEl === el1 ? 1 : 2)) {
-              swapToActiveIndex(altEl === el1 ? 1 : 2);
+            const altIdx: 1 | 2 = altEl === el1 ? 1 : 2;
+            if (activeVideoIndexRef.current !== altIdx) {
+              swapToActiveIndex(altIdx, true);
             }
           }
         }
@@ -8042,11 +8108,19 @@ export default function UnifiedPlayer({
           pendingVideoSeekRef.current && curActiveVideo && pendingVideoSeekRef.current.videoId === curActiveVideo.id
             ? pendingVideoSeekRef.current
             : null;
+        if (pendingSeekForActive && (now - lastJumpTimeRef.current) > 2000) {
+          pendingVideoSeekRef.current = null;
+        }
+        const seekSettleTolerance = curActiveVideo && curActiveVideo.duration > 0
+          ? Math.min(0.75, Math.max(0.15, curActiveVideo.duration * 0.4))
+          : 0.75;
         const isSeekSettled =
           !pendingSeekForActive ||
+          (now - lastJumpTimeRef.current) > 2000 ||
           (pendingSeekForActive.applied &&
             activeEl !== null &&
-            Math.abs(activeEl.currentTime - pendingSeekForActive.targetTime) < 0.75);
+            !activeEl.seeking &&
+            Math.abs(activeEl.currentTime - pendingSeekForActive.targetTime) < seekSettleTolerance);
 
         if (
           !isPhotoMode &&

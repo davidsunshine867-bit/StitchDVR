@@ -186,13 +186,14 @@ export function getMediaFilesForRange(
   videos: VideoFile[],
   startMs: number,
   endMs: number,
-  defaultPhotoDurationSec: number = 3
+  defaultPhotoDurationSec: number = 3,
+  preferredActiveVideoId?: string | null
 ): FlagMediaFile[] {
   if (!videos || videos.length === 0) return [];
 
   const rangeStart = Math.min(startMs, endMs);
   const rangeEnd = Math.max(startMs, endMs);
-  const matched: FlagMediaFile[] = [];
+  const rawMatched: Array<{ item: FlagMediaFile; rawEndMs: number }> = [];
 
   for (const v of videos) {
     const isPic = isPhoto(v.file);
@@ -216,29 +217,81 @@ export function getMediaFilesForRange(
       const dirPath = relPath ? relPath.substring(0, relPath.lastIndexOf('/')) : cleanFolder;
       const fullPath = v.absolutePath || relPath || v.name;
 
-      matched.push({
-        id: v.id,
-        name: v.name,
-        folderPath: cleanFolder,
-        directoryPath: dirPath,
-        filePath: fullPath,
-        absolutePath: v.absolutePath || '',
-        relativePath: relPath,
-        startTime: fileStart,
-        duration: durSec,
-        isPhoto: isPic,
-        photoDurationSec: isPic ? durSec : undefined,
-        startOffsetSec: Math.min(startOffset, durSec),
-        endOffsetSec: Math.max(startOffset, endOffset),
-        size: v.size,
-        fileType: v.file?.type || (isPic ? 'image' : 'video'),
-        webkitRelativePath: relPath,
+      rawMatched.push({
+        rawEndMs: fileEnd,
+        item: {
+          id: v.id,
+          name: v.name,
+          folderPath: cleanFolder,
+          directoryPath: dirPath,
+          filePath: fullPath,
+          absolutePath: v.absolutePath || '',
+          relativePath: relPath,
+          startTime: fileStart,
+          duration: durSec,
+          isPhoto: isPic,
+          photoDurationSec: isPic ? durSec : undefined,
+          startOffsetSec: Math.min(startOffset, durSec),
+          endOffsetSec: Math.max(startOffset, endOffset),
+          size: v.size,
+          fileType: v.file?.type || (isPic ? 'image' : 'video'),
+          webkitRelativePath: relPath,
+        },
       });
     }
   }
 
-  // Sort by timeline start time ascending
-  return matched.sort((a, b) => a.startTime - b.startTime);
+  if (rawMatched.length <= 1) {
+    return rawMatched.map((m) => m.item);
+  }
+
+  // If the currently active playing clip alone covers the full target range, use only it
+  // so coincident duplicate files (e.g. edited + original copy with identical timestamps) don't double a 3s flag.
+  if (preferredActiveVideoId) {
+    const preferredEntry = rawMatched.find((m) => m.item.id === preferredActiveVideoId);
+    if (preferredEntry) {
+      const coversFullRange =
+        preferredEntry.item.startTime <= rangeStart + 150 &&
+        preferredEntry.rawEndMs >= rangeEnd - 150;
+      if (coversFullRange) {
+        return [preferredEntry.item];
+      }
+    }
+  }
+
+  // Sort chronologically; break coincident/near-coincident ties in favor of the preferred active clip
+  rawMatched.sort((a, b) => {
+    const aEffectiveStart = Math.max(rangeStart, a.item.startTime);
+    const bEffectiveStart = Math.max(rangeStart, b.item.startTime);
+    if (Math.abs(aEffectiveStart - bEffectiveStart) <= 150 && preferredActiveVideoId) {
+      if (a.item.id === preferredActiveVideoId) return -1;
+      if (b.item.id === preferredActiveVideoId) return 1;
+    }
+    if (a.item.startTime !== b.item.startTime) {
+      return a.item.startTime - b.item.startTime;
+    }
+    if (preferredActiveVideoId) {
+      if (a.item.id === preferredActiveVideoId) return -1;
+      if (b.item.id === preferredActiveVideoId) return 1;
+    }
+    return a.item.name.localeCompare(b.item.name);
+  });
+
+  // Deduplicate redundant coincident files whose clipped window is already covered by a previously selected segment
+  const matched: FlagMediaFile[] = [];
+  let coveredEndMs: number | null = null;
+  for (const { item } of rawMatched) {
+    const clippedEndMs = Math.min(
+      rangeEnd,
+      item.startTime + (item.endOffsetSec > item.startOffsetSec ? item.endOffsetSec : item.duration) * 1000
+    );
+    if (coveredEndMs === null || clippedEndMs > coveredEndMs + 150) {
+      matched.push(item);
+      coveredEndMs = coveredEndMs === null ? clippedEndMs : Math.max(coveredEndMs, clippedEndMs);
+    }
+  }
+
+  return matched;
 }
 
 /**
@@ -552,6 +605,7 @@ export function buildStitchedPlaylistForFlags(
     // Ensure consecutive flags never overlap chronologically in sortedVideos if they share or touch timestamps
     const flagBaseStartMs = Math.max(flag.startMs, globalCursorMs);
     let flagOffsetAccumulatorMs = 0;
+    let coveredRealEndMs: number | null = null;
 
     for (const mf of mediaFilesList) {
       const sourceVideo = findPlayableMatch(mf);
@@ -579,6 +633,13 @@ export function buildStitchedPlaylistForFlags(
         ? mf.endOffsetSec
         : effectiveStartOffsetSec + segmentDurationSec;
 
+      // Skip redundant coincident files that only repeat an already-covered real-time interval of this flag
+      const mfRealEndMs = mf.startTime + effectiveEndOffsetSec * 1000;
+      if (coveredRealEndMs !== null && mfRealEndMs <= coveredRealEndMs + 150) {
+        continue;
+      }
+      coveredRealEndMs = coveredRealEndMs === null ? mfRealEndMs : Math.max(coveredRealEndMs, mfRealEndMs);
+
       const segmentStartTime = flagBaseStartMs + flagOffsetAccumulatorMs;
 
       const segmentVideo: VideoFile = {
@@ -605,8 +666,6 @@ export function buildStitchedPlaylistForFlags(
       (segmentVideo as any).flagDuration = flag.duration;
       (segmentVideo as any).flagStartMs = flag.startMs;
       (segmentVideo as any).flagEndMs = flag.endMs;
-      (segmentVideo as any).flagTotalSegments = mediaFilesList.length;
-      (segmentVideo as any).flagSegmentIndex = mediaFilesList.indexOf(mf);
       (segmentVideo as any).flagStartOffsetSec = effectiveStartOffsetSec;
       (segmentVideo as any).flagEndOffsetSec = effectiveEndOffsetSec;
       (segmentVideo as any).sourceFileId = sourceVideo.id || mf.id;
@@ -619,6 +678,12 @@ export function buildStitchedPlaylistForFlags(
       flagProducedSegments.push(segmentVideo);
       totalDurationSec += segmentDurationSec;
       flagOffsetAccumulatorMs += Math.round(segmentDurationSec * 1000);
+    }
+
+    // Keep segment index metadata accurate after any coincident duplicate removal
+    for (let sIdx = 0; sIdx < flagProducedSegments.length; sIdx++) {
+      (flagProducedSegments[sIdx] as any).flagTotalSegments = flagProducedSegments.length;
+      (flagProducedSegments[sIdx] as any).flagSegmentIndex = sIdx;
     }
 
     if (flagProducedSegments.length > 0) {

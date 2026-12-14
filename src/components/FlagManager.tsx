@@ -417,7 +417,7 @@ export default function FlagManager({
 
   const editSpannedMedia = useMemo(() => {
     if (!editingFlag) return [];
-    return getMediaFilesForRange(relevantAlbumVideos, editStartMs, editEndMs);
+    return getMediaFilesForRange(relevantAlbumVideos, editStartMs, editEndMs, 3, editingFlag.mediaFiles?.[0]?.id);
   }, [editingFlag, relevantAlbumVideos, editStartMs, editEndMs]);
 
   // Edit Flag save handler
