@@ -17,6 +17,7 @@ import {
   getStoredDetectedRefreshRateHz,
   getTargetFpsLabel,
 } from "./performanceSettings";
+import { formatEtaDuration, rifeExportQueue } from "./rifeExportQueue";
 
 export type DiagnosticLevel = "INFO" | "WARN" | "ERROR" | "SUCCESS";
 
@@ -754,6 +755,10 @@ function formatRuntimeSnapshotSection(appContext?: AppInspectorContext): string 
       out += `- Fallback / Note: ${lfSnap.fallbackReason}\n`;
     }
     out += `- RIFE Video Export Status: ${lfSnap.exportStatus}${lfSnap.lastExportPath ? ` | Output="${lfSnap.lastExportPath}"` : ""}${lfSnap.lastExportError ? ` | Error="${lfSnap.lastExportError}"` : ""}\n`;
+    const qSnap = rifeExportQueue.getSnapshot();
+    if (qSnap.items.length > 0) {
+      out += `- LiquidFlow Export Queue: ${qSnap.items.length} total (${qSnap.activeCount} running, ${qSnap.queuedCount} queued, ${qSnap.completedCount} complete, ${qSnap.failedCount} failed, ${qSnap.cancelledCount} cancelled)${qSnap.allJobsEtaSeconds !== null ? ` | All-Jobs ETA=${formatEtaDuration(qSnap.allJobsEtaSeconds)}` : ""}\n`;
+    }
     out += `- Real FPS Telemetry Overlay: ${perfSettings.showRealFps ? "Shown" : "Hidden"}\n\n`;
   } catch {
     // ignore snapshot formatting errors

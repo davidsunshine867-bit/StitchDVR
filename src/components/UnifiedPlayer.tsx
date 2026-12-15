@@ -216,6 +216,7 @@ import {
   FastFlowTelemetryInfo,
 } from "./RealFpsTelemetryHud";
 import RifeExportModal from "./RifeExportModal";
+import { rifeExportQueue, useRifeExportQueue } from "../rifeExportQueue";
 
 interface UnifiedPlayerProps {
   videos: VideoFile[];
@@ -1022,6 +1023,7 @@ export default function UnifiedPlayer({
   const [isLiquidFlowMenuOpen, setIsLiquidFlowMenuOpen] = useState<boolean>(false);
   const liquidFlowMenuRef = useRef<HTMLDivElement | null>(null);
   const [isRifeExportModalOpen, setIsRifeExportModalOpen] = useState<boolean>(false);
+  const rifeQueueSnapshot = useRifeExportQueue();
   const [liquidFlowFallbackReason, setLiquidFlowFallbackReason] = useState<string | null>(null);
   const [liquidFlowApplied, setLiquidFlowApplied] = useState<{
     videoId: string;
@@ -11456,6 +11458,24 @@ export default function UnifiedPlayer({
                 >
                   <Gauge className="w-3.5 h-3.5" />
                   <span>Export / Save RIFE Video...</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsLiquidFlowMenuOpen(false);
+                    rifeExportQueue.openQueue();
+                  }}
+                  className="w-full py-1.5 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <span>
+                    Export Queue
+                    {rifeQueueSnapshot.items.length > 0
+                      ? rifeQueueSnapshot.activeCount + rifeQueueSnapshot.queuedCount > 0
+                        ? ` (${rifeQueueSnapshot.activeCount + rifeQueueSnapshot.queuedCount} active)`
+                        : ` (${rifeQueueSnapshot.items.length})`
+                      : ""}
+                  </span>
                 </button>
               </div>
             )}

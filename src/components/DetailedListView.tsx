@@ -53,7 +53,11 @@ import {
   ChevronRight,
   HardDrive,
   Film,
+  Gauge,
+  ListChecks,
 } from 'lucide-react';
+import BatchRifeExportModal from './BatchRifeExportModal';
+import { rifeExportQueue, useRifeExportQueue } from '../rifeExportQueue';
 
 export type SortField = 'name' | 'date' | 'offset';
 export type SortDir = 'asc' | 'desc';
@@ -490,6 +494,8 @@ export default function DetailedListView({
   const [offsetInputText, setOffsetInputText] = useState<string>('');
   const [isBatchOffsetModalOpen, setIsBatchOffsetModalOpen] = useState(false);
   const [batchOffsetInputText, setBatchOffsetInputText] = useState<string>('+0h');
+  const [batchRifeVideos, setBatchRifeVideos] = useState<VideoFile[] | null>(null);
+  const exportQueueSnapshot = useRifeExportQueue();
 
   // Context Menu state
   const [contextMenu, setContextMenu] = useState<{
@@ -1609,6 +1615,22 @@ export default function DetailedListView({
                 </span>
               )}
             </button>
+
+            {exportQueueSnapshot.items.length > 0 && (
+              <button
+                type="button"
+                onClick={() => rifeExportQueue.openQueue()}
+                className="px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 hover:text-white font-mono text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 shrink-0"
+                title="Open LiquidFlow Export Queue"
+              >
+                <ListChecks className="w-3.5 h-3.5 text-blue-400" />
+                <span>
+                  Export Queue ({exportQueueSnapshot.activeCount + exportQueueSnapshot.queuedCount > 0
+                    ? `${exportQueueSnapshot.activeCount + exportQueueSnapshot.queuedCount} active`
+                    : exportQueueSnapshot.items.length})
+                </span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1628,7 +1650,33 @@ export default function DetailedListView({
               </button>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              {/* Batch Export with RIFE */}
+              {(() => {
+                const selectedVideos = getSelectedVideosList();
+                const exportableVideoCount = selectedVideos.filter(
+                  (v) => !isPhoto(v.file as any),
+                ).length;
+                return (
+                  <button
+                    type="button"
+                    disabled={exportableVideoCount === 0}
+                    onClick={() => setBatchRifeVideos(selectedVideos)}
+                    className="px-3 py-1 bg-blue-600 hover:bg-blue-500 disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold rounded-lg text-xs transition-colors cursor-pointer shadow-sm flex items-center gap-1.5 whitespace-nowrap"
+                    title={
+                      exportableVideoCount > 0
+                        ? `Configure and queue ${exportableVideoCount} selected video(s) for RIFE export`
+                        : 'Select at least one video file to export with RIFE'
+                    }
+                  >
+                    <Gauge className="w-3.5 h-3.5" />
+                    <span>
+                      Export with RIFE ({exportableVideoCount})
+                    </span>
+                  </button>
+                );
+              })()}
+
               {/* Batch Include in Album */}
               <button
                 onClick={() => handleBatchIncludeSelected(true)}
@@ -2736,6 +2784,27 @@ export default function DetailedListView({
 
                 <button
                   onClick={() => {
+                    const folderVids = contextMenu.folderVideos!.filter(
+                      (v) => !isPhoto(v.file as any),
+                    );
+                    setContextMenu(null);
+                    if (folderVids.length > 0) {
+                      setBatchRifeVideos(folderVids);
+                    }
+                  }}
+                  disabled={
+                    contextMenu.folderVideos.filter((v) => !isPhoto(v.file as any)).length === 0
+                  }
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-blue-950/40 hover:text-blue-200 disabled:opacity-40 rounded-lg transition-colors cursor-pointer text-left text-xs font-medium"
+                >
+                  <Gauge className="w-3.5 h-3.5 text-blue-400" />
+                  <span>Export Folder Videos with RIFE...</span>
+                </button>
+
+                <div className="border-t border-zinc-900 my-1" />
+
+                <button
+                  onClick={() => {
                     copyWithFeedback(contextMenu.folderPath!, 'Folder Path');
                     setContextMenu(null);
                   }}
@@ -2837,11 +2906,40 @@ export default function DetailedListView({
                   <Clock className="w-3.5 h-3.5 text-amber-400" />
                   <span>Adjust Time Offset...</span>
                 </button>
+
+                {!isPhoto(contextMenu.video.file as any) && (
+                  <button
+                    onClick={() => {
+                      const clicked = contextMenu.video!;
+                      const targets =
+                        selectedIds.has(clicked.id) && selectedIds.size > 1
+                          ? getSelectedVideosList()
+                          : [clicked];
+                      setContextMenu(null);
+                      setBatchRifeVideos(targets);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-blue-950/40 hover:text-blue-200 rounded-lg transition-colors cursor-pointer text-left text-xs font-medium"
+                  >
+                    <Gauge className="w-3.5 h-3.5 text-blue-400" />
+                    <span>
+                      {selectedIds.has(contextMenu.video.id) && selectedIds.size > 1
+                        ? `Export Selected with RIFE...`
+                        : `Export Video with RIFE...`}
+                    </span>
+                  </button>
+                )}
               </>
             )}
           </div>
         </>
       )}
+
+      {/* Batch RIFE Export Modal (Multi-Select / Context Menu) */}
+      <BatchRifeExportModal
+        isOpen={Boolean(batchRifeVideos)}
+        videos={batchRifeVideos || []}
+        onClose={() => setBatchRifeVideos(null)}
+      />
 
       {/* Marquee Drag Selection Box (Windows Explorer rubberband) */}
       {dragBox && (

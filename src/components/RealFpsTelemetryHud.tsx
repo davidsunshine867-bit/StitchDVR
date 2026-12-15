@@ -1,5 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Activity, ChevronDown, ChevronUp, Gauge, X } from "lucide-react";
+import {
+  ProgressEtaTracker,
+  createProgressEtaTracker,
+  formatEstimatedCompletionText,
+  updateProgressEtaEstimate,
+} from "../rifeExportQueue";
 
 export interface LiquidFlowProgressInfo {
   videoId: string;
@@ -658,8 +664,31 @@ export const LiquidFlowProgressBar: React.FC<LiquidFlowProgressBarProps> = ({
   genFps,
   onCancelFallback,
 }) => {
-  if (!visible) return null;
+  const etaTrackerRef = useRef<ProgressEtaTracker | null>(null);
+  const lastTargetRef = useRef<number>(targetFps);
+
+  if (!visible) {
+    etaTrackerRef.current = null;
+    return null;
+  }
+
   const clampedPct = Math.max(0, Math.min(100, Math.round(percent)));
+  if (
+    !etaTrackerRef.current ||
+    lastTargetRef.current !== targetFps ||
+    clampedPct < etaTrackerRef.current.lastPercent - 15
+  ) {
+    etaTrackerRef.current = createProgressEtaTracker(Date.now(), clampedPct);
+    lastTargetRef.current = targetFps;
+  }
+
+  const etaSec = updateProgressEtaEstimate(etaTrackerRef.current, {
+    percent: clampedPct,
+    stage,
+    framesDone,
+    framesTotal,
+    genFps,
+  });
 
   const stageTitle =
     stage === "extract"
@@ -707,9 +736,9 @@ export const LiquidFlowProgressBar: React.FC<LiquidFlowProgressBarProps> = ({
         />
       </div>
 
-      <div className="flex items-center justify-between gap-2 mt-1.5 text-[11px] text-zinc-400 font-mono tabular-nums">
-        <span className="truncate" title={message}>
-          {message || stageTitle}
+      <div className="flex items-center justify-between gap-2 mt-1.5 text-[11px] text-zinc-300 font-mono tabular-nums">
+        <span className="truncate" title={message || stageTitle}>
+          {stageTitle} · Estimated Completion: {formatEstimatedCompletionText(etaSec)}
         </span>
         <button
           type="button"
@@ -720,17 +749,19 @@ export const LiquidFlowProgressBar: React.FC<LiquidFlowProgressBarProps> = ({
         </button>
       </div>
 
-      {(framesDone !== undefined && framesDone > 0) || (genFps !== undefined && genFps > 0) ? (
-        <div className="flex items-center justify-between gap-2 mt-1 text-[10px] font-mono tabular-nums text-zinc-500">
-          <span>Stage: {stageTitle}</span>
-          <span>
+      <div className="flex items-center justify-between gap-2 mt-1 text-[10px] font-mono tabular-nums text-zinc-500">
+        <span className="truncate" title={message}>
+          {message || stageTitle}
+        </span>
+        {(framesDone !== undefined && framesDone > 0) || (genFps !== undefined && genFps > 0) ? (
+          <span className="shrink-0">
             {framesDone && framesDone > 0
               ? `${framesDone.toLocaleString()}${framesTotal && framesTotal > 0 ? ` / ${framesTotal.toLocaleString()} frames` : " frames"}`
               : ""}
             {genFps && genFps > 0 ? ` · ${genFps.toFixed(1)} fps` : ""}
           </span>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </div>
   );
 };
