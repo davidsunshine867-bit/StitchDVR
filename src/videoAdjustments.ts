@@ -12,6 +12,7 @@ export type ChannelMode =
   | "mono_tint";
 
 export type SplitOrientation = "vertical" | "horizontal";
+export type SplitCompareTarget = "color" | "liquidflow";
 
 export interface VideoShaderSettings {
   // Tone & Exposure
@@ -69,12 +70,14 @@ export interface SplitScreenState {
   enabled: boolean;
   orientation: SplitOrientation; // 'vertical' = Left|Right divider, 'horizontal' = Top/Bottom divider
   pos: number; // 0.05 .. 0.95 (default 0.5)
+  compareTarget?: SplitCompareTarget; // 'color' = Original vs Color Adjusted; 'liquidflow' = Native FPS vs LiquidFlow
 }
 
 export const DEFAULT_SPLIT_SCREEN_STATE: SplitScreenState = {
   enabled: false,
   orientation: "vertical",
   pos: 0.5,
+  compareTarget: "color",
 };
 
 export type BuiltInFactoryKey =
@@ -375,6 +378,7 @@ export function loadSplitScreenState(): SplitScreenState {
             typeof parsed.pos === "number" && !isNaN(parsed.pos)
               ? Math.max(0.05, Math.min(0.95, parsed.pos))
               : 0.5,
+          compareTarget: parsed.compareTarget === "liquidflow" ? "liquidflow" : "color",
         };
       }
     }
@@ -392,6 +396,7 @@ export function saveSplitScreenState(state: SplitScreenState): void {
         enabled: Boolean(state.enabled),
         orientation: state.orientation === "horizontal" ? "horizontal" : "vertical",
         pos: Math.max(0.05, Math.min(0.95, state.pos)),
+        compareTarget: state.compareTarget === "liquidflow" ? "liquidflow" : "color",
       }),
     );
   } catch {

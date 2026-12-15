@@ -7617,10 +7617,10 @@ export default function SettingsManager({
                     />
                     <div>
                       <span className="text-xs font-semibold text-zinc-100 block">
-                        Low-Latency Desynchronized WebGL2 Grading
+                        1:1 Color-Managed WebGL2 Frame Grading
                       </span>
                       <span className="text-[11px] text-zinc-400 block mt-0.5 leading-snug">
-                        Locks brightness, contrast, and color shader uploads 1:1 to decoded video frames without redundant texture copies or GPU pipeline stalls.
+                        Locks brightness, contrast, and color shader uploads 1:1 to decoded video frames inside the sRGB compositor pipeline so colors stay identical across windowed and fullscreen playback.
                       </span>
                     </div>
                   </label>

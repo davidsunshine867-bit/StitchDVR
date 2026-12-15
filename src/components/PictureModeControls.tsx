@@ -330,12 +330,17 @@ export const PictureModePopover: React.FC<PictureModePopoverProps> = ({
     : !areSettingsEqual(s, NEUTRAL_SHADER_SETTINGS);
 
   const toggleSplitMode = (orientation: "vertical" | "horizontal") => {
-    if (splitScreen.enabled && splitScreen.orientation === orientation) {
+    if (
+      splitScreen.enabled &&
+      splitScreen.orientation === orientation &&
+      (splitScreen.compareTarget || "color") === "color"
+    ) {
       onUpdateSplitScreen({ enabled: false });
     } else {
       onUpdateSplitScreen({
         enabled: true,
         orientation,
+        compareTarget: "color",
       });
     }
   };
@@ -388,7 +393,9 @@ export const PictureModePopover: React.FC<PictureModePopoverProps> = ({
             type="button"
             onClick={() => toggleSplitMode("vertical")}
             className={`px-2 py-1 rounded-md text-[10px] font-mono font-semibold border transition-all cursor-pointer flex items-center gap-1 ${
-              splitScreen.enabled && splitScreen.orientation !== "horizontal"
+              splitScreen.enabled &&
+              (splitScreen.compareTarget || "color") === "color" &&
+              splitScreen.orientation !== "horizontal"
                 ? "bg-blue-600 text-white border-blue-400 shadow-sm"
                 : "bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-zinc-700"
             }`}
@@ -401,7 +408,9 @@ export const PictureModePopover: React.FC<PictureModePopoverProps> = ({
             type="button"
             onClick={() => toggleSplitMode("horizontal")}
             className={`px-2 py-1 rounded-md text-[10px] font-mono font-semibold border transition-all cursor-pointer flex items-center gap-1 ${
-              splitScreen.enabled && splitScreen.orientation === "horizontal"
+              splitScreen.enabled &&
+              (splitScreen.compareTarget || "color") === "color" &&
+              splitScreen.orientation === "horizontal"
                 ? "bg-blue-600 text-white border-blue-400 shadow-sm"
                 : "bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-zinc-700"
             }`}
@@ -412,7 +421,7 @@ export const PictureModePopover: React.FC<PictureModePopoverProps> = ({
           </button>
         </div>
 
-        {splitScreen.enabled && (
+        {splitScreen.enabled && (splitScreen.compareTarget || "color") === "color" && (
           <div className="pt-1">
             <StudioSlider
               label={
@@ -687,12 +696,17 @@ export const AdvancedVideoStudio: React.FC<AdvancedVideoStudioProps> = ({
   };
 
   const toggleSplitMode = (orientation: "vertical" | "horizontal") => {
-    if (splitScreen.enabled && splitScreen.orientation === orientation) {
+    if (
+      splitScreen.enabled &&
+      splitScreen.orientation === orientation &&
+      (splitScreen.compareTarget || "color") === "color"
+    ) {
       onUpdateSplitScreen({ enabled: false });
     } else {
       onUpdateSplitScreen({
         enabled: true,
         orientation,
+        compareTarget: "color",
       });
     }
   };
@@ -740,7 +754,9 @@ export const AdvancedVideoStudio: React.FC<AdvancedVideoStudioProps> = ({
               type="button"
               onClick={() => toggleSplitMode("vertical")}
               className={`px-2 py-1 rounded-lg text-[10px] font-mono font-semibold border transition-all cursor-pointer flex items-center gap-1 ${
-                splitScreen.enabled && splitScreen.orientation !== "horizontal"
+                splitScreen.enabled &&
+                (splitScreen.compareTarget || "color") === "color" &&
+                splitScreen.orientation !== "horizontal"
                   ? "bg-blue-600 text-white border-blue-400 shadow-[0_0_10px_rgba(37,99,235,0.45)]"
                   : "bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border-zinc-700"
               }`}
@@ -753,7 +769,9 @@ export const AdvancedVideoStudio: React.FC<AdvancedVideoStudioProps> = ({
               type="button"
               onClick={() => toggleSplitMode("horizontal")}
               className={`px-2 py-1 rounded-lg text-[10px] font-mono font-semibold border transition-all cursor-pointer flex items-center gap-1 ${
-                splitScreen.enabled && splitScreen.orientation === "horizontal"
+                splitScreen.enabled &&
+                (splitScreen.compareTarget || "color") === "color" &&
+                splitScreen.orientation === "horizontal"
                   ? "bg-blue-600 text-white border-blue-400 shadow-[0_0_10px_rgba(37,99,235,0.45)]"
                   : "bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border-zinc-700"
               }`}
@@ -764,7 +782,7 @@ export const AdvancedVideoStudio: React.FC<AdvancedVideoStudioProps> = ({
             </button>
           </div>
 
-          {splitScreen.enabled && (
+          {splitScreen.enabled && (splitScreen.compareTarget || "color") === "color" && (
             <div className="pt-1 border-t border-zinc-800/80">
               <StudioSlider
                 label={
@@ -887,10 +905,13 @@ export const AdvancedVideoStudio: React.FC<AdvancedVideoStudioProps> = ({
             <button
               type="button"
               onClick={() =>
-                onUpdateSplitScreen({ enabled: !splitScreen.enabled })
+                onUpdateSplitScreen({
+                  enabled: !(splitScreen.enabled && (splitScreen.compareTarget || "color") === "color"),
+                  compareTarget: "color",
+                })
               }
               className={`px-2 py-1 rounded-md border font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
-                splitScreen.enabled
+                splitScreen.enabled && (splitScreen.compareTarget || "color") === "color"
                   ? "bg-blue-600 text-white border-blue-400"
                   : "bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-zinc-700"
               }`}
@@ -901,7 +922,7 @@ export const AdvancedVideoStudio: React.FC<AdvancedVideoStudioProps> = ({
               ) : (
                 <SplitSquareHorizontal className="w-3 h-3" />
               )}
-              <span>{splitScreen.enabled ? "Split On" : "Split Off"}</span>
+              <span>{splitScreen.enabled && (splitScreen.compareTarget || "color") === "color" ? "Split On" : "Split Off"}</span>
             </button>
           </div>
         </div>

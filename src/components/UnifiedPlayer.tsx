@@ -52,7 +52,6 @@ import {
   TrendingUp,
   SlidersHorizontal,
   Activity,
-  Gauge,
 } from "lucide-react";
 import React, {
   useState,
@@ -214,6 +213,8 @@ import {
   LiquidFlowProgressBar,
   LiquidFlowProgressInfo,
   FastFlowTelemetryInfo,
+  LiquidFlowIcon,
+  FPS_HUD_POSITION_STORAGE_KEY,
 } from "./RealFpsTelemetryHud";
 import RifeExportModal from "./RifeExportModal";
 import { rifeExportQueue, useRifeExportQueue } from "../rifeExportQueue";
@@ -1039,6 +1040,9 @@ export default function UnifiedPlayer({
   } | null>(null);
   const liquidFlowCancelledKeysRef = useRef<Set<string>>(new Set());
   const liquidFlowCompletedPathsRef = useRef<Map<string, string>>(new Map());
+  const rifeBeforeVideoRef = useRef<HTMLVideoElement | null>(null);
+  const rifeBeforeBlobUrlRef = useRef<string | null>(null);
+  const [rifeBeforeReadyTick, setRifeBeforeReadyTick] = useState(0);
   const playbackRateRef = useRef<number>(1);
   const volumeRef = useRef<number>(1);
 
@@ -1261,6 +1265,10 @@ export default function UnifiedPlayer({
             patch.pos !== undefined
               ? Math.max(0.05, Math.min(0.95, patch.pos))
               : prev.pos,
+          compareTarget:
+            patch.compareTarget !== undefined
+              ? patch.compareTarget
+              : prev.compareTarget || "color",
         };
         saveSplitScreenState(next);
         return next;
@@ -1872,11 +1880,12 @@ export default function UnifiedPlayer({
     return () => window.removeEventListener("stitch-player-activity", handleActivity);
   }, []);
 
-  // Dynamic bounds tracking for HUD Clock, Age Clock, Stopwatch, and Growth Chart
+  // Dynamic bounds tracking for HUD Clock, Age Clock, Stopwatch, Growth Chart, and FPS Telemetry
   const [clockBounds, setClockBounds] = useState<OverlayBounds | null>(null);
   const [ageClockBounds, setAgeClockBounds] = useState<OverlayBounds | null>(null);
   const [stopwatchBounds, setStopwatchBounds] = useState<OverlayBounds | null>(null);
   const [growthChartBounds, setGrowthChartBounds] = useState<OverlayBounds | null>(null);
+  const [fpsHudBounds, setFpsHudBounds] = useState<OverlayBounds | null>(null);
   const [isClockMenuOpen, setIsClockMenuOpen] = useState(false);
   const [isAgeClockMenuOpen, setIsAgeClockMenuOpen] = useState(false);
   const [isStopwatchMenuOpen, setIsStopwatchMenuOpen] = useState(false);
@@ -6396,7 +6405,7 @@ export default function UnifiedPlayer({
       }
       if (
         topEl.closest(
-          "button, a, input, select, textarea, label, [role='button'], [data-interactive], [data-picture-mode-ui], [data-picture-mode-trigger], [data-stopwatch-interactive], [data-growth-interactive], .no-drag-stopwatch, .stopwatch-hud, .no-drag-clock, .no-drag-age-clock, .growth-hud, .stitch-force-cursor",
+          "button, a, input, select, textarea, label, [role='button'], [data-interactive], [data-picture-mode-ui], [data-picture-mode-trigger], [data-stopwatch-interactive], [data-growth-interactive], [data-fps-hud], .fps-telemetry-hud, .no-drag-stopwatch, .stopwatch-hud, .no-drag-clock, .no-drag-age-clock, .growth-hud, .stitch-force-cursor",
         )
       ) {
         return false;
@@ -7689,12 +7698,109 @@ export default function UnifiedPlayer({
     liquidFlowFallbackReason,
   ]);
 
+  const isRifeSplitCompareActive = Boolean(
+    activeVideo &&
+      !isPhoto(activeVideo.file as unknown as File) &&
+      liquidFlowApplied &&
+      liquidFlowApplied.videoId === activeVideo.id &&
+      splitScreen.enabled &&
+      splitScreen.compareTarget === "liquidflow",
+  );
+
+  // Sync hidden native source <video> when comparing Before (Native) vs After (RIFE) in split screen
+  useEffect(() => {
+    const beforeEl = rifeBeforeVideoRef.current;
+    if (!isRifeSplitCompareActive || !activeVideo || !beforeEl) {
+      if (beforeEl) {
+        try {
+          beforeEl.pause();
+          beforeEl.removeAttribute("src");
+          beforeEl.load();
+        } catch {}
+      }
+      if (rifeBeforeBlobUrlRef.current) {
+        revokePlayableMediaUrl(rifeBeforeBlobUrlRef.current);
+        rifeBeforeBlobUrlRef.current = null;
+      }
+      return;
+    }
+
+    const nativeUrl = createPlayableMediaUrl(activeVideo.file);
+    if (!nativeUrl) return;
+    if (rifeBeforeBlobUrlRef.current && rifeBeforeBlobUrlRef.current !== nativeUrl) {
+      revokePlayableMediaUrl(rifeBeforeBlobUrlRef.current);
+    }
+    rifeBeforeBlobUrlRef.current = nativeUrl;
+
+    let cancelled = false;
+    const activeEl =
+      activeVideoIndex === 1 ? videoRef1.current : videoRef2.current;
+
+    const syncFromActive = (forceSeek = false) => {
+      if (cancelled || !beforeEl || !activeEl) return;
+      try {
+        beforeEl.playbackRate = activeEl.playbackRate || 1;
+        if (
+          beforeEl.readyState >= 1 &&
+          Number.isFinite(activeEl.currentTime) &&
+          (forceSeek || Math.abs(beforeEl.currentTime - activeEl.currentTime) > 0.08)
+        ) {
+          beforeEl.currentTime = activeEl.currentTime;
+        }
+        if (!activeEl.paused && beforeEl.paused) {
+          beforeEl.play().catch(() => {});
+        } else if (activeEl.paused && !beforeEl.paused) {
+          beforeEl.pause();
+        }
+      } catch {}
+    };
+
+    const onLoadedMeta = () => {
+      syncFromActive(true);
+      setRifeBeforeReadyTick((t) => t + 1);
+    };
+
+    applyMediaCorsForUrl(beforeEl, nativeUrl);
+    beforeEl.muted = true;
+    beforeEl.preload = "auto";
+    beforeEl.src = nativeUrl;
+    beforeEl.addEventListener("loadedmetadata", onLoadedMeta, { once: true });
+    beforeEl.load();
+
+    const onActivePlay = () => syncFromActive(true);
+    const onActivePause = () => syncFromActive(true);
+    const onActiveSeeked = () => syncFromActive(true);
+    const onActiveRateChange = () => syncFromActive(false);
+
+    if (activeEl) {
+      activeEl.addEventListener("play", onActivePlay);
+      activeEl.addEventListener("pause", onActivePause);
+      activeEl.addEventListener("seeked", onActiveSeeked);
+      activeEl.addEventListener("ratechange", onActiveRateChange);
+    }
+
+    const syncTimer = window.setInterval(() => syncFromActive(false), 180);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(syncTimer);
+      beforeEl.removeEventListener("loadedmetadata", onLoadedMeta);
+      if (activeEl) {
+        activeEl.removeEventListener("play", onActivePlay);
+        activeEl.removeEventListener("pause", onActivePause);
+        activeEl.removeEventListener("seeked", onActiveSeeked);
+        activeEl.removeEventListener("ratechange", onActiveRateChange);
+      }
+    };
+  }, [isRifeSplitCompareActive, activeVideo, activeVideoIndex]);
+
   // Clean up object URLs on unmount
   useEffect(() => {
     return () => {
       clearWheelSeekQueue();
       if (objectUrl1Ref.current) revokePlayableMediaUrl(objectUrl1Ref.current);
       if (objectUrl2Ref.current) revokePlayableMediaUrl(objectUrl2Ref.current);
+      if (rifeBeforeBlobUrlRef.current) revokePlayableMediaUrl(rifeBeforeBlobUrlRef.current);
     };
   }, [clearWheelSeekQueue]);
 
@@ -9622,11 +9728,13 @@ export default function UnifiedPlayer({
   const ageClockInTopLeft = isAgeClockOverlayOpen && ageClockBounds?.isOpen && !ageClockBounds.isRightSide && ageClockBounds.top < 220 && ageClockBounds.left < 360;
   const stopwatchInTopLeft = isStopwatchOverlayOpen && stopwatchBounds?.isOpen && !stopwatchBounds.isRightSide && stopwatchBounds.top < 220 && stopwatchBounds.left < 360;
   const growthChartInTopLeft = isGrowthChartOverlayOpen && growthChartBounds?.isOpen && !growthChartBounds.isRightSide && growthChartBounds.top < 260 && growthChartBounds.left < 460;
+  const fpsHudInTopLeft = perfSettings.showRealFps && fpsHudBounds?.isOpen && !fpsHudBounds.isRightSide && fpsHudBounds.top < 64 && fpsHudBounds.left < 560;
 
   // Fallback if bounds are not yet measured on initial mount
   let fallbackClockTopLeft = false;
   let fallbackAgeClockTopLeft = false;
   let fallbackStopwatchTopLeft = false;
+  let fallbackFpsHudTopLeft = false;
   if (isClockOverlayOpen && !clockBounds) {
     try {
       const sc = safeLocalStorage.getItem("stitch_dvr_hud_position");
@@ -9658,6 +9766,15 @@ export default function UnifiedPlayer({
       }
     } catch {}
   }
+  if (perfSettings.showRealFps && !fpsHudBounds) {
+    try {
+      const sf = safeLocalStorage.getItem(FPS_HUD_POSITION_STORAGE_KEY);
+      if (sf) {
+        const p = JSON.parse(sf);
+        if (p.xPercent <= 50 && p.yPercent < 6) fallbackFpsHudTopLeft = true;
+      }
+    } catch {}
+  }
 
   let topOffsetLeftPx = 16;
   if (clockInTopLeft && clockBounds) {
@@ -9677,6 +9794,17 @@ export default function UnifiedPlayer({
   }
   if (growthChartInTopLeft && growthChartBounds) {
     topOffsetLeftPx = Math.max(topOffsetLeftPx, growthChartBounds.bottom + 8);
+  }
+  if (fpsHudInTopLeft && fpsHudBounds) {
+    const vpH =
+      videoViewportRef.current?.clientHeight ||
+      (typeof window !== "undefined" ? window.innerHeight : 720);
+    topOffsetLeftPx = Math.min(
+      Math.max(16, vpH - 56),
+      Math.max(topOffsetLeftPx, fpsHudBounds.bottom + 8),
+    );
+  } else if (fallbackFpsHudTopLeft) {
+    topOffsetLeftPx = Math.max(topOffsetLeftPx, 280);
   }
 
   let leftOffsetLeftPx = 16;
@@ -10498,7 +10626,7 @@ export default function UnifiedPlayer({
           if (
             target &&
             target.closest(
-              "button, input, select, textarea, label, [data-interactive], [data-picture-mode-ui], [data-picture-mode-trigger], [data-stopwatch-interactive], [data-growth-interactive], .no-drag-stopwatch, .stopwatch-hud, .group\\/stopwatch, .no-drag-clock, .group\\/clock, .no-drag-age-clock, .group\\/ageclock, .growth-hud, .group\\/growth"
+              "button, input, select, textarea, label, [data-interactive], [data-picture-mode-ui], [data-picture-mode-trigger], [data-stopwatch-interactive], [data-growth-interactive], [data-fps-hud], .fps-telemetry-hud, .no-drag-stopwatch, .stopwatch-hud, .group\\/stopwatch, .no-drag-clock, .group\\/clock, .no-drag-age-clock, .group\\/ageclock, .growth-hud, .group\\/growth"
             )
           ) {
             return;
@@ -10682,7 +10810,6 @@ export default function UnifiedPlayer({
                 style={{
                   transform: mediaTransform,
                   clipPath: activeClipPath,
-                  willChange: isAnyFullscreen ? "transform" : undefined,
                   backfaceVisibility: "hidden",
                   userSelect: "none",
                   WebkitUserSelect: "none",
@@ -10712,7 +10839,7 @@ export default function UnifiedPlayer({
                   style={{
                     transform: mediaTransform,
                     clipPath: activeClipPath,
-                    willChange: isPlaying || isAnyFullscreen ? "transform" : undefined,
+                    willChange: isPlaying ? "transform" : undefined,
                     backfaceVisibility: "hidden",
                     userSelect: "none",
                     WebkitUserSelect: "none",
@@ -10749,7 +10876,7 @@ export default function UnifiedPlayer({
                   style={{
                     transform: mediaTransform,
                     clipPath: activeClipPath,
-                    willChange: isPlaying || isAnyFullscreen ? "transform" : undefined,
+                    willChange: isPlaying ? "transform" : undefined,
                     backfaceVisibility: "hidden",
                     userSelect: "none",
                     WebkitUserSelect: "none",
@@ -10783,10 +10910,45 @@ export default function UnifiedPlayer({
               </div>
             )}
 
+            {/* Hidden Native Source <video> for Before/After RIFE Split Comparison */}
+            {!isActivePhoto && isRifeSplitCompareActive && (
+              <video
+                ref={rifeBeforeVideoRef}
+                muted
+                playsInline
+                preload="auto"
+                aria-hidden="true"
+                style={{
+                  position: "absolute",
+                  width: "1px",
+                  height: "1px",
+                  opacity: 0.001,
+                  pointerEvents: "none",
+                  zIndex: 0,
+                }}
+              />
+            )}
+
             {/* Real-Time GPU WebGL2 Fragment Shader Canvas Overlay */}
             {!missingFileError && !codecWarning && (
               <WebGLVideoCanvas
                 sourceElement={activeMediaEl}
+                beforeSourceElement={
+                  isRifeSplitCompareActive && rifeBeforeReadyTick >= 0
+                    ? rifeBeforeVideoRef.current
+                    : null
+                }
+                afterSplitLabel={
+                  perfSettings.liquidFlowEnabled
+                    ? perfSettings.liquidFlowMethod === "rife"
+                      ? liquidFlowApplied && liquidFlowApplied.videoId === activeVideo.id
+                        ? `After (RIFE ${liquidFlowApplied.targetFps}Hz)`
+                        : "After (RIFE Standby)"
+                      : effectiveLiquidFlowFps
+                        ? `After (Flow ${effectiveLiquidFlowFps}Hz)`
+                        : "After (Fast Flow)"
+                    : "After (LiquidFlow Off)"
+                }
                 isPhoto={isActivePhoto}
                 isPlaying={isPlaying}
                 mediaKey={`${activeVideo.id}_${activeVideoIndex}_${isActivePhoto ? "img" : "vid"}`}
@@ -11233,7 +11395,7 @@ export default function UnifiedPlayer({
               }`}
               title="LiquidFlow Motion Controls & RIFE Video Export"
             >
-              <Gauge className={`w-4 h-4 ${perfSettings.liquidFlowEnabled ? "text-white" : "text-blue-400"}`} />
+              <LiquidFlowIcon className={`w-4 h-4 ${perfSettings.liquidFlowEnabled ? "text-white" : "text-blue-400"}`} />
               <span className="text-[11px] font-mono font-semibold hidden sm:inline tabular-nums">
                 {perfSettings.liquidFlowEnabled
                   ? `${perfSettings.liquidFlowMethod === "rife" ? "RIFE" : "Flow"}${effectiveLiquidFlowFps ? ` ${effectiveLiquidFlowFps}Hz` : ""}`
@@ -11250,7 +11412,7 @@ export default function UnifiedPlayer({
                 <div className="flex items-start justify-between gap-2 border-b border-zinc-800/80 pb-2.5">
                   <div>
                     <div className="text-xs font-semibold text-white flex items-center gap-1.5">
-                      <Gauge className="w-3.5 h-3.5 text-blue-400" />
+                      <LiquidFlowIcon className="w-3.5 h-3.5 text-blue-400" />
                       <span>LiquidFlow</span>
                     </div>
                     <p className="text-[10px] text-zinc-400 mt-0.5">
@@ -11456,7 +11618,7 @@ export default function UnifiedPlayer({
                   }}
                   className="w-full py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                 >
-                  <Gauge className="w-3.5 h-3.5" />
+                  <LiquidFlowIcon className="w-3.5 h-3.5" />
                   <span>Export / Save RIFE Video...</span>
                 </button>
 
@@ -11519,7 +11681,11 @@ export default function UnifiedPlayer({
           isPlaying={isPlaying}
           isPhoto={Boolean(activeVideo && isPhoto(activeVideo.file as unknown as File))}
           hasActiveMedia={Boolean(activeVideo)}
+          liquidFlowEnabled={perfSettings.liquidFlowEnabled}
           liquidFlowMethod={perfSettings.liquidFlowMethod}
+          targetFrameRatePreset={perfSettings.targetFrameRatePreset}
+          customTargetFps={perfSettings.customTargetFps}
+          detectedRefreshRateHz={detectedRefreshRateHz}
           fastFlowStats={fastFlowStats}
           liquidFlowAppliedHz={
             liquidFlowApplied && activeVideo && liquidFlowApplied.videoId === activeVideo.id
@@ -11537,8 +11703,31 @@ export default function UnifiedPlayer({
               : null
           }
           liquidFlowFallbackReason={liquidFlowFallbackReason}
-          topOffsetPx={topOffsetLeftPx + 42}
-          leftOffsetPx={leftOffsetLeftPx}
+          splitScreen={splitScreen}
+          onToggleLiquidFlow={(nextEnabled) => {
+            savePerformanceSettings({ liquidFlowEnabled: nextEnabled });
+            reportDiagnostic(
+              "INFO",
+              "LIQUIDFLOW",
+              `[LIQUIDFLOW-TOGGLE] ${nextEnabled ? "Enabled" : "Disabled"} via FPS HUD (${perfSettings.liquidFlowMethod === "rife" ? "RIFE Vulkan" : "Fast Optical Flow"})`,
+            );
+          }}
+          onSelectLiquidFlowMethod={(method) => {
+            savePerformanceSettings({
+              liquidFlowMethod: method,
+              liquidFlowEnabled: true,
+            });
+            reportDiagnostic(
+              "INFO",
+              "LIQUIDFLOW",
+              `[LIQUIDFLOW-MODE] Switched player mode via FPS HUD to ${method === "rife" ? "RIFE (Vulkan)" : "Fast Optical Flow"}`,
+            );
+          }}
+          onSelectTargetFpsPreset={(preset) => {
+            savePerformanceSettings({ targetFrameRatePreset: preset });
+          }}
+          onUpdateSplitScreen={handleUpdateSplitScreen}
+          onBoundsChange={setFpsHudBounds}
         />
 
         <LiquidFlowProgressBar
@@ -12362,17 +12551,19 @@ export default function UnifiedPlayer({
         />
 
         {(() => {
-          // Actively move down buttons if Clock, Age Clock, Stopwatch, or Growth Chart are placed in top-right
+          // Actively move down buttons if Clock, Age Clock, Stopwatch, Growth Chart, or FPS HUD are placed in top-right
           const clockInTopRight = isClockOverlayOpen && clockBounds?.isOpen && clockBounds.isRightSide && clockBounds.top < 160 && clockBounds.right < 280;
           const ageClockInTopRight = isAgeClockOverlayOpen && ageClockBounds?.isOpen && ageClockBounds.isRightSide && ageClockBounds.top < 160 && ageClockBounds.right < 280;
           const stopwatchInTopRight = isStopwatchOverlayOpen && stopwatchBounds?.isOpen && stopwatchBounds.isRightSide && stopwatchBounds.top < 160 && stopwatchBounds.right < 280;
           const growthChartInTopRight = isGrowthChartOverlayOpen && growthChartBounds?.isOpen && growthChartBounds.isRightSide && growthChartBounds.top < 260 && growthChartBounds.right < 420;
+          const fpsHudInTopRight = perfSettings.showRealFps && fpsHudBounds?.isOpen && fpsHudBounds.isRightSide && fpsHudBounds.top < 64 && fpsHudBounds.right < 420;
 
           // LocalStorage fallback for initial mount before measurement
           let fallbackClockTopRight = false;
           let fallbackAgeClockTopRight = false;
           let fallbackStopwatchTopRight = false;
           let fallbackGrowthChartTopRight = false;
+          let fallbackFpsHudTopRight = false;
           if (!clockBounds && isClockOverlayOpen) {
             try {
               const sc = safeLocalStorage.getItem("stitch_dvr_hud_position");
@@ -12409,6 +12600,15 @@ export default function UnifiedPlayer({
               }
             } catch {}
           }
+          if (!fpsHudBounds && perfSettings.showRealFps) {
+            try {
+              const sf = safeLocalStorage.getItem(FPS_HUD_POSITION_STORAGE_KEY);
+              if (sf) {
+                const p = JSON.parse(sf);
+                if (p.xPercent > 50 && p.yPercent < 6) fallbackFpsHudTopRight = true;
+              }
+            } catch {}
+          }
 
           let topOffsetPx = 16;
           if (clockInTopRight && clockBounds) {
@@ -12433,6 +12633,18 @@ export default function UnifiedPlayer({
             topOffsetPx = Math.max(topOffsetPx, growthChartBounds.bottom + 8);
           } else if (fallbackGrowthChartTopRight) {
             topOffsetPx = Math.max(topOffsetPx, 220);
+          }
+
+          if (fpsHudInTopRight && fpsHudBounds) {
+            const vpH =
+              videoViewportRef.current?.clientHeight ||
+              (typeof window !== "undefined" ? window.innerHeight : 720);
+            topOffsetPx = Math.min(
+              Math.max(16, vpH - 56),
+              Math.max(topOffsetPx, fpsHudBounds.bottom + 8),
+            );
+          } else if (fallbackFpsHudTopRight) {
+            topOffsetPx = Math.max(topOffsetPx, 280);
           }
 
           const topOffset = `${topOffsetPx}px`;
