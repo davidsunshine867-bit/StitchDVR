@@ -176,6 +176,25 @@ import {
 export default function App() {
   const { displayVersion: appDisplayVersion } = useAppVersion();
   const rifeQueueSnapshot = useRifeExportQueue();
+  const [liveLiquidFlowStatus, setLiveLiquidFlowStatus] = useState<{
+    job: { percent: number; stage: string; targetFps: number; message?: string } | null;
+    dismissed: boolean;
+  }>({ job: null, dismissed: false });
+
+  useEffect(() => {
+    const onLiveStatus = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail) {
+        setLiveLiquidFlowStatus({
+          job: detail.job || null,
+          dismissed: Boolean(detail.dismissed),
+        });
+      }
+    };
+    window.addEventListener("stitch-liquidflow-live-status", onLiveStatus);
+    return () =>
+      window.removeEventListener("stitch-liquidflow-live-status", onLiveStatus);
+  }, []);
 
   const isMobileDevice = useMemo(() => {
     if (typeof window === "undefined") return false;
@@ -6865,6 +6884,24 @@ export default function App() {
                   <Loader2 className="w-3 h-3 animate-spin text-amber-500" />
                   <span>Scanning Folder...</span>
                 </div>
+              )}
+              {liveLiquidFlowStatus.job && liveLiquidFlowStatus.dismissed && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    window.dispatchEvent(new CustomEvent("stitch-reopen-liquidflow-progress"))
+                  }
+                  className="flex items-center gap-2 text-xs font-mono px-2.5 py-1 rounded-lg border bg-blue-950/80 hover:bg-blue-900/80 border-blue-500/70 text-blue-100 transition-colors cursor-pointer shrink-0 tabular-nums shadow-[0_0_12px_rgba(37,99,235,0.35)]"
+                  title="LiquidFlow RIFE synthesis active — click to open progress window"
+                >
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400 shrink-0" />
+                  <span>
+                    LiquidFlow: {Math.round(liveLiquidFlowStatus.job.percent)}% ({liveLiquidFlowStatus.job.stage})
+                  </span>
+                  <span className="text-[10px] text-blue-300 underline underline-offset-2">
+                    Open
+                  </span>
+                </button>
               )}
               {rifeQueueSnapshot.items.length > 0 && (() => {
                 const pendingCount = rifeQueueSnapshot.activeCount + rifeQueueSnapshot.queuedCount;

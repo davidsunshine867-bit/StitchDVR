@@ -71,6 +71,7 @@ export interface SplitScreenState {
   orientation: SplitOrientation; // 'vertical' = Left|Right divider, 'horizontal' = Top/Bottom divider
   pos: number; // 0.05 .. 0.95 (default 0.5)
   compareTarget?: SplitCompareTarget; // 'color' = Original vs Color Adjusted; 'liquidflow' = Native FPS vs LiquidFlow
+  splitSwapped?: boolean; // false = Before left/top | After right/bottom; true = swapped
 }
 
 export const DEFAULT_SPLIT_SCREEN_STATE: SplitScreenState = {
@@ -78,6 +79,7 @@ export const DEFAULT_SPLIT_SCREEN_STATE: SplitScreenState = {
   orientation: "vertical",
   pos: 0.5,
   compareTarget: "color",
+  splitSwapped: false,
 };
 
 export type BuiltInFactoryKey =
@@ -379,6 +381,7 @@ export function loadSplitScreenState(): SplitScreenState {
               ? Math.max(0.05, Math.min(0.95, parsed.pos))
               : 0.5,
           compareTarget: parsed.compareTarget === "liquidflow" ? "liquidflow" : "color",
+          splitSwapped: Boolean(parsed.splitSwapped),
         };
       }
     }
@@ -397,6 +400,7 @@ export function saveSplitScreenState(state: SplitScreenState): void {
         orientation: state.orientation === "horizontal" ? "horizontal" : "vertical",
         pos: Math.max(0.05, Math.min(0.95, state.pos)),
         compareTarget: state.compareTarget === "liquidflow" ? "liquidflow" : "color",
+        splitSwapped: Boolean(state.splitSwapped),
       }),
     );
   } catch {
