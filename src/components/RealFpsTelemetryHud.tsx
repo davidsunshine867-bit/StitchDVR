@@ -5,8 +5,6 @@ import {
   ChevronUp,
   Move,
   RotateCcw,
-  SplitSquareHorizontal,
-  SplitSquareVertical,
   X,
 } from "lucide-react";
 import {
@@ -15,15 +13,9 @@ import {
   formatEstimatedCompletionText,
   updateProgressEtaEstimate,
 } from "../rifeExportQueue";
-import {
-  LiquidFlowMethod,
-  TARGET_FPS_PRESETS,
-  TargetFrameRatePreset,
-} from "../performanceSettings";
-import { SplitScreenState } from "../videoAdjustments";
+import { LiquidFlowMethod } from "../performanceSettings";
 import { OverlayBounds } from "./DateTimeHudOverlay";
 import { safeLocalStorage } from "../utils";
-import { isTauriEnvironment } from "../tauriWindowUtils";
 
 export const LiquidFlowIcon: React.FC<{ className?: string }> = ({
   className = "w-4 h-4",
@@ -98,16 +90,8 @@ export interface RealFpsTelemetryHudProps {
   isPlaying: boolean;
   isPhoto: boolean;
   hasActiveMedia: boolean;
-  /** Whether LiquidFlow synthesis is enabled globally */
-  liquidFlowEnabled?: boolean;
   /** Active LiquidFlow method selected by user */
   liquidFlowMethod?: LiquidFlowMethod;
-  /** Selected FPS preset in performance settings */
-  targetFrameRatePreset?: TargetFrameRatePreset;
-  /** Custom FPS value if custom preset is active */
-  customTargetFps?: number;
-  /** Detected monitor refresh rate Hz */
-  detectedRefreshRateHz?: number | null;
   /** Live Fast Optical Flow runtime stats when WebGL optical flow is running */
   fastFlowStats?: FastFlowTelemetryInfo | null;
   /** Non-null ONLY when a synthesized RIFE LiquidFlow clip is actively loaded on the <video> element */
@@ -118,13 +102,6 @@ export interface RealFpsTelemetryHudProps {
   liquidFlowJob?: LiquidFlowProgressInfo | null;
   /** Error/fallback note if LiquidFlow fell back to native */
   liquidFlowFallbackReason?: string | null;
-  /** Split screen state for Before/After comparison */
-  splitScreen?: SplitScreenState;
-  /** Callbacks to control LiquidFlow & Before/After split from HUD */
-  onToggleLiquidFlow?: (enabled: boolean) => void;
-  onSelectLiquidFlowMethod?: (method: LiquidFlowMethod) => void;
-  onSelectTargetFpsPreset?: (preset: TargetFrameRatePreset) => void;
-  onUpdateSplitScreen?: (patch: Partial<SplitScreenState>) => void;
   /** Bounds callback so player toolbars automatically move out of the way */
   onBoundsChange?: (bounds: OverlayBounds | null) => void;
 }
@@ -138,7 +115,11 @@ interface FpsSample {
 const ROLLING_WINDOW_MS = 750;
 const GRAPH_HISTORY_LEN = 64;
 export const FPS_HUD_POSITION_STORAGE_KEY = "stitch_dvr_fps_hud_position";
+export const FPS_HUD_SIZE_STORAGE_KEY = "stitch_dvr_fps_hud_size";
+export const PROGRESS_HUD_POSITION_STORAGE_KEY = "stitch_dvr_progress_hud_position";
+
 const DEFAULT_FPS_HUD_POSITION = { xPercent: 1.5, yPercent: 9 };
+const DEFAULT_FPS_HUD_SIZE = { width: 348, height: 186 };
 
 export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
   enabled,
@@ -146,21 +127,12 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
   isPlaying,
   isPhoto,
   hasActiveMedia,
-  liquidFlowEnabled = false,
   liquidFlowMethod = "fast",
-  targetFrameRatePreset = "match-monitor",
-  customTargetFps = 120,
-  detectedRefreshRateHz = null,
   fastFlowStats = null,
   liquidFlowAppliedHz,
   liquidFlowTargetHz,
   liquidFlowJob,
   liquidFlowFallbackReason,
-  splitScreen,
-  onToggleLiquidFlow,
-  onSelectLiquidFlowMethod,
-  onSelectTargetFpsPreset,
-  onUpdateSplitScreen,
   onBoundsChange,
 }) => {
   const [videoFpsText, setVideoFpsText] = useState<string>("--");
@@ -188,9 +160,34 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
     return DEFAULT_FPS_HUD_POSITION;
   });
 
-  const [hudDims, setHudDims] = useState<{ w: number; h: number }>({ w: 348, h: 240 });
+  const [size, setSize] = useState<{ width: number; height: number }>(() => {
+    const saved = safeLocalStorage.getItem(FPS_HUD_SIZE_STORAGE_KEY);
+    try {
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (
+          typeof parsed.width === "number" &&
+          Number.isFinite(parsed.width) &&
+          typeof parsed.height === "number" &&
+          Number.isFinite(parsed.height)
+        ) {
+          return {
+            width: Math.max(264, Math.min(780, parsed.width)),
+            height: Math.max(150, Math.min(540, parsed.height)),
+          };
+        }
+      }
+    } catch {}
+    return DEFAULT_FPS_HUD_SIZE;
+  });
+
+  const [hudDims, setHudDims] = useState<{ w: number; h: number }>({
+    w: size.width,
+    h: showGraph ? size.height : 42,
+  });
   const containerRef = useRef<HTMLDivElement | null>(null);
   const isDraggingRef = useRef(false);
+  const isResizingRef = useRef(false);
 
   const videoSampleTimesRef = useRef<number[]>([]);
   const lastVideoFrameTimeRef = useRef<number>(0);
@@ -202,6 +199,10 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
   useEffect(() => {
     safeLocalStorage.setItem(FPS_HUD_POSITION_STORAGE_KEY, JSON.stringify(position));
   }, [position]);
+
+  useEffect(() => {
+    safeLocalStorage.setItem(FPS_HUD_SIZE_STORAGE_KEY, JSON.stringify(size));
+  }, [size]);
 
   const reportBounds = useCallback(() => {
     if (!enabled || !containerRef.current) {
@@ -249,7 +250,7 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
       if (ro) ro.disconnect();
       window.removeEventListener("resize", reportBounds);
     };
-  }, [enabled, reportBounds, position, showGraph, splitScreen?.enabled, splitScreen?.compareTarget, liquidFlowEnabled, liquidFlowMethod, onBoundsChange]);
+  }, [enabled, reportBounds, position, size, showGraph, onBoundsChange]);
 
   const handleMouseDown = (e: React.MouseEvent) => {
     const target = e.target as HTMLElement | null;
@@ -293,6 +294,50 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
       reportBounds();
     };
 
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+  };
+
+  const handleResizeStart = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const el = containerRef.current;
+    const parent = el?.parentElement;
+    if (!el || !parent) return;
+
+    isResizingRef.current = true;
+    const parentRect = parent.getBoundingClientRect();
+    const elemRect = el.getBoundingClientRect();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startW = elemRect.width;
+    const startH = elemRect.height;
+
+    const availW = Math.max(264, parentRect.right - elemRect.left - 8);
+    const availH = Math.max(150, parentRect.bottom - elemRect.top - 8);
+
+    const onMouseMove = (moveEvent: MouseEvent) => {
+      if (!isResizingRef.current) return;
+      const nextW = Math.round(
+        Math.max(264, Math.min(Math.min(780, availW), startW + (moveEvent.clientX - startX))),
+      );
+      const nextH = showGraph
+        ? Math.round(
+            Math.max(150, Math.min(Math.min(540, availH), startH + (moveEvent.clientY - startY))),
+          )
+        : size.height;
+      setSize({ width: nextW, height: nextH });
+    };
+
+    const onMouseUp = () => {
+      isResizingRef.current = false;
+      document.body.style.cursor = "";
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+      reportBounds();
+    };
+
+    document.body.style.cursor = "nwse-resize";
     window.addEventListener("mousemove", onMouseMove);
     window.addEventListener("mouseup", onMouseUp);
   };
@@ -562,9 +607,9 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
     activeOutFps !== null &&
     activeOutFps < Math.floor(targetRefHz * 0.88);
 
-  // Compute SVG chart geometry
-  const chartW = 310;
-  const chartH = 52;
+  // Adaptive SVG geometry sized to match container width & height
+  const chartW = Math.max(200, Math.round(size.width - 24));
+  const chartH = showGraph ? Math.max(54, Math.round(size.height - 102)) : 54;
   const maxY = Math.max(
     60,
     targetRefHz * 1.12,
@@ -580,7 +625,7 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
       const val = getter(history[i]);
       if (val === null) continue;
       const x = (i / (GRAPH_HISTORY_LEN - 1)) * chartW;
-      const y = chartH - Math.max(0, Math.min(1, val / maxY)) * (chartH - 6) - 3;
+      const y = chartH - Math.max(0, Math.min(1, val / maxY)) * (chartH - 8) - 4;
       pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
     }
     return pts.join(" ");
@@ -590,35 +635,15 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
   const flowLine = buildPolyline((s) => s.flowFps);
   const displayLine = buildPolyline((s) => s.displayFps);
   const targetY =
-    chartH - Math.max(0, Math.min(1, targetRefHz / maxY)) * (chartH - 6) - 3;
+    chartH - Math.max(0, Math.min(1, targetRefHz / maxY)) * (chartH - 8) - 4;
 
-  const isLiquidFlowSplitActive = Boolean(
-    splitScreen?.enabled && splitScreen.compareTarget === "liquidflow",
-  );
-
-  const toggleLiquidFlowSplit = (orientation: "vertical" | "horizontal") => {
-    if (!onUpdateSplitScreen) return;
-    if (
-      splitScreen?.enabled &&
-      splitScreen.compareTarget === "liquidflow" &&
-      splitScreen.orientation === orientation
-    ) {
-      onUpdateSplitScreen({ enabled: false });
-    } else {
-      onUpdateSplitScreen({
-        enabled: true,
-        orientation,
-        compareTarget: "liquidflow",
-      });
-    }
-  };
-
-  const isDesktop = isTauriEnvironment();
-  const fpsPresets = TARGET_FPS_PRESETS.filter((p) => p.value !== "custom");
-  const isCustomFpsActive = targetFrameRatePreset === "custom";
-  const isMovedFromDefault =
+  const isMovedOrResized =
     Math.abs(position.xPercent - DEFAULT_FPS_HUD_POSITION.xPercent) > 0.4 ||
-    Math.abs(position.yPercent - DEFAULT_FPS_HUD_POSITION.yPercent) > 0.4;
+    Math.abs(position.yPercent - DEFAULT_FPS_HUD_POSITION.yPercent) > 0.4 ||
+    Math.abs(size.width - DEFAULT_FPS_HUD_SIZE.width) > 4 ||
+    Math.abs(size.height - DEFAULT_FPS_HUD_SIZE.height) > 4;
+
+  const isWideLayout = size.width >= 430;
 
   return (
     <div
@@ -628,22 +653,27 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       onMouseDown={handleMouseDown}
-      className="fps-telemetry-hud absolute z-[140] select-none cursor-move rounded-xl bg-black/84 border border-zinc-800/95 backdrop-blur-md text-xs font-mono tabular-nums text-zinc-200 shadow-2xl overflow-hidden max-w-[calc(100%-16px)]"
+      className="fps-telemetry-hud absolute z-[140] select-none cursor-move rounded-xl bg-black/84 border border-zinc-800/95 backdrop-blur-md text-xs font-mono tabular-nums text-zinc-200 shadow-2xl overflow-hidden flex flex-col max-w-[calc(100%-16px)] max-h-[calc(100%-16px)]"
       style={{
         left: `max(8px, min(${position.xPercent}%, calc(100% - ${Math.ceil(hudDims.w) + 8}px)))`,
         top: `max(8px, min(${position.yPercent}%, calc(100% - ${Math.ceil(hudDims.h) + 8}px)))`,
-        width: showGraph ? "348px" : undefined,
+        width: `${size.width}px`,
+        height: showGraph ? `${size.height}px` : "auto",
       }}
     >
-      {/* Top Primary Readout Row (Drag handle across bar) */}
-      <div className="flex items-center justify-between gap-2 px-3 py-1.5">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+      {/* Top Primary Readout Row (Drag handle) */}
+      <div className="flex items-center justify-between gap-2 px-3 py-1.5 shrink-0">
+        <div
+          className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0 ${
+            isWideLayout ? "text-xs" : "text-[11px]"
+          }`}
+        >
           <Move
             className="w-3 h-3 text-zinc-500 shrink-0"
             aria-hidden="true"
           />
           <span
-            className="text-zinc-400"
+            className="text-zinc-400 whitespace-nowrap"
             title="Actual decoded video frames delivered to screen per second"
           >
             VIDEO:{" "}
@@ -669,7 +699,7 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
           </span>
 
           <span
-            className="text-zinc-400"
+            className="text-zinc-400 whitespace-nowrap"
             title="Monitor / Windows UI compositor refresh rate (runs at panel Hz even when video is paused)"
           >
             DISPLAY:{" "}
@@ -685,7 +715,7 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
           {/* Honest LiquidFlow / Generated Readout */}
           {isFastFlowActive ? (
             <span
-              className={`font-semibold flex items-center gap-1 ${
+              className={`font-semibold flex items-center gap-1 whitespace-nowrap ${
                 laggingTarget ? "text-amber-300" : "text-blue-300"
               }`}
               title="Fast Optical Flow is synthesizing intermediate GPU frames in real time"
@@ -700,7 +730,7 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
             </span>
           ) : isRifeSynthesizedActive ? (
             <span
-              className={`font-semibold flex items-center gap-1 ${
+              className={`font-semibold flex items-center gap-1 whitespace-nowrap ${
                 laggingTarget ? "text-amber-300" : "text-emerald-300"
               }`}
               title="RIFE Vulkan synthesized clip is loaded and playing"
@@ -715,17 +745,15 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
             </span>
           ) : liquidFlowJob ? (
             <span
-              className="text-blue-300 font-semibold flex items-center gap-1"
+              className="text-blue-300 font-semibold flex items-center gap-1 whitespace-nowrap"
               title={liquidFlowJob.message || "Rendering RIFE Vulkan intermediate frames"}
             >
               <LiquidFlowIcon className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-              <span>
-                RIFE: {Math.round(liquidFlowJob.percent)}%
-              </span>
+              <span>RIFE: {Math.round(liquidFlowJob.percent)}%</span>
             </span>
           ) : (
             <span
-              className="text-zinc-400 font-medium flex items-center gap-1"
+              className="text-zinc-400 font-medium flex items-center gap-1 whitespace-nowrap"
               title={
                 liquidFlowFallbackReason ||
                 "Playing original un-interpolated source frames"
@@ -744,12 +772,15 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
         </div>
 
         <div className="flex items-center gap-1 shrink-0 no-drag-fps">
-          {isMovedFromDefault && (
+          {isMovedOrResized && (
             <button
               type="button"
-              onClick={() => setPosition(DEFAULT_FPS_HUD_POSITION)}
+              onClick={() => {
+                setPosition(DEFAULT_FPS_HUD_POSITION);
+                setSize(DEFAULT_FPS_HUD_SIZE);
+              }}
               className="p-1 rounded hover:bg-zinc-800 text-zinc-500 hover:text-zinc-200 transition-colors cursor-pointer"
-              title="Reset FPS HUD position"
+              title="Reset FPS HUD position and size"
             >
               <RotateCcw className="w-3 h-3" />
             </button>
@@ -758,7 +789,7 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
             type="button"
             onClick={() => setShowGraph((v) => !v)}
             className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-white transition-colors cursor-pointer"
-            title={showGraph ? "Collapse Graph & Controls" : "Expand Graph & LiquidFlow Controls"}
+            title={showGraph ? "Hide FPS Graph" : "Show FPS Graph"}
           >
             {showGraph ? (
               <ChevronUp className="w-3.5 h-3.5" />
@@ -769,51 +800,70 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
         </div>
       </div>
 
-      {/* Live Rolling FPS Graph + Split-Screen & LiquidFlow Quick Controls */}
+      {/* Adaptive Live Rolling FPS Graph */}
       {showGraph && (
-        <div className="px-3 pb-2.5 pt-1.5 border-t border-zinc-800/80 bg-zinc-950/75 space-y-2">
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[10px] text-zinc-400">
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <span className="flex items-center gap-1">
-                  <span className="w-2 h-0.5 bg-emerald-400 inline-block" />
-                  Video FPS
+        <div className="flex-1 min-h-0 flex flex-col justify-between px-3 pb-2.5 pt-1.5 border-t border-zinc-800/80 bg-zinc-950/75 gap-1.5">
+          <div className="flex items-center justify-between text-[10px] text-zinc-400 shrink-0 gap-2">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <span className="flex items-center gap-1 whitespace-nowrap">
+                <span className="w-2 h-0.5 bg-emerald-400 inline-block" />
+                Video FPS
+              </span>
+              {flowLine && (
+                <span className="flex items-center gap-1 text-indigo-300 whitespace-nowrap">
+                  <span className="w-2 h-0.5 bg-indigo-400 inline-block" />
+                  Flow FPS
                 </span>
-                {flowLine && (
-                  <span className="flex items-center gap-1 text-indigo-300">
-                    <span className="w-2 h-0.5 bg-indigo-400 inline-block" />
-                    Flow FPS
-                  </span>
-                )}
-                <span className="flex items-center gap-1">
-                  <span className="w-2 h-0.5 bg-sky-400/60 inline-block" />
-                  Display Hz
+              )}
+              <span className="flex items-center gap-1 whitespace-nowrap">
+                <span className="w-2 h-0.5 bg-sky-400/60 inline-block" />
+                Display Hz
+              </span>
+              {liquidFlowTargetHz && (
+                <span className="flex items-center gap-1 text-blue-300 whitespace-nowrap">
+                  <span className="w-2 border-t border-dashed border-blue-400 inline-block" />
+                  Target {liquidFlowTargetHz}
                 </span>
-                {liquidFlowTargetHz && (
-                  <span className="flex items-center gap-1 text-blue-300">
-                    <span className="w-2 border-t border-dashed border-blue-400 inline-block" />
-                    Target {liquidFlowTargetHz}
-                  </span>
-                )}
-              </div>
-              <span className="text-zinc-500">15s</span>
+              )}
             </div>
+            <span className="text-zinc-500 shrink-0">15s</span>
+          </div>
 
+          <div className="flex-1 min-h-[48px] w-full rounded bg-zinc-900/70 border border-zinc-800/80 overflow-hidden relative">
             <svg
-              width={chartW}
-              height={chartH}
               viewBox={`0 0 ${chartW} ${chartH}`}
-              className="w-full h-[52px] rounded bg-zinc-900/70 border border-zinc-800/80 block"
+              preserveAspectRatio="none"
+              className="w-full h-full block"
             >
-              {/* Mid & Target Reference Lines */}
+              {/* Grid lines adapt vertically when resized taller */}
               <line
                 x1={0}
                 x2={chartW}
-                y1={chartH / 2}
-                y2={chartH / 2}
+                y1={chartH * 0.5}
+                y2={chartH * 0.5}
                 stroke="rgba(255,255,255,0.06)"
                 strokeWidth={1}
               />
+              {chartH >= 96 && (
+                <>
+                  <line
+                    x1={0}
+                    x2={chartW}
+                    y1={chartH * 0.25}
+                    y2={chartH * 0.25}
+                    stroke="rgba(255,255,255,0.04)"
+                    strokeWidth={1}
+                  />
+                  <line
+                    x1={0}
+                    x2={chartW}
+                    y1={chartH * 0.75}
+                    y2={chartH * 0.75}
+                    stroke="rgba(255,255,255,0.04)"
+                    strokeWidth={1}
+                  />
+                </>
+              )}
               {liquidFlowTargetHz && (
                 <line
                   x1={0}
@@ -836,7 +886,13 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
               {videoLine && (
                 <polyline
                   fill="none"
-                  stroke={hittingTarget && isRifeSynthesizedActive ? "#34d399" : laggingTarget && isRifeSynthesizedActive ? "#fbbf24" : "#10b981"}
+                  stroke={
+                    hittingTarget && isRifeSynthesizedActive
+                      ? "#34d399"
+                      : laggingTarget && isRifeSynthesizedActive
+                        ? "#fbbf24"
+                        : "#10b981"
+                  }
                   strokeWidth={2}
                   strokeLinejoin="round"
                   strokeLinecap="round"
@@ -854,8 +910,10 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
                 />
               )}
             </svg>
+          </div>
 
-            <div className="flex items-center justify-between text-[10px] text-zinc-400">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[10px] text-zinc-400 pr-4 shrink-0">
+            <div className="flex items-center gap-3">
               <span>
                 Min:{" "}
                 <strong className="text-zinc-200">
@@ -874,211 +932,36 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
                   {stats.max !== null ? `${stats.max}` : "--"}
                 </strong>
               </span>
-              <span className="text-zinc-500">
-                {isFastFlowActive
-                  ? hittingTarget
-                    ? "Fast Flow Locked"
-                    : "Fast Flow Active"
-                  : isRifeSynthesizedActive
-                    ? hittingTarget
-                      ? "Target Locked"
-                      : isPlaying
-                        ? "Below Target"
-                        : "RIFE Ready"
-                    : "UI Draw ≠ Video FPS"}
-              </span>
             </div>
-          </div>
-
-          {/* Interactive Bottom Controls: Before/After Split Screen + LiquidFlow + Target FPS */}
-          <div className="no-drag-fps pt-2 border-t border-zinc-800/80 space-y-2 font-sans cursor-default">
-            {/* Before / After Split Screen Row */}
-            {onUpdateSplitScreen && (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
-                    Before / After Split
-                  </span>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => onUpdateSplitScreen({ enabled: false })}
-                      className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-                        !isLiquidFlowSplitActive
-                          ? "bg-zinc-800 text-zinc-100 border-zinc-600"
-                          : "bg-zinc-900 hover:bg-zinc-800 text-zinc-400 border-zinc-800"
-                      }`}
-                      title="Disable LiquidFlow Before/After split screen"
-                    >
-                      Off
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => toggleLiquidFlowSplit("vertical")}
-                      className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold border transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap ${
-                        isLiquidFlowSplitActive && splitScreen?.orientation !== "horizontal"
-                          ? "bg-blue-600 text-white border-blue-400 shadow-sm"
-                          : "bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-zinc-700"
-                      }`}
-                      title="Split vertically (Left: Native | Right: LiquidFlow)"
-                    >
-                      <SplitSquareHorizontal className="w-3 h-3 shrink-0" />
-                      <span>Split L|R</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => toggleLiquidFlowSplit("horizontal")}
-                      className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold border transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap ${
-                        isLiquidFlowSplitActive && splitScreen?.orientation === "horizontal"
-                          ? "bg-blue-600 text-white border-blue-400 shadow-sm"
-                          : "bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-zinc-700"
-                      }`}
-                      title="Split horizontally (Top: Native | Bottom: LiquidFlow)"
-                    >
-                      <SplitSquareVertical className="w-3 h-3 shrink-0" />
-                      <span>Split T/B</span>
-                    </button>
-                  </div>
-                </div>
-
-                {isLiquidFlowSplitActive && splitScreen && (
-                  <div className="flex items-center gap-2 px-0.5">
-                    <span className="text-[10px] font-mono text-zinc-400 whitespace-nowrap">
-                      Divider
-                    </span>
-                    <input
-                      type="range"
-                      min={5}
-                      max={95}
-                      step={1}
-                      value={Math.round(splitScreen.pos * 100)}
-                      onChange={(e) =>
-                        onUpdateSplitScreen({ pos: Number(e.target.value) / 100 })
-                      }
-                      className="flex-1 h-1.5 bg-zinc-800 rounded-lg appearance-none cursor-pointer accent-blue-500"
-                      title="Adjust Before/After split position"
-                    />
-                    <span className="text-[10px] font-mono text-blue-300 tabular-nums w-8 text-right">
-                      {Math.round(splitScreen.pos * 100)}%
-                    </span>
-                  </div>
-                )}
-
-                {isLiquidFlowSplitActive && !liquidFlowEnabled && (
-                  <div className="text-[10px] text-amber-300/90 leading-snug">
-                    Enable LiquidFlow below to compare synthesized frames against Native.
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* LiquidFlow Enable/Disable + Method Selector */}
-            {(onToggleLiquidFlow || onSelectLiquidFlowMethod) && (
-              <div className="flex items-center justify-between gap-2">
-                {onToggleLiquidFlow && (
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={liquidFlowEnabled}
-                    onClick={() => onToggleLiquidFlow(!liquidFlowEnabled)}
-                    className={`px-2.5 py-1 rounded-md border text-[11px] font-mono font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                      liquidFlowEnabled
-                        ? "bg-blue-600/85 border-blue-400 text-white shadow-sm"
-                        : "bg-zinc-900 hover:bg-zinc-800 border-zinc-700 text-zinc-300"
-                    }`}
-                    title={liquidFlowEnabled ? "Disable LiquidFlow" : "Enable LiquidFlow"}
-                  >
-                    <LiquidFlowIcon className="w-3.5 h-3.5 shrink-0" />
-                    <span>{liquidFlowEnabled ? "LiquidFlow ON" : "LiquidFlow OFF"}</span>
-                  </button>
-                )}
-
-                {onSelectLiquidFlowMethod && (
-                  <div className="flex items-center rounded-md bg-zinc-900 border border-zinc-800 p-0.5 gap-0.5">
-                    <button
-                      type="button"
-                      onClick={() => onSelectLiquidFlowMethod("fast")}
-                      className={`px-2 py-0.5 rounded text-[10.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                        liquidFlowMethod === "fast"
-                          ? "bg-blue-600 text-white"
-                          : "text-zinc-400 hover:text-zinc-200"
-                      }`}
-                      title="Fast Optical Flow (instant GPU frame synthesis)"
-                    >
-                      Optical Flow
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onSelectLiquidFlowMethod("rife")}
-                      className={`px-2 py-0.5 rounded text-[10.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                        liquidFlowMethod === "rife"
-                          ? "bg-emerald-600 text-white"
-                          : "text-zinc-400 hover:text-zinc-200"
-                      }`}
-                      title="RIFE Vulkan (higher-quality cached synthesis)"
-                    >
-                      RIFE
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Target FPS Presets (Match / Native / 60 / 90 / 120 / 144 / 240) */}
-            {onSelectTargetFpsPreset && (
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-[10px] font-mono text-zinc-400">
-                  <span>Target FPS</span>
-                  <span className="tabular-nums text-zinc-500">
-                    {detectedRefreshRateHz ? `Monitor ${detectedRefreshRateHz}Hz` : "Up to 240Hz"}
-                  </span>
-                </div>
-                <div className="grid grid-cols-7 gap-1">
-                  {fpsPresets.map((opt) => {
-                    const active = targetFrameRatePreset === opt.value;
-                    const shortLabel =
-                      opt.value === "match-monitor"
-                        ? "Match"
-                        : opt.value === "source"
-                          ? "Native"
-                          : opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => onSelectTargetFpsPreset(opt.value)}
-                        title={
-                          opt.value === "match-monitor" && detectedRefreshRateHz
-                            ? `Match Monitor (${detectedRefreshRateHz}Hz)`
-                            : opt.label
-                        }
-                        className={`py-1 px-0.5 rounded border text-[10px] font-mono tabular-nums text-center transition-colors cursor-pointer whitespace-nowrap ${
-                          active
-                            ? "bg-blue-600/35 border-blue-400 text-white font-semibold"
-                            : "bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:text-white"
-                        }`}
-                      >
-                        {shortLabel}
-                      </button>
-                    );
-                  })}
-                </div>
-                {isCustomFpsActive && (
-                  <div className="text-[10px] font-mono text-blue-300 tabular-nums">
-                    Custom target active: {customTargetFps} Hz
-                  </div>
-                )}
-              </div>
-            )}
-
-            {!isDesktop && (
-              <div className="text-[10px] text-amber-300/85 leading-snug">
-                Desktop app required for Vulkan GPU frame synthesis.
-              </div>
-            )}
+            <span className="text-zinc-500 whitespace-nowrap">
+              {isFastFlowActive
+                ? hittingTarget
+                  ? "Fast Flow Locked"
+                  : "Fast Flow Active"
+                : isRifeSynthesizedActive
+                  ? hittingTarget
+                    ? "Target Locked"
+                    : isPlaying
+                      ? "Below Target"
+                      : "RIFE Ready"
+                  : "UI Draw ≠ Video FPS"}
+            </span>
           </div>
         </div>
       )}
+
+      {/* Corner Resize Grip (Width & Height) */}
+      <div
+        role="separator"
+        aria-label="Resize FPS Telemetry HUD"
+        title="Drag corner to resize FPS Telemetry HUD"
+        onMouseDown={handleResizeStart}
+        className="no-drag-fps absolute right-0 bottom-0 w-4 h-4 cursor-nwse-resize flex items-end justify-end p-0.5 text-zinc-500 hover:text-zinc-200 transition-colors z-20"
+      >
+        <svg viewBox="0 0 12 12" className="w-3 h-3" fill="none">
+          <path d="M11 5L5 11M11 9L9 11" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      </div>
     </div>
   );
 };
@@ -1093,6 +976,7 @@ export interface LiquidFlowProgressBarProps {
   framesDone?: number;
   framesTotal?: number;
   genFps?: number;
+  onDismiss: () => void;
   onCancelFallback: () => void;
 }
 
@@ -1106,10 +990,39 @@ export const LiquidFlowProgressBar: React.FC<LiquidFlowProgressBarProps> = ({
   framesDone,
   framesTotal,
   genFps,
+  onDismiss,
   onCancelFallback,
 }) => {
   const etaTrackerRef = useRef<ProgressEtaTracker | null>(null);
   const lastTargetRef = useRef<number>(targetFps);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const isDraggingRef = useRef(false);
+
+  const [position, setPosition] = useState<{ xPercent: number; yPercent: number } | null>(() => {
+    const saved = safeLocalStorage.getItem(PROGRESS_HUD_POSITION_STORAGE_KEY);
+    try {
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (
+          typeof parsed.xPercent === "number" &&
+          Number.isFinite(parsed.xPercent) &&
+          typeof parsed.yPercent === "number" &&
+          Number.isFinite(parsed.yPercent)
+        ) {
+          return parsed;
+        }
+      }
+    } catch {}
+    return null;
+  });
+
+  useEffect(() => {
+    if (position) {
+      safeLocalStorage.setItem(PROGRESS_HUD_POSITION_STORAGE_KEY, JSON.stringify(position));
+    } else {
+      safeLocalStorage.removeItem(PROGRESS_HUD_POSITION_STORAGE_KEY);
+    }
+  }, [position]);
 
   if (!visible) {
     etaTrackerRef.current = null;
@@ -1143,29 +1056,96 @@ export const LiquidFlowProgressBar: React.FC<LiquidFlowProgressBarProps> = ({
           ? "Encoding High-FPS MP4"
           : "Preparing LiquidFlow";
 
+  const handleMouseDown = (e: React.MouseEvent) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest(".no-drag-progress, button, input, select")) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const el = containerRef.current;
+    const parent = el?.parentElement;
+    if (!el || !parent) return;
+
+    isDraggingRef.current = true;
+    const parentRect = parent.getBoundingClientRect();
+    const elemRect = el.getBoundingClientRect();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startLeftPx = elemRect.left - parentRect.left;
+    const startTopPx = elemRect.top - parentRect.top;
+
+    const maxLeftPx = Math.max(8, parentRect.width - elemRect.width - 8);
+    const maxTopPx = Math.max(8, parentRect.height - elemRect.height - 8);
+
+    const onMouseMove = (moveEvent: MouseEvent) => {
+      if (!isDraggingRef.current) return;
+      const dx = moveEvent.clientX - startX;
+      const dy = moveEvent.clientY - startY;
+      const clampedLeft = Math.max(8, Math.min(maxLeftPx, startLeftPx + dx));
+      const clampedTop = Math.max(8, Math.min(maxTopPx, startTopPx + dy));
+
+      const xPercent = parentRect.width > 0 ? (clampedLeft / parentRect.width) * 100 : 20;
+      const yPercent = parentRect.height > 0 ? (clampedTop / parentRect.height) * 100 : 72;
+      setPosition({ xPercent, yPercent });
+    };
+
+    const onMouseUp = () => {
+      isDraggingRef.current = false;
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+  };
+
   return (
     <div
+      ref={containerRef}
+      data-liquidflow-progress="true"
       data-font-group="player_overlays"
+      onMouseDown={handleMouseDown}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
-      className="absolute bottom-16 left-1/2 -translate-x-1/2 z-[165] w-[min(94vw,460px)] bg-zinc-950/92 backdrop-blur-md border border-zinc-800 rounded-xl p-3.5 shadow-2xl select-none"
+      style={
+        position
+          ? {
+              left: `max(8px, min(${position.xPercent}%, calc(100% - min(94vw, 660px) - 8px)))`,
+              top: `max(8px, min(${position.yPercent}%, calc(100% - 140px)))`,
+            }
+          : undefined
+      }
+      className={`liquidflow-progress-hud absolute z-[165] w-[min(94vw,660px)] bg-zinc-950/94 backdrop-blur-md border border-zinc-700/90 rounded-xl p-4 shadow-[0_20px_50px_rgba(0,0,0,0.85)] select-none cursor-move ${
+        position ? "" : "bottom-16 left-1/2 -translate-x-1/2"
+      }`}
     >
-      <div className="flex items-center justify-between gap-2 text-xs">
+      <div className="flex items-center justify-between gap-3 text-xs">
         <div className="flex items-center gap-2 min-w-0">
+          <Move className="w-3.5 h-3.5 text-zinc-500 shrink-0" aria-hidden="true" />
           <LiquidFlowIcon className="w-4 h-4 text-blue-400 shrink-0" />
-          <span className="font-semibold text-zinc-100 truncate">
+          <span className="font-semibold text-zinc-100">
             LiquidFlow @ {targetFps}Hz
             {sourceFps && sourceFps > 0 ? ` (${sourceFps.toFixed(1)} → ${targetFps} FPS)` : ""}
           </span>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0 no-drag-progress">
           <span className="font-mono text-blue-300 tabular-nums font-semibold">
             {clampedPct}%
           </span>
+          {position && (
+            <button
+              type="button"
+              onClick={() => setPosition(null)}
+              title="Reset processing window position"
+              className="p-1 rounded-md text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800 transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+            </button>
+          )}
           <button
             type="button"
-            onClick={onCancelFallback}
-            title="Cancel background RIFE job and play native clip"
+            onClick={onDismiss}
+            title="Minimize processing window to the top bar (keeps RIFE processing)"
             className="p-1 rounded-md text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
@@ -1173,32 +1153,32 @@ export const LiquidFlowProgressBar: React.FC<LiquidFlowProgressBarProps> = ({
         </div>
       </div>
 
-      <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden mt-2">
+      <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden mt-2.5">
         <div
           className="h-full bg-blue-500 transition-[width] duration-200 ease-out rounded-full"
           style={{ width: `${Math.max(4, clampedPct)}%` }}
         />
       </div>
 
-      <div className="flex items-center justify-between gap-2 mt-1.5 text-[11px] text-zinc-300 font-mono tabular-nums">
-        <span className="truncate" title={message || stageTitle}>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 mt-2 text-[11px] text-zinc-200 font-mono tabular-nums">
+        <span className="whitespace-normal break-words">
           {stageTitle} · Estimated Completion: {formatEstimatedCompletionText(etaSec)}
         </span>
         <button
           type="button"
           onClick={onCancelFallback}
-          className="text-zinc-300 hover:text-white underline underline-offset-2 shrink-0 cursor-pointer font-sans"
+          className="no-drag-progress text-zinc-300 hover:text-white underline underline-offset-2 shrink-0 cursor-pointer font-sans"
         >
           Stop &amp; Use Native
         </button>
       </div>
 
-      <div className="flex items-center justify-between gap-2 mt-1 text-[10px] font-mono tabular-nums text-zinc-500">
-        <span className="truncate" title={message}>
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 mt-1.5 text-[10.5px] font-mono tabular-nums text-zinc-400">
+        <span className="whitespace-normal break-words leading-relaxed flex-1 min-w-[200px]">
           {message || stageTitle}
         </span>
         {(framesDone !== undefined && framesDone > 0) || (genFps !== undefined && genFps > 0) ? (
-          <span className="shrink-0">
+          <span className="shrink-0 text-zinc-300 font-semibold">
             {framesDone && framesDone > 0
               ? `${framesDone.toLocaleString()}${framesTotal && framesTotal > 0 ? ` / ${framesTotal.toLocaleString()} frames` : " frames"}`
               : ""}

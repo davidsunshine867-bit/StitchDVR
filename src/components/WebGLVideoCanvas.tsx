@@ -67,6 +67,7 @@ const FRAGMENT_SHADER_SOURCE = `
   uniform float u_splitAxis;
   uniform float u_splitPos;
   uniform float u_splitCompareMode;
+  uniform float u_splitSwapped;
   uniform float u_hasBeforeTex;
 
   // Tone & Exposure
@@ -226,7 +227,7 @@ const FRAGMENT_SHADER_SOURCE = `
     }
 
     float splitCoord = (u_splitAxis > 0.5) ? screenY : screenX;
-    bool onBeforeSide = (u_splitEnabled > 0.5 && splitCoord < u_splitPos);
+    bool onBeforeSide = u_splitEnabled > 0.5 && (u_splitSwapped > 0.5 ? (splitCoord >= u_splitPos) : (splitCoord < u_splitPos));
     if (onBeforeSide && u_splitCompareMode < 0.5) {
       gl_FragColor = vec4(rawFlowRgb, 1.0);
       return;
@@ -736,6 +737,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
         "u_splitAxis",
         "u_splitPos",
         "u_splitCompareMode",
+        "u_splitSwapped",
         "u_hasBeforeTex",
         "u_brightness",
         "u_contrast",
@@ -1041,6 +1043,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     set1f("u_splitAxis", split.orientation === "horizontal" ? 1.0 : 0.0);
     set1f("u_splitPos", split.pos);
     set1f("u_splitCompareMode", split.compareTarget === "liquidflow" ? 1.0 : 0.0);
+    set1f("u_splitSwapped", split.splitSwapped ? 1.0 : 0.0);
     set1f("u_hasBeforeTex", useBeforeCompare ? 1.0 : 0.0);
 
     set1f("u_brightness", s.brightness / 100);
@@ -1524,14 +1527,36 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
                   <div className="h-0.5 w-4 bg-white/80 rounded-full" />
                   <div className="h-0.5 w-4 bg-white/80 rounded-full" />
                 </div>
-                <span className="absolute left-3 bottom-2 px-1.5 py-0.5 rounded bg-black/75 border border-zinc-700 text-[9px] font-mono font-bold text-zinc-200 uppercase pointer-events-none">
-                  {splitScreen.compareTarget === "liquidflow" ? "Before (Native)" : "Original"}
-                </span>
-                <span className="absolute left-3 top-2 px-1.5 py-0.5 rounded bg-blue-600/85 border border-blue-400 text-[9px] font-mono font-bold text-white uppercase pointer-events-none">
-                  {splitScreen.compareTarget === "liquidflow"
-                    ? afterSplitLabel || "After (LiquidFlow)"
-                    : "Adjusted"}
-                </span>
+                {(() => {
+                  const beforeLabel = splitScreen.compareTarget === "liquidflow" ? "Before (Native)" : "Original";
+                  const afterLabel =
+                    splitScreen.compareTarget === "liquidflow"
+                      ? afterSplitLabel || "After (LiquidFlow)"
+                      : "Adjusted";
+                  const topIsBefore = !splitScreen.splitSwapped;
+                  return (
+                    <>
+                      <span
+                        className={`absolute left-3 bottom-2 px-1.5 py-0.5 rounded border text-[9px] font-mono font-bold uppercase pointer-events-none ${
+                          topIsBefore
+                            ? "bg-black/75 border-zinc-700 text-zinc-200"
+                            : "bg-blue-600/85 border-blue-400 text-white"
+                        }`}
+                      >
+                        {topIsBefore ? beforeLabel : afterLabel}
+                      </span>
+                      <span
+                        className={`absolute left-3 top-2 px-1.5 py-0.5 rounded border text-[9px] font-mono font-bold uppercase pointer-events-none ${
+                          !topIsBefore
+                            ? "bg-black/75 border-zinc-700 text-zinc-200"
+                            : "bg-blue-600/85 border-blue-400 text-white"
+                        }`}
+                      >
+                        {topIsBefore ? afterLabel : beforeLabel}
+                      </span>
+                    </>
+                  );
+                })()}
               </div>
             ) : (
               <div
@@ -1549,14 +1574,36 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
                   <div className="w-0.5 h-4 bg-white/80 rounded-full" />
                   <div className="w-0.5 h-4 bg-white/80 rounded-full" />
                 </div>
-                <span className="absolute top-3 right-2 px-1.5 py-0.5 rounded bg-black/75 border border-zinc-700 text-[9px] font-mono font-bold text-zinc-200 uppercase pointer-events-none whitespace-nowrap">
-                  {splitScreen.compareTarget === "liquidflow" ? "Before (Native)" : "Original"}
-                </span>
-                <span className="absolute top-3 left-2 px-1.5 py-0.5 rounded bg-blue-600/85 border border-blue-400 text-[9px] font-mono font-bold text-white uppercase pointer-events-none whitespace-nowrap">
-                  {splitScreen.compareTarget === "liquidflow"
-                    ? afterSplitLabel || "After (LiquidFlow)"
-                    : "Adjusted"}
-                </span>
+                {(() => {
+                  const beforeLabel = splitScreen.compareTarget === "liquidflow" ? "Before (Native)" : "Original";
+                  const afterLabel =
+                    splitScreen.compareTarget === "liquidflow"
+                      ? afterSplitLabel || "After (LiquidFlow)"
+                      : "Adjusted";
+                  const leftIsBefore = !splitScreen.splitSwapped;
+                  return (
+                    <>
+                      <span
+                        className={`absolute top-3 right-2 px-1.5 py-0.5 rounded border text-[9px] font-mono font-bold uppercase pointer-events-none whitespace-nowrap ${
+                          leftIsBefore
+                            ? "bg-black/75 border-zinc-700 text-zinc-200"
+                            : "bg-blue-600/85 border-blue-400 text-white"
+                        }`}
+                      >
+                        {leftIsBefore ? beforeLabel : afterLabel}
+                      </span>
+                      <span
+                        className={`absolute top-3 left-2 px-1.5 py-0.5 rounded border text-[9px] font-mono font-bold uppercase pointer-events-none whitespace-nowrap ${
+                          !leftIsBefore
+                            ? "bg-black/75 border-zinc-700 text-zinc-200"
+                            : "bg-blue-600/85 border-blue-400 text-white"
+                        }`}
+                      >
+                        {leftIsBefore ? afterLabel : beforeLabel}
+                      </span>
+                    </>
+                  );
+                })()}
               </div>
             )}
           </div>

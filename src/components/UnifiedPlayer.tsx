@@ -52,6 +52,9 @@ import {
   TrendingUp,
   SlidersHorizontal,
   Activity,
+  ArrowLeftRight,
+  SplitSquareHorizontal,
+  SplitSquareVertical,
 } from "lucide-react";
 import React, {
   useState,
@@ -216,6 +219,7 @@ import {
   LiquidFlowIcon,
   FPS_HUD_POSITION_STORAGE_KEY,
 } from "./RealFpsTelemetryHud";
+import { LiquidFlowMenuPanel } from "./LiquidFlowMenuPanel";
 import RifeExportModal from "./RifeExportModal";
 import { rifeExportQueue, useRifeExportQueue } from "../rifeExportQueue";
 
@@ -1020,6 +1024,11 @@ export default function UnifiedPlayer({
   }, []);
 
   const [liquidFlowJob, setLiquidFlowJob] = useState<LiquidFlowProgressInfo | null>(null);
+  const liquidFlowJobRef = useRef<LiquidFlowProgressInfo | null>(null);
+  liquidFlowJobRef.current = liquidFlowJob;
+  const [isLiquidFlowProgressDismissed, setIsLiquidFlowProgressDismissed] =
+    useState<boolean>(false);
+  const lastProgressJobKeyRef = useRef<string | null>(null);
   const [fastFlowStats, setFastFlowStats] = useState<FastFlowTelemetryInfo | null>(null);
   const [isLiquidFlowMenuOpen, setIsLiquidFlowMenuOpen] = useState<boolean>(false);
   const liquidFlowMenuRef = useRef<HTMLDivElement | null>(null);
@@ -1032,6 +1041,12 @@ export default function UnifiedPlayer({
     gpuIndex: number;
     cachedPath: string;
   } | null>(null);
+  const [completedRifeByVideoId, setCompletedRifeByVideoId] = useState<
+    Record<string, { targetFps: number; cachedPath: string; sourceFps?: number }>
+  >({});
+  const [rifeOriginalBypassedIds, setRifeOriginalBypassedIds] = useState<
+    Record<string, boolean>
+  >({});
   const liquidFlowAppliedRef = useRef<{
     videoId: string;
     targetFps: number;
@@ -1051,7 +1066,11 @@ export default function UnifiedPlayer({
       liquidFlowCompletedPathsRef.current.clear();
       liquidFlowCancelledKeysRef.current.clear();
       liquidFlowAppliedRef.current = null;
+      lastProgressJobKeyRef.current = null;
       setLiquidFlowApplied(null);
+      setCompletedRifeByVideoId({});
+      setRifeOriginalBypassedIds({});
+      setIsLiquidFlowProgressDismissed(false);
     };
     window.addEventListener("stitch-liquidflow-cache-cleared", onCacheCleared);
     return () =>
@@ -1059,25 +1078,11 @@ export default function UnifiedPlayer({
   }, []);
 
   useEffect(() => {
-    if (!isLiquidFlowMenuOpen) return;
-    const handleOutside = (e: MouseEvent) => {
-      if (
-        liquidFlowMenuRef.current &&
-        !liquidFlowMenuRef.current.contains(e.target as Node)
-      ) {
-        setIsLiquidFlowMenuOpen(false);
-      }
-    };
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setIsLiquidFlowMenuOpen(false);
-    };
-    document.addEventListener("mousedown", handleOutside);
-    window.addEventListener("keydown", handleEsc);
-    return () => {
-      document.removeEventListener("mousedown", handleOutside);
-      window.removeEventListener("keydown", handleEsc);
-    };
-  }, [isLiquidFlowMenuOpen]);
+    const onReopen = () => setIsLiquidFlowProgressDismissed(false);
+    window.addEventListener("stitch-reopen-liquidflow-progress", onReopen);
+    return () =>
+      window.removeEventListener("stitch-reopen-liquidflow-progress", onReopen);
+  }, []);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const isPlayingRef = useRef<boolean>(false);
@@ -1257,20 +1262,38 @@ export default function UnifiedPlayer({
   const handleUpdateSplitScreen = useCallback(
     (patch: Partial<SplitScreenState>) => {
       setSplitScreen((prev) => {
+        const nextTarget =
+          patch.compareTarget !== undefined
+            ? patch.compareTarget
+            : prev.compareTarget || "color";
+        const nextEnabled =
+          patch.enabled !== undefined ? Boolean(patch.enabled) : prev.enabled;
         const next: SplitScreenState = {
-          enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : prev.enabled,
+          enabled: nextEnabled,
           orientation:
             patch.orientation !== undefined ? patch.orientation : prev.orientation,
           pos:
             patch.pos !== undefined
               ? Math.max(0.05, Math.min(0.95, patch.pos))
               : prev.pos,
-          compareTarget:
-            patch.compareTarget !== undefined
-              ? patch.compareTarget
-              : prev.compareTarget || "color",
+          compareTarget: nextTarget,
+          splitSwapped:
+            patch.splitSwapped !== undefined
+              ? Boolean(patch.splitSwapped)
+              : patch.compareTarget === "color" && prev.compareTarget !== "color"
+                ? false
+                : Boolean(prev.splitSwapped),
         };
         saveSplitScreenState(next);
+        if (nextEnabled && nextTarget === "liquidflow" && currentVideoIdRef.current) {
+          const vidId = currentVideoIdRef.current;
+          setRifeOriginalBypassedIds((prevBypass) => {
+            if (!prevBypass[vidId]) return prevBypass;
+            const copy = { ...prevBypass };
+            delete copy[vidId];
+            return copy;
+          });
+        }
         return next;
       });
     },
@@ -6405,7 +6428,7 @@ export default function UnifiedPlayer({
       }
       if (
         topEl.closest(
-          "button, a, input, select, textarea, label, [role='button'], [data-interactive], [data-picture-mode-ui], [data-picture-mode-trigger], [data-stopwatch-interactive], [data-growth-interactive], [data-fps-hud], .fps-telemetry-hud, .no-drag-stopwatch, .stopwatch-hud, .no-drag-clock, .no-drag-age-clock, .growth-hud, .stitch-force-cursor",
+          "button, a, input, select, textarea, label, [role='button'], [data-interactive], [data-picture-mode-ui], [data-picture-mode-trigger], [data-liquidflow-menu], [data-liquidflow-progress], [data-liquidflow-status-chip], .liquidflow-progress-hud, [data-stopwatch-interactive], [data-growth-interactive], [data-fps-hud], .fps-telemetry-hud, .no-drag-stopwatch, .stopwatch-hud, .no-drag-clock, .no-drag-age-clock, .growth-hud, .stitch-force-cursor",
         )
       ) {
         return false;
@@ -7347,12 +7370,17 @@ export default function UnifiedPlayer({
       return;
     }
 
+    const isBypassedToOriginal = Boolean(
+      activeVideo && rifeOriginalBypassedIds[activeVideo.id],
+    );
+
     if (
       !activeVideo ||
       isPhoto(activeVideo.file as unknown as File) ||
       !perfSettings.liquidFlowEnabled ||
       perfSettings.liquidFlowMethod !== "rife" ||
-      !effectiveLiquidFlowFps
+      !effectiveLiquidFlowFps ||
+      isBypassedToOriginal
     ) {
       setLiquidFlowJob(null);
       setLiquidFlowFallbackReason(null);
@@ -7471,6 +7499,25 @@ export default function UnifiedPlayer({
         gpuIndex,
         cachedPath: cachedMp4Path,
       };
+      const jobSnap = liquidFlowJobRef.current;
+      setCompletedRifeByVideoId((prev) => {
+        const existing = prev[activeVideo.id];
+        if (
+          existing &&
+          existing.targetFps === targetFps &&
+          existing.cachedPath === cachedMp4Path
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          [activeVideo.id]: {
+            targetFps,
+            cachedPath: cachedMp4Path,
+            sourceFps: jobSnap?.sourceFps,
+          },
+        };
+      });
       if (targetEl.src === playableUrl) {
         liquidFlowAppliedRef.current = appliedEntry;
         setLiquidFlowApplied(appliedEntry);
@@ -7529,6 +7576,11 @@ export default function UnifiedPlayer({
       inFlight = false;
       applySynthesizedMp4(cachedKnownPath);
       return;
+    }
+
+    if (lastProgressJobKeyRef.current !== jobKey) {
+      lastProgressJobKeyRef.current = jobKey;
+      setIsLiquidFlowProgressDismissed(false);
     }
 
     setLiquidFlowFallbackReason(null);
@@ -7633,7 +7685,24 @@ export default function UnifiedPlayer({
     perfSettings.liquidFlowEnabled,
     perfSettings.liquidFlowMethod,
     perfSettings.liquidFlowGpuIndex,
+    rifeOriginalBypassedIds,
   ]);
+
+  // Broadcast active RIFE job state so the top app header can show a live clickable restore chip
+  useEffect(() => {
+    const activeJobForClip =
+      liquidFlowJob && activeVideo && liquidFlowJob.videoId === activeVideo.id
+        ? liquidFlowJob
+        : null;
+    window.dispatchEvent(
+      new CustomEvent("stitch-liquidflow-live-status", {
+        detail: {
+          job: activeJobForClip,
+          dismissed: isLiquidFlowProgressDismissed,
+        },
+      }),
+    );
+  }, [liquidFlowJob, activeVideo, isLiquidFlowProgressDismissed]);
 
   // Keep central Diagnostics TXT snapshot updated with live LiquidFlow playback & synthesis telemetry
   useEffect(() => {
@@ -10626,7 +10695,7 @@ export default function UnifiedPlayer({
           if (
             target &&
             target.closest(
-              "button, input, select, textarea, label, [data-interactive], [data-picture-mode-ui], [data-picture-mode-trigger], [data-stopwatch-interactive], [data-growth-interactive], [data-fps-hud], .fps-telemetry-hud, .no-drag-stopwatch, .stopwatch-hud, .group\\/stopwatch, .no-drag-clock, .group\\/clock, .no-drag-age-clock, .group\\/ageclock, .growth-hud, .group\\/growth"
+              "button, input, select, textarea, label, [data-interactive], [data-picture-mode-ui], [data-picture-mode-trigger], [data-liquidflow-menu], [data-liquidflow-progress], [data-liquidflow-status-chip], .liquidflow-progress-hud, [data-stopwatch-interactive], [data-growth-interactive], [data-fps-hud], .fps-telemetry-hud, .no-drag-stopwatch, .stopwatch-hud, .group\\/stopwatch, .no-drag-clock, .group\\/clock, .no-drag-age-clock, .group\\/ageclock, .growth-hud, .group\\/growth"
             )
           ) {
             return;
@@ -11393,7 +11462,7 @@ export default function UnifiedPlayer({
                     ? "bg-zinc-800 border-zinc-600 text-white"
                     : "bg-black/60 hover:bg-black/80 text-zinc-300 hover:text-white border-zinc-800"
               }`}
-              title="LiquidFlow Motion Controls & RIFE Video Export"
+              title="LiquidFlow Motion Controls, Split Comparison & RIFE Video Export"
             >
               <LiquidFlowIcon className={`w-4 h-4 ${perfSettings.liquidFlowEnabled ? "text-white" : "text-blue-400"}`} />
               <span className="text-[11px] font-mono font-semibold hidden sm:inline tabular-nums">
@@ -11403,244 +11472,101 @@ export default function UnifiedPlayer({
               </span>
             </button>
 
-            {isLiquidFlowMenuOpen && (
-              <div
-                onClick={(e) => e.stopPropagation()}
-                onDoubleClick={(e) => e.stopPropagation()}
-                className="absolute left-0 top-full mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl bg-zinc-950/96 border border-zinc-800 shadow-[0_20px_50px_rgba(0,0,0,0.85)] backdrop-blur-md p-3.5 space-y-3 z-[160] select-none text-zinc-100"
-              >
-                <div className="flex items-start justify-between gap-2 border-b border-zinc-800/80 pb-2.5">
-                  <div>
-                    <div className="text-xs font-semibold text-white flex items-center gap-1.5">
-                      <LiquidFlowIcon className="w-3.5 h-3.5 text-blue-400" />
-                      <span>LiquidFlow</span>
-                    </div>
-                    <p className="text-[10px] text-zinc-400 mt-0.5">
-                      Hardware-Accelerated Optical-Flow Frame Synthesis
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsLiquidFlowMenuOpen(false)}
-                    aria-label="Close LiquidFlow quick controls"
-                    className="p-1 rounded text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                {!isTauriEnvironment() && (
-                  <div className="p-2.5 rounded-lg bg-amber-950/30 border border-amber-800/45 text-[11px] text-amber-200 flex items-start gap-2">
-                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
-                    <span>
-                      LiquidFlow requires the StitchDVR Desktop App for local Vulkan GPU acceleration.
-                    </span>
-                  </div>
-                )}
-
-                {/* Enable / Disable LiquidFlow Toggle */}
-                <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-zinc-900/70 border border-zinc-800">
-                  <div>
-                    <span className="text-xs font-semibold text-zinc-100 block">
-                      Enable LiquidFlow
-                    </span>
-                    <span className="text-[10px] text-zinc-400 block">
-                      {perfSettings.liquidFlowEnabled
-                        ? effectiveLiquidFlowFps
-                          ? `Target: ${effectiveLiquidFlowFps} Hz`
-                          : "Target: Source Native"
-                        : "Original source cadence"}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={perfSettings.liquidFlowEnabled}
-                    onClick={() => {
-                      const nextEnabled = !perfSettings.liquidFlowEnabled;
-                      savePerformanceSettings({ liquidFlowEnabled: nextEnabled });
-                      reportDiagnostic(
-                        "INFO",
-                        "LIQUIDFLOW",
-                        `[LIQUIDFLOW-TOGGLE] ${nextEnabled ? "Enabled" : "Disabled"} (${perfSettings.liquidFlowMethod === "rife" ? "RIFE Vulkan" : "Fast Optical Flow"})`,
-                      );
-                    }}
-                    className={`px-3 py-1 rounded-lg text-xs font-mono font-semibold border transition-colors cursor-pointer ${
-                      perfSettings.liquidFlowEnabled
-                        ? "bg-blue-600 border-blue-400 text-white"
-                        : "bg-zinc-950 border-zinc-700 text-zinc-300 hover:border-zinc-600"
-                    }`}
-                  >
-                    {perfSettings.liquidFlowEnabled ? "ON" : "OFF"}
-                  </button>
-                </div>
-
-                {/* In-Player Mode Switcher: Fast Optical Flow vs RIFE (Vulkan) */}
-                <div className="space-y-1.5">
-                  <span className="text-[11px] font-semibold text-zinc-300 block">
-                    Synthesis Mode
-                  </span>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        savePerformanceSettings({
-                          liquidFlowMethod: "fast",
-                          liquidFlowEnabled: true,
-                        });
-                        reportDiagnostic(
-                          "INFO",
-                          "LIQUIDFLOW",
-                          "[LIQUIDFLOW-MODE] Switched player mode to Fast Optical Flow",
-                        );
-                      }}
-                      className={`p-2 rounded-lg border text-left transition-colors cursor-pointer ${
-                        perfSettings.liquidFlowMethod === "fast"
-                          ? "bg-blue-600/25 border-blue-500 text-white"
-                          : "bg-zinc-900/70 border-zinc-800 text-zinc-300 hover:border-zinc-700"
-                      }`}
-                    >
-                      <span className="text-[11px] font-semibold block">
-                        Fast Optical Flow
-                      </span>
-                      <span className="text-[10px] text-zinc-400 block">
-                        Instant · Live GPU
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        savePerformanceSettings({
-                          liquidFlowMethod: "rife",
-                          liquidFlowEnabled: true,
-                        });
-                        reportDiagnostic(
-                          "INFO",
-                          "LIQUIDFLOW",
-                          "[LIQUIDFLOW-MODE] Switched player mode to RIFE (Vulkan)",
-                        );
-                      }}
-                      className={`p-2 rounded-lg border text-left transition-colors cursor-pointer ${
-                        perfSettings.liquidFlowMethod === "rife"
-                          ? "bg-blue-600/25 border-blue-500 text-white"
-                          : "bg-zinc-900/70 border-zinc-800 text-zinc-300 hover:border-zinc-700"
-                      }`}
-                    >
-                      <span className="text-[11px] font-semibold block">
-                        RIFE (Vulkan)
-                      </span>
-                      <span className="text-[10px] text-zinc-400 block">
-                        Higher Quality
-                      </span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Quick Target Refresh Presets */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-semibold text-zinc-300">Target FPS</span>
-                    <span className="font-mono text-zinc-400 tabular-nums">
-                      Display: {detectedRefreshRateHz ? `${detectedRefreshRateHz}Hz` : "Auto"}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-5 gap-1">
-                    {(
-                      [
-                        { id: "match-monitor", label: "Match" },
-                        { id: "60", label: "60" },
-                        { id: "120", label: "120" },
-                        { id: "144", label: "144" },
-                        { id: "240", label: "240" },
-                      ] as const
-                    ).map((opt) => {
-                      const active = perfSettings.targetFrameRatePreset === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() =>
-                            savePerformanceSettings({ targetFrameRatePreset: opt.id })
-                          }
-                          className={`py-1 rounded border text-[11px] font-mono tabular-nums transition-colors cursor-pointer ${
-                            active
-                              ? "bg-blue-600/30 border-blue-500 text-white"
-                              : "bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-zinc-700"
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Active RIFE Progress or Fallback Status */}
-                {liquidFlowJob && activeVideo && liquidFlowJob.videoId === activeVideo.id && (
-                  <div className="p-2 rounded-lg bg-zinc-900/90 border border-blue-800/50 text-[11px] space-y-1">
-                    <div className="flex items-center justify-between font-mono text-blue-300 tabular-nums">
-                      <span>RIFE: {liquidFlowJob.stage}</span>
-                      <span>{Math.round(liquidFlowJob.percent)}%</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const key = `${liquidFlowJob.videoId}|${liquidFlowJob.targetFps}|${perfSettings.liquidFlowGpuIndex}`;
-                        liquidFlowCancelledKeysRef.current.add(key);
-                        reportDiagnostic(
-                          "INFO",
-                          "LIQUIDFLOW",
-                          `[LIQUIDFLOW-CANCEL] User stopped synthesis at ${Math.round(liquidFlowJob.percent)}% (${liquidFlowJob.stage}). Using native playback.`,
-                        );
-                        void invokeCancelLiquidFlowJob();
-                        setLiquidFlowFallbackReason("Stopped by user (native playback)");
-                        setLiquidFlowJob(null);
-                      }}
-                      className="text-[10px] text-zinc-300 hover:text-white underline cursor-pointer"
-                    >
-                      Stop &amp; Use Native
-                    </button>
-                  </div>
-                )}
-
-                {!liquidFlowJob && liquidFlowFallbackReason && (
-                  <div className="p-2 rounded-lg bg-zinc-900 border border-zinc-800 text-[10px] text-amber-300 leading-snug">
-                    {liquidFlowFallbackReason}
-                  </div>
-                )}
-
-                {/* Quick Export / Save RIFE Video */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsLiquidFlowMenuOpen(false);
-                    setIsRifeExportModalOpen(true);
-                  }}
-                  className="w-full py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <LiquidFlowIcon className="w-3.5 h-3.5" />
-                  <span>Export / Save RIFE Video...</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsLiquidFlowMenuOpen(false);
-                    rifeExportQueue.openQueue();
-                  }}
-                  className="w-full py-1.5 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <span>
-                    Export Queue
-                    {rifeQueueSnapshot.items.length > 0
-                      ? rifeQueueSnapshot.activeCount + rifeQueueSnapshot.queuedCount > 0
-                        ? ` (${rifeQueueSnapshot.activeCount + rifeQueueSnapshot.queuedCount} active)`
-                        : ` (${rifeQueueSnapshot.items.length})`
-                      : ""}
-                  </span>
-                </button>
-              </div>
-            )}
+            <LiquidFlowMenuPanel
+              isOpen={isLiquidFlowMenuOpen}
+              onClose={() => setIsLiquidFlowMenuOpen(false)}
+              liquidFlowEnabled={perfSettings.liquidFlowEnabled}
+              liquidFlowMethod={perfSettings.liquidFlowMethod}
+              targetFrameRatePreset={perfSettings.targetFrameRatePreset}
+              customTargetFps={perfSettings.customTargetFps}
+              effectiveLiquidFlowFps={effectiveLiquidFlowFps}
+              detectedRefreshRateHz={detectedRefreshRateHz}
+              splitScreen={splitScreen}
+              onUpdateSplitScreen={(patch) => {
+                if (
+                  patch.enabled &&
+                  patch.compareTarget === "liquidflow" &&
+                  !perfSettings.liquidFlowEnabled
+                ) {
+                  savePerformanceSettings({ liquidFlowEnabled: true });
+                }
+                handleUpdateSplitScreen(patch);
+              }}
+              onToggleLiquidFlow={(nextEnabled) => {
+                if (nextEnabled && activeVideo) {
+                  setRifeOriginalBypassedIds((prevBypass) => {
+                    if (!prevBypass[activeVideo.id]) return prevBypass;
+                    const copy = { ...prevBypass };
+                    delete copy[activeVideo.id];
+                    return copy;
+                  });
+                }
+                savePerformanceSettings({ liquidFlowEnabled: nextEnabled });
+                reportDiagnostic(
+                  "INFO",
+                  "LIQUIDFLOW",
+                  `[LIQUIDFLOW-TOGGLE] ${nextEnabled ? "Enabled" : "Disabled"} (${perfSettings.liquidFlowMethod === "rife" ? "RIFE Vulkan" : "Fast Optical Flow"})`,
+                );
+              }}
+              onSelectLiquidFlowMethod={(method) => {
+                if (activeVideo) {
+                  setRifeOriginalBypassedIds((prevBypass) => {
+                    if (!prevBypass[activeVideo.id]) return prevBypass;
+                    const copy = { ...prevBypass };
+                    delete copy[activeVideo.id];
+                    return copy;
+                  });
+                }
+                savePerformanceSettings({
+                  liquidFlowMethod: method,
+                  liquidFlowEnabled: true,
+                });
+                reportDiagnostic(
+                  "INFO",
+                  "LIQUIDFLOW",
+                  `[LIQUIDFLOW-MODE] Switched player mode to ${method === "rife" ? "RIFE (Vulkan)" : "Fast Optical Flow"}`,
+                );
+              }}
+              onSelectTargetFpsPreset={(preset) => {
+                if (activeVideo) {
+                  setRifeOriginalBypassedIds((prevBypass) => {
+                    if (!prevBypass[activeVideo.id]) return prevBypass;
+                    const copy = { ...prevBypass };
+                    delete copy[activeVideo.id];
+                    return copy;
+                  });
+                }
+                savePerformanceSettings({ targetFrameRatePreset: preset });
+              }}
+              activeJob={
+                liquidFlowJob && activeVideo && liquidFlowJob.videoId === activeVideo.id
+                  ? liquidFlowJob
+                  : null
+              }
+              isProgressWindowDismissed={isLiquidFlowProgressDismissed}
+              onReopenProgressWindow={() => setIsLiquidFlowProgressDismissed(false)}
+              onCancelJob={() => {
+                if (liquidFlowJob) {
+                  const key = `${liquidFlowJob.videoId}|${liquidFlowJob.targetFps}|${perfSettings.liquidFlowGpuIndex}`;
+                  liquidFlowCancelledKeysRef.current.add(key);
+                  reportDiagnostic(
+                    "INFO",
+                    "LIQUIDFLOW",
+                    `[LIQUIDFLOW-CANCEL] User stopped synthesis at ${Math.round(liquidFlowJob.percent)}% (${liquidFlowJob.stage}). Using native playback.`,
+                  );
+                }
+                void invokeCancelLiquidFlowJob();
+                setLiquidFlowFallbackReason("Stopped by user (native playback)");
+                setLiquidFlowJob(null);
+              }}
+              fallbackReason={liquidFlowFallbackReason}
+              activeExportQueueCount={
+                rifeQueueSnapshot.activeCount + rifeQueueSnapshot.queuedCount
+              }
+              totalExportQueueCount={rifeQueueSnapshot.items.length}
+              onOpenExportModal={() => setIsRifeExportModalOpen(true)}
+              onOpenExportQueue={() => rifeExportQueue.openQueue()}
+            />
           </div>
           <button
             type="button"
@@ -11660,6 +11586,28 @@ export default function UnifiedPlayer({
           >
             <Activity className="w-4 h-4 text-emerald-400" />
           </button>
+
+          {/* Top-bar clickable status chip when floating RIFE processing window is dismissed */}
+          {liquidFlowJob &&
+            activeVideo &&
+            liquidFlowJob.videoId === activeVideo.id &&
+            isLiquidFlowProgressDismissed && (
+              <button
+                type="button"
+                data-liquidflow-status-chip="true"
+                onClick={() => setIsLiquidFlowProgressDismissed(false)}
+                className="px-2.5 py-1.5 rounded bg-blue-950/90 hover:bg-blue-900/90 border border-blue-500/70 text-blue-100 text-[11px] font-mono font-semibold flex items-center gap-2 shadow-[0_0_14px_rgba(37,99,235,0.45)] cursor-pointer transition-colors whitespace-nowrap tabular-nums"
+                title="RIFE processing in background — click to reopen status window"
+              >
+                <Loader2 className="w-3.5 h-3.5 text-blue-400 animate-spin shrink-0" />
+                <span>
+                  RIFE {Math.round(liquidFlowJob.percent)}% · {liquidFlowJob.stage}
+                </span>
+                <span className="text-[10px] text-blue-300 underline underline-offset-2">
+                  Open
+                </span>
+              </button>
+            )}
         </div>
 
         <RifeExportModal
@@ -11681,11 +11629,7 @@ export default function UnifiedPlayer({
           isPlaying={isPlaying}
           isPhoto={Boolean(activeVideo && isPhoto(activeVideo.file as unknown as File))}
           hasActiveMedia={Boolean(activeVideo)}
-          liquidFlowEnabled={perfSettings.liquidFlowEnabled}
           liquidFlowMethod={perfSettings.liquidFlowMethod}
-          targetFrameRatePreset={perfSettings.targetFrameRatePreset}
-          customTargetFps={perfSettings.customTargetFps}
-          detectedRefreshRateHz={detectedRefreshRateHz}
           fastFlowStats={fastFlowStats}
           liquidFlowAppliedHz={
             liquidFlowApplied && activeVideo && liquidFlowApplied.videoId === activeVideo.id
@@ -11703,35 +11647,16 @@ export default function UnifiedPlayer({
               : null
           }
           liquidFlowFallbackReason={liquidFlowFallbackReason}
-          splitScreen={splitScreen}
-          onToggleLiquidFlow={(nextEnabled) => {
-            savePerformanceSettings({ liquidFlowEnabled: nextEnabled });
-            reportDiagnostic(
-              "INFO",
-              "LIQUIDFLOW",
-              `[LIQUIDFLOW-TOGGLE] ${nextEnabled ? "Enabled" : "Disabled"} via FPS HUD (${perfSettings.liquidFlowMethod === "rife" ? "RIFE Vulkan" : "Fast Optical Flow"})`,
-            );
-          }}
-          onSelectLiquidFlowMethod={(method) => {
-            savePerformanceSettings({
-              liquidFlowMethod: method,
-              liquidFlowEnabled: true,
-            });
-            reportDiagnostic(
-              "INFO",
-              "LIQUIDFLOW",
-              `[LIQUIDFLOW-MODE] Switched player mode via FPS HUD to ${method === "rife" ? "RIFE (Vulkan)" : "Fast Optical Flow"}`,
-            );
-          }}
-          onSelectTargetFpsPreset={(preset) => {
-            savePerformanceSettings({ targetFrameRatePreset: preset });
-          }}
-          onUpdateSplitScreen={handleUpdateSplitScreen}
           onBoundsChange={setFpsHudBounds}
         />
 
         <LiquidFlowProgressBar
-          visible={Boolean(liquidFlowJob && activeVideo && liquidFlowJob.videoId === activeVideo.id)}
+          visible={Boolean(
+            liquidFlowJob &&
+              activeVideo &&
+              liquidFlowJob.videoId === activeVideo.id &&
+              !isLiquidFlowProgressDismissed,
+          )}
           stage={liquidFlowJob?.stage || "extract"}
           message={liquidFlowJob?.message || "Synthesizing intermediate frames..."}
           percent={liquidFlowJob?.percent ?? 0}
@@ -11740,6 +11665,7 @@ export default function UnifiedPlayer({
           framesDone={liquidFlowJob?.framesDone}
           framesTotal={liquidFlowJob?.framesTotal}
           genFps={liquidFlowJob?.genFps}
+          onDismiss={() => setIsLiquidFlowProgressDismissed(true)}
           onCancelFallback={() => {
             if (liquidFlowJob) {
               const key = `${liquidFlowJob.videoId}|${liquidFlowJob.targetFps}|${perfSettings.liquidFlowGpuIndex}`;
@@ -13876,7 +13802,7 @@ export default function UnifiedPlayer({
                       </span>
                     )}
                   </div>
-                  <div data-font-group="scrub_video_badge" className="flex-1 flex justify-center min-w-[250px] font-group-hover-highlight">
+                  <div data-font-group="scrub_video_badge" className="flex-1 flex flex-wrap items-center justify-center gap-2 min-w-[250px] font-group-hover-highlight">
                     <div className="text-[9.5px] font-mono text-zinc-300 flex items-center gap-0.5 whitespace-nowrap bg-zinc-950 px-2 py-0.5 rounded border border-zinc-800 z-10 shadow-lg w-max">
                       <span className="text-zinc-300 font-medium">
                         <strong className="text-white font-bold">
@@ -13932,6 +13858,209 @@ export default function UnifiedPlayer({
                       );
                     })()}
                   </div>
+
+                  {(() => {
+                    const completedRifeInfo =
+                      activeVideo && !isPhoto(activeVideo.file as unknown as File)
+                        ? completedRifeByVideoId[activeVideo.id] ||
+                          (liquidFlowApplied && liquidFlowApplied.videoId === activeVideo.id
+                            ? {
+                                targetFps: liquidFlowApplied.targetFps,
+                                cachedPath: liquidFlowApplied.cachedPath,
+                              }
+                            : null)
+                        : null;
+                    if (!completedRifeInfo || !activeVideo) return null;
+
+                    const isSplitCompareLiquidFlow = Boolean(
+                      splitScreen.enabled && splitScreen.compareTarget === "liquidflow",
+                    );
+                    const isSwapped = Boolean(splitScreen.splitSwapped);
+                    const isHorizontal = splitScreen.orientation === "horizontal";
+                    const isPlayingRife = Boolean(
+                      !isSplitCompareLiquidFlow &&
+                        liquidFlowApplied &&
+                        liquidFlowApplied.videoId === activeVideo.id &&
+                        !rifeOriginalBypassedIds[activeVideo.id],
+                    );
+                    const isPlayingOriginal =
+                      !isSplitCompareLiquidFlow && !isPlayingRife;
+
+                    const activateOriginalFullscreen = () => {
+                      if (isSplitCompareLiquidFlow) {
+                        handleUpdateSplitScreen({ enabled: false });
+                      }
+                      setRifeOriginalBypassedIds((prev) => ({
+                        ...prev,
+                        [activeVideo.id]: true,
+                      }));
+                    };
+
+                    const activateRifeFullscreen = () => {
+                      if (isSplitCompareLiquidFlow) {
+                        handleUpdateSplitScreen({ enabled: false });
+                      }
+                      const gpuIdx = perfSettings.liquidFlowGpuIndex ?? 0;
+                      const key = `${activeVideo.id}|${completedRifeInfo.targetFps}|${gpuIdx}`;
+                      liquidFlowCancelledKeysRef.current.delete(key);
+                      liquidFlowCompletedPathsRef.current.set(
+                        key,
+                        completedRifeInfo.cachedPath,
+                      );
+                      setRifeOriginalBypassedIds((prev) => {
+                        if (!prev[activeVideo.id]) return prev;
+                        const copy = { ...prev };
+                        delete copy[activeVideo.id];
+                        return copy;
+                      });
+                      const presetMatch = (["60", "90", "120", "144", "240"] as const).find(
+                        (v) => Number(v) === completedRifeInfo.targetFps,
+                      );
+                      if (effectiveLiquidFlowFps !== completedRifeInfo.targetFps) {
+                        savePerformanceSettings({
+                          liquidFlowEnabled: true,
+                          liquidFlowMethod: "rife",
+                          ...(presetMatch
+                            ? { targetFrameRatePreset: presetMatch }
+                            : {
+                                targetFrameRatePreset: "custom",
+                                customTargetFps: completedRifeInfo.targetFps,
+                              }),
+                        });
+                      } else if (
+                        !perfSettings.liquidFlowEnabled ||
+                        perfSettings.liquidFlowMethod !== "rife"
+                      ) {
+                        savePerformanceSettings({
+                          liquidFlowEnabled: true,
+                          liquidFlowMethod: "rife",
+                        });
+                      }
+                    };
+
+                    const ensureRifeReadyForSplit = () => {
+                      const gpuIdx = perfSettings.liquidFlowGpuIndex ?? 0;
+                      const key = `${activeVideo.id}|${completedRifeInfo.targetFps}|${gpuIdx}`;
+                      liquidFlowCancelledKeysRef.current.delete(key);
+                      liquidFlowCompletedPathsRef.current.set(
+                        key,
+                        completedRifeInfo.cachedPath,
+                      );
+                      setRifeOriginalBypassedIds((prev) => {
+                        if (!prev[activeVideo.id]) return prev;
+                        const copy = { ...prev };
+                        delete copy[activeVideo.id];
+                        return copy;
+                      });
+                      if (
+                        !perfSettings.liquidFlowEnabled ||
+                        perfSettings.liquidFlowMethod !== "rife"
+                      ) {
+                        savePerformanceSettings({
+                          liquidFlowEnabled: true,
+                          liquidFlowMethod: "rife",
+                        });
+                      }
+                    };
+
+                    const toggleQuickSplit = (orientation: "vertical" | "horizontal") => {
+                      if (
+                        isSplitCompareLiquidFlow &&
+                        splitScreen.orientation === orientation
+                      ) {
+                        handleUpdateSplitScreen({ enabled: false });
+                      } else {
+                        ensureRifeReadyForSplit();
+                        handleUpdateSplitScreen({
+                          enabled: true,
+                          orientation,
+                          compareTarget: "liquidflow",
+                        });
+                      }
+                    };
+
+                    const toggleQuickSwap = () => {
+                      ensureRifeReadyForSplit();
+                      handleUpdateSplitScreen({
+                        enabled: true,
+                        compareTarget: "liquidflow",
+                        splitSwapped: !isSwapped,
+                      });
+                    };
+
+                    return (
+                      <div
+                        className="flex items-center gap-1.5 z-10 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                        onMouseDown={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          onClick={activateOriginalFullscreen}
+                          className={`px-2.5 py-0.5 rounded border text-[10px] font-mono font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                            isPlayingOriginal
+                              ? "bg-zinc-200 text-zinc-950 border-white shadow-sm"
+                              : "bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-zinc-700 hover:text-white"
+                          }`}
+                          title="Play original native FPS video"
+                        >
+                          Original Video
+                        </button>
+                        <button
+                          type="button"
+                          onClick={activateRifeFullscreen}
+                          className={`px-2.5 py-0.5 rounded border text-[10px] font-mono font-semibold transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                            isPlayingRife
+                              ? "bg-blue-600 text-white border-blue-400 shadow-[0_0_10px_rgba(37,99,235,0.45)]"
+                              : "bg-zinc-900 hover:bg-zinc-800 text-blue-300 border-zinc-700 hover:border-blue-500/60 hover:text-white"
+                          }`}
+                          title={`Play RIFE synthesized ${completedRifeInfo.targetFps}Hz video`}
+                        >
+                          RIFE - {completedRifeInfo.targetFps}Hz
+                        </button>
+                        <div className="flex items-center gap-0.5 pl-1 border-l border-zinc-800">
+                          <button
+                            type="button"
+                            onClick={() => toggleQuickSplit("vertical")}
+                            className={`px-1.5 py-0.5 rounded border text-[9.5px] font-mono font-semibold transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                              isSplitCompareLiquidFlow && !isHorizontal
+                                ? "bg-blue-600/85 text-white border-blue-400"
+                                : "bg-zinc-900 hover:bg-zinc-800 text-zinc-400 border-zinc-800 hover:text-white"
+                            }`}
+                            title="Split screen Left | Right (Original vs RIFE)"
+                          >
+                            <SplitSquareHorizontal className="w-3 h-3" />
+                            <span>L|R</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleQuickSplit("horizontal")}
+                            className={`px-1.5 py-0.5 rounded border text-[9.5px] font-mono font-semibold transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                              isSplitCompareLiquidFlow && isHorizontal
+                                ? "bg-blue-600/85 text-white border-blue-400"
+                                : "bg-zinc-900 hover:bg-zinc-800 text-zinc-400 border-zinc-800 hover:text-white"
+                            }`}
+                            title="Split screen Top / Bottom (Original vs RIFE)"
+                          >
+                            <SplitSquareVertical className="w-3 h-3" />
+                            <span>T/B</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={toggleQuickSwap}
+                            className={`px-1.5 py-0.5 rounded border text-[9.5px] font-mono font-semibold transition-colors cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                              isSplitCompareLiquidFlow && isSwapped
+                                ? "bg-amber-600/85 text-white border-amber-400"
+                                : "bg-zinc-900 hover:bg-zinc-800 text-zinc-400 border-zinc-800 hover:text-white"
+                            }`}
+                            title="Swap Original and RIFE sides in split view"
+                          >
+                            <ArrowLeftRight className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
                 <div className="hidden md:block w-4" /> {/* Spacer for flex layout to balance the title width and keep center timestamp truly centered if possible */}
               </div>
