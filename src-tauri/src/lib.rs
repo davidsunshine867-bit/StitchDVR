@@ -483,6 +483,31 @@ fn apply_windows_webview2_gpu_flags() {
   }
 }
 
+fn normalize_win_cli_str(raw: &str) -> String {
+  #[cfg(target_os = "windows")]
+  {
+    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+      return format!(r"\\{unc}").replace('/', r"\");
+    }
+    if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+      return stripped.replace('/', r"\");
+    }
+    raw.replace('/', r"\")
+  }
+  #[cfg(not(target_os = "windows"))]
+  {
+    raw.to_string()
+  }
+}
+
+fn normalize_win_path_str(path: &Path) -> String {
+  normalize_win_cli_str(&path.to_string_lossy())
+}
+
+fn normalize_win_pathbuf(path: PathBuf) -> PathBuf {
+  PathBuf::from(normalize_win_path_str(&path))
+}
+
 fn find_sidecar_binary(base_names: &[&str]) -> Option<PathBuf> {
   let mut candidates: Vec<PathBuf> = Vec::new();
   if let Ok(exe) = std::env::current_exe() {
@@ -497,7 +522,10 @@ fn find_sidecar_binary(base_names: &[&str]) -> Option<PathBuf> {
     candidates.push(PathBuf::from("src-tauri/binaries").join(name));
     candidates.push(PathBuf::from("binaries").join(name));
   }
-  candidates.into_iter().find(|p| p.is_file())
+  candidates
+    .into_iter()
+    .map(normalize_win_pathbuf)
+    .find(|p| p.is_file())
 }
 
 fn probe_ffmpeg_hw_accels() -> (bool, Vec<String>) {
@@ -586,37 +614,39 @@ fn find_rife_model_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
   let model_names = ["rife-v4.6", "rife-v4", "rife-v4.15", "rife-v4.14"];
 
   if let Ok(res_dir) = app.path().resource_dir() {
+    let clean_res = normalize_win_pathbuf(res_dir);
     for name in model_names {
-      candidates.push(res_dir.join("binaries").join(name));
-      candidates.push(res_dir.join(name));
+      candidates.push(clean_res.join("binaries").join(name));
+      candidates.push(clean_res.join(name));
     }
   }
 
   if let Ok(exe) = std::env::current_exe() {
     if let Some(dir) = exe.parent() {
+      let clean_dir = normalize_win_pathbuf(dir.to_path_buf());
       for name in model_names {
-        candidates.push(dir.join(name));
-        candidates.push(dir.join("binaries").join(name));
-        candidates.push(dir.join("resources").join("binaries").join(name));
+        candidates.push(clean_dir.join("binaries").join(name));
+        candidates.push(clean_dir.join(name));
+        candidates.push(clean_dir.join("resources").join("binaries").join(name));
       }
     }
   }
 
   for name in model_names {
-    candidates.push(PathBuf::from("src-tauri/binaries").join(name));
-    candidates.push(PathBuf::from("binaries").join(name));
+    candidates.push(normalize_win_pathbuf(PathBuf::from("src-tauri/binaries").join(name)));
+    candidates.push(normalize_win_pathbuf(PathBuf::from("binaries").join(name)));
   }
 
   for c in &candidates {
     if c.is_dir() && c.join("flownet.bin").is_file() && c.join("flownet.param").is_file() {
-      return Ok(c.clone());
+      return Ok(normalize_win_pathbuf(c.clone()));
     }
   }
 
   let searched = candidates
     .iter()
     .take(8)
-    .map(|p| p.to_string_lossy().to_string())
+    .map(|p| normalize_win_path_str(p))
     .collect::<Vec<_>>()
     .join("; ");
   Err(format!(
@@ -660,8 +690,9 @@ fn parse_hms_seconds(hms: &str) -> Option<f64> {
 }
 
 fn probe_video_duration_and_fps(ffmpeg: &Path, source_path: &str) -> (f64, f64) {
+  let source_cli = normalize_win_cli_str(source_path);
   let mut cmd = Command::new(ffmpeg);
-  cmd.args(["-hide_banner", "-i", source_path]);
+  cmd.args(["-hide_banner", "-i", &source_cli]);
   apply_no_window_flags(&mut cmd);
 
   let Ok(output) = cmd.output() else {
@@ -798,20 +829,20 @@ async fn run_liquidflow_self_test(
     let ffmpeg_found = ffmpeg_opt.is_some();
     let ffmpeg_path_str = ffmpeg_opt
       .as_ref()
-      .map(|p| p.to_string_lossy().to_string())
+      .map(|p| normalize_win_path_str(p))
       .unwrap_or_else(|| "Not found".into());
     logs.push(format!("FFmpeg binary: {ffmpeg_path_str}"));
 
     let rife_found = rife_opt.is_some();
     let rife_path_str = rife_opt
       .as_ref()
-      .map(|p| p.to_string_lossy().to_string())
+      .map(|p| normalize_win_path_str(p))
       .unwrap_or_else(|| "Not found".into());
     logs.push(format!("RIFE Vulkan binary: {rife_path_str}"));
 
     let model_res = find_rife_model_dir(&app_clone);
     let (model_dir_str, model_files_ok) = match &model_res {
-      Ok(dir) => (dir.to_string_lossy().to_string(), true),
+      Ok(dir) => (normalize_win_path_str(dir), true),
       Err(err) => {
         logs.push(format!("Model check FAILED: {err}"));
         (err.clone(), false)
@@ -883,16 +914,22 @@ async fn run_liquidflow_self_test(
       });
     }
 
-    let cache_root = app_clone
-      .path()
-      .app_cache_dir()
-      .map_err(|e| format!("Failed to resolve app cache dir: {e}"))?
-      .join("rife_selftest");
+    let cache_root = normalize_win_pathbuf(
+      app_clone
+        .path()
+        .app_cache_dir()
+        .map_err(|e| format!("Failed to resolve app cache dir: {e}"))?
+        .join("rife_selftest"),
+    );
     let _ = fs::remove_dir_all(&cache_root);
     let in_dir = cache_root.join("in");
     let out_dir = cache_root.join("out");
     fs::create_dir_all(&in_dir).map_err(|e| e.to_string())?;
     fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
+
+    let in_pattern_str = normalize_win_path_str(&in_dir.join("frame_%08d.jpg"));
+    let in_dir_str = normalize_win_path_str(&in_dir);
+    let out_dir_str = normalize_win_path_str(&out_dir);
 
     // Generate 4 synthetic test frames at 640x360 with moving testsrc2 pattern
     let mut gen_cmd = Command::new(&ffmpeg);
@@ -904,10 +941,12 @@ async fn run_liquidflow_self_test(
       "-f",
       "lavfi",
       "-i",
-      "testsrc2=size=640x360:rate=30:duration=0.14",
+      "testsrc2=size=640x360:rate=30:duration=0.2",
+      "-frames:v",
+      "4",
       "-qscale:v",
       "2",
-      &in_dir.join("frame_%08d.jpg").to_string_lossy().to_string(),
+      &in_pattern_str,
     ]);
     apply_no_window_flags(&mut gen_cmd);
     let gen_out = gen_cmd.output().map_err(|e| format!("Failed to launch FFmpeg test: {e}"))?;
@@ -934,11 +973,14 @@ async fn run_liquidflow_self_test(
 
     let rife_started = Instant::now();
     let mut rife_cmd = Command::new(&rife);
+    if let Some(rife_parent) = rife.parent() {
+      rife_cmd.current_dir(rife_parent);
+    }
     rife_cmd.args([
       "-i",
-      &in_dir.to_string_lossy().to_string(),
+      &in_dir_str,
       "-o",
-      &out_dir.to_string_lossy().to_string(),
+      &out_dir_str,
       "-n",
       "8",
       "-m",
@@ -1028,15 +1070,18 @@ async fn interpolate_clip_fps(
   let app_clone = app.clone();
 
   tauri::async_runtime::spawn_blocking(move || {
-    let cache_root = app_clone
-      .path()
-      .app_cache_dir()
-      .map_err(|e| format!("Failed to resolve app cache dir: {e}"))?
-      .join("rife_interpolated");
+    let source_cli = normalize_win_cli_str(&source_path);
+    let cache_root = normalize_win_pathbuf(
+      app_clone
+        .path()
+        .app_cache_dir()
+        .map_err(|e| format!("Failed to resolve app cache dir: {e}"))?
+        .join("rife_interpolated"),
+    );
     fs::create_dir_all(&cache_root).map_err(|e| format!("Failed to create cache dir: {e}"))?;
 
-    let key = cache_key(&source_path, target_fps, gpu);
-    let out_mp4 = cache_root.join(format!("{key}_{target_fps}fps.mp4"));
+    let key = cache_key(&source_cli, target_fps, gpu);
+    let out_mp4 = normalize_win_pathbuf(cache_root.join(format!("{key}_{target_fps}fps.mp4")));
     if out_mp4.is_file() && out_mp4.metadata().map(|m| m.len() > 1024).unwrap_or(false) {
       emit_interp_progress(
         &app_clone,
@@ -1051,7 +1096,7 @@ async fn interpolate_clip_fps(
         target_fps as f64,
         "Loaded synthesized clip from disk cache".into(),
       );
-      return Ok(out_mp4.to_string_lossy().to_string());
+      return Ok(normalize_win_path_str(&out_mp4));
     }
 
     let ffmpeg = find_sidecar_binary(&[
@@ -1069,9 +1114,9 @@ async fn interpolate_clip_fps(
     .ok_or_else(|| "Could not locate rife-ncnn-vulkan sidecar binary.".to_string())?;
 
     let model_dir = find_rife_model_dir(&app_clone)?;
-    let model_dir_str = model_dir.to_string_lossy().to_string();
+    let model_dir_str = normalize_win_path_str(&model_dir);
 
-    let (duration_sec, source_fps) = probe_video_duration_and_fps(&ffmpeg, &source_path);
+    let (duration_sec, source_fps) = probe_video_duration_and_fps(&ffmpeg, &source_cli);
     if (target_fps as f64) <= source_fps + 0.5 {
       return Err(format!(
         "Native playback active: source ({source_fps:.1} FPS) already matches target ({target_fps} Hz)."
@@ -1084,7 +1129,7 @@ async fn interpolate_clip_fps(
       0
     };
 
-    let work_dir = cache_root.join(format!("work_{key}_{job_gen}"));
+    let work_dir = normalize_win_pathbuf(cache_root.join(format!("work_{key}_{job_gen}")));
     let in_frames = work_dir.join("in_frames");
     let out_frames = work_dir.join("out_frames");
     fs::create_dir_all(&in_frames).map_err(|e| e.to_string())?;
@@ -1115,6 +1160,7 @@ async fn interpolate_clip_fps(
     // Extract as fast high-quality JPEGs so extraction & disk cache stay ~8x faster than PNGs
     let extract_log = work_dir.join("extract.log");
     let extract_stderr = fs::File::create(&extract_log).map_err(|e| e.to_string())?;
+    let extract_pattern = normalize_win_path_str(&in_frames.join("frame_%08d.jpg"));
     let mut extract_cmd = Command::new(&ffmpeg);
     extract_cmd
       .args([
@@ -1123,10 +1169,10 @@ async fn interpolate_clip_fps(
         "-loglevel",
         "warning",
         "-i",
-        &source_path,
+        &source_cli,
         "-qscale:v",
         "2",
-        &in_frames.join("frame_%08d.jpg").to_string_lossy().to_string(),
+        &extract_pattern,
       ])
       .stdout(Stdio::null())
       .stderr(Stdio::from(extract_stderr));
@@ -1225,13 +1271,18 @@ async fn interpolate_clip_fps(
 
     let rife_log = work_dir.join("rife.log");
     let rife_stderr = fs::File::create(&rife_log).map_err(|e| e.to_string())?;
+    let in_frames_str = normalize_win_path_str(&in_frames);
+    let out_frames_str = normalize_win_path_str(&out_frames);
     let mut rife_cmd = Command::new(&rife);
+    if let Some(rife_parent) = rife.parent() {
+      rife_cmd.current_dir(rife_parent);
+    }
     rife_cmd
       .args([
         "-i",
-        &in_frames.to_string_lossy().to_string(),
+        &in_frames_str,
         "-o",
-        &out_frames.to_string_lossy().to_string(),
+        &out_frames_str,
         "-n",
         &total_target_frames.to_string(),
         "-m",
@@ -1333,8 +1384,8 @@ async fn interpolate_clip_fps(
       let mux_log = work_dir.join("mux.log");
       let mux_stderr = fs::File::create(&mux_log).map_err(|e| e.to_string())?;
       let mux_fps_str = format!("{mux_fps:.3}");
-      let out_pattern = out_frames.join("%08d.png").to_string_lossy().to_string();
-      let temp_mp4_str = temp_mp4.to_string_lossy().to_string();
+      let out_pattern = normalize_win_path_str(&out_frames.join("%08d.png"));
+      let temp_mp4_str = normalize_win_path_str(&temp_mp4);
 
       let mut args: Vec<String> = vec![
         "-y".into(),
@@ -1346,7 +1397,7 @@ async fn interpolate_clip_fps(
         "-i".into(),
         out_pattern,
         "-i".into(),
-        source_path.clone(),
+        source_cli.clone(),
         "-map".into(),
         "0:v:0".into(),
         "-map".into(),
@@ -1480,7 +1531,7 @@ async fn interpolate_clip_fps(
       format!("LiquidFlow ready ({target_fps}Hz · avg RIFE {rife_avg_fps:.1} fps)"),
     );
 
-    Ok(out_mp4.to_string_lossy().to_string())
+    Ok(normalize_win_path_str(&out_mp4))
   })
   .await
   .map_err(|e| format!("LiquidFlow background worker failed: {e}"))?
@@ -1488,11 +1539,13 @@ async fn interpolate_clip_fps(
 
 #[tauri::command]
 async fn clear_interpolated_cache(app: tauri::AppHandle) -> Result<ClearInterpolatedCacheResult, String> {
-  let cache_root = app
-    .path()
-    .app_cache_dir()
-    .map_err(|e| format!("Failed to resolve app cache dir: {e}"))?
-    .join("rife_interpolated");
+  let cache_root = normalize_win_pathbuf(
+    app
+      .path()
+      .app_cache_dir()
+      .map_err(|e| format!("Failed to resolve app cache dir: {e}"))?
+      .join("rife_interpolated"),
+  );
 
   let mut deleted_files: u64 = 0;
   let mut freed_bytes: u64 = 0;
@@ -1518,7 +1571,7 @@ async fn clear_interpolated_cache(app: tauri::AppHandle) -> Result<ClearInterpol
   Ok(ClearInterpolatedCacheResult {
     deleted_files,
     freed_bytes,
-    cache_dir: cache_root.to_string_lossy().to_string(),
+    cache_dir: normalize_win_path_str(&cache_root),
   })
 }
 
