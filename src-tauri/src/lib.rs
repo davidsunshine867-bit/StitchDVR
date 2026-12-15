@@ -42,6 +42,7 @@ pub struct NativeMediaEntry {
 }
 
 static ACTIVE_LIQUIDFLOW_JOB_GEN: AtomicU64 = AtomicU64::new(0);
+static ACTIVE_RIFE_EXPORT_GEN: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,6 +57,34 @@ struct InterpolationProgress {
   frames_total: u64,
   gen_fps: f64,
   message: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RifeExportProgress {
+  source_path: String,
+  output_path: String,
+  target_fps: u32,
+  source_fps: f64,
+  duration_sec: f64,
+  stage: String,
+  percent: u8,
+  frames_done: u64,
+  frames_total: u64,
+  gen_fps: f64,
+  message: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RifeExportResult {
+  output_path: String,
+  source_fps: f64,
+  target_fps: u32,
+  frames_generated: u64,
+  encoder_used: String,
+  elapsed_ms: u64,
+  reused_cache: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -486,13 +515,20 @@ fn apply_windows_webview2_gpu_flags() {
 fn normalize_win_cli_str(raw: &str) -> String {
   #[cfg(target_os = "windows")]
   {
-    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
-      return format!(r"\\{unc}").replace('/', r"\");
+    let mut s = raw.to_string();
+    while s.starts_with(r"\\?\UNC\") {
+      s = format!(r"\\{}", &s[8..]);
     }
-    if let Some(stripped) = raw.strip_prefix(r"\\?\") {
-      return stripped.replace('/', r"\");
+    while s.starts_with(r"\\\\?\\UNC\\") {
+      s = format!(r"\\{}", &s[10..]);
     }
-    raw.replace('/', r"\")
+    while s.starts_with(r"\\?\") {
+      s = s[4..].to_string();
+    }
+    while s.starts_with(r"\\\\?\\") {
+      s = s[6..].to_string();
+    }
+    s.replace('/', r"\")
   }
   #[cfg(not(target_os = "windows"))]
   {
@@ -1575,6 +1611,853 @@ async fn clear_interpolated_cache(app: tauri::AppHandle) -> Result<ClearInterpol
   })
 }
 
+fn emit_rife_export_progress(
+  app: &tauri::AppHandle,
+  source_path: &str,
+  output_path: &str,
+  target_fps: u32,
+  source_fps: f64,
+  duration_sec: f64,
+  stage: &str,
+  percent: u8,
+  frames_done: u64,
+  frames_total: u64,
+  gen_fps: f64,
+  message: String,
+) {
+  let _ = app.emit(
+    "rife-export-progress",
+    RifeExportProgress {
+      source_path: source_path.to_string(),
+      output_path: output_path.to_string(),
+      target_fps,
+      source_fps,
+      duration_sec,
+      stage: stage.to_string(),
+      percent,
+      frames_done,
+      frames_total,
+      gen_fps,
+      message,
+    },
+  );
+}
+
+fn resolve_unique_export_path(
+  requested_output: Option<String>,
+  source_cli: &str,
+  target_fps: u32,
+  app: &tauri::AppHandle,
+) -> Result<PathBuf, String> {
+  if let Some(raw_out) = requested_output {
+    let trimmed = raw_out.trim();
+    if !trimmed.is_empty() {
+      let mut dest = normalize_win_pathbuf(PathBuf::from(trimmed));
+      if dest.extension().is_none() {
+        dest.set_extension("mp4");
+      }
+      if let Some(parent) = dest.parent() {
+        if !parent.as_os_str().is_empty() {
+          fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create destination folder: {e}"))?;
+        }
+      }
+      return Ok(dest);
+    }
+  }
+
+  let src_path = Path::new(source_cli);
+  let stem = src_path
+    .file_stem()
+    .and_then(|s| s.to_str())
+    .map(|s| s.trim())
+    .filter(|s| !s.is_empty())
+    .unwrap_or("stitchdvr_clip");
+
+  let base_dir = src_path
+    .parent()
+    .filter(|p| !p.as_os_str().is_empty() && p.exists())
+    .map(|p| normalize_win_pathbuf(p.to_path_buf()))
+    .or_else(|| app.path().video_dir().ok().map(normalize_win_pathbuf))
+    .or_else(|| app.path().download_dir().ok().map(normalize_win_pathbuf))
+    .or_else(|| app.path().app_cache_dir().ok().map(normalize_win_pathbuf))
+    .ok_or_else(|| "Unable to determine a destination folder for RIFE export.".to_string())?;
+
+  fs::create_dir_all(&base_dir)
+    .map_err(|e| format!("Failed to prepare destination folder: {e}"))?;
+
+  let first = normalize_win_pathbuf(base_dir.join(format!("{stem}_LiquidFlow_{target_fps}fps.mp4")));
+  if !first.exists() {
+    return Ok(first);
+  }
+  for idx in 2..=999u32 {
+    let candidate =
+      normalize_win_pathbuf(base_dir.join(format!("{stem}_LiquidFlow_{target_fps}fps_{idx}.mp4")));
+    if !candidate.exists() {
+      return Ok(candidate);
+    }
+  }
+  Err("Too many similarly named LiquidFlow export files already exist in destination folder.".into())
+}
+
+#[tauri::command]
+fn cancel_rife_export_job() {
+  ACTIVE_RIFE_EXPORT_GEN.fetch_add(1, Ordering::SeqCst);
+}
+
+#[tauri::command]
+async fn pick_rife_save_path(
+  default_dir: Option<String>,
+  default_name: Option<String>,
+) -> Result<Option<String>, String> {
+  #[cfg(target_os = "windows")]
+  {
+    let init_dir = default_dir
+      .as_deref()
+      .map(|s| normalize_win_cli_str(s.trim()))
+      .filter(|s| !s.is_empty() && Path::new(s).is_dir());
+    let file_name = default_name
+      .as_deref()
+      .map(|s| s.trim().to_string())
+      .filter(|s| !s.is_empty())
+      .unwrap_or_else(|| "LiquidFlow_Export.mp4".to_string());
+
+    return tauri::async_runtime::spawn_blocking(move || {
+      let esc = |s: &str| s.replace('\'', "''");
+      let init_line = if let Some(dir) = init_dir {
+        format!("$dlg.InitialDirectory = '{}';", esc(&dir))
+      } else {
+        String::new()
+      };
+      let ps_script = format!(
+        "Add-Type -AssemblyName System.Windows.Forms; \
+         $dlg = New-Object System.Windows.Forms.SaveFileDialog; \
+         $dlg.Title = 'Save RIFE Interpolated Video'; \
+         $dlg.Filter = 'MP4 Video (*.mp4)|*.mp4|All Files (*.*)|*.*'; \
+         $dlg.DefaultExt = 'mp4'; \
+         $dlg.AddExtension = $true; \
+         $dlg.OverwritePrompt = $true; \
+         $dlg.RestoreDirectory = $true; \
+         $dlg.FileName = '{}'; \
+         {} \
+         if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ \
+           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+           [Console]::Out.Write($dlg.FileName) \
+         }}",
+        esc(&file_name),
+        init_line
+      );
+
+      let mut cmd = Command::new("powershell");
+      cmd.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &ps_script]);
+      apply_no_window_flags(&mut cmd);
+      let output = cmd
+        .output()
+        .map_err(|e| format!("Failed to open Save dialog: {e}"))?;
+      let chosen = String::from_utf8_lossy(&output.stdout).trim().to_string();
+      if chosen.is_empty() {
+        Ok(None)
+      } else {
+        Ok(Some(normalize_win_cli_str(&chosen)))
+      }
+    })
+    .await
+    .map_err(|e| format!("Save dialog worker failed: {e}"))?;
+  }
+
+  #[cfg(not(target_os = "windows"))]
+  {
+    let _ = (default_dir, default_name);
+    Ok(None)
+  }
+}
+
+#[tauri::command]
+async fn pick_rife_source_video(default_dir: Option<String>) -> Result<Option<String>, String> {
+  #[cfg(target_os = "windows")]
+  {
+    let init_dir = default_dir
+      .as_deref()
+      .map(|s| normalize_win_cli_str(s.trim()))
+      .filter(|s| !s.is_empty() && Path::new(s).is_dir());
+
+    return tauri::async_runtime::spawn_blocking(move || {
+      let esc = |s: &str| s.replace('\'', "''");
+      let init_line = if let Some(dir) = init_dir {
+        format!("$dlg.InitialDirectory = '{}';", esc(&dir))
+      } else {
+        String::new()
+      };
+      let ps_script = format!(
+        "Add-Type -AssemblyName System.Windows.Forms; \
+         $dlg = New-Object System.Windows.Forms.OpenFileDialog; \
+         $dlg.Title = 'Select Source Video for RIFE Export'; \
+         $dlg.Filter = 'Video Files (*.mp4;*.mov;*.mkv;*.avi;*.webm;*.m4v;*.m4s)|*.mp4;*.mov;*.mkv;*.avi;*.webm;*.m4v;*.m4s|All Files (*.*)|*.*'; \
+         $dlg.RestoreDirectory = $true; \
+         {} \
+         if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ \
+           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+           [Console]::Out.Write($dlg.FileName) \
+         }}",
+        init_line
+      );
+
+      let mut cmd = Command::new("powershell");
+      cmd.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &ps_script]);
+      apply_no_window_flags(&mut cmd);
+      let output = cmd
+        .output()
+        .map_err(|e| format!("Failed to open file dialog: {e}"))?;
+      let chosen = String::from_utf8_lossy(&output.stdout).trim().to_string();
+      if chosen.is_empty() {
+        Ok(None)
+      } else {
+        Ok(Some(normalize_win_cli_str(&chosen)))
+      }
+    })
+    .await
+    .map_err(|e| format!("Open dialog worker failed: {e}"))?;
+  }
+
+  #[cfg(not(target_os = "windows"))]
+  {
+    let _ = default_dir;
+    Ok(None)
+  }
+}
+
+#[tauri::command]
+fn reveal_in_file_explorer(path: String) -> Result<(), String> {
+  let clean = normalize_win_cli_str(path.trim());
+  if clean.is_empty() {
+    return Err("Path is empty.".into());
+  }
+  let p = Path::new(&clean);
+
+  #[cfg(target_os = "windows")]
+  {
+    if p.is_file() {
+      Command::new("explorer")
+        .arg(format!("/select,{clean}"))
+        .spawn()
+        .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+      return Ok(());
+    }
+    if p.is_dir() {
+      Command::new("explorer")
+        .arg(&clean)
+        .spawn()
+        .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+      return Ok(());
+    }
+    if let Some(parent) = p.parent() {
+      if parent.exists() {
+        Command::new("explorer")
+          .arg(normalize_win_path_str(parent))
+          .spawn()
+          .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+        return Ok(());
+      }
+    }
+    return Err(format!("Path does not exist: {clean}"));
+  }
+
+  #[cfg(not(target_os = "windows"))]
+  {
+    let target = if p.is_file() {
+      p.parent().unwrap_or(p)
+    } else {
+      p
+    };
+    #[cfg(target_os = "macos")]
+    {
+      let arg = if p.is_file() { vec!["-R", &clean] } else { vec![target.to_str().unwrap_or("")] };
+      Command::new("open")
+        .args(arg)
+        .spawn()
+        .map_err(|e| format!("Failed to reveal file: {e}"))?;
+      return Ok(());
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+      Command::new("xdg-open")
+        .arg(target)
+        .spawn()
+        .map_err(|e| format!("Failed to reveal folder: {e}"))?;
+      Ok(())
+    }
+  }
+}
+
+#[tauri::command]
+async fn export_rife_video(
+  app: tauri::AppHandle,
+  source_path: String,
+  output_path: Option<String>,
+  target_fps: u32,
+  gpu_index: Option<u32>,
+) -> Result<RifeExportResult, String> {
+  let gpu = gpu_index.unwrap_or(0);
+  let target_fps = target_fps.clamp(24, 240);
+  let source_cli = normalize_win_cli_str(source_path.trim());
+
+  if source_cli.is_empty() || !Path::new(&source_cli).is_file() {
+    return Err(format!("Source video file not found: {source_path}"));
+  }
+
+  let job_gen = ACTIVE_RIFE_EXPORT_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+  let app_clone = app.clone();
+
+  tauri::async_runtime::spawn_blocking(move || {
+    let started = Instant::now();
+    let final_out = resolve_unique_export_path(output_path, &source_cli, target_fps, &app_clone)?;
+    let final_out_str = normalize_win_path_str(&final_out);
+
+    let ffmpeg = find_sidecar_binary(&[
+      "ffmpeg-x86_64-pc-windows-msvc.exe",
+      "ffmpeg.exe",
+      "ffmpeg",
+    ])
+    .ok_or_else(|| "Could not locate ffmpeg sidecar binary.".to_string())?;
+
+    let rife = find_sidecar_binary(&[
+      "rife-ncnn-vulkan-x86_64-pc-windows-msvc.exe",
+      "rife-ncnn-vulkan.exe",
+      "rife-ncnn-vulkan",
+    ])
+    .ok_or_else(|| "Could not locate rife-ncnn-vulkan sidecar binary.".to_string())?;
+
+    let model_dir = find_rife_model_dir(&app_clone)?;
+    let model_dir_str = normalize_win_path_str(&model_dir);
+
+    let (duration_sec, source_fps) = probe_video_duration_and_fps(&ffmpeg, &source_cli);
+    if (target_fps as f64) <= source_fps + 0.5 {
+      return Err(format!(
+        "Source video ({source_fps:.1} FPS) is already at or above your selected export target ({target_fps} FPS). Choose a higher Target FPS to synthesize intermediate frames."
+      ));
+    }
+
+    let cache_root = normalize_win_pathbuf(
+      app_clone
+        .path()
+        .app_cache_dir()
+        .map_err(|e| format!("Failed to resolve app cache dir: {e}"))?
+        .join("rife_interpolated"),
+    );
+    fs::create_dir_all(&cache_root).map_err(|e| format!("Failed to prepare workspace: {e}"))?;
+
+    let key = cache_key(&source_cli, target_fps, gpu);
+    let cached_mp4 = normalize_win_pathbuf(cache_root.join(format!("{key}_{target_fps}fps.mp4")));
+
+    // Stage into a sibling temporary file and atomically rename on completion so cancelled/failed exports never corrupt existing files.
+    let part_name = format!(
+      ".{}.stitch_part_{job_gen}.mp4",
+      final_out
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("liquidflow")
+    );
+    let temp_part = normalize_win_pathbuf(
+      final_out
+        .parent()
+        .map(|p| p.join(&part_name))
+        .unwrap_or_else(|| cache_root.join(&part_name)),
+    );
+
+    if cached_mp4.is_file() && cached_mp4.metadata().map(|m| m.len() > 1024).unwrap_or(false) {
+      emit_rife_export_progress(
+        &app_clone,
+        &source_path,
+        &final_out_str,
+        target_fps,
+        source_fps,
+        duration_sec,
+        "encode",
+        92,
+        0,
+        0,
+        target_fps as f64,
+        "Copying cached RIFE render to export destination...".into(),
+      );
+      if let Err(copy_err) = fs::copy(&cached_mp4, &temp_part) {
+        let _ = fs::remove_file(&temp_part);
+        return Err(format!("Failed to write export file: {copy_err}"));
+      }
+      if job_gen != ACTIVE_RIFE_EXPORT_GEN.load(Ordering::SeqCst) {
+        let _ = fs::remove_file(&temp_part);
+        return Err("RIFE video export cancelled.".into());
+      }
+      if let Err(rename_err) = fs::rename(&temp_part, &final_out) {
+        if let Err(copy2_err) = fs::copy(&temp_part, &final_out) {
+          let _ = fs::remove_file(&temp_part);
+          return Err(format!("Failed to finalize export file ({rename_err} / {copy2_err})"));
+        }
+        let _ = fs::remove_file(&temp_part);
+      }
+      let expected_frames = if duration_sec > 0.0 {
+        (duration_sec * (target_fps as f64)).round() as u64
+      } else {
+        0
+      };
+      emit_rife_export_progress(
+        &app_clone,
+        &source_path,
+        &final_out_str,
+        target_fps,
+        source_fps,
+        duration_sec,
+        "done",
+        100,
+        expected_frames,
+        expected_frames,
+        target_fps as f64,
+        format!("Exported {target_fps}Hz RIFE video from local cache."),
+      );
+      return Ok(RifeExportResult {
+        output_path: final_out_str,
+        source_fps,
+        target_fps,
+        frames_generated: expected_frames,
+        encoder_used: "cached-mp4".into(),
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        reused_cache: true,
+      });
+    }
+
+    let expected_in_frames = if duration_sec > 0.0 {
+      (duration_sec * source_fps).round().max(1.0) as u64
+    } else {
+      0
+    };
+
+    let work_dir = normalize_win_pathbuf(cache_root.join(format!("export_work_{key}_{job_gen}")));
+    let in_frames = work_dir.join("in_frames");
+    let out_frames = work_dir.join("out_frames");
+    fs::create_dir_all(&in_frames).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&out_frames).map_err(|e| e.to_string())?;
+
+    emit_rife_export_progress(
+      &app_clone,
+      &source_path,
+      &final_out_str,
+      target_fps,
+      source_fps,
+      duration_sec,
+      "extract",
+      4,
+      0,
+      expected_in_frames,
+      0.0,
+      "Extracting source frames with FFmpeg...".into(),
+    );
+
+    let extract_log = work_dir.join("extract.log");
+    let extract_stderr = fs::File::create(&extract_log).map_err(|e| e.to_string())?;
+    let extract_pattern = normalize_win_path_str(&in_frames.join("frame_%08d.jpg"));
+    let mut extract_cmd = Command::new(&ffmpeg);
+    extract_cmd
+      .args([
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "warning",
+        "-i",
+        &source_cli,
+        "-qscale:v",
+        "2",
+        &extract_pattern,
+      ])
+      .stdout(Stdio::null())
+      .stderr(Stdio::from(extract_stderr));
+    apply_no_window_flags(&mut extract_cmd);
+
+    let mut extract_child = extract_cmd
+      .spawn()
+      .map_err(|e| format!("Failed to run FFmpeg frame extraction: {e}"))?;
+
+    let extract_start = Instant::now();
+    let extract_status = loop {
+      if job_gen != ACTIVE_RIFE_EXPORT_GEN.load(Ordering::SeqCst) {
+        let _ = extract_child.kill();
+        let _ = extract_child.wait();
+        let _ = fs::remove_dir_all(&work_dir);
+        let _ = fs::remove_file(&temp_part);
+        return Err("RIFE video export cancelled.".into());
+      }
+      match extract_child.try_wait() {
+        Ok(Some(status)) => break status,
+        Ok(None) => {
+          let extracted_now = fs::read_dir(&in_frames).map(|rd| rd.count() as u64).unwrap_or(0);
+          let elapsed = extract_start.elapsed().as_secs_f64().max(0.25);
+          let ext_fps = (extracted_now as f64) / elapsed;
+          let pct = if expected_in_frames > 0 {
+            let frac = (extracted_now as f64 / expected_in_frames as f64).clamp(0.0, 1.0);
+            (5.0 + frac * 30.0).round() as u8
+          } else {
+            15
+          };
+          emit_rife_export_progress(
+            &app_clone,
+            &source_path,
+            &final_out_str,
+            target_fps,
+            source_fps,
+            duration_sec,
+            "extract",
+            pct,
+            extracted_now,
+            expected_in_frames,
+            ext_fps,
+            format!("Extracting frames ({extracted_now}) · {ext_fps:.0} fps"),
+          );
+          std::thread::sleep(Duration::from_millis(300));
+        }
+        Err(e) => {
+          let _ = extract_child.kill();
+          let _ = fs::remove_dir_all(&work_dir);
+          let _ = fs::remove_file(&temp_part);
+          return Err(format!("FFmpeg frame extraction watcher failed: {e}"));
+        }
+      }
+    };
+
+    if !extract_status.success() {
+      let err_tail = read_log_tail(&extract_log, 600);
+      let _ = fs::remove_dir_all(&work_dir);
+      let _ = fs::remove_file(&temp_part);
+      return Err(if err_tail.is_empty() {
+        "FFmpeg failed to extract frames for RIFE export.".into()
+      } else {
+        format!("FFmpeg extract error: {err_tail}")
+      });
+    }
+
+    let input_count = fs::read_dir(&in_frames)
+      .map_err(|e| e.to_string())?
+      .count() as u64;
+    if input_count == 0 {
+      let _ = fs::remove_dir_all(&work_dir);
+      let _ = fs::remove_file(&temp_part);
+      return Err("FFmpeg extracted 0 frames from source video.".into());
+    }
+
+    let ratio = (target_fps as f64) / source_fps.max(1.0);
+    let total_target_frames = ((input_count as f64) * ratio)
+      .round()
+      .max(input_count as f64) as u64;
+    let mux_fps = ((total_target_frames as f64) / (input_count as f64)) * source_fps;
+
+    emit_rife_export_progress(
+      &app_clone,
+      &source_path,
+      &final_out_str,
+      target_fps,
+      source_fps,
+      duration_sec,
+      "interpolate",
+      36,
+      0,
+      total_target_frames,
+      0.0,
+      format!("Synthesizing {input_count} -> {total_target_frames} frames via RIFE Vulkan (GPU {gpu})..."),
+    );
+
+    let rife_log = work_dir.join("rife.log");
+    let rife_stderr = fs::File::create(&rife_log).map_err(|e| e.to_string())?;
+    let in_frames_str = normalize_win_path_str(&in_frames);
+    let out_frames_str = normalize_win_path_str(&out_frames);
+    let mut rife_cmd = Command::new(&rife);
+    if let Some(rife_parent) = rife.parent() {
+      rife_cmd.current_dir(rife_parent);
+    }
+    rife_cmd
+      .args([
+        "-i",
+        &in_frames_str,
+        "-o",
+        &out_frames_str,
+        "-n",
+        &total_target_frames.to_string(),
+        "-m",
+        &model_dir_str,
+        "-g",
+        &gpu.to_string(),
+      ])
+      .stdout(Stdio::null())
+      .stderr(Stdio::from(rife_stderr));
+    apply_no_window_flags(&mut rife_cmd);
+
+    let mut rife_child = rife_cmd
+      .spawn()
+      .map_err(|e| format!("Failed to run rife-ncnn-vulkan: {e}"))?;
+
+    let rife_start = Instant::now();
+    let rife_status = loop {
+      if job_gen != ACTIVE_RIFE_EXPORT_GEN.load(Ordering::SeqCst) {
+        let _ = rife_child.kill();
+        let _ = rife_child.wait();
+        let _ = fs::remove_dir_all(&work_dir);
+        let _ = fs::remove_file(&temp_part);
+        return Err("RIFE video export cancelled.".into());
+      }
+      match rife_child.try_wait() {
+        Ok(Some(status)) => break status,
+        Ok(None) => {
+          let out_now = fs::read_dir(&out_frames).map(|rd| rd.count() as u64).unwrap_or(0);
+          let elapsed = rife_start.elapsed().as_secs_f64().max(0.25);
+          let gen_fps = (out_now as f64) / elapsed;
+          let frac = (out_now as f64 / total_target_frames.max(1) as f64).clamp(0.0, 1.0);
+          let pct = (36.0 + frac * 49.0).round() as u8;
+          emit_rife_export_progress(
+            &app_clone,
+            &source_path,
+            &final_out_str,
+            target_fps,
+            source_fps,
+            duration_sec,
+            "interpolate",
+            pct,
+            out_now,
+            total_target_frames,
+            gen_fps,
+            format!("RIFE GPU {gpu}: {out_now} / {total_target_frames} frames ({gen_fps:.1} fps)"),
+          );
+          std::thread::sleep(Duration::from_millis(300));
+        }
+        Err(e) => {
+          let _ = rife_child.kill();
+          let _ = fs::remove_dir_all(&work_dir);
+          let _ = fs::remove_file(&temp_part);
+          return Err(format!("RIFE watcher failed: {e}"));
+        }
+      }
+    };
+
+    let _ = fs::remove_dir_all(&in_frames);
+
+    if !rife_status.success() {
+      let err_tail = read_log_tail(&rife_log, 600);
+      let _ = fs::remove_dir_all(&work_dir);
+      let _ = fs::remove_file(&temp_part);
+      return Err(if err_tail.is_empty() {
+        "rife-ncnn-vulkan exited with a non-zero status during export.".into()
+      } else {
+        format!("RIFE export error: {err_tail}")
+      });
+    }
+
+    let produced_frames = fs::read_dir(&out_frames).map(|rd| rd.count() as u64).unwrap_or(0);
+    let rife_avg_fps = (produced_frames as f64) / rife_start.elapsed().as_secs_f64().max(0.05);
+
+    let encoders = detect_hw_h264_encoders(&ffmpeg);
+    let preferred_enc = if encoders.iter().any(|e| e == "h264_nvenc") {
+      "h264_nvenc"
+    } else if encoders.iter().any(|e| e == "h264_amf") {
+      "h264_amf"
+    } else if encoders.iter().any(|e| e == "h264_qsv") {
+      "h264_qsv"
+    } else {
+      "libx264"
+    };
+
+    emit_rife_export_progress(
+      &app_clone,
+      &source_path,
+      &final_out_str,
+      target_fps,
+      source_fps,
+      duration_sec,
+      "encode",
+      86,
+      produced_frames,
+      total_target_frames,
+      rife_avg_fps,
+      format!("Encoding {target_fps}Hz MP4 ({preferred_enc})..."),
+    );
+
+    let run_export_mux = |encoder_name: &str| -> Result<(), String> {
+      let _ = fs::remove_file(&temp_part);
+      let mux_log = work_dir.join("mux_export.log");
+      let mux_stderr = fs::File::create(&mux_log).map_err(|e| e.to_string())?;
+      let mux_fps_str = format!("{mux_fps:.3}");
+      let out_pattern = normalize_win_path_str(&out_frames.join("%08d.png"));
+      let temp_part_str = normalize_win_path_str(&temp_part);
+
+      let mut args: Vec<String> = vec![
+        "-y".into(),
+        "-hide_banner".into(),
+        "-loglevel".into(),
+        "warning".into(),
+        "-framerate".into(),
+        mux_fps_str,
+        "-i".into(),
+        out_pattern,
+        "-i".into(),
+        source_cli.clone(),
+        "-map".into(),
+        "0:v:0".into(),
+        "-map".into(),
+        "1:a?".into(),
+        "-c:v".into(),
+        encoder_name.into(),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+      ];
+
+      match encoder_name {
+        "h264_nvenc" => {
+          args.extend(["-preset".into(), "p4".into(), "-cq".into(), "18".into()]);
+        }
+        "h264_amf" => {
+          args.extend(["-quality".into(), "balanced".into()]);
+        }
+        "h264_qsv" => {
+          args.extend(["-preset".into(), "fast".into()]);
+        }
+        _ => {
+          args.extend(["-preset".into(), "fast".into(), "-crf".into(), "18".into()]);
+        }
+      }
+
+      args.extend([
+        "-c:a".into(),
+        "aac".into(),
+        "-movflags".into(),
+        "+faststart".into(),
+        "-shortest".into(),
+        temp_part_str,
+      ]);
+
+      let mut mux_cmd = Command::new(&ffmpeg);
+      mux_cmd
+        .args(&args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(mux_stderr));
+      apply_no_window_flags(&mut mux_cmd);
+
+      let mut mux_child = mux_cmd
+        .spawn()
+        .map_err(|e| format!("Failed to encode export MP4 ({encoder_name}): {e}"))?;
+
+      let mut pulse = 0u8;
+      let mux_status = loop {
+        if job_gen != ACTIVE_RIFE_EXPORT_GEN.load(Ordering::SeqCst) {
+          let _ = mux_child.kill();
+          let _ = mux_child.wait();
+          let _ = fs::remove_file(&temp_part);
+          return Err("RIFE video export cancelled.".into());
+        }
+        match mux_child.try_wait() {
+          Ok(Some(status)) => break status,
+          Ok(None) => {
+            pulse = (pulse + 1).min(12);
+            emit_rife_export_progress(
+              &app_clone,
+              &source_path,
+              &final_out_str,
+              target_fps,
+              source_fps,
+              duration_sec,
+              "encode",
+              (86 + pulse).min(98),
+              produced_frames,
+              total_target_frames,
+              rife_avg_fps,
+              format!("Encoding {target_fps}Hz MP4 ({encoder_name})..."),
+            );
+            std::thread::sleep(Duration::from_millis(350));
+          }
+          Err(e) => {
+            let _ = mux_child.kill();
+            let _ = fs::remove_file(&temp_part);
+            return Err(format!("FFmpeg encode watcher failed: {e}"));
+          }
+        }
+      };
+
+      if !mux_status.success() {
+        let err_tail = read_log_tail(&mux_log, 600);
+        let _ = fs::remove_file(&temp_part);
+        return Err(if err_tail.is_empty() {
+          format!("FFmpeg ({encoder_name}) failed to encode export MP4.")
+        } else {
+          format!("FFmpeg ({encoder_name}) error: {err_tail}")
+        });
+      }
+      Ok(())
+    };
+
+    let mut encoder_used = preferred_enc.to_string();
+    let mut mux_res = run_export_mux(preferred_enc);
+    if mux_res.is_err() && preferred_enc != "libx264" && job_gen == ACTIVE_RIFE_EXPORT_GEN.load(Ordering::SeqCst) {
+      emit_rife_export_progress(
+        &app_clone,
+        &source_path,
+        &final_out_str,
+        target_fps,
+        source_fps,
+        duration_sec,
+        "encode",
+        88,
+        produced_frames,
+        total_target_frames,
+        rife_avg_fps,
+        "Retrying export encode with libx264 fallback...".into(),
+      );
+      encoder_used = "libx264".into();
+      mux_res = run_export_mux("libx264");
+    }
+
+    if let Err(err) = mux_res {
+      let _ = fs::remove_dir_all(&work_dir);
+      let _ = fs::remove_file(&temp_part);
+      return Err(err);
+    }
+
+    if let Err(e) = fs::rename(&temp_part, &final_out) {
+      if let Err(copy_err) = fs::copy(&temp_part, &final_out) {
+        let _ = fs::remove_file(&temp_part);
+        let _ = fs::remove_dir_all(&work_dir);
+        return Err(format!("Failed to save exported MP4 ({e} / {copy_err})"));
+      }
+      let _ = fs::remove_file(&temp_part);
+    }
+
+    // Seed local RIFE cache too if not already cached so future playback is instant
+    if !cached_mp4.exists() {
+      let _ = fs::copy(&final_out, &cached_mp4);
+    }
+    let _ = fs::remove_dir_all(&work_dir);
+
+    emit_rife_export_progress(
+      &app_clone,
+      &source_path,
+      &final_out_str,
+      target_fps,
+      source_fps,
+      duration_sec,
+      "done",
+      100,
+      produced_frames,
+      total_target_frames,
+      rife_avg_fps,
+      format!("Saved {target_fps}Hz RIFE video ({produced_frames} frames)"),
+    );
+
+    Ok(RifeExportResult {
+      output_path: final_out_str,
+      source_fps,
+      target_fps,
+      frames_generated: produced_frames,
+      encoder_used,
+      elapsed_ms: started.elapsed().as_millis() as u64,
+      reused_cache: false,
+    })
+  })
+  .await
+  .map_err(|e| format!("RIFE export background worker failed: {e}"))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   apply_windows_webview2_gpu_flags();
@@ -1590,7 +2473,12 @@ pub fn run() {
       interpolate_clip_fps,
       cancel_liquidflow_job,
       run_liquidflow_self_test,
-      clear_interpolated_cache
+      clear_interpolated_cache,
+      export_rife_video,
+      cancel_rife_export_job,
+      pick_rife_save_path,
+      pick_rife_source_video,
+      reveal_in_file_explorer
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {

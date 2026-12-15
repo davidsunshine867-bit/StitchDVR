@@ -28,6 +28,8 @@ export type GpuVendorType =
 
 export type GpuPowerProfile = "balanced" | "ultra-gpu";
 
+export type LiquidFlowMethod = "fast" | "rife";
+
 export interface VideoPerformanceSettings {
   hardwareAccelerationMode: HardwareAccelerationMode;
   targetFrameRatePreset: TargetFrameRatePreset;
@@ -36,6 +38,7 @@ export interface VideoPerformanceSettings {
   lowLatencyWebGL: boolean;
   gpuPowerProfile: GpuPowerProfile;
   liquidFlowEnabled: boolean;
+  liquidFlowMethod: LiquidFlowMethod;
   liquidFlowGpuIndex: number;
   showRealFps: boolean;
 }
@@ -129,10 +132,53 @@ export interface ClearLiquidFlowCacheResult {
   cacheDir?: string;
 }
 
+export interface RifeExportProgressEvent {
+  sourcePath?: string;
+  outputPath?: string;
+  targetFps?: number;
+  sourceFps?: number;
+  durationSec?: number;
+  stage?: string;
+  percent?: number;
+  framesDone?: number;
+  framesTotal?: number;
+  genFps?: number;
+  message?: string;
+}
+
+export interface RifeExportResult {
+  outputPath: string;
+  sourceFps: number;
+  targetFps: number;
+  framesGenerated: number;
+  encoderUsed: string;
+  elapsedMs: number;
+  reusedCache: boolean;
+}
+
+export interface LiquidFlowDiagnosticSnapshot {
+  playbackState: string;
+  activeMethod: LiquidFlowMethod;
+  activeClipName: string | null;
+  targetFps: number | null;
+  appliedHz: number | null;
+  fastFlowActive: boolean;
+  fastFlowOutputFps: number | null;
+  fastFlowSourceFps: number | null;
+  fallbackReason: string | null;
+  rifeJobStage: string | null;
+  rifeJobPercent: number | null;
+  exportStatus: string;
+  lastExportPath: string | null;
+  lastExportError: string | null;
+  updatedAt: number;
+}
+
 export const PERFORMANCE_SETTINGS_STORAGE_KEY = "stitch_dvr_performance_settings";
 export const LEGACY_HW_ACCEL_STORAGE_KEY = "stitch_dvr_hw_acceleration";
 export const LIQUIDFLOW_ONBOARDED_STORAGE_KEY = "stitchdvr_liquidflow_onboarded";
 export const LIQUIDFLOW_ENABLED_STORAGE_KEY = "stitchdvr_liquidflow_enabled";
+export const LIQUIDFLOW_METHOD_STORAGE_KEY = "stitchdvr_liquidflow_method";
 export const SHOW_REAL_FPS_STORAGE_KEY = "stitchdvr_show_real_fps";
 export const DETECTED_REFRESH_HZ_STORAGE_KEY = "stitchdvr_detected_refresh_hz";
 export const PERFORMANCE_SETTINGS_EVENT = "stitch-performance-settings-changed";
@@ -150,6 +196,7 @@ export const DEFAULT_PERFORMANCE_SETTINGS: VideoPerformanceSettings = {
   lowLatencyWebGL: true,
   gpuPowerProfile: "ultra-gpu",
   liquidFlowEnabled: false,
+  liquidFlowMethod: "fast",
   liquidFlowGpuIndex: 0,
   showRealFps: false,
 };
@@ -243,6 +290,7 @@ export function sanitizePerformanceSettings(
     legacyHw === "false" ? "software" : "auto";
 
   const storedLiquidFlow = safeLocalStorage.getItem(LIQUIDFLOW_ENABLED_STORAGE_KEY);
+  const storedLiquidFlowMethod = safeLocalStorage.getItem(LIQUIDFLOW_METHOD_STORAGE_KEY);
   const storedRealFps = safeLocalStorage.getItem(SHOW_REAL_FPS_STORAGE_KEY);
 
   const hwMode: HardwareAccelerationMode =
@@ -267,6 +315,13 @@ export function sanitizePerformanceSettings(
       ? raw.targetFrameRatePreset
       : "match-monitor";
 
+  const method: LiquidFlowMethod =
+    raw?.liquidFlowMethod === "fast" || raw?.liquidFlowMethod === "rife"
+      ? raw.liquidFlowMethod
+      : storedLiquidFlowMethod === "rife"
+        ? "rife"
+        : "fast";
+
   return {
     hardwareAccelerationMode: hwMode,
     targetFrameRatePreset: preset,
@@ -285,6 +340,7 @@ export function sanitizePerformanceSettings(
       typeof raw?.liquidFlowEnabled === "boolean"
         ? raw.liquidFlowEnabled
         : storedLiquidFlow === "true",
+    liquidFlowMethod: method,
     liquidFlowGpuIndex: clampGpuIndex(raw?.liquidFlowGpuIndex, 0),
     showRealFps:
       typeof raw?.showRealFps === "boolean"
@@ -380,6 +436,101 @@ export async function invokeCancelLiquidFlowJob(): Promise<void> {
   }
 }
 
+export async function invokeExportRifeVideo(params: {
+  sourcePath: string;
+  outputPath?: string | null;
+  targetFps: number;
+  gpuIndex: number;
+}): Promise<RifeExportResult> {
+  const clampedFps = clampCustomFps(params.targetFps, 60);
+  const clampedGpu = clampGpuIndex(params.gpuIndex, 0);
+  return invokeTauriCommand<RifeExportResult>("export_rife_video", {
+    sourcePath: params.sourcePath,
+    outputPath: params.outputPath && params.outputPath.trim() ? params.outputPath.trim() : null,
+    targetFps: clampedFps,
+    gpuIndex: clampedGpu,
+  });
+}
+
+export async function invokeCancelRifeExportJob(): Promise<void> {
+  if (!isTauriEnvironment()) return;
+  try {
+    await invokeTauriCommand("cancel_rife_export_job");
+  } catch {
+    // ignore
+  }
+}
+
+export async function pickRifeSavePath(params?: {
+  defaultDir?: string | null;
+  defaultName?: string | null;
+}): Promise<string | null> {
+  if (!isTauriEnvironment()) return null;
+  try {
+    const res = await invokeTauriCommand<string | null>("pick_rife_save_path", {
+      defaultDir: params?.defaultDir || null,
+      defaultName: params?.defaultName || null,
+    });
+    return res ? String(res) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function pickRifeSourceVideo(defaultDir?: string | null): Promise<string | null> {
+  if (!isTauriEnvironment()) return null;
+  try {
+    const res = await invokeTauriCommand<string | null>("pick_rife_source_video", {
+      defaultDir: defaultDir || null,
+    });
+    return res ? String(res) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function revealInFileExplorer(path: string): Promise<boolean> {
+  if (!isTauriEnvironment() || !path) return false;
+  try {
+    await invokeTauriCommand("reveal_in_file_explorer", { path });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+let liquidFlowDiagSnapshot: LiquidFlowDiagnosticSnapshot = {
+  playbackState: "Idle",
+  activeMethod: getPerformanceSettings().liquidFlowMethod,
+  activeClipName: null,
+  targetFps: null,
+  appliedHz: null,
+  fastFlowActive: false,
+  fastFlowOutputFps: null,
+  fastFlowSourceFps: null,
+  fallbackReason: null,
+  rifeJobStage: null,
+  rifeJobPercent: null,
+  exportStatus: "None",
+  lastExportPath: null,
+  lastExportError: null,
+  updatedAt: 0,
+};
+
+export function updateLiquidFlowDiagnosticState(
+  partial: Partial<LiquidFlowDiagnosticSnapshot>,
+): void {
+  liquidFlowDiagSnapshot = {
+    ...liquidFlowDiagSnapshot,
+    ...partial,
+    updatedAt: Date.now(),
+  };
+}
+
+export function getLiquidFlowDiagnosticSnapshot(): LiquidFlowDiagnosticSnapshot {
+  return { ...liquidFlowDiagSnapshot };
+}
+
 export async function runLiquidFlowSelfTest(
   gpuIndex: number,
 ): Promise<LiquidFlowSelfTestResult> {
@@ -462,6 +613,7 @@ export function savePerformanceSettings(
     next.hardwareAccelerationMode !== "software" ? "true" : "false",
   );
   safeLocalStorage.setItem(LIQUIDFLOW_ENABLED_STORAGE_KEY, String(next.liquidFlowEnabled));
+  safeLocalStorage.setItem(LIQUIDFLOW_METHOD_STORAGE_KEY, next.liquidFlowMethod);
   safeLocalStorage.setItem(SHOW_REAL_FPS_STORAGE_KEY, String(next.showRealFps));
 
   if (next.hardwareAccelerationMode !== current.hardwareAccelerationMode) {
@@ -480,6 +632,7 @@ export function resetPerformanceSettings(): VideoPerformanceSettings {
   safeLocalStorage.removeItem(PERFORMANCE_SETTINGS_STORAGE_KEY);
   safeLocalStorage.setItem(LEGACY_HW_ACCEL_STORAGE_KEY, "true");
   safeLocalStorage.setItem(LIQUIDFLOW_ENABLED_STORAGE_KEY, "false");
+  safeLocalStorage.setItem(LIQUIDFLOW_METHOD_STORAGE_KEY, "fast");
   safeLocalStorage.setItem(SHOW_REAL_FPS_STORAGE_KEY, "false");
   const next = { ...DEFAULT_PERFORMANCE_SETTINGS };
   void syncDesktopGpuModeToTauri(next.hardwareAccelerationMode);
@@ -1024,15 +1177,29 @@ export function evaluateInterpolationSupport(
     };
   }
 
+  if (settings.liquidFlowMethod === "fast") {
+    const fastSupported = settings.hardwareAccelerationMode !== "software";
+    return {
+      supported: fastSupported,
+      activeMode: fastSupported ? "hardware-interpolated" : "native-source",
+      statusLabel: fastSupported
+        ? `Fast Optical Flow (${effectiveTargetFps} Hz Target)`
+        : "Fast Optical Flow Suspended (Software Fallback Active)",
+      fallbackReason: fastSupported
+        ? null
+        : "Switch Hardware Acceleration back to Auto or Hardware to enable real-time GPU Fast Optical Flow.",
+    };
+  }
+
   return {
     supported: Boolean(ffmpegSidecarAvailable || isTauriEnvironment()),
     activeMode: "hardware-interpolated",
-    statusLabel: `LiquidFlow Active (${effectiveTargetFps} Hz Target · GPU #${settings.liquidFlowGpuIndex})`,
+    statusLabel: `RIFE (Vulkan) Active (${effectiveTargetFps} Hz Target · GPU #${settings.liquidFlowGpuIndex})`,
     fallbackReason: ffmpegSidecarAvailable
       ? null
       : ffmpegHwAccels.length > 0
         ? `GPU hwaccels (${ffmpegHwAccels.join(", ")}) ready; clips synthesize to local disk cache on playback.`
-        : "LiquidFlow dispatches clip synthesis to the Tauri desktop worker and falls back cleanly to native playback if unavailable.",
+        : "RIFE dispatches clip synthesis to the Tauri desktop worker and falls back cleanly to native playback if unavailable.",
   };
 }
 

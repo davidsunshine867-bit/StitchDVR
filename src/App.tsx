@@ -7050,6 +7050,7 @@ export default function App() {
                 isMobileView={isMobileView}
                 setIsMobileView={setIsMobileView}
                 activeAlbumName={activeAlbum?.name || "None"}
+                activePlayingVideo={activePlayingVideo}
                 autoCloseLoading={autoCloseLoading}
                 setAutoCloseLoading={setAutoCloseLoading}
                 onOpenDiagnostics={() => setIsDiagnosticsOpen(true)}

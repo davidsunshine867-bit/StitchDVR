@@ -14,13 +14,24 @@ export interface LiquidFlowProgressInfo {
   message: string;
 }
 
+export interface FastFlowTelemetryInfo {
+  active: boolean;
+  outputFps: number | null;
+  sourceFps: number | null;
+  error?: string | null;
+}
+
 export interface RealFpsTelemetryHudProps {
   enabled: boolean;
   videoElement: HTMLVideoElement | null;
   isPlaying: boolean;
   isPhoto: boolean;
   hasActiveMedia: boolean;
-  /** Non-null ONLY when a synthesized LiquidFlow clip is actively loaded on the <video> element */
+  /** Active LiquidFlow method selected by user */
+  liquidFlowMethod?: "fast" | "rife";
+  /** Live Fast Optical Flow runtime stats when WebGL optical flow is running */
+  fastFlowStats?: FastFlowTelemetryInfo | null;
+  /** Non-null ONLY when a synthesized RIFE LiquidFlow clip is actively loaded on the <video> element */
   liquidFlowAppliedHz: number | null;
   /** Target FPS configured in LiquidFlow settings (even if not yet synthesized) */
   liquidFlowTargetHz: number | null;
@@ -34,6 +45,7 @@ export interface RealFpsTelemetryHudProps {
 
 interface FpsSample {
   videoFps: number | null;
+  flowFps: number | null;
   displayFps: number | null;
 }
 
@@ -46,6 +58,8 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
   isPlaying,
   isPhoto,
   hasActiveMedia,
+  liquidFlowMethod = "fast",
+  fastFlowStats = null,
   liquidFlowAppliedHz,
   liquidFlowTargetHz,
   liquidFlowJob,
@@ -64,6 +78,8 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
   const lastVideoFrameTimeRef = useRef<number>(0);
   const latestVideoFpsRef = useRef<number | null>(null);
   const latestDisplayHzRef = useRef<number | null>(null);
+  const latestFastFlowStatsRef = useRef<FastFlowTelemetryInfo | null>(fastFlowStats);
+  latestFastFlowStatsRef.current = fastFlowStats;
 
   // Measure actual compositor/display refresh rate via requestAnimationFrame
   useEffect(() => {
@@ -259,8 +275,13 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
     }
 
     const timer = window.setInterval(() => {
+      const ff = latestFastFlowStatsRef.current;
       const sample: FpsSample = {
         videoFps: isPlaying && !isPhoto && hasActiveMedia ? latestVideoFpsRef.current : null,
+        flowFps:
+          isPlaying && !isPhoto && hasActiveMedia && ff?.active && ff.outputFps
+            ? ff.outputFps
+            : null,
         displayFps: latestDisplayHzRef.current,
       };
       setHistory((prev) => {
@@ -275,9 +296,18 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
     return () => window.clearInterval(timer);
   }, [enabled, isPlaying, isPhoto, hasActiveMedia]);
 
+  const isFastFlowActive = Boolean(
+    isPlaying &&
+      !isPhoto &&
+      hasActiveMedia &&
+      liquidFlowMethod === "fast" &&
+      fastFlowStats?.active,
+  );
+  const isRifeSynthesizedActive = liquidFlowAppliedHz !== null;
+
   const stats = useMemo(() => {
     const valid = history
-      .map((s) => s.videoFps)
+      .map((s) => (isFastFlowActive && s.flowFps ? s.flowFps : s.videoFps))
       .filter((v): v is number => typeof v === "number" && v > 0);
     if (valid.length === 0) {
       return { min: null as number | null, avg: null as number | null, max: null as number | null };
@@ -295,21 +325,26 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
       avg: Math.round(sum / valid.length),
       max,
     };
-  }, [history]);
+  }, [history, isFastFlowActive]);
 
   if (!enabled) return null;
 
   const targetRefHz = liquidFlowAppliedHz || liquidFlowTargetHz || displayHzNum || 60;
-  const isSynthesizedActive = liquidFlowAppliedHz !== null;
+  const activeOutFps = isFastFlowActive
+    ? fastFlowStats?.outputFps ?? null
+    : isRifeSynthesizedActive
+      ? videoFpsNum
+      : null;
+
   const hittingTarget =
-    isSynthesizedActive &&
-    videoFpsNum !== null &&
-    videoFpsNum >= Math.floor(liquidFlowAppliedHz * 0.88);
+    (isFastFlowActive || isRifeSynthesizedActive) &&
+    activeOutFps !== null &&
+    activeOutFps >= Math.floor(targetRefHz * 0.88);
   const laggingTarget =
-    isSynthesizedActive &&
+    (isFastFlowActive || isRifeSynthesizedActive) &&
     isPlaying &&
-    videoFpsNum !== null &&
-    videoFpsNum < Math.floor(liquidFlowAppliedHz * 0.88);
+    activeOutFps !== null &&
+    activeOutFps < Math.floor(targetRefHz * 0.88);
 
   // Compute SVG chart geometry
   const chartW = 290;
@@ -336,6 +371,7 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
   };
 
   const videoLine = buildPolyline((s) => s.videoFps);
+  const flowLine = buildPolyline((s) => s.flowFps);
   const displayLine = buildPolyline((s) => s.displayFps);
   const targetY =
     chartH - Math.max(0, Math.min(1, targetRefHz / maxY)) * (chartH - 6) - 3;
@@ -396,16 +432,31 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
           </span>
 
           {/* Honest LiquidFlow / Generated Readout */}
-          {isSynthesizedActive ? (
+          {isFastFlowActive ? (
+            <span
+              className={`font-semibold flex items-center gap-1 ${
+                laggingTarget ? "text-amber-300" : "text-blue-300"
+              }`}
+              title="Fast Optical Flow is synthesizing intermediate GPU frames in real time"
+            >
+              <Gauge className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                FLOW (Fast):{" "}
+                {fastFlowStats?.outputFps
+                  ? `${fastFlowStats.outputFps}/${targetRefHz} Hz`
+                  : `${targetRefHz} Hz`}
+              </span>
+            </span>
+          ) : isRifeSynthesizedActive ? (
             <span
               className={`font-semibold flex items-center gap-1 ${
                 laggingTarget ? "text-amber-300" : "text-emerald-300"
               }`}
-              title="LiquidFlow synthesized clip is loaded and playing"
+              title="RIFE Vulkan synthesized clip is loaded and playing"
             >
               <Gauge className="w-3.5 h-3.5 shrink-0" />
               <span>
-                GENERATED:{" "}
+                RIFE:{" "}
                 {isPlaying && videoFpsNum !== null
                   ? `${videoFpsNum}/${liquidFlowAppliedHz} Hz`
                   : `${liquidFlowAppliedHz} Hz Ready`}
@@ -414,11 +465,11 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
           ) : liquidFlowJob ? (
             <span
               className="text-blue-300 font-semibold flex items-center gap-1"
-              title={liquidFlowJob.message || "Synthesizing intermediate frames"}
+              title={liquidFlowJob.message || "Rendering RIFE Vulkan intermediate frames"}
             >
               <Gauge className="w-3.5 h-3.5 text-blue-400 animate-spin shrink-0" />
               <span>
-                SYNTH: {Math.round(liquidFlowJob.percent)}%
+                SYNTH (RIFE): {Math.round(liquidFlowJob.percent)}%
                 {liquidFlowJob.genFps && liquidFlowJob.genFps > 0
                   ? ` (${liquidFlowJob.genFps.toFixed(0)} fps)`
                   : ""}
@@ -437,7 +488,7 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
                 {liquidFlowFallbackReason
                   ? "FALLBACK: Native"
                   : liquidFlowTargetHz
-                    ? `SOURCE: Native (Target ${liquidFlowTargetHz}Hz)`
+                    ? `SOURCE: Native (${liquidFlowMethod === "fast" ? "Fast Standby" : `RIFE Target ${liquidFlowTargetHz}Hz`})`
                     : "SOURCE: Native"}
               </span>
             </span>
@@ -467,6 +518,12 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
                 <span className="w-2 h-0.5 bg-emerald-400 inline-block" />
                 Video FPS
               </span>
+              {flowLine && (
+                <span className="flex items-center gap-1 text-indigo-300">
+                  <span className="w-2 h-0.5 bg-indigo-400 inline-block" />
+                  Flow FPS
+                </span>
+              )}
               <span className="flex items-center gap-1">
                 <span className="w-2 h-0.5 bg-sky-400/60 inline-block" />
                 Display Hz
@@ -518,11 +575,21 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
             {videoLine && (
               <polyline
                 fill="none"
-                stroke={hittingTarget ? "#34d399" : laggingTarget ? "#fbbf24" : "#10b981"}
+                stroke={hittingTarget && isRifeSynthesizedActive ? "#34d399" : laggingTarget && isRifeSynthesizedActive ? "#fbbf24" : "#10b981"}
                 strokeWidth={2}
                 strokeLinejoin="round"
                 strokeLinecap="round"
                 points={videoLine}
+              />
+            )}
+            {flowLine && (
+              <polyline
+                fill="none"
+                stroke={laggingTarget ? "#fbbf24" : "#818cf8"}
+                strokeWidth={2}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                points={flowLine}
               />
             )}
           </svg>
@@ -547,13 +614,17 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
               </strong>
             </span>
             <span className="text-zinc-500">
-              {isSynthesizedActive
+              {isFastFlowActive
                 ? hittingTarget
-                  ? "Target Locked"
-                  : isPlaying
-                    ? "Below Target"
-                    : "Synthesized Ready"
-                : "UI Draw ≠ Video FPS"}
+                  ? "Fast Flow Locked"
+                  : "Fast Flow Active"
+                : isRifeSynthesizedActive
+                  ? hittingTarget
+                    ? "Target Locked"
+                    : isPlaying
+                      ? "Below Target"
+                      : "RIFE Ready"
+                  : "UI Draw ≠ Video FPS"}
             </span>
           </div>
         </div>
