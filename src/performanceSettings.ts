@@ -4,6 +4,7 @@ import { isTauriEnvironment } from "./tauriWindowUtils";
 export type HardwareAccelerationMode = "auto" | "hardware" | "software";
 
 export type TargetFrameRatePreset =
+  | "match-monitor"
   | "source"
   | "60"
   | "90"
@@ -34,6 +35,9 @@ export interface VideoPerformanceSettings {
   prioritizeFullscreenPlayback: boolean;
   lowLatencyWebGL: boolean;
   gpuPowerProfile: GpuPowerProfile;
+  liquidFlowEnabled: boolean;
+  liquidFlowGpuIndex: number;
+  showRealFps: boolean;
 }
 
 export interface CodecHwCapability {
@@ -70,6 +74,8 @@ export interface EnvironmentPerformanceCapabilities {
   gpuVendor: GpuVendorType;
   gpuVendorLabel: string;
   gpuRenderer: string;
+  gpuCleanName: string;
+  isCapableDiscreteGpu: boolean;
   gpuUnmaskedVendor: string;
   webglVersion: "WebGL2" | "WebGL1" | "None";
   isSoftwareRenderer: boolean;
@@ -84,21 +90,47 @@ export interface EnvironmentPerformanceCapabilities {
   detectedAt: number;
 }
 
+export interface InterpolationProgressEvent {
+  sourcePath?: string;
+  targetFps?: number;
+  percent?: number;
+  progress?: number;
+  stage?: string;
+  label?: string;
+  message?: string;
+}
+
+export interface ClearLiquidFlowCacheResult {
+  ok: boolean;
+  message: string;
+  deletedFiles?: number;
+  freedBytes?: number;
+  cacheDir?: string;
+}
+
 export const PERFORMANCE_SETTINGS_STORAGE_KEY = "stitch_dvr_performance_settings";
 export const LEGACY_HW_ACCEL_STORAGE_KEY = "stitch_dvr_hw_acceleration";
+export const LIQUIDFLOW_ONBOARDED_STORAGE_KEY = "stitchdvr_liquidflow_onboarded";
+export const LIQUIDFLOW_ENABLED_STORAGE_KEY = "stitchdvr_liquidflow_enabled";
+export const SHOW_REAL_FPS_STORAGE_KEY = "stitchdvr_show_real_fps";
+export const DETECTED_REFRESH_HZ_STORAGE_KEY = "stitchdvr_detected_refresh_hz";
 export const PERFORMANCE_SETTINGS_EVENT = "stitch-performance-settings-changed";
 export const PERFORMANCE_CAPABILITIES_EVENT = "stitch-performance-capabilities-changed";
 
 export const MIN_CUSTOM_FPS = 24;
-export const MAX_CUSTOM_FPS = 480;
+export const MAX_CUSTOM_FPS = 240;
+export const STANDARD_MONITOR_REFRESH_RATES = [60, 75, 100, 120, 144, 165, 240] as const;
 
 export const DEFAULT_PERFORMANCE_SETTINGS: VideoPerformanceSettings = {
   hardwareAccelerationMode: "auto",
-  targetFrameRatePreset: "source",
+  targetFrameRatePreset: "match-monitor",
   customTargetFps: 120,
   prioritizeFullscreenPlayback: true,
   lowLatencyWebGL: true,
   gpuPowerProfile: "ultra-gpu",
+  liquidFlowEnabled: false,
+  liquidFlowGpuIndex: 0,
+  showRealFps: false,
 };
 
 export const TARGET_FPS_PRESETS: Array<{
@@ -108,10 +140,16 @@ export const TARGET_FPS_PRESETS: Array<{
   shortDesc: string;
 }> = [
   {
+    value: "match-monitor",
+    label: "Match Monitor",
+    fps: null,
+    shortDesc: "Automatically synchronize LiquidFlow to your detected display refresh rate (60–240Hz)",
+  },
+  {
     value: "source",
     label: "Source (Native)",
     fps: null,
-    shortDesc: "Lock render pacing 1:1 to decoded video frames",
+    shortDesc: "Lock render pacing 1:1 to decoded video frames without frame synthesis",
   },
   {
     value: "60",
@@ -129,7 +167,7 @@ export const TARGET_FPS_PRESETS: Array<{
     value: "120",
     label: "120 FPS",
     fps: 120,
-    shortDesc: "High refresh pacing for 120 Hz monitors / GPUs",
+    shortDesc: "High refresh synthesis target for 120 Hz monitors / GPUs",
   },
   {
     value: "144",
@@ -141,7 +179,7 @@ export const TARGET_FPS_PRESETS: Array<{
     value: "240",
     label: "240 FPS",
     fps: 240,
-    shortDesc: "Extreme refresh target (requires strong GPU)",
+    shortDesc: "Maximum 240 Hz optical-flow synthesis target",
   },
   {
     value: "custom",
@@ -158,12 +196,33 @@ export function clampCustomFps(value: unknown, fallback = 120): number {
   return Math.max(MIN_CUSTOM_FPS, Math.min(MAX_CUSTOM_FPS, rounded));
 }
 
+export function clampGpuIndex(value: unknown, fallback = 0): number {
+  const num = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(0, Math.min(7, Math.round(num)));
+}
+
+export function getStoredDetectedRefreshRateHz(): number | null {
+  try {
+    const raw = safeLocalStorage.getItem(DETECTED_REFRESH_HZ_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 60 && parsed <= 240) {
+      return Math.round(parsed);
+    }
+  } catch {}
+  return null;
+}
+
 export function sanitizePerformanceSettings(
   raw: Partial<VideoPerformanceSettings> | null | undefined,
 ): VideoPerformanceSettings {
   const legacyHw = safeLocalStorage.getItem(LEGACY_HW_ACCEL_STORAGE_KEY);
   const defaultHwMode: HardwareAccelerationMode =
     legacyHw === "false" ? "software" : "auto";
+
+  const storedLiquidFlow = safeLocalStorage.getItem(LIQUIDFLOW_ENABLED_STORAGE_KEY);
+  const storedRealFps = safeLocalStorage.getItem(SHOW_REAL_FPS_STORAGE_KEY);
 
   const hwMode: HardwareAccelerationMode =
     raw?.hardwareAccelerationMode === "auto" ||
@@ -173,6 +232,7 @@ export function sanitizePerformanceSettings(
       : defaultHwMode;
 
   const validPresets: TargetFrameRatePreset[] = [
+    "match-monitor",
     "source",
     "60",
     "90",
@@ -184,7 +244,7 @@ export function sanitizePerformanceSettings(
   const preset: TargetFrameRatePreset =
     raw?.targetFrameRatePreset && validPresets.includes(raw.targetFrameRatePreset)
       ? raw.targetFrameRatePreset
-      : "source";
+      : "match-monitor";
 
   return {
     hardwareAccelerationMode: hwMode,
@@ -200,6 +260,15 @@ export function sanitizePerformanceSettings(
       raw?.gpuPowerProfile === "balanced" || raw?.gpuPowerProfile === "ultra-gpu"
         ? raw.gpuPowerProfile
         : "ultra-gpu",
+    liquidFlowEnabled:
+      typeof raw?.liquidFlowEnabled === "boolean"
+        ? raw.liquidFlowEnabled
+        : storedLiquidFlow === "true",
+    liquidFlowGpuIndex: clampGpuIndex(raw?.liquidFlowGpuIndex, 0),
+    showRealFps:
+      typeof raw?.showRealFps === "boolean"
+        ? raw.showRealFps
+        : storedRealFps === "true",
   };
 }
 
@@ -216,16 +285,105 @@ export function getPerformanceSettings(): VideoPerformanceSettings {
   return sanitizePerformanceSettings({});
 }
 
+export async function invokeTauriCommand<T = unknown>(
+  command: string,
+  args?: Record<string, unknown>,
+): Promise<T> {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<T>(command, args);
+  } catch (err) {
+    const winInvoke = (typeof window !== "undefined" ? (window as any).__TAURI__?.core?.invoke : null);
+    if (typeof winInvoke === "function") {
+      return await winInvoke(command, args);
+    }
+    throw err;
+  }
+}
+
+export async function listenTauriEvent<T = unknown>(
+  eventName: string,
+  handler: (payload: T) => void,
+): Promise<() => void> {
+  try {
+    const { listen } = await import("@tauri-apps/api/event");
+    const unlisten = await listen<T>(eventName, (event) => {
+      handler(event.payload);
+    });
+    return unlisten;
+  } catch {
+    const winListen = typeof window !== "undefined" ? (window as any).__TAURI__?.event?.listen : null;
+    if (typeof winListen === "function") {
+      const unlisten = await winListen(eventName, (event: { payload: T }) => {
+        handler(event.payload);
+      });
+      return unlisten;
+    }
+    return () => {};
+  }
+}
+
 export async function syncDesktopGpuModeToTauri(
   mode: HardwareAccelerationMode,
 ): Promise<boolean> {
   if (!isTauriEnvironment()) return false;
   try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("set_desktop_gpu_mode", { mode });
+    await invokeTauriCommand("set_desktop_gpu_mode", { mode });
     return true;
   } catch {
     return false;
+  }
+}
+
+export async function invokeInterpolateClipFps(params: {
+  sourcePath: string;
+  targetFps: number;
+  gpuIndex: number;
+}): Promise<string> {
+  const clampedFps = clampCustomFps(params.targetFps, 60);
+  const clampedGpu = clampGpuIndex(params.gpuIndex, 0);
+  const result = await invokeTauriCommand<string>("interpolate_clip_fps", {
+    sourcePath: params.sourcePath,
+    targetFps: clampedFps,
+    gpuIndex: clampedGpu,
+  });
+  return String(result || "");
+}
+
+export async function clearLiquidFlowCache(): Promise<ClearLiquidFlowCacheResult> {
+  if (!isTauriEnvironment()) {
+    return {
+      ok: false,
+      message: "LiquidFlow disk cache is only stored in the StitchDVR Desktop App.",
+    };
+  }
+  try {
+    const res = await invokeTauriCommand<{
+      deletedFiles?: number;
+      freedBytes?: number;
+      cacheDir?: string;
+    } | null>("clear_interpolated_cache");
+    const deleted = typeof res?.deletedFiles === "number" ? res.deletedFiles : 0;
+    const freedBytes = typeof res?.freedBytes === "number" ? res.freedBytes : 0;
+    const freedMb = (freedBytes / (1024 * 1024)).toFixed(1);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("stitch-liquidflow-cache-cleared"));
+    }
+    return {
+      ok: true,
+      deletedFiles: deleted,
+      freedBytes,
+      cacheDir: res?.cacheDir,
+      message:
+        deleted > 0
+          ? `Cleared ${deleted} cached clip${deleted === 1 ? "" : "s"} (${freedMb} MB freed).`
+          : "LiquidFlow disk cache cleared (0 files remaining).",
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      message: err?.message || String(err) || "Failed to clear LiquidFlow cache.",
+    };
   }
 }
 
@@ -240,6 +398,8 @@ export function savePerformanceSettings(
     LEGACY_HW_ACCEL_STORAGE_KEY,
     next.hardwareAccelerationMode !== "software" ? "true" : "false",
   );
+  safeLocalStorage.setItem(LIQUIDFLOW_ENABLED_STORAGE_KEY, String(next.liquidFlowEnabled));
+  safeLocalStorage.setItem(SHOW_REAL_FPS_STORAGE_KEY, String(next.showRealFps));
 
   if (next.hardwareAccelerationMode !== current.hardwareAccelerationMode) {
     void syncDesktopGpuModeToTauri(next.hardwareAccelerationMode);
@@ -256,6 +416,8 @@ export function savePerformanceSettings(
 export function resetPerformanceSettings(): VideoPerformanceSettings {
   safeLocalStorage.removeItem(PERFORMANCE_SETTINGS_STORAGE_KEY);
   safeLocalStorage.setItem(LEGACY_HW_ACCEL_STORAGE_KEY, "true");
+  safeLocalStorage.setItem(LIQUIDFLOW_ENABLED_STORAGE_KEY, "false");
+  safeLocalStorage.setItem(SHOW_REAL_FPS_STORAGE_KEY, "false");
   const next = { ...DEFAULT_PERFORMANCE_SETTINGS };
   void syncDesktopGpuModeToTauri(next.hardwareAccelerationMode);
   if (typeof window !== "undefined") {
@@ -269,22 +431,32 @@ export function resetPerformanceSettings(): VideoPerformanceSettings {
 export function getEffectiveTargetFps(
   settings: VideoPerformanceSettings,
   desktopOverridesAllowed: boolean,
+  detectedRefreshRateHz?: number | null,
 ): number | null {
-  if (!desktopOverridesAllowed) return null;
+  if (!desktopOverridesAllowed && !settings.liquidFlowEnabled) return null;
   if (settings.targetFrameRatePreset === "source") return null;
+  if (settings.targetFrameRatePreset === "match-monitor") {
+    const hz = detectedRefreshRateHz ?? getStoredDetectedRefreshRateHz() ?? 60;
+    return Math.max(60, Math.min(240, Math.round(hz)));
+  }
   if (settings.targetFrameRatePreset === "custom") {
     return clampCustomFps(settings.customTargetFps, 120);
   }
   const parsed = Number(settings.targetFrameRatePreset);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  return Number.isFinite(parsed) && parsed > 0 ? Math.min(MAX_CUSTOM_FPS, parsed) : null;
 }
 
 export function getTargetFpsLabel(
   settings: VideoPerformanceSettings,
   desktopOverridesAllowed: boolean,
+  detectedRefreshRateHz?: number | null,
 ): string {
   if (!desktopOverridesAllowed) return "Browser-Managed (Native)";
   if (settings.targetFrameRatePreset === "source") return "Source (Native)";
+  if (settings.targetFrameRatePreset === "match-monitor") {
+    const hz = detectedRefreshRateHz ?? getStoredDetectedRefreshRateHz() ?? 60;
+    return `Match Monitor (${Math.max(60, Math.min(240, Math.round(hz)))}Hz)`;
+  }
   if (settings.targetFrameRatePreset === "custom") {
     return `Custom (${clampCustomFps(settings.customTargetFps, 120)} FPS)`;
   }
@@ -399,9 +571,105 @@ function classifyGpuRenderer(
   };
 }
 
+export function extractCleanGpuModel(rawRenderer: string): string {
+  if (!rawRenderer) return "";
+  let s = rawRenderer.trim();
+
+  // Unwrap ANGLE (Vendor, Renderer, Backend)
+  const angleMatch = s.match(/^ANGLE\s*\((.+)\)$/i);
+  if (angleMatch) {
+    const parts = angleMatch[1]
+      .split(",")
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const gpuPart =
+      parts.find(
+        (p) =>
+          !/^(nvidia|amd|intel|ati|apple|google|microsoft)$/i.test(p) &&
+          !/(direct3d|opengl|vulkan|metal|d3d11|vs_|ps_)/i.test(p),
+      ) ||
+      parts[1] ||
+      parts[0] ||
+      s;
+    s = gpuPart;
+  }
+
+  // Strip Direct3D / Shader Model / PCI IDs / RAM suffixes
+  s = s
+    .replace(/\bDirect3D\d*\b.*$/i, "")
+    .replace(/\bvs_\d+_\d+\b.*$/i, "")
+    .replace(/\bps_\d+_\d+\b.*$/i, "")
+    .replace(/\bOpenGL\s+Engine\b/i, "")
+    .replace(/\bVulkan\b/i, "")
+    .replace(/\bPCIe\/SSE2\b/gi, "")
+    .replace(/\(0x[0-9a-fA-F]+\)/g, "")
+    .replace(/\bSeries\b/gi, "")
+    .replace(/\/PCIe\/.*$/i, "")
+    .replace(/\(R\)|\(TM\)/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  // Extract well-known discrete GPU names cleanly
+  const rtxMatch = s.match(/((?:NVIDIA\s+)?(?:GeForce\s+)?(?:RTX|GTX)\s+\d{3,4}(?:\s+(?:Ti|SUPER|Ada|Laptop GPU))*)/i);
+  if (rtxMatch) return rtxMatch[1].replace(/\s+/g, " ").trim();
+
+  const rxMatch = s.match(/((?:AMD\s+)?(?:Radeon\s+)?RX\s+\d{4}(?:\s+(?:XT|XTX|GRE|M))*)/i);
+  if (rxMatch) return rxMatch[1].replace(/\s+/g, " ").trim();
+
+  const arcMatch = s.match(/((?:Intel\s+)?Arc\s+[AB]\d{3,4}(?:\s+M)?)/i);
+  if (arcMatch) return arcMatch[1].replace(/\s+/g, " ").trim();
+
+  const appleMatch = s.match(/(Apple\s+M\d+(?:\s+(?:Pro|Max|Ultra))?)/i);
+  if (appleMatch) return appleMatch[1].replace(/\s+/g, " ").trim();
+
+  return s.replace(/^[,.\-\s]+|[,.\-\s]+$/g, "");
+}
+
+export function evaluateDiscreteGpuCapability(
+  cleanModel: string,
+  rawRenderer: string,
+  vendor: string,
+): { isCapableDiscreteGpu: boolean; cleanGpuName: string } {
+  const hay = `${cleanModel} ${rawRenderer} ${vendor}`.toLowerCase();
+  const display = cleanModel || rawRenderer || "Detected GPU";
+
+  // Hard reject software rasterizers and basic integrated graphics
+  if (
+    /intel.*uhd|intel.*hd graphics|intel.*iris|microsoft basic render|swiftshader|llvmpipe|softpipe|gdi generic|mesa|webgl.*disabled|probe failed|unavailable/.test(
+      hay,
+    )
+  ) {
+    return { isCapableDiscreteGpu: false, cleanGpuName: display };
+  }
+
+  // NVIDIA GTX 16-series (1650/1660) or RTX 20/30/40/50-series / Titan RTX
+  const isCapableNvidia =
+    /\bgtx\s*16\d{2}\b/.test(hay) ||
+    /\brtx\s*[2345]\d{3}\b/.test(hay) ||
+    /\brtx\s*(pro|ada|[2-9]\d{3})\b/.test(hay) ||
+    /\btitan\s*rtx\b/.test(hay);
+
+  // AMD Radeon RX 5000 / 6000 / 7000 / 8000 series
+  const isCapableAmd = /\brx\s*[5678]\d{3}\b/.test(hay);
+
+  // Intel Arc A/B series
+  const isCapableIntelArc = /\barc\s*[ab]\d{3}\b/.test(hay);
+
+  // Apple Silicon M-series
+  const isCapableApple = /\bapple\s*m[1-9]\b/.test(hay);
+
+  return {
+    isCapableDiscreteGpu:
+      isCapableNvidia || isCapableAmd || isCapableIntelArc || isCapableApple,
+    cleanGpuName: display,
+  };
+}
+
 export function probeWebGLCapabilities(): {
   webglVersion: "WebGL2" | "WebGL1" | "None";
   gpuRenderer: string;
+  gpuCleanName: string;
+  isCapableDiscreteGpu: boolean;
   gpuUnmaskedVendor: string;
   gpuVendor: GpuVendorType;
   gpuVendorLabel: string;
@@ -411,6 +679,8 @@ export function probeWebGLCapabilities(): {
     return {
       webglVersion: "None",
       gpuRenderer: "Unavailable",
+      gpuCleanName: "Unavailable",
+      isCapableDiscreteGpu: false,
       gpuUnmaskedVendor: "Unavailable",
       gpuVendor: "unknown",
       gpuVendorLabel: "Unknown",
@@ -445,6 +715,8 @@ export function probeWebGLCapabilities(): {
       return {
         webglVersion: "None",
         gpuRenderer: "WebGL Context Unavailable",
+        gpuCleanName: "WebGL Context Unavailable",
+        isCapableDiscreteGpu: false,
         gpuUnmaskedVendor: "None",
         gpuVendor: "software",
         gpuVendorLabel: "Software / WebGL Disabled",
@@ -468,9 +740,17 @@ export function probeWebGLCapabilities(): {
     }
 
     const classified = classifyGpuRenderer(renderer, unmaskedVendor);
+    const gpuCleanName = extractCleanGpuModel(renderer);
+    const discreteGate = evaluateDiscreteGpuCapability(
+      gpuCleanName,
+      renderer,
+      unmaskedVendor,
+    );
     return {
       webglVersion,
       gpuRenderer: renderer,
+      gpuCleanName: discreteGate.cleanGpuName,
+      isCapableDiscreteGpu: !classified.isSoftwareRenderer && discreteGate.isCapableDiscreteGpu,
       gpuUnmaskedVendor: unmaskedVendor,
       ...classified,
     };
@@ -478,6 +758,8 @@ export function probeWebGLCapabilities(): {
     return {
       webglVersion: "None",
       gpuRenderer: "Probe Failed",
+      gpuCleanName: "Probe Failed",
+      isCapableDiscreteGpu: false,
       gpuUnmaskedVendor: "Unknown",
       gpuVendor: "unknown",
       gpuVendorLabel: "Unknown GPU",
@@ -487,7 +769,7 @@ export function probeWebGLCapabilities(): {
 }
 
 export async function measureDisplayRefreshRateHz(
-  sampleCount = 24,
+  sampleCount = 25,
 ): Promise<number | null> {
   if (
     typeof window === "undefined" ||
@@ -523,18 +805,19 @@ export async function measureDisplayRefreshRateHz(
         deltas.sort((a, b) => a - b);
         const medianDt = deltas[Math.floor(deltas.length / 2)];
         const rawHz = 1000 / medianDt;
-        const standardRates = [
-          48, 50, 59.94, 60, 72, 75, 90, 100, 120, 144, 165, 180, 200, 240, 280,
-          300, 360, 480,
-        ];
-        let matched = Math.round(rawHz);
-        for (const std of standardRates) {
-          if (Math.abs(rawHz - std) <= Math.max(1.8, std * 0.025)) {
-            matched = Math.round(std);
-            break;
+        const clampedRawHz = Math.max(60, Math.min(240, rawHz));
+        let nearestStd: number = STANDARD_MONITOR_REFRESH_RATES[0];
+        let minDiff = Infinity;
+        for (const std of STANDARD_MONITOR_REFRESH_RATES) {
+          const diff = Math.abs(clampedRawHz - std);
+          if (diff < minDiff) {
+            minDiff = diff;
+            nearestStd = std;
           }
         }
-        resolve(Math.max(24, Math.min(500, matched)));
+        const snapped = Math.max(60, Math.min(240, nearestStd));
+        safeLocalStorage.setItem(DETECTED_REFRESH_HZ_STORAGE_KEY, String(snapped));
+        resolve(snapped);
         return;
       }
       rafId = requestAnimationFrame(step);
@@ -632,19 +915,40 @@ export function evaluateInterpolationSupport(
   settings: VideoPerformanceSettings,
   desktopOverridesAllowed: boolean,
   ffmpegHwAccels: string[],
+  detectedRefreshRateHz?: number | null,
+  ffmpegSidecarAvailable?: boolean,
 ): PipelineInterpolationSupport {
   const effectiveTargetFps = getEffectiveTargetFps(
     settings,
     desktopOverridesAllowed,
+    detectedRefreshRateHz,
   );
 
-  if (!desktopOverridesAllowed) {
+  if (!desktopOverridesAllowed && !isTauriEnvironment()) {
     return {
       supported: false,
       activeMode: "native-source",
       statusLabel: "Browser-Managed Native Pacing",
       fallbackReason:
-        "Standard browser web builds lock frame pacing and hardware acceleration to the browser compositor.",
+        "LiquidFlow requires the StitchDVR Desktop App for local Vulkan GPU acceleration.",
+    };
+  }
+
+  if (!settings.liquidFlowEnabled) {
+    if (effectiveTargetFps === null) {
+      return {
+        supported: true,
+        activeMode: "native-source",
+        statusLabel: "Source (Native) — 1:1 Decoded Frame Sync",
+        fallbackReason: null,
+      };
+    }
+    return {
+      supported: false,
+      activeMode: "display-paced-native",
+      statusLabel: `Display-Paced Native (${effectiveTargetFps} FPS target, LiquidFlow Off)`,
+      fallbackReason:
+        "Enable LiquidFlow above to synthesize intermediate frames up to your target refresh rate using local disk caching.",
     };
   }
 
@@ -652,23 +956,20 @@ export function evaluateInterpolationSupport(
     return {
       supported: true,
       activeMode: "native-source",
-      statusLabel: "Source (Native) — 1:1 Decoded Frame Sync",
+      statusLabel: "LiquidFlow Standby (Source Native Selected)",
       fallbackReason: null,
     };
   }
 
-  // Real runtime check: HTML5 <video> + WebGL shader pipeline handles shader grading and
-  // display-paced presentation, but live motion-compensated frame synthesis (interpolating
-  // synthetic intermediate frames between source timestamps) requires an active native/sidecar
-  // optical-flow engine. Never fake high FPS.
-  const hasNativeHwAccels = ffmpegHwAccels.length > 0;
   return {
-    supported: false,
-    activeMode: "display-paced-native",
-    statusLabel: `Target ${effectiveTargetFps} FPS Requested -> Native Display-Paced Fallback`,
-    fallbackReason: hasNativeHwAccels
-      ? `Detected native FFmpeg hwaccels (${ffmpegHwAccels.join(", ")}) for export/batch processing, but live HTML5/WebView2 playback does not run real-time optical-flow frame synthesis. Playing smoothly at source frame cadence without breaking A/V sync.`
-      : "Active WebView2/HTML5 video pipeline does not support real-time optical-flow frame interpolation. Falling back cleanly to display-synced native playback while preserving A/V sync.",
+    supported: Boolean(ffmpegSidecarAvailable || isTauriEnvironment()),
+    activeMode: "hardware-interpolated",
+    statusLabel: `LiquidFlow Active (${effectiveTargetFps} Hz Target · GPU #${settings.liquidFlowGpuIndex})`,
+    fallbackReason: ffmpegSidecarAvailable
+      ? null
+      : ffmpegHwAccels.length > 0
+        ? `GPU hwaccels (${ffmpegHwAccels.join(", ")}) ready; clips synthesize to local disk cache on playback.`
+        : "LiquidFlow dispatches clip synthesis to the Tauri desktop worker and falls back cleanly to native playback if unavailable.",
   };
 }
 
@@ -686,13 +987,12 @@ export async function runPerformanceDetection(
   const webgl = probeWebGLCapabilities();
 
   const [refreshRateHz, codecCapabilities, desktopProbe] = await Promise.all([
-    measureDisplayRefreshRateHz(24),
+    measureDisplayRefreshRateHz(25),
     probeCodecCapabilities(),
     (async (): Promise<DesktopNativeProbeResult | null> => {
       if (!env.isDesktopTauri) return null;
       try {
-        const { invoke } = await import("@tauri-apps/api/core");
-        return await invoke<DesktopNativeProbeResult>("get_desktop_gpu_capabilities");
+        return await invokeTauriCommand<DesktopNativeProbeResult>("get_desktop_gpu_capabilities");
       } catch {
         return null;
       }
@@ -729,6 +1029,8 @@ export async function runPerformanceDetection(
     settings,
     env.desktopOverridesAllowed,
     ffmpegHwAccels,
+    refreshRateHz,
+    ffmpegSidecarAvailable,
   );
 
   const result: EnvironmentPerformanceCapabilities = {
@@ -736,6 +1038,8 @@ export async function runPerformanceDetection(
     gpuVendor: webgl.gpuVendor,
     gpuVendorLabel: webgl.gpuVendorLabel,
     gpuRenderer: webgl.gpuRenderer,
+    gpuCleanName: webgl.gpuCleanName,
+    isCapableDiscreteGpu: webgl.isCapableDiscreteGpu,
     gpuUnmaskedVendor: webgl.gpuUnmaskedVendor,
     webglVersion: webgl.webglVersion,
     isSoftwareRenderer: webgl.isSoftwareRenderer,

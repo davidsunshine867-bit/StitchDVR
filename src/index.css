@@ -77,6 +77,21 @@
   }
 }
 
+/* Prevent video playback window and media surfaces from ever highlighting blue during text selection */
+[data-video-viewport="true"],
+[data-video-viewport="true"] video,
+[data-video-viewport="true"] img,
+[data-video-viewport="true"] canvas {
+  -webkit-user-select: none;
+  user-select: none;
+}
+[data-video-viewport="true"]::selection,
+[data-video-viewport="true"] video::selection,
+[data-video-viewport="true"] img::selection,
+[data-video-viewport="true"] canvas::selection {
+  background: transparent;
+}
+
 /* ============================================================
    Global Font Scale Multiplier & System-Wide Minimum Font Size Floor
    Guarantees that EVERY arbitrary font size class across the entire

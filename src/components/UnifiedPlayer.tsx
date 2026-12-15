@@ -51,6 +51,7 @@ import {
   LockOpen,
   TrendingUp,
   SlidersHorizontal,
+  Activity,
 } from "lucide-react";
 import React, {
   useState,
@@ -194,7 +195,15 @@ import {
   PERFORMANCE_SETTINGS_EVENT,
   detectRuntimeEnvironment,
   getPerformanceSettings,
+  savePerformanceSettings,
+  getEffectiveTargetFps,
+  getStoredDetectedRefreshRateHz,
+  invokeInterpolateClipFps,
+  listenTauriEvent,
+  InterpolationProgressEvent,
 } from "../performanceSettings";
+import { convertNativeFileSrc } from "../platformFs";
+import { RealFpsTelemetryHud, LiquidFlowProgressBar } from "./RealFpsTelemetryHud";
 
 interface UnifiedPlayerProps {
   videos: VideoFile[];
@@ -486,6 +495,8 @@ export default function UnifiedPlayer({
   onClearDaypartFilter,
   isSystemModalOpen = false,
 }: UnifiedPlayerProps) {
+  const activeAlbumRef = useRef<Album | null>(activeAlbum || null);
+  activeAlbumRef.current = activeAlbum || null;
   const [searchInput, setSearchInput] = useState(searchQuery);
   const [isNewFlagModalOpen, setIsNewFlagModalOpen] = useState(false);
 
@@ -979,6 +990,37 @@ export default function UnifiedPlayer({
     window.addEventListener(PERFORMANCE_SETTINGS_EVENT, onPerfChanged);
     return () =>
       window.removeEventListener(PERFORMANCE_SETTINGS_EVENT, onPerfChanged);
+  }, []);
+
+  const [liquidFlowJob, setLiquidFlowJob] = useState<{
+    videoId: string;
+    targetFps: number;
+    percent: number;
+    stage: string;
+  } | null>(null);
+  const [liquidFlowApplied, setLiquidFlowApplied] = useState<{
+    videoId: string;
+    targetFps: number;
+    cachedPath: string;
+  } | null>(null);
+  const liquidFlowAppliedRef = useRef<{
+    videoId: string;
+    targetFps: number;
+    cachedPath: string;
+  } | null>(null);
+  const liquidFlowCancelledKeysRef = useRef<Set<string>>(new Set());
+  const liquidFlowCompletedPathsRef = useRef<Map<string, string>>(new Map());
+
+  useEffect(() => {
+    const onCacheCleared = () => {
+      liquidFlowCompletedPathsRef.current.clear();
+      liquidFlowCancelledKeysRef.current.clear();
+      liquidFlowAppliedRef.current = null;
+      setLiquidFlowApplied(null);
+    };
+    window.addEventListener("stitch-liquidflow-cache-cleared", onCacheCleared);
+    return () =>
+      window.removeEventListener("stitch-liquidflow-cache-cleared", onCacheCleared);
   }, []);
 
   const [isPlaying, setIsPlaying] = useState(false);
@@ -7220,6 +7262,269 @@ export default function UnifiedPlayer({
     };
   }, [activeVideo, activeVideoIndex, clearWheelSeekQueue, volume, playbackRate]);
 
+  const effectiveLiquidFlowFps = useMemo(() => {
+    if (!perfSettings.liquidFlowEnabled) return null;
+    if (!isTauriEnvironment()) return null;
+    const hz = getStoredDetectedRefreshRateHz();
+    const eff = getEffectiveTargetFps(perfSettings, true, hz);
+    if (!eff || eff <= 0) return null;
+    return Math.max(24, Math.min(240, Math.round(eff)));
+  }, [perfSettings]);
+
+  // LiquidFlow optical-flow synthesis pipeline for Tauri desktop builds
+  useEffect(() => {
+    const prevApplied = liquidFlowAppliedRef.current;
+
+    if (!isTauriEnvironment()) {
+      setLiquidFlowJob(null);
+      liquidFlowAppliedRef.current = null;
+      setLiquidFlowApplied(null);
+      return;
+    }
+
+    if (
+      !activeVideo ||
+      isPhoto(activeVideo.file as unknown as File) ||
+      !perfSettings.liquidFlowEnabled ||
+      !effectiveLiquidFlowFps
+    ) {
+      setLiquidFlowJob(null);
+      if (
+        prevApplied &&
+        activeVideo &&
+        prevApplied.videoId === activeVideo.id &&
+        !isPhoto(activeVideo.file as unknown as File)
+      ) {
+        // Restore native source when LiquidFlow is turned off or set to Source (Native)
+        const nativeUrl = createPlayableMediaUrl(activeVideo.file);
+        const el1 = videoRef1.current;
+        const el2 = videoRef2.current;
+        const targetEl =
+          el1?.dataset.videoId === activeVideo.id
+            ? el1
+            : el2?.dataset.videoId === activeVideo.id
+              ? el2
+              : null;
+        if (nativeUrl && targetEl) {
+          const resumeTime = targetEl.currentTime || 0;
+          const wasPlaying = !targetEl.paused || isPlayingRef.current;
+          if (targetEl === el1) {
+            if (objectUrl1Ref.current) revokePlayableMediaUrl(objectUrl1Ref.current);
+            objectUrl1Ref.current = nativeUrl;
+          } else {
+            if (objectUrl2Ref.current) revokePlayableMediaUrl(objectUrl2Ref.current);
+            objectUrl2Ref.current = nativeUrl;
+          }
+          applyMediaCorsForUrl(targetEl, nativeUrl);
+          targetEl.preload = "auto";
+          targetEl.src = nativeUrl;
+          targetEl.addEventListener(
+            "loadedmetadata",
+            () => {
+              if (currentVideoIdRef.current !== activeVideo.id) return;
+              if (resumeTime > 0.05 && Number.isFinite(targetEl.duration) && resumeTime < targetEl.duration) {
+                targetEl.currentTime = resumeTime;
+              }
+              targetEl.playbackRate = playbackRate;
+              targetEl.volume = volume;
+              targetEl.muted = volume === 0;
+              if (wasPlaying && isPlayingRef.current) {
+                targetEl.play().catch(() => {});
+              }
+            },
+            { once: true },
+          );
+          targetEl.load();
+        }
+      }
+      liquidFlowAppliedRef.current = null;
+      setLiquidFlowApplied(null);
+      return;
+    }
+
+    const sourcePath =
+      activeVideo.absolutePath ||
+      (activeVideo.file as any)?.nativePath ||
+      (activeVideo.file as any)?.absolutePath ||
+      "";
+    if (!sourcePath) {
+      setLiquidFlowJob(null);
+      liquidFlowAppliedRef.current = null;
+      setLiquidFlowApplied(null);
+      return;
+    }
+
+    const targetFps = effectiveLiquidFlowFps;
+    const gpuIndex = perfSettings.liquidFlowGpuIndex ?? 0;
+    const jobKey = `${activeVideo.id}|${targetFps}|${gpuIndex}`;
+
+    if (liquidFlowCancelledKeysRef.current.has(jobKey)) {
+      setLiquidFlowJob(null);
+      return;
+    }
+
+    if (
+      prevApplied &&
+      prevApplied.videoId === activeVideo.id &&
+      prevApplied.targetFps === targetFps
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    let unlistenProgress: (() => void) | null = null;
+
+    const applySynthesizedMp4 = (cachedMp4Path: string) => {
+      if (cancelled || currentVideoIdRef.current !== activeVideo.id) return;
+      if (liquidFlowCancelledKeysRef.current.has(jobKey)) return;
+
+      const playableUrl = convertNativeFileSrc(cachedMp4Path);
+      if (!playableUrl) return;
+
+      const el1 = videoRef1.current;
+      const el2 = videoRef2.current;
+      const preferredEl = activeVideoIndexRef.current === 1 ? el1 : el2;
+      const targetEl =
+        preferredEl && preferredEl.dataset.videoId === activeVideo.id
+          ? preferredEl
+          : el1 && el1.dataset.videoId === activeVideo.id
+            ? el1
+            : el2 && el2.dataset.videoId === activeVideo.id
+              ? el2
+              : preferredEl;
+
+      if (!targetEl) return;
+      const appliedEntry = {
+        videoId: activeVideo.id,
+        targetFps,
+        cachedPath: cachedMp4Path,
+      };
+      if (targetEl.src === playableUrl) {
+        liquidFlowAppliedRef.current = appliedEntry;
+        setLiquidFlowApplied(appliedEntry);
+        setLiquidFlowJob(null);
+        return;
+      }
+
+      const resumeTime = targetEl.currentTime || 0;
+      const wasPlaying = !targetEl.paused || isPlayingRef.current;
+
+      if (targetEl === el1) {
+        if (objectUrl1Ref.current) revokePlayableMediaUrl(objectUrl1Ref.current);
+        objectUrl1Ref.current = null;
+      } else {
+        if (objectUrl2Ref.current) revokePlayableMediaUrl(objectUrl2Ref.current);
+        objectUrl2Ref.current = null;
+      }
+
+      targetEl.dataset.videoId = activeVideo.id;
+      delete targetEl.dataset.corsFallback;
+      applyMediaCorsForUrl(targetEl, playableUrl);
+      targetEl.preload = "auto";
+      targetEl.src = playableUrl;
+      targetEl.addEventListener(
+        "loadedmetadata",
+        () => {
+          if (currentVideoIdRef.current !== activeVideo.id) return;
+          if (resumeTime > 0.05 && Number.isFinite(targetEl.duration) && resumeTime < targetEl.duration) {
+            targetEl.currentTime = resumeTime;
+          }
+          targetEl.playbackRate = playbackRate;
+          targetEl.volume = volume;
+          targetEl.muted = volume === 0;
+          if (wasPlaying && isPlayingRef.current) {
+            targetEl.play().catch(() => {});
+          }
+        },
+        { once: true },
+      );
+      targetEl.load();
+
+      liquidFlowAppliedRef.current = appliedEntry;
+      setLiquidFlowApplied(appliedEntry);
+      setLiquidFlowJob(null);
+    };
+
+    const cachedKnownPath = liquidFlowCompletedPathsRef.current.get(jobKey);
+    if (cachedKnownPath) {
+      applySynthesizedMp4(cachedKnownPath);
+      return;
+    }
+
+    setLiquidFlowJob({
+      videoId: activeVideo.id,
+      targetFps,
+      percent: 4,
+      stage: "Preparing LiquidFlow synthesis...",
+    });
+
+    const normalizedSource = sourcePath.replace(/\\/g, "/").toLowerCase();
+
+    void listenTauriEvent<InterpolationProgressEvent>(
+      "interpolation-progress",
+      (payload) => {
+        if (cancelled) return;
+        const evtPath = (payload?.sourcePath || "").replace(/\\/g, "/").toLowerCase();
+        if (evtPath && evtPath !== normalizedSource) return;
+        const pctRaw =
+          typeof payload?.percent === "number"
+            ? payload.percent
+            : typeof payload?.progress === "number"
+              ? payload.progress
+              : 0;
+        const pct = pctRaw <= 1 && pctRaw > 0 && pctRaw < 1 ? pctRaw * 100 : pctRaw;
+        const stageText =
+          payload?.stage || payload?.label || payload?.message || "Synthesizing intermediate frames...";
+        setLiquidFlowJob({
+          videoId: activeVideo.id,
+          targetFps,
+          percent: Math.max(0, Math.min(100, pct)),
+          stage: stageText,
+        });
+      },
+    ).then((fn) => {
+      if (cancelled) {
+        fn();
+      } else {
+        unlistenProgress = fn;
+      }
+    });
+
+    void invokeInterpolateClipFps({
+      sourcePath,
+      targetFps,
+      gpuIndex,
+    })
+      .then((cachedMp4Path) => {
+        if (cancelled) return;
+        if (cachedMp4Path) {
+          liquidFlowCompletedPathsRef.current.set(jobKey, cachedMp4Path);
+          applySynthesizedMp4(cachedMp4Path);
+        } else {
+          setLiquidFlowJob(null);
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        // Fall back cleanly to native playback without interrupting sync
+        setLiquidFlowJob(null);
+      });
+
+    return () => {
+      cancelled = true;
+      if (unlistenProgress) {
+        unlistenProgress();
+      }
+    };
+  }, [
+    activeVideo,
+    effectiveLiquidFlowFps,
+    perfSettings.liquidFlowEnabled,
+    perfSettings.liquidFlowGpuIndex,
+    playbackRate,
+    volume,
+  ]);
+
   // Clean up object URLs on unmount
   useEffect(() => {
     return () => {
@@ -8553,6 +8858,15 @@ export default function UnifiedPlayer({
                   }),
                   durationSec: Math.round(cand.video.duration || 0),
                   thumbnailUrl: thumbnailCache.get(cand.video.id) || undefined,
+                  albumId: activeAlbumRef.current?.id,
+                  albumName: activeAlbumRef.current?.name,
+                  absolutePath: cand.video.absolutePath || (cand.video.file as any)?.absolutePath,
+                  relativePath: cand.video.relativePath || cand.video.file?.webkitRelativePath,
+                  fileSize: cand.video.size,
+                  lastModified: cand.video.lastModified,
+                  videoStartTimeMs: cand.video.startTime,
+                  isPhoto: isPhoto(cand.video.file as unknown as File),
+                  rotation: cand.video.rotation,
                 });
                 reportDiagnostic(
                   "INFO",
@@ -8745,6 +9059,15 @@ export default function UnifiedPlayer({
                          }),
                          durationSec: Math.round(cand.video.duration || 0),
                          thumbnailUrl: thumbnailCache.get(cand.video.id) || undefined,
+                         albumId: activeAlbumRef.current?.id,
+                         albumName: activeAlbumRef.current?.name,
+                         absolutePath: cand.video.absolutePath || (cand.video.file as any)?.absolutePath,
+                         relativePath: cand.video.relativePath || cand.video.file?.webkitRelativePath,
+                         fileSize: cand.video.size,
+                         lastModified: cand.video.lastModified,
+                         videoStartTimeMs: cand.video.startTime,
+                         isPhoto: isPhoto(cand.video.file as unknown as File),
+                         rotation: cand.video.rotation,
                        });
                      }
                    }
@@ -9792,7 +10115,7 @@ export default function UnifiedPlayer({
         }
       }}
       onWheel={handleWheelScrub}
-      className={`flex flex-col bg-zinc-950 ${
+      className={`flex flex-col bg-zinc-950 select-none ${
         (isClockOverlayOpen && isClockMenuOpen) ||
         (isAgeClockOverlayOpen && isAgeClockMenuOpen) ||
         (isStopwatchOverlayOpen && isStopwatchMenuOpen) ||
@@ -9809,6 +10132,8 @@ export default function UnifiedPlayer({
       } ${isPlayerLocked ? "!cursor-default [&_*]:!cursor-default" : ""}`}
       style={{
         cursor: isPlayerLocked ? "default" : undefined,
+        userSelect: "none",
+        WebkitUserSelect: "none",
       }}
     >
       {/* V22.7: Loop / Flag Playback Notification Banner (Auto-hides in fullscreen when scrub bars hide) */}
@@ -9972,7 +10297,7 @@ export default function UnifiedPlayer({
       <div
         ref={videoViewportRef}
         data-video-viewport="true"
-        className={`flex-grow min-h-0 bg-black relative flex items-center justify-center border-0 outline-none shadow-none ${
+        className={`flex-grow min-h-0 bg-black relative flex items-center justify-center border-0 outline-none shadow-none select-none ${
           (isClockOverlayOpen && isClockMenuOpen) ||
           (isAgeClockOverlayOpen && isAgeClockMenuOpen) ||
           (isStopwatchOverlayOpen && isStopwatchMenuOpen) ||
@@ -9986,6 +10311,8 @@ export default function UnifiedPlayer({
         } ${shouldHideCursor ? "stitch-hide-cursor !cursor-none [&_*]:!cursor-none" : ""}`}
         style={{
           cursor: isPlayerLocked ? "default" : shouldHideCursor ? "none" : undefined,
+          userSelect: "none",
+          WebkitUserSelect: "none",
         }}
         onMouseEnter={(e) => {
           lastGlobalPointerPosRef.current = { x: e.clientX, y: e.clientY };
@@ -10187,12 +10514,14 @@ export default function UnifiedPlayer({
                     ? undefined
                     : "anonymous"
                 }
-                className={`w-full h-full object-contain ${shouldHideCursor ? "cursor-none" : (hasAnyZoomModification ? "cursor-move" : "cursor-grab active:cursor-grabbing")}`}
+                className={`w-full h-full object-contain select-none ${shouldHideCursor ? "cursor-none" : (hasAnyZoomModification ? "cursor-move" : "cursor-grab active:cursor-grabbing")}`}
                 style={{
                   transform: mediaTransform,
                   clipPath: activeClipPath,
                   willChange: isAnyFullscreen ? "transform" : undefined,
                   backfaceVisibility: "hidden",
+                  userSelect: "none",
+                  WebkitUserSelect: "none",
                   filter: cssFilterFallbackActive
                     ? buildCssFilterFallback(activeShaderSettings)
                     : undefined,
@@ -10210,16 +10539,19 @@ export default function UnifiedPlayer({
               />
             ) : (
               <div
-                className="absolute inset-0 w-full h-full overflow-hidden"
+                className="absolute inset-0 w-full h-full overflow-hidden select-none"
+                style={{ userSelect: "none", WebkitUserSelect: "none" }}
               >
                 <video
                   ref={assignVideoRef1}
-                  className={`absolute inset-0 w-full h-full object-contain ${shouldHideCursor ? "cursor-none" : (hasAnyZoomModification ? "cursor-move" : "cursor-grab active:cursor-grabbing")} ${codecWarning ? "opacity-0" : ""}`}
+                  className={`absolute inset-0 w-full h-full object-contain select-none ${shouldHideCursor ? "cursor-none" : (hasAnyZoomModification ? "cursor-move" : "cursor-grab active:cursor-grabbing")} ${codecWarning ? "opacity-0" : ""}`}
                   style={{
                     transform: mediaTransform,
                     clipPath: activeClipPath,
                     willChange: isPlaying || isAnyFullscreen ? "transform" : undefined,
                     backfaceVisibility: "hidden",
+                    userSelect: "none",
+                    WebkitUserSelect: "none",
                     filter: cssFilterFallbackActive
                       ? buildCssFilterFallback(activeShaderSettings)
                       : undefined,
@@ -10249,12 +10581,14 @@ export default function UnifiedPlayer({
                 />
                 <video
                   ref={assignVideoRef2}
-                  className={`absolute inset-0 w-full h-full object-contain ${shouldHideCursor ? "cursor-none" : (hasAnyZoomModification ? "cursor-move" : "cursor-grab active:cursor-grabbing")} ${codecWarning || missingFileError ? "opacity-0" : ""}`}
+                  className={`absolute inset-0 w-full h-full object-contain select-none ${shouldHideCursor ? "cursor-none" : (hasAnyZoomModification ? "cursor-move" : "cursor-grab active:cursor-grabbing")} ${codecWarning || missingFileError ? "opacity-0" : ""}`}
                   style={{
                     transform: mediaTransform,
                     clipPath: activeClipPath,
                     willChange: isPlaying || isAnyFullscreen ? "transform" : undefined,
                     backfaceVisibility: "hidden",
+                    userSelect: "none",
+                    WebkitUserSelect: "none",
                     filter: cssFilterFallbackActive
                       ? buildCssFilterFallback(activeShaderSettings)
                       : undefined,
@@ -10713,7 +11047,62 @@ export default function UnifiedPlayer({
           >
             <Timer className="w-4 h-4 text-amber-400" />
           </button>
+          <button
+            type="button"
+            onClick={() =>
+              savePerformanceSettings({ showRealFps: !perfSettings.showRealFps })
+            }
+            className={`p-2 rounded backdrop-blur-sm border transition-colors flex items-center justify-center cursor-pointer ${
+              perfSettings.showRealFps
+                ? "bg-emerald-600/80 border-emerald-400 text-white shadow-[0_0_10px_rgba(16,185,129,0.4)]"
+                : "bg-black/60 hover:bg-black/80 text-zinc-300 hover:text-white border-zinc-800"
+            }`}
+            title={
+              perfSettings.showRealFps
+                ? "Hide Real FPS Telemetry (VIDEO vs. RENDER)"
+                : "Show Real FPS Telemetry (VIDEO vs. RENDER)"
+            }
+          >
+            <Activity className="w-4 h-4 text-emerald-400" />
+          </button>
         </div>
+
+        <RealFpsTelemetryHud
+          enabled={perfSettings.showRealFps}
+          videoElement={
+            activeVideo && !isPhoto(activeVideo.file as unknown as File)
+              ? activeVideoIndex === 1
+                ? videoRef1.current
+                : videoRef2.current
+              : null
+          }
+          isPlaying={isPlaying}
+          isPhoto={Boolean(activeVideo && isPhoto(activeVideo.file as unknown as File))}
+          hasActiveMedia={Boolean(activeVideo)}
+          liquidFlowActiveHz={
+            liquidFlowApplied && activeVideo && liquidFlowApplied.videoId === activeVideo.id
+              ? liquidFlowApplied.targetFps
+              : perfSettings.liquidFlowEnabled && isTauriEnvironment() && effectiveLiquidFlowFps
+                ? effectiveLiquidFlowFps
+                : null
+          }
+          topOffsetPx={topOffsetLeftPx + 42}
+          leftOffsetPx={leftOffsetLeftPx}
+        />
+
+        <LiquidFlowProgressBar
+          visible={Boolean(liquidFlowJob && activeVideo && liquidFlowJob.videoId === activeVideo.id)}
+          stage={liquidFlowJob?.stage || "Synthesizing frames..."}
+          percent={liquidFlowJob?.percent ?? 0}
+          targetFps={liquidFlowJob?.targetFps ?? (effectiveLiquidFlowFps || 60)}
+          onCancelFallback={() => {
+            if (liquidFlowJob) {
+              const key = `${liquidFlowJob.videoId}|${liquidFlowJob.targetFps}|${perfSettings.liquidFlowGpuIndex}`;
+              liquidFlowCancelledKeysRef.current.add(key);
+            }
+            setLiquidFlowJob(null);
+          }}
+        />
 
         {/* Video Information Panel Overlay */}
         {isInfoPanelOpen && (

@@ -32,6 +32,9 @@ import {
   MIN_CUSTOM_FPS,
   MAX_CUSTOM_FPS,
   clampCustomFps,
+  clampGpuIndex,
+  clearLiquidFlowCache,
+  getStoredDetectedRefreshRateHz,
   getPerformanceSettings,
   savePerformanceSettings,
   getCachedPerformanceCapabilities,
@@ -97,6 +100,7 @@ import {
   CheckCircle2,
   Loader2,
   BellOff,
+  Gauge,
 } from "lucide-react";
 import { getCurrentDisplayVersion, useAppVersion } from "../config/version";
 import {
@@ -591,18 +595,25 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     keywords: "hardware acceleration hw gpu auto software fallback webgl 2d canvas rendering cpu decoding nvidia geforce rtx nvdec nvenc amd radeon vcn amf intel arc d3d11 webview2 fullscreen priority low latency",
   },
   {
+    id: "ac_liquidflow",
+    tabId: "audio_codec",
+    tabLabel: "Codec & Audio Settings",
+    title: "LiquidFlow — Optical-Flow Frame Synthesis & Real FPS HUD",
+    keywords: "liquidflow optical flow frame synthesis vulkan gpu index cache clear show real fps render fps video fps monitor 240hz",
+  },
+  {
     id: "ac_fps_smoothing",
     tabId: "audio_codec",
     tabLabel: "Codec & Audio Settings",
     title: "Target Frame Rate & Motion Smoothing",
-    keywords: "target frame rate fps motion smoothing source native 60 90 120 144 240 custom refresh rate hz interpolation windows fallback cadence",
+    keywords: "target frame rate fps motion smoothing match monitor source native 60 90 120 144 240 custom refresh rate hz interpolation windows fallback cadence",
   },
   {
     id: "ac_perf_diag",
     tabId: "audio_codec",
     tabLabel: "Codec & Audio Settings",
     title: "GPU, Codec & Frame-Pacing Diagnostics",
-    keywords: "diagnostics readout environment windows web gpu vendor renderer refresh rate hz webcodecs videodecoder hevc h265 av1 vp9 ffmpeg fallback rerun detection",
+    keywords: "diagnostics readout environment windows web gpu vendor renderer refresh rate hz webcodecs videodecoder hevc h265 av1 vp9 ffmpeg fallback rerun detection liquidflow",
   },
   {
     id: "ac_playback_gap",
@@ -1242,6 +1253,11 @@ export default function SettingsManager({
     String(getPerformanceSettings().customTargetFps),
   );
   const [customFpsError, setCustomFpsError] = useState<string | null>(null);
+  const [isClearingLiquidFlowCache, setIsClearingLiquidFlowCache] = useState<boolean>(false);
+  const [liquidFlowCacheStatus, setLiquidFlowCacheStatus] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
 
   const triggerPerformanceDetection = async (nextSettings?: VideoPerformanceSettings) => {
     setIsProbingPerf(true);
@@ -7635,6 +7651,168 @@ export default function SettingsManager({
               </div>
             </SearchableSettingCard>
 
+            {/* LiquidFlow Motion Engine & Telemetry Controls */}
+            <SearchableSettingCard sectionId="ac_liquidflow" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ac_liquidflow")} onOpenTab={handleSelectSettingsTab}>
+              <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b border-zinc-800/80 pb-4">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                      <h3 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
+                        <Gauge className="w-4 h-4 text-blue-400" />
+                        <span>LiquidFlow</span>
+                      </h3>
+                      <span className="text-xs font-medium text-blue-300">
+                        Hardware-Accelerated Optical-Flow Frame Synthesis
+                      </span>
+                    </div>
+                    <p className="text-xs text-zinc-300 leading-relaxed max-w-3xl pt-1">
+                      LiquidFlow calculates pixel-level motion vectors directly on your GPU to generate intermediate frames between captured frames&mdash;matching your display&apos;s refresh rate (up to 240Hz) for ultra-fluid panning and motion without external plugins or complicated setup.
+                    </p>
+                    <p className="text-[11px] text-zinc-500 leading-relaxed pt-0.5">
+                      Synthesized frames are cached locally on disk; rapid motion or fine edges may occasionally show minor artifacts, and higher refresh targets take longer to process.
+                    </p>
+                  </div>
+                </div>
+
+                {!perfCaps?.isDesktopTauri && (
+                  <div className="p-3.5 rounded-xl bg-amber-950/25 border border-amber-800/40 text-xs text-amber-200 flex items-start gap-2.5">
+                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <span className="leading-relaxed">
+                      LiquidFlow requires the StitchDVR Desktop App for local Vulkan GPU acceleration.
+                    </span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {/* Enable LiquidFlow Toggle */}
+                  <label className="flex items-start gap-3 p-3.5 rounded-xl bg-zinc-950/70 border border-zinc-800 cursor-pointer hover:border-zinc-700 transition-colors">
+                    <input
+                      type="checkbox"
+                      checked={perfSettings.liquidFlowEnabled}
+                      onChange={(e) =>
+                        updatePerfSetting({ liquidFlowEnabled: e.target.checked })
+                      }
+                      className="mt-0.5 w-4 h-4 rounded border-zinc-700 bg-zinc-900 text-blue-500 focus:ring-blue-500 shrink-0"
+                    />
+                    <div>
+                      <span className="text-xs font-semibold text-zinc-100 block">
+                        Enable LiquidFlow
+                      </span>
+                      <span className="text-[11px] text-zinc-400 block mt-0.5 leading-snug">
+                        Synthesizes intermediate frames to disk cache on clip load using your selected target refresh rate and GPU device.
+                      </span>
+                    </div>
+                  </label>
+
+                  {/* Show Real FPS Toggle */}
+                  <label className="flex items-start gap-3 p-3.5 rounded-xl bg-zinc-950/70 border border-zinc-800 cursor-pointer hover:border-zinc-700 transition-colors">
+                    <input
+                      type="checkbox"
+                      checked={perfSettings.showRealFps}
+                      onChange={(e) =>
+                        updatePerfSetting({ showRealFps: e.target.checked })
+                      }
+                      className="mt-0.5 w-4 h-4 rounded border-zinc-700 bg-zinc-900 text-emerald-500 focus:ring-emerald-500 shrink-0"
+                    />
+                    <div>
+                      <span className="text-xs font-semibold text-zinc-100 block">
+                        Show Real FPS (VIDEO vs. RENDER Telemetry)
+                      </span>
+                      <span className="text-[11px] text-zinc-400 block mt-0.5 leading-snug">
+                        Displays live decoded video frame delivery rate alongside compositor render refresh rate over the playback viewport.
+                      </span>
+                    </div>
+                  </label>
+                </div>
+
+                {/* GPU Device Index & Clear LiquidFlow Cache */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="p-3.5 rounded-xl bg-zinc-950/80 border border-zinc-800 flex items-center justify-between gap-3">
+                    <div>
+                      <span className="text-xs font-semibold text-zinc-200 block">
+                        GPU Device Index
+                      </span>
+                      <span className="text-[11px] text-zinc-400 block mt-0.5">
+                        Select physical Vulkan adapter index (default 0)
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <select
+                        value={perfSettings.liquidFlowGpuIndex}
+                        onChange={(e) =>
+                          updatePerfSetting({
+                            liquidFlowGpuIndex: clampGpuIndex(e.target.value, 0),
+                          })
+                        }
+                        aria-label="GPU Device Index"
+                        className="bg-zinc-900 border border-zinc-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white tabular-nums focus:border-blue-500 focus:outline-none"
+                      >
+                        {[0, 1, 2, 3, 4, 5, 6, 7].map((idx) => (
+                          <option key={idx} value={idx}>
+                            GPU {idx}{idx === 0 ? " (Primary)" : ""}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="number"
+                        min={0}
+                        max={7}
+                        value={perfSettings.liquidFlowGpuIndex}
+                        onChange={(e) =>
+                          updatePerfSetting({
+                            liquidFlowGpuIndex: clampGpuIndex(e.target.value, 0),
+                          })
+                        }
+                        aria-label="GPU Device Index Numeric"
+                        className="w-16 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white text-right tabular-nums focus:border-blue-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-zinc-950/80 border border-zinc-800 flex flex-col justify-center gap-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <span className="text-xs font-semibold text-zinc-200 block">
+                          LiquidFlow Disk Cache
+                        </span>
+                        <span className="text-[11px] text-zinc-400 block mt-0.5">
+                          Remove cached synthesized MP4 clips from local disk
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isClearingLiquidFlowCache}
+                        onClick={() => {
+                          setIsClearingLiquidFlowCache(true);
+                          setLiquidFlowCacheStatus(null);
+                          void clearLiquidFlowCache()
+                            .then((res) => setLiquidFlowCacheStatus(res))
+                            .finally(() => setIsClearingLiquidFlowCache(false));
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-200 flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 text-zinc-400" />
+                        <span>
+                          {isClearingLiquidFlowCache
+                            ? "Clearing..."
+                            : "Clear LiquidFlow Cache"}
+                        </span>
+                      </button>
+                    </div>
+                    {liquidFlowCacheStatus && (
+                      <div
+                        className={`text-[11px] font-mono ${
+                          liquidFlowCacheStatus.ok ? "text-emerald-300" : "text-amber-300"
+                        }`}
+                      >
+                        {liquidFlowCacheStatus.message}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </SearchableSettingCard>
+
             {/* Target Frame Rate & Motion Smoothing */}
             <SearchableSettingCard sectionId="ac_fps_smoothing" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ac_fps_smoothing")} onOpenTab={handleSelectSettingsTab}>
               <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4">
@@ -7642,28 +7820,33 @@ export default function SettingsManager({
                   <div>
                     <h3 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
                       <MonitorPlay className="w-4 h-4 text-blue-400" />
-                      <span>Target Frame Rate / Motion Smoothing</span>
+                      <span>Target Refresh / FPS Selector</span>
                       <SettingInfoTooltip
-                        title="Target Frame Rate & Motion Smoothing"
-                        description="Configures frame presentation cadence on Windows desktop builds (Source Native, 60, 90, 120, 144, 240, or Custom 24–480 FPS). When the active playback pipeline does not perform live optical-flow synthesis, StitchDVR falls back cleanly to display-synced native playback."
-                        defaultValue="Source (Native)"
+                        title="Target Refresh Rate & Motion Smoothing"
+                        description="Configures the target refresh rate for LiquidFlow frame synthesis and desktop frame pacing (Match Monitor, Source Native, 60, 90, 120, 144, 240, or Custom 24–240 FPS)."
+                        defaultValue="Match Monitor"
                       />
                     </h3>
                     <p className="text-xs text-zinc-400 mt-0.5">
-                      {perfCaps?.desktopOverridesAllowed
-                        ? "Select target frame cadence for high-refresh monitors and dedicated GPUs."
+                      {perfCaps?.desktopOverridesAllowed || perfCaps?.isDesktopTauri
+                        ? "Select target refresh rate for LiquidFlow synthesis and display-synced playback (up to 240Hz)."
                         : "Desktop-only setting: Browser web builds automatically pace frames via the browser compositor."}
                     </p>
                   </div>
                   <span className="text-xs font-mono text-blue-300 tabular-nums">
-                    Active: {getTargetFpsLabel(perfSettings, Boolean(perfCaps?.desktopOverridesAllowed))}
+                    Active: {getTargetFpsLabel(perfSettings, Boolean(perfCaps?.desktopOverridesAllowed || perfCaps?.isDesktopTauri), perfCaps?.displayRefreshRateHz)}
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {TARGET_FPS_PRESETS.map((preset) => {
-                    const locked = !perfCaps?.desktopOverridesAllowed;
+                    const locked = !perfCaps?.desktopOverridesAllowed && !perfCaps?.isDesktopTauri;
                     const selected = perfSettings.targetFrameRatePreset === preset.value;
+                    const detectedHz = perfCaps?.displayRefreshRateHz ?? getStoredDetectedRefreshRateHz() ?? 60;
+                    const displayLabel =
+                      preset.value === "match-monitor"
+                        ? `Match Monitor (${detectedHz}Hz)`
+                        : preset.label;
                     return (
                       <button
                         key={preset.value}
@@ -7682,13 +7865,13 @@ export default function SettingsManager({
                               : "bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-700 cursor-pointer"
                         }`}
                       >
-                        {preset.label}
+                        {displayLabel}
                       </button>
                     );
                   })}
                 </div>
 
-                {perfCaps?.desktopOverridesAllowed &&
+                {(perfCaps?.desktopOverridesAllowed || perfCaps?.isDesktopTauri) &&
                   perfSettings.targetFrameRatePreset === "custom" && (
                     <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-3.5 rounded-xl bg-zinc-950/80 border border-zinc-800">
                       <label className="text-xs font-medium text-zinc-300 whitespace-nowrap">
@@ -7737,12 +7920,13 @@ export default function SettingsManager({
                     </div>
                   )}
 
-                {perfCaps?.desktopOverridesAllowed && (() => {
-                  const effFps = getEffectiveTargetFps(perfSettings, true);
+                {(perfCaps?.desktopOverridesAllowed || perfCaps?.isDesktopTauri) && (() => {
+                  const effFps = getEffectiveTargetFps(perfSettings, true, perfCaps?.displayRefreshRateHz);
                   const isHighDemand = effFps !== null && effFps >= 144;
                   const exceedsDisplay =
                     effFps !== null &&
-                    perfCaps.displayRefreshRateHz !== null &&
+                    perfCaps?.displayRefreshRateHz !== null &&
+                    perfCaps?.displayRefreshRateHz !== undefined &&
                     effFps > perfCaps.displayRefreshRateHz;
                   if (!isHighDemand && !exceedsDisplay) return null;
                   return (
@@ -7750,8 +7934,8 @@ export default function SettingsManager({
                       <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                       <span>
                         {exceedsDisplay
-                          ? `Selected target (${effFps} FPS) exceeds your detected display refresh rate (${perfCaps.displayRefreshRateHz} Hz). Extra frames above panel refresh will not be displayed.`
-                          : `High frame-rate target (${effFps} FPS) on 1440p/4K footage demands high GPU shader throughput and sustained memory bandwidth (recommended: RTX / Radeon RX class GPU).`}
+                          ? `Selected target (${effFps} FPS) exceeds your detected display refresh rate (${perfCaps?.displayRefreshRateHz} Hz). Extra frames above panel refresh will not be displayed.`
+                          : `High frame-rate target (${effFps} FPS) on 1440p/4K footage demands high GPU compute throughput and takes longer to cache (recommended: RTX / Radeon RX class GPU).`}
                       </span>
                     </div>
                   );
@@ -7787,7 +7971,7 @@ export default function SettingsManager({
                       : "Pending"}
                   </span>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs font-mono tabular-nums pt-1 border-t border-zinc-800/80">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 text-xs font-mono tabular-nums pt-1 border-t border-zinc-800/80">
                   <div>
                     <span className="text-[10px] text-zinc-500 block">Environment</span>
                     <span className="text-zinc-200">
@@ -7809,19 +7993,32 @@ export default function SettingsManager({
                   <div>
                     <span className="text-[10px] text-zinc-500 block">Target FPS</span>
                     <span className="text-blue-300">
-                      {getTargetFpsLabel(perfSettings, Boolean(perfCaps?.desktopOverridesAllowed))}
+                      {getTargetFpsLabel(perfSettings, Boolean(perfCaps?.desktopOverridesAllowed || perfCaps?.isDesktopTauri), perfCaps?.displayRefreshRateHz)}
                     </span>
                   </div>
                   <div>
-                    <span className="text-[10px] text-zinc-500 block">Pacing / Fallback Status</span>
+                    <span className="text-[10px] text-zinc-500 block">LiquidFlow Engine</span>
+                    <span className={perfSettings.liquidFlowEnabled ? "text-blue-300" : "text-zinc-400"}>
+                      {perfSettings.liquidFlowEnabled
+                        ? `Enabled (GPU ${perfSettings.liquidFlowGpuIndex})`
+                        : "Disabled"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-zinc-500 block">Pacing / Synthesis Status</span>
                     <span className="text-zinc-200">
                       {perfCaps?.interpolationSupport.statusLabel || "Native"}
                     </span>
                   </div>
                 </div>
                 {perfCaps?.gpuRenderer && (
-                  <div className="text-[11px] font-mono text-zinc-400 pt-2 border-t border-zinc-800/60 truncate" title={perfCaps.gpuRenderer}>
-                    GPU Adapter: <span className="text-zinc-200">{perfCaps.gpuRenderer}</span>
+                  <div className="text-[11px] font-mono text-zinc-400 pt-2 border-t border-zinc-800/60 flex flex-wrap items-center justify-between gap-2">
+                    <span className="truncate" title={perfCaps.gpuRenderer}>
+                      GPU Adapter: <span className="text-zinc-200">{perfCaps.gpuCleanName || perfCaps.gpuRenderer}</span>
+                    </span>
+                    <span className="text-zinc-500">
+                      Real FPS Telemetry: <span className={perfSettings.showRealFps ? "text-emerald-400" : "text-zinc-400"}>{perfSettings.showRealFps ? "Shown" : "Hidden"}</span>
+                    </span>
                   </div>
                 )}
               </div>

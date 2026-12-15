@@ -18,7 +18,7 @@ import {
 } from "./platformFs";
 import { VideoFile, Album, AlbumScanStats } from "./types";
 import { SavedFlag, verifyFlagInCurrentAlbum, buildStitchedPlaylistForFlags, resolveFlagParentAlbum } from "./flagsUtils";
-import { isVideoMatchingSearch, getSearchEngineConfig, SearchScope } from "./searchUtils";
+import { isVideoMatchingSearch, getSearchEngineConfig, SearchScope, WatchHistoryItem, resolveHistoryItemAlbum } from "./searchUtils";
 import {
   AgeSearchConfig,
   getAgeSearchConfig,
@@ -86,6 +86,7 @@ import {
   doesMediaMatchAlbumEntry,
   normalizeMediaPathForMatch,
   clearAllBackgroundMediaQueuesAndCaches,
+  getMobileFiles,
 } from "./utils";
 
 const getMediaDurationMs = (v?: VideoFile | null, photoDurationSec: number = 1): number => {
@@ -143,6 +144,7 @@ import { get, set, keys, del } from "idb-keyval";
 import DiagnosticsModal from "./components/DiagnosticsModal";
 import ScanGeekMetricsModal, { ScanTelemetrySample } from "./components/ScanGeekMetricsModal";
 import UpdatePromptModal from "./components/UpdatePromptModal";
+import { LiquidFlowAdvisorToast } from "./components/LiquidFlowAdvisorToast";
 import {
   reportDiagnostic,
   getDiagnostics,
@@ -3073,7 +3075,6 @@ export default function App() {
 
     if (isMobileView) {
       armDriveAccessWatchdog();
-      const { getMobileFiles } = await import("./utils");
       const mobileFiles = await getMobileFiles(album.id);
       driveAccessConfirmed = true;
       if (openAlbumWatchdogRef.current) {
@@ -3844,7 +3845,6 @@ export default function App() {
     let albumVids: VideoFile[] = [];
 
     if (isMobileView) {
-      const { getMobileFiles } = await import("./utils");
       const mobileFiles = await getMobileFiles(album.id);
       if (mobileFiles.length > 0) {
         const newVideoData = await scanFiles(
@@ -4015,6 +4015,488 @@ export default function App() {
       logTerminal(`[ERROR] Single media playback failed: ${err?.message || String(err)}`);
     }
   }, [pictureDuration]);
+
+  // Play a Watch History entry: jumps directly if already loaded, or loads ONLY that single clip if album is unloaded
+  const handlePlayHistoryItem = useCallback(async (item: WatchHistoryItem) => {
+    resetBackgroundProcessingPaused();
+    setIsBackgroundPaused(false);
+
+    const isMatchingLoadedVideo = (v: VideoFile) =>
+      !(v as any).flagId &&
+      (v.id === item.videoId ||
+        (item.absolutePath &&
+          v.absolutePath &&
+          v.absolutePath.toLowerCase() === item.absolutePath.toLowerCase()) ||
+        (v.name === item.videoName &&
+          (!item.fileSize || v.size === item.fileSize) &&
+          (!item.videoStartTimeMs || Math.abs(v.startTime - item.videoStartTimeMs) < 5000)));
+
+    // 1. Fast path: already present in the active player list
+    const alreadyLoaded = videosRef.current.find(isMatchingLoadedVideo);
+    if (alreadyLoaded) {
+      const durMs = getMediaDurationMs(alreadyLoaded, pictureDuration);
+      const targetTs =
+        item.timestamp >= alreadyLoaded.startTime &&
+        item.timestamp <= alreadyLoaded.startTime + durMs
+          ? item.timestamp
+          : alreadyLoaded.startTime;
+      const offsetSec = Math.max(0, (targetTs - alreadyLoaded.startTime) / 1000);
+      const curRange = timeRangeRef.current;
+      if (!curRange || targetTs < curRange.start || targetTs > curRange.end) {
+        setTimeRange({
+          start: getStartOfDay(alreadyLoaded.startTime),
+          end: getEndOfDay(alreadyLoaded.startTime + durMs),
+        });
+        timeRangeRef.current = {
+          start: getStartOfDay(alreadyLoaded.startTime),
+          end: getEndOfDay(alreadyLoaded.startTime + durMs),
+        };
+      }
+      setFolderFilterContext(null);
+      setActivePlayingVideo(alreadyLoaded);
+      setLastViewedVideoId(alreadyLoaded.id);
+      setLastPlayedVideoName(alreadyLoaded.name);
+      setGlobalFocusTime(targetTs);
+      setStartPaused(false);
+      setJumpToTime({
+        timestamp: targetTs,
+        videoId: alreadyLoaded.id,
+        videoName: alreadyLoaded.name,
+        offsetSec,
+        reqId: Date.now() + Math.random(),
+        autoPlay: true,
+        fromSearch: false,
+      });
+      setViewMode("player");
+      return;
+    }
+
+    const playSingleLoadedVideo = (loadedVid: VideoFile) => {
+      refinerRef.current.isCancelled = true;
+      refinerRef.current.runId += 1;
+      setActiveFlagPlayback(null);
+      setRealtimeFlagState(null);
+      previousViewStateRef.current = null;
+
+      if (loadedVid.rotation === undefined && item.rotation !== undefined) {
+        loadedVid.rotation = item.rotation;
+      }
+      if (isPhoto(loadedVid.file)) {
+        setIncludePhotos(true);
+      } else {
+        setIncludeVideos(true);
+      }
+
+      const durMs = getMediaDurationMs(loadedVid, pictureDuration);
+      let offsetSec = 0;
+      if (typeof item.videoStartTimeMs === "number") {
+        offsetSec = Math.max(0, (item.timestamp - item.videoStartTimeMs) / 1000);
+      } else if (
+        item.timestamp >= loadedVid.startTime &&
+        item.timestamp <= loadedVid.startTime + durMs
+      ) {
+        offsetSec = Math.max(0, (item.timestamp - loadedVid.startTime) / 1000);
+      }
+      const maxOffsetSec = Math.max(0, durMs / 1000 - 0.1);
+      if (offsetSec > maxOffsetSec) {
+        offsetSec = 0;
+      }
+      const targetTs = loadedVid.startTime + offsetSec * 1000;
+
+      setActiveAlbum(null);
+      activeAlbumIdRef.current = null;
+      setFolderFilterContext(null);
+      setVideos([loadedVid]);
+      videosRef.current = [loadedVid];
+      setLiveScannedMedia([loadedVid]);
+      const nextRange = {
+        start: loadedVid.startTime,
+        end: loadedVid.startTime + durMs,
+      };
+      setTimeRange(nextRange);
+      timeRangeRef.current = nextRange;
+      setActivePlayingVideo(loadedVid);
+      setLastViewedVideoId(loadedVid.id);
+      setLastPlayedVideoName(loadedVid.name);
+      setGlobalFocusTime(targetTs);
+      setForceContinuousPlay(false);
+      setStartPaused(false);
+      setJumpToTime({
+        timestamp: targetTs,
+        videoId: loadedVid.id,
+        videoName: loadedVid.name,
+        offsetSec,
+        reqId: Date.now() + Math.random(),
+        autoPlay: true,
+        fromSearch: false,
+      });
+      setViewMode("player");
+    };
+
+    try {
+      const matchedAlbum = resolveHistoryItemAlbum(item, albums);
+
+      // 2. Check cached albums in memory first without scanning disk
+      const cachedPools: VideoFile[][] = [];
+      if (matchedAlbum && albumVideosCacheRef.current[matchedAlbum.id]) {
+        cachedPools.push(albumVideosCacheRef.current[matchedAlbum.id]);
+      }
+      Object.values(albumVideosCacheRef.current).forEach((list) => {
+        if (Array.isArray(list) && list.length > 0 && !cachedPools.includes(list)) {
+          cachedPools.push(list);
+        }
+      });
+      for (const pool of cachedPools) {
+        const found = pool.find(isMatchingLoadedVideo);
+        if (found) {
+          playSingleLoadedVideo(found);
+          return;
+        }
+      }
+
+      // 3. Direct single-file lookup on disk / FileSystemHandle (without loading the full album)
+      let targetFileObj: File | null = null;
+
+      if (isTauriDesktop()) {
+        // 3a. Exact file path check via Tauri native IPC
+        if (item.absolutePath) {
+          try {
+            const directEntries = await scanNativePaths([item.absolutePath], true, true, false);
+            if (directEntries.length > 0) {
+              targetFileObj = createNativeFileProxy(directEntries[0]);
+            }
+          } catch {}
+        }
+
+        // 3b. Narrowed folder lookup if exact path missing or moved
+        if (!targetFileObj) {
+          const targetLower = item.videoName.toLowerCase();
+          const candidateDirs: string[] = [];
+          const cleanFolder = (item.folderPath || "").replace(/\//g, "\\").trim();
+          if (/^[A-Za-z]:/.test(cleanFolder) || cleanFolder.startsWith("/")) {
+            candidateDirs.push(cleanFolder);
+          }
+          if (matchedAlbum) {
+            for (const dir of matchedAlbum.directories || []) {
+              const normDir = dir.trim();
+              if (!normDir) continue;
+              if (cleanFolder && !/^[A-Za-z]:/.test(cleanFolder)) {
+                const folderParts = cleanFolder.split(/[\\/]+/).filter(Boolean);
+                const dirBase = normDir.split(/[\\/]+/).filter(Boolean).pop()?.toLowerCase();
+                const relSuffix =
+                  dirBase && folderParts[0]?.toLowerCase() === dirBase
+                    ? folderParts.slice(1).join("\\")
+                    : folderParts.join("\\");
+                if (relSuffix) {
+                  candidateDirs.push(`${normDir.replace(/[\\/]+$/, "")}\\${relSuffix}`);
+                }
+              }
+              candidateDirs.push(normDir);
+            }
+          }
+
+          for (const dir of Array.from(new Set(candidateDirs))) {
+            try {
+              const entries = await scanNativePaths([dir], true, true, false);
+              const hit =
+                entries.find(
+                  (e) =>
+                    e.name.toLowerCase() === targetLower &&
+                    (!item.fileSize || e.size === item.fileSize)
+                ) || entries.find((e) => e.name.toLowerCase() === targetLower);
+              if (hit) {
+                targetFileObj = createNativeFileProxy(hit);
+                break;
+              }
+            } catch {}
+          }
+
+          if (!targetFileObj && matchedAlbum && (matchedAlbum.directories || []).length > 0) {
+            try {
+              const entries = await scanNativePaths(matchedAlbum.directories, true, true, true);
+              const hit =
+                entries.find(
+                  (e) =>
+                    e.name.toLowerCase() === targetLower &&
+                    (!item.fileSize || e.size === item.fileSize)
+                ) || entries.find((e) => e.name.toLowerCase() === targetLower);
+              if (hit) {
+                targetFileObj = createNativeFileProxy(hit);
+              }
+            } catch {}
+          }
+        }
+      } else {
+        // Browser Web build: resolve single File from Mobile IndexedDB or FileSystemDirectoryHandle
+        if (isMobileView && matchedAlbum) {
+          try {
+            const mobileFiles = await getMobileFiles(matchedAlbum.id);
+            const targetLower = item.videoName.toLowerCase();
+            targetFileObj =
+              mobileFiles.find(
+                (f) =>
+                  f.name.toLowerCase() === targetLower &&
+                  (!item.fileSize || f.size === item.fileSize)
+              ) ||
+              mobileFiles.find((f) => f.name.toLowerCase() === targetLower) ||
+              null;
+          } catch {}
+        }
+
+        if (!targetFileObj) {
+          const findFileInHandle = async (
+            rootHandle: FileSystemDirectoryHandle,
+            fileName: string,
+            relHintParts: string[] = []
+          ): Promise<File | null> => {
+            const targetLower = fileName.toLowerCase();
+            // Direct check in root
+            try {
+              const fh = await rootHandle.getFileHandle(fileName, { create: false });
+              const f = await fh.getFile();
+              if (!item.fileSize || f.size === item.fileSize) return f;
+            } catch {}
+
+            // Follow relative hint segments if present
+            if (relHintParts.length > 0) {
+              let cur: FileSystemDirectoryHandle | null = rootHandle;
+              for (const seg of relHintParts) {
+                if (!cur || !seg) continue;
+                try {
+                  cur = await cur.getDirectoryHandle(seg, { create: false });
+                } catch {
+                  cur = null;
+                  break;
+                }
+              }
+              if (cur) {
+                try {
+                  const fh = await cur.getFileHandle(fileName, { create: false });
+                  return await fh.getFile();
+                } catch {}
+              }
+            }
+
+            // Shallow BFS looking ONLY for the single filename without indexing media
+            const queue: { h: FileSystemDirectoryHandle; depth: number }[] = [{ h: rootHandle, depth: 0 }];
+            while (queue.length > 0) {
+              const { h, depth } = queue.shift()!;
+              try {
+                for await (const [, entry] of (h as any).entries()) {
+                  if (entry.kind === "file" && entry.name.toLowerCase() === targetLower) {
+                    const f = await entry.getFile();
+                    if (!item.fileSize || f.size === item.fileSize) return f;
+                  } else if (entry.kind === "directory" && depth < 4) {
+                    queue.push({ h: entry, depth: depth + 1 });
+                  }
+                }
+              } catch {}
+            }
+            return null;
+          };
+
+          const relSegments = (item.relativePath || item.folderPath || "")
+            .replace(/\\/g, "/")
+            .split("/")
+            .filter(Boolean);
+          const relDirParts =
+            relSegments.length > 0 &&
+            relSegments[relSegments.length - 1].toLowerCase() === item.videoName.toLowerCase()
+              ? relSegments.slice(0, -1)
+              : relSegments;
+
+          const dirCandidates: string[] = [];
+          if (item.absolutePath) {
+            const parentAbs = item.absolutePath.replace(/[\\/][^\\/]+$/, "");
+            if (parentAbs) dirCandidates.push(parentAbs);
+          }
+          if (item.folderPath) {
+            dirCandidates.push(item.folderPath);
+          }
+          if (matchedAlbum) {
+            dirCandidates.push(...(matchedAlbum.directories || []));
+          }
+
+          for (const dir of Array.from(new Set(dirCandidates))) {
+            let handle: FileSystemDirectoryHandle | null = null;
+            if (/^[A-Za-z]:/.test(dir.trim())) {
+              try {
+                handle = await resolveAbsoluteFolderHandle(dir, {
+                  promptIfNeeded: true,
+                  timeoutMs: 4000,
+                });
+              } catch {}
+            } else {
+              handle = await findDirectoryHandle(dir);
+            }
+            if (!handle) continue;
+            const perm = await queryHandlePermissionSafe(handle, 1000);
+            if (perm !== "granted") {
+              try {
+                if ((await (handle as any).requestPermission({ mode: "read" })) !== "granted") {
+                  continue;
+                }
+              } catch {
+                continue;
+              }
+            }
+            const found = await findFileInHandle(handle, item.videoName, relDirParts);
+            if (found) {
+              if (item.absolutePath) {
+                (found as any).absolutePath = item.absolutePath;
+              }
+              targetFileObj = found;
+              break;
+            }
+          }
+        }
+      }
+
+      if (!targetFileObj) {
+        safeAlert(
+          matchedAlbum
+            ? `Could not access "${item.videoName}" directly. Try clicking "Open in Album" or re-authorizing its drive.`
+            : `Could not locate "${item.videoName}" on disk or authorized drives.`
+        );
+        return;
+      }
+
+      const scanned = await scanFiles(
+        [targetFileObj],
+        () => {},
+        true,
+        item.albumName || matchedAlbum?.name || "History",
+        pictureDuration,
+        true,
+        undefined,
+        false
+      );
+      if (scanned.length === 0) {
+        safeAlert(`Could not load "${item.videoName}".`);
+        return;
+      }
+      playSingleLoadedVideo(scanned[0]);
+    } catch (err: any) {
+      logTerminal(`[ERROR] History playback failed: ${err?.message || String(err)}`);
+    }
+  }, [albums, isMobileView, pictureDuration]);
+
+  // "Open in Album" from History: loads the full parent album (or uses cache/open album) and plays back from history timestamp
+  const handleOpenHistoryInAlbum = useCallback(async (item: WatchHistoryItem) => {
+    const targetAlbum = resolveHistoryItemAlbum(item, albums);
+    if (!targetAlbum) {
+      safeAlert(
+        `No saved album matched "${item.videoName}". Add its folder to an album in the Albums tab first.`
+      );
+      return;
+    }
+
+    setActiveFlagPlayback(null);
+    setRealtimeFlagState(null);
+    previousViewStateRef.current = null;
+    setForceContinuousPlay(false);
+
+    if (item.isPhoto && targetAlbum.includePhotos === false) {
+      setIncludePhotos(true);
+    }
+
+    // Fast path if the full target album is already loaded cleanly
+    const isAlreadyFullAlbumOpen =
+      activeAlbum?.id === targetAlbum.id &&
+      videosRef.current.length > 0 &&
+      !((videosRef.current[0] as any)?.flagId) &&
+      videosRef.current.some(
+        (v) =>
+          v.id === item.videoId ||
+          (item.absolutePath &&
+            v.absolutePath &&
+            v.absolutePath.toLowerCase() === item.absolutePath.toLowerCase()) ||
+          v.name === item.videoName
+      );
+
+    if (isAlreadyFullAlbumOpen) {
+      const targetVid =
+        videosRef.current.find(
+          (v) =>
+            v.id === item.videoId ||
+            (item.absolutePath &&
+              v.absolutePath &&
+              v.absolutePath.toLowerCase() === item.absolutePath.toLowerCase()) ||
+            v.name === item.videoName
+        ) || videosRef.current[0];
+      const durMs = getMediaDurationMs(targetVid, pictureDuration);
+      const targetTs =
+        item.timestamp >= targetVid.startTime &&
+        item.timestamp <= targetVid.startTime + durMs
+          ? item.timestamp
+          : targetVid.startTime;
+      const curRange = timeRangeRef.current;
+      if (!curRange || targetTs < curRange.start || targetTs > curRange.end) {
+        const nextRange = {
+          start: curRange ? Math.min(curRange.start, getStartOfDay(targetTs)) : getStartOfDay(targetTs),
+          end: curRange ? Math.max(curRange.end, getEndOfDay(targetTs)) : getEndOfDay(targetTs),
+        };
+        setTimeRange(nextRange);
+        timeRangeRef.current = nextRange;
+      }
+      setFolderFilterContext(null);
+      setActivePlayingVideo(targetVid);
+      setLastViewedVideoId(targetVid.id);
+      setLastPlayedVideoName(targetVid.name);
+      setGlobalFocusTime(targetTs);
+      setStartPaused(false);
+      setJumpToTime({
+        timestamp: targetTs,
+        videoId: targetVid.id,
+        videoName: targetVid.name,
+        offsetSec: Math.max(0, (targetTs - targetVid.startTime) / 1000),
+        reqId: Date.now() + Math.random(),
+        autoPlay: true,
+        fromSearch: false,
+      });
+      setViewMode("player");
+      return;
+    }
+
+    const opened = await handleOpenAlbum(targetAlbum, item.timestamp, { autoPlay: true });
+    if (opened) {
+      if (item.isPhoto && targetAlbum.includePhotos === false) {
+        setIncludePhotos(true);
+      }
+      const matchedVid =
+        videosRef.current.find(
+          (v) =>
+            v.id === item.videoId ||
+            (item.absolutePath &&
+              v.absolutePath &&
+              v.absolutePath.toLowerCase() === item.absolutePath.toLowerCase()) ||
+            v.name === item.videoName
+        ) || videosRef.current[0];
+      const targetTs = matchedVid
+        ? item.timestamp >= matchedVid.startTime &&
+          item.timestamp <= matchedVid.startTime + getMediaDurationMs(matchedVid, pictureDuration)
+          ? item.timestamp
+          : matchedVid.startTime
+        : item.timestamp;
+      if (matchedVid) {
+        setActivePlayingVideo(matchedVid);
+        setLastViewedVideoId(matchedVid.id);
+        setLastPlayedVideoName(matchedVid.name);
+      }
+      setGlobalFocusTime(targetTs);
+      setStartPaused(false);
+      setJumpToTime({
+        timestamp: targetTs,
+        videoId: matchedVid?.id || item.videoId,
+        videoName: matchedVid?.name || item.videoName,
+        offsetSec: matchedVid ? Math.max(0, (targetTs - matchedVid.startTime) / 1000) : 0,
+        reqId: Date.now() + Math.random(),
+        autoPlay: true,
+        fromSearch: false,
+      });
+      setViewMode("player");
+    }
+  }, [albums, activeAlbum, pictureDuration]);
 
   // Automatically create separate albums for each subdirectory in memory
   const performAlbumsSplit = (
@@ -5393,7 +5875,6 @@ export default function App() {
 
       if (isMobileView && mobileAlbumId) {
         try {
-          const { getMobileFiles } = await import("./utils");
           const mobileFiles = await getMobileFiles(mobileAlbumId);
           if (mobileFiles.length > 0) {
             const scanned = await scanFiles(mobileFiles, () => {}, true, albumName || "Album", pictureDuration, true, undefined, false);
@@ -6026,7 +6507,10 @@ export default function App() {
             isScanningDrives={isRescanningSystemDrives}
             onRescanDrives={() => handleRescanSystemDrives(false)}
             albums={albums}
+            activeAlbumId={activeAlbum?.id || null}
             onPlaySingleMedia={handlePlaySingleMedia}
+            onPlayHistoryItem={handlePlayHistoryItem}
+            onOpenHistoryInAlbum={handleOpenHistoryInAlbum}
             onAddPathToAlbum={handleAddPathToAlbum}
             linkedFolders={linkedFolders}
             onAuthorizeFolder={handleAuthorizeFolder}
@@ -7767,6 +8251,8 @@ export default function App() {
         update={availableUpdate}
         onClose={() => setAvailableUpdate(null)}
       />
+
+      <LiquidFlowAdvisorToast />
     </div>
   );
 }
