@@ -28,7 +28,8 @@ export type DiagnosticSubsystem =
   | "WEBGL"
   | "PERF"
   | "UI"
-  | "CACHE";
+  | "CACHE"
+  | "LIQUIDFLOW";
 
 export interface DiagnosticEvent {
   id: string;

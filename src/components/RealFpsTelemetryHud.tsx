@@ -1,5 +1,18 @@
-import React, { useEffect, useRef, useState } from "react";
-import { Gauge, X } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Activity, ChevronDown, ChevronUp, Gauge, X } from "lucide-react";
+
+export interface LiquidFlowProgressInfo {
+  videoId: string;
+  targetFps: number;
+  sourceFps?: number;
+  durationSec?: number;
+  percent: number;
+  framesDone?: number;
+  framesTotal?: number;
+  genFps?: number;
+  stage: string;
+  message: string;
+}
 
 export interface RealFpsTelemetryHudProps {
   enabled: boolean;
@@ -7,12 +20,25 @@ export interface RealFpsTelemetryHudProps {
   isPlaying: boolean;
   isPhoto: boolean;
   hasActiveMedia: boolean;
-  liquidFlowActiveHz: number | null;
+  /** Non-null ONLY when a synthesized LiquidFlow clip is actively loaded on the <video> element */
+  liquidFlowAppliedHz: number | null;
+  /** Target FPS configured in LiquidFlow settings (even if not yet synthesized) */
+  liquidFlowTargetHz: number | null;
+  /** Active synthesis job state if currently processing */
+  liquidFlowJob?: LiquidFlowProgressInfo | null;
+  /** Error/fallback note if LiquidFlow fell back to native */
+  liquidFlowFallbackReason?: string | null;
   topOffsetPx?: number;
   leftOffsetPx?: number;
 }
 
+interface FpsSample {
+  videoFps: number | null;
+  displayFps: number | null;
+}
+
 const ROLLING_WINDOW_MS = 750;
+const GRAPH_HISTORY_LEN = 64;
 
 export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
   enabled,
@@ -20,20 +46,31 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
   isPlaying,
   isPhoto,
   hasActiveMedia,
-  liquidFlowActiveHz,
+  liquidFlowAppliedHz,
+  liquidFlowTargetHz,
+  liquidFlowJob,
+  liquidFlowFallbackReason,
   topOffsetPx = 16,
   leftOffsetPx = 16,
 }) => {
   const [videoFpsText, setVideoFpsText] = useState<string>("--");
-  const [renderFpsText, setRenderFpsText] = useState<string>("--");
+  const [videoFpsNum, setVideoFpsNum] = useState<number | null>(null);
+  const [displayHzText, setDisplayHzText] = useState<string>("--");
+  const [displayHzNum, setDisplayHzNum] = useState<number | null>(null);
+  const [showGraph, setShowGraph] = useState<boolean>(true);
+  const [history, setHistory] = useState<FpsSample[]>([]);
 
   const videoSampleTimesRef = useRef<number[]>([]);
   const lastVideoFrameTimeRef = useRef<number>(0);
+  const latestVideoFpsRef = useRef<number | null>(null);
+  const latestDisplayHzRef = useRef<number | null>(null);
 
-  // Measure actual compositor/display presentation rate via requestAnimationFrame
+  // Measure actual compositor/display refresh rate via requestAnimationFrame
   useEffect(() => {
     if (!enabled) {
-      setRenderFpsText("--");
+      setDisplayHzText("--");
+      setDisplayHzNum(null);
+      latestDisplayHzRef.current = null;
       return;
     }
 
@@ -48,11 +85,13 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
         rafTimes.shift();
       }
 
-      if (now - lastEmit >= 200 && rafTimes.length >= 2) {
+      if (now - lastEmit >= 220 && rafTimes.length >= 2) {
         const spanMs = rafTimes[rafTimes.length - 1] - rafTimes[0];
         if (spanMs > 40) {
-          const fps = Math.round(((rafTimes.length - 1) * 1000) / spanMs);
-          setRenderFpsText(String(Math.max(1, fps)));
+          const fps = Math.max(1, Math.round(((rafTimes.length - 1) * 1000) / spanMs));
+          latestDisplayHzRef.current = fps;
+          setDisplayHzNum(fps);
+          setDisplayHzText(String(fps));
         }
         lastEmit = now;
       }
@@ -72,16 +111,23 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
 
     if (!enabled) {
       setVideoFpsText("--");
+      setVideoFpsNum(null);
+      latestVideoFpsRef.current = null;
       return;
     }
 
     if (!hasActiveMedia || isPhoto || !videoElement) {
-      setVideoFpsText(isPhoto ? "--" : isPlaying ? "--" : "Paused");
+      const text = isPhoto ? "--" : isPlaying ? "--" : "Paused";
+      setVideoFpsText(text);
+      setVideoFpsNum(null);
+      latestVideoFpsRef.current = null;
       return;
     }
 
     if (!isPlaying) {
       setVideoFpsText("Paused");
+      setVideoFpsNum(null);
+      latestVideoFpsRef.current = null;
       return;
     }
 
@@ -109,8 +155,10 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
           if (times.length >= 2) {
             const spanMs = times[times.length - 1] - times[0];
             if (spanMs > 40) {
-              const fps = Math.round(((times.length - 1) * 1000) / spanMs);
-              setVideoFpsText(String(Math.max(1, fps)));
+              const fps = Math.max(1, Math.round(((times.length - 1) * 1000) / spanMs));
+              latestVideoFpsRef.current = fps;
+              setVideoFpsNum(fps);
+              setVideoFpsText(String(fps));
             }
           }
           lastUpdateUi = now;
@@ -124,11 +172,15 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
       const stallTimer = window.setInterval(() => {
         if (cancelled) return;
         if (videoElement.paused || videoElement.ended) {
+          latestVideoFpsRef.current = null;
+          setVideoFpsNum(null);
           setVideoFpsText("Paused");
           return;
         }
         const sinceLast = performance.now() - lastVideoFrameTimeRef.current;
         if (lastVideoFrameTimeRef.current === 0 || sinceLast > 750) {
+          latestVideoFpsRef.current = null;
+          setVideoFpsNum(null);
           setVideoFpsText("--");
         }
       }, 250);
@@ -149,6 +201,8 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
     const pollInterval = window.setInterval(() => {
       if (cancelled) return;
       if (videoElement.paused || videoElement.ended) {
+        latestVideoFpsRef.current = null;
+        setVideoFpsNum(null);
         setVideoFpsText("Paused");
         return;
       }
@@ -175,11 +229,18 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
         const dtSec = (last.t - first.t) / 1000;
         const dFrames = last.frames - first.frames;
         if (dtSec > 0.1 && dFrames > 0) {
-          setVideoFpsText(String(Math.round(dFrames / dtSec)));
+          const fps = Math.round(dFrames / dtSec);
+          latestVideoFpsRef.current = fps;
+          setVideoFpsNum(fps);
+          setVideoFpsText(String(fps));
         } else {
+          latestVideoFpsRef.current = null;
+          setVideoFpsNum(null);
           setVideoFpsText("--");
         }
       } else {
+        latestVideoFpsRef.current = null;
+        setVideoFpsNum(null);
         setVideoFpsText("--");
       }
     }, 250);
@@ -190,52 +251,312 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
     };
   }, [enabled, videoElement, isPlaying, isPhoto, hasActiveMedia]);
 
+  // Sample rolling graph points at ~4 Hz
+  useEffect(() => {
+    if (!enabled) {
+      setHistory([]);
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      const sample: FpsSample = {
+        videoFps: isPlaying && !isPhoto && hasActiveMedia ? latestVideoFpsRef.current : null,
+        displayFps: latestDisplayHzRef.current,
+      };
+      setHistory((prev) => {
+        const next = [...prev, sample];
+        if (next.length > GRAPH_HISTORY_LEN) {
+          return next.slice(next.length - GRAPH_HISTORY_LEN);
+        }
+        return next;
+      });
+    }, 250);
+
+    return () => window.clearInterval(timer);
+  }, [enabled, isPlaying, isPhoto, hasActiveMedia]);
+
+  const stats = useMemo(() => {
+    const valid = history
+      .map((s) => s.videoFps)
+      .filter((v): v is number => typeof v === "number" && v > 0);
+    if (valid.length === 0) {
+      return { min: null as number | null, avg: null as number | null, max: null as number | null };
+    }
+    let min = valid[0];
+    let max = valid[0];
+    let sum = 0;
+    for (const v of valid) {
+      if (v < min) min = v;
+      if (v > max) max = v;
+      sum += v;
+    }
+    return {
+      min,
+      avg: Math.round(sum / valid.length),
+      max,
+    };
+  }, [history]);
+
   if (!enabled) return null;
+
+  const targetRefHz = liquidFlowAppliedHz || liquidFlowTargetHz || displayHzNum || 60;
+  const isSynthesizedActive = liquidFlowAppliedHz !== null;
+  const hittingTarget =
+    isSynthesizedActive &&
+    videoFpsNum !== null &&
+    videoFpsNum >= Math.floor(liquidFlowAppliedHz * 0.88);
+  const laggingTarget =
+    isSynthesizedActive &&
+    isPlaying &&
+    videoFpsNum !== null &&
+    videoFpsNum < Math.floor(liquidFlowAppliedHz * 0.88);
+
+  // Compute SVG chart geometry
+  const chartW = 290;
+  const chartH = 52;
+  const maxY = Math.max(
+    60,
+    targetRefHz * 1.12,
+    (stats.max ?? 0) * 1.12,
+    (displayHzNum ?? 0) * 1.08,
+  );
+
+  const buildPolyline = (getter: (s: FpsSample) => number | null): string => {
+    const count = history.length;
+    if (count < 2) return "";
+    const pts: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const val = getter(history[i]);
+      if (val === null) continue;
+      const x = (i / (GRAPH_HISTORY_LEN - 1)) * chartW;
+      const y = chartH - Math.max(0, Math.min(1, val / maxY)) * (chartH - 6) - 3;
+      pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+    }
+    return pts.join(" ");
+  };
+
+  const videoLine = buildPolyline((s) => s.videoFps);
+  const displayLine = buildPolyline((s) => s.displayFps);
+  const targetY =
+    chartH - Math.max(0, Math.min(1, targetRefHz / maxY)) * (chartH - 6) - 3;
 
   return (
     <div
       data-font-group="player_overlays"
-      className="absolute z-[125] pointer-events-none select-none flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-black/75 border border-zinc-800/90 backdrop-blur-sm text-xs font-mono tabular-nums text-zinc-200 shadow-lg"
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      className="absolute z-[125] select-none rounded-xl bg-black/82 border border-zinc-800/95 backdrop-blur-md text-xs font-mono tabular-nums text-zinc-200 shadow-2xl overflow-hidden"
       style={{
         top: `${topOffsetPx}px`,
         left: `${leftOffsetPx}px`,
+        minWidth: showGraph ? "314px" : undefined,
       }}
     >
-      <span className="text-zinc-400">
-        VIDEO:{" "}
-        <strong
-          className={
-            videoFpsText === "Paused"
-              ? "text-amber-300 font-semibold"
-              : videoFpsText === "--"
-                ? "text-zinc-400 font-semibold"
-                : "text-emerald-300 font-semibold"
-          }
-        >
-          {videoFpsText === "Paused" || videoFpsText === "--"
-            ? videoFpsText
-            : `${videoFpsText} FPS`}
-        </strong>
-      </span>
-      <span aria-hidden="true" className="text-zinc-600">
-        |
-      </span>
-      <span className="text-zinc-400">
-        RENDER:{" "}
-        <strong className="text-sky-300 font-semibold">
-          {renderFpsText === "--" ? "--" : `${renderFpsText} FPS`}
-        </strong>
-      </span>
-      {liquidFlowActiveHz !== null && (
-        <>
-          <span aria-hidden="true" className="text-zinc-600">
+      {/* Top Primary Readout Row */}
+      <div className="flex items-center justify-between gap-2.5 px-3 py-1.5">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+          <span
+            className="text-zinc-400"
+            title="Actual decoded video frames delivered to screen per second"
+          >
+            VIDEO:{" "}
+            <strong
+              className={
+                videoFpsText === "Paused"
+                  ? "text-amber-300 font-semibold"
+                  : videoFpsText === "--"
+                    ? "text-zinc-400 font-semibold"
+                    : laggingTarget
+                      ? "text-amber-300 font-semibold"
+                      : "text-emerald-300 font-semibold"
+              }
+            >
+              {videoFpsText === "Paused" || videoFpsText === "--"
+                ? videoFpsText
+                : `${videoFpsText} FPS`}
+            </strong>
+          </span>
+
+          <span aria-hidden="true" className="text-zinc-700">
             |
           </span>
-          <span className="text-blue-300 font-semibold flex items-center gap-1">
-            <Gauge className="w-3.5 h-3.5 text-blue-400" />
-            <span>LiquidFlow {liquidFlowActiveHz}Hz</span>
+
+          <span
+            className="text-zinc-400"
+            title="Monitor / Windows UI compositor refresh rate (runs at panel Hz even when video is paused)"
+          >
+            DISPLAY:{" "}
+            <strong className="text-sky-300 font-semibold">
+              {displayHzText === "--" ? "--" : `${displayHzText} Hz`}
+            </strong>
           </span>
-        </>
+
+          <span aria-hidden="true" className="text-zinc-700">
+            |
+          </span>
+
+          {/* Honest LiquidFlow / Generated Readout */}
+          {isSynthesizedActive ? (
+            <span
+              className={`font-semibold flex items-center gap-1 ${
+                laggingTarget ? "text-amber-300" : "text-emerald-300"
+              }`}
+              title="LiquidFlow synthesized clip is loaded and playing"
+            >
+              <Gauge className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                GENERATED:{" "}
+                {isPlaying && videoFpsNum !== null
+                  ? `${videoFpsNum}/${liquidFlowAppliedHz} Hz`
+                  : `${liquidFlowAppliedHz} Hz Ready`}
+              </span>
+            </span>
+          ) : liquidFlowJob ? (
+            <span
+              className="text-blue-300 font-semibold flex items-center gap-1"
+              title={liquidFlowJob.message || "Synthesizing intermediate frames"}
+            >
+              <Gauge className="w-3.5 h-3.5 text-blue-400 animate-spin shrink-0" />
+              <span>
+                SYNTH: {Math.round(liquidFlowJob.percent)}%
+                {liquidFlowJob.genFps && liquidFlowJob.genFps > 0
+                  ? ` (${liquidFlowJob.genFps.toFixed(0)} fps)`
+                  : ""}
+              </span>
+            </span>
+          ) : (
+            <span
+              className="text-zinc-400 font-medium flex items-center gap-1"
+              title={
+                liquidFlowFallbackReason ||
+                "Playing original un-interpolated source frames"
+              }
+            >
+              <Activity className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+              <span>
+                {liquidFlowFallbackReason
+                  ? "FALLBACK: Native"
+                  : liquidFlowTargetHz
+                    ? `SOURCE: Native (Target ${liquidFlowTargetHz}Hz)`
+                    : "SOURCE: Native"}
+              </span>
+            </span>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setShowGraph((v) => !v)}
+          className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-white transition-colors cursor-pointer shrink-0"
+          title={showGraph ? "Hide FPS Graph" : "Show FPS Graph"}
+        >
+          {showGraph ? (
+            <ChevronUp className="w-3.5 h-3.5" />
+          ) : (
+            <ChevronDown className="w-3.5 h-3.5" />
+          )}
+        </button>
+      </div>
+
+      {/* Live Rolling FPS Graph */}
+      {showGraph && (
+        <div className="px-3 pb-2 pt-1 border-t border-zinc-800/80 bg-zinc-950/75 space-y-1.5">
+          <div className="flex items-center justify-between text-[10px] text-zinc-400">
+            <div className="flex items-center gap-2.5">
+              <span className="flex items-center gap-1">
+                <span className="w-2 h-0.5 bg-emerald-400 inline-block" />
+                Video FPS
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="w-2 h-0.5 bg-sky-400/60 inline-block" />
+                Display Hz
+              </span>
+              {liquidFlowTargetHz && (
+                <span className="flex items-center gap-1 text-blue-300">
+                  <span className="w-2 border-t border-dashed border-blue-400 inline-block" />
+                  Target {liquidFlowTargetHz}
+                </span>
+              )}
+            </div>
+            <span className="text-zinc-500">15s</span>
+          </div>
+
+          <svg
+            width={chartW}
+            height={chartH}
+            viewBox={`0 0 ${chartW} ${chartH}`}
+            className="w-full h-[52px] rounded bg-zinc-900/70 border border-zinc-800/80 block"
+          >
+            {/* Mid & Target Reference Lines */}
+            <line
+              x1={0}
+              x2={chartW}
+              y1={chartH / 2}
+              y2={chartH / 2}
+              stroke="rgba(255,255,255,0.06)"
+              strokeWidth={1}
+            />
+            {liquidFlowTargetHz && (
+              <line
+                x1={0}
+                x2={chartW}
+                y1={targetY}
+                y2={targetY}
+                stroke="rgba(96,165,250,0.55)"
+                strokeDasharray="4 3"
+                strokeWidth={1}
+              />
+            )}
+            {displayLine && (
+              <polyline
+                fill="none"
+                stroke="rgba(56,189,248,0.45)"
+                strokeWidth={1.25}
+                points={displayLine}
+              />
+            )}
+            {videoLine && (
+              <polyline
+                fill="none"
+                stroke={hittingTarget ? "#34d399" : laggingTarget ? "#fbbf24" : "#10b981"}
+                strokeWidth={2}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                points={videoLine}
+              />
+            )}
+          </svg>
+
+          <div className="flex items-center justify-between text-[10px] text-zinc-400">
+            <span>
+              Min:{" "}
+              <strong className="text-zinc-200">
+                {stats.min !== null ? `${stats.min}` : "--"}
+              </strong>
+            </span>
+            <span>
+              Avg:{" "}
+              <strong className="text-zinc-200">
+                {stats.avg !== null ? `${stats.avg}` : "--"}
+              </strong>
+            </span>
+            <span>
+              Peak:{" "}
+              <strong className="text-zinc-200">
+                {stats.max !== null ? `${stats.max}` : "--"}
+              </strong>
+            </span>
+            <span className="text-zinc-500">
+              {isSynthesizedActive
+                ? hittingTarget
+                  ? "Target Locked"
+                  : isPlaying
+                    ? "Below Target"
+                    : "Synthesized Ready"
+                : "UI Draw ≠ Video FPS"}
+            </span>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -244,32 +565,53 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
 export interface LiquidFlowProgressBarProps {
   visible: boolean;
   stage: string;
+  message: string;
   percent: number;
   targetFps: number;
+  sourceFps?: number;
+  framesDone?: number;
+  framesTotal?: number;
+  genFps?: number;
   onCancelFallback: () => void;
 }
 
 export const LiquidFlowProgressBar: React.FC<LiquidFlowProgressBarProps> = ({
   visible,
   stage,
+  message,
   percent,
   targetFps,
+  sourceFps,
+  framesDone,
+  framesTotal,
+  genFps,
   onCancelFallback,
 }) => {
   if (!visible) return null;
   const clampedPct = Math.max(0, Math.min(100, Math.round(percent)));
 
+  const stageTitle =
+    stage === "extract"
+      ? "Extracting Source Frames"
+      : stage === "interpolate"
+        ? "RIFE Vulkan Frame Synthesis"
+        : stage === "encode"
+          ? "Encoding High-FPS MP4"
+          : "Preparing LiquidFlow";
+
   return (
     <div
       data-font-group="player_overlays"
       onClick={(e) => e.stopPropagation()}
-      className="absolute bottom-16 left-1/2 -translate-x-1/2 z-[165] w-[min(92vw,420px)] bg-zinc-950/92 backdrop-blur-md border border-zinc-800 rounded-xl p-3.5 shadow-2xl select-none"
+      onDoubleClick={(e) => e.stopPropagation()}
+      className="absolute bottom-16 left-1/2 -translate-x-1/2 z-[165] w-[min(94vw,460px)] bg-zinc-950/92 backdrop-blur-md border border-zinc-800 rounded-xl p-3.5 shadow-2xl select-none"
     >
       <div className="flex items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2 min-w-0">
           <Gauge className="w-4 h-4 text-blue-400 shrink-0" />
           <span className="font-semibold text-zinc-100 truncate">
             LiquidFlow @ {targetFps}Hz
+            {sourceFps && sourceFps > 0 ? ` (${sourceFps.toFixed(1)} → ${targetFps} FPS)` : ""}
           </span>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -279,7 +621,7 @@ export const LiquidFlowProgressBar: React.FC<LiquidFlowProgressBarProps> = ({
           <button
             type="button"
             onClick={onCancelFallback}
-            title="Play native clip without waiting"
+            title="Cancel background RIFE job and play native clip"
             className="p-1 rounded-md text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
@@ -294,16 +636,30 @@ export const LiquidFlowProgressBar: React.FC<LiquidFlowProgressBarProps> = ({
         />
       </div>
 
-      <div className="flex items-center justify-between gap-2 mt-1.5 text-[11px] text-zinc-400">
-        <span className="truncate">{stage || "Synthesizing intermediate frames..."}</span>
+      <div className="flex items-center justify-between gap-2 mt-1.5 text-[11px] text-zinc-400 font-mono tabular-nums">
+        <span className="truncate" title={message}>
+          {message || stageTitle}
+        </span>
         <button
           type="button"
           onClick={onCancelFallback}
-          className="text-zinc-300 hover:text-white underline underline-offset-2 shrink-0 cursor-pointer"
+          className="text-zinc-300 hover:text-white underline underline-offset-2 shrink-0 cursor-pointer font-sans"
         >
-          Use Native
+          Stop &amp; Use Native
         </button>
       </div>
+
+      {(framesDone !== undefined && framesDone > 0) || (genFps !== undefined && genFps > 0) ? (
+        <div className="flex items-center justify-between gap-2 mt-1 text-[10px] font-mono tabular-nums text-zinc-500">
+          <span>Stage: {stageTitle}</span>
+          <span>
+            {framesDone && framesDone > 0
+              ? `${framesDone.toLocaleString()}${framesTotal && framesTotal > 0 ? ` / ${framesTotal.toLocaleString()} frames` : " frames"}`
+              : ""}
+            {genFps && genFps > 0 ? ` · ${genFps.toFixed(1)} fps` : ""}
+          </span>
+        </div>
+      ) : null}
     </div>
   );
 };

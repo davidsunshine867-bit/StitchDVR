@@ -1,0 +1,694 @@
+================================================================================
+ STITCH DVR - ADVANCED PERFORMANCE, CLICK LATENCY & PLAYBACK TRACE
+ Generated At : 2026-12-15T04:52:43.128Z (12/14/2026, 9:52:43 PM)
+ App Version  : V1.0.19
+ Log Buffer   : 62 Events captured (30.8 KB / 1.00 MB max)
+ Auto-Stopped : NO (Actively recording)
+ User Agent   : Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0
+================================================================================
+
+--------------------------------------------------------------------------------
+ 1. ACTIVE PLAYER CONTEXT, MEMORY & CACHE TELEMETRY
+--------------------------------------------------------------------------------
+Active Album Name        : Download
+Total Media Items        : 23
+Active Time Range        : 9/24/2024, 11:12:59 PM -> 12/14/2026, 4:44:07 PM (19457.52 hours total)
+Current Playhead Time    : 12/13/2026, 9:51:39 PM (1797223899573.2976)
+Active Playing Video ID  : Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609
+Active Search Query      : ""
+
+### LIVE RUNTIME, MEMORY, DOM & CACHE SNAPSHOT:
+- Current View Mode: settings
+- Active Album: Download
+- Loaded Videos (in active state): 23 (All Album Scope: 23)
+- Retained Album LRU Cache: 1 album(s), 23 retained VideoFile objects
+- Background Engine Paused: NO | Scanning Dirs: NO | Refiner Running: YES
+- Background Status Banner: Step 2: Thumbnail Creation for 2024-2026 - 77.5% complete - Time Remaining: 1m 59s
+- Input / Activity State: isPlaying=false, isScrubbing=false, isUiBusy=true, isMouseMoving=true (idleWait=371ms)
+- Caches: thumbnailCache=23 (valid=23), filmstripCache=23 (valid=23), stageMap=23, metadataCache=52150
+- Queues & Workers: videoThumbQueue=0 (active=0), photoThumbQueue=0 (active=0), filmstripQueue=0 (active=0)
+- Prioritization Tracking: visibleVideos=0, userPriorityIds=0, activeVideoId=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609
+- DOM Footprint: 1686 total nodes | <video>=2 | <img>=0 | <canvas>=1
+- JS Heap Memory: 55.8 MB used / 101.8 MB allocated (limit 4192 MB)
+
+### RECENT INTERACTION LATENCY BENCHMARKS (Click -> Paint, latest 15):
+  [1] [21:52:43.059] button ("Save TXT File") @ settings => paint=10.2ms (rAF=3.3ms, longTasks=0/0ms)
+  [2] [21:52:41.314] button ("System Diagnostics & Error Logs") @ settings => paint=45.6ms (rAF=41.5ms, longTasks=0/0ms)
+  [3] [21:52:37.928] button ("Settings") @ player -> settings => paint=31.6ms (rAF=23.4ms, longTasks=0/0ms)
+       -> +0ms [UI] Switched view -> settings (from player)
+  [4] [21:52:37.729] button ("Settings") @ player => paint=125ms (rAF=111.1ms, longTasks=0/0ms)
+  [5] [21:52:13.334] window/non-element @ player => paint=7.6ms (rAF=3.7ms, longTasks=0/0ms)
+  [6] [21:52:13.257] window/non-element @ player => paint=8.8ms (rAF=2.4ms, longTasks=0/0ms)
+  [7] [21:52:10.279] span ("LiquidFlow @ 144Hz") @ player => paint=7.7ms (rAF=0.5ms, longTasks=0/0ms)
+  [8] [21:52:10.201] span ("LiquidFlow @ 144Hz") @ player => paint=10ms (rAF=2.1ms, longTasks=0/0ms)
+  [9] [21:52:06.039] video @ player => paint=10.7ms (rAF=3.3ms, longTasks=0/0ms)
+  [10] [21:52:05.983] video @ player => paint=4.1ms (rAF=1.3ms, longTasks=0/0ms)
+  [11] [21:52:04.700] button ("Player") @ settings -> player => paint=15.8ms (rAF=12.3ms, longTasks=0/0ms)
+       -> +0ms [UI] Switched view -> player (from settings)
+  [12] [21:52:04.643] button ("Player") @ settings => paint=9.8ms (rAF=2.9ms, longTasks=0/0ms)
+  [13] [21:52:03.613] window/non-element @ settings => paint=12.5ms (rAF=8.9ms, longTasks=0/0ms)
+  [14] [21:52:03.540] window/non-element @ settings => paint=8.7ms (rAF=4.4ms, longTasks=0/0ms)
+  [15] [21:52:00.364] button ("Clear all logged events") @ settings => paint=10.8ms (rAF=4.1ms, longTasks=0/0ms)
+
+### RECENT MAIN-THREAD LONG TASKS (>=20ms, latest 14):
+  [1] [21:52:42.920] 154ms (unknown:main)
+  [2] [21:52:39.763] 177ms (unknown:main)
+  [3] [21:52:38.749] 184ms (unknown:main)
+  [4] [21:52:17.607] 115ms (unknown:main)
+  [5] [21:52:16.645] 95ms (unknown:main)
+  [6] [21:52:11.191] 53ms (unknown:main)
+  [7] [21:52:10.186] 85ms (unknown:main)
+  [8] [21:52:08.772] 100ms (unknown:main)
+  [9] [21:52:08.191] 65ms (unknown:main)
+  [10] [21:52:07.409] 121ms (unknown:main)
+  [11] [21:52:05.900] 90ms (unknown:main)
+  [12] [21:52:05.442] 104ms (unknown:main)
+  [13] [21:52:02.469] 78ms (unknown:main)
+  [14] [21:52:01.372] 68ms (unknown:main)
+
+--------------------------------------------------------------------------------
+ 2. CHRONOLOGICAL HIGH-RESOLUTION EVENT LOG (62 events)
+--------------------------------------------------------------------------------
+[00001] [21:52:00.375] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Clear all logged events") in [settings] took 10.8ms (rAF=4.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Clear all logged events\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 4.1,
+           "paintComplete": 10.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1256,
+           "nodesAfter": 1246,
+           "diff": -10,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 40.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "23 -> 23",
+           "albumCacheItems": 23
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00002] [21:52:01.372] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 68ms (unknown:main)
+       DATA: {
+         "durationMs": 68,
+         "startTime": 445381,
+         "attribution": "unknown:main"
+       }
+[00003] [21:52:02.469] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 78ms (unknown:main)
+       DATA: {
+         "durationMs": 78,
+         "startTime": 446468,
+         "attribution": "unknown:main"
+       }
+[00004] [21:52:03.549] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [settings] took 8.7ms (rAF=4.4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 4.4,
+           "paintComplete": 8.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1264,
+           "nodesAfter": 1264,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 42.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "23 -> 23",
+           "albumCacheItems": 23
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00005] [21:52:03.625] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [settings] took 12.5ms (rAF=8.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 8.9,
+           "paintComplete": 12.5,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1272,
+           "nodesAfter": 1117,
+           "diff": -155,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 42.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "23 -> 23",
+           "albumCacheItems": 23
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00006] [21:52:04.653] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Player") in [settings] took 9.8ms (rAF=2.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Player\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 2.9,
+           "paintComplete": 9.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1117,
+           "nodesAfter": 1117,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 44.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "23 -> 23",
+           "albumCacheItems": 23
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00007] [21:52:04.716] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Player") in [settings -> player] took 15.8ms (rAF=12.3ms, inBetween=1, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Player\")",
+         "view": "settings -> player",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 12.3,
+           "paintComplete": 15.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1117,
+           "nodesAfter": 982,
+           "diff": -135,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 44.6
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "23 -> 23",
+           "albumCacheItems": 23
+         },
+         "processesInBetween": [
+           "+0ms [UI] Switched view -> player (from settings)"
+         ],
+         "longTasksInWindow": []
+       }
+[00008] [21:52:05.442] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 104ms (unknown:main)
+       DATA: {
+         "durationMs": 104,
+         "startTime": 449413,
+         "attribution": "unknown:main"
+       }
+[00009] [21:52:05.900] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 90ms (unknown:main)
+       DATA: {
+         "durationMs": 90,
+         "startTime": 449886,
+         "attribution": "unknown:main"
+       }
+[00010] [21:52:05.987] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 4.1ms (rAF=1.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 1.3,
+           "paintComplete": 4.1,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1013,
+           "nodesAfter": 1013,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 43.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "23 -> 23",
+           "albumCacheItems": 23
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00011] [21:52:06.049] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 10.7ms (rAF=3.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 3.3,
+           "paintComplete": 10.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1013,
+           "nodesAfter": 1013,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 43.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "23 -> 23",
+           "albumCacheItems": 23
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00012] [21:52:06.298] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:09 PM (1797223869318.1016ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2240.36s, paused=false, state=4]. ActiveIndex=2
+[00013] [21:52:07.408] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:09 PM (1797223869329.1426ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2240.36s, paused=false, state=3]. ActiveIndex=2
+[00014] [21:52:07.409] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 121ms (unknown:main)
+       DATA: {
+         "durationMs": 121,
+         "startTime": 451365,
+         "attribution": "unknown:main"
+       }
+[00015] [21:52:08.191] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 65ms (unknown:main)
+       DATA: {
+         "durationMs": 65,
+         "startTime": 452198,
+         "attribution": "unknown:main"
+       }
+[00016] [21:52:08.405] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:10 PM (1797223870047.3616ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2241.09s, paused=false, state=3]. ActiveIndex=2
+[00017] [21:52:08.772] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 100ms (unknown:main)
+       DATA: {
+         "durationMs": 100,
+         "startTime": 452747,
+         "attribution": "unknown:main"
+       }
+[00018] [21:52:09.447] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:11 PM (1797223871026.4226ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2242.13s, paused=false, state=4]. ActiveIndex=2
+[00019] [21:52:10.186] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 85ms (unknown:main)
+       DATA: {
+         "durationMs": 85,
+         "startTime": 454178,
+         "attribution": "unknown:main"
+       }
+[00020] [21:52:10.211] [INFO   ] [UI        ] [CLICK -> PAINT] span ("LiquidFlow @ 144Hz") in [player] took 10ms (rAF=2.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "span (\"LiquidFlow @ 144Hz\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.2,
+           "nextFrame": 2.1,
+           "paintComplete": 10,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1014,
+           "nodesAfter": 1014,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 50.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "23 -> 23",
+           "albumCacheItems": 23
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00021] [21:52:10.286] [INFO   ] [UI        ] [CLICK -> PAINT] span ("LiquidFlow @ 144Hz") in [player] took 7.7ms (rAF=0.5ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "span (\"LiquidFlow @ 144Hz\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 0.5,
+           "paintComplete": 7.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1014,
+           "nodesAfter": 1014,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 55.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "23 -> 23",
+           "albumCacheItems": 23
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00022] [21:52:10.446] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:12 PM (1797223872089.7576ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2243.13s, paused=false, state=4]. ActiveIndex=2
+[00023] [21:52:11.192] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 53ms (unknown:main)
+       DATA: {
+         "durationMs": 53,
+         "startTime": 455212,
+         "attribution": "unknown:main"
+       }
+[00024] [21:52:11.447] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:13 PM (1797223873089.1787ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2244.13s, paused=false, state=4]. ActiveIndex=2
+[00025] [21:52:12.447] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:14 PM (1797223874089.3577ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2245.13s, paused=false, state=4]. ActiveIndex=2
+[00026] [21:52:13.266] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [player] took 8.8ms (rAF=2.4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.1,
+           "nextFrame": 2.4,
+           "paintComplete": 8.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1014,
+           "nodesAfter": 1014,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 46.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "23 -> 23",
+           "albumCacheItems": 23
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00027] [21:52:13.342] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [player] took 7.6ms (rAF=3.7ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.2,
+           "nextFrame": 3.7,
+           "paintComplete": 7.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1014,
+           "nodesAfter": 996,
+           "diff": -18,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 51.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "23 -> 23",
+           "albumCacheItems": 23
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00028] [21:52:13.446] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:15 PM (1797223875090.3406ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2246.13s, paused=false, state=4]. ActiveIndex=2
+[00029] [21:52:14.447] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:16 PM (1797223876090.0276ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2247.13s, paused=false, state=4]. ActiveIndex=2
+[00030] [21:52:15.447] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:17 PM (1797223877090.7246ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2248.13s, paused=false, state=4]. ActiveIndex=2
+[00031] [21:52:16.447] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:18 PM (1797223878090.3057ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2249.13s, paused=false, state=4]. ActiveIndex=2
+[00032] [21:52:16.645] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 95ms (unknown:main)
+       DATA: {
+         "durationMs": 95,
+         "startTime": 460623,
+         "attribution": "unknown:main"
+       }
+[00033] [21:52:17.448] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:19 PM (1797223879090.6487ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2250.13s, paused=false, state=4]. ActiveIndex=2
+[00034] [21:52:17.607] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 115ms (unknown:main)
+       DATA: {
+         "durationMs": 115,
+         "startTime": 461568,
+         "attribution": "unknown:main"
+       }
+[00035] [21:52:18.447] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:20 PM (1797223880090.4287ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2251.13s, paused=false, state=4]. ActiveIndex=2
+[00036] [21:52:19.447] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:21 PM (1797223881090.5896ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2252.13s, paused=false, state=4]. ActiveIndex=2
+[00037] [21:52:20.448] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:22 PM (1797223882090.7175ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2253.13s, paused=false, state=4]. ActiveIndex=2
+[00038] [21:52:21.448] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:23 PM (1797223883090.9055ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2254.13s, paused=false, state=4]. ActiveIndex=2
+[00039] [21:52:22.448] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:24 PM (1797223884091.1067ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2255.13s, paused=false, state=4]. ActiveIndex=2
+[00040] [21:52:23.448] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:25 PM (1797223885091.3225ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2256.13s, paused=false, state=4]. ActiveIndex=2
+[00041] [21:52:24.448] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:26 PM (1797223886091.5217ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2257.13s, paused=false, state=4]. ActiveIndex=2
+[00042] [21:52:25.448] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:27 PM (1797223887091.6057ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2258.13s, paused=false, state=4]. ActiveIndex=2
+[00043] [21:52:26.449] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:28 PM (1797223888091.7966ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2259.13s, paused=false, state=4]. ActiveIndex=2
+[00044] [21:52:27.449] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:29 PM (1797223889092.0996ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2260.13s, paused=false, state=4]. ActiveIndex=2
+[00045] [21:52:28.449] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:30 PM (1797223890092.2375ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2261.13s, paused=false, state=4]. ActiveIndex=2
+[00046] [21:52:29.449] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:31 PM (1797223891092.3367ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2262.13s, paused=false, state=4]. ActiveIndex=2
+[00047] [21:52:30.449] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:32 PM (1797223892092.7065ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2263.13s, paused=false, state=4]. ActiveIndex=2
+[00048] [21:52:31.449] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:33 PM (1797223893092.6587ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2264.13s, paused=false, state=4]. ActiveIndex=2
+[00049] [21:52:32.450] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:34 PM (1797223894092.8237ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2265.13s, paused=false, state=4]. ActiveIndex=2
+[00050] [21:52:33.450] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:35 PM (1797223895093.0208ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2266.13s, paused=false, state=4]. ActiveIndex=2
+[00051] [21:52:34.450] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:36 PM (1797223896093.2317ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2267.13s, paused=false, state=4]. ActiveIndex=2
+[00052] [21:52:35.450] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:37 PM (1797223897093.3657ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2268.13s, paused=false, state=4]. ActiveIndex=2
+[00053] [21:52:36.466] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:38 PM (1797223898082.4946ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2269.15s, paused=false, state=4]. ActiveIndex=2
+[00054] [21:52:37.464] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 9:51:39 PM (1797223899108.4626ms). Active: "Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, isPhoto=false, dur=2629.162s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=0.02s, paused=true, state=4]. Video2: [id=Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2176929985-1797222354609, time=2270.15s, paused=false, state=4]. ActiveIndex=2
+[00055] [21:52:37.854] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Settings") in [player] took 125ms (rAF=111.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Settings\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 111.1,
+           "paintComplete": 125,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 996,
+           "nodesAfter": 996,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 63.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "23 -> 23",
+           "albumCacheItems": 23
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00056] [21:52:37.959] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Settings") in [player -> settings] took 31.6ms (rAF=23.4ms, inBetween=1, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Settings\")",
+         "view": "player -> settings",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 23.4,
+           "paintComplete": 31.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 996,
+           "nodesAfter": 1104,
+           "diff": 108,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 41.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "23 -> 23",
+           "albumCacheItems": 23
+         },
+         "processesInBetween": [
+           "+0ms [UI] Switched view -> settings (from player)"
+         ],
+         "longTasksInWindow": []
+       }
+[00057] [21:52:38.749] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 184ms (unknown:main)
+       DATA: {
+         "durationMs": 184,
+         "startTime": 482641,
+         "attribution": "unknown:main"
+       }
+[00058] [21:52:39.764] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 177ms (unknown:main)
+       DATA: {
+         "durationMs": 177,
+         "startTime": 483662,
+         "attribution": "unknown:main"
+       }
+[00059] [21:52:41.359] [INFO   ] [UI        ] [CLICK -> PAINT] button ("System Diagnostics & Error Logs") in [settings] took 45.6ms (rAF=41.5ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"System Diagnostics & Error Logs\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 41.5,
+           "paintComplete": 45.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1099,
+           "nodesAfter": 1654,
+           "diff": 555,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 51.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 1,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "23 -> 23",
+           "albumCacheItems": 23
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00060] [21:52:41.931] [WARN   ] [ENGINE    ] videoThumb(background, s2) The Odyssey 2026 1080p BluRay HEVC x265 5.1 BONE.avi (3709ms)
+       DATA: {
+         "durationMs": 3709
+       }
+[00061] [21:52:42.921] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 154ms (unknown:main)
+       DATA: {
+         "durationMs": 154,
+         "startTime": 486843,
+         "attribution": "unknown:main"
+       }
+[00062] [21:52:43.069] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Save TXT File") in [settings] took 10.2ms (rAF=3.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Save TXT File\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 3.3,
+           "paintComplete": 10.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1678,
+           "nodesAfter": 1678,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 55.6
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "23 -> 23",
+           "albumCacheItems": 23
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+
+================================================================================
+ END OF ADVANCED DIAGNOSTIC TRACE
+================================================================================

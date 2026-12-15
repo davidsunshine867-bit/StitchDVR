@@ -199,11 +199,16 @@ import {
   getEffectiveTargetFps,
   getStoredDetectedRefreshRateHz,
   invokeInterpolateClipFps,
+  invokeCancelLiquidFlowJob,
   listenTauriEvent,
   InterpolationProgressEvent,
 } from "../performanceSettings";
 import { convertNativeFileSrc } from "../platformFs";
-import { RealFpsTelemetryHud, LiquidFlowProgressBar } from "./RealFpsTelemetryHud";
+import {
+  RealFpsTelemetryHud,
+  LiquidFlowProgressBar,
+  LiquidFlowProgressInfo,
+} from "./RealFpsTelemetryHud";
 
 interface UnifiedPlayerProps {
   videos: VideoFile[];
@@ -992,12 +997,8 @@ export default function UnifiedPlayer({
       window.removeEventListener(PERFORMANCE_SETTINGS_EVENT, onPerfChanged);
   }, []);
 
-  const [liquidFlowJob, setLiquidFlowJob] = useState<{
-    videoId: string;
-    targetFps: number;
-    percent: number;
-    stage: string;
-  } | null>(null);
+  const [liquidFlowJob, setLiquidFlowJob] = useState<LiquidFlowProgressInfo | null>(null);
+  const [liquidFlowFallbackReason, setLiquidFlowFallbackReason] = useState<string | null>(null);
   const [liquidFlowApplied, setLiquidFlowApplied] = useState<{
     videoId: string;
     targetFps: number;
@@ -1010,6 +1011,8 @@ export default function UnifiedPlayer({
   } | null>(null);
   const liquidFlowCancelledKeysRef = useRef<Set<string>>(new Set());
   const liquidFlowCompletedPathsRef = useRef<Map<string, string>>(new Map());
+  const playbackRateRef = useRef<number>(1);
+  const volumeRef = useRef<number>(1);
 
   useEffect(() => {
     const onCacheCleared = () => {
@@ -7271,12 +7274,16 @@ export default function UnifiedPlayer({
     return Math.max(24, Math.min(240, Math.round(eff)));
   }, [perfSettings]);
 
+  playbackRateRef.current = playbackRate;
+  volumeRef.current = volume;
+
   // LiquidFlow optical-flow synthesis pipeline for Tauri desktop builds
   useEffect(() => {
     const prevApplied = liquidFlowAppliedRef.current;
 
     if (!isTauriEnvironment()) {
       setLiquidFlowJob(null);
+      setLiquidFlowFallbackReason(null);
       liquidFlowAppliedRef.current = null;
       setLiquidFlowApplied(null);
       return;
@@ -7289,6 +7296,7 @@ export default function UnifiedPlayer({
       !effectiveLiquidFlowFps
     ) {
       setLiquidFlowJob(null);
+      setLiquidFlowFallbackReason(null);
       if (
         prevApplied &&
         activeVideo &&
@@ -7325,9 +7333,9 @@ export default function UnifiedPlayer({
               if (resumeTime > 0.05 && Number.isFinite(targetEl.duration) && resumeTime < targetEl.duration) {
                 targetEl.currentTime = resumeTime;
               }
-              targetEl.playbackRate = playbackRate;
-              targetEl.volume = volume;
-              targetEl.muted = volume === 0;
+              targetEl.playbackRate = playbackRateRef.current;
+              targetEl.volume = volumeRef.current;
+              targetEl.muted = volumeRef.current === 0;
               if (wasPlaying && isPlayingRef.current) {
                 targetEl.play().catch(() => {});
               }
@@ -7349,6 +7357,7 @@ export default function UnifiedPlayer({
       "";
     if (!sourcePath) {
       setLiquidFlowJob(null);
+      setLiquidFlowFallbackReason("Native file path unavailable for RIFE sidecar.");
       liquidFlowAppliedRef.current = null;
       setLiquidFlowApplied(null);
       return;
@@ -7372,7 +7381,9 @@ export default function UnifiedPlayer({
     }
 
     let cancelled = false;
+    let inFlight = true;
     let unlistenProgress: (() => void) | null = null;
+    let lastLoggedStage = "";
 
     const applySynthesizedMp4 = (cachedMp4Path: string) => {
       if (cancelled || currentVideoIdRef.current !== activeVideo.id) return;
@@ -7402,6 +7413,7 @@ export default function UnifiedPlayer({
       if (targetEl.src === playableUrl) {
         liquidFlowAppliedRef.current = appliedEntry;
         setLiquidFlowApplied(appliedEntry);
+        setLiquidFlowFallbackReason(null);
         setLiquidFlowJob(null);
         return;
       }
@@ -7429,9 +7441,9 @@ export default function UnifiedPlayer({
           if (resumeTime > 0.05 && Number.isFinite(targetEl.duration) && resumeTime < targetEl.duration) {
             targetEl.currentTime = resumeTime;
           }
-          targetEl.playbackRate = playbackRate;
-          targetEl.volume = volume;
-          targetEl.muted = volume === 0;
+          targetEl.playbackRate = playbackRateRef.current;
+          targetEl.volume = volumeRef.current;
+          targetEl.muted = volumeRef.current === 0;
           if (wasPlaying && isPlayingRef.current) {
             targetEl.play().catch(() => {});
           }
@@ -7442,21 +7454,35 @@ export default function UnifiedPlayer({
 
       liquidFlowAppliedRef.current = appliedEntry;
       setLiquidFlowApplied(appliedEntry);
+      setLiquidFlowFallbackReason(null);
       setLiquidFlowJob(null);
+      reportAdvancedDiagnostic(
+        "INFO",
+        "LIQUIDFLOW",
+        `[LIQUIDFLOW-ACTIVE] Loaded synthesized ${targetFps}Hz clip for "${activeVideo.name}": ${cachedMp4Path}`,
+      );
     };
 
     const cachedKnownPath = liquidFlowCompletedPathsRef.current.get(jobKey);
     if (cachedKnownPath) {
+      inFlight = false;
       applySynthesizedMp4(cachedKnownPath);
       return;
     }
 
+    setLiquidFlowFallbackReason(null);
     setLiquidFlowJob({
       videoId: activeVideo.id,
       targetFps,
-      percent: 4,
-      stage: "Preparing LiquidFlow synthesis...",
+      percent: 2,
+      stage: "extract",
+      message: "Probing video & starting LiquidFlow RIFE worker...",
     });
+    reportAdvancedDiagnostic(
+      "INFO",
+      "LIQUIDFLOW",
+      `[LIQUIDFLOW-START] Target=${targetFps}Hz GPU=${gpuIndex} clip="${activeVideo.name}" path="${sourcePath}"`,
+    );
 
     const normalizedSource = sourcePath.replace(/\\/g, "/").toLowerCase();
 
@@ -7473,13 +7499,30 @@ export default function UnifiedPlayer({
               ? payload.progress
               : 0;
         const pct = pctRaw <= 1 && pctRaw > 0 && pctRaw < 1 ? pctRaw * 100 : pctRaw;
-        const stageText =
-          payload?.stage || payload?.label || payload?.message || "Synthesizing intermediate frames...";
+        const stageCode = payload?.stage || "extract";
+        const messageText =
+          payload?.message || payload?.label || payload?.stage || "Synthesizing intermediate frames...";
+
+        if (stageCode && stageCode !== lastLoggedStage) {
+          lastLoggedStage = stageCode;
+          reportAdvancedDiagnostic(
+            "INFO",
+            "LIQUIDFLOW",
+            `[LIQUIDFLOW-STAGE:${stageCode.toUpperCase()}] ${Math.round(pct)}% — ${messageText}`,
+          );
+        }
+
         setLiquidFlowJob({
           videoId: activeVideo.id,
           targetFps,
+          sourceFps: payload?.sourceFps,
+          durationSec: payload?.durationSec,
           percent: Math.max(0, Math.min(100, pct)),
-          stage: stageText,
+          framesDone: payload?.framesDone,
+          framesTotal: payload?.framesTotal,
+          genFps: payload?.genFps,
+          stage: stageCode,
+          message: messageText,
         });
       },
     ).then((fn) => {
@@ -7496,6 +7539,7 @@ export default function UnifiedPlayer({
       gpuIndex,
     })
       .then((cachedMp4Path) => {
+        inFlight = false;
         if (cancelled) return;
         if (cachedMp4Path) {
           liquidFlowCompletedPathsRef.current.set(jobKey, cachedMp4Path);
@@ -7504,14 +7548,20 @@ export default function UnifiedPlayer({
           setLiquidFlowJob(null);
         }
       })
-      .catch(() => {
+      .catch((err: any) => {
+        inFlight = false;
         if (cancelled) return;
-        // Fall back cleanly to native playback without interrupting sync
+        const errMsg = err?.message || String(err) || "LiquidFlow synthesis fell back to native playback.";
+        reportAdvancedDiagnostic("WARN", "LIQUIDFLOW", `[LIQUIDFLOW-FALLBACK] ${errMsg}`);
+        setLiquidFlowFallbackReason(errMsg);
         setLiquidFlowJob(null);
       });
 
     return () => {
       cancelled = true;
+      if (inFlight) {
+        void invokeCancelLiquidFlowJob();
+      }
       if (unlistenProgress) {
         unlistenProgress();
       }
@@ -7521,8 +7571,6 @@ export default function UnifiedPlayer({
     effectiveLiquidFlowFps,
     perfSettings.liquidFlowEnabled,
     perfSettings.liquidFlowGpuIndex,
-    playbackRate,
-    volume,
   ]);
 
   // Clean up object URLs on unmount
@@ -11059,8 +11107,8 @@ export default function UnifiedPlayer({
             }`}
             title={
               perfSettings.showRealFps
-                ? "Hide Real FPS Telemetry (VIDEO vs. RENDER)"
-                : "Show Real FPS Telemetry (VIDEO vs. RENDER)"
+                ? "Hide Real FPS Telemetry (VIDEO, GENERATED & DISPLAY + Graph)"
+                : "Show Real FPS Telemetry (VIDEO, GENERATED & DISPLAY + Graph)"
             }
           >
             <Activity className="w-4 h-4 text-emerald-400" />
@@ -11079,27 +11127,48 @@ export default function UnifiedPlayer({
           isPlaying={isPlaying}
           isPhoto={Boolean(activeVideo && isPhoto(activeVideo.file as unknown as File))}
           hasActiveMedia={Boolean(activeVideo)}
-          liquidFlowActiveHz={
+          liquidFlowAppliedHz={
             liquidFlowApplied && activeVideo && liquidFlowApplied.videoId === activeVideo.id
               ? liquidFlowApplied.targetFps
-              : perfSettings.liquidFlowEnabled && isTauriEnvironment() && effectiveLiquidFlowFps
-                ? effectiveLiquidFlowFps
-                : null
+              : null
           }
+          liquidFlowTargetHz={
+            perfSettings.liquidFlowEnabled && isTauriEnvironment() && effectiveLiquidFlowFps
+              ? effectiveLiquidFlowFps
+              : null
+          }
+          liquidFlowJob={
+            liquidFlowJob && activeVideo && liquidFlowJob.videoId === activeVideo.id
+              ? liquidFlowJob
+              : null
+          }
+          liquidFlowFallbackReason={liquidFlowFallbackReason}
           topOffsetPx={topOffsetLeftPx + 42}
           leftOffsetPx={leftOffsetLeftPx}
         />
 
         <LiquidFlowProgressBar
           visible={Boolean(liquidFlowJob && activeVideo && liquidFlowJob.videoId === activeVideo.id)}
-          stage={liquidFlowJob?.stage || "Synthesizing frames..."}
+          stage={liquidFlowJob?.stage || "extract"}
+          message={liquidFlowJob?.message || "Synthesizing intermediate frames..."}
           percent={liquidFlowJob?.percent ?? 0}
           targetFps={liquidFlowJob?.targetFps ?? (effectiveLiquidFlowFps || 60)}
+          sourceFps={liquidFlowJob?.sourceFps}
+          framesDone={liquidFlowJob?.framesDone}
+          framesTotal={liquidFlowJob?.framesTotal}
+          genFps={liquidFlowJob?.genFps}
           onCancelFallback={() => {
             if (liquidFlowJob) {
               const key = `${liquidFlowJob.videoId}|${liquidFlowJob.targetFps}|${perfSettings.liquidFlowGpuIndex}`;
               liquidFlowCancelledKeysRef.current.add(key);
+              reportAdvancedDiagnostic(
+                "INFO",
+                "LIQUIDFLOW",
+                `[LIQUIDFLOW-CANCEL] User stopped synthesis at ${Math.round(liquidFlowJob.percent)}% (${liquidFlowJob.stage}). Using native playback.`,
+              );
             }
+            void invokeCancelLiquidFlowJob();
+            setLiquidFlowFallbackReason("Stopped by user (native playback)");
             setLiquidFlowJob(null);
           }}
         />
