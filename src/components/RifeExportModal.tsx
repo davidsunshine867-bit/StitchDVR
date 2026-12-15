@@ -12,10 +12,12 @@ import {
 import { VideoFile } from "../types";
 import { isTauriEnvironment } from "../tauriWindowUtils";
 import { isPhoto } from "../utils";
-import { reportAdvancedDiagnostic } from "../diagnostics";
+import { reportDiagnostic } from "../diagnostics";
 import {
+  PERFORMANCE_SETTINGS_EVENT,
   RifeExportProgressEvent,
   RifeExportResult,
+  VideoPerformanceSettings,
   clampCustomFps,
   clampGpuIndex,
   getEffectiveTargetFps,
@@ -43,6 +45,7 @@ function getNativePathFromVideo(video: VideoFile | null | undefined): string {
     video.absolutePath ||
     (video.file as any)?.nativePath ||
     (video.file as any)?.absolutePath ||
+    (video.file as any)?.path ||
     ""
   );
 }
@@ -76,7 +79,9 @@ export const RifeExportPanel: React.FC<RifeExportPanelProps> = ({
   compact = false,
 }) => {
   const isTauri = isTauriEnvironment();
-  const perfSettings = useMemo(() => getPerformanceSettings(), []);
+  const [perfSettings, setPerfSettings] = useState<VideoPerformanceSettings>(() =>
+    getPerformanceSettings(),
+  );
   const defaultTargetFps = useMemo(() => {
     const hz = getStoredDetectedRefreshRateHz();
     const eff = getEffectiveTargetFps(perfSettings, true, hz);
@@ -135,15 +140,42 @@ export const RifeExportPanel: React.FC<RifeExportPanelProps> = ({
   const [exportError, setExportError] = useState<string | null>(null);
   const [exportResult, setExportResult] = useState<RifeExportResult | null>(null);
   const activeRunRef = useRef<boolean>(false);
+  const lastInitialSourceRef = useRef<string>(initialSourcePath);
+  const hasEditedTargetRef = useRef<boolean>(false);
 
   useEffect(() => {
-    if (initialSourcePath && !sourcePath) {
+    const onPerfChanged = (e: Event) => {
+      const detail = (e as CustomEvent<VideoPerformanceSettings>)?.detail;
+      const next = detail || getPerformanceSettings();
+      setPerfSettings(next);
+      if (!activeRunRef.current) {
+        setGpuIndex(clampGpuIndex(next.liquidFlowGpuIndex, 0));
+        if (!hasEditedTargetRef.current) {
+          const hz = getStoredDetectedRefreshRateHz();
+          const eff = getEffectiveTargetFps(next, true, hz);
+          setTargetFps(clampCustomFps(eff ?? hz ?? 120, 120));
+        }
+      }
+    };
+    window.addEventListener(PERFORMANCE_SETTINGS_EVENT, onPerfChanged);
+    return () => window.removeEventListener(PERFORMANCE_SETTINGS_EVENT, onPerfChanged);
+  }, []);
+
+  useEffect(() => {
+    if (
+      initialSourcePath &&
+      !isExporting &&
+      (!sourcePath || initialSourcePath !== lastInitialSourceRef.current)
+    ) {
+      lastInitialSourceRef.current = initialSourcePath;
       setSourcePath(initialSourcePath);
       if (!hasCustomOutputPath) {
         setOutputPath(buildSuggestedExportPath(initialSourcePath, targetFps));
       }
+      setExportError(null);
+      setExportResult(null);
     }
-  }, [initialSourcePath, sourcePath, hasCustomOutputPath, targetFps]);
+  }, [initialSourcePath, sourcePath, hasCustomOutputPath, targetFps, isExporting]);
 
   useEffect(() => {
     if (!hasCustomOutputPath && sourcePath) {
@@ -201,7 +233,7 @@ export const RifeExportPanel: React.FC<RifeExportPanelProps> = ({
       lastExportPath: cleanOutput || null,
       lastExportError: null,
     });
-    reportAdvancedDiagnostic(
+    reportDiagnostic(
       "INFO",
       "LIQUIDFLOW",
       `[RIFE-EXPORT-START] source="${cleanSource}" output="${cleanOutput || "(auto)"}" target=${targetFps}fps gpu=${gpuIndex}`,
@@ -222,7 +254,7 @@ export const RifeExportPanel: React.FC<RifeExportPanelProps> = ({
 
         if (stage !== lastStage) {
           lastStage = stage;
-          reportAdvancedDiagnostic(
+          reportDiagnostic(
             "INFO",
             "LIQUIDFLOW",
             `[RIFE-EXPORT-STAGE:${stage.toUpperCase()}] ${pct}% — ${msg}`,
@@ -256,7 +288,7 @@ export const RifeExportPanel: React.FC<RifeExportPanelProps> = ({
         lastExportPath: res.outputPath,
         lastExportError: null,
       });
-      reportAdvancedDiagnostic(
+      reportDiagnostic(
         "SUCCESS",
         "LIQUIDFLOW",
         `[RIFE-EXPORT-DONE] saved="${res.outputPath}" encoder=${res.encoderUsed} frames=${res.framesGenerated} elapsedMs=${res.elapsedMs}`,
@@ -270,7 +302,7 @@ export const RifeExportPanel: React.FC<RifeExportPanelProps> = ({
         exportStatus: /cancel/i.test(errMsg) ? "Cancelled" : "Failed",
         lastExportError: errMsg,
       });
-      reportAdvancedDiagnostic("WARN", "LIQUIDFLOW", `[RIFE-EXPORT-ERROR] ${errMsg}`);
+      reportDiagnostic("WARN", "LIQUIDFLOW", `[RIFE-EXPORT-ERROR] ${errMsg}`);
     } finally {
       activeRunRef.current = false;
       setIsExporting(false);
@@ -288,7 +320,7 @@ export const RifeExportPanel: React.FC<RifeExportPanelProps> = ({
       exportStatus: "Cancelled",
       lastExportError: "Cancelled by user",
     });
-    reportAdvancedDiagnostic("INFO", "LIQUIDFLOW", "[RIFE-EXPORT-CANCEL] Export cancelled by user.");
+    reportDiagnostic("INFO", "LIQUIDFLOW", "[RIFE-EXPORT-CANCEL] Export cancelled by user.");
   };
 
   const stageLabel =
@@ -391,7 +423,10 @@ export const RifeExportPanel: React.FC<RifeExportPanelProps> = ({
                 key={fps}
                 type="button"
                 disabled={isExporting}
-                onClick={() => setTargetFps(fps)}
+                onClick={() => {
+                  hasEditedTargetRef.current = true;
+                  setTargetFps(fps);
+                }}
                 className={`px-2.5 py-1.5 rounded-lg border text-xs font-mono tabular-nums transition-colors cursor-pointer whitespace-nowrap ${
                   targetFps === fps
                     ? "bg-blue-600/25 border-blue-500 text-white"
@@ -407,7 +442,10 @@ export const RifeExportPanel: React.FC<RifeExportPanelProps> = ({
               max={240}
               disabled={isExporting}
               value={targetFps}
-              onChange={(e) => setTargetFps(clampCustomFps(e.target.value, targetFps))}
+              onChange={(e) => {
+                hasEditedTargetRef.current = true;
+                setTargetFps(clampCustomFps(e.target.value, targetFps));
+              }}
               aria-label="Custom Export Target FPS"
               className="w-16 bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white text-right tabular-nums focus:border-blue-500 focus:outline-none"
             />

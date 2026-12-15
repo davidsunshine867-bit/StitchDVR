@@ -52,6 +52,7 @@ import {
   TrendingUp,
   SlidersHorizontal,
   Activity,
+  Gauge,
 } from "lucide-react";
 import React, {
   useState,
@@ -192,15 +193,19 @@ import {
 } from "../videoStreamCheck";
 import {
   VideoPerformanceSettings,
+  EnvironmentPerformanceCapabilities,
   PERFORMANCE_SETTINGS_EVENT,
+  PERFORMANCE_CAPABILITIES_EVENT,
   detectRuntimeEnvironment,
   getPerformanceSettings,
   savePerformanceSettings,
   getEffectiveTargetFps,
   getStoredDetectedRefreshRateHz,
+  getCachedPerformanceCapabilities,
   invokeInterpolateClipFps,
   invokeCancelLiquidFlowJob,
   listenTauriEvent,
+  updateLiquidFlowDiagnosticState,
   InterpolationProgressEvent,
 } from "../performanceSettings";
 import { convertNativeFileSrc } from "../platformFs";
@@ -989,28 +994,45 @@ export default function UnifiedPlayer({
     ? perfSettings.hardwareAccelerationMode !== "software"
     : true;
 
+  const [detectedRefreshRateHz, setDetectedRefreshRateHz] = useState<number | null>(() => {
+    const cached = getCachedPerformanceCapabilities()?.displayRefreshRateHz;
+    return cached ?? getStoredDetectedRefreshRateHz();
+  });
+
   useEffect(() => {
     const onPerfChanged = (e: Event) => {
       const detail = (e as CustomEvent<VideoPerformanceSettings>)?.detail;
       setPerfSettings(detail || getPerformanceSettings());
     };
+    const onCapsChanged = (e: Event) => {
+      const detail = (e as CustomEvent<EnvironmentPerformanceCapabilities>)?.detail;
+      const hz = detail?.displayRefreshRateHz ?? getStoredDetectedRefreshRateHz();
+      if (hz) setDetectedRefreshRateHz(hz);
+    };
     window.addEventListener(PERFORMANCE_SETTINGS_EVENT, onPerfChanged);
-    return () =>
+    window.addEventListener(PERFORMANCE_CAPABILITIES_EVENT, onCapsChanged);
+    return () => {
       window.removeEventListener(PERFORMANCE_SETTINGS_EVENT, onPerfChanged);
+      window.removeEventListener(PERFORMANCE_CAPABILITIES_EVENT, onCapsChanged);
+    };
   }, []);
 
   const [liquidFlowJob, setLiquidFlowJob] = useState<LiquidFlowProgressInfo | null>(null);
   const [fastFlowStats, setFastFlowStats] = useState<FastFlowTelemetryInfo | null>(null);
+  const [isLiquidFlowMenuOpen, setIsLiquidFlowMenuOpen] = useState<boolean>(false);
+  const liquidFlowMenuRef = useRef<HTMLDivElement | null>(null);
   const [isRifeExportModalOpen, setIsRifeExportModalOpen] = useState<boolean>(false);
   const [liquidFlowFallbackReason, setLiquidFlowFallbackReason] = useState<string | null>(null);
   const [liquidFlowApplied, setLiquidFlowApplied] = useState<{
     videoId: string;
     targetFps: number;
+    gpuIndex: number;
     cachedPath: string;
   } | null>(null);
   const liquidFlowAppliedRef = useRef<{
     videoId: string;
     targetFps: number;
+    gpuIndex: number;
     cachedPath: string;
   } | null>(null);
   const liquidFlowCancelledKeysRef = useRef<Set<string>>(new Set());
@@ -1029,6 +1051,27 @@ export default function UnifiedPlayer({
     return () =>
       window.removeEventListener("stitch-liquidflow-cache-cleared", onCacheCleared);
   }, []);
+
+  useEffect(() => {
+    if (!isLiquidFlowMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        liquidFlowMenuRef.current &&
+        !liquidFlowMenuRef.current.contains(e.target as Node)
+      ) {
+        setIsLiquidFlowMenuOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsLiquidFlowMenuOpen(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    window.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      window.removeEventListener("keydown", handleEsc);
+    };
+  }, [isLiquidFlowMenuOpen]);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const isPlayingRef = useRef<boolean>(false);
@@ -7272,11 +7315,11 @@ export default function UnifiedPlayer({
   const effectiveLiquidFlowFps = useMemo(() => {
     if (!perfSettings.liquidFlowEnabled) return null;
     if (!isTauriEnvironment()) return null;
-    const hz = getStoredDetectedRefreshRateHz();
+    const hz = detectedRefreshRateHz ?? getStoredDetectedRefreshRateHz();
     const eff = getEffectiveTargetFps(perfSettings, true, hz);
     if (!eff || eff <= 0) return null;
     return Math.max(24, Math.min(240, Math.round(eff)));
-  }, [perfSettings]);
+  }, [perfSettings, detectedRefreshRateHz]);
 
   playbackRateRef.current = playbackRate;
   volumeRef.current = volume;
@@ -7380,7 +7423,8 @@ export default function UnifiedPlayer({
     if (
       prevApplied &&
       prevApplied.videoId === activeVideo.id &&
-      prevApplied.targetFps === targetFps
+      prevApplied.targetFps === targetFps &&
+      prevApplied.gpuIndex === gpuIndex
     ) {
       return;
     }
@@ -7413,6 +7457,7 @@ export default function UnifiedPlayer({
       const appliedEntry = {
         videoId: activeVideo.id,
         targetFps,
+        gpuIndex,
         cachedPath: cachedMp4Path,
       };
       if (targetEl.src === playableUrl) {
@@ -7461,8 +7506,8 @@ export default function UnifiedPlayer({
       setLiquidFlowApplied(appliedEntry);
       setLiquidFlowFallbackReason(null);
       setLiquidFlowJob(null);
-      reportAdvancedDiagnostic(
-        "INFO",
+      reportDiagnostic(
+        "SUCCESS",
         "LIQUIDFLOW",
         `[LIQUIDFLOW-ACTIVE] Loaded synthesized ${targetFps}Hz clip for "${activeVideo.name}": ${cachedMp4Path}`,
       );
@@ -7483,7 +7528,7 @@ export default function UnifiedPlayer({
       stage: "extract",
       message: "Probing video & starting LiquidFlow RIFE worker...",
     });
-    reportAdvancedDiagnostic(
+    reportDiagnostic(
       "INFO",
       "LIQUIDFLOW",
       `[LIQUIDFLOW-START] Target=${targetFps}Hz GPU=${gpuIndex} clip="${activeVideo.name}" path="${sourcePath}"`,
@@ -7510,7 +7555,7 @@ export default function UnifiedPlayer({
 
         if (stageCode && stageCode !== lastLoggedStage) {
           lastLoggedStage = stageCode;
-          reportAdvancedDiagnostic(
+          reportDiagnostic(
             "INFO",
             "LIQUIDFLOW",
             `[LIQUIDFLOW-STAGE:${stageCode.toUpperCase()}] ${Math.round(pct)}% — ${messageText}`,
@@ -7557,7 +7602,7 @@ export default function UnifiedPlayer({
         inFlight = false;
         if (cancelled) return;
         const errMsg = err?.message || String(err) || "LiquidFlow synthesis fell back to native playback.";
-        reportAdvancedDiagnostic("WARN", "LIQUIDFLOW", `[LIQUIDFLOW-FALLBACK] ${errMsg}`);
+        reportDiagnostic("WARN", "LIQUIDFLOW", `[LIQUIDFLOW-FALLBACK] ${errMsg}`);
         setLiquidFlowFallbackReason(errMsg);
         setLiquidFlowJob(null);
       });
@@ -7575,7 +7620,71 @@ export default function UnifiedPlayer({
     activeVideo,
     effectiveLiquidFlowFps,
     perfSettings.liquidFlowEnabled,
+    perfSettings.liquidFlowMethod,
     perfSettings.liquidFlowGpuIndex,
+  ]);
+
+  // Keep central Diagnostics TXT snapshot updated with live LiquidFlow playback & synthesis telemetry
+  useEffect(() => {
+    const isDesktop = isTauriEnvironment();
+    const clipName = activeVideo?.name || null;
+    const isRifeActive = Boolean(
+      liquidFlowApplied && activeVideo && liquidFlowApplied.videoId === activeVideo.id,
+    );
+    const activeJob =
+      liquidFlowJob && activeVideo && liquidFlowJob.videoId === activeVideo.id
+        ? liquidFlowJob
+        : null;
+
+    let playbackState = "Disabled";
+    if (!isDesktop) {
+      playbackState = "Browser Mode (Desktop App Required for LiquidFlow)";
+    } else if (!perfSettings.liquidFlowEnabled) {
+      playbackState = "Disabled (Native Playback)";
+    } else if (!effectiveLiquidFlowFps) {
+      playbackState = "Standby (Source Native Target)";
+    } else if (perfSettings.liquidFlowMethod === "fast") {
+      if (fastFlowStats?.error) {
+        playbackState = "Fast Optical Flow Fallback (Native)";
+      } else if (fastFlowStats?.active) {
+        playbackState = `Fast Optical Flow Active (${fastFlowStats.outputFps ?? effectiveLiquidFlowFps} Hz)`;
+      } else {
+        playbackState = "Fast Optical Flow Standby (Paused/Photo)";
+      }
+    } else {
+      if (isRifeActive) {
+        playbackState = `RIFE (Vulkan) Active (${liquidFlowApplied!.targetFps} Hz)`;
+      } else if (activeJob) {
+        playbackState = `RIFE (Vulkan) Synthesizing (${Math.round(activeJob.percent)}% · ${activeJob.stage})`;
+      } else if (liquidFlowFallbackReason) {
+        playbackState = "RIFE Fallback (Native)";
+      } else {
+        playbackState = "RIFE (Vulkan) Standby";
+      }
+    }
+
+    updateLiquidFlowDiagnosticState({
+      playbackState,
+      activeMethod: perfSettings.liquidFlowMethod,
+      activeClipName: clipName,
+      targetFps: effectiveLiquidFlowFps,
+      appliedHz: isRifeActive ? liquidFlowApplied!.targetFps : null,
+      fastFlowActive: Boolean(fastFlowStats?.active),
+      fastFlowOutputFps: fastFlowStats?.outputFps ?? null,
+      fastFlowSourceFps: fastFlowStats?.sourceFps ?? null,
+      fallbackReason: liquidFlowFallbackReason || fastFlowStats?.error || null,
+      rifeJobStage: activeJob?.stage ?? null,
+      rifeJobPercent: activeJob ? Math.round(activeJob.percent) : null,
+    });
+  }, [
+    activeVideo,
+    perfSettings.liquidFlowEnabled,
+    perfSettings.liquidFlowMethod,
+    effectiveLiquidFlowFps,
+    fastFlowStats,
+    liquidFlowApplied,
+    liquidFlowJob,
+    liquidFlowFallbackReason,
   ]);
 
   // Clean up object URLs on unmount
@@ -11109,18 +11218,248 @@ export default function UnifiedPlayer({
           >
             <Timer className="w-4 h-4 text-amber-400" />
           </button>
-          <button
-            type="button"
-            onClick={() => setIsRifeExportModalOpen(true)}
-            className={`p-2 rounded backdrop-blur-sm border transition-colors flex items-center justify-center cursor-pointer ${
-              perfSettings.liquidFlowEnabled
-                ? "bg-blue-600/80 border-blue-400 text-white shadow-[0_0_10px_rgba(59,130,246,0.4)]"
-                : "bg-black/60 hover:bg-black/80 text-zinc-300 hover:text-white border-zinc-800"
-            }`}
-            title="LiquidFlow Motion Engine & RIFE Video Export"
-          >
-            <Activity className="w-4 h-4 text-blue-400" />
-          </button>
+          <div ref={liquidFlowMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setIsLiquidFlowMenuOpen((prev) => !prev)}
+              className={`px-2 py-2 rounded backdrop-blur-sm border transition-colors flex items-center gap-1.5 cursor-pointer ${
+                perfSettings.liquidFlowEnabled
+                  ? "bg-blue-600/80 border-blue-400 text-white shadow-[0_0_10px_rgba(59,130,246,0.4)]"
+                  : isLiquidFlowMenuOpen
+                    ? "bg-zinc-800 border-zinc-600 text-white"
+                    : "bg-black/60 hover:bg-black/80 text-zinc-300 hover:text-white border-zinc-800"
+              }`}
+              title="LiquidFlow Motion Controls & RIFE Video Export"
+            >
+              <Gauge className={`w-4 h-4 ${perfSettings.liquidFlowEnabled ? "text-white" : "text-blue-400"}`} />
+              <span className="text-[11px] font-mono font-semibold hidden sm:inline tabular-nums">
+                {perfSettings.liquidFlowEnabled
+                  ? `${perfSettings.liquidFlowMethod === "rife" ? "RIFE" : "Flow"}${effectiveLiquidFlowFps ? ` ${effectiveLiquidFlowFps}Hz` : ""}`
+                  : "LiquidFlow"}
+              </span>
+            </button>
+
+            {isLiquidFlowMenuOpen && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                className="absolute left-0 top-full mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl bg-zinc-950/96 border border-zinc-800 shadow-[0_20px_50px_rgba(0,0,0,0.85)] backdrop-blur-md p-3.5 space-y-3 z-[160] select-none text-zinc-100"
+              >
+                <div className="flex items-start justify-between gap-2 border-b border-zinc-800/80 pb-2.5">
+                  <div>
+                    <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                      <Gauge className="w-3.5 h-3.5 text-blue-400" />
+                      <span>LiquidFlow</span>
+                    </div>
+                    <p className="text-[10px] text-zinc-400 mt-0.5">
+                      Hardware-Accelerated Optical-Flow Frame Synthesis
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsLiquidFlowMenuOpen(false)}
+                    aria-label="Close LiquidFlow quick controls"
+                    className="p-1 rounded text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {!isTauriEnvironment() && (
+                  <div className="p-2.5 rounded-lg bg-amber-950/30 border border-amber-800/45 text-[11px] text-amber-200 flex items-start gap-2">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                    <span>
+                      LiquidFlow requires the StitchDVR Desktop App for local Vulkan GPU acceleration.
+                    </span>
+                  </div>
+                )}
+
+                {/* Enable / Disable LiquidFlow Toggle */}
+                <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-zinc-900/70 border border-zinc-800">
+                  <div>
+                    <span className="text-xs font-semibold text-zinc-100 block">
+                      Enable LiquidFlow
+                    </span>
+                    <span className="text-[10px] text-zinc-400 block">
+                      {perfSettings.liquidFlowEnabled
+                        ? effectiveLiquidFlowFps
+                          ? `Target: ${effectiveLiquidFlowFps} Hz`
+                          : "Target: Source Native"
+                        : "Original source cadence"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={perfSettings.liquidFlowEnabled}
+                    onClick={() => {
+                      const nextEnabled = !perfSettings.liquidFlowEnabled;
+                      savePerformanceSettings({ liquidFlowEnabled: nextEnabled });
+                      reportDiagnostic(
+                        "INFO",
+                        "LIQUIDFLOW",
+                        `[LIQUIDFLOW-TOGGLE] ${nextEnabled ? "Enabled" : "Disabled"} (${perfSettings.liquidFlowMethod === "rife" ? "RIFE Vulkan" : "Fast Optical Flow"})`,
+                      );
+                    }}
+                    className={`px-3 py-1 rounded-lg text-xs font-mono font-semibold border transition-colors cursor-pointer ${
+                      perfSettings.liquidFlowEnabled
+                        ? "bg-blue-600 border-blue-400 text-white"
+                        : "bg-zinc-950 border-zinc-700 text-zinc-300 hover:border-zinc-600"
+                    }`}
+                  >
+                    {perfSettings.liquidFlowEnabled ? "ON" : "OFF"}
+                  </button>
+                </div>
+
+                {/* In-Player Mode Switcher: Fast Optical Flow vs RIFE (Vulkan) */}
+                <div className="space-y-1.5">
+                  <span className="text-[11px] font-semibold text-zinc-300 block">
+                    Synthesis Mode
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        savePerformanceSettings({
+                          liquidFlowMethod: "fast",
+                          liquidFlowEnabled: true,
+                        });
+                        reportDiagnostic(
+                          "INFO",
+                          "LIQUIDFLOW",
+                          "[LIQUIDFLOW-MODE] Switched player mode to Fast Optical Flow",
+                        );
+                      }}
+                      className={`p-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                        perfSettings.liquidFlowMethod === "fast"
+                          ? "bg-blue-600/25 border-blue-500 text-white"
+                          : "bg-zinc-900/70 border-zinc-800 text-zinc-300 hover:border-zinc-700"
+                      }`}
+                    >
+                      <span className="text-[11px] font-semibold block">
+                        Fast Optical Flow
+                      </span>
+                      <span className="text-[10px] text-zinc-400 block">
+                        Instant · Live GPU
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        savePerformanceSettings({
+                          liquidFlowMethod: "rife",
+                          liquidFlowEnabled: true,
+                        });
+                        reportDiagnostic(
+                          "INFO",
+                          "LIQUIDFLOW",
+                          "[LIQUIDFLOW-MODE] Switched player mode to RIFE (Vulkan)",
+                        );
+                      }}
+                      className={`p-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                        perfSettings.liquidFlowMethod === "rife"
+                          ? "bg-blue-600/25 border-blue-500 text-white"
+                          : "bg-zinc-900/70 border-zinc-800 text-zinc-300 hover:border-zinc-700"
+                      }`}
+                    >
+                      <span className="text-[11px] font-semibold block">
+                        RIFE (Vulkan)
+                      </span>
+                      <span className="text-[10px] text-zinc-400 block">
+                        Higher Quality
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Quick Target Refresh Presets */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-semibold text-zinc-300">Target FPS</span>
+                    <span className="font-mono text-zinc-400 tabular-nums">
+                      Display: {detectedRefreshRateHz ? `${detectedRefreshRateHz}Hz` : "Auto"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1">
+                    {(
+                      [
+                        { id: "match-monitor", label: "Match" },
+                        { id: "60", label: "60" },
+                        { id: "120", label: "120" },
+                        { id: "144", label: "144" },
+                        { id: "240", label: "240" },
+                      ] as const
+                    ).map((opt) => {
+                      const active = perfSettings.targetFrameRatePreset === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            savePerformanceSettings({ targetFrameRatePreset: opt.id })
+                          }
+                          className={`py-1 rounded border text-[11px] font-mono tabular-nums transition-colors cursor-pointer ${
+                            active
+                              ? "bg-blue-600/30 border-blue-500 text-white"
+                              : "bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-zinc-700"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Active RIFE Progress or Fallback Status */}
+                {liquidFlowJob && activeVideo && liquidFlowJob.videoId === activeVideo.id && (
+                  <div className="p-2 rounded-lg bg-zinc-900/90 border border-blue-800/50 text-[11px] space-y-1">
+                    <div className="flex items-center justify-between font-mono text-blue-300 tabular-nums">
+                      <span>RIFE: {liquidFlowJob.stage}</span>
+                      <span>{Math.round(liquidFlowJob.percent)}%</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const key = `${liquidFlowJob.videoId}|${liquidFlowJob.targetFps}|${perfSettings.liquidFlowGpuIndex}`;
+                        liquidFlowCancelledKeysRef.current.add(key);
+                        reportDiagnostic(
+                          "INFO",
+                          "LIQUIDFLOW",
+                          `[LIQUIDFLOW-CANCEL] User stopped synthesis at ${Math.round(liquidFlowJob.percent)}% (${liquidFlowJob.stage}). Using native playback.`,
+                        );
+                        void invokeCancelLiquidFlowJob();
+                        setLiquidFlowFallbackReason("Stopped by user (native playback)");
+                        setLiquidFlowJob(null);
+                      }}
+                      className="text-[10px] text-zinc-300 hover:text-white underline cursor-pointer"
+                    >
+                      Stop &amp; Use Native
+                    </button>
+                  </div>
+                )}
+
+                {!liquidFlowJob && liquidFlowFallbackReason && (
+                  <div className="p-2 rounded-lg bg-zinc-900 border border-zinc-800 text-[10px] text-amber-300 leading-snug">
+                    {liquidFlowFallbackReason}
+                  </div>
+                )}
+
+                {/* Quick Export / Save RIFE Video */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsLiquidFlowMenuOpen(false);
+                    setIsRifeExportModalOpen(true);
+                  }}
+                  className="w-full py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <Gauge className="w-3.5 h-3.5" />
+                  <span>Export / Save RIFE Video...</span>
+                </button>
+              </div>
+            )}
+          </div>
           <button
             type="button"
             onClick={() =>
@@ -11145,7 +11484,7 @@ export default function UnifiedPlayer({
           isOpen={isRifeExportModalOpen}
           onClose={() => setIsRifeExportModalOpen(false)}
           initialVideo={activeVideo}
-          availableVideos={videos}
+          availableVideos={allVideos && allVideos.length > 0 ? allVideos : videos}
         />
 
         <RealFpsTelemetryHud
@@ -11196,7 +11535,7 @@ export default function UnifiedPlayer({
             if (liquidFlowJob) {
               const key = `${liquidFlowJob.videoId}|${liquidFlowJob.targetFps}|${perfSettings.liquidFlowGpuIndex}`;
               liquidFlowCancelledKeysRef.current.add(key);
-              reportAdvancedDiagnostic(
+              reportDiagnostic(
                 "INFO",
                 "LIQUIDFLOW",
                 `[LIQUIDFLOW-CANCEL] User stopped synthesis at ${Math.round(liquidFlowJob.percent)}% (${liquidFlowJob.stage}). Using native playback.`,

@@ -19,26 +19,22 @@ export const LiquidFlowAdvisorToast: React.FC = () => {
   const [prompt, setPrompt] = useState<AdvisorPromptState | null>(null);
 
   useEffect(() => {
-    if (!isTauriEnvironment()) return;
-
-    const alreadyOnboarded = safeLocalStorage.getItem(LIQUIDFLOW_ONBOARDED_STORAGE_KEY);
-    if (alreadyOnboarded) return;
-
-    const currentSettings = getPerformanceSettings();
-    if (currentSettings.liquidFlowEnabled) {
-      safeLocalStorage.setItem(LIQUIDFLOW_ONBOARDED_STORAGE_KEY, "enabled");
-      return;
-    }
-
     let cancelled = false;
     const timer = window.setTimeout(() => {
+      const currentSettings = getPerformanceSettings();
       void runPerformanceDetection(currentSettings).then((caps) => {
         if (cancelled) return;
-        if (!caps.isDesktopTauri) return;
-        if (!caps.isCapableDiscreteGpu) return;
+        if (!isTauriEnvironment() || !caps.isDesktopTauri) return;
+
+        const alreadyOnboarded = safeLocalStorage.getItem(LIQUIDFLOW_ONBOARDED_STORAGE_KEY);
+        if (alreadyOnboarded) return;
+
         const latestSettings = getPerformanceSettings();
-        if (latestSettings.liquidFlowEnabled) return;
-        if (safeLocalStorage.getItem(LIQUIDFLOW_ONBOARDED_STORAGE_KEY)) return;
+        if (latestSettings.liquidFlowEnabled) {
+          safeLocalStorage.setItem(LIQUIDFLOW_ONBOARDED_STORAGE_KEY, "enabled");
+          return;
+        }
+        if (!caps.isCapableDiscreteGpu) return;
 
         const hz = Math.max(60, Math.min(240, Math.round(caps.displayRefreshRateHz ?? 60)));
         setPrompt({
