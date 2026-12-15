@@ -37,6 +37,8 @@ interface WebGLVideoCanvasProps {
   fastFlowEnabled?: boolean;
   fastFlowTargetFps?: number | null;
   onFastFlowStats?: (stats: FastFlowRuntimeStats) => void;
+  beforeSourceElement?: HTMLVideoElement | null;
+  afterSplitLabel?: string;
 }
 
 const VERTEX_SHADER_SOURCE = `
@@ -64,6 +66,8 @@ const FRAGMENT_SHADER_SOURCE = `
   uniform float u_splitEnabled;
   uniform float u_splitAxis;
   uniform float u_splitPos;
+  uniform float u_splitCompareMode;
+  uniform float u_hasBeforeTex;
 
   // Tone & Exposure
   uniform float u_brightness;
@@ -222,7 +226,8 @@ const FRAGMENT_SHADER_SOURCE = `
     }
 
     float splitCoord = (u_splitAxis > 0.5) ? screenY : screenX;
-    if (u_splitEnabled > 0.5 && splitCoord < u_splitPos) {
+    bool onBeforeSide = (u_splitEnabled > 0.5 && splitCoord < u_splitPos);
+    if (onBeforeSide && u_splitCompareMode < 0.5) {
       gl_FragColor = vec4(rawFlowRgb, 1.0);
       return;
     }
@@ -236,7 +241,11 @@ const FRAGMENT_SHADER_SOURCE = `
 
     // 2. Blur & Chromatic Aberration
     vec3 color;
-    if (u_blur > 0.05) {
+    if (onBeforeSide && u_splitCompareMode >= 0.5) {
+      color = (u_hasBeforeTex > 0.5)
+        ? texture2D(u_prevTexture, uv).rgb
+        : texture2D(u_texture, uv).rgb;
+    } else if (u_blur > 0.05) {
       color = sampleBlurred(uv, texel, u_blur);
     } else if (u_flowEnabled > 0.5 && u_pixelateSize <= 1.5) {
       color = rawFlowRgb;
@@ -485,7 +494,10 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
   fastFlowEnabled = false,
   fastFlowTargetFps = null,
   onFastFlowStats,
+  beforeSourceElement = null,
+  afterSplitLabel,
 }) => {
+  void isFullscreenMode;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const glRef = useRef<WebGLRenderingContext | null>(null);
@@ -517,6 +529,9 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
   rotationRef.current = rotation;
   const sourceRef = useRef(sourceElement);
   sourceRef.current = sourceElement;
+  const beforeSourceRef = useRef<HTMLVideoElement | null>(beforeSourceElement);
+  beforeSourceRef.current = beforeSourceElement ?? null;
+  const lastBeforeVideoTimeRef = useRef<number>(-1);
   const onSurfaceBypassRef = useRef(onWebGLSurfaceBypassChange);
   onSurfaceBypassRef.current = onWebGLSurfaceBypassChange;
   const hwAccelRef = useRef(hwAcceleration);
@@ -596,6 +611,9 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     if (!canvas) return;
 
     const initGL = () => {
+      // Keep WebGL inside the browser's color-managed sRGB compositor pass at all times
+      // (avoid `desynchronized: true`, which triggers DXGI direct-scanout MPO plane promotion
+      // in fullscreen when overlays auto-hide and causes a noticeable saturation/gamma shift).
       const baseAttrs: WebGLContextAttributes = {
         alpha: false,
         antialias: false,
@@ -604,9 +622,6 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
         preserveDrawingBuffer: false,
         powerPreference: "high-performance",
       };
-      const lowLatencyAttrs: WebGLContextAttributes = lowLatencyWebGL
-        ? { ...baseAttrs, desynchronized: true }
-        : baseAttrs;
 
       const tryContext = (type: "webgl2" | "webgl", attrs: WebGLContextAttributes) => {
         try {
@@ -617,15 +632,28 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       };
 
       const gl =
-        tryContext("webgl2", lowLatencyAttrs) ||
-        (lowLatencyWebGL ? tryContext("webgl2", baseAttrs) : null) ||
-        tryContext("webgl", lowLatencyAttrs) ||
-        (lowLatencyWebGL ? tryContext("webgl", baseAttrs) : null);
+        tryContext("webgl2", baseAttrs) ||
+        tryContext("webgl", baseAttrs);
 
       if (!gl) {
         setWebglReady(false);
         onWebGLStatusChange?.(false);
         return false;
+      }
+
+      try {
+        const glColorApi = gl as unknown as {
+          drawingBufferColorSpace?: string;
+          unpackColorSpace?: string;
+        };
+        if ("drawingBufferColorSpace" in glColorApi) {
+          glColorApi.drawingBufferColorSpace = "srgb";
+        }
+        if ("unpackColorSpace" in glColorApi) {
+          glColorApi.unpackColorSpace = "srgb";
+        }
+      } catch {
+        // Ignore if runtime WebGL lacks colorSpace properties
       }
 
       const compileShader = (type: number, source: string) => {
@@ -707,6 +735,8 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
         "u_splitEnabled",
         "u_splitAxis",
         "u_splitPos",
+        "u_splitCompareMode",
+        "u_hasBeforeTex",
         "u_brightness",
         "u_contrast",
         "u_exposure",
@@ -786,7 +816,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       canvas.removeEventListener("webglcontextlost", handleLost);
       canvas.removeEventListener("webglcontextrestored", handleRestored);
     };
-  }, [onWebGLStatusChange, lowLatencyWebGL]);
+  }, [onWebGLStatusChange]);
 
   // Draw helper
   const drawFrame = useRef<(forceUpload?: boolean, presentedFrames?: number) => void>(() => {});
@@ -873,6 +903,17 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       }
     }
 
+    const beforeSrc = beforeSourceRef.current;
+    const useBeforeCompare = Boolean(
+      split.enabled &&
+        split.compareTarget === "liquidflow" &&
+        !flowWanted &&
+        beforeSrc &&
+        beforeSrc.readyState >= 2 &&
+        beforeSrc.videoWidth > 0 &&
+        prevTex,
+    );
+
     const nowPerf = performance.now();
     if (needsUpload) {
       const isSameMediaFrame =
@@ -887,7 +928,13 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
             // Drain prior GL error state once per media source / resolution
           }
         }
-        if (hasUploadedTextureRef.current && prevTex && isVideoSrc && !isSameMediaFrame) {
+        if (
+          hasUploadedTextureRef.current &&
+          prevTex &&
+          isVideoSrc &&
+          !isSameMediaFrame &&
+          !useBeforeCompare
+        ) {
           // Zero-copy handle swap: previous currTex becomes prevTex (unit 1)
           const oldCurr = currTex;
           currTex = prevTex;
@@ -905,7 +952,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
         gl.bindTexture(gl.TEXTURE_2D, currTex);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
 
-        if (!hasPrevFrameRef.current && prevTex) {
+        if (!hasPrevFrameRef.current && prevTex && !useBeforeCompare) {
           // Initialize prevTex with identical dimensions/content on first upload
           gl.activeTexture(gl.TEXTURE1);
           gl.bindTexture(gl.TEXTURE_2D, prevTex);
@@ -951,11 +998,32 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       }
     }
 
+    if (useBeforeCompare && beforeSrc && prevTex) {
+      const beforeNeedsUpload =
+        forceUpload ||
+        needsUpload ||
+        Math.abs(beforeSrc.currentTime - lastBeforeVideoTimeRef.current) > 0.0001;
+      if (beforeNeedsUpload) {
+        try {
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D, prevTex);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, beforeSrc);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, currTex);
+          lastBeforeVideoTimeRef.current = beforeSrc.currentTime;
+        } catch {
+          // ignore transient before-source upload errors
+        }
+      }
+    } else {
+      lastBeforeVideoTimeRef.current = -1;
+    }
+
     const set1f = (name: string, val: number) => {
       if (u[name] !== null && u[name] !== undefined) gl.uniform1f(u[name], val);
     };
 
-    const flowActiveDraw = Boolean(flowWanted && hasPrevFrameRef.current && prevTex);
+    const flowActiveDraw = Boolean(flowWanted && hasPrevFrameRef.current && prevTex && !useBeforeCompare);
     const intervalMs = Math.max(8, smoothedSourceIntervalMsRef.current || 33.33);
     const flowAlpha = flowActiveDraw && lastFrameUploadPerfRef.current > 0
       ? Math.max(0, Math.min(1, (nowPerf - lastFrameUploadPerfRef.current) / intervalMs))
@@ -972,6 +1040,8 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     set1f("u_splitEnabled", split.enabled ? 1.0 : 0.0);
     set1f("u_splitAxis", split.orientation === "horizontal" ? 1.0 : 0.0);
     set1f("u_splitPos", split.pos);
+    set1f("u_splitCompareMode", split.compareTarget === "liquidflow" ? 1.0 : 0.0);
+    set1f("u_hasBeforeTex", useBeforeCompare ? 1.0 : 0.0);
 
     set1f("u_brightness", s.brightness / 100);
     set1f("u_contrast", s.contrast / 100);
@@ -1169,6 +1239,20 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     }
   }, [sourceElement, mediaKey, isPhoto]);
 
+  // Also redraw when LiquidFlow comparison beforeSourceElement seeks/updates
+  useEffect(() => {
+    if (!beforeSourceElement || !shouldRenderCanvas) return;
+    const onBeforeUpdate = () => drawFrame.current(false);
+    beforeSourceElement.addEventListener("loadeddata", onBeforeUpdate);
+    beforeSourceElement.addEventListener("seeked", onBeforeUpdate);
+    beforeSourceElement.addEventListener("timeupdate", onBeforeUpdate);
+    return () => {
+      beforeSourceElement.removeEventListener("loadeddata", onBeforeUpdate);
+      beforeSourceElement.removeEventListener("seeked", onBeforeUpdate);
+      beforeSourceElement.removeEventListener("timeupdate", onBeforeUpdate);
+    };
+  }, [beforeSourceElement, shouldRenderCanvas]);
+
   // If bypassed due to black intro frames, periodically probe 2D surface in background to auto-resume WebGL once visible frames appear
   useEffect(() => {
     if (!surfaceBlocked || isPhoto || !isPlaying || !hwAcceleration) return;
@@ -1194,7 +1278,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
   useEffect(() => {
     if (!shouldRenderCanvas) return;
     drawFrame.current(false);
-  }, [settings, splitScreen, isOriginalBypass, rotation, shouldRenderCanvas]);
+  }, [settings, splitScreen, isOriginalBypass, rotation, shouldRenderCanvas, beforeSourceElement]);
 
   // Reset FastFlow telemetry whenever Fast Optical Flow is inactive
   useEffect(() => {
@@ -1397,7 +1481,6 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
         style={{
           transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${effZoomX}, ${effZoomY}) rotate(${rotation}deg)`,
           clipPath: clipPath || undefined,
-          willChange: isPlaying || isFullscreenMode ? "transform" : undefined,
           backfaceVisibility: "hidden",
           transition: "none",
           zIndex: 15,
@@ -1442,10 +1525,12 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
                   <div className="h-0.5 w-4 bg-white/80 rounded-full" />
                 </div>
                 <span className="absolute left-3 bottom-2 px-1.5 py-0.5 rounded bg-black/75 border border-zinc-700 text-[9px] font-mono font-bold text-zinc-200 uppercase pointer-events-none">
-                  Original
+                  {splitScreen.compareTarget === "liquidflow" ? "Before (Native)" : "Original"}
                 </span>
                 <span className="absolute left-3 top-2 px-1.5 py-0.5 rounded bg-blue-600/85 border border-blue-400 text-[9px] font-mono font-bold text-white uppercase pointer-events-none">
-                  Adjusted
+                  {splitScreen.compareTarget === "liquidflow"
+                    ? afterSplitLabel || "After (LiquidFlow)"
+                    : "Adjusted"}
                 </span>
               </div>
             ) : (
@@ -1464,11 +1549,13 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
                   <div className="w-0.5 h-4 bg-white/80 rounded-full" />
                   <div className="w-0.5 h-4 bg-white/80 rounded-full" />
                 </div>
-                <span className="absolute top-3 right-2 px-1.5 py-0.5 rounded bg-black/75 border border-zinc-700 text-[9px] font-mono font-bold text-zinc-200 uppercase pointer-events-none">
-                  Original
+                <span className="absolute top-3 right-2 px-1.5 py-0.5 rounded bg-black/75 border border-zinc-700 text-[9px] font-mono font-bold text-zinc-200 uppercase pointer-events-none whitespace-nowrap">
+                  {splitScreen.compareTarget === "liquidflow" ? "Before (Native)" : "Original"}
                 </span>
-                <span className="absolute top-3 left-2 px-1.5 py-0.5 rounded bg-blue-600/85 border border-blue-400 text-[9px] font-mono font-bold text-white uppercase pointer-events-none">
-                  Adjusted
+                <span className="absolute top-3 left-2 px-1.5 py-0.5 rounded bg-blue-600/85 border border-blue-400 text-[9px] font-mono font-bold text-white uppercase pointer-events-none whitespace-nowrap">
+                  {splitScreen.compareTarget === "liquidflow"
+                    ? afterSplitLabel || "After (LiquidFlow)"
+                    : "Adjusted"}
                 </span>
               </div>
             )}
