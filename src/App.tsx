@@ -127,6 +127,7 @@ import {
   Minimize2,
   Flag,
   HardDrive,
+  ListChecks,
 } from "lucide-react";
 import {
   isWheelFontZoomEnabled,
@@ -145,6 +146,12 @@ import DiagnosticsModal from "./components/DiagnosticsModal";
 import ScanGeekMetricsModal, { ScanTelemetrySample } from "./components/ScanGeekMetricsModal";
 import UpdatePromptModal from "./components/UpdatePromptModal";
 import { LiquidFlowAdvisorToast } from "./components/LiquidFlowAdvisorToast";
+import LiquidFlowExportQueueModal from "./components/LiquidFlowExportQueueModal";
+import {
+  formatEtaDuration,
+  rifeExportQueue,
+  useRifeExportQueue,
+} from "./rifeExportQueue";
 import {
   reportDiagnostic,
   getDiagnostics,
@@ -168,6 +175,7 @@ import {
 
 export default function App() {
   const { displayVersion: appDisplayVersion } = useAppVersion();
+  const rifeQueueSnapshot = useRifeExportQueue();
 
   const isMobileDevice = useMemo(() => {
     if (typeof window === "undefined") return false;
@@ -6858,6 +6866,33 @@ export default function App() {
                   <span>Scanning Folder...</span>
                 </div>
               )}
+              {rifeQueueSnapshot.items.length > 0 && (() => {
+                const pendingCount = rifeQueueSnapshot.activeCount + rifeQueueSnapshot.queuedCount;
+                const runningItem = rifeQueueSnapshot.items.find((i) => i.status === "running");
+                return (
+                  <button
+                    type="button"
+                    onClick={() => rifeExportQueue.openQueue()}
+                    className={`flex items-center gap-2 text-xs font-mono px-2.5 py-1 rounded-lg border transition-colors cursor-pointer shrink-0 tabular-nums ${
+                      pendingCount > 0
+                        ? "bg-blue-950/60 hover:bg-blue-900/60 border-blue-600/50 text-blue-200"
+                        : "bg-zinc-900 hover:bg-zinc-800 border-zinc-700 text-zinc-200"
+                    }`}
+                    title="Open LiquidFlow RIFE Export Queue"
+                  >
+                    {runningItem ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400 shrink-0" />
+                    ) : (
+                      <ListChecks className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    )}
+                    <span>
+                      {runningItem
+                        ? `RIFE Queue: ${runningItem.percent}% (${formatEtaDuration(rifeQueueSnapshot.allJobsEtaSeconds)})${pendingCount > 1 ? ` · ${pendingCount} left` : ""}`
+                        : `RIFE Queue (${rifeQueueSnapshot.completedCount}/${rifeQueueSnapshot.items.length})`}
+                    </span>
+                  </button>
+                );
+              })()}
             </div>
           </div>
 
@@ -8254,6 +8289,7 @@ export default function App() {
       />
 
       <LiquidFlowAdvisorToast />
+      <LiquidFlowExportQueueModal />
     </div>
   );
 }

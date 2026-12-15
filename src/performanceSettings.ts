@@ -129,7 +129,22 @@ export interface ClearLiquidFlowCacheResult {
   message: string;
   deletedFiles?: number;
   freedBytes?: number;
+  skippedActive?: number;
   cacheDir?: string;
+}
+
+export interface LiquidFlowCacheStats {
+  cacheDir: string;
+  defaultCacheDir: string;
+  isCustomDir: boolean;
+  usedBytes: number;
+  activeBytes: number;
+  clearableBytes: number;
+  fileCount: number;
+  activeWorkDirs: number;
+  freeBytes: number | null;
+  totalBytes: number | null;
+  hasActiveJob: boolean;
 }
 
 export interface RifeExportProgressEvent {
@@ -154,6 +169,12 @@ export interface RifeExportResult {
   encoderUsed: string;
   elapsedMs: number;
   reusedCache: boolean;
+}
+
+export interface VideoFileProbeInfo {
+  durationSec: number;
+  sourceFps: number;
+  fileSizeBytes: number;
 }
 
 export interface LiquidFlowDiagnosticSnapshot {
@@ -489,6 +510,29 @@ export async function pickRifeSourceVideo(defaultDir?: string | null): Promise<s
   }
 }
 
+export async function pickRifeOutputFolder(defaultDir?: string | null): Promise<string | null> {
+  if (!isTauriEnvironment()) return null;
+  try {
+    const res = await invokeTauriCommand<string | null>("pick_rife_output_folder", {
+      defaultDir: defaultDir || null,
+    });
+    return res ? String(res) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function probeVideoFileInfo(sourcePath: string): Promise<VideoFileProbeInfo | null> {
+  if (!isTauriEnvironment() || !sourcePath.trim()) return null;
+  try {
+    return await invokeTauriCommand<VideoFileProbeInfo>("probe_video_file_info", {
+      sourcePath: sourcePath.trim(),
+    });
+  } catch {
+    return null;
+  }
+}
+
 export async function revealInFileExplorer(path: string): Promise<boolean> {
   if (!isTauriEnvironment() || !path) return false;
   try {
@@ -557,6 +601,44 @@ export async function runLiquidFlowSelfTest(
   });
 }
 
+export async function getLiquidFlowCacheStats(): Promise<LiquidFlowCacheStats | null> {
+  if (!isTauriEnvironment()) return null;
+  try {
+    return await invokeTauriCommand<LiquidFlowCacheStats>("get_liquidflow_cache_stats");
+  } catch {
+    return null;
+  }
+}
+
+export async function setLiquidFlowCacheDir(
+  cacheDir: string | null,
+): Promise<LiquidFlowCacheStats> {
+  if (!isTauriEnvironment()) {
+    throw new Error("RIFE cache folder settings are only available in the StitchDVR Desktop App.");
+  }
+  const stats = await invokeTauriCommand<LiquidFlowCacheStats>("set_liquidflow_cache_dir", {
+    cacheDir: cacheDir && cacheDir.trim() ? cacheDir.trim() : null,
+  });
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("stitch-liquidflow-cache-changed", { detail: stats }));
+  }
+  return stats;
+}
+
+export async function pickLiquidFlowCacheFolder(
+  defaultDir?: string | null,
+): Promise<string | null> {
+  if (!isTauriEnvironment()) return null;
+  try {
+    const res = await invokeTauriCommand<string | null>("pick_liquidflow_cache_folder", {
+      defaultDir: defaultDir && defaultDir.trim() ? defaultDir.trim() : null,
+    });
+    return res ? String(res) : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function clearLiquidFlowCache(): Promise<ClearLiquidFlowCacheResult> {
   if (!isTauriEnvironment()) {
     return {
@@ -570,6 +652,7 @@ export async function clearLiquidFlowCache(): Promise<ClearLiquidFlowCacheResult
       | {
           deletedFiles?: number;
           freedBytes?: number;
+          skippedActive?: number;
           cacheDir?: string;
         }
       | null
@@ -582,16 +665,28 @@ export async function clearLiquidFlowCache(): Promise<ClearLiquidFlowCacheResult
     }
     const deleted = typeof res?.deletedFiles === "number" ? res.deletedFiles : 0;
     const freedBytes = typeof res?.freedBytes === "number" ? res.freedBytes : 0;
-    const freedMb = (freedBytes / (1024 * 1024)).toFixed(1);
+    const skippedActive = typeof res?.skippedActive === "number" ? res.skippedActive : 0;
+    const freedLabel =
+      freedBytes >= 1024 * 1024 * 1024
+        ? `${(freedBytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
+        : `${(freedBytes / (1024 * 1024)).toFixed(1)} MB`;
+
+    let message = "LiquidFlow disk cache is already clean (0 B used).";
+    if (deleted > 0 && skippedActive > 0) {
+      message = `Cleared ${deleted} cache file${deleted === 1 ? "" : "s"} (${freedLabel} freed) · preserved ${skippedActive} active export item${skippedActive === 1 ? "" : "s"}.`;
+    } else if (deleted > 0) {
+      message = `Cleared ${deleted} cache file${deleted === 1 ? "" : "s"} (${freedLabel} freed).`;
+    } else if (skippedActive > 0) {
+      message = `Preserved ${skippedActive} active export item${skippedActive === 1 ? "" : "s"} in use (0 inactive files removed).`;
+    }
+
     return {
       ok: true,
       deletedFiles: deleted,
       freedBytes,
+      skippedActive,
       cacheDir: res?.cacheDir,
-      message:
-        deleted > 0
-          ? `Cleared ${deleted} cached clip${deleted === 1 ? "" : "s"} (${freedMb} MB freed).`
-          : "LiquidFlow disk cache cleared (0 files remaining).",
+      message,
     };
   } catch (err: any) {
     return {

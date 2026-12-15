@@ -20,7 +20,9 @@ import {
   saveThumbIdleConfig,
   resetThumbIdleConfig,
   THUMB_IDLE_CONFIG_EVENT,
+  formatBytes,
 } from "../utils";
+import { isTauriEnvironment } from "../tauriWindowUtils";
 import { ensurePictureModesPersisted } from "../videoAdjustments";
 import {
   VideoPerformanceSettings,
@@ -28,6 +30,7 @@ import {
   LiquidFlowMethod,
   EnvironmentPerformanceCapabilities,
   LiquidFlowSelfTestResult,
+  LiquidFlowCacheStats,
   PERFORMANCE_SETTINGS_EVENT,
   PERFORMANCE_CAPABILITIES_EVENT,
   TARGET_FPS_PRESETS,
@@ -36,6 +39,10 @@ import {
   clampCustomFps,
   clampGpuIndex,
   clearLiquidFlowCache,
+  getLiquidFlowCacheStats,
+  setLiquidFlowCacheDir,
+  pickLiquidFlowCacheFolder,
+  revealInFileExplorer,
   runLiquidFlowSelfTest,
   getStoredDetectedRefreshRateHz,
   getPerformanceSettings,
@@ -105,6 +112,7 @@ import {
   Loader2,
   BellOff,
   Gauge,
+  FolderOpen,
 } from "lucide-react";
 import { getCurrentDisplayVersion, useAppVersion } from "../config/version";
 import {
@@ -603,7 +611,7 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     tabId: "audio_codec",
     tabLabel: "Codec & Audio Settings",
     title: "LiquidFlow — Optical-Flow Frame Synthesis & RIFE Export",
-    keywords: "liquidflow fast optical flow rife vulkan export save video mp4 frame synthesis gpu index cache clear show real fps render fps video fps monitor 240hz",
+    keywords: "liquidflow fast optical flow rife vulkan export save video mp4 frame synthesis gpu index cache clear folder drive free disk space recommended gb tb 4k 1080p show real fps render fps video fps monitor 240hz",
   },
   {
     id: "ac_fps_smoothing",
@@ -1264,8 +1272,42 @@ export default function SettingsManager({
     ok: boolean;
     message: string;
   } | null>(null);
+  const [liquidFlowCacheStats, setLiquidFlowCacheStats] = useState<LiquidFlowCacheStats | null>(null);
+  const [isUpdatingCacheDir, setIsUpdatingCacheDir] = useState<boolean>(false);
   const [isRunningRifeSelfTest, setIsRunningRifeSelfTest] = useState<boolean>(false);
   const [rifeSelfTestResult, setRifeSelfTestResult] = useState<LiquidFlowSelfTestResult | null>(null);
+
+  const refreshLiquidFlowCacheStats = async () => {
+    if (!isTauriEnvironment()) return;
+    const stats = await getLiquidFlowCacheStats();
+    if (stats) {
+      setLiquidFlowCacheStats(stats);
+    }
+  };
+
+  useEffect(() => {
+    if (!isTauriEnvironment()) return;
+    void refreshLiquidFlowCacheStats();
+
+    const shouldPoll =
+      activeTab === "audio_codec" || settingsSearchQuery.trim().length > 0;
+    const timer = shouldPoll
+      ? window.setInterval(() => {
+          void refreshLiquidFlowCacheStats();
+        }, 5000)
+      : null;
+
+    const onCacheMutated = () => {
+      void refreshLiquidFlowCacheStats();
+    };
+    window.addEventListener("stitch-liquidflow-cache-cleared", onCacheMutated);
+    window.addEventListener("stitch-liquidflow-cache-changed", onCacheMutated);
+    return () => {
+      if (timer !== null) window.clearInterval(timer);
+      window.removeEventListener("stitch-liquidflow-cache-cleared", onCacheMutated);
+      window.removeEventListener("stitch-liquidflow-cache-changed", onCacheMutated);
+    };
+  }, [activeTab, settingsSearchQuery]);
 
   const triggerPerformanceDetection = async (nextSettings?: VideoPerformanceSettings) => {
     setIsProbingPerf(true);
@@ -7791,89 +7833,335 @@ export default function SettingsManager({
                   </div>
                 </div>
 
-                {/* GPU Device Index & Clear LiquidFlow Cache */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <div className="p-3.5 rounded-xl bg-zinc-950/80 border border-zinc-800 flex items-center justify-between gap-3">
+                {/* GPU Device Index */}
+                <div className="p-3.5 rounded-xl bg-zinc-950/80 border border-zinc-800 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <span className="text-xs font-semibold text-zinc-200 block">
+                      GPU Device Index
+                    </span>
+                    <span className="text-[11px] text-zinc-400 block mt-0.5">
+                      Select physical Vulkan adapter index (default 0)
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <select
+                      value={perfSettings.liquidFlowGpuIndex}
+                      onChange={(e) =>
+                        updatePerfSetting({
+                          liquidFlowGpuIndex: clampGpuIndex(e.target.value, 0),
+                        })
+                      }
+                      aria-label="GPU Device Index"
+                      className="bg-zinc-900 border border-zinc-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white tabular-nums focus:border-blue-500 focus:outline-none"
+                    >
+                      {[0, 1, 2, 3, 4, 5, 6, 7].map((idx) => (
+                        <option key={idx} value={idx}>
+                          GPU {idx}{idx === 0 ? " (Primary)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      min={0}
+                      max={7}
+                      value={perfSettings.liquidFlowGpuIndex}
+                      onChange={(e) =>
+                        updatePerfSetting({
+                          liquidFlowGpuIndex: clampGpuIndex(e.target.value, 0),
+                        })
+                      }
+                      aria-label="GPU Device Index Numeric"
+                      className="w-16 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white text-right tabular-nums focus:border-blue-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* RIFE Cache Folder Location, Free Space, Live Usage & Recommended Space */}
+                <div className="p-4 rounded-xl bg-zinc-950/85 border border-zinc-800 space-y-3.5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
-                      <span className="text-xs font-semibold text-zinc-200 block">
-                        GPU Device Index
-                      </span>
-                      <span className="text-[11px] text-zinc-400 block mt-0.5">
-                        Select physical Vulkan adapter index (default 0)
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <HardDrive className="w-4 h-4 text-blue-400 shrink-0" />
+                        <span className="text-xs font-semibold text-zinc-100">
+                          RIFE Cache Folder &amp; Disk Storage
+                        </span>
+                        {perfCaps?.isDesktopTauri && (
+                          <span className="text-[10px] font-mono text-zinc-500">
+                            · Live (updates every 5s)
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-zinc-400 mt-0.5 leading-snug">
+                        Temporary workspace for extracted frames and RIFE synthesis. Move to another drive if your system drive is low on free space.
+                      </p>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <select
-                        value={perfSettings.liquidFlowGpuIndex}
-                        onChange={(e) =>
-                          updatePerfSetting({
-                            liquidFlowGpuIndex: clampGpuIndex(e.target.value, 0),
+                    <button
+                      type="button"
+                      disabled={isClearingLiquidFlowCache || !perfCaps?.isDesktopTauri}
+                      onClick={() => {
+                        setIsClearingLiquidFlowCache(true);
+                        setLiquidFlowCacheStatus(null);
+                        void clearLiquidFlowCache()
+                          .then((res) => {
+                            setLiquidFlowCacheStatus(res);
+                            return refreshLiquidFlowCacheStats();
                           })
-                        }
-                        aria-label="GPU Device Index"
-                        className="bg-zinc-900 border border-zinc-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white tabular-nums focus:border-blue-500 focus:outline-none"
-                      >
-                        {[0, 1, 2, 3, 4, 5, 6, 7].map((idx) => (
-                          <option key={idx} value={idx}>
-                            GPU {idx}{idx === 0 ? " (Primary)" : ""}
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        type="number"
-                        min={0}
-                        max={7}
-                        value={perfSettings.liquidFlowGpuIndex}
-                        onChange={(e) =>
-                          updatePerfSetting({
-                            liquidFlowGpuIndex: clampGpuIndex(e.target.value, 0),
-                          })
-                        }
-                        aria-label="GPU Device Index Numeric"
-                        className="w-16 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1.5 text-xs font-mono text-white text-right tabular-nums focus:border-blue-500 focus:outline-none"
-                      />
+                          .finally(() => setIsClearingLiquidFlowCache(false));
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-200 flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 text-zinc-400" />
+                      <span>
+                        {isClearingLiquidFlowCache
+                          ? "Clearing..."
+                          : "Clear LiquidFlow Cache"}
+                      </span>
+                    </button>
+                  </div>
+
+                  {/* Active Folder Location + Move / Open / Reset Controls */}
+                  <div className="p-3 rounded-lg bg-zinc-900/60 border border-zinc-800/90 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-zinc-300">
+                        Cache Folder Location{" "}
+                        <span className="text-zinc-500 font-mono">
+                          (
+                          {liquidFlowCacheStats?.isCustomDir
+                            ? "Custom Drive"
+                            : "Default Windows AppCache"}
+                          )
+                        </span>
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isUpdatingCacheDir || !perfCaps?.isDesktopTauri}
+                          onClick={() => {
+                            setLiquidFlowCacheStatus(null);
+                            setIsUpdatingCacheDir(true);
+                            void pickLiquidFlowCacheFolder(liquidFlowCacheStats?.cacheDir)
+                              .then(async (picked) => {
+                                if (!picked) return;
+                                const nextStats = await setLiquidFlowCacheDir(picked);
+                                setLiquidFlowCacheStats(nextStats);
+                                setLiquidFlowCacheStatus({
+                                  ok: true,
+                                  message: `RIFE cache folder updated to ${nextStats.cacheDir}`,
+                                });
+                              })
+                              .catch((err: any) => {
+                                setLiquidFlowCacheStatus({
+                                  ok: false,
+                                  message: err?.message || String(err) || "Failed to update cache folder.",
+                                });
+                              })
+                              .finally(() => setIsUpdatingCacheDir(false));
+                          }}
+                          className="px-2.5 py-1 rounded-md bg-blue-600/20 hover:bg-blue-600/35 border border-blue-500/40 text-[11px] font-medium text-blue-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <FolderOpen className="w-3 h-3" />
+                          <span>{isUpdatingCacheDir ? "Updating..." : "Change Folder..."}</span>
+                        </button>
+                        {liquidFlowCacheStats?.cacheDir && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void revealInFileExplorer(liquidFlowCacheStats.cacheDir)
+                            }
+                            className="px-2.5 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-medium text-zinc-200 cursor-pointer"
+                          >
+                            Open Folder
+                          </button>
+                        )}
+                        {liquidFlowCacheStats?.isCustomDir && (
+                          <button
+                            type="button"
+                            disabled={isUpdatingCacheDir}
+                            onClick={() => {
+                              setLiquidFlowCacheStatus(null);
+                              setIsUpdatingCacheDir(true);
+                              void setLiquidFlowCacheDir(null)
+                                .then((nextStats) => {
+                                  setLiquidFlowCacheStats(nextStats);
+                                  setLiquidFlowCacheStatus({
+                                    ok: true,
+                                    message: `Restored default cache folder: ${nextStats.cacheDir}`,
+                                  });
+                                })
+                                .catch((err: any) => {
+                                  setLiquidFlowCacheStatus({
+                                    ok: false,
+                                    message: err?.message || String(err) || "Failed to reset cache folder.",
+                                  });
+                                })
+                                .finally(() => setIsUpdatingCacheDir(false));
+                            }}
+                            className="px-2.5 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-medium text-zinc-300 flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>Reset Default</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div
+                      className="text-[11px] font-mono text-zinc-200 bg-black/50 px-2.5 py-1.5 rounded border border-zinc-800 break-all select-text"
+                      title={
+                        liquidFlowCacheStats?.cacheDir ||
+                        "%LOCALAPPDATA%\\com.ds867.stitchdvr\\rife_interpolated"
+                      }
+                    >
+                      {liquidFlowCacheStats?.cacheDir ||
+                        (perfCaps?.isDesktopTauri
+                          ? "Resolving desktop cache directory..."
+                          : "%LOCALAPPDATA%\\com.ds867.stitchdvr\\rife_interpolated (Desktop App)")}
                     </div>
                   </div>
 
-                  <div className="p-3.5 rounded-xl bg-zinc-950/80 border border-zinc-800 flex flex-col justify-center gap-2">
-                    <div className="flex items-center justify-between gap-3">
-                      <div>
-                        <span className="text-xs font-semibold text-zinc-200 block">
-                          LiquidFlow Disk Cache
-                        </span>
-                        <span className="text-[11px] text-zinc-400 block mt-0.5">
-                          Remove cached synthesized MP4 clips from local disk
-                        </span>
+                  {/* Live Disk Free Space & Cache Used (Updated every 5s) */}
+                  {(() => {
+                    const freeBytes = liquidFlowCacheStats?.freeBytes ?? null;
+                    const totalBytes = liquidFlowCacheStats?.totalBytes ?? null;
+                    const usedBytes = liquidFlowCacheStats?.usedBytes ?? 0;
+                    const activeBytes = liquidFlowCacheStats?.activeBytes ?? 0;
+                    const fileCount = liquidFlowCacheStats?.fileCount ?? 0;
+                    const freeGb = freeBytes !== null ? freeBytes / (1024 * 1024 * 1024) : null;
+                    const isCriticalLow = freeGb !== null && freeGb < 25;
+                    const isTightFor4k = freeGb !== null && freeGb >= 25 && freeGb < 60;
+
+                    return (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div
+                          className={`p-3 rounded-lg border ${
+                            isCriticalLow
+                              ? "bg-red-950/20 border-red-800/50"
+                              : isTightFor4k
+                                ? "bg-amber-950/20 border-amber-800/40"
+                                : "bg-zinc-900/50 border-zinc-800"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] text-zinc-400">
+                              Free Disk Space (Cache Drive)
+                            </span>
+                            {freeGb !== null && (
+                              <span
+                                className={`text-[10px] font-mono ${
+                                  isCriticalLow
+                                    ? "text-red-300"
+                                    : isTightFor4k
+                                      ? "text-amber-300"
+                                      : "text-emerald-400"
+                                }`}
+                              >
+                                {isCriticalLow
+                                  ? "Low Space"
+                                  : isTightFor4k
+                                    ? "Limited for 4K"
+                                    : "Healthy"}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-sm font-mono font-semibold text-white tabular-nums mt-0.5">
+                            {freeBytes !== null
+                              ? `${formatBytes(freeBytes, freeGb !== null && freeGb >= 100 ? 1 : 2)} free`
+                              : perfCaps?.isDesktopTauri
+                                ? "Checking..."
+                                : "Desktop App only"}
+                          </div>
+                          <div className="text-[11px] text-zinc-400 font-mono tabular-nums mt-0.5">
+                            {totalBytes !== null
+                              ? `${formatBytes(totalBytes, 1)} total drive capacity`
+                              : "Select any local SSD/HDD with Change Folder"}
+                          </div>
+                        </div>
+
+                        <div className="p-3 rounded-lg bg-zinc-900/50 border border-zinc-800">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] text-zinc-400">
+                              Current RIFE Cache Used
+                            </span>
+                            {(liquidFlowCacheStats?.hasActiveJob || activeBytes > 0) && (
+                              <span className="text-[10px] font-mono text-blue-300">
+                                Active Export Protected
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-sm font-mono font-semibold text-white tabular-nums mt-0.5">
+                            {perfCaps?.isDesktopTauri
+                              ? usedBytes > 0
+                                ? formatBytes(usedBytes, usedBytes >= 1024 * 1024 * 1024 ? 2 : 1)
+                                : "0 MB"
+                              : "Desktop App only"}
+                          </div>
+                          <div className="text-[11px] text-zinc-400 font-mono tabular-nums mt-0.5">
+                            {perfCaps?.isDesktopTauri
+                              ? `${fileCount.toLocaleString()} file${fileCount === 1 ? "" : "s"}${
+                                  activeBytes > 0
+                                    ? ` · ${formatBytes(activeBytes, 1)} protected by active job`
+                                    : ""
+                                }`
+                              : "Auto-cleaned on app launch and exit"}
+                          </div>
+                        </div>
                       </div>
-                      <button
-                        type="button"
-                        disabled={isClearingLiquidFlowCache}
-                        onClick={() => {
-                          setIsClearingLiquidFlowCache(true);
-                          setLiquidFlowCacheStatus(null);
-                          void clearLiquidFlowCache()
-                            .then((res) => setLiquidFlowCacheStatus(res))
-                            .finally(() => setIsClearingLiquidFlowCache(false));
-                        }}
-                        className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-200 flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
-                      >
-                        <Trash2 className="w-3.5 h-3.5 text-zinc-400" />
-                        <span>
-                          {isClearingLiquidFlowCache
-                            ? "Clearing..."
-                            : "Clear LiquidFlow Cache"}
-                        </span>
-                      </button>
+                    );
+                  })()}
+
+                  {liquidFlowCacheStatus && (
+                    <div
+                      className={`text-[11px] font-mono ${
+                        liquidFlowCacheStatus.ok ? "text-emerald-300" : "text-amber-300"
+                      }`}
+                    >
+                      {liquidFlowCacheStatus.message}
                     </div>
-                    {liquidFlowCacheStatus && (
-                      <div
-                        className={`text-[11px] font-mono ${
-                          liquidFlowCacheStatus.ok ? "text-emerald-300" : "text-amber-300"
-                        }`}
-                      >
-                        {liquidFlowCacheStatus.message}
-                      </div>
-                    )}
+                  )}
+
+                  {/* Recommended Disk Space Guide for 1080p & 4K */}
+                  <div className="pt-2 border-t border-zinc-800/80 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-zinc-200">
+                        Recommended Free Disk Space (30 FPS &rarr; 120 Hz RIFE Peak Workspace)
+                      </span>
+                      <span className="text-[10px] font-mono text-zinc-500">
+                        240 Hz targets use ~2x peak space
+                      </span>
+                    </div>
+                    <div className="overflow-x-auto rounded-lg border border-zinc-800/90 bg-zinc-900/40">
+                      <table className="w-full text-left text-[11px] font-mono tabular-nums">
+                        <thead>
+                          <tr className="border-b border-zinc-800 text-zinc-400">
+                            <th className="py-1.5 px-3 font-medium">Resolution</th>
+                            <th className="py-1.5 px-3 font-medium">1 Min Video</th>
+                            <th className="py-1.5 px-3 font-medium">2 Min Video</th>
+                            <th className="py-1.5 px-3 font-medium">5 Min Video</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-zinc-800/70 text-zinc-200">
+                          <tr>
+                            <td className="py-1.5 px-3 font-sans font-medium text-zinc-200">
+                              1080p (Full HD)
+                            </td>
+                            <td className="py-1.5 px-3 text-emerald-300">15&ndash;20 GB</td>
+                            <td className="py-1.5 px-3 text-emerald-300">30&ndash;40 GB</td>
+                            <td className="py-1.5 px-3 text-amber-300">75&ndash;95 GB</td>
+                          </tr>
+                          <tr>
+                            <td className="py-1.5 px-3 font-sans font-medium text-zinc-200">
+                              4K UHD (2160p)
+                            </td>
+                            <td className="py-1.5 px-3 text-amber-300">60&ndash;80 GB</td>
+                            <td className="py-1.5 px-3 text-amber-300">120&ndash;160 GB</td>
+                            <td className="py-1.5 px-3 text-red-300">300&ndash;400 GB</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                    <p className="text-[11px] text-zinc-500 leading-snug">
+                      RIFE temporarily extracts source frames and writes intermediate PNG frames while processing, then removes working frames as soon as an export finishes. Clear Cache preserves any active export in progress; unused cache is automatically purged when StitchDVR exits and leftover crash files are cleaned up on startup.
+                    </p>
                   </div>
                 </div>
 

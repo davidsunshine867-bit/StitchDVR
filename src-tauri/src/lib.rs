@@ -1,11 +1,12 @@
 use serde::Serialize;
-use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashSet, hash_map::DefaultHasher};
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::{Emitter, Manager};
 
@@ -43,6 +44,8 @@ pub struct NativeMediaEntry {
 
 static ACTIVE_LIQUIDFLOW_JOB_GEN: AtomicU64 = AtomicU64::new(0);
 static ACTIVE_RIFE_EXPORT_GEN: AtomicU64 = AtomicU64::new(0);
+static ACTIVE_CACHE_WORK_NAMES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+static ACTIVE_PLAYBACK_MP4_NAME: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -92,7 +95,24 @@ struct RifeExportResult {
 struct ClearInterpolatedCacheResult {
   deleted_files: u64,
   freed_bytes: u64,
+  skipped_active: u64,
   cache_dir: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LiquidFlowCacheStats {
+  cache_dir: String,
+  default_cache_dir: String,
+  is_custom_dir: bool,
+  used_bytes: u64,
+  active_bytes: u64,
+  clearable_bytes: u64,
+  file_count: u64,
+  active_work_dirs: u64,
+  free_bytes: Option<u64>,
+  total_bytes: Option<u64>,
+  has_active_job: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -111,6 +131,14 @@ struct LiquidFlowSelfTestResult {
   elapsed_ms: u64,
   summary: String,
   logs: Vec<String>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VideoFileProbeInfo {
+  duration_sec: f64,
+  source_fps: f64,
+  file_size_bytes: u64,
 }
 
 fn extension_lower(path: &Path) -> String {
@@ -155,6 +183,12 @@ unsafe extern "system" {
     lpFileSystemFlags: *mut u32,
     lpFileSystemNameBuffer: *mut u16,
     nFileSystemNameSize: u32,
+  ) -> i32;
+  fn GetDiskFreeSpaceExW(
+    lpDirectoryName: *const u16,
+    lpFreeBytesAvailableToCaller: *mut u64,
+    lpTotalNumberOfBytes: *mut u64,
+    lpTotalNumberOfFreeBytes: *mut u64,
   ) -> i32;
 }
 
@@ -492,6 +526,344 @@ fn read_persisted_gpu_mode() -> Option<String> {
     "auto" | "hardware" | "software" => Some(trimmed),
     _ => None,
   }
+}
+
+fn cache_entry_key(name: &str) -> String {
+  name.trim().to_ascii_lowercase()
+}
+
+fn active_work_names_set() -> &'static Mutex<HashSet<String>> {
+  ACTIVE_CACHE_WORK_NAMES.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn active_playback_mp4_lock() -> &'static Mutex<Option<String>> {
+  ACTIVE_PLAYBACK_MP4_NAME.get_or_init(|| Mutex::new(None))
+}
+
+struct ActiveCacheEntryGuard {
+  keys: Vec<String>,
+}
+
+impl ActiveCacheEntryGuard {
+  fn new(names: &[String]) -> Self {
+    let keys: Vec<String> = names.iter().map(|n| cache_entry_key(n)).collect();
+    if let Ok(mut set) = active_work_names_set().lock() {
+      for k in &keys {
+        set.insert(k.clone());
+      }
+    }
+    Self { keys }
+  }
+}
+
+impl Drop for ActiveCacheEntryGuard {
+  fn drop(&mut self) {
+    if let Ok(mut set) = active_work_names_set().lock() {
+      for k in &self.keys {
+        set.remove(k);
+      }
+    }
+  }
+}
+
+fn set_active_playback_mp4(name: Option<&str>) {
+  if let Ok(mut guard) = active_playback_mp4_lock().lock() {
+    *guard = name.map(cache_entry_key);
+  }
+}
+
+fn is_cache_entry_active(name: &str) -> bool {
+  let key = cache_entry_key(name);
+  if let Ok(set) = active_work_names_set().lock() {
+    if set.contains(&key) {
+      return true;
+    }
+  }
+  if let Ok(guard) = active_playback_mp4_lock().lock() {
+    if guard.as_deref() == Some(key.as_str()) {
+      return true;
+    }
+  }
+  false
+}
+
+fn has_any_active_cache_job() -> bool {
+  active_work_names_set()
+    .lock()
+    .map(|set| !set.is_empty())
+    .unwrap_or(false)
+}
+
+fn liquidflow_cache_config_path() -> Option<PathBuf> {
+  #[cfg(target_os = "windows")]
+  {
+    let base = std::env::var_os("LOCALAPPDATA")?;
+    return Some(
+      PathBuf::from(base)
+        .join("com.ds867.stitchdvr")
+        .join("liquidflow_cache_dir.txt"),
+    );
+  }
+  #[cfg(not(target_os = "windows"))]
+  {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+      .map(PathBuf::from)
+      .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(base.join("com.ds867.stitchdvr").join("liquidflow_cache_dir.txt"))
+  }
+}
+
+fn read_persisted_cache_dir() -> Option<PathBuf> {
+  let path = liquidflow_cache_config_path()?;
+  let raw = fs::read_to_string(path).ok()?;
+  let trimmed = normalize_win_cli_str(raw.trim());
+  if trimmed.is_empty() {
+    None
+  } else {
+    Some(normalize_win_pathbuf(PathBuf::from(trimmed)))
+  }
+}
+
+fn default_rife_cache_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+  let base = app
+    .path()
+    .app_cache_dir()
+    .map_err(|e| format!("Failed to resolve app cache dir: {e}"))?;
+  Ok(normalize_win_pathbuf(base.join("rife_interpolated")))
+}
+
+fn resolve_rife_cache_dir(app: &tauri::AppHandle) -> Result<(PathBuf, bool, PathBuf), String> {
+  let default_dir = default_rife_cache_dir(app)?;
+  if let Some(custom_dir) = read_persisted_cache_dir() {
+    if fs::create_dir_all(&custom_dir).is_ok() {
+      return Ok((custom_dir, true, default_dir));
+    }
+  }
+  Ok((default_dir.clone(), false, default_dir))
+}
+
+fn get_disk_space_for_path(path: &Path) -> (Option<u64>, Option<u64>) {
+  let mut probe = normalize_win_pathbuf(path.to_path_buf());
+  while !probe.exists() {
+    let Some(parent) = probe.parent() else {
+      break;
+    };
+    if parent == probe {
+      break;
+    }
+    probe = parent.to_path_buf();
+  }
+
+  #[cfg(target_os = "windows")]
+  {
+    let probe_str = normalize_win_path_str(&probe);
+    let target_str = if probe_str.ends_with('\\') {
+      probe_str
+    } else {
+      format!("{probe_str}\\")
+    };
+    let mut wide: Vec<u16> = target_str.encode_utf16().collect();
+    wide.push(0);
+    let mut free_avail: u64 = 0;
+    let mut total_bytes: u64 = 0;
+    let mut total_free: u64 = 0;
+    let ok = unsafe {
+      GetDiskFreeSpaceExW(
+        wide.as_ptr(),
+        &mut free_avail,
+        &mut total_bytes,
+        &mut total_free,
+      )
+    };
+    if ok != 0 {
+      return (Some(free_avail), Some(total_bytes));
+    }
+    (None, None)
+  }
+
+  #[cfg(not(target_os = "windows"))]
+  {
+    let out = Command::new("df").arg("-k").arg(&probe).output().ok();
+    if let Some(res) = out {
+      if res.status.success() {
+        let text = String::from_utf8_lossy(&res.stdout);
+        if let Some(line) = text.lines().nth(1) {
+          let cols: Vec<&str> = line.split_whitespace().collect();
+          if cols.len() >= 4 {
+            let total = cols[1].parse::<u64>().ok().map(|kb| kb * 1024);
+            let avail = cols[3].parse::<u64>().ok().map(|kb| kb * 1024);
+            return (avail, total);
+          }
+        }
+      }
+    }
+    (None, None)
+  }
+}
+
+fn count_dir_bytes_and_files(path: &Path) -> (u64, u64) {
+  let mut bytes: u64 = 0;
+  let mut files: u64 = 0;
+  let Ok(entries) = fs::read_dir(path) else {
+    return (0, 0);
+  };
+  for entry in entries.flatten() {
+    let p = entry.path();
+    if let Ok(meta) = entry.metadata() {
+      if meta.is_file() {
+        bytes = bytes.saturating_add(meta.len());
+        files = files.saturating_add(1);
+      } else if meta.is_dir() {
+        let (sub_b, sub_f) = count_dir_bytes_and_files(&p);
+        bytes = bytes.saturating_add(sub_b);
+        files = files.saturating_add(sub_f);
+      }
+    }
+  }
+  (bytes, files)
+}
+
+fn measure_rife_cache_usage(cache_root: &Path) -> (u64, u64, u64, u64, u64) {
+  let mut used_bytes: u64 = 0;
+  let mut active_bytes: u64 = 0;
+  let mut clearable_bytes: u64 = 0;
+  let mut file_count: u64 = 0;
+  let mut active_work_dirs: u64 = 0;
+
+  let Ok(entries) = fs::read_dir(cache_root) else {
+    return (0, 0, 0, 0, 0);
+  };
+
+  for entry in entries.flatten() {
+    let p = entry.path();
+    let name = entry.file_name().to_string_lossy().to_string();
+    let is_active = is_cache_entry_active(&name);
+    let Ok(meta) = entry.metadata() else {
+      continue;
+    };
+    if meta.is_file() {
+      let sz = meta.len();
+      used_bytes = used_bytes.saturating_add(sz);
+      file_count = file_count.saturating_add(1);
+      if is_active {
+        active_bytes = active_bytes.saturating_add(sz);
+      } else {
+        clearable_bytes = clearable_bytes.saturating_add(sz);
+      }
+    } else if meta.is_dir() {
+      let (sub_b, sub_f) = count_dir_bytes_and_files(&p);
+      used_bytes = used_bytes.saturating_add(sub_b);
+      file_count = file_count.saturating_add(sub_f);
+      if is_active {
+        active_bytes = active_bytes.saturating_add(sub_b);
+        active_work_dirs = active_work_dirs.saturating_add(1);
+      } else {
+        clearable_bytes = clearable_bytes.saturating_add(sub_b);
+      }
+    }
+  }
+
+  (used_bytes, active_bytes, clearable_bytes, file_count, active_work_dirs)
+}
+
+fn cleanup_rife_cache_dir(cache_root: &Path, preserve_active: bool) -> (u64, u64, u64) {
+  if !cache_root.exists() {
+    return (0, 0, 0);
+  }
+  let Ok(entries) = fs::read_dir(cache_root) else {
+    return (0, 0, 0);
+  };
+
+  let mut deleted_files: u64 = 0;
+  let mut freed_bytes: u64 = 0;
+  let mut skipped_active: u64 = 0;
+
+  for entry in entries.flatten() {
+    let p = entry.path();
+    let name = entry.file_name().to_string_lossy().to_string();
+    if preserve_active && is_cache_entry_active(&name) {
+      skipped_active = skipped_active.saturating_add(1);
+      continue;
+    }
+    if p.is_file() {
+      let sz = entry.metadata().map(|m| m.len()).unwrap_or(0);
+      if fs::remove_file(&p).is_ok() {
+        deleted_files = deleted_files.saturating_add(1);
+        freed_bytes = freed_bytes.saturating_add(sz);
+      }
+    } else if p.is_dir() {
+      let (sub_b, sub_f) = count_dir_bytes_and_files(&p);
+      if fs::remove_dir_all(&p).is_ok() {
+        deleted_files = deleted_files.saturating_add(sub_f.max(1));
+        freed_bytes = freed_bytes.saturating_add(sub_b);
+      }
+    }
+  }
+
+  (deleted_files, freed_bytes, skipped_active)
+}
+
+fn prune_unused_playback_mp4s(cache_root: &Path, keep_name: &str) {
+  let keep_key = cache_entry_key(keep_name);
+  let Ok(entries) = fs::read_dir(cache_root) else {
+    return;
+  };
+  for entry in entries.flatten() {
+    let p = entry.path();
+    if !p.is_file() {
+      continue;
+    }
+    let name = entry.file_name().to_string_lossy().to_string();
+    let key = cache_entry_key(&name);
+    if key == keep_key || is_cache_entry_active(&name) {
+      continue;
+    }
+    if key.ends_with(".mp4") {
+      let _ = fs::remove_file(&p);
+    }
+  }
+}
+
+fn cleanup_all_rife_caches_lifecycle(app: &tauri::AppHandle) {
+  let mut dirs: Vec<PathBuf> = Vec::new();
+  if let Ok(def_dir) = default_rife_cache_dir(app) {
+    dirs.push(def_dir);
+  }
+  if let Some(custom_dir) = read_persisted_cache_dir() {
+    if !dirs.iter().any(|d| normalize_win_path_str(d).eq_ignore_ascii_case(&normalize_win_path_str(&custom_dir))) {
+      dirs.push(custom_dir);
+    }
+  }
+  if let Ok(app_cache) = app.path().app_cache_dir() {
+    let legacy_selftest = normalize_win_pathbuf(app_cache.join("rife_selftest"));
+    if legacy_selftest.exists() {
+      let _ = fs::remove_dir_all(&legacy_selftest);
+    }
+  }
+  for dir in dirs {
+    let _ = cleanup_rife_cache_dir(&dir, false);
+  }
+}
+
+fn build_cache_stats_snapshot(app: &tauri::AppHandle) -> Result<LiquidFlowCacheStats, String> {
+  let (cache_root, is_custom_dir, default_dir) = resolve_rife_cache_dir(app)?;
+  let _ = fs::create_dir_all(&cache_root);
+  let (used_bytes, active_bytes, clearable_bytes, file_count, active_work_dirs) =
+    measure_rife_cache_usage(&cache_root);
+  let (free_bytes, total_bytes) = get_disk_space_for_path(&cache_root);
+  Ok(LiquidFlowCacheStats {
+    cache_dir: normalize_win_path_str(&cache_root),
+    default_cache_dir: normalize_win_path_str(&default_dir),
+    is_custom_dir,
+    used_bytes,
+    active_bytes,
+    clearable_bytes,
+    file_count,
+    active_work_dirs,
+    free_bytes,
+    total_bytes,
+    has_active_job: has_any_active_cache_job(),
+  })
 }
 
 fn apply_windows_webview2_gpu_flags() {
@@ -950,13 +1322,10 @@ async fn run_liquidflow_self_test(
       });
     }
 
-    let cache_root = normalize_win_pathbuf(
-      app_clone
-        .path()
-        .app_cache_dir()
-        .map_err(|e| format!("Failed to resolve app cache dir: {e}"))?
-        .join("rife_selftest"),
-    );
+    let (active_cache_root, _, _) = resolve_rife_cache_dir(&app_clone)?;
+    let selftest_name = "rife_selftest".to_string();
+    let _selftest_guard = ActiveCacheEntryGuard::new(std::slice::from_ref(&selftest_name));
+    let cache_root = normalize_win_pathbuf(active_cache_root.join(&selftest_name));
     let _ = fs::remove_dir_all(&cache_root);
     let in_dir = cache_root.join("in");
     let out_dir = cache_root.join("out");
@@ -1107,18 +1476,15 @@ async fn interpolate_clip_fps(
   let app_clone = app.clone();
 
   tauri::async_runtime::spawn_blocking(move || {
-    let cache_root = normalize_win_pathbuf(
-      app_clone
-        .path()
-        .app_cache_dir()
-        .map_err(|e| format!("Failed to resolve app cache dir: {e}"))?
-        .join("rife_interpolated"),
-    );
+    let (cache_root, _, _) = resolve_rife_cache_dir(&app_clone)?;
     fs::create_dir_all(&cache_root).map_err(|e| format!("Failed to create cache dir: {e}"))?;
 
     let key = cache_key(&source_cli, target_fps, gpu);
-    let out_mp4 = normalize_win_pathbuf(cache_root.join(format!("{key}_{target_fps}fps.mp4")));
+    let out_mp4_name = format!("{key}_{target_fps}fps.mp4");
+    let out_mp4 = normalize_win_pathbuf(cache_root.join(&out_mp4_name));
     if out_mp4.is_file() && out_mp4.metadata().map(|m| m.len() > 1024).unwrap_or(false) {
+      set_active_playback_mp4(Some(&out_mp4_name));
+      prune_unused_playback_mp4s(&cache_root, &out_mp4_name);
       emit_interp_progress(
         &app_clone,
         &source_path,
@@ -1165,7 +1531,9 @@ async fn interpolate_clip_fps(
       0
     };
 
-    let work_dir = normalize_win_pathbuf(cache_root.join(format!("work_{key}_{job_gen}")));
+    let work_dir_name = format!("work_{key}_{job_gen}");
+    let _work_guard = ActiveCacheEntryGuard::new(&[work_dir_name.clone(), out_mp4_name.clone()]);
+    let work_dir = normalize_win_pathbuf(cache_root.join(&work_dir_name));
     let in_frames = work_dir.join("in_frames");
     let out_frames = work_dir.join("out_frames");
     fs::create_dir_all(&in_frames).map_err(|e| e.to_string())?;
@@ -1557,6 +1925,8 @@ async fn interpolate_clip_fps(
         .map_err(|copy_err| format!("Failed to save synthesized MP4 ({e} / {copy_err})"))?;
     }
     let _ = fs::remove_dir_all(&work_dir);
+    set_active_playback_mp4(Some(&out_mp4_name));
+    prune_unused_playback_mp4s(&cache_root, &out_mp4_name);
 
     emit_interp_progress(
       &app_clone,
@@ -1580,40 +1950,141 @@ async fn interpolate_clip_fps(
 
 #[tauri::command]
 async fn clear_interpolated_cache(app: tauri::AppHandle) -> Result<ClearInterpolatedCacheResult, String> {
-  let cache_root = normalize_win_pathbuf(
-    app
-      .path()
-      .app_cache_dir()
-      .map_err(|e| format!("Failed to resolve app cache dir: {e}"))?
-      .join("rife_interpolated"),
-  );
+  let app_clone = app.clone();
+  tauri::async_runtime::spawn_blocking(move || {
+    let (cache_root, _, default_dir) = resolve_rife_cache_dir(&app_clone)?;
+    let (mut deleted_files, mut freed_bytes, skipped_active) =
+      cleanup_rife_cache_dir(&cache_root, true);
 
-  let mut deleted_files: u64 = 0;
-  let mut freed_bytes: u64 = 0;
-
-  if cache_root.exists() {
-    if let Ok(entries) = fs::read_dir(&cache_root) {
-      for entry in entries.flatten() {
-        let p = entry.path();
-        if p.is_file() {
-          let sz = entry.metadata().map(|m| m.len()).unwrap_or(0);
-          if fs::remove_file(&p).is_ok() {
-            deleted_files += 1;
-            freed_bytes += sz;
-          }
-        } else if p.is_dir() {
-          let _ = fs::remove_dir_all(&p);
-          deleted_files += 1;
-        }
-      }
+    if !normalize_win_path_str(&cache_root).eq_ignore_ascii_case(&normalize_win_path_str(&default_dir)) {
+      let (d2, f2, _) = cleanup_rife_cache_dir(&default_dir, true);
+      deleted_files = deleted_files.saturating_add(d2);
+      freed_bytes = freed_bytes.saturating_add(f2);
     }
+
+    Ok(ClearInterpolatedCacheResult {
+      deleted_files,
+      freed_bytes,
+      skipped_active,
+      cache_dir: normalize_win_path_str(&cache_root),
+    })
+  })
+  .await
+  .map_err(|e| format!("Cache cleanup worker failed: {e}"))?
+}
+
+#[tauri::command]
+async fn get_liquidflow_cache_stats(app: tauri::AppHandle) -> Result<LiquidFlowCacheStats, String> {
+  let app_clone = app.clone();
+  tauri::async_runtime::spawn_blocking(move || build_cache_stats_snapshot(&app_clone))
+    .await
+    .map_err(|e| format!("Cache stats probe failed: {e}"))?
+}
+
+#[tauri::command]
+async fn set_liquidflow_cache_dir(
+  app: tauri::AppHandle,
+  cache_dir: Option<String>,
+) -> Result<LiquidFlowCacheStats, String> {
+  let app_clone = app.clone();
+  tauri::async_runtime::spawn_blocking(move || {
+    let (prev_dir, _, _) = resolve_rife_cache_dir(&app_clone)?;
+    let cfg_path = liquidflow_cache_config_path()
+      .ok_or_else(|| "Unable to resolve desktop configuration directory.".to_string())?;
+    if let Some(parent) = cfg_path.parent() {
+      fs::create_dir_all(parent).map_err(|e| format!("Failed to prepare config dir: {e}"))?;
+    }
+
+    let cleaned = cache_dir
+      .as_deref()
+      .map(|s| normalize_win_cli_str(s.trim()))
+      .unwrap_or_default();
+
+    if cleaned.is_empty() {
+      let _ = fs::remove_file(&cfg_path);
+    } else {
+      let target = normalize_win_pathbuf(PathBuf::from(&cleaned));
+      fs::create_dir_all(&target)
+        .map_err(|e| format!("Cannot create or access folder '{}': {e}", cleaned))?;
+      // Verify write permission
+      let probe_file = target.join(".stitchdvr_write_test");
+      fs::write(&probe_file, b"ok")
+        .map_err(|e| format!("Selected cache folder is not writable: {e}"))?;
+      let _ = fs::remove_file(&probe_file);
+      fs::write(&cfg_path, normalize_win_path_str(&target))
+        .map_err(|e| format!("Failed to save cache directory preference: {e}"))?;
+    }
+
+    let (next_dir, _, _) = resolve_rife_cache_dir(&app_clone)?;
+    if !normalize_win_path_str(&prev_dir).eq_ignore_ascii_case(&normalize_win_path_str(&next_dir)) {
+      let _ = cleanup_rife_cache_dir(&prev_dir, true);
+    }
+
+    build_cache_stats_snapshot(&app_clone)
+  })
+  .await
+  .map_err(|e| format!("Cache folder update failed: {e}"))?
+}
+
+#[tauri::command]
+async fn pick_liquidflow_cache_folder(
+  app: tauri::AppHandle,
+  default_dir: Option<String>,
+) -> Result<Option<String>, String> {
+  let fallback = resolve_rife_cache_dir(&app)
+    .map(|(p, _, _)| normalize_win_path_str(&p))
+    .ok();
+  let start_dir = default_dir.or(fallback);
+  #[cfg(target_os = "windows")]
+  {
+    let init_dir = start_dir
+      .as_deref()
+      .map(|s| normalize_win_cli_str(s.trim()))
+      .filter(|s| !s.is_empty() && Path::new(s).is_dir());
+
+    return tauri::async_runtime::spawn_blocking(move || {
+      let esc = |s: &str| s.replace('\'', "''");
+      let init_line = if let Some(dir) = init_dir {
+        format!("$dlg.SelectedPath = '{}';", esc(&dir))
+      } else {
+        String::new()
+      };
+      let ps_script = format!(
+        "Add-Type -AssemblyName System.Windows.Forms; \
+         $dlg = New-Object System.Windows.Forms.FolderBrowserDialog; \
+         $dlg.Description = 'Select RIFE Cache Folder (Choose a drive with ample free space)'; \
+         $dlg.UseDescriptionForTitle = $true; \
+         $dlg.ShowNewFolderButton = $true; \
+         {} \
+         if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ \
+           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+           [Console]::Out.Write($dlg.SelectedPath) \
+         }}",
+        init_line
+      );
+
+      let mut cmd = Command::new("powershell");
+      cmd.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &ps_script]);
+      apply_no_window_flags(&mut cmd);
+      let output = cmd
+        .output()
+        .map_err(|e| format!("Failed to open cache folder dialog: {e}"))?;
+      let chosen = String::from_utf8_lossy(&output.stdout).trim().to_string();
+      if chosen.is_empty() {
+        Ok(None)
+      } else {
+        Ok(Some(normalize_win_cli_str(&chosen)))
+      }
+    })
+    .await
+    .map_err(|e| format!("Cache folder dialog worker failed: {e}"))?;
   }
 
-  Ok(ClearInterpolatedCacheResult {
-    deleted_files,
-    freed_bytes,
-    cache_dir: normalize_win_path_str(&cache_root),
-  })
+  #[cfg(not(target_os = "windows"))]
+  {
+    let _ = start_dir;
+    Ok(None)
+  }
 }
 
 fn emit_rife_export_progress(
@@ -1832,6 +2303,89 @@ async fn pick_rife_source_video(default_dir: Option<String>) -> Result<Option<St
 }
 
 #[tauri::command]
+async fn pick_rife_output_folder(default_dir: Option<String>) -> Result<Option<String>, String> {
+  #[cfg(target_os = "windows")]
+  {
+    let init_dir = default_dir
+      .as_deref()
+      .map(|s| normalize_win_cli_str(s.trim()))
+      .filter(|s| !s.is_empty() && Path::new(s).is_dir());
+
+    return tauri::async_runtime::spawn_blocking(move || {
+      let esc = |s: &str| s.replace('\'', "''");
+      let init_line = if let Some(dir) = init_dir {
+        format!("$dlg.SelectedPath = '{}';", esc(&dir))
+      } else {
+        String::new()
+      };
+      let ps_script = format!(
+        "Add-Type -AssemblyName System.Windows.Forms; \
+         $dlg = New-Object System.Windows.Forms.FolderBrowserDialog; \
+         $dlg.Description = 'Select Destination Folder for RIFE Exported Videos'; \
+         $dlg.UseDescriptionForTitle = $true; \
+         $dlg.ShowNewFolderButton = $true; \
+         {} \
+         if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ \
+           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+           [Console]::Out.Write($dlg.SelectedPath) \
+         }}",
+        init_line
+      );
+
+      let mut cmd = Command::new("powershell");
+      cmd.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &ps_script]);
+      apply_no_window_flags(&mut cmd);
+      let output = cmd
+        .output()
+        .map_err(|e| format!("Failed to open folder dialog: {e}"))?;
+      let chosen = String::from_utf8_lossy(&output.stdout).trim().to_string();
+      if chosen.is_empty() {
+        Ok(None)
+      } else {
+        Ok(Some(normalize_win_cli_str(&chosen)))
+      }
+    })
+    .await
+    .map_err(|e| format!("Folder dialog worker failed: {e}"))?;
+  }
+
+  #[cfg(not(target_os = "windows"))]
+  {
+    let _ = default_dir;
+    Ok(None)
+  }
+}
+
+#[tauri::command]
+async fn probe_video_file_info(source_path: String) -> Result<VideoFileProbeInfo, String> {
+  let source_cli = normalize_win_cli_str(source_path.trim());
+  if source_cli.is_empty() || !Path::new(&source_cli).is_file() {
+    return Err(format!("Source video file not found: {source_path}"));
+  }
+
+  tauri::async_runtime::spawn_blocking(move || {
+    let file_size_bytes = fs::metadata(&source_cli).map(|m| m.len()).unwrap_or(0);
+    let ffmpeg_opt = find_sidecar_binary(&[
+      "ffmpeg-x86_64-pc-windows-msvc.exe",
+      "ffmpeg.exe",
+      "ffmpeg",
+    ]);
+    let (duration_sec, source_fps) = if let Some(ffmpeg) = ffmpeg_opt {
+      probe_video_duration_and_fps(&ffmpeg, &source_cli)
+    } else {
+      (0.0, 30.0)
+    };
+    Ok(VideoFileProbeInfo {
+      duration_sec,
+      source_fps,
+      file_size_bytes,
+    })
+  })
+  .await
+  .map_err(|e| format!("Video probe worker failed: {e}"))?
+}
+
+#[tauri::command]
 fn reveal_in_file_explorer(path: String) -> Result<(), String> {
   let clean = normalize_win_cli_str(path.trim());
   if clean.is_empty() {
@@ -1942,17 +2496,12 @@ async fn export_rife_video(
       ));
     }
 
-    let cache_root = normalize_win_pathbuf(
-      app_clone
-        .path()
-        .app_cache_dir()
-        .map_err(|e| format!("Failed to resolve app cache dir: {e}"))?
-        .join("rife_interpolated"),
-    );
+    let (cache_root, _, _) = resolve_rife_cache_dir(&app_clone)?;
     fs::create_dir_all(&cache_root).map_err(|e| format!("Failed to prepare workspace: {e}"))?;
 
     let key = cache_key(&source_cli, target_fps, gpu);
-    let cached_mp4 = normalize_win_pathbuf(cache_root.join(format!("{key}_{target_fps}fps.mp4")));
+    let cached_mp4_name = format!("{key}_{target_fps}fps.mp4");
+    let cached_mp4 = normalize_win_pathbuf(cache_root.join(&cached_mp4_name));
 
     // Stage into a sibling temporary file and atomically rename on completion so cancelled/failed exports never corrupt existing files.
     let part_name = format!(
@@ -2035,7 +2584,9 @@ async fn export_rife_video(
       0
     };
 
-    let work_dir = normalize_win_pathbuf(cache_root.join(format!("export_work_{key}_{job_gen}")));
+    let export_work_name = format!("export_work_{key}_{job_gen}");
+    let _export_guard = ActiveCacheEntryGuard::new(std::slice::from_ref(&export_work_name));
+    let work_dir = normalize_win_pathbuf(cache_root.join(&export_work_name));
     let in_frames = work_dir.join("in_frames");
     let out_frames = work_dir.join("out_frames");
     fs::create_dir_all(&in_frames).map_err(|e| e.to_string())?;
@@ -2434,10 +2985,7 @@ async fn export_rife_video(
       let _ = fs::remove_file(&temp_part);
     }
 
-    // Seed local RIFE cache too if not already cached so future playback is instant
-    if !cached_mp4.exists() {
-      let _ = fs::copy(&final_out, &cached_mp4);
-    }
+    // Clean temporary export workspace immediately (do not duplicate final MP4 back into cache)
     let _ = fs::remove_dir_all(&work_dir);
 
     emit_rife_export_progress(
@@ -2485,10 +3033,15 @@ pub fn run() {
       cancel_liquidflow_job,
       run_liquidflow_self_test,
       clear_interpolated_cache,
+      get_liquidflow_cache_stats,
+      set_liquidflow_cache_dir,
+      pick_liquidflow_cache_folder,
       export_rife_video,
       cancel_rife_export_job,
       pick_rife_save_path,
       pick_rife_source_video,
+      pick_rife_output_folder,
+      probe_video_file_info,
       reveal_in_file_explorer
     ])
     .setup(|app| {
@@ -2501,8 +3054,34 @@ pub fn run() {
       }
       #[cfg(desktop)]
       app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+
+      // Automatic startup cleanup of any leftover RIFE cache from previous crash or abrupt close
+      let startup_app = app.handle().clone();
+      std::thread::spawn(move || {
+        cleanup_all_rife_caches_lifecycle(&startup_app);
+      });
       Ok(())
     })
-    .run(tauri::generate_context!())
-    .expect("error while building tauri application");
+    .on_window_event(|window, event| {
+      if let tauri::WindowEvent::CloseRequested { .. } = event {
+        ACTIVE_LIQUIDFLOW_JOB_GEN.fetch_add(1, Ordering::SeqCst);
+        ACTIVE_RIFE_EXPORT_GEN.fetch_add(1, Ordering::SeqCst);
+        if has_any_active_cache_job() {
+          std::thread::sleep(Duration::from_millis(120));
+        }
+        cleanup_all_rife_caches_lifecycle(window.app_handle());
+      }
+    })
+    .build(tauri::generate_context!())
+    .expect("error while building tauri application")
+    .run(|app_handle, event| {
+      if let tauri::RunEvent::Exit = event {
+        ACTIVE_LIQUIDFLOW_JOB_GEN.fetch_add(1, Ordering::SeqCst);
+        ACTIVE_RIFE_EXPORT_GEN.fetch_add(1, Ordering::SeqCst);
+        if has_any_active_cache_job() {
+          std::thread::sleep(Duration::from_millis(120));
+        }
+        cleanup_all_rife_caches_lifecycle(app_handle);
+      }
+    });
 }
