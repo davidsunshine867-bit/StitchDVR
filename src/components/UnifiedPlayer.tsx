@@ -208,7 +208,9 @@ import {
   RealFpsTelemetryHud,
   LiquidFlowProgressBar,
   LiquidFlowProgressInfo,
+  FastFlowTelemetryInfo,
 } from "./RealFpsTelemetryHud";
+import RifeExportModal from "./RifeExportModal";
 
 interface UnifiedPlayerProps {
   videos: VideoFile[];
@@ -998,6 +1000,8 @@ export default function UnifiedPlayer({
   }, []);
 
   const [liquidFlowJob, setLiquidFlowJob] = useState<LiquidFlowProgressInfo | null>(null);
+  const [fastFlowStats, setFastFlowStats] = useState<FastFlowTelemetryInfo | null>(null);
+  const [isRifeExportModalOpen, setIsRifeExportModalOpen] = useState<boolean>(false);
   const [liquidFlowFallbackReason, setLiquidFlowFallbackReason] = useState<string | null>(null);
   const [liquidFlowApplied, setLiquidFlowApplied] = useState<{
     videoId: string;
@@ -7293,6 +7297,7 @@ export default function UnifiedPlayer({
       !activeVideo ||
       isPhoto(activeVideo.file as unknown as File) ||
       !perfSettings.liquidFlowEnabled ||
+      perfSettings.liquidFlowMethod !== "rife" ||
       !effectiveLiquidFlowFps
     ) {
       setLiquidFlowJob(null);
@@ -10686,6 +10691,15 @@ export default function UnifiedPlayer({
                 hwAcceleration={effectiveHwAccel}
                 lowLatencyWebGL={perfSettings.lowLatencyWebGL}
                 isFullscreenMode={isAnyFullscreen}
+                fastFlowEnabled={
+                  perfSettings.liquidFlowEnabled &&
+                  perfSettings.liquidFlowMethod === "fast" &&
+                  effectiveHwAccel &&
+                  !webglSurfaceBypassed &&
+                  !isActivePhoto
+                }
+                fastFlowTargetFps={effectiveLiquidFlowFps}
+                onFastFlowStats={setFastFlowStats}
                 onWebGLStatusChange={setWebglAvailable}
                 onWebGLSurfaceBypassChange={(bypassed, reason) => {
                   setWebglSurfaceBypassed(bypassed);
@@ -11097,6 +11111,18 @@ export default function UnifiedPlayer({
           </button>
           <button
             type="button"
+            onClick={() => setIsRifeExportModalOpen(true)}
+            className={`p-2 rounded backdrop-blur-sm border transition-colors flex items-center justify-center cursor-pointer ${
+              perfSettings.liquidFlowEnabled
+                ? "bg-blue-600/80 border-blue-400 text-white shadow-[0_0_10px_rgba(59,130,246,0.4)]"
+                : "bg-black/60 hover:bg-black/80 text-zinc-300 hover:text-white border-zinc-800"
+            }`}
+            title="LiquidFlow Motion Engine & RIFE Video Export"
+          >
+            <Activity className="w-4 h-4 text-blue-400" />
+          </button>
+          <button
+            type="button"
             onClick={() =>
               savePerformanceSettings({ showRealFps: !perfSettings.showRealFps })
             }
@@ -11115,6 +11141,13 @@ export default function UnifiedPlayer({
           </button>
         </div>
 
+        <RifeExportModal
+          isOpen={isRifeExportModalOpen}
+          onClose={() => setIsRifeExportModalOpen(false)}
+          initialVideo={activeVideo}
+          availableVideos={videos}
+        />
+
         <RealFpsTelemetryHud
           enabled={perfSettings.showRealFps}
           videoElement={
@@ -11127,6 +11160,8 @@ export default function UnifiedPlayer({
           isPlaying={isPlaying}
           isPhoto={Boolean(activeVideo && isPhoto(activeVideo.file as unknown as File))}
           hasActiveMedia={Boolean(activeVideo)}
+          liquidFlowMethod={perfSettings.liquidFlowMethod}
+          fastFlowStats={fastFlowStats}
           liquidFlowAppliedHz={
             liquidFlowApplied && activeVideo && liquidFlowApplied.videoId === activeVideo.id
               ? liquidFlowApplied.targetFps

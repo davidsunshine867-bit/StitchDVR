@@ -8,6 +8,15 @@ import {
   registerPerfSpanObserver,
 } from "./utils";
 import { getCurrentDisplayVersion } from "./config/version";
+import {
+  detectRuntimeEnvironment,
+  getCachedPerformanceCapabilities,
+  getEffectiveTargetFps,
+  getLiquidFlowDiagnosticSnapshot,
+  getPerformanceSettings,
+  getStoredDetectedRefreshRateHz,
+  getTargetFpsLabel,
+} from "./performanceSettings";
 
 export type DiagnosticLevel = "INFO" | "WARN" | "ERROR" | "SUCCESS";
 
@@ -720,6 +729,35 @@ function formatRuntimeSnapshotSection(appContext?: AppInspectorContext): string 
     out += `- JS Heap Memory: N/A (performance.memory unavailable in this WebView)\n`;
   }
   out += `\n`;
+
+  try {
+    const perfSettings = getPerformanceSettings();
+    const perfCaps = getCachedPerformanceCapabilities();
+    const env = detectRuntimeEnvironment();
+    const detectedHz = perfCaps?.displayRefreshRateHz ?? getStoredDetectedRefreshRateHz();
+    const effTarget = getEffectiveTargetFps(
+      perfSettings,
+      env.desktopOverridesAllowed || env.isDesktopTauri,
+      detectedHz,
+    );
+    const lfSnap = getLiquidFlowDiagnosticSnapshot();
+    const methodLabel =
+      perfSettings.liquidFlowMethod === "rife" ? "RIFE (Vulkan)" : "Fast Optical Flow";
+    out += `### LIQUIDFLOW MOTION ENGINE & RIFE EXPORT STATE:\n`;
+    out += `- Environment: ${perfCaps?.environmentLabel || env.environmentLabel} | HW Accel: ${perfSettings.hardwareAccelerationMode.toUpperCase()} (${perfCaps?.hwAccelEffectiveStatus || "Pending probe"})\n`;
+    if (perfCaps?.gpuCleanName || perfCaps?.gpuRenderer) {
+      out += `- GPU Adapter: ${perfCaps.gpuCleanName || perfCaps.gpuRenderer}${perfCaps.gpuRenderer && perfCaps.gpuCleanName !== perfCaps.gpuRenderer ? ` (${perfCaps.gpuRenderer})` : ""}\n`;
+    }
+    out += `- LiquidFlow Enabled: ${perfSettings.liquidFlowEnabled ? "YES" : "NO"} | Method: ${methodLabel} | Target: ${getTargetFpsLabel(perfSettings, env.desktopOverridesAllowed || env.isDesktopTauri, detectedHz)}${effTarget ? ` (${effTarget} Hz)` : ""} | Display Hz: ${detectedHz ? `${detectedHz} Hz` : "Unknown"} | GPU Index: ${perfSettings.liquidFlowGpuIndex}\n`;
+    out += `- Playback Synthesis: ${lfSnap.playbackState}${lfSnap.activeClipName ? ` | Clip="${lfSnap.activeClipName}"` : ""}${lfSnap.fastFlowActive && lfSnap.fastFlowOutputFps ? ` | FastFlow=${lfSnap.fastFlowOutputFps} Hz (src=${lfSnap.fastFlowSourceFps ?? "?"} FPS)` : ""}${lfSnap.appliedHz ? ` | RIFE Loaded=${lfSnap.appliedHz} Hz` : ""}${lfSnap.rifeJobStage ? ` | RIFE Job=${lfSnap.rifeJobStage} (${Math.round(lfSnap.rifeJobPercent ?? 0)}%)` : ""}\n`;
+    if (lfSnap.fallbackReason) {
+      out += `- Fallback / Note: ${lfSnap.fallbackReason}\n`;
+    }
+    out += `- RIFE Video Export Status: ${lfSnap.exportStatus}${lfSnap.lastExportPath ? ` | Output="${lfSnap.lastExportPath}"` : ""}${lfSnap.lastExportError ? ` | Error="${lfSnap.lastExportError}"` : ""}\n`;
+    out += `- Real FPS Telemetry Overlay: ${perfSettings.showRealFps ? "Shown" : "Hidden"}\n\n`;
+  } catch {
+    // ignore snapshot formatting errors
+  }
 
   out += `### RECENT INTERACTION LATENCY BENCHMARKS (Click -> Paint, latest ${recentClickBenchmarks.length}):\n`;
   if (recentClickBenchmarks.length === 0) {

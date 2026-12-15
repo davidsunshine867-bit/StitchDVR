@@ -7,6 +7,13 @@ import {
   areSettingsNeutral,
 } from "../videoAdjustments";
 
+export interface FastFlowRuntimeStats {
+  active: boolean;
+  outputFps: number | null;
+  sourceFps: number | null;
+  error?: string | null;
+}
+
 interface WebGLVideoCanvasProps {
   sourceElement: HTMLVideoElement | HTMLImageElement | null;
   isPhoto: boolean;
@@ -27,6 +34,9 @@ interface WebGLVideoCanvasProps {
   hwAcceleration?: boolean;
   lowLatencyWebGL?: boolean;
   isFullscreenMode?: boolean;
+  fastFlowEnabled?: boolean;
+  fastFlowTargetFps?: number | null;
+  onFastFlowStats?: (stats: FastFlowRuntimeStats) => void;
 }
 
 const VERTEX_SHADER_SOURCE = `
@@ -42,6 +52,9 @@ const FRAGMENT_SHADER_SOURCE = `
   precision highp float;
 
   uniform sampler2D u_texture;
+  uniform sampler2D u_prevTexture;
+  uniform float u_flowEnabled;
+  uniform float u_flowAlpha;
   uniform vec2 u_texSize;
   uniform float u_time;
   uniform float u_rotation;
@@ -140,14 +153,57 @@ const FRAGMENT_SHADER_SOURCE = `
     return sum;
   }
 
+  vec3 sampleFlowFrame(vec2 uv, vec2 texel) {
+    vec3 currC = texture2D(u_texture, uv).rgb;
+    if (u_flowEnabled < 0.5) {
+      return currC;
+    }
+
+    vec3 prevC = texture2D(u_prevTexture, uv).rgb;
+    float alpha = clamp(u_flowAlpha, 0.0, 1.0);
+    vec2 stepUv = texel * 2.5;
+
+    float cL = getLum(texture2D(u_texture, clamp(uv - vec2(stepUv.x, 0.0), 0.0, 1.0)).rgb);
+    float cR = getLum(texture2D(u_texture, clamp(uv + vec2(stepUv.x, 0.0), 0.0, 1.0)).rgb);
+    float cD = getLum(texture2D(u_texture, clamp(uv - vec2(0.0, stepUv.y), 0.0, 1.0)).rgb);
+    float cU = getLum(texture2D(u_texture, clamp(uv + vec2(0.0, stepUv.y), 0.0, 1.0)).rgb);
+
+    float pL = getLum(texture2D(u_prevTexture, clamp(uv - vec2(stepUv.x, 0.0), 0.0, 1.0)).rgb);
+    float pR = getLum(texture2D(u_prevTexture, clamp(uv + vec2(stepUv.x, 0.0), 0.0, 1.0)).rgb);
+    float pD = getLum(texture2D(u_prevTexture, clamp(uv - vec2(0.0, stepUv.y), 0.0, 1.0)).rgb);
+    float pU = getLum(texture2D(u_prevTexture, clamp(uv + vec2(0.0, stepUv.y), 0.0, 1.0)).rgb);
+
+    float ix = ((cR - cL) + (pR - pL)) * 0.25;
+    float iy = ((cU - cD) + (pU - pD)) * 0.25;
+    float it = getLum(currC) - getLum(prevC);
+
+    // Scene-cut guard: avoid ghosting across hard edits or flash frames
+    if (abs(it) > 0.36) {
+      return alpha > 0.5 ? currC : prevC;
+    }
+
+    float denom = ix * ix + iy * iy + 0.04;
+    vec2 velPx = clamp((-it * vec2(ix, iy)) / denom, vec2(-5.5), vec2(5.5));
+    vec2 velUv = velPx * stepUv;
+
+    vec3 warpedPrev = texture2D(u_prevTexture, clamp(uv - velUv * alpha, 0.0, 1.0)).rgb;
+    vec3 warpedCurr = texture2D(u_texture, clamp(uv + velUv * (1.0 - alpha), 0.0, 1.0)).rgb;
+
+    float diff = length(warpedCurr - warpedPrev);
+    vec3 blended = mix(warpedPrev, warpedCurr, alpha);
+    float occlusionWeight = smoothstep(0.16, 0.44, diff);
+    vec3 fallbackMix = mix(prevC, currC, alpha);
+    return mix(blended, fallbackMix, occlusionWeight * 0.65);
+  }
+
   void main() {
     vec2 safeSize = max(u_texSize, vec2(1.0));
     vec2 texel = 1.0 / safeSize;
 
-    // Raw original frame (never stylized) for A/B & Split Screen
-    vec4 rawTex = texture2D(u_texture, v_texCoord);
+    // Raw frame (includes Fast Optical Flow when active, never stylized) for A/B & Split Screen
+    vec3 rawFlowRgb = sampleFlowFrame(v_texCoord, texel);
     if (u_bypass > 0.5) {
-      gl_FragColor = vec4(rawTex.rgb, 1.0);
+      gl_FragColor = vec4(rawFlowRgb, 1.0);
       return;
     }
 
@@ -167,7 +223,7 @@ const FRAGMENT_SHADER_SOURCE = `
 
     float splitCoord = (u_splitAxis > 0.5) ? screenY : screenX;
     if (u_splitEnabled > 0.5 && splitCoord < u_splitPos) {
-      gl_FragColor = vec4(rawTex.rgb, 1.0);
+      gl_FragColor = vec4(rawFlowRgb, 1.0);
       return;
     }
 
@@ -182,6 +238,10 @@ const FRAGMENT_SHADER_SOURCE = `
     vec3 color;
     if (u_blur > 0.05) {
       color = sampleBlurred(uv, texel, u_blur);
+    } else if (u_flowEnabled > 0.5 && u_pixelateSize <= 1.5) {
+      color = rawFlowRgb;
+    } else if (u_flowEnabled > 0.5) {
+      color = sampleFlowFrame(uv, texel);
     } else {
       color = texture2D(u_texture, uv).rgb;
     }
@@ -422,12 +482,21 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
   hwAcceleration = true,
   lowLatencyWebGL = true,
   isFullscreenMode = false,
+  fastFlowEnabled = false,
+  fastFlowTargetFps = null,
+  onFastFlowStats,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const glRef = useRef<WebGLRenderingContext | null>(null);
   const programRef = useRef<WebGLProgram | null>(null);
   const textureRef = useRef<WebGLTexture | null>(null);
+  const prevTextureRef = useRef<WebGLTexture | null>(null);
+  const hasPrevFrameRef = useRef<boolean>(false);
+  const lastFrameUploadPerfRef = useRef<number>(0);
+  const smoothedSourceIntervalMsRef = useRef<number>(33.33);
+  const flowSampleTimesRef = useRef<number[]>([]);
+  const lastFlowStatsEmitRef = useRef<number>(0);
   const uniformsRef = useRef<Record<string, WebGLUniformLocation | null>>({});
   const maxTexSizeRef = useRef<number>(4096);
   const hasUploadedTextureRef = useRef<boolean>(false);
@@ -452,6 +521,12 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
   onSurfaceBypassRef.current = onWebGLSurfaceBypassChange;
   const hwAccelRef = useRef(hwAcceleration);
   hwAccelRef.current = hwAcceleration;
+  const fastFlowEnabledRef = useRef(Boolean(fastFlowEnabled && !isPhoto));
+  fastFlowEnabledRef.current = Boolean(fastFlowEnabled && !isPhoto);
+  const fastFlowTargetFpsRef = useRef<number | null>(fastFlowTargetFps ?? null);
+  fastFlowTargetFpsRef.current = fastFlowTargetFps ?? null;
+  const onFastFlowStatsRef = useRef(onFastFlowStats);
+  onFastFlowStatsRef.current = onFastFlowStats;
 
   const [webglReady, setWebglReady] = useState<boolean>(true);
   const [surfaceBlocked, setSurfaceBlocked] = useState<boolean>(false);
@@ -495,10 +570,17 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       surfaceBlockedRef.current = true;
       setSurfaceBlocked(true);
       onSurfaceBypassRef.current?.(true, reason);
+      onFastFlowStatsRef.current?.({
+        active: false,
+        outputFps: null,
+        sourceFps: null,
+        error: reason,
+      });
     }
   };
 
   const isNeutral = areSettingsNeutral(settings);
+  const fastFlowRequestedNow = Boolean(fastFlowEnabled && !isPhoto && isPlaying);
   const shouldRenderCanvas =
     hwAcceleration &&
     webglReady &&
@@ -506,7 +588,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     Boolean(sourceElement) &&
     sourceDims.w > 0 &&
     sourceDims.h > 0 &&
-    (!isNeutral || splitScreen.enabled);
+    (!isNeutral || splitScreen.enabled || fastFlowRequestedNow);
 
   // Initialize WebGL context, shaders, vertex buffer, and texture once
   useEffect(() => {
@@ -598,16 +680,26 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       gl.enableVertexAttribArray(aPos);
       gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
 
+      const configureTexture = (unit: number, texObj: WebGLTexture | null) => {
+        gl.activeTexture(unit);
+        gl.bindTexture(gl.TEXTURE_2D, texObj);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      };
+
       const tex = gl.createTexture();
-      gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      const prevTex = gl.createTexture();
+      configureTexture(gl.TEXTURE1, prevTex);
+      configureTexture(gl.TEXTURE0, tex);
 
       const uniformNames = [
         "u_texture",
+        "u_prevTexture",
+        "u_flowEnabled",
+        "u_flowAlpha",
         "u_texSize",
         "u_time",
         "u_rotation",
@@ -663,12 +755,15 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       glRef.current = gl;
       programRef.current = program;
       textureRef.current = tex;
+      prevTextureRef.current = prevTex;
+      hasPrevFrameRef.current = false;
       uniformsRef.current = locMap;
       maxTexSizeRef.current = (gl.getParameter(gl.MAX_TEXTURE_SIZE) as number) || 4096;
       hasUploadedTextureRef.current = false;
       hasCheckedInitialUploadErrRef.current = false;
       lastViewportDimsRef.current = { w: 0, h: 0 };
       if (locMap.u_texture) gl.uniform1i(locMap.u_texture, 0);
+      if (locMap.u_prevTexture) gl.uniform1i(locMap.u_prevTexture, 1);
       setWebglReady(true);
       onWebGLStatusChange?.(true);
       return true;
@@ -699,14 +794,22 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     const gl = glRef.current;
     const canvas = canvasRef.current;
     const program = programRef.current;
-    const tex = textureRef.current;
+    let currTex = textureRef.current;
+    let prevTex = prevTextureRef.current;
     const src = sourceRef.current;
-    if (!gl || !canvas || !program || !tex || !src) return;
+    if (!gl || !canvas || !program || !currTex || !src) return;
     if (!hwAccelRef.current) return;
 
     const s = settingsRef.current;
     const split = splitScreenRef.current;
-    if (areSettingsNeutral(s) && !split.enabled) return;
+    const isVideoSrc = src instanceof HTMLVideoElement;
+    const flowWanted = Boolean(
+      fastFlowEnabledRef.current &&
+        isVideoSrc &&
+        !(src as HTMLVideoElement).paused &&
+        !(src as HTMLVideoElement).ended,
+    );
+    if (areSettingsNeutral(s) && !split.enabled && !flowWanted) return;
 
     if (surfaceBlockedRef.current) return;
 
@@ -736,6 +839,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       canvas.width = naturalW;
       canvas.height = naturalH;
       hasCheckedInitialUploadErrRef.current = false;
+      hasPrevFrameRef.current = false;
     }
 
     if (gl.drawingBufferWidth === 0 || gl.drawingBufferHeight === 0) {
@@ -763,13 +867,13 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       ) {
         needsUpload = true;
       } else if (!vfcActiveRef.current) {
-        // Fallback when requestVideoFrameCallback has not triggered: upload only when media time advances
         if (Math.abs(src.currentTime - lastVideoTimeRef.current) > 0.0001) {
           needsUpload = true;
         }
       }
     }
 
+    const nowPerf = performance.now();
     if (needsUpload) {
       try {
         if (!hasCheckedInitialUploadErrRef.current) {
@@ -777,7 +881,33 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
             // Drain prior GL error state once per media source / resolution
           }
         }
+        if (hasUploadedTextureRef.current && prevTex && isVideoSrc) {
+          // Zero-copy handle swap: previous currTex becomes prevTex (unit 1)
+          const oldCurr = currTex;
+          currTex = prevTex;
+          prevTex = oldCurr;
+          textureRef.current = currTex;
+          prevTextureRef.current = prevTex;
+          hasPrevFrameRef.current = true;
+        }
+
+        if (prevTex) {
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D, prevTex);
+        }
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, currTex);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+
+        if (!hasPrevFrameRef.current && prevTex) {
+          // Initialize prevTex with identical dimensions/content on first upload
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D, prevTex);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, currTex);
+        }
+
         if (!hasCheckedInitialUploadErrRef.current) {
           const texErr = gl.getError();
           hasCheckedInitialUploadErrRef.current = true;
@@ -788,6 +918,16 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
             return;
           }
         }
+
+        if (hasUploadedTextureRef.current && lastFrameUploadPerfRef.current > 0) {
+          const dt = nowPerf - lastFrameUploadPerfRef.current;
+          if (dt > 5 && dt < 220) {
+            const prevSmooth = smoothedSourceIntervalMsRef.current;
+            smoothedSourceIntervalMsRef.current =
+              prevSmooth > 0 ? prevSmooth * 0.72 + dt * 0.28 : dt;
+          }
+        }
+        lastFrameUploadPerfRef.current = nowPerf;
         hasUploadedTextureRef.current = true;
         if (src instanceof HTMLVideoElement) {
           lastVideoTimeRef.current = src.currentTime;
@@ -807,8 +947,17 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       if (u[name] !== null && u[name] !== undefined) gl.uniform1f(u[name], val);
     };
 
+    const flowActiveDraw = Boolean(flowWanted && hasPrevFrameRef.current && prevTex);
+    const intervalMs = Math.max(8, smoothedSourceIntervalMsRef.current || 33.33);
+    const flowAlpha = flowActiveDraw && lastFrameUploadPerfRef.current > 0
+      ? Math.max(0, Math.min(1, (nowPerf - lastFrameUploadPerfRef.current) / intervalMs))
+      : 1.0;
+
+    set1f("u_flowEnabled", flowActiveDraw ? 1.0 : 0.0);
+    set1f("u_flowAlpha", flowAlpha);
+
     if (s.zebraEnabled && s.zebraAnimated) {
-      set1f("u_time", performance.now() * 0.001);
+      set1f("u_time", nowPerf * 0.001);
     }
     set1f("u_rotation", ((rotationRef.current % 360) + 360) % 360);
     set1f("u_bypass", bypassRef.current ? 1.0 : 0.0);
@@ -933,6 +1082,9 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     if (lastMediaKeyRef.current !== mediaKey) {
       lastMediaKeyRef.current = mediaKey;
       hasUploadedTextureRef.current = false;
+      hasPrevFrameRef.current = false;
+      lastFrameUploadPerfRef.current = 0;
+      flowSampleTimesRef.current = [];
       hasCheckedInitialUploadErrRef.current = false;
       lastVideoTimeRef.current = -1;
       lastPresentedFramesRef.current = -1;
@@ -1036,37 +1188,92 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     drawFrame.current(false);
   }, [settings, splitScreen, isOriginalBypass, rotation, shouldRenderCanvas]);
 
-  // Lock WebGL frame rendering 1:1 to decoded video frames via requestVideoFrameCallback
-  // (and fall back to rAF only when rVFC is inactive or animated zebra stripes require per-vsync updates).
+  // Reset FastFlow telemetry whenever Fast Optical Flow is inactive
+  useEffect(() => {
+    const active = Boolean(
+      shouldRenderCanvas && fastFlowEnabled && !isPhoto && isPlaying,
+    );
+    if (!active) {
+      flowSampleTimesRef.current = [];
+      onFastFlowStatsRef.current?.({
+        active: false,
+        outputFps: null,
+        sourceFps: null,
+        error: surfaceBlocked ? "WebGL surface bypassed" : null,
+      });
+    }
+  }, [shouldRenderCanvas, fastFlowEnabled, isPhoto, isPlaying, surfaceBlocked]);
+
+  // Frame upload via requestVideoFrameCallback + high-refresh optical-flow rAF synthesis loop
   useEffect(() => {
     if (!shouldRenderCanvas) return;
     const animatedZebra = Boolean(settings.zebraEnabled && settings.zebraAnimated);
+    const fastFlowActive = Boolean(fastFlowEnabled && !isPhoto && isPlaying);
     const needsAnimationLoop = isPlaying || animatedZebra;
     if (!needsAnimationLoop) return;
 
     let rafId = 0;
     let vfcId: number | null = null;
     let cancelled = false;
+    let lastDrawTs = 0;
     const videoEl = sourceElement instanceof HTMLVideoElement ? sourceElement : null;
     const supportsVfc = Boolean(videoEl && "requestVideoFrameCallback" in videoEl);
     vfcActiveRef.current = false;
 
+    const recordFlowFrameAndEmit = (now: number) => {
+      if (!fastFlowActive) return;
+      const samples = flowSampleTimesRef.current;
+      samples.push(now);
+      const cutoff = now - 750;
+      while (samples.length > 0 && samples[0] < cutoff) {
+        samples.shift();
+      }
+      if (now - lastFlowStatsEmitRef.current >= 260) {
+        lastFlowStatsEmitRef.current = now;
+        let outFps: number | null = null;
+        if (samples.length >= 2) {
+          const span = samples[samples.length - 1] - samples[0];
+          if (span > 40) {
+            outFps = Math.max(1, Math.round(((samples.length - 1) * 1000) / span));
+          }
+        }
+        const srcMs = smoothedSourceIntervalMsRef.current;
+        const srcFps = srcMs > 2 ? Math.max(1, Math.round(1000 / srcMs)) : null;
+        onFastFlowStatsRef.current?.({
+          active: true,
+          outputFps: outFps,
+          sourceFps: srcFps,
+          error: null,
+        });
+      }
+    };
+
     const startRaf = () => {
       if (rafId !== 0 || cancelled) return;
-      const tick = () => {
+      const tick = (now: number) => {
         if (cancelled) return;
-        // Once rVFC is confirmed active during playback and zebra animation isn't needed, stop redundant rAF ticks
-        if (!animatedZebra && vfcActiveRef.current) {
+        // Stop rAF when rVFC handles decoded frames and neither animated zebra nor Fast Optical Flow needs vsync draws
+        if (!animatedZebra && !fastFlowActive && vfcActiveRef.current) {
           rafId = 0;
           return;
         }
+        const targetHz = fastFlowTargetFpsRef.current;
+        if (fastFlowActive && targetHz && targetHz > 0 && targetHz < 240) {
+          const minStepMs = 1000 / targetHz - 1.5;
+          if (lastDrawTs > 0 && now - lastDrawTs < minStepMs) {
+            rafId = requestAnimationFrame(tick);
+            return;
+          }
+        }
+        lastDrawTs = now;
         drawFrame.current(false);
+        recordFlowFrameAndEmit(now);
         rafId = requestAnimationFrame(tick);
       };
       rafId = requestAnimationFrame(tick);
     };
 
-    if (!supportsVfc || animatedZebra || !vfcActiveRef.current) {
+    if (!supportsVfc || animatedZebra || fastFlowActive || !vfcActiveRef.current) {
       startRaf();
     }
 
@@ -1090,7 +1297,16 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
         (videoEl as any).cancelVideoFrameCallback(vfcId);
       }
     };
-  }, [shouldRenderCanvas, isPlaying, settings.zebraEnabled, settings.zebraAnimated, sourceElement]);
+  }, [
+    shouldRenderCanvas,
+    isPlaying,
+    isPhoto,
+    fastFlowEnabled,
+    fastFlowTargetFps,
+    settings.zebraEnabled,
+    settings.zebraAnimated,
+    sourceElement,
+  ]);
 
   const splitBoxRef = useRef<HTMLDivElement | null>(null);
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });

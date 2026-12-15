@@ -25,6 +25,7 @@ import { ensurePictureModesPersisted } from "../videoAdjustments";
 import {
   VideoPerformanceSettings,
   HardwareAccelerationMode,
+  LiquidFlowMethod,
   EnvironmentPerformanceCapabilities,
   LiquidFlowSelfTestResult,
   PERFORMANCE_SETTINGS_EVENT,
@@ -52,6 +53,7 @@ import {
   saveAiVisionConfig,
 } from "../aiVisionUtils";
 import AiVisionSettingsModal from "./AiVisionSettingsModal";
+import { RifeExportPanel } from "./RifeExportModal";
 import React, { useState, useEffect, useMemo, useRef, FormEvent } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -600,8 +602,8 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     id: "ac_liquidflow",
     tabId: "audio_codec",
     tabLabel: "Codec & Audio Settings",
-    title: "LiquidFlow — Optical-Flow Frame Synthesis & Real FPS HUD",
-    keywords: "liquidflow optical flow frame synthesis vulkan gpu index cache clear show real fps render fps video fps monitor 240hz",
+    title: "LiquidFlow — Optical-Flow Frame Synthesis & RIFE Export",
+    keywords: "liquidflow fast optical flow rife vulkan export save video mp4 frame synthesis gpu index cache clear show real fps render fps video fps monitor 240hz",
   },
   {
     id: "ac_fps_smoothing",
@@ -783,6 +785,7 @@ interface SettingsManagerProps {
   albumScrubScale?: number;
   setAlbumScrubScale?: (value: number) => void;
   allVideos?: VideoFile[];
+  activePlayingVideo?: VideoFile | null;
   onOpenDiagnostics?: () => void;
   diagnosticCounts?: { errors: number; warns: number };
   autoCloseLoading?: boolean;
@@ -802,6 +805,7 @@ export default function SettingsManager({
   albumScrubScale = thumbnailScale,
   setAlbumScrubScale,
   allVideos = [],
+  activePlayingVideo = null,
   onOpenDiagnostics,
   diagnosticCounts,
   autoCloseLoading = false,
@@ -7670,10 +7674,10 @@ export default function SettingsManager({
                       </span>
                     </div>
                     <p className="text-xs text-zinc-300 leading-relaxed max-w-3xl pt-1">
-                      LiquidFlow calculates pixel-level motion vectors directly on your GPU to generate intermediate frames between captured frames&mdash;matching your display&apos;s refresh rate (up to 240Hz) for ultra-fluid panning and motion without external plugins or complicated setup.
+                      LiquidFlow calculates pixel-level motion vectors directly on your GPU to generate intermediate frames between captured frames&mdash;matching your display&apos;s refresh rate for smooth motion without external plugins or complicated setup.
                     </p>
                     <p className="text-[11px] text-zinc-500 leading-relaxed pt-0.5">
-                      Synthesized frames are cached locally on disk; rapid motion or fine edges may occasionally show minor artifacts, and higher refresh targets take longer to process.
+                      Synthesized frames are cached locally on disk; fast motion or fine edges may occasionally show minor artifacts, and higher refresh targets, RIFE synthesis, or long clips take longer to process.
                     </p>
                   </div>
                 </div>
@@ -7700,10 +7704,10 @@ export default function SettingsManager({
                     />
                     <div>
                       <span className="text-xs font-semibold text-zinc-100 block">
-                        Enable LiquidFlow
+                        Enable LiquidFlow in Player
                       </span>
                       <span className="text-[11px] text-zinc-400 block mt-0.5 leading-snug">
-                        Synthesizes intermediate frames to disk cache on clip load using your selected target refresh rate and GPU device.
+                        Synthesizes intermediate frames up to your target refresh rate using your active LiquidFlow mode below.
                       </span>
                     </div>
                   </label>
@@ -7723,10 +7727,68 @@ export default function SettingsManager({
                         Show Real FPS (VIDEO, GENERATED &amp; DISPLAY + Live Graph)
                       </span>
                       <span className="text-[11px] text-zinc-400 block mt-0.5 leading-snug">
-                        Displays real decoded video FPS, LiquidFlow generated status, monitor UI refresh (DISPLAY), and a rolling 15-second FPS graph.
+                        Displays real decoded video FPS, active Fast Optical Flow or RIFE synthesis rate, monitor refresh (DISPLAY), and a rolling 15-second graph.
                       </span>
                     </div>
                   </label>
+                </div>
+
+                {/* LiquidFlow Mode Selector: Fast Optical Flow vs RIFE (Vulkan) */}
+                <div className="p-3.5 rounded-xl bg-zinc-950/80 border border-zinc-800 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-zinc-200">
+                      In-Player Synthesis Mode
+                    </span>
+                    <span className="text-[11px] font-mono text-zinc-400">
+                      Switch anytime in Player or Settings
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    {(
+                      [
+                        {
+                          id: "fast" as LiquidFlowMethod,
+                          title: "Fast Optical Flow",
+                          subtitle: "Recommended · Low Latency",
+                          desc: "Prioritizes speed and quick responsiveness in the player for smooth GPU motion synthesis with zero wait time.",
+                        },
+                        {
+                          id: "rife" as LiquidFlowMethod,
+                          title: "RIFE (Vulkan)",
+                          subtitle: "Higher Quality · Pre-Rendered",
+                          desc: "Uses the RIFE v4.6 Vulkan pipeline for higher-quality motion interpolation in the player and standalone video exports.",
+                        },
+                      ] as const
+                    ).map((modeOpt) => {
+                      const active = perfSettings.liquidFlowMethod === modeOpt.id;
+                      return (
+                        <button
+                          key={modeOpt.id}
+                          type="button"
+                          onClick={() => updatePerfSetting({ liquidFlowMethod: modeOpt.id })}
+                          className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
+                            active
+                              ? "bg-blue-600/20 border-blue-500 text-white"
+                              : "bg-zinc-900/70 border-zinc-800 text-zinc-300 hover:border-zinc-700"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold">{modeOpt.title}</span>
+                            <span
+                              className={`text-[10px] font-mono ${
+                                active ? "text-blue-300" : "text-zinc-500"
+                              }`}
+                            >
+                              {modeOpt.subtitle}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-zinc-400 mt-1 leading-snug">
+                            {modeOpt.desc}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* GPU Device Index & Clear LiquidFlow Cache */}
@@ -7896,6 +7958,22 @@ export default function SettingsManager({
                       )}
                     </div>
                   )}
+                </div>
+
+                {/* Standalone RIFE Frame-Interpolated Video Export / Save */}
+                <div className="p-3.5 rounded-xl bg-zinc-950/90 border border-zinc-800 space-y-3">
+                  <div className="border-b border-zinc-800/80 pb-2.5">
+                    <span className="text-xs font-semibold text-zinc-200 block">
+                      Export / Save RIFE Video (Standalone High-FPS MP4)
+                    </span>
+                    <span className="text-[11px] text-zinc-400 block mt-0.5">
+                      Render and save a standalone upgraded-FPS MP4 file using RIFE v4.6 Vulkan frame synthesis and hardware MP4 encoding.
+                    </span>
+                  </div>
+                  <RifeExportPanel
+                    initialVideo={activePlayingVideo || null}
+                    availableVideos={allVideos}
+                  />
                 </div>
               </div>
             </SearchableSettingCard>
@@ -8087,8 +8165,8 @@ export default function SettingsManager({
                     <span className="text-[10px] text-zinc-500 block">LiquidFlow Engine</span>
                     <span className={perfSettings.liquidFlowEnabled ? "text-blue-300" : "text-zinc-400"}>
                       {perfSettings.liquidFlowEnabled
-                        ? `Enabled (GPU ${perfSettings.liquidFlowGpuIndex})`
-                        : "Disabled"}
+                        ? `${perfSettings.liquidFlowMethod === "rife" ? "RIFE (Vulkan)" : "Fast Optical Flow"} · GPU ${perfSettings.liquidFlowGpuIndex}`
+                        : `Disabled (${perfSettings.liquidFlowMethod === "rife" ? "RIFE" : "Fast"} Selected)`}
                     </span>
                   </div>
                   <div>
