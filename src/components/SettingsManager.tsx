@@ -26,6 +26,7 @@ import {
   VideoPerformanceSettings,
   HardwareAccelerationMode,
   EnvironmentPerformanceCapabilities,
+  LiquidFlowSelfTestResult,
   PERFORMANCE_SETTINGS_EVENT,
   PERFORMANCE_CAPABILITIES_EVENT,
   TARGET_FPS_PRESETS,
@@ -34,6 +35,7 @@ import {
   clampCustomFps,
   clampGpuIndex,
   clearLiquidFlowCache,
+  runLiquidFlowSelfTest,
   getStoredDetectedRefreshRateHz,
   getPerformanceSettings,
   savePerformanceSettings,
@@ -1258,6 +1260,8 @@ export default function SettingsManager({
     ok: boolean;
     message: string;
   } | null>(null);
+  const [isRunningRifeSelfTest, setIsRunningRifeSelfTest] = useState<boolean>(false);
+  const [rifeSelfTestResult, setRifeSelfTestResult] = useState<LiquidFlowSelfTestResult | null>(null);
 
   const triggerPerformanceDetection = async (nextSettings?: VideoPerformanceSettings) => {
     setIsProbingPerf(true);
@@ -7716,10 +7720,10 @@ export default function SettingsManager({
                     />
                     <div>
                       <span className="text-xs font-semibold text-zinc-100 block">
-                        Show Real FPS (VIDEO vs. RENDER Telemetry)
+                        Show Real FPS (VIDEO, GENERATED &amp; DISPLAY + Live Graph)
                       </span>
                       <span className="text-[11px] text-zinc-400 block mt-0.5 leading-snug">
-                        Displays live decoded video frame delivery rate alongside compositor render refresh rate over the playback viewport.
+                        Displays real decoded video FPS, LiquidFlow generated status, monitor UI refresh (DISPLAY), and a rolling 15-second FPS graph.
                       </span>
                     </div>
                   </label>
@@ -7809,6 +7813,89 @@ export default function SettingsManager({
                       </div>
                     )}
                   </div>
+                </div>
+
+                {/* RIFE Sidecar Self-Test & Troubleshooter */}
+                <div className="p-3.5 rounded-xl bg-zinc-950/90 border border-zinc-800 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <span className="text-xs font-semibold text-zinc-200 block">
+                        RIFE Vulkan Sidecar Verification &amp; Benchmark
+                      </span>
+                      <span className="text-[11px] text-zinc-400 block mt-0.5">
+                        Verifies FFmpeg, rife-ncnn-vulkan, and the rife-v4.6 model on your selected GPU with a quick 8-frame Vulkan synthesis test.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isRunningRifeSelfTest || !perfCaps?.isDesktopTauri}
+                      onClick={() => {
+                        setIsRunningRifeSelfTest(true);
+                        void runLiquidFlowSelfTest(perfSettings.liquidFlowGpuIndex)
+                          .then((res) => setRifeSelfTestResult(res))
+                          .finally(() => setIsRunningRifeSelfTest(false));
+                      }}
+                      className="px-3.5 py-1.5 rounded-lg bg-blue-600/25 hover:bg-blue-600/40 border border-blue-500/50 text-xs font-semibold text-blue-200 flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isRunningRifeSelfTest ? "animate-spin" : ""}`} />
+                      <span>
+                        {isRunningRifeSelfTest ? "Testing RIFE Vulkan..." : "Run RIFE Sidecar Self-Test"}
+                      </span>
+                    </button>
+                  </div>
+
+                  {rifeSelfTestResult && (
+                    <div
+                      className={`p-3 rounded-lg border text-xs space-y-2 ${
+                        rifeSelfTestResult.ok
+                          ? "bg-emerald-950/25 border-emerald-700/50 text-emerald-200"
+                          : "bg-red-950/25 border-red-800/50 text-red-200"
+                      }`}
+                    >
+                      <div className="font-semibold flex flex-wrap items-center justify-between gap-2">
+                        <span>{rifeSelfTestResult.summary}</span>
+                        <span className="font-mono text-[11px] opacity-80 tabular-nums">
+                          {rifeSelfTestResult.elapsedMs}ms
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-[11px] font-mono pt-1 border-t border-white/10">
+                        <div>
+                          <span className="text-zinc-400 block">FFmpeg Sidecar</span>
+                          <span className={rifeSelfTestResult.ffmpegFound ? "text-emerald-300" : "text-red-300"}>
+                            {rifeSelfTestResult.ffmpegFound ? "Found" : "Missing"}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-zinc-400 block">RIFE Vulkan Binary</span>
+                          <span className={rifeSelfTestResult.rifeFound ? "text-emerald-300" : "text-red-300"}>
+                            {rifeSelfTestResult.rifeFound ? "Found" : "Missing"}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-zinc-400 block">RIFE v4.6 Model</span>
+                          <span className={rifeSelfTestResult.modelFilesOk ? "text-emerald-300" : "text-red-300"}>
+                            {rifeSelfTestResult.modelFilesOk ? "Verified" : "Missing"}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-zinc-400 block">Test Speed / GPU</span>
+                          <span className="text-zinc-100 truncate block" title={rifeSelfTestResult.vulkanDevice}>
+                            {rifeSelfTestResult.synthFps > 0 ? `${rifeSelfTestResult.synthFps} fps` : rifeSelfTestResult.vulkanDevice}
+                          </span>
+                        </div>
+                      </div>
+                      {rifeSelfTestResult.hwEncoders.length > 0 && (
+                        <div className="text-[11px] font-mono text-zinc-300">
+                          MP4 Encoders: {rifeSelfTestResult.hwEncoders.join(", ")}
+                        </div>
+                      )}
+                      {rifeSelfTestResult.logs.length > 0 && (
+                        <pre className="text-[10px] font-mono bg-black/50 border border-white/10 rounded p-2 max-h-28 overflow-auto whitespace-pre-wrap text-zinc-300">
+                          {rifeSelfTestResult.logs.join("\n")}
+                        </pre>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             </SearchableSettingCard>

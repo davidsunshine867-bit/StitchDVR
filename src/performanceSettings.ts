@@ -93,11 +93,32 @@ export interface EnvironmentPerformanceCapabilities {
 export interface InterpolationProgressEvent {
   sourcePath?: string;
   targetFps?: number;
+  sourceFps?: number;
+  durationSec?: number;
   percent?: number;
   progress?: number;
+  framesDone?: number;
+  framesTotal?: number;
+  genFps?: number;
   stage?: string;
   label?: string;
   message?: string;
+}
+
+export interface LiquidFlowSelfTestResult {
+  ok: boolean;
+  ffmpegFound: boolean;
+  ffmpegPath: string;
+  rifeFound: boolean;
+  rifePath: string;
+  modelDir: string;
+  modelFilesOk: boolean;
+  vulkanDevice: string;
+  hwEncoders: string[];
+  synthFps: number;
+  elapsedMs: number;
+  summary: string;
+  logs: string[];
 }
 
 export interface ClearLiquidFlowCacheResult {
@@ -350,6 +371,41 @@ export async function invokeInterpolateClipFps(params: {
   return String(result || "");
 }
 
+export async function invokeCancelLiquidFlowJob(): Promise<void> {
+  if (!isTauriEnvironment()) return;
+  try {
+    await invokeTauriCommand("cancel_liquidflow_job");
+  } catch {
+    // ignore
+  }
+}
+
+export async function runLiquidFlowSelfTest(
+  gpuIndex: number,
+): Promise<LiquidFlowSelfTestResult> {
+  if (!isTauriEnvironment()) {
+    return {
+      ok: false,
+      ffmpegFound: false,
+      ffmpegPath: "Browser mode",
+      rifeFound: false,
+      rifePath: "Browser mode",
+      modelDir: "Unavailable",
+      modelFilesOk: false,
+      vulkanDevice: "Browser Web Build",
+      hwEncoders: [],
+      synthFps: 0,
+      elapsedMs: 0,
+      summary: "Sidecar self-test requires the StitchDVR Windows Desktop App.",
+      logs: ["Not running in Tauri desktop environment."],
+    };
+  }
+  const clampedGpu = clampGpuIndex(gpuIndex, 0);
+  return invokeTauriCommand<LiquidFlowSelfTestResult>("run_liquidflow_self_test", {
+    gpuIndex: clampedGpu,
+  });
+}
+
 export async function clearLiquidFlowCache(): Promise<ClearLiquidFlowCacheResult> {
   if (!isTauriEnvironment()) {
     return {
@@ -358,17 +414,24 @@ export async function clearLiquidFlowCache(): Promise<ClearLiquidFlowCacheResult
     };
   }
   try {
-    const res = await invokeTauriCommand<{
-      deletedFiles?: number;
-      freedBytes?: number;
-      cacheDir?: string;
-    } | null>("clear_interpolated_cache");
-    const deleted = typeof res?.deletedFiles === "number" ? res.deletedFiles : 0;
-    const freedBytes = typeof res?.freedBytes === "number" ? res.freedBytes : 0;
-    const freedMb = (freedBytes / (1024 * 1024)).toFixed(1);
+    const res = await invokeTauriCommand<
+      | string
+      | {
+          deletedFiles?: number;
+          freedBytes?: number;
+          cacheDir?: string;
+        }
+      | null
+    >("clear_interpolated_cache");
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("stitch-liquidflow-cache-cleared"));
     }
+    if (typeof res === "string") {
+      return { ok: true, message: res || "LiquidFlow disk cache cleared." };
+    }
+    const deleted = typeof res?.deletedFiles === "number" ? res.deletedFiles : 0;
+    const freedBytes = typeof res?.freedBytes === "number" ? res.freedBytes : 0;
+    const freedMb = (freedBytes / (1024 * 1024)).toFixed(1);
     return {
       ok: true,
       deletedFiles: deleted,

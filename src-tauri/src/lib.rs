@@ -1,11 +1,12 @@
-﻿use serde::Serialize;
+use serde::Serialize;
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::UNIX_EPOCH;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::{Emitter, Manager};
 
 #[derive(Debug, Clone, Serialize)]
@@ -40,12 +41,47 @@ pub struct NativeMediaEntry {
   pub modified_ms: u64,
 }
 
+static ACTIVE_LIQUIDFLOW_JOB_GEN: AtomicU64 = AtomicU64::new(0);
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct InterpolationProgress {
+  source_path: String,
+  target_fps: u32,
+  source_fps: f64,
+  duration_sec: f64,
   stage: String,
   percent: u8,
+  frames_done: u64,
+  frames_total: u64,
+  gen_fps: f64,
   message: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClearInterpolatedCacheResult {
+  deleted_files: u64,
+  freed_bytes: u64,
+  cache_dir: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LiquidFlowSelfTestResult {
+  ok: bool,
+  ffmpeg_found: bool,
+  ffmpeg_path: String,
+  rife_found: bool,
+  rife_path: String,
+  model_dir: String,
+  model_files_ok: bool,
+  vulkan_device: String,
+  hw_encoders: Vec<String>,
+  synth_fps: f64,
+  elapsed_ms: u64,
+  summary: String,
+  logs: Vec<String>,
 }
 
 fn extension_lower(path: &Path) -> String {
@@ -533,27 +569,59 @@ fn get_desktop_gpu_capabilities() -> DesktopNativeProbeResult {
   }
 }
 
-fn find_rife_model_dir() -> String {
+fn apply_no_window_flags(cmd: &mut Command) {
+  #[cfg(target_os = "windows")]
+  {
+    use std::os::windows::process::CommandExt;
+    cmd.creation_flags(0x08000000);
+  }
+  #[cfg(not(target_os = "windows"))]
+  {
+    let _ = cmd;
+  }
+}
+
+fn find_rife_model_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
   let mut candidates: Vec<PathBuf> = Vec::new();
+  let model_names = ["rife-v4.6", "rife-v4", "rife-v4.15", "rife-v4.14"];
+
+  if let Ok(res_dir) = app.path().resource_dir() {
+    for name in model_names {
+      candidates.push(res_dir.join("binaries").join(name));
+      candidates.push(res_dir.join(name));
+    }
+  }
+
   if let Ok(exe) = std::env::current_exe() {
     if let Some(dir) = exe.parent() {
-      candidates.push(dir.join("rife-v4.6"));
-      candidates.push(dir.join("binaries").join("rife-v4.6"));
-      candidates.push(dir.join("rife-v4"));
-      candidates.push(dir.join("binaries").join("rife-v4"));
+      for name in model_names {
+        candidates.push(dir.join(name));
+        candidates.push(dir.join("binaries").join(name));
+        candidates.push(dir.join("resources").join("binaries").join(name));
+      }
     }
   }
-  candidates.push(PathBuf::from("src-tauri/binaries/rife-v4.6"));
-  candidates.push(PathBuf::from("binaries/rife-v4.6"));
-  candidates.push(PathBuf::from("src-tauri/binaries/rife-v4"));
-  candidates.push(PathBuf::from("binaries/rife-v4"));
 
-  for c in candidates {
-    if c.exists() {
-      return c.to_string_lossy().to_string();
+  for name in model_names {
+    candidates.push(PathBuf::from("src-tauri/binaries").join(name));
+    candidates.push(PathBuf::from("binaries").join(name));
+  }
+
+  for c in &candidates {
+    if c.is_dir() && c.join("flownet.bin").is_file() && c.join("flownet.param").is_file() {
+      return Ok(c.clone());
     }
   }
-  "rife-v4.6".to_string()
+
+  let searched = candidates
+    .iter()
+    .take(8)
+    .map(|p| p.to_string_lossy().to_string())
+    .collect::<Vec<_>>()
+    .join("; ");
+  Err(format!(
+    "RIFE model files (flownet.bin & flownet.param) not found. Searched: {searched}"
+  ))
 }
 
 fn cache_key(source_path: &str, target_fps: u32, gpu_index: u32) -> String {
@@ -563,8 +631,383 @@ fn cache_key(source_path: &str, target_fps: u32, gpu_index: u32) -> String {
   gpu_index.hash(&mut hasher);
   if let Ok(meta) = fs::metadata(source_path) {
     meta.len().hash(&mut hasher);
+    modified_ms_from_meta(&meta).hash(&mut hasher);
   }
   format!("{:x}", hasher.finish())
+}
+
+fn read_log_tail(path: &Path, max_bytes: usize) -> String {
+  let Ok(bytes) = fs::read(path) else {
+    return String::new();
+  };
+  let start = bytes.len().saturating_sub(max_bytes);
+  String::from_utf8_lossy(&bytes[start..]).trim().to_string()
+}
+
+fn parse_hms_seconds(hms: &str) -> Option<f64> {
+  let parts: Vec<&str> = hms.trim().split(':').collect();
+  if parts.len() != 3 {
+    return None;
+  }
+  let h: f64 = parts[0].parse().ok()?;
+  let m: f64 = parts[1].parse().ok()?;
+  let s: f64 = parts[2].parse().ok()?;
+  if h.is_finite() && m.is_finite() && s.is_finite() {
+    Some(h * 3600.0 + m * 60.0 + s)
+  } else {
+    None
+  }
+}
+
+fn probe_video_duration_and_fps(ffmpeg: &Path, source_path: &str) -> (f64, f64) {
+  let mut cmd = Command::new(ffmpeg);
+  cmd.args(["-hide_banner", "-i", source_path]);
+  apply_no_window_flags(&mut cmd);
+
+  let Ok(output) = cmd.output() else {
+    return (0.0, 30.0);
+  };
+  let text = format!(
+    "{}\n{}",
+    String::from_utf8_lossy(&output.stdout),
+    String::from_utf8_lossy(&output.stderr)
+  );
+
+  let mut duration_sec = 0.0f64;
+  let mut source_fps = 30.0f64;
+
+  for line in text.lines() {
+    let trimmed = line.trim();
+    if duration_sec <= 0.0 {
+      if let Some(pos) = trimmed.find("Duration:") {
+        let rest = &trimmed[pos + 9..];
+        let token = rest.split(',').next().unwrap_or("").trim();
+        if let Some(secs) = parse_hms_seconds(token) {
+          if secs > 0.0 {
+            duration_sec = secs;
+          }
+        }
+      }
+    }
+    if trimmed.contains("Video:") {
+      for seg in trimmed.split(',') {
+        let seg_t = seg.trim();
+        if let Some(num_str) = seg_t.strip_suffix(" fps") {
+          if let Ok(val) = num_str.trim().parse::<f64>() {
+            if val >= 1.0 && val <= 240.0 {
+              source_fps = val;
+              break;
+            }
+          }
+        }
+      }
+      if (source_fps - 30.0).abs() < f64::EPSILON {
+        for seg in trimmed.split(',') {
+          let seg_t = seg.trim();
+          if let Some(num_str) = seg_t.strip_suffix(" tbr") {
+            if let Ok(val) = num_str.trim().parse::<f64>() {
+              if val >= 1.0 && val <= 240.0 {
+                source_fps = val;
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  (duration_sec, source_fps)
+}
+
+fn detect_hw_h264_encoders(ffmpeg: &Path) -> Vec<String> {
+  let mut cmd = Command::new(ffmpeg);
+  cmd.args(["-hide_banner", "-encoders"]);
+  apply_no_window_flags(&mut cmd);
+  let Ok(output) = cmd.output() else {
+    return Vec::new();
+  };
+  let stdout = String::from_utf8_lossy(&output.stdout);
+  let mut found = Vec::new();
+  for name in ["h264_nvenc", "h264_amf", "h264_qsv", "libx264"] {
+    if stdout.contains(name) {
+      found.push(name.to_string());
+    }
+  }
+  found
+}
+
+fn emit_interp_progress(
+  app: &tauri::AppHandle,
+  source_path: &str,
+  target_fps: u32,
+  source_fps: f64,
+  duration_sec: f64,
+  stage: &str,
+  percent: u8,
+  frames_done: u64,
+  frames_total: u64,
+  gen_fps: f64,
+  message: String,
+) {
+  let _ = app.emit(
+    "interpolation-progress",
+    InterpolationProgress {
+      source_path: source_path.to_string(),
+      target_fps,
+      source_fps,
+      duration_sec,
+      stage: stage.to_string(),
+      percent,
+      frames_done,
+      frames_total,
+      gen_fps,
+      message,
+    },
+  );
+}
+
+#[tauri::command]
+fn cancel_liquidflow_job() {
+  ACTIVE_LIQUIDFLOW_JOB_GEN.fetch_add(1, Ordering::SeqCst);
+}
+
+#[tauri::command]
+async fn run_liquidflow_self_test(
+  app: tauri::AppHandle,
+  gpu_index: Option<u32>,
+) -> Result<LiquidFlowSelfTestResult, String> {
+  let gpu = gpu_index.unwrap_or(0);
+  let app_clone = app.clone();
+
+  tauri::async_runtime::spawn_blocking(move || {
+    let started = Instant::now();
+    let mut logs: Vec<String> = Vec::new();
+
+    let ffmpeg_opt = find_sidecar_binary(&[
+      "ffmpeg-x86_64-pc-windows-msvc.exe",
+      "ffmpeg.exe",
+      "ffmpeg",
+    ]);
+    let rife_opt = find_sidecar_binary(&[
+      "rife-ncnn-vulkan-x86_64-pc-windows-msvc.exe",
+      "rife-ncnn-vulkan.exe",
+      "rife-ncnn-vulkan",
+    ]);
+
+    let ffmpeg_found = ffmpeg_opt.is_some();
+    let ffmpeg_path_str = ffmpeg_opt
+      .as_ref()
+      .map(|p| p.to_string_lossy().to_string())
+      .unwrap_or_else(|| "Not found".into());
+    logs.push(format!("FFmpeg binary: {ffmpeg_path_str}"));
+
+    let rife_found = rife_opt.is_some();
+    let rife_path_str = rife_opt
+      .as_ref()
+      .map(|p| p.to_string_lossy().to_string())
+      .unwrap_or_else(|| "Not found".into());
+    logs.push(format!("RIFE Vulkan binary: {rife_path_str}"));
+
+    let model_res = find_rife_model_dir(&app_clone);
+    let (model_dir_str, model_files_ok) = match &model_res {
+      Ok(dir) => (dir.to_string_lossy().to_string(), true),
+      Err(err) => {
+        logs.push(format!("Model check FAILED: {err}"));
+        (err.clone(), false)
+      }
+    };
+    if model_files_ok {
+      logs.push(format!("RIFE model verified: {model_dir_str}"));
+    }
+
+    let hw_encoders = ffmpeg_opt
+      .as_ref()
+      .map(|f| detect_hw_h264_encoders(f))
+      .unwrap_or_default();
+    if !hw_encoders.is_empty() {
+      logs.push(format!("Available H.264 encoders: {}", hw_encoders.join(", ")));
+    }
+
+    let Some(ffmpeg) = ffmpeg_opt else {
+      return Ok(LiquidFlowSelfTestResult {
+        ok: false,
+        ffmpeg_found,
+        ffmpeg_path: ffmpeg_path_str,
+        rife_found,
+        rife_path: rife_path_str,
+        model_dir: model_dir_str,
+        model_files_ok,
+        vulkan_device: "Unavailable".into(),
+        hw_encoders,
+        synth_fps: 0.0,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        summary: "FFmpeg sidecar binary is missing from this desktop build.".into(),
+        logs,
+      });
+    };
+
+    let Some(rife) = rife_opt else {
+      return Ok(LiquidFlowSelfTestResult {
+        ok: false,
+        ffmpeg_found,
+        ffmpeg_path: ffmpeg_path_str,
+        rife_found,
+        rife_path: rife_path_str,
+        model_dir: model_dir_str,
+        model_files_ok,
+        vulkan_device: "Unavailable".into(),
+        hw_encoders,
+        synth_fps: 0.0,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        summary: "rife-ncnn-vulkan sidecar binary is missing from this desktop build.".into(),
+        logs,
+      });
+    };
+
+    if !model_files_ok {
+      return Ok(LiquidFlowSelfTestResult {
+        ok: false,
+        ffmpeg_found,
+        ffmpeg_path: ffmpeg_path_str,
+        rife_found,
+        rife_path: rife_path_str,
+        model_dir: model_dir_str,
+        model_files_ok,
+        vulkan_device: "Unknown (Model missing)".into(),
+        hw_encoders,
+        synth_fps: 0.0,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        summary: "RIFE model folder (rife-v4.6 with flownet.bin & flownet.param) could not be found.".into(),
+        logs,
+      });
+    }
+
+    let cache_root = app_clone
+      .path()
+      .app_cache_dir()
+      .map_err(|e| format!("Failed to resolve app cache dir: {e}"))?
+      .join("rife_selftest");
+    let _ = fs::remove_dir_all(&cache_root);
+    let in_dir = cache_root.join("in");
+    let out_dir = cache_root.join("out");
+    fs::create_dir_all(&in_dir).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
+
+    // Generate 4 synthetic test frames at 640x360 with moving testsrc2 pattern
+    let mut gen_cmd = Command::new(&ffmpeg);
+    gen_cmd.args([
+      "-y",
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=640x360:rate=30:duration=0.14",
+      "-qscale:v",
+      "2",
+      &in_dir.join("frame_%08d.jpg").to_string_lossy().to_string(),
+    ]);
+    apply_no_window_flags(&mut gen_cmd);
+    let gen_out = gen_cmd.output().map_err(|e| format!("Failed to launch FFmpeg test: {e}"))?;
+    if !gen_out.status.success() {
+      let err_txt = String::from_utf8_lossy(&gen_out.stderr).trim().to_string();
+      logs.push(format!("FFmpeg frame gen failed: {err_txt}"));
+      let _ = fs::remove_dir_all(&cache_root);
+      return Ok(LiquidFlowSelfTestResult {
+        ok: false,
+        ffmpeg_found,
+        ffmpeg_path: ffmpeg_path_str,
+        rife_found,
+        rife_path: rife_path_str,
+        model_dir: model_dir_str,
+        model_files_ok,
+        vulkan_device: "Not tested".into(),
+        hw_encoders,
+        synth_fps: 0.0,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        summary: format!("FFmpeg test failed: {err_txt}"),
+        logs,
+      });
+    }
+
+    let rife_started = Instant::now();
+    let mut rife_cmd = Command::new(&rife);
+    rife_cmd.args([
+      "-i",
+      &in_dir.to_string_lossy().to_string(),
+      "-o",
+      &out_dir.to_string_lossy().to_string(),
+      "-n",
+      "8",
+      "-m",
+      &model_dir_str,
+      "-g",
+      &gpu.to_string(),
+    ]);
+    apply_no_window_flags(&mut rife_cmd);
+
+    let rife_out = rife_cmd.output().map_err(|e| format!("Failed to launch RIFE test: {e}"))?;
+    let rife_elapsed_sec = rife_started.elapsed().as_secs_f64().max(0.01);
+    let rife_stderr = format!(
+      "{}\n{}",
+      String::from_utf8_lossy(&rife_out.stdout),
+      String::from_utf8_lossy(&rife_out.stderr)
+    );
+    let mut vulkan_device = String::new();
+    for line in rife_stderr.lines() {
+      let trimmed = line.trim();
+      if !trimmed.is_empty() {
+        logs.push(format!("[RIFE] {trimmed}"));
+        if vulkan_device.is_empty() && (trimmed.starts_with('[') || trimmed.to_ascii_lowercase().contains("vulkan")) {
+          vulkan_device = trimmed.to_string();
+        }
+      }
+    }
+    if vulkan_device.is_empty() {
+      vulkan_device = format!("Vulkan GPU index {gpu}");
+    }
+
+    let produced = fs::read_dir(&out_dir).map(|rd| rd.count() as u64).unwrap_or(0);
+    let _ = fs::remove_dir_all(&cache_root);
+
+    let ok = rife_out.status.success() && produced >= 4;
+    let synth_fps = if ok {
+      ((produced as f64) / rife_elapsed_sec * 10.0).round() / 10.0
+    } else {
+      0.0
+    };
+    let summary = if ok {
+      format!(
+        "RIFE Vulkan sidecar passed on GPU {gpu}: synthesized {produced} test frames in {:.2}s ({synth_fps:.1} frames/sec).",
+        rife_elapsed_sec
+      )
+    } else {
+      format!(
+        "RIFE Vulkan self-test failed (exit={:?}, produced={produced} frames). Check Vulkan driver or GPU index.",
+        rife_out.status.code()
+      )
+    };
+
+    Ok(LiquidFlowSelfTestResult {
+      ok,
+      ffmpeg_found,
+      ffmpeg_path: ffmpeg_path_str,
+      rife_found,
+      rife_path: rife_path_str,
+      model_dir: model_dir_str,
+      model_files_ok,
+      vulkan_device,
+      hw_encoders,
+      synth_fps,
+      elapsed_ms: started.elapsed().as_millis() as u64,
+      summary,
+      logs,
+    })
+  })
+  .await
+  .map_err(|e| format!("Self-test worker failed: {e}"))?
 }
 
 #[tauri::command]
@@ -581,194 +1024,502 @@ async fn interpolate_clip_fps(
     return Err(format!("Source video not found: {source_path}"));
   }
 
-  let cache_root = app
-    .path()
-    .app_cache_dir()
-    .map_err(|e| format!("Failed to resolve app cache dir: {e}"))?
-    .join("rife_interpolated");
-  fs::create_dir_all(&cache_root).map_err(|e| format!("Failed to create cache dir: {e}"))?;
+  let job_gen = ACTIVE_LIQUIDFLOW_JOB_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+  let app_clone = app.clone();
 
-  let key = cache_key(&source_path, target_fps, gpu);
-  let out_mp4 = cache_root.join(format!("{key}_{target_fps}fps.mp4"));
-  if out_mp4.exists() {
-    let _ = app.emit(
-      "interpolation-progress",
-      InterpolationProgress {
-        stage: "cached".into(),
-        percent: 100,
-        message: "Loaded interpolated clip from cache".into(),
-      },
+  tauri::async_runtime::spawn_blocking(move || {
+    let cache_root = app_clone
+      .path()
+      .app_cache_dir()
+      .map_err(|e| format!("Failed to resolve app cache dir: {e}"))?
+      .join("rife_interpolated");
+    fs::create_dir_all(&cache_root).map_err(|e| format!("Failed to create cache dir: {e}"))?;
+
+    let key = cache_key(&source_path, target_fps, gpu);
+    let out_mp4 = cache_root.join(format!("{key}_{target_fps}fps.mp4"));
+    if out_mp4.is_file() && out_mp4.metadata().map(|m| m.len() > 1024).unwrap_or(false) {
+      emit_interp_progress(
+        &app_clone,
+        &source_path,
+        target_fps,
+        0.0,
+        0.0,
+        "cached",
+        100,
+        0,
+        0,
+        target_fps as f64,
+        "Loaded synthesized clip from disk cache".into(),
+      );
+      return Ok(out_mp4.to_string_lossy().to_string());
+    }
+
+    let ffmpeg = find_sidecar_binary(&[
+      "ffmpeg-x86_64-pc-windows-msvc.exe",
+      "ffmpeg.exe",
+      "ffmpeg",
+    ])
+    .ok_or_else(|| "Could not locate ffmpeg sidecar binary.".to_string())?;
+
+    let rife = find_sidecar_binary(&[
+      "rife-ncnn-vulkan-x86_64-pc-windows-msvc.exe",
+      "rife-ncnn-vulkan.exe",
+      "rife-ncnn-vulkan",
+    ])
+    .ok_or_else(|| "Could not locate rife-ncnn-vulkan sidecar binary.".to_string())?;
+
+    let model_dir = find_rife_model_dir(&app_clone)?;
+    let model_dir_str = model_dir.to_string_lossy().to_string();
+
+    let (duration_sec, source_fps) = probe_video_duration_and_fps(&ffmpeg, &source_path);
+    if (target_fps as f64) <= source_fps + 0.5 {
+      return Err(format!(
+        "Native playback active: source ({source_fps:.1} FPS) already matches target ({target_fps} Hz)."
+      ));
+    }
+
+    let expected_in_frames = if duration_sec > 0.0 {
+      (duration_sec * source_fps).round().max(1.0) as u64
+    } else {
+      0
+    };
+
+    let work_dir = cache_root.join(format!("work_{key}_{job_gen}"));
+    let in_frames = work_dir.join("in_frames");
+    let out_frames = work_dir.join("out_frames");
+    fs::create_dir_all(&in_frames).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&out_frames).map_err(|e| e.to_string())?;
+
+    let long_clip_note = if duration_sec > 180.0 {
+      let mins = (duration_sec / 60.0).floor() as u64;
+      let secs = (duration_sec % 60.0).round() as u64;
+      format!("Long video ({mins}m {secs:02}s) · ")
+    } else {
+      String::new()
+    };
+
+    emit_interp_progress(
+      &app_clone,
+      &source_path,
+      target_fps,
+      source_fps,
+      duration_sec,
+      "extract",
+      4,
+      0,
+      expected_in_frames,
+      0.0,
+      format!("{long_clip_note}Extracting source frames with FFmpeg..."),
     );
-    return Ok(out_mp4.to_string_lossy().to_string());
-  }
 
-  let ffmpeg = find_sidecar_binary(&[
-    "ffmpeg-x86_64-pc-windows-msvc.exe",
-    "ffmpeg.exe",
-    "ffmpeg",
-  ])
-  .ok_or_else(|| "Could not locate ffmpeg sidecar binary.".to_string())?;
+    // Extract as fast high-quality JPEGs so extraction & disk cache stay ~8x faster than PNGs
+    let extract_log = work_dir.join("extract.log");
+    let extract_stderr = fs::File::create(&extract_log).map_err(|e| e.to_string())?;
+    let mut extract_cmd = Command::new(&ffmpeg);
+    extract_cmd
+      .args([
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "warning",
+        "-i",
+        &source_path,
+        "-qscale:v",
+        "2",
+        &in_frames.join("frame_%08d.jpg").to_string_lossy().to_string(),
+      ])
+      .stdout(Stdio::null())
+      .stderr(Stdio::from(extract_stderr));
+    apply_no_window_flags(&mut extract_cmd);
 
-  let rife = find_sidecar_binary(&[
-    "rife-ncnn-vulkan-x86_64-pc-windows-msvc.exe",
-    "rife-ncnn-vulkan.exe",
-    "rife-ncnn-vulkan",
-  ])
-  .ok_or_else(|| "Could not locate rife-ncnn-vulkan sidecar binary.".to_string())?;
+    let mut extract_child = extract_cmd
+      .spawn()
+      .map_err(|e| format!("Failed to run FFmpeg frame extraction: {e}"))?;
 
-  let model_dir = find_rife_model_dir();
+    let extract_start = Instant::now();
+    let extract_status = loop {
+      if job_gen != ACTIVE_LIQUIDFLOW_JOB_GEN.load(Ordering::SeqCst) {
+        let _ = extract_child.kill();
+        let _ = extract_child.wait();
+        let _ = fs::remove_dir_all(&work_dir);
+        return Err("LiquidFlow synthesis cancelled.".into());
+      }
+      match extract_child.try_wait() {
+        Ok(Some(status)) => break status,
+        Ok(None) => {
+          let extracted_now = fs::read_dir(&in_frames).map(|rd| rd.count() as u64).unwrap_or(0);
+          let elapsed = extract_start.elapsed().as_secs_f64().max(0.25);
+          let ext_fps = (extracted_now as f64) / elapsed;
+          let pct = if expected_in_frames > 0 {
+            let frac = (extracted_now as f64 / expected_in_frames as f64).clamp(0.0, 1.0);
+            (5.0 + frac * 30.0).round() as u8
+          } else {
+            15
+          };
+          let count_label = if expected_in_frames > 0 {
+            format!("{extracted_now} / {expected_in_frames}")
+          } else {
+            format!("{extracted_now}")
+          };
+          emit_interp_progress(
+            &app_clone,
+            &source_path,
+            target_fps,
+            source_fps,
+            duration_sec,
+            "extract",
+            pct,
+            extracted_now,
+            expected_in_frames,
+            ext_fps,
+            format!("{long_clip_note}Extracting frames ({count_label}) · {ext_fps:.0} fps"),
+          );
+          std::thread::sleep(Duration::from_millis(300));
+        }
+        Err(e) => {
+          let _ = extract_child.kill();
+          let _ = fs::remove_dir_all(&work_dir);
+          return Err(format!("FFmpeg frame extraction watcher failed: {e}"));
+        }
+      }
+    };
 
-  let work_dir = cache_root.join(format!("work_{key}"));
-  let in_frames = work_dir.join("in_frames");
-  let out_frames = work_dir.join("out_frames");
-  fs::create_dir_all(&in_frames).map_err(|e| e.to_string())?;
-  fs::create_dir_all(&out_frames).map_err(|e| e.to_string())?;
+    if !extract_status.success() {
+      let err_tail = read_log_tail(&extract_log, 600);
+      let _ = fs::remove_dir_all(&work_dir);
+      return Err(if err_tail.is_empty() {
+        "FFmpeg failed to extract frames from source video.".into()
+      } else {
+        format!("FFmpeg extract error: {err_tail}")
+      });
+    }
 
-  let _ = app.emit(
-    "interpolation-progress",
-    InterpolationProgress {
-      stage: "extract".into(),
-      percent: 15,
-      message: "Extracting source frames with FFmpeg...".into(),
-    },
-  );
+    let input_count = fs::read_dir(&in_frames)
+      .map_err(|e| e.to_string())?
+      .count() as u64;
+    if input_count == 0 {
+      let _ = fs::remove_dir_all(&work_dir);
+      return Err("FFmpeg extracted 0 frames from source video.".into());
+    }
 
-  let mut extract_cmd = Command::new(&ffmpeg);
-  extract_cmd.args([
-    "-y",
-    "-i",
-    &source_path,
-    "-qscale:v",
-    "2",
-    in_frames.join("frame_%08d.png").to_str().unwrap(),
-  ]);
-  #[cfg(target_os = "windows")]
-  {
-    use std::os::windows::process::CommandExt;
-    extract_cmd.creation_flags(0x08000000);
-  }
-  let extract_status = extract_cmd
-    .status()
-    .map_err(|e| format!("Failed to run FFmpeg frame extraction: {e}"))?;
+    // Match exact target FPS ratio so audio & video duration stay 100% locked
+    let ratio = (target_fps as f64) / source_fps.max(1.0);
+    let total_target_frames = ((input_count as f64) * ratio)
+      .round()
+      .max(input_count as f64) as u64;
+    let mux_fps = ((total_target_frames as f64) / (input_count as f64)) * source_fps;
 
-  if !extract_status.success() {
+    emit_interp_progress(
+      &app_clone,
+      &source_path,
+      target_fps,
+      source_fps,
+      duration_sec,
+      "interpolate",
+      36,
+      0,
+      total_target_frames,
+      0.0,
+      format!("Starting RIFE Vulkan synthesis (GPU {gpu}: {input_count} -> {total_target_frames} frames)..."),
+    );
+
+    let rife_log = work_dir.join("rife.log");
+    let rife_stderr = fs::File::create(&rife_log).map_err(|e| e.to_string())?;
+    let mut rife_cmd = Command::new(&rife);
+    rife_cmd
+      .args([
+        "-i",
+        &in_frames.to_string_lossy().to_string(),
+        "-o",
+        &out_frames.to_string_lossy().to_string(),
+        "-n",
+        &total_target_frames.to_string(),
+        "-m",
+        &model_dir_str,
+        "-g",
+        &gpu.to_string(),
+      ])
+      .stdout(Stdio::null())
+      .stderr(Stdio::from(rife_stderr));
+    apply_no_window_flags(&mut rife_cmd);
+
+    let mut rife_child = rife_cmd
+      .spawn()
+      .map_err(|e| format!("Failed to run rife-ncnn-vulkan: {e}"))?;
+
+    let rife_start = Instant::now();
+    let rife_status = loop {
+      if job_gen != ACTIVE_LIQUIDFLOW_JOB_GEN.load(Ordering::SeqCst) {
+        let _ = rife_child.kill();
+        let _ = rife_child.wait();
+        let _ = fs::remove_dir_all(&work_dir);
+        return Err("LiquidFlow synthesis cancelled.".into());
+      }
+      match rife_child.try_wait() {
+        Ok(Some(status)) => break status,
+        Ok(None) => {
+          let out_now = fs::read_dir(&out_frames).map(|rd| rd.count() as u64).unwrap_or(0);
+          let elapsed = rife_start.elapsed().as_secs_f64().max(0.25);
+          let gen_fps = (out_now as f64) / elapsed;
+          let frac = (out_now as f64 / total_target_frames.max(1) as f64).clamp(0.0, 1.0);
+          let pct = (36.0 + frac * 49.0).round() as u8;
+          emit_interp_progress(
+            &app_clone,
+            &source_path,
+            target_fps,
+            source_fps,
+            duration_sec,
+            "interpolate",
+            pct,
+            out_now,
+            total_target_frames,
+            gen_fps,
+            format!("RIFE GPU {gpu}: {out_now} / {total_target_frames} frames ({gen_fps:.1} fps gen)"),
+          );
+          std::thread::sleep(Duration::from_millis(300));
+        }
+        Err(e) => {
+          let _ = rife_child.kill();
+          let _ = fs::remove_dir_all(&work_dir);
+          return Err(format!("RIFE watcher failed: {e}"));
+        }
+      }
+    };
+
+    // Free extracted source frames immediately to reclaim disk space before mux
+    let _ = fs::remove_dir_all(&in_frames);
+
+    if !rife_status.success() {
+      let err_tail = read_log_tail(&rife_log, 600);
+      let _ = fs::remove_dir_all(&work_dir);
+      return Err(if err_tail.is_empty() {
+        "rife-ncnn-vulkan exited with a non-zero status.".into()
+      } else {
+        format!("RIFE error: {err_tail}")
+      });
+    }
+
+    let produced_frames = fs::read_dir(&out_frames).map(|rd| rd.count() as u64).unwrap_or(0);
+    let rife_avg_fps = (produced_frames as f64) / rife_start.elapsed().as_secs_f64().max(0.05);
+
+    emit_interp_progress(
+      &app_clone,
+      &source_path,
+      target_fps,
+      source_fps,
+      duration_sec,
+      "encode",
+      86,
+      produced_frames,
+      total_target_frames,
+      rife_avg_fps,
+      format!("Encoding {target_fps}Hz MP4 ({produced_frames} frames)..."),
+    );
+
+    let temp_mp4 = work_dir.join("mux_temp.mp4");
+    let encoders = detect_hw_h264_encoders(&ffmpeg);
+    let preferred_enc = if encoders.iter().any(|e| e == "h264_nvenc") {
+      "h264_nvenc"
+    } else if encoders.iter().any(|e| e == "h264_amf") {
+      "h264_amf"
+    } else if encoders.iter().any(|e| e == "h264_qsv") {
+      "h264_qsv"
+    } else {
+      "libx264"
+    };
+
+    let run_mux = |encoder_name: &str| -> Result<(), String> {
+      let _ = fs::remove_file(&temp_mp4);
+      let mux_log = work_dir.join("mux.log");
+      let mux_stderr = fs::File::create(&mux_log).map_err(|e| e.to_string())?;
+      let mux_fps_str = format!("{mux_fps:.3}");
+      let out_pattern = out_frames.join("%08d.png").to_string_lossy().to_string();
+      let temp_mp4_str = temp_mp4.to_string_lossy().to_string();
+
+      let mut args: Vec<String> = vec![
+        "-y".into(),
+        "-hide_banner".into(),
+        "-loglevel".into(),
+        "warning".into(),
+        "-framerate".into(),
+        mux_fps_str,
+        "-i".into(),
+        out_pattern,
+        "-i".into(),
+        source_path.clone(),
+        "-map".into(),
+        "0:v:0".into(),
+        "-map".into(),
+        "1:a?".into(),
+        "-c:v".into(),
+        encoder_name.into(),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+      ];
+
+      match encoder_name {
+        "h264_nvenc" => {
+          args.extend(["-preset".into(), "p4".into(), "-cq".into(), "18".into()]);
+        }
+        "h264_amf" => {
+          args.extend(["-quality".into(), "balanced".into()]);
+        }
+        "h264_qsv" => {
+          args.extend(["-preset".into(), "fast".into()]);
+        }
+        _ => {
+          args.extend(["-preset".into(), "fast".into(), "-crf".into(), "18".into()]);
+        }
+      }
+
+      args.extend([
+        "-c:a".into(),
+        "aac".into(),
+        "-movflags".into(),
+        "+faststart".into(),
+        "-shortest".into(),
+        temp_mp4_str,
+      ]);
+
+      let mut mux_cmd = Command::new(&ffmpeg);
+      mux_cmd
+        .args(&args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(mux_stderr));
+      apply_no_window_flags(&mut mux_cmd);
+
+      let mut mux_child = mux_cmd
+        .spawn()
+        .map_err(|e| format!("Failed to encode final MP4 with FFmpeg ({encoder_name}): {e}"))?;
+
+      let mut pulse = 0u8;
+      let mux_status = loop {
+        if job_gen != ACTIVE_LIQUIDFLOW_JOB_GEN.load(Ordering::SeqCst) {
+          let _ = mux_child.kill();
+          let _ = mux_child.wait();
+          return Err("LiquidFlow synthesis cancelled.".into());
+        }
+        match mux_child.try_wait() {
+          Ok(Some(status)) => break status,
+          Ok(None) => {
+            pulse = (pulse + 1).min(12);
+            emit_interp_progress(
+              &app_clone,
+              &source_path,
+              target_fps,
+              source_fps,
+              duration_sec,
+              "encode",
+              (86 + pulse).min(98),
+              produced_frames,
+              total_target_frames,
+              rife_avg_fps,
+              format!("Encoding {target_fps}Hz MP4 ({encoder_name})..."),
+            );
+            std::thread::sleep(Duration::from_millis(350));
+          }
+          Err(e) => {
+            let _ = mux_child.kill();
+            return Err(format!("FFmpeg encode watcher failed: {e}"));
+          }
+        }
+      };
+
+      if !mux_status.success() {
+        let err_tail = read_log_tail(&mux_log, 600);
+        return Err(if err_tail.is_empty() {
+          format!("FFmpeg ({encoder_name}) failed to encode interpolated video.")
+        } else {
+          format!("FFmpeg ({encoder_name}) error: {err_tail}")
+        });
+      }
+      Ok(())
+    };
+
+    let mut mux_res = run_mux(preferred_enc);
+    if mux_res.is_err() && preferred_enc != "libx264" && job_gen == ACTIVE_LIQUIDFLOW_JOB_GEN.load(Ordering::SeqCst) {
+      emit_interp_progress(
+        &app_clone,
+        &source_path,
+        target_fps,
+        source_fps,
+        duration_sec,
+        "encode",
+        88,
+        produced_frames,
+        total_target_frames,
+        rife_avg_fps,
+        "Retrying MP4 encode with libx264 fallback...".into(),
+      );
+      mux_res = run_mux("libx264");
+    }
+
+    if let Err(err) = mux_res {
+      let _ = fs::remove_dir_all(&work_dir);
+      return Err(err);
+    }
+
+    if let Err(e) = fs::rename(&temp_mp4, &out_mp4) {
+      // Fallback copy across filesystems if needed
+      fs::copy(&temp_mp4, &out_mp4)
+        .map_err(|copy_err| format!("Failed to save synthesized MP4 ({e} / {copy_err})"))?;
+    }
     let _ = fs::remove_dir_all(&work_dir);
-    return Err("FFmpeg failed to extract frames from source video.".into());
-  }
 
-  let input_count = fs::read_dir(&in_frames)
-    .map_err(|e| e.to_string())?
-    .count() as u64;
-  let total_target_frames = ((input_count.max(1) as f64) * 2.0).ceil() as u64;
+    emit_interp_progress(
+      &app_clone,
+      &source_path,
+      target_fps,
+      source_fps,
+      duration_sec,
+      "done",
+      100,
+      produced_frames,
+      total_target_frames,
+      rife_avg_fps,
+      format!("LiquidFlow ready ({target_fps}Hz · avg RIFE {rife_avg_fps:.1} fps)"),
+    );
 
-  let _ = app.emit(
-    "interpolation-progress",
-    InterpolationProgress {
-      stage: "interpolate".into(),
-      percent: 45,
-      message: format!("Running RIFE Vulkan interpolation (GPU {gpu})..."),
-    },
-  );
-
-  let mut rife_cmd = Command::new(&rife);
-  rife_cmd.args([
-    "-i",
-    in_frames.to_str().unwrap(),
-    "-o",
-    out_frames.to_str().unwrap(),
-    "-n",
-    &total_target_frames.to_string(),
-    "-m",
-    &model_dir,
-    "-g",
-    &gpu.to_string(),
-  ]);
-  #[cfg(target_os = "windows")]
-  {
-    use std::os::windows::process::CommandExt;
-    rife_cmd.creation_flags(0x08000000);
-  }
-  let rife_status = rife_cmd
-    .status()
-    .map_err(|e| format!("Failed to run rife-ncnn-vulkan: {e}"))?;
-
-  if !rife_status.success() {
-    let _ = fs::remove_dir_all(&work_dir);
-    return Err("rife-ncnn-vulkan exited with a non-zero status.".into());
-  }
-
-  let _ = app.emit(
-    "interpolation-progress",
-    InterpolationProgress {
-      stage: "encode".into(),
-      percent: 80,
-      message: format!("Muxing {target_fps} FPS MP4 with FFmpeg..."),
-    },
-  );
-
-  let mut mux_cmd = Command::new(&ffmpeg);
-  mux_cmd.args([
-    "-y",
-    "-framerate",
-    &target_fps.to_string(),
-    "-i",
-    out_frames.join("%08d.png").to_str().unwrap(),
-    "-i",
-    &source_path,
-    "-map",
-    "0:v:0",
-    "-map",
-    "1:a?",
-    "-c:v",
-    "libx264",
-    "-pix_fmt",
-    "yuv420p",
-    "-preset",
-    "fast",
-    "-c:a",
-    "aac",
-    "-shortest",
-    out_mp4.to_str().unwrap(),
-  ]);
-  #[cfg(target_os = "windows")]
-  {
-    use std::os::windows::process::CommandExt;
-    mux_cmd.creation_flags(0x08000000);
-  }
-  let mux_status = mux_cmd
-    .status()
-    .map_err(|e| format!("Failed to encode final MP4 with FFmpeg: {e}"))?;
-
-  let _ = fs::remove_dir_all(&work_dir);
-
-  if !mux_status.success() {
-    return Err("FFmpeg failed to encode interpolated video.".into());
-  }
-
-  let _ = app.emit(
-    "interpolation-progress",
-    InterpolationProgress {
-      stage: "done".into(),
-      percent: 100,
-      message: "Interpolation complete".into(),
-    },
-  );
-
-  Ok(out_mp4.to_string_lossy().to_string())
+    Ok(out_mp4.to_string_lossy().to_string())
+  })
+  .await
+  .map_err(|e| format!("LiquidFlow background worker failed: {e}"))?
 }
 
 #[tauri::command]
-async fn clear_interpolated_cache(app: tauri::AppHandle) -> Result<String, String> {
+async fn clear_interpolated_cache(app: tauri::AppHandle) -> Result<ClearInterpolatedCacheResult, String> {
   let cache_root = app
     .path()
     .app_cache_dir()
     .map_err(|e| format!("Failed to resolve app cache dir: {e}"))?
     .join("rife_interpolated");
+
+  let mut deleted_files: u64 = 0;
+  let mut freed_bytes: u64 = 0;
+
   if cache_root.exists() {
-    fs::remove_dir_all(&cache_root)
-      .map_err(|e| format!("Failed to clear cache dir: {e}"))?;
+    if let Ok(entries) = fs::read_dir(&cache_root) {
+      for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file() {
+          let sz = entry.metadata().map(|m| m.len()).unwrap_or(0);
+          if fs::remove_file(&p).is_ok() {
+            deleted_files += 1;
+            freed_bytes += sz;
+          }
+        } else if p.is_dir() {
+          let _ = fs::remove_dir_all(&p);
+          deleted_files += 1;
+        }
+      }
+    }
   }
-  Ok("Cleared interpolated clip cache.".into())
+
+  Ok(ClearInterpolatedCacheResult {
+    deleted_files,
+    freed_bytes,
+    cache_dir: cache_root.to_string_lossy().to_string(),
+  })
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -784,6 +1535,8 @@ pub fn run() {
       set_desktop_gpu_mode,
       get_desktop_gpu_capabilities,
       interpolate_clip_fps,
+      cancel_liquidflow_job,
+      run_liquidflow_self_test,
       clear_interpolated_cache
     ])
     .setup(|app| {
