@@ -194,7 +194,7 @@ export const RealFpsTelemetryHud: React.FC<RealFpsTelemetryHudProps> = ({
           return;
         }
         const sinceLast = performance.now() - lastVideoFrameTimeRef.current;
-        if (lastVideoFrameTimeRef.current === 0 || sinceLast > 750) {
+        if (lastVideoFrameTimeRef.current === 0 || sinceLast > 1200) {
           latestVideoFpsRef.current = null;
           setVideoFpsNum(null);
           setVideoFpsText("--");

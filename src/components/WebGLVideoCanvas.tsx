@@ -875,13 +875,19 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
 
     const nowPerf = performance.now();
     if (needsUpload) {
+      const isSameMediaFrame =
+        hasUploadedTextureRef.current &&
+        isVideoSrc &&
+        ((presentedFrames !== undefined && presentedFrames === lastPresentedFramesRef.current) ||
+          (presentedFrames === undefined &&
+            Math.abs((src as HTMLVideoElement).currentTime - lastVideoTimeRef.current) <= 0.0001));
       try {
         if (!hasCheckedInitialUploadErrRef.current) {
           while (gl.getError() !== gl.NO_ERROR) {
             // Drain prior GL error state once per media source / resolution
           }
         }
-        if (hasUploadedTextureRef.current && prevTex && isVideoSrc) {
+        if (hasUploadedTextureRef.current && prevTex && isVideoSrc && !isSameMediaFrame) {
           // Zero-copy handle swap: previous currTex becomes prevTex (unit 1)
           const oldCurr = currTex;
           currTex = prevTex;
@@ -919,7 +925,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
           }
         }
 
-        if (hasUploadedTextureRef.current && lastFrameUploadPerfRef.current > 0) {
+        if (hasUploadedTextureRef.current && lastFrameUploadPerfRef.current > 0 && !isSameMediaFrame) {
           const dt = nowPerf - lastFrameUploadPerfRef.current;
           if (dt > 5 && dt < 220) {
             const prevSmooth = smoothedSourceIntervalMsRef.current;
@@ -927,7 +933,9 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
               prevSmooth > 0 ? prevSmooth * 0.72 + dt * 0.28 : dt;
           }
         }
-        lastFrameUploadPerfRef.current = nowPerf;
+        if (!isSameMediaFrame || lastFrameUploadPerfRef.current === 0) {
+          lastFrameUploadPerfRef.current = nowPerf;
+        }
         hasUploadedTextureRef.current = true;
         if (src instanceof HTMLVideoElement) {
           lastVideoTimeRef.current = src.currentTime;
@@ -1215,7 +1223,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     let rafId = 0;
     let vfcId: number | null = null;
     let cancelled = false;
-    let lastDrawTs = 0;
+    let nextDrawDueTs = 0;
     const videoEl = sourceElement instanceof HTMLVideoElement ? sourceElement : null;
     const supportsVfc = Boolean(videoEl && "requestVideoFrameCallback" in videoEl);
     vfcActiveRef.current = false;
@@ -1259,13 +1267,16 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
         }
         const targetHz = fastFlowTargetFpsRef.current;
         if (fastFlowActive && targetHz && targetHz > 0 && targetHz < 240) {
-          const minStepMs = 1000 / targetHz - 1.5;
-          if (lastDrawTs > 0 && now - lastDrawTs < minStepMs) {
+          const stepMs = 1000 / targetHz;
+          if (nextDrawDueTs > 0 && now + 1.5 < nextDrawDueTs) {
             rafId = requestAnimationFrame(tick);
             return;
           }
+          nextDrawDueTs =
+            nextDrawDueTs > 0
+              ? Math.max(now - stepMs, nextDrawDueTs + stepMs)
+              : now + stepMs;
         }
-        lastDrawTs = now;
         drawFrame.current(false);
         recordFlowFrameAndEmit(now);
         rafId = requestAnimationFrame(tick);

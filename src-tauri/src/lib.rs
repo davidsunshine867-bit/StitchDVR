@@ -1098,7 +1098,8 @@ async fn interpolate_clip_fps(
   let gpu = gpu_index.unwrap_or(0);
   let target_fps = target_fps.clamp(24, 240);
 
-  if !Path::new(&source_path).exists() {
+  let source_cli = normalize_win_cli_str(source_path.trim());
+  if source_cli.is_empty() || !Path::new(&source_cli).is_file() {
     return Err(format!("Source video not found: {source_path}"));
   }
 
@@ -1106,7 +1107,6 @@ async fn interpolate_clip_fps(
   let app_clone = app.clone();
 
   tauri::async_runtime::spawn_blocking(move || {
-    let source_cli = normalize_win_cli_str(&source_path);
     let cache_root = normalize_win_pathbuf(
       app_clone
         .path()
@@ -1387,7 +1387,12 @@ async fn interpolate_clip_fps(
     }
 
     let produced_frames = fs::read_dir(&out_frames).map(|rd| rd.count() as u64).unwrap_or(0);
+    if produced_frames == 0 {
+      let _ = fs::remove_dir_all(&work_dir);
+      return Err("rife-ncnn-vulkan completed without producing any output frames.".into());
+    }
     let rife_avg_fps = (produced_frames as f64) / rife_start.elapsed().as_secs_f64().max(0.05);
+    let actual_mux_fps = ((produced_frames as f64) / (input_count as f64)) * source_fps;
 
     emit_interp_progress(
       &app_clone,
@@ -1419,7 +1424,7 @@ async fn interpolate_clip_fps(
       let _ = fs::remove_file(&temp_mp4);
       let mux_log = work_dir.join("mux.log");
       let mux_stderr = fs::File::create(&mux_log).map_err(|e| e.to_string())?;
-      let mux_fps_str = format!("{mux_fps:.3}");
+      let mux_fps_str = format!("{actual_mux_fps:.3}");
       let out_pattern = normalize_win_path_str(&out_frames.join("%08d.png"));
       let temp_mp4_str = normalize_win_path_str(&temp_mp4);
 
@@ -2247,7 +2252,13 @@ async fn export_rife_video(
     }
 
     let produced_frames = fs::read_dir(&out_frames).map(|rd| rd.count() as u64).unwrap_or(0);
+    if produced_frames == 0 {
+      let _ = fs::remove_dir_all(&work_dir);
+      let _ = fs::remove_file(&temp_part);
+      return Err("rife-ncnn-vulkan completed without producing any export frames.".into());
+    }
     let rife_avg_fps = (produced_frames as f64) / rife_start.elapsed().as_secs_f64().max(0.05);
+    let actual_mux_fps = ((produced_frames as f64) / (input_count as f64)) * source_fps;
 
     let encoders = detect_hw_h264_encoders(&ffmpeg);
     let preferred_enc = if encoders.iter().any(|e| e == "h264_nvenc") {
@@ -2279,7 +2290,7 @@ async fn export_rife_video(
       let _ = fs::remove_file(&temp_part);
       let mux_log = work_dir.join("mux_export.log");
       let mux_stderr = fs::File::create(&mux_log).map_err(|e| e.to_string())?;
-      let mux_fps_str = format!("{mux_fps:.3}");
+      let mux_fps_str = format!("{actual_mux_fps:.3}");
       let out_pattern = normalize_win_path_str(&out_frames.join("%08d.png"));
       let temp_part_str = normalize_win_path_str(&temp_part);
 
