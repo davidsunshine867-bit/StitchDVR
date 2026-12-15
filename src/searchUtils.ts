@@ -1,4 +1,4 @@
-import { VideoFile } from "./types";
+import { Album, VideoFile } from "./types";
 import { safeLocalStorage, isPhoto, createPlayableMediaUrl, revokePlayableMediaUrl, applyMediaCorsForUrl, formatDuration } from "./utils";
 
 export interface SearchScope {
@@ -25,6 +25,15 @@ export interface WatchHistoryItem {
   visitedAt: number; // Date.now()
   thumbnailUrl?: string;
   actionDetected?: string;
+  albumId?: string;
+  albumName?: string;
+  absolutePath?: string;
+  relativePath?: string;
+  fileSize?: number;
+  lastModified?: number;
+  videoStartTimeMs?: number;
+  isPhoto?: boolean;
+  rotation?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -1159,6 +1168,15 @@ export function addWatchHistoryPoint(
         if (item.actionDetected && !top.actionDetected) {
           top.actionDetected = item.actionDetected;
         }
+        if (item.albumId) top.albumId = item.albumId;
+        if (item.albumName) top.albumName = item.albumName;
+        if (item.absolutePath) top.absolutePath = item.absolutePath;
+        if (item.relativePath) top.relativePath = item.relativePath;
+        if (item.fileSize !== undefined) top.fileSize = item.fileSize;
+        if (item.lastModified !== undefined) top.lastModified = item.lastModified;
+        if (item.videoStartTimeMs !== undefined) top.videoStartTimeMs = item.videoStartTimeMs;
+        if (item.isPhoto !== undefined) top.isPhoto = item.isPhoto;
+        if (item.rotation !== undefined) top.rotation = item.rotation;
         safeLocalStorage.setItem(WATCH_HISTORY_KEY, JSON.stringify(list));
         if (typeof window !== "undefined") {
           window.dispatchEvent(new CustomEvent("stitch-watch-history-updated"));
@@ -1202,6 +1220,53 @@ export function clearWatchHistory(): void {
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("stitch-watch-history-updated"));
   }
+}
+
+const normPathSegs = (raw?: string): string =>
+  (raw || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase().trim();
+
+export function resolveHistoryItemAlbum(
+  item: WatchHistoryItem,
+  albums: Album[]
+): Album | null {
+  if (!albums || albums.length === 0) return null;
+
+  if (item.albumId) {
+    const byId = albums.find((a) => a.id === item.albumId);
+    if (byId) return byId;
+  }
+
+  if (item.albumName) {
+    const byName = albums.find((a) => a.name === item.albumName);
+    if (byName) return byName;
+  }
+
+  const candidates = [
+    normPathSegs(item.absolutePath),
+    normPathSegs(item.relativePath),
+    normPathSegs(item.folderPath),
+  ].filter(Boolean);
+
+  if (candidates.length === 0) return null;
+
+  for (const album of albums) {
+    for (const dir of album.directories || []) {
+      const normDir = normPathSegs(dir);
+      if (!normDir) continue;
+      const dirBase = normDir.split("/").pop() || normDir;
+
+      for (const cand of candidates) {
+        if (cand === normDir || cand.startsWith(`${normDir}/`)) {
+          return album;
+        }
+        if (dirBase && (cand === dirBase || cand.startsWith(`${dirBase}/`))) {
+          return album;
+        }
+      }
+    }
+  }
+
+  return null;
 }
 
 // ---------------------------------------------------------------------------

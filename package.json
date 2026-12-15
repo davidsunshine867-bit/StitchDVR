@@ -1,10 +1,10 @@
 {
   "name": "stitch-dvr",
   "private": true,
-  "version": "1.0.17",
+  "version": "1.0.19",
   "type": "module",
   "scripts": {
-    "dev": "tsx server.ts",
+    "dev": "vite",
     "start": "node server.ts",
     "build": "vite build",
     "preview": "vite preview",

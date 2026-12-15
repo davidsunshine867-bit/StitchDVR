@@ -12,9 +12,32 @@ export default defineConfig(() => {
       },
     },
     server: {
+      port: Number(process.env.PORT) || 3000,
+      host: process.env.HOST || '0.0.0.0',
       allowedHosts: true as const,
       hmr: process.env.DISABLE_HMR !== 'true',
-      watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      watch:
+        process.env.DISABLE_HMR === 'true'
+          ? null
+          : {
+              ignored: ['**/src-tauri/**', '**/.aistudio/**', '**/public/assets/aistudio/**'],
+            },
+    },
+    build: {
+      chunkSizeWarningLimit: 3000,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('/react-dom/') || id.includes('/react/')) return 'vendor-react';
+            if (id.includes('/lucide-react/')) return 'vendor-icons';
+            if (id.includes('/chart.js/')) return 'vendor-charts';
+            if (id.includes('/motion/') || id.includes('/framer-motion/')) return 'vendor-motion';
+            if (id.includes('/react-virtuoso/')) return 'vendor-virtuoso';
+            return 'vendor';
+          },
+        },
+      },
     },
   };
 });

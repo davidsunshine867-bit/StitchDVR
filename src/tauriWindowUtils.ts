@@ -1,5 +1,3 @@
-import { getCurrentWindow } from "@tauri-apps/api/window";
-
 /**
  * Checks whether the app is executing inside a Tauri v2 native desktop shell.
  */
@@ -14,9 +12,10 @@ export const isTauriEnvironment = (): boolean => {
 /**
  * Safely retrieves the Tauri current window instance.
  */
-export const getTauriAppWindow = () => {
+export const getTauriAppWindow = async () => {
   if (!isTauriEnvironment()) return null;
   try {
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
     return getCurrentWindow();
   } catch (err) {
     console.warn("Tauri getCurrentWindow() invocation failed:", err);
@@ -28,7 +27,7 @@ export const getTauriAppWindow = () => {
  * Check if fullscreen is currently active in either Tauri v2 native window or browser DOM.
  */
 export const isFullscreenActive = async (): Promise<boolean> => {
-  const appWindow = getTauriAppWindow();
+  const appWindow = await getTauriAppWindow();
   if (appWindow) {
     try {
       return await appWindow.isFullscreen();
@@ -63,7 +62,7 @@ export const isDomFullscreenSupported = (): boolean => {
 
 export const toggleFullscreenNative = async (): Promise<boolean> => {
   // 1. Tauri v2 Native Window Management
-  const appWindow = getTauriAppWindow();
+  const appWindow = await getTauriAppWindow();
   if (appWindow) {
     try {
       const isCurrentlyFullscreen = await appWindow.isFullscreen();
@@ -136,7 +135,7 @@ export const exitFullscreenNative = async (): Promise<boolean> => {
   let didExit = false;
 
   // 1. Tauri v2 Native Window Management
-  const appWindow = getTauriAppWindow();
+  const appWindow = await getTauriAppWindow();
   if (appWindow) {
     try {
       const isCurrentlyFullscreen = await appWindow.isFullscreen();

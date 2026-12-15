@@ -3,7 +3,7 @@ import { Album, VideoFile } from '../types';
 import { formatBytes, formatDuration, formatWindowsPath, formatFolderDisplay, getStartOfDay, getEndOfDay, getStartOfWeek, getEndOfWeek, getStartOfMonth, getEndOfMonth, getStartOfYear, getEndOfYear, getGlobalFocusTime, safeLocalStorage, DaypartFilter, isHourMatchingDaypart, isVideoMatchingDaypart, getDaypartMeta } from '../utils';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
-import { SearchScope, isVideoMatchingSearch, getWatchHistory, addSearchHistoryItem, getSearchEngineConfig, SearchEngineConfig } from '../searchUtils';
+import { SearchScope, isVideoMatchingSearch, getWatchHistory, addSearchHistoryItem, getSearchEngineConfig, SearchEngineConfig, WatchHistoryItem } from '../searchUtils';
 import SearchResultsList from './SearchResultsList';
 import HistoryPanel from './HistoryPanel';
 import SearchHelpModal from './SearchHelpModal';
@@ -70,6 +70,9 @@ interface CalendarSidebarProps {
   diagnosticCounts?: { errors: number; warns: number; logs: number };
   daypartFilter?: DaypartFilter;
   onDaypartFilterChange?: (dp: DaypartFilter) => void;
+  activeAlbumId?: string | null;
+  onPlayHistoryItem?: (item: WatchHistoryItem) => void | Promise<void>;
+  onOpenHistoryInAlbum?: (item: WatchHistoryItem) => void | Promise<void>;
 }
 
 export default function CalendarSidebar({ 
@@ -103,7 +106,10 @@ export default function CalendarSidebar({
   onOpenDiagnostics,
   diagnosticCounts = { errors: 0, warns: 0, logs: 0 },
   daypartFilter: controlledDaypartFilter,
-  onDaypartFilterChange
+  onDaypartFilterChange,
+  activeAlbumId,
+  onPlayHistoryItem,
+  onOpenHistoryInAlbum,
 }: CalendarSidebarProps) {
   const [explorerDrive, setExplorerDrive] = useState<string | null>(null);
   useEffect(() => {
@@ -1720,6 +1726,11 @@ export default function CalendarSidebar({
         {sidebarTab === "history" && (
           <div className="flex-1 w-full relative min-h-0 overflow-hidden">
             <HistoryPanel
+              albums={albums}
+              activeAlbumId={activeAlbumId}
+              loadedVideos={videos}
+              onPlayHistoryItem={onPlayHistoryItem}
+              onOpenInAlbum={onOpenHistoryInAlbum}
               onJumpToTimestamp={(ts) => {
                 if (onJumpToVideo) onJumpToVideo(ts, undefined, { autoPlay: true, fromSearch: false });
                 const isAlreadyInTimeline = timeRange && ts >= timeRange.start && ts <= timeRange.end;
