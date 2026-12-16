@@ -1348,6 +1348,29 @@ body, div, header, aside, section, main, button, nav {
   background: linear-gradient(180deg, #34d399, #10b981);
 }
 
+/* Always-visible precision scrollbar for Clock Style & Settings Menu */
+.clock-menu-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: #3b82f6 #18181b;
+}
+.clock-menu-scrollbar::-webkit-scrollbar {
+  width: 8px;
+}
+.clock-menu-scrollbar::-webkit-scrollbar-track {
+  background: rgba(24, 24, 27, 0.9);
+  border-radius: 9999px;
+  border: 1px solid rgba(63, 63, 70, 0.4);
+}
+.clock-menu-scrollbar::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #3b82f6, #2563eb);
+  border-radius: 9999px;
+  border: 1px solid rgba(96, 165, 250, 0.55);
+  box-shadow: 0 0 6px rgba(59, 130, 246, 0.4);
+}
+.clock-menu-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #60a5fa, #3b82f6);
+}
+
 /* ============================================================
    Live Album Timeline Build — Flying Thumbnail & Slot Animations
    ============================================================ */

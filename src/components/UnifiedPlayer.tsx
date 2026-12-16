@@ -137,7 +137,13 @@ import { AgeClockHudOverlay, DEFAULT_SUBJECTS } from "./AgeClockHudOverlay";
 import { StopwatchHudOverlay } from "./StopwatchHudOverlay";
 import { GrowthChartHudOverlay } from "./GrowthChartHudOverlay";
 import { LockPinModal } from "./LockPinModal";
-import { reportDiagnostic, reportAdvancedDiagnostic, isAdvancedDiagEnabled } from "../diagnostics";
+import {
+  reportDiagnostic,
+  reportAdvancedDiagnostic,
+  isAdvancedDiagEnabled,
+  registerPlayerPlaybackDiagnosticsProvider,
+  PlayerPlaybackDiagnosticsSnapshot,
+} from "../diagnostics";
 import {
   toggleFullscreenNative,
   exitFullscreenNative,
@@ -208,6 +214,8 @@ import {
   invokeCancelLiquidFlowJob,
   listenTauriEvent,
   updateLiquidFlowDiagnosticState,
+  syncPlaybackPowerPriorityToTauri,
+  getCachedPlaybackPowerPriorityStatus,
   InterpolationProgressEvent,
 } from "../performanceSettings";
 import { convertNativeFileSrc } from "../platformFs";
@@ -3116,6 +3124,7 @@ export default function UnifiedPlayer({
   });
   const isExpandedMode = isFullViewport;
   const isAnyFullscreen = isFullscreen || isFullWindow || isExpandedMode;
+  const isFullscreenPriorityMode = isAnyFullscreen || scrubBarMode === "minimal";
   const isAnyHudMenuOpen =
     (isClockOverlayOpen && isClockMenuOpen) ||
     (isAgeClockOverlayOpen && isAgeClockMenuOpen) ||
@@ -3124,16 +3133,87 @@ export default function UnifiedPlayer({
     Boolean(isPicturePopoverOpen) ||
     Boolean(isAdvancedZoomOpen);
 
+  const wakeLockSentinelRef = useRef<any>(null);
+  const isFullscreenPriorityRef = useRef(false);
+  const shouldAutoHideControlsRef = useRef(false);
+  const shouldHideCursorRef = useRef(false);
+  const scrubBarModeDiagRef = useRef(scrubBarMode);
+  scrubBarModeDiagRef.current = scrubBarMode;
+  const stallStatsRef = useRef({
+    count: 0,
+    recoveries: 0,
+    lastSummary: null as string | null,
+  });
+
   useEffect(() => {
     const active = Boolean(
-      isPlaying && isAnyFullscreen && perfSettings.prioritizeFullscreenPlayback,
+      isPlaying && isFullscreenPriorityMode && perfSettings.prioritizeFullscreenPlayback,
     );
+    isFullscreenPriorityRef.current = active;
     ThumbnailPrioritization.isFullscreenPriorityActive = active;
+    void syncPlaybackPowerPriorityToTauri(
+      Boolean(isPlaying && isActive),
+      Boolean(isFullscreenPriorityMode),
+    );
     if (!active && !isPlaying) {
       processFilmstripQueue();
       pumpVideoThumbQueue();
     }
-  }, [isPlaying, isAnyFullscreen, perfSettings.prioritizeFullscreenPlayback]);
+  }, [isPlaying, isActive, isFullscreenPriorityMode, perfSettings.prioritizeFullscreenPlayback]);
+
+  // Keep OS screen/media pipeline awake while video is actively playing even when controls/cursor hide
+  useEffect(() => {
+    const shouldHoldWakeLock = Boolean(isPlaying && isActive);
+    let cancelled = false;
+
+    const releaseWakeLock = async () => {
+      const sentinel = wakeLockSentinelRef.current;
+      wakeLockSentinelRef.current = null;
+      if (sentinel && typeof sentinel.release === "function") {
+        try {
+          await sentinel.release();
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    if (!shouldHoldWakeLock) {
+      void releaseWakeLock();
+      return;
+    }
+
+    const requestWakeLock = async () => {
+      try {
+        const navAny = typeof navigator !== "undefined" ? (navigator as any) : null;
+        if (!navAny?.wakeLock?.request) return;
+        if (wakeLockSentinelRef.current && !wakeLockSentinelRef.current.released) return;
+        const sentinel = await navAny.wakeLock.request("screen");
+        if (cancelled) {
+          if (sentinel && typeof sentinel.release === "function") {
+            await sentinel.release().catch(() => {});
+          }
+          return;
+        }
+        wakeLockSentinelRef.current = sentinel;
+      } catch {
+        // Screen Wake Lock may be unsupported or require active visibility; ignore gracefully
+      }
+    };
+
+    void requestWakeLock();
+    const onVisChange = () => {
+      if (document.visibilityState === "visible" && isPlayingRef.current) {
+        void requestWakeLock();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisChange);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVisChange);
+      void releaseWakeLock();
+    };
+  }, [isPlaying, isActive]);
 
   useEffect(() => {
     safeLocalStorage.setItem("stitch_dvr_full_viewport", String(isFullViewport));
@@ -6495,6 +6575,9 @@ export default function UnifiedPlayer({
     shouldAutoHideControls &&
     isPointerOverVideoWindow;
 
+  shouldAutoHideControlsRef.current = shouldAutoHideControls;
+  shouldHideCursorRef.current = shouldHideCursor;
+
   useEffect(() => {
     if (typeof document === "undefined") return;
     document.documentElement.classList.remove("stitch-fullscreen-cursor-none");
@@ -6653,7 +6736,7 @@ export default function UnifiedPlayer({
 
     const rawPlaybackPrio = safeLocalStorage.getItem("stitch_dvr_playback_priority");
     const playbackPrio = rawPlaybackPrio && rawPlaybackPrio !== "default" ? rawPlaybackPrio : "high";
-    if (isPlaying && (playbackPrio === "ultra" || (isAnyFullscreen && perfSettings.prioritizeFullscreenPlayback))) {
+    if (isPlaying && (playbackPrio === "ultra" || (isFullscreenPriorityMode && perfSettings.prioritizeFullscreenPlayback))) {
       return;
     }
 
@@ -8039,6 +8122,140 @@ export default function UnifiedPlayer({
     };
   }, []);
 
+  const describeVideoElementMetrics = useCallback((el: HTMLVideoElement | null) => {
+    if (!el) return null;
+    const t = Number.isFinite(el.currentTime) ? el.currentTime : 0;
+    let bufferedAheadSec = 0;
+    const rangeParts: string[] = [];
+    try {
+      const b = el.buffered;
+      for (let i = 0; i < b.length; i++) {
+        const s = b.start(i);
+        const e = b.end(i);
+        if (i < 4) {
+          rangeParts.push(`${s.toFixed(1)}-${e.toFixed(1)}s`);
+        }
+        if (t >= s - 0.1 && t <= e) {
+          bufferedAheadSec = Math.max(bufferedAheadSec, e - t);
+        }
+      }
+      if (b.length > 4) rangeParts.push(`+${b.length - 4}`);
+    } catch {
+      // ignore
+    }
+    let totalFrames: number | null = null;
+    let droppedFrames: number | null = null;
+    try {
+      if (typeof el.getVideoPlaybackQuality === "function") {
+        const q = el.getVideoPlaybackQuality();
+        totalFrames = q?.totalVideoFrames ?? null;
+        droppedFrames = q?.droppedVideoFrames ?? null;
+      }
+    } catch {
+      // ignore
+    }
+    return {
+      videoId: el.dataset.videoId || null,
+      currentTime: Number.isFinite(el.currentTime) ? el.currentTime : null,
+      duration: Number.isFinite(el.duration) ? el.duration : null,
+      paused: el.paused,
+      readyState: el.readyState,
+      networkState: el.networkState,
+      bufferedAheadSec,
+      bufferedRanges: rangeParts.length > 0 ? rangeParts.join(",") : "empty",
+      totalFrames,
+      droppedFrames,
+      playbackRate: el.playbackRate,
+    };
+  }, []);
+
+  useEffect(() => {
+    registerPlayerPlaybackDiagnosticsProvider((): PlayerPlaybackDiagnosticsSnapshot => {
+      const curActive = activeVideoRef.current;
+      return {
+        activeVideoIndex: activeVideoIndexRef.current,
+        activeClipName: curActive?.name || null,
+        activeClipId: curActive?.id || null,
+        isPlaying: isPlayingRef.current,
+        isAnyFullscreen: Boolean(isAnyFullscreen),
+        isFullscreenPriorityActive: isFullscreenPriorityRef.current,
+        scrubBarMode: scrubBarModeDiagRef.current,
+        shouldAutoHideControls: shouldAutoHideControlsRef.current,
+        shouldHideCursor: shouldHideCursorRef.current,
+        wakeLockActive: Boolean(wakeLockSentinelRef.current && !wakeLockSentinelRef.current.released),
+        stallCountSession: stallStatsRef.current.count,
+        stallRecoveryCountSession: stallStatsRef.current.recoveries,
+        lastStallSummary: stallStatsRef.current.lastSummary,
+        video1: describeVideoElementMetrics(videoRef1.current),
+        video2: describeVideoElementMetrics(videoRef2.current),
+      };
+    });
+    return () => registerPlayerPlaybackDiagnosticsProvider(null);
+  }, [describeVideoElementMetrics, isAnyFullscreen]);
+
+  const lastSuspendLogAtRef = useRef<{ 1: number; 2: number }>({ 1: 0, 2: 0 });
+  const handleMediaLifecycleEvent = useCallback(
+    (index: 1 | 2, eventName: "waiting" | "stalled" | "suspend" | "pause") => {
+      const el = index === 1 ? videoRef1.current : videoRef2.current;
+      if (!el) return;
+      const isElActive =
+        activeVideoIndexRef.current === index &&
+        Boolean(activeVideoRef.current?.id) &&
+        el.dataset.videoId === activeVideoRef.current?.id;
+      const now = performance.now();
+
+      if (eventName === "suspend") {
+        if (!isElActive || !isPlayingRef.current) return;
+        if (now - lastSuspendLogAtRef.current[index] < 4000) return;
+        lastSuspendLogAtRef.current[index] = now;
+      }
+
+      const m = describeVideoElementMetrics(el);
+      const vis = typeof document !== "undefined" ? document.visibilityState : "unknown";
+      const focused = typeof document !== "undefined" && typeof document.hasFocus === "function" ? document.hasFocus() : true;
+      const level = (eventName === "stalled" || eventName === "waiting") && isElActive && isPlayingRef.current
+        ? "WARN"
+        : "INFO";
+
+      if (isElActive || eventName !== "pause") {
+        reportAdvancedDiagnostic(
+          level,
+          "BUFFER",
+          `[MEDIA-EVENT:${eventName.toUpperCase()}] videoRef${index} (${isElActive ? "ACTIVE" : "inactive"}, id=${m?.videoId}): t=${m?.currentTime?.toFixed(2)}s, paused=${m?.paused}, ready=${m?.readyState}, net=${m?.networkState}, bufAhead=${m?.bufferedAheadSec?.toFixed(2)}s, ranges=${m?.bufferedRanges}, frames=${m?.totalFrames}/${m?.droppedFrames}, vis=${vis}, focus=${focused}, controlsHidden=${shouldAutoHideControlsRef.current}, cursorHidden=${shouldHideCursorRef.current}`,
+        );
+      }
+
+      if (
+        eventName === "pause" &&
+        isElActive &&
+        isPlayingRef.current &&
+        !gapHoldRef.current &&
+        !el.ended &&
+        scrubStateRef.current === null &&
+        !isWheelScrubbingActiveRef.current &&
+        !pendingJumpRef.current &&
+        !pendingSwapIndexRef.current
+      ) {
+        // Unexpected native pause during active playback — re-resume automatically
+        window.setTimeout(() => {
+          const curEl = index === 1 ? videoRef1.current : videoRef2.current;
+          if (
+            curEl &&
+            activeVideoIndexRef.current === index &&
+            curEl.dataset.videoId === activeVideoRef.current?.id &&
+            isPlayingRef.current &&
+            !gapHoldRef.current &&
+            curEl.paused &&
+            !curEl.ended
+          ) {
+            curEl.play().catch(() => {});
+          }
+        }, 50);
+      }
+    },
+    [describeVideoElementMetrics],
+  );
+
   const handlePlayingForIndex = useCallback(
     (index: number) => {
       if (index !== activeVideoIndex) {
@@ -8466,6 +8683,23 @@ export default function UnifiedPlayer({
   const lastDiagActiveIdRef = useRef<string | null>(null);
   const lastDiagTimestampRef = useRef<number>(0);
   const lastPlayRetryTimeRef = useRef<number>(0);
+  const playbackWatchdogRef = useRef<{
+    videoId: string | null;
+    lastMediaTime: number;
+    lastProgressWallMs: number;
+    stallStartWallMs: number;
+    lastRecoveryWallMs: number;
+    recoveryAttempts: number;
+    lastPausedGuardMs: number;
+  }>({
+    videoId: null,
+    lastMediaTime: -1,
+    lastProgressWallMs: 0,
+    stallStartWallMs: 0,
+    lastRecoveryWallMs: 0,
+    recoveryAttempts: 0,
+    lastPausedGuardMs: 0,
+  });
 
   const continuousMapRef = useRef(continuousMap);
   continuousMapRef.current = continuousMap;
@@ -8888,8 +9122,23 @@ export default function UnifiedPlayer({
           lastDiagTickTimeRef.current = now;
           const el1 = videoRef1.current;
           const el2 = videoRef2.current;
-          reportAdvancedDiagnostic("INFO", "PLAYER", `[PLAYBACK-TICK] Playhead: ${new Date(curTs).toLocaleTimeString()} (${curTs}ms). Active: "${curActiveVideo?.name}" (${curActiveVideo?.id}, isPhoto=${curActiveVideo ? isPhoto(curActiveVideo.file as any) : false}, dur=${curActiveVideo?.duration}s). Video1: [id=${el1?.dataset.videoId}, time=${el1?.currentTime?.toFixed(2)}s, paused=${el1?.paused}, state=${el1?.readyState}]. Video2: [id=${el2?.dataset.videoId}, time=${el2?.currentTime?.toFixed(2)}s, paused=${el2?.paused}, state=${el2?.readyState}]. ActiveIndex=${curActiveVideoIndex}`);
+          const m1 = describeVideoElementMetrics(el1);
+          const m2 = describeVideoElementMetrics(el2);
+          const vis = typeof document !== "undefined" ? document.visibilityState : "?";
+          const focus = typeof document !== "undefined" && typeof document.hasFocus === "function" ? document.hasFocus() : true;
+          const pwr = getCachedPlaybackPowerPriorityStatus();
+          reportAdvancedDiagnostic(
+            "INFO",
+            "PLAYER",
+            `[PLAYBACK-TICK] Playhead: ${new Date(curTs).toLocaleTimeString()} (${curTs}ms). Active: "${curActiveVideo?.name}" (${curActiveVideo?.id}, isPhoto=${curActiveVideo ? isPhoto(curActiveVideo.file as any) : false}, dur=${curActiveVideo?.duration}s). Video1: [id=${el1?.dataset.videoId}, time=${el1?.currentTime?.toFixed(2)}s, paused=${el1?.paused}, state=${el1?.readyState}, net=${el1?.networkState}, buf=${m1?.bufferedAheadSec?.toFixed(2)}s, q=${m1?.totalFrames}/${m1?.droppedFrames}]. Video2: [id=${el2?.dataset.videoId}, time=${el2?.currentTime?.toFixed(2)}s, paused=${el2?.paused}, state=${el2?.readyState}, net=${el2?.networkState}, buf=${m2?.bufferedAheadSec?.toFixed(2)}s, q=${m2?.totalFrames}/${m2?.droppedFrames}]. ActiveIndex=${curActiveVideoIndex} | vis=${vis}, focus=${focus}, fsPrio=${isFullscreenPriorityRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}, cursorHidden=${shouldHideCursorRef.current}${pwr ? `, winPrio=${pwr.priorityClass}/ecoOff=${pwr.ecoQosDisabled}` : ""}`,
+          );
         }
+      }
+
+      if (!isPlaying || isWheelScrubbingActiveRef.current || scrubStateRef.current !== null) {
+        playbackWatchdogRef.current.videoId = null;
+        playbackWatchdogRef.current.stallStartWallMs = 0;
+        playbackWatchdogRef.current.recoveryAttempts = 0;
       }
 
       if (isWheelScrubbingActiveRef.current || scrubStateRef.current !== null) {
@@ -8964,6 +9213,32 @@ export default function UnifiedPlayer({
           curActiveVideo &&
           activeEl &&
           activeEl.dataset.videoId === curActiveVideo.id &&
+          activeEl.paused &&
+          !activeEl.ended &&
+          !activeEl.seeking &&
+          !pendingJumpRef.current &&
+          isSeekSettled
+        ) {
+          const wd = playbackWatchdogRef.current;
+          if (now - wd.lastPausedGuardMs > 900) {
+            wd.lastPausedGuardMs = now;
+            if (activeEl.readyState >= 1) {
+              reportAdvancedDiagnostic(
+                "WARN",
+                "PLAYER",
+                `[PLAYBACK-UNEXPECTED-PAUSED] Active video "${curActiveVideo.name}" was natively paused while isPlaying=true (ready=${activeEl.readyState}, t=${activeEl.currentTime.toFixed(2)}s). Re-issuing play().`,
+              );
+              activeEl.preload = "auto";
+              activeEl.play().catch(() => {});
+            }
+          }
+        }
+
+        if (
+          !isPhotoMode &&
+          curActiveVideo &&
+          activeEl &&
+          activeEl.dataset.videoId === curActiveVideo.id &&
           !activeEl.paused &&
           !activeEl.ended &&
           !activeEl.seeking &&
@@ -8972,6 +9247,107 @@ export default function UnifiedPlayer({
         ) {
           if (pendingSeekForActive) {
             pendingVideoSeekRef.current = null;
+          }
+
+          // Active Playback Stall Watchdog & Automatic Pipeline Recovery (never wait for mouse movement)
+          const wd = playbackWatchdogRef.current;
+          const mediaT = Number.isFinite(activeEl.currentTime) ? activeEl.currentTime : 0;
+          if (wd.videoId !== curActiveVideo.id) {
+            wd.videoId = curActiveVideo.id;
+            wd.lastMediaTime = mediaT;
+            wd.lastProgressWallMs = now;
+            wd.stallStartWallMs = 0;
+            wd.lastRecoveryWallMs = 0;
+            wd.recoveryAttempts = 0;
+          } else if (Math.abs(mediaT - wd.lastMediaTime) > 0.002) {
+            if (wd.stallStartWallMs > 0) {
+              const recoveredMs = Math.round(now - wd.stallStartWallMs);
+              stallStatsRef.current.recoveries += 1;
+              reportAdvancedDiagnostic(
+                "INFO",
+                "PLAYER",
+                `[PLAYBACK-STALL-RECOVERED] "${curActiveVideo.name}" resumed advancing after ${recoveredMs}ms (${wd.recoveryAttempts} recovery step(s)) at ${mediaT.toFixed(2)}s (ready=${activeEl.readyState}).`,
+              );
+            }
+            wd.lastMediaTime = mediaT;
+            wd.lastProgressWallMs = now;
+            wd.stallStartWallMs = 0;
+            wd.recoveryAttempts = 0;
+          } else if (
+            Number.isFinite(activeEl.duration) &&
+            activeEl.duration > 0 &&
+            mediaT < activeEl.duration - 0.12
+          ) {
+            if (wd.stallStartWallMs === 0) {
+              wd.stallStartWallMs = wd.lastProgressWallMs || now;
+            }
+            const stallDurationMs = now - wd.stallStartWallMs;
+            const stuckThresholdMs = activeEl.readyState <= 2 ? 1200 : 1600;
+            if (stallDurationMs >= stuckThresholdMs && now - wd.lastRecoveryWallMs >= 2000) {
+              wd.lastRecoveryWallMs = now;
+              if (wd.recoveryAttempts === 0) {
+                stallStatsRef.current.count += 1;
+              }
+              const attempt = ++wd.recoveryAttempts;
+              const m = describeVideoElementMetrics(activeEl);
+              const vis = typeof document !== "undefined" ? document.visibilityState : "?";
+              const focus = typeof document !== "undefined" && typeof document.hasFocus === "function" ? document.hasFocus() : true;
+              const summary = `attempt=#${attempt} stalledFor=${Math.round(stallDurationMs)}ms at ${mediaT.toFixed(2)}s (ready=${activeEl.readyState}, net=${activeEl.networkState}, bufAhead=${m?.bufferedAheadSec?.toFixed(2)}s, ranges=${m?.bufferedRanges}, vis=${vis}, focus=${focus}, cursorHidden=${shouldHideCursorRef.current})`;
+              stallStatsRef.current.lastSummary = summary;
+
+              reportAdvancedDiagnostic(
+                "WARN",
+                "BUFFER",
+                `[PLAYBACK-STALL-DETECTED] "${curActiveVideo.name}": ${summary}. Triggering auto-recovery.`,
+              );
+
+              activeEl.preload = "auto";
+              activeEl.playbackRate = playbackRateRef.current;
+
+              if (attempt <= 2) {
+                const delta = attempt === 1 ? 0.002 : 0.025;
+                if (activeEl.readyState >= 1) {
+                  try {
+                    activeEl.currentTime = Math.min(activeEl.duration - 0.05, Math.max(0, mediaT + delta));
+                  } catch {
+                    // ignore seek errors
+                  }
+                }
+                activeEl.play().catch(() => {});
+              } else if (stallDurationMs >= 5000) {
+                // Hard stream re-open at exact timestamp when byte-range pipeline wedged
+                const reloadUrl = activeEl.currentSrc || activeEl.src;
+                if (reloadUrl) {
+                  pendingVideoSeekRef.current = {
+                    videoId: curActiveVideo.id,
+                    targetTime: mediaT,
+                    reqId: Date.now() + Math.random(),
+                    autoPlay: true,
+                    applied: false,
+                  };
+                  lastJumpTimeRef.current = now;
+                  const targetVidId = curActiveVideo.id;
+                  activeEl.addEventListener(
+                    "loadedmetadata",
+                    () => {
+                      if (activeEl.dataset.videoId !== targetVidId) return;
+                      if (mediaT > 0.05 && Number.isFinite(activeEl.duration) && mediaT < activeEl.duration) {
+                        activeEl.currentTime = mediaT;
+                      }
+                      activeEl.playbackRate = playbackRateRef.current;
+                      if (isPlayingRef.current) {
+                        activeEl.play().catch(() => {});
+                      }
+                    },
+                    { once: true },
+                  );
+                  activeEl.src = reloadUrl;
+                  activeEl.load();
+                  wd.stallStartWallMs = now;
+                  wd.recoveryAttempts = 0;
+                }
+              }
+            }
           }
 
           // Pre-buffer next clip ahead of clip finish based on Pre-Buffer preference
@@ -10931,6 +11307,7 @@ export default function UnifiedPlayer({
                     zIndex: activeVideoIndex === 1 ? 10 : 1,
                   }}
                   playsInline
+                  preload="auto"
                   draggable={!hasAnyZoomModification}
                   onDragStart={(e) => {
                     if (!hasAnyZoomModification) handleVideoDragStart(e, activeVideo);
@@ -10940,6 +11317,10 @@ export default function UnifiedPlayer({
                   onLoadedMetadata={() => handleLoadedMetadataForIndex(1)}
                   onLoadedData={() => handleLoadedDataForIndex(1)}
                   onCanPlay={() => handleLoadedDataForIndex(1)}
+                  onWaiting={() => handleMediaLifecycleEvent(1, "waiting")}
+                  onStalled={() => handleMediaLifecycleEvent(1, "stalled")}
+                  onSuspend={() => handleMediaLifecycleEvent(1, "suspend")}
+                  onPause={() => handleMediaLifecycleEvent(1, "pause")}
                   onResize={() => handleResizeForIndex(1)}
                   onError={() => handleVideoError(1)}
                   onPlaying={() => handlePlayingForIndex(1)}
@@ -10968,6 +11349,7 @@ export default function UnifiedPlayer({
                     zIndex: activeVideoIndex === 2 ? 10 : 1,
                   }}
                   playsInline
+                  preload="auto"
                   draggable={!hasAnyZoomModification}
                   onDragStart={(e) => {
                     if (!hasAnyZoomModification) handleVideoDragStart(e, activeVideo);
@@ -10977,6 +11359,10 @@ export default function UnifiedPlayer({
                   onLoadedMetadata={() => handleLoadedMetadataForIndex(2)}
                   onLoadedData={() => handleLoadedDataForIndex(2)}
                   onCanPlay={() => handleLoadedDataForIndex(2)}
+                  onWaiting={() => handleMediaLifecycleEvent(2, "waiting")}
+                  onStalled={() => handleMediaLifecycleEvent(2, "stalled")}
+                  onSuspend={() => handleMediaLifecycleEvent(2, "suspend")}
+                  onPause={() => handleMediaLifecycleEvent(2, "pause")}
                   onResize={() => handleResizeForIndex(2)}
                   onError={() => handleVideoError(2)}
                   onPlaying={() => handlePlayingForIndex(2)}

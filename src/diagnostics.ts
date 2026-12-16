@@ -10,6 +10,7 @@ import {
 import { getCurrentDisplayVersion } from "./config/version";
 import {
   detectRuntimeEnvironment,
+  getCachedPlaybackPowerPriorityStatus,
   getCachedPerformanceCapabilities,
   getEffectiveTargetFps,
   getLiquidFlowDiagnosticSnapshot,
@@ -69,6 +70,51 @@ export interface AppInspectorContext {
   activeVideoId?: string | null;
   searchQuery?: string;
   isTimelineFiltered?: boolean;
+  isAppFullscreen?: boolean;
+  isFullscreenPriorityActive?: boolean;
+  scrubBarMode?: string | null;
+}
+
+export interface PlayerPlaybackDiagnosticsSnapshot {
+  activeVideoIndex: number;
+  activeClipName: string | null;
+  activeClipId: string | null;
+  isPlaying: boolean;
+  isAnyFullscreen: boolean;
+  isFullscreenPriorityActive: boolean;
+  scrubBarMode: string;
+  shouldAutoHideControls: boolean;
+  shouldHideCursor: boolean;
+  wakeLockActive: boolean;
+  stallCountSession: number;
+  stallRecoveryCountSession: number;
+  lastStallSummary: string | null;
+  video1: {
+    videoId: string | null;
+    currentTime: number | null;
+    duration: number | null;
+    paused: boolean | null;
+    readyState: number | null;
+    networkState: number | null;
+    bufferedAheadSec: number | null;
+    bufferedRanges: string | null;
+    totalFrames: number | null;
+    droppedFrames: number | null;
+    playbackRate: number | null;
+  } | null;
+  video2: {
+    videoId: string | null;
+    currentTime: number | null;
+    duration: number | null;
+    paused: boolean | null;
+    readyState: number | null;
+    networkState: number | null;
+    bufferedAheadSec: number | null;
+    bufferedRanges: string | null;
+    totalFrames: number | null;
+    droppedFrames: number | null;
+    playbackRate: number | null;
+  } | null;
 }
 
 interface ActivitySpan {
@@ -121,6 +167,7 @@ const MAX_CLICK_HISTORY = 30;
 const recentClickBenchmarks: SlowClickRecord[] = [];
 
 let appInspectorProvider: (() => AppInspectorContext) | null = null;
+let playerPlaybackDiagProvider: (() => PlayerPlaybackDiagnosticsSnapshot) | null = null;
 let interactionTracersInstalled = false;
 
 function formatClockTime(d: Date = new Date()): string {
@@ -138,6 +185,12 @@ function formatClockTime(d: Date = new Date()): string {
 
 export function registerAppPerformanceInspector(provider: (() => AppInspectorContext) | null): void {
   appInspectorProvider = provider;
+}
+
+export function registerPlayerPlaybackDiagnosticsProvider(
+  provider: (() => PlayerPlaybackDiagnosticsSnapshot) | null,
+): void {
+  playerPlaybackDiagProvider = provider;
 }
 
 export function recordSubsystemActivity(subsystem: string, detail: string, durationMs?: number): void {
@@ -720,6 +773,27 @@ function formatRuntimeSnapshotSection(appContext?: AppInspectorContext): string 
     out += `- Background Status Banner: ${app.backgroundMessage}\n`;
   }
   out += `- Input / Activity State: isPlaying=${resources.isPlaying}, isScrubbing=${resources.isScrubbing}, isUiBusy=${resources.isUiBusy}, isMouseMoving=${resources.isMouseMoving} (idleWait=${resources.mouseIdleRemainingMs}ms)\n`;
+  if (typeof document !== "undefined") {
+    const hasFocus = typeof document.hasFocus === "function" ? document.hasFocus() : true;
+    const domFs = Boolean(document.fullscreenElement || (document as any).webkitFullscreenElement);
+    out += `- Window / Visibility State: visibilityState=${document.visibilityState}, hidden=${document.hidden}, hasFocus=${hasFocus}, domFullscreen=${domFs}, appFullscreen=${Boolean(app.isAppFullscreen)}, fullscreenPriorityActive=${Boolean(app.isFullscreenPriorityActive)}, scrubBarMode=${app.scrubBarMode || "unknown"}\n`;
+  }
+  const powerStatus = getCachedPlaybackPowerPriorityStatus();
+  if (powerStatus) {
+    out += `- OS Power / Priority Guard: supported=${powerStatus.supported}, active=${powerStatus.active}, fullscreen=${powerStatus.fullscreen}, priorityClass=${powerStatus.priorityClass}, ecoQosDisabled=${powerStatus.ecoQosDisabled}, displayWakeLock=${powerStatus.displayWakeLock}\n`;
+  }
+  const playerSnap = playerPlaybackDiagProvider ? playerPlaybackDiagProvider() : null;
+  if (playerSnap) {
+    const fmtEl = (label: string, s: PlayerPlaybackDiagnosticsSnapshot["video1"]) => {
+      if (!s) return `${label}=unmounted`;
+      return `${label}[id=${s.videoId || "none"}, t=${s.currentTime?.toFixed(2) ?? "?"}/${s.duration?.toFixed(2) ?? "?"}s, paused=${s.paused}, ready=${s.readyState}, net=${s.networkState}, bufAhead=${s.bufferedAheadSec?.toFixed(2) ?? "?"}s, ranges=${s.bufferedRanges || "none"}, frames=${s.totalFrames ?? "?"}/drop=${s.droppedFrames ?? "?"}, rate=${s.playbackRate ?? "?"}]`;
+    };
+    out += `- Live Media Engine: activeIdx=${playerSnap.activeVideoIndex}, clip="${playerSnap.activeClipName || "None"}", isPlaying=${playerSnap.isPlaying}, anyFS=${playerSnap.isAnyFullscreen}, fsPrio=${playerSnap.isFullscreenPriorityActive}, controlsHidden=${playerSnap.shouldAutoHideControls}, cursorHidden=${playerSnap.shouldHideCursor}, screenWakeLock=${playerSnap.wakeLockActive}, stalls=${playerSnap.stallCountSession}, recoveries=${playerSnap.stallRecoveryCountSession}\n`;
+    out += `  -> ${fmtEl("Video1", playerSnap.video1)} | ${fmtEl("Video2", playerSnap.video2)}\n`;
+    if (playerSnap.lastStallSummary) {
+      out += `  -> Last Stall Event: ${playerSnap.lastStallSummary}\n`;
+    }
+  }
   out += `- Caches: thumbnailCache=${resources.thumbnailCacheSize} (valid=${resources.validThumbnailCount}), filmstripCache=${resources.filmstripCacheSize} (valid=${resources.validFilmstripCount}), stageMap=${resources.thumbnailStageSize}, metadataCache=${resources.metadataCacheSize}\n`;
   out += `- Queues & Workers: videoThumbQueue=${resources.videoThumbQueueLen} (active=${resources.activeVideoThumbDecoders}), photoThumbQueue=${resources.photoThumbQueueLen} (active=${resources.activePhotoThumbDecoders}), filmstripQueue=${resources.filmstripQueueLen} (active=${resources.activeFilmstripWorkers})\n`;
   out += `- Prioritization Tracking: visibleVideos=${resources.visibleVideosCount}, userPriorityIds=${resources.userPriorityIdsCount}, activeVideoId=${resources.activeVideoId || "None"}\n`;

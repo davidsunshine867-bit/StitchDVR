@@ -1,0 +1,1719 @@
+================================================================================
+ STITCH DVR - ADVANCED PERFORMANCE, CLICK LATENCY & PLAYBACK TRACE
+ Generated At : 2026-12-15T22:06:14.938Z (12/15/2026, 3:06:14 PM)
+ App Version  : V1.0.26
+ Log Buffer   : 271 Events captured (167.6 KB / 1.00 MB max)
+ Auto-Stopped : NO (Actively recording)
+ User Agent   : Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0
+================================================================================
+
+--------------------------------------------------------------------------------
+ 1. ACTIVE PLAYER CONTEXT, MEMORY & CACHE TELEMETRY
+--------------------------------------------------------------------------------
+Active Album Name        : Download
+Total Media Items        : 23
+Active Time Range        : 9/24/2024, 11:12:59 PM -> 12/14/2026, 5:16:33 PM (19458.06 hours total)
+Current Playhead Time    : 12/13/2026, 11:50:50 PM (1797231050066.2048)
+Active Playing Video ID  : Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720
+Active Search Query      : ""
+
+### LIVE RUNTIME, MEMORY, DOM & CACHE SNAPSHOT:
+- Current View Mode: settings
+- Active Album: Download
+- Loaded Videos (in active state): 23 (All Album Scope: 23)
+- Retained Album LRU Cache: 2 album(s), 1157 retained VideoFile objects
+- Background Engine Paused: NO | Scanning Dirs: NO | Refiner Running: YES
+- Background Status Banner: Step 3: Background Filmstrip Creation (Low Priority) - 63.0% complete - Time Remaining: 6m 36s
+- Input / Activity State: isPlaying=false, isScrubbing=false, isUiBusy=true, isMouseMoving=true (idleWait=415ms)
+- Caches: thumbnailCache=23 (valid=23), filmstripCache=18 (valid=18), stageMap=23, metadataCache=52162
+- Queues & Workers: videoThumbQueue=0 (active=0), photoThumbQueue=0 (active=0), filmstripQueue=0 (active=0)
+- Prioritization Tracking: visibleVideos=0, userPriorityIds=0, activeVideoId=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720
+- DOM Footprint: 3021 total nodes | <video>=2 | <img>=0 | <canvas>=1
+- JS Heap Memory: 163 MB used / 216.4 MB allocated (limit 4192 MB)
+
+### LIQUIDFLOW MOTION ENGINE & RIFE EXPORT STATE:
+- Environment: Windows Desktop (.exe / WebView2) | HW Accel: HARDWARE (Hardware Accelerated (WebGL2 · NVIDIA GeForce / RTX))
+- GPU Adapter: NVIDIA GeForce RTX 3090 (ANGLE (NVIDIA, NVIDIA GeForce RTX 3090 (0x00002204) Direct3D11 vs_5_0 ps_5_0, D3D11))
+- LiquidFlow Enabled: NO | Method: Fast Optical Flow | Target: 144 FPS (144 Hz) | Display Hz: 144 Hz | GPU Index: 0
+- Playback Synthesis: Disabled (Native Playback) | Clip="Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv"
+- RIFE Video Export Status: None
+- Real FPS Telemetry Overlay: Hidden
+
+### RECENT INTERACTION LATENCY BENCHMARKS (Click -> Paint, latest 30):
+  [1] [15:06:14.875] button ("Save TXT File") @ settings => paint=9.4ms (rAF=2.4ms, longTasks=0/0ms)
+  [2] [15:06:12.317] button ("System Diagnostics & Error Logs") @ settings => paint=212.9ms (rAF=204.3ms, longTasks=1/199ms)
+       -> +211ms [LONGTASK] Main-thread LongTask (unknown:main) [199ms]
+  [3] [15:06:12.272] button ("System Diagnostics & Error Logs") @ settings => paint=7.8ms (rAF=2.5ms, longTasks=0/0ms)
+  [4] [15:06:10.349] button ("Settings") @ player -> settings => paint=54.6ms (rAF=45.6ms, longTasks=0/0ms)
+       -> +1ms [UI] Switched view -> settings (from player)
+  [5] [15:06:10.289] button ("Settings") @ player => paint=10.8ms (rAF=3.8ms, longTasks=0/0ms)
+  [6] [15:06:07.747] video @ player => paint=5.4ms (rAF=1.5ms, longTasks=0/0ms)
+  [7] [15:06:07.677] video @ player => paint=14.5ms (rAF=6.1ms, longTasks=0/0ms)
+  [8] [15:06:07.606] video @ player => paint=5.7ms (rAF=1.1ms, longTasks=0/0ms)
+  [9] [15:06:07.532] video @ player => paint=10.6ms (rAF=4.3ms, longTasks=0/0ms)
+  [10] [15:04:49.704] button ("Minimal View: Clean Video Player with No Scrub Bars") @ player => paint=24ms (rAF=15.6ms, longTasks=0/0ms)
+  [11] [15:04:49.649] button ("Minimal View: Clean Video Player with No Scrub Bars") @ player => paint=24ms (rAF=8.9ms, longTasks=0/0ms)
+  [12] [15:04:44.422] video @ player => paint=8.6ms (rAF=1.6ms, longTasks=0/0ms)
+  [13] [15:04:44.308] video @ player => paint=11.2ms (rAF=4.3ms, longTasks=0/0ms)
+  [14] [15:04:43.468] video @ player => paint=30.8ms (rAF=4.4ms, longTasks=0/0ms)
+  [15] [15:04:43.399] video @ player => paint=10.8ms (rAF=3.9ms, longTasks=0/0ms)
+  [16] [15:04:43.316] video @ player => paint=10.3ms (rAF=3.3ms, longTasks=0/0ms)
+  [17] [15:04:43.248] video @ player => paint=9.2ms (rAF=2.2ms, longTasks=0/0ms)
+  [18] [15:04:38.874] window/non-element @ player => paint=19.8ms (rAF=15.1ms, longTasks=0/0ms)
+  [19] [15:04:38.814] window/non-element @ player => paint=11.7ms (rAF=4.8ms, longTasks=0/0ms)
+  [20] [15:04:38.321] window/non-element @ player => paint=20.7ms (rAF=15.5ms, longTasks=0/0ms)
+
+### RECENT MAIN-THREAD LONG TASKS (>=20ms, latest 3):
+  [1] [15:06:12.527] 199ms (unknown:main)
+  [2] [15:04:34.437] 57ms (unknown:main)
+  [3] [15:03:09.744] 170ms (unknown:main)
+
+--------------------------------------------------------------------------------
+ 2. CHRONOLOGICAL HIGH-RESOLUTION EVENT LOG (271 events)
+--------------------------------------------------------------------------------
+[00001] [15:02:10.544] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Clear all logged events") in [settings] took 15.8ms (rAF=7.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Clear all logged events\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 1.2,
+           "nextFrame": 7.1,
+           "paintComplete": 15.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1111,
+           "nodesAfter": 1085,
+           "diff": -26,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 137.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00002] [15:02:13.503] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [settings] took 11.6ms (rAF=3.2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 3.2,
+           "paintComplete": 11.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1087,
+           "nodesAfter": 1087,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 139.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 1,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00003] [15:02:13.586] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [settings] took 17.1ms (rAF=12ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 12,
+           "paintComplete": 17.1,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1095,
+           "nodesAfter": 956,
+           "diff": -139,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 139.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 1,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00004] [15:02:14.842] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Player") in [settings] took 7.4ms (rAF=1.6ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Player\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 1.6,
+           "paintComplete": 7.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 956,
+           "nodesAfter": 956,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 141.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00005] [15:02:14.912] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Player") in [settings -> player] took 18.9ms (rAF=15.9ms, inBetween=1, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Player\")",
+         "view": "settings -> player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 15.9,
+           "paintComplete": 18.9,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 956,
+           "nodesAfter": 821,
+           "diff": -135,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 141.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [
+           "+1ms [UI] Switched view -> player (from settings)"
+         ],
+         "longTasksInWindow": []
+       }
+[00006] [15:02:15.509] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 11.4ms (rAF=4.7ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 1,
+           "nextFrame": 4.7,
+           "paintComplete": 11.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 821,
+           "nodesAfter": 821,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 143.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00007] [15:02:15.571] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 6.5ms (rAF=1.2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 1.2,
+           "paintComplete": 6.5,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 821,
+           "nodesAfter": 821,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 143.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00008] [15:02:15.627] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 6.6ms (rAF=1.5ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 1.5,
+           "paintComplete": 6.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 821,
+           "nodesAfter": 821,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 143.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00009] [15:02:15.717] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 9.5ms (rAF=2.6ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 2.6,
+           "paintComplete": 9.5,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 821,
+           "nodesAfter": 821,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 143.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00010] [15:02:16.509] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 8.9ms (rAF=2.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 2.1,
+           "paintComplete": 8.9,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 812,
+           "nodesAfter": 812,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 146.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00011] [15:02:16.585] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 11.4ms (rAF=4.5ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 4.5,
+           "paintComplete": 11.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 812,
+           "nodesAfter": 812,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 146.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00012] [15:02:16.831] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:23 PM (1797230843373.9238ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1248.81s, paused=false, state=4]. ActiveIndex=2
+[00013] [15:02:17.829] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:24 PM (1797230844066.4ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1249.51s, paused=false, state=4]. ActiveIndex=2
+[00014] [15:02:18.829] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:25 PM (1797230845065.8809ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1250.51s, paused=false, state=4]. ActiveIndex=2
+[00015] [15:02:19.829] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:26 PM (1797230846066.084ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1251.51s, paused=false, state=4]. ActiveIndex=2
+[00016] [15:02:20.829] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:27 PM (1797230847066.623ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1252.51s, paused=false, state=4]. ActiveIndex=2
+[00017] [15:02:21.829] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:28 PM (1797230848066.322ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1253.51s, paused=false, state=4]. ActiveIndex=2
+[00018] [15:02:22.830] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:29 PM (1797230849066.5369ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1254.51s, paused=false, state=4]. ActiveIndex=2
+[00019] [15:02:23.830] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:30 PM (1797230850066.7468ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1255.51s, paused=false, state=4]. ActiveIndex=2
+[00020] [15:02:24.830] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:31 PM (1797230851066.129ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1256.51s, paused=false, state=4]. ActiveIndex=2
+[00021] [15:02:25.831] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:32 PM (1797230852067.1628ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1257.51s, paused=false, state=4]. ActiveIndex=2
+[00022] [15:02:26.831] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:33 PM (1797230853067.244ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1258.51s, paused=false, state=4]. ActiveIndex=2
+[00023] [15:02:27.831] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:34 PM (1797230854066.655ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1259.51s, paused=false, state=4]. ActiveIndex=2
+[00024] [15:02:28.831] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:35 PM (1797230855067.637ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1260.51s, paused=false, state=4]. ActiveIndex=2
+[00025] [15:02:29.831] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:36 PM (1797230856067.771ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1261.51s, paused=false, state=4]. ActiveIndex=2
+[00026] [15:02:30.831] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:37 PM (1797230857067.109ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1262.51s, paused=false, state=4]. ActiveIndex=2
+[00027] [15:02:31.831] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:38 PM (1797230858068.1008ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1263.51s, paused=false, state=4]. ActiveIndex=2
+[00028] [15:02:32.831] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:39 PM (1797230859068.338ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1264.51s, paused=false, state=4]. ActiveIndex=2
+[00029] [15:02:33.831] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:40 PM (1797230860067.692ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1265.51s, paused=false, state=4]. ActiveIndex=2
+[00030] [15:02:34.832] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:41 PM (1797230861068.752ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1266.51s, paused=false, state=4]. ActiveIndex=2
+[00031] [15:02:35.832] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:42 PM (1797230862068.8389ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1267.51s, paused=false, state=4]. ActiveIndex=2
+[00032] [15:02:36.832] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:43 PM (1797230863068.2258ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1268.51s, paused=false, state=4]. ActiveIndex=2
+[00033] [15:02:37.832] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:44 PM (1797230864069.2148ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1269.51s, paused=false, state=4]. ActiveIndex=2
+[00034] [15:02:38.832] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:45 PM (1797230865069.369ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1270.51s, paused=false, state=4]. ActiveIndex=2
+[00035] [15:02:39.832] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:46 PM (1797230866068.7778ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1271.51s, paused=false, state=4]. ActiveIndex=2
+[00036] [15:02:40.832] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:47 PM (1797230867069.73ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1272.51s, paused=false, state=4]. ActiveIndex=2
+[00037] [15:02:41.833] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:48 PM (1797230868069.864ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1273.51s, paused=false, state=4]. ActiveIndex=2
+[00038] [15:02:42.833] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:49 PM (1797230869069.937ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1274.51s, paused=false, state=4]. ActiveIndex=2
+[00039] [15:02:43.833] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:50 PM (1797230870070.742ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1275.51s, paused=false, state=4]. ActiveIndex=2
+[00040] [15:02:44.833] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:51 PM (1797230871070.9329ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1276.51s, paused=false, state=4]. ActiveIndex=2
+[00041] [15:02:45.833] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:52 PM (1797230872070.353ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1277.51s, paused=false, state=4]. ActiveIndex=2
+[00042] [15:02:46.834] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:53 PM (1797230873071.209ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1278.51s, paused=false, state=4]. ActiveIndex=2
+[00043] [15:02:47.834] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:54 PM (1797230874071.807ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1279.52s, paused=false, state=4]. ActiveIndex=2
+[00044] [15:02:48.834] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:55 PM (1797230875071.2969ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1280.51s, paused=false, state=4]. ActiveIndex=2
+[00045] [15:02:49.834] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:56 PM (1797230876072.094ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1281.52s, paused=false, state=4]. ActiveIndex=2
+[00046] [15:02:50.834] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:57 PM (1797230877072.296ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1282.52s, paused=false, state=4]. ActiveIndex=2
+[00047] [15:02:51.834] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:58 PM (1797230878071.7249ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1283.51s, paused=false, state=4]. ActiveIndex=2
+[00048] [15:02:52.835] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:59 PM (1797230879072.327ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1284.52s, paused=false, state=4]. ActiveIndex=2
+[00049] [15:02:53.835] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:00 PM (1797230880072.46ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1285.52s, paused=false, state=4]. ActiveIndex=2
+[00050] [15:02:54.835] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:01 PM (1797230881071.755ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1286.52s, paused=false, state=4]. ActiveIndex=2
+[00051] [15:02:55.836] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:02 PM (1797230882072.3608ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1287.52s, paused=false, state=4]. ActiveIndex=2
+[00052] [15:02:56.836] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:03 PM (1797230883072.659ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1288.52s, paused=false, state=4]. ActiveIndex=2
+[00053] [15:02:57.836] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:04 PM (1797230884071.9128ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1289.52s, paused=false, state=4]. ActiveIndex=2
+[00054] [15:02:58.836] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:05 PM (1797230885072.953ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1290.52s, paused=false, state=4]. ActiveIndex=2
+[00055] [15:02:59.836] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:06 PM (1797230886073.093ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1291.52s, paused=false, state=4]. ActiveIndex=2
+[00056] [15:03:00.837] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:07 PM (1797230887072.405ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1292.52s, paused=false, state=4]. ActiveIndex=2
+[00057] [15:03:01.837] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:08 PM (1797230888073.439ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1293.52s, paused=false, state=4]. ActiveIndex=2
+[00058] [15:03:02.837] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:09 PM (1797230889074.01ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1294.52s, paused=false, state=4]. ActiveIndex=2
+[00059] [15:03:03.837] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:10 PM (1797230890072.98ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1295.52s, paused=false, state=4]. ActiveIndex=2
+[00060] [15:03:04.837] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:11 PM (1797230891074.593ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1296.52s, paused=false, state=4]. ActiveIndex=2
+[00061] [15:03:05.837] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:12 PM (1797230892074.701ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1297.52s, paused=false, state=4]. ActiveIndex=2
+[00062] [15:03:06.837] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:13 PM (1797230893074.1719ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1298.52s, paused=false, state=4]. ActiveIndex=2
+[00063] [15:03:07.837] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:14 PM (1797230894074.786ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1299.52s, paused=false, state=4]. ActiveIndex=2
+[00064] [15:03:08.837] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:15 PM (1797230895075.233ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1300.52s, paused=false, state=4]. ActiveIndex=2
+[00065] [15:03:09.744] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 170ms (unknown:main)
+       DATA: {
+         "durationMs": 170,
+         "startTime": 2842548,
+         "attribution": "unknown:main"
+       }
+[00066] [15:03:09.838] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:16 PM (1797230896074.085ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1301.52s, paused=false, state=4]. ActiveIndex=2
+[00067] [15:03:10.838] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:17 PM (1797230897075.088ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1302.52s, paused=false, state=4]. ActiveIndex=2
+[00068] [15:03:11.838] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:18 PM (1797230898075.7979ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1303.52s, paused=false, state=4]. ActiveIndex=2
+[00069] [15:03:12.838] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:19 PM (1797230899075.185ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1304.52s, paused=false, state=4]. ActiveIndex=2
+[00070] [15:03:13.838] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:20 PM (1797230900075.728ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1305.52s, paused=false, state=4]. ActiveIndex=2
+[00071] [15:03:14.838] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:21 PM (1797230901076.0159ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1306.52s, paused=false, state=4]. ActiveIndex=2
+[00072] [15:03:15.839] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:22 PM (1797230902075.669ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1307.52s, paused=false, state=4]. ActiveIndex=2
+[00073] [15:03:16.839] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:23 PM (1797230903076.555ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1308.52s, paused=false, state=4]. ActiveIndex=2
+[00074] [15:03:17.840] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:24 PM (1797230904076.259ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1309.52s, paused=false, state=4]. ActiveIndex=2
+[00075] [15:03:18.839] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:25 PM (1797230905075.563ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1310.52s, paused=false, state=4]. ActiveIndex=2
+[00076] [15:03:19.839] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:26 PM (1797230906076.941ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1311.52s, paused=false, state=4]. ActiveIndex=2
+[00077] [15:03:20.839] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:27 PM (1797230907076.8088ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1312.52s, paused=false, state=4]. ActiveIndex=2
+[00078] [15:03:21.840] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:28 PM (1797230908076.449ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1313.52s, paused=false, state=4]. ActiveIndex=2
+[00079] [15:03:22.840] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:29 PM (1797230909077.145ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1314.52s, paused=false, state=4]. ActiveIndex=2
+[00080] [15:03:23.840] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:30 PM (1797230910077.41ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1315.52s, paused=false, state=4]. ActiveIndex=2
+[00081] [15:03:24.840] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:31 PM (1797230911076.688ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1316.52s, paused=false, state=4]. ActiveIndex=2
+[00082] [15:03:25.840] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:32 PM (1797230912077.67ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1317.52s, paused=false, state=4]. ActiveIndex=2
+[00083] [15:03:26.840] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:33 PM (1797230913077.812ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1318.52s, paused=false, state=4]. ActiveIndex=2
+[00084] [15:03:27.840] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:34 PM (1797230914077.1318ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1319.52s, paused=false, state=4]. ActiveIndex=2
+[00085] [15:03:28.841] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:35 PM (1797230915078.3398ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1320.52s, paused=false, state=4]. ActiveIndex=2
+[00086] [15:03:29.842] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:36 PM (1797230916078.418ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1321.52s, paused=false, state=4]. ActiveIndex=2
+[00087] [15:03:30.841] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:37 PM (1797230917078.114ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1322.52s, paused=false, state=4]. ActiveIndex=2
+[00088] [15:03:31.841] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:38 PM (1797230918079.2449ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1323.52s, paused=false, state=4]. ActiveIndex=2
+[00089] [15:03:32.841] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:39 PM (1797230919079.446ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1324.52s, paused=false, state=4]. ActiveIndex=2
+[00090] [15:03:33.842] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:40 PM (1797230920078.639ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1325.52s, paused=false, state=4]. ActiveIndex=2
+[00091] [15:03:34.842] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:41 PM (1797230921079.5469ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1326.52s, paused=false, state=4]. ActiveIndex=2
+[00092] [15:03:35.842] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:42 PM (1797230922080.177ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1327.52s, paused=false, state=4]. ActiveIndex=2
+[00093] [15:03:36.842] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:43 PM (1797230923079.345ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1328.52s, paused=false, state=4]. ActiveIndex=2
+[00094] [15:03:37.842] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:44 PM (1797230924080.742ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1329.52s, paused=false, state=4]. ActiveIndex=2
+[00095] [15:03:38.843] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:45 PM (1797230925080.323ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1330.52s, paused=false, state=4]. ActiveIndex=2
+[00096] [15:03:39.843] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:46 PM (1797230926079.785ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1331.52s, paused=false, state=4]. ActiveIndex=2
+[00097] [15:03:40.844] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:47 PM (1797230927080.645ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1332.53s, paused=false, state=4]. ActiveIndex=2
+[00098] [15:03:41.844] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:48 PM (1797230928080.886ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1333.53s, paused=false, state=4]. ActiveIndex=2
+[00099] [15:03:42.844] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:49 PM (1797230929080.22ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1334.53s, paused=false, state=4]. ActiveIndex=2
+[00100] [15:03:43.843] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:50 PM (1797230930081.6218ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1335.52s, paused=false, state=4]. ActiveIndex=2
+[00101] [15:03:44.844] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:51 PM (1797230931081.9338ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1336.53s, paused=false, state=4]. ActiveIndex=2
+[00102] [15:03:45.845] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:52 PM (1797230932080.942ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1337.53s, paused=false, state=4]. ActiveIndex=2
+[00103] [15:03:46.844] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:53 PM (1797230933081.4539ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1338.53s, paused=false, state=4]. ActiveIndex=2
+[00104] [15:03:47.845] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:54 PM (1797230934081.6208ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1339.53s, paused=false, state=4]. ActiveIndex=2
+[00105] [15:03:48.845] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:55 PM (1797230935080.984ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1340.53s, paused=false, state=4]. ActiveIndex=2
+[00106] [15:03:49.845] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:56 PM (1797230936081.999ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1341.53s, paused=false, state=4]. ActiveIndex=2
+[00107] [15:03:50.845] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:57 PM (1797230937082.208ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1342.53s, paused=false, state=4]. ActiveIndex=2
+[00108] [15:03:51.845] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:58 PM (1797230938081.4968ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1343.53s, paused=false, state=4]. ActiveIndex=2
+[00109] [15:03:52.845] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:59 PM (1797230939082.482ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1344.53s, paused=false, state=4]. ActiveIndex=2
+[00110] [15:03:53.846] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:00 PM (1797230940082.679ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1345.53s, paused=false, state=4]. ActiveIndex=2
+[00111] [15:03:54.846] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:01 PM (1797230941082.011ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1346.53s, paused=false, state=4]. ActiveIndex=2
+[00112] [15:03:55.846] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:02 PM (1797230942083.022ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1347.53s, paused=false, state=4]. ActiveIndex=2
+[00113] [15:03:56.846] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:03 PM (1797230943083.2148ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1348.53s, paused=false, state=4]. ActiveIndex=2
+[00114] [15:03:57.846] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:04 PM (1797230944082.582ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1349.53s, paused=false, state=4]. ActiveIndex=2
+[00115] [15:03:58.846] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:05 PM (1797230945083.5378ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1350.53s, paused=false, state=4]. ActiveIndex=2
+[00116] [15:03:59.846] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:06 PM (1797230946083.8398ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1351.53s, paused=false, state=4]. ActiveIndex=2
+[00117] [15:04:00.846] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:07 PM (1797230947083.086ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1352.53s, paused=false, state=4]. ActiveIndex=2
+[00118] [15:04:01.847] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:08 PM (1797230948084.036ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1353.53s, paused=false, state=4]. ActiveIndex=2
+[00119] [15:04:02.847] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:09 PM (1797230949084.323ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1354.53s, paused=false, state=4]. ActiveIndex=2
+[00120] [15:04:03.847] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:10 PM (1797230950083.5889ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1355.53s, paused=false, state=4]. ActiveIndex=2
+[00121] [15:04:04.848] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:11 PM (1797230951084.588ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1356.53s, paused=false, state=4]. ActiveIndex=2
+[00122] [15:04:05.848] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:12 PM (1797230952084.833ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1357.53s, paused=false, state=4]. ActiveIndex=2
+[00123] [15:04:06.848] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:13 PM (1797230953084.181ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1358.53s, paused=false, state=4]. ActiveIndex=2
+[00124] [15:04:07.848] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:14 PM (1797230954085.118ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1359.53s, paused=false, state=4]. ActiveIndex=2
+[00125] [15:04:08.848] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:15 PM (1797230955085.322ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1360.53s, paused=false, state=4]. ActiveIndex=2
+[00126] [15:04:09.849] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:16 PM (1797230956084.722ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1361.53s, paused=false, state=4]. ActiveIndex=2
+[00127] [15:04:10.848] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:17 PM (1797230957085.7258ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1362.53s, paused=false, state=4]. ActiveIndex=2
+[00128] [15:04:11.849] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:18 PM (1797230958085.905ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1363.53s, paused=false, state=4]. ActiveIndex=2
+[00129] [15:04:12.849] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:19 PM (1797230959086.119ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1364.53s, paused=false, state=4]. ActiveIndex=2
+[00130] [15:04:13.849] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:20 PM (1797230960086.198ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1365.53s, paused=false, state=4]. ActiveIndex=2
+[00131] [15:04:14.849] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:21 PM (1797230961086.4238ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1366.53s, paused=false, state=4]. ActiveIndex=2
+[00132] [15:04:15.850] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:22 PM (1797230962086.614ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1367.53s, paused=false, state=4]. ActiveIndex=2
+[00133] [15:04:16.850] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:23 PM (1797230963086.7678ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1368.53s, paused=false, state=4]. ActiveIndex=2
+[00134] [15:04:17.850] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:24 PM (1797230964086.929ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1369.53s, paused=false, state=4]. ActiveIndex=2
+[00135] [15:04:18.850] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:25 PM (1797230965087.1099ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1370.53s, paused=false, state=4]. ActiveIndex=2
+[00136] [15:04:19.850] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:26 PM (1797230966087.238ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1371.53s, paused=false, state=4]. ActiveIndex=2
+[00137] [15:04:20.850] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:27 PM (1797230967087.44ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1372.53s, paused=false, state=4]. ActiveIndex=2
+[00138] [15:04:21.850] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:28 PM (1797230968087.889ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1373.53s, paused=false, state=4]. ActiveIndex=2
+[00139] [15:04:22.850] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:29 PM (1797230969087.843ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1374.53s, paused=false, state=4]. ActiveIndex=2
+[00140] [15:04:23.850] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:30 PM (1797230970088.238ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1375.53s, paused=false, state=4]. ActiveIndex=2
+[00141] [15:04:24.850] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:31 PM (1797230971088.136ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1376.53s, paused=false, state=4]. ActiveIndex=2
+[00142] [15:04:25.851] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:32 PM (1797230972088.314ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1377.53s, paused=false, state=4]. ActiveIndex=2
+[00143] [15:04:26.851] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:33 PM (1797230973089.738ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1378.53s, paused=false, state=4]. ActiveIndex=2
+[00144] [15:04:27.851] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:34 PM (1797230974089.197ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1379.53s, paused=false, state=4]. ActiveIndex=2
+[00145] [15:04:28.852] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:35 PM (1797230975089.51ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1380.53s, paused=false, state=4]. ActiveIndex=2
+[00146] [15:04:29.852] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:36 PM (1797230976089.669ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1381.53s, paused=false, state=4]. ActiveIndex=2
+[00147] [15:04:30.855] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:37 PM (1797230977055.3809ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1382.54s, paused=false, state=4]. ActiveIndex=2
+[00148] [15:04:31.380] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 7.8ms (rAF=2.2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 1,
+           "nextFrame": 2.2,
+           "paintComplete": 7.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 814,
+           "nodesAfter": 814,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 151.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00149] [15:04:31.464] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 13.4ms (rAF=5.5ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 5.5,
+           "paintComplete": 13.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 814,
+           "nodesAfter": 814,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 152.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00150] [15:04:31.519] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 7.7ms (rAF=2.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 2.1,
+           "paintComplete": 7.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 814,
+           "nodesAfter": 814,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 153.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00151] [15:04:31.603] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 9.8ms (rAF=2.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 2.1,
+           "paintComplete": 9.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 814,
+           "nodesAfter": 814,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 154.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00152] [15:04:31.857] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:38 PM (1797230978093.8289ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1383.54s, paused=false, state=4]. ActiveIndex=2
+[00153] [15:04:32.853] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:39 PM (1797230979089.654ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1384.53s, paused=false, state=4]. ActiveIndex=2
+[00154] [15:04:32.964] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Switch to Compact View") in [player] took 8.9ms (rAF=2.5ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Switch to Compact View\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.9,
+           "nextFrame": 2.5,
+           "paintComplete": 8.9,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 823,
+           "nodesAfter": 823,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 151.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00155] [15:04:33.057] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Switch to Compact View") in [player] took 19.5ms (rAF=16.5ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Switch to Compact View\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 16.5,
+           "paintComplete": 19.5,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 823,
+           "nodesAfter": 756,
+           "diff": -67,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 152.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00156] [15:04:33.857] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:40 PM (1797230980093.541ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1385.54s, paused=false, state=4]. ActiveIndex=2
+[00157] [15:04:34.292] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Detailed View: All 3 Scrub Bars (Current Video/Photo, Footage, Album View)") in [player] took 8.3ms (rAF=2.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Detailed View: All 3 Scrub Bars (Current Video/Photo, Footage, Album View)\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 2.3,
+           "paintComplete": 8.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 756,
+           "nodesAfter": 756,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 147.6
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00158] [15:04:34.437] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 57ms (unknown:main)
+       DATA: {
+         "durationMs": 57,
+         "startTime": 2927338,
+         "attribution": "unknown:main"
+       }
+[00159] [15:04:34.440] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Detailed View: All 3 Scrub Bars (Current Video/Photo, Footage, Album View)") in [player] took 82.4ms (rAF=59.2ms, inBetween=1, longTasks=1/57ms)
+       DATA: {
+         "target": "button (\"Detailed View: All 3 Scrub Bars (Current Video/Photo, Footage, Album View)\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 59.2,
+           "paintComplete": 82.4,
+           "longTasksTotal": 57
+         },
+         "domDelta": {
+           "nodesBefore": 756,
+           "nodesAfter": 980,
+           "diff": 224,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 150.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [
+           "+79ms [LONGTASK] Main-thread LongTask (unknown:main) [57ms]"
+         ],
+         "longTasksInWindow": [
+           "57ms (unknown:main)"
+         ]
+       }
+[00160] [15:04:34.868] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:41 PM (1797230981096.137ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1386.55s, paused=false, state=4]. ActiveIndex=2
+[00161] [15:04:35.543] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 14.2ms (rAF=2.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 2.1,
+           "paintComplete": 14.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 980,
+           "nodesAfter": 980,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 146.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00162] [15:04:35.617] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 6.5ms (rAF=1.7ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 1.7,
+           "paintComplete": 6.5,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 980,
+           "nodesAfter": 980,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 152
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00163] [15:04:35.864] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:42 PM (1797230982099.526ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1387.54s, paused=false, state=4]. ActiveIndex=2
+[00164] [15:04:38.264] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [player] took 11.2ms (rAF=4.2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 4.2,
+           "paintComplete": 11.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 979,
+           "nodesAfter": 979,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 174.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00165] [15:04:38.342] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [player] took 20.7ms (rAF=15.5ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.2,
+           "nextFrame": 15.5,
+           "paintComplete": 20.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 979,
+           "nodesAfter": 980,
+           "diff": 1,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 174.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00166] [15:04:38.825] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [player] took 11.7ms (rAF=4.8ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 4.8,
+           "paintComplete": 11.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 980,
+           "nodesAfter": 980,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 145.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00167] [15:04:38.894] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [player] took 19.8ms (rAF=15.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 15.1,
+           "paintComplete": 19.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 980,
+           "nodesAfter": 979,
+           "diff": -1,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 145.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00168] [15:04:43.257] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 9.2ms (rAF=2.2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 2.2,
+           "paintComplete": 9.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 979,
+           "nodesAfter": 979,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 149.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00169] [15:04:43.326] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 10.3ms (rAF=3.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 3.3,
+           "paintComplete": 10.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 979,
+           "nodesAfter": 979,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 149.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00170] [15:04:43.409] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 10.8ms (rAF=3.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 3.9,
+           "paintComplete": 10.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 979,
+           "nodesAfter": 979,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 150
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00171] [15:04:43.499] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 30.8ms (rAF=4.4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 4.4,
+           "paintComplete": 30.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 979,
+           "nodesAfter": 970,
+           "diff": -9,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 150
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00172] [15:04:44.319] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 11.2ms (rAF=4.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 4.3,
+           "paintComplete": 11.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 970,
+           "nodesAfter": 970,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 157.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00173] [15:04:44.431] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 8.6ms (rAF=1.6ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 1.6,
+           "paintComplete": 8.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 970,
+           "nodesAfter": 970,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 157.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00174] [15:04:44.687] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:42 PM (1797230982099.526ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1387.62s, paused=false, state=4]. ActiveIndex=2
+[00175] [15:04:45.680] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:43 PM (1797230983111.182ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1388.56s, paused=false, state=4]. ActiveIndex=2
+[00176] [15:04:46.681] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:44 PM (1797230984117.833ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1389.56s, paused=false, state=4]. ActiveIndex=2
+[00177] [15:04:47.681] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:45 PM (1797230985119.147ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1390.56s, paused=false, state=4]. ActiveIndex=2
+[00178] [15:04:48.735] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:46 PM (1797230986139.822ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1391.62s, paused=false, state=4]. ActiveIndex=2
+[00179] [15:04:49.672] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Minimal View: Clean Video Player with No Scrub Bars") in [player] took 24ms (rAF=8.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Minimal View: Clean Video Player with No Scrub Bars\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 1.3,
+           "nextFrame": 8.9,
+           "paintComplete": 24,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 971,
+           "nodesAfter": 971,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 148.6
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00180] [15:04:49.718] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:47 PM (1797230987126.439ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1392.60s, paused=false, state=4]. ActiveIndex=2
+[00181] [15:04:49.727] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Minimal View: Clean Video Player with No Scrub Bars") in [player] took 24ms (rAF=15.6ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Minimal View: Clean Video Player with No Scrub Bars\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.9,
+           "nextFrame": 15.6,
+           "paintComplete": 24,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 971,
+           "nodesAfter": 814,
+           "diff": -157,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 151.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00182] [15:04:50.703] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:48 PM (1797230988141.535ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1393.58s, paused=false, state=4]. ActiveIndex=2
+[00183] [15:04:51.703] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:49 PM (1797230989140.815ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1394.58s, paused=false, state=4]. ActiveIndex=2
+[00184] [15:04:52.703] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:50 PM (1797230990140.831ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1395.59s, paused=false, state=4]. ActiveIndex=2
+[00185] [15:04:53.703] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:51 PM (1797230991140.875ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1396.59s, paused=false, state=4]. ActiveIndex=2
+[00186] [15:04:54.704] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:52 PM (1797230992141.202ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1397.58s, paused=false, state=4]. ActiveIndex=2
+[00187] [15:04:55.704] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:53 PM (1797230993141.4028ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1398.59s, paused=false, state=4]. ActiveIndex=2
+[00188] [15:04:56.704] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:54 PM (1797230994141.6738ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1399.59s, paused=false, state=4]. ActiveIndex=2
+[00189] [15:04:57.704] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:55 PM (1797230995142.595ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1400.58s, paused=false, state=4]. ActiveIndex=2
+[00190] [15:04:58.704] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:56 PM (1797230996142.031ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1401.59s, paused=false, state=4]. ActiveIndex=2
+[00191] [15:04:59.704] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:57 PM (1797230997142.136ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1402.59s, paused=false, state=4]. ActiveIndex=2
+[00192] [15:05:00.705] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:58 PM (1797230998142.322ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1403.59s, paused=false, state=4]. ActiveIndex=2
+[00193] [15:05:01.705] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:49:59 PM (1797230999142.407ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1404.59s, paused=false, state=4]. ActiveIndex=2
+[00194] [15:05:02.708] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:00 PM (1797231000142.636ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1405.59s, paused=false, state=4]. ActiveIndex=2
+[00195] [15:05:03.705] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:01 PM (1797231001142.661ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1406.59s, paused=false, state=4]. ActiveIndex=2
+[00196] [15:05:04.705] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:02 PM (1797231002143.323ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1407.59s, paused=false, state=4]. ActiveIndex=2
+[00197] [15:05:05.706] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:03 PM (1797231003143.258ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1408.59s, paused=false, state=4]. ActiveIndex=2
+[00198] [15:05:06.705] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:04 PM (1797231004143.7878ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1409.59s, paused=false, state=4]. ActiveIndex=2
+[00199] [15:05:07.705] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:05 PM (1797231005143.654ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1410.59s, paused=false, state=4]. ActiveIndex=2
+[00200] [15:05:08.708] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:06 PM (1797231006143.8298ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1411.59s, paused=false, state=4]. ActiveIndex=2
+[00201] [15:05:09.706] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:07 PM (1797231007143.395ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1412.59s, paused=false, state=4]. ActiveIndex=2
+[00202] [15:05:10.706] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:08 PM (1797231008144.264ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1413.59s, paused=false, state=4]. ActiveIndex=2
+[00203] [15:05:11.706] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:09 PM (1797231009144.529ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1414.59s, paused=false, state=4]. ActiveIndex=2
+[00204] [15:05:12.706] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:10 PM (1797231010144.588ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1415.59s, paused=false, state=4]. ActiveIndex=2
+[00205] [15:05:13.714] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:11 PM (1797231011151.2258ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1416.60s, paused=false, state=4]. ActiveIndex=2
+[00206] [15:05:14.714] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:12 PM (1797231012151.175ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1417.60s, paused=false, state=4]. ActiveIndex=2
+[00207] [15:05:15.714] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:13 PM (1797231013150.898ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1418.60s, paused=false, state=4]. ActiveIndex=2
+[00208] [15:05:16.715] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:14 PM (1797231014151.784ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1419.60s, paused=false, state=4]. ActiveIndex=2
+[00209] [15:05:17.715] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:15 PM (1797231015151.76ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1420.60s, paused=false, state=4]. ActiveIndex=2
+[00210] [15:05:18.715] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:16 PM (1797231016151.0999ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1421.60s, paused=false, state=4]. ActiveIndex=2
+[00211] [15:05:19.715] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:17 PM (1797231017152.062ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1422.60s, paused=false, state=4]. ActiveIndex=2
+[00212] [15:05:20.715] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:18 PM (1797231018152.2258ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1423.60s, paused=false, state=4]. ActiveIndex=2
+[00213] [15:05:21.715] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:19 PM (1797231019151.6838ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1424.60s, paused=false, state=4]. ActiveIndex=2
+[00214] [15:05:22.717] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:20 PM (1797231020154.717ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1425.60s, paused=false, state=4]. ActiveIndex=2
+[00215] [15:05:23.720] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:21 PM (1797231021150.252ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1426.60s, paused=false, state=4]. ActiveIndex=2
+[00216] [15:05:24.716] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:22 PM (1797231022152.124ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1427.60s, paused=false, state=4]. ActiveIndex=2
+[00217] [15:05:25.716] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:23 PM (1797231023153.605ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1428.60s, paused=false, state=4]. ActiveIndex=2
+[00218] [15:05:26.716] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:24 PM (1797231024153.306ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1429.60s, paused=false, state=4]. ActiveIndex=2
+[00219] [15:05:27.716] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:25 PM (1797231025152.681ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1430.60s, paused=false, state=4]. ActiveIndex=2
+[00220] [15:05:28.716] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:26 PM (1797231026153.7039ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1431.60s, paused=false, state=4]. ActiveIndex=2
+[00221] [15:05:29.717] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:27 PM (1797231027153.909ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1432.60s, paused=false, state=4]. ActiveIndex=2
+[00222] [15:05:30.717] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:28 PM (1797231028153.71ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1433.60s, paused=false, state=4]. ActiveIndex=2
+[00223] [15:05:31.717] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:29 PM (1797231029154.2349ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1434.60s, paused=false, state=4]. ActiveIndex=2
+[00224] [15:05:32.717] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:30 PM (1797231030154.4448ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1435.60s, paused=false, state=4]. ActiveIndex=2
+[00225] [15:05:33.717] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:31 PM (1797231031154.034ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1436.60s, paused=false, state=4]. ActiveIndex=2
+[00226] [15:05:34.717] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:32 PM (1797231032154.729ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1437.60s, paused=false, state=4]. ActiveIndex=2
+[00227] [15:05:35.718] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:33 PM (1797231033154.9219ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1438.60s, paused=false, state=4]. ActiveIndex=2
+[00228] [15:05:36.717] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:34 PM (1797231034154.511ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1439.60s, paused=false, state=4]. ActiveIndex=2
+[00229] [15:05:37.719] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:35 PM (1797231035155.8389ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1440.60s, paused=false, state=4]. ActiveIndex=2
+[00230] [15:05:38.718] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:36 PM (1797231036155.4548ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1441.60s, paused=false, state=4]. ActiveIndex=2
+[00231] [15:05:39.718] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:37 PM (1797231037155.258ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1442.60s, paused=false, state=4]. ActiveIndex=2
+[00232] [15:05:40.719] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:38 PM (1797231038155.815ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1443.60s, paused=false, state=4]. ActiveIndex=2
+[00233] [15:05:41.719] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:39 PM (1797231039156.2769ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1444.60s, paused=false, state=4]. ActiveIndex=2
+[00234] [15:05:42.718] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:39 PM (1797231039634.6428ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1445.07s, paused=false, state=2]. ActiveIndex=2
+[00235] [15:05:43.719] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:39 PM (1797231039634.6428ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1445.07s, paused=false, state=2]. ActiveIndex=2
+[00236] [15:05:44.719] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:39 PM (1797231039634.6428ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1445.07s, paused=false, state=2]. ActiveIndex=2
+[00237] [15:05:45.719] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:39 PM (1797231039634.6428ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1445.07s, paused=false, state=2]. ActiveIndex=2
+[00238] [15:05:46.719] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:39 PM (1797231039634.6428ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1445.07s, paused=false, state=2]. ActiveIndex=2
+[00239] [15:05:47.719] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:39 PM (1797231039634.6428ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1445.07s, paused=false, state=2]. ActiveIndex=2
+[00240] [15:05:48.720] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:39 PM (1797231039634.6428ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1445.07s, paused=false, state=2]. ActiveIndex=2
+[00241] [15:05:49.720] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:39 PM (1797231039634.6428ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1445.07s, paused=false, state=2]. ActiveIndex=2
+[00242] [15:05:50.720] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:39 PM (1797231039634.6428ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1445.07s, paused=false, state=2]. ActiveIndex=2
+[00243] [15:05:51.720] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:39 PM (1797231039977.542ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1445.42s, paused=false, state=4]. ActiveIndex=2
+[00244] [15:05:52.721] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:40 PM (1797231040978.181ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1446.42s, paused=false, state=4]. ActiveIndex=2
+[00245] [15:05:53.720] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:41 PM (1797231041978.166ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1447.42s, paused=false, state=4]. ActiveIndex=2
+[00246] [15:05:54.720] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:42 PM (1797231042977.675ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1448.42s, paused=false, state=4]. ActiveIndex=2
+[00247] [15:05:55.721] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:43 PM (1797231043978.926ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1449.42s, paused=false, state=4]. ActiveIndex=2
+[00248] [15:05:56.721] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:44 PM (1797231044978.6418ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1450.42s, paused=false, state=4]. ActiveIndex=2
+[00249] [15:05:57.721] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:45 PM (1797231045978.029ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1451.42s, paused=false, state=4]. ActiveIndex=2
+[00250] [15:05:58.721] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:46 PM (1797231046979.607ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1452.42s, paused=false, state=4]. ActiveIndex=2
+[00251] [15:05:59.722] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:47 PM (1797231047089.667ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1452.53s, paused=false, state=2]. ActiveIndex=2
+[00252] [15:06:00.721] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:47 PM (1797231047089.667ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1452.53s, paused=false, state=2]. ActiveIndex=2
+[00253] [15:06:01.721] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:47 PM (1797231047089.667ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1452.53s, paused=false, state=2]. ActiveIndex=2
+[00254] [15:06:02.722] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:47 PM (1797231047089.667ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1452.53s, paused=false, state=2]. ActiveIndex=2
+[00255] [15:06:03.722] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:47 PM (1797231047089.667ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1452.53s, paused=false, state=2]. ActiveIndex=2
+[00256] [15:06:04.722] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:47 PM (1797231047089.667ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1452.53s, paused=false, state=2]. ActiveIndex=2
+[00257] [15:06:05.722] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:47 PM (1797231047089.667ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1452.53s, paused=false, state=2]. ActiveIndex=2
+[00258] [15:06:07.147] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:47 PM (1797231047089.667ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1452.53s, paused=false, state=2]. ActiveIndex=2
+[00259] [15:06:07.542] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 10.6ms (rAF=4.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 4.3,
+           "paintComplete": 10.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 814,
+           "nodesAfter": 814,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 162.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00260] [15:06:07.612] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 5.7ms (rAF=1.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 1.1,
+           "paintComplete": 5.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 814,
+           "nodesAfter": 814,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 163.6
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00261] [15:06:07.691] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 14.5ms (rAF=6.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 6.1,
+           "paintComplete": 14.5,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 814,
+           "nodesAfter": 814,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 164.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00262] [15:06:07.752] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 5.4ms (rAF=1.5ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 1.5,
+           "paintComplete": 5.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 814,
+           "nodesAfter": 814,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 165.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00263] [15:06:08.146] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:47 PM (1797231047861.479ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1453.31s, paused=false, state=4]. ActiveIndex=2
+[00264] [15:06:09.140] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:48 PM (1797231048857.3928ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1454.30s, paused=false, state=4]. ActiveIndex=2
+[00265] [15:06:10.140] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:50:49 PM (1797231049858.075ms). Active: "Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv" (Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, isPhoto=false, dur=2613.792s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=3.60s, paused=true, state=4]. Video2: [id=Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv-2016471117-1797230266720, time=1455.30s, paused=false, state=4]. ActiveIndex=2
+[00266] [15:06:10.300] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Settings") in [player] took 10.8ms (rAF=3.8ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Settings\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 3.8,
+           "paintComplete": 10.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 823,
+           "nodesAfter": 823,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 154.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00267] [15:06:10.403] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Settings") in [player -> settings] took 54.6ms (rAF=45.6ms, inBetween=1, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Settings\")",
+         "view": "player -> settings",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 45.6,
+           "paintComplete": 54.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 823,
+           "nodesAfter": 961,
+           "diff": 138,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 156.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [
+           "+1ms [UI] Switched view -> settings (from player)"
+         ],
+         "longTasksInWindow": []
+       }
+[00268] [15:06:12.279] [INFO   ] [UI        ] [CLICK -> PAINT] button ("System Diagnostics & Error Logs") in [settings] took 7.8ms (rAF=2.5ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"System Diagnostics & Error Logs\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.9,
+           "nextFrame": 2.5,
+           "paintComplete": 7.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 956,
+           "nodesAfter": 956,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 158.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00269] [15:06:12.527] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 199ms (unknown:main)
+       DATA: {
+         "durationMs": 199,
+         "startTime": 3025296,
+         "attribution": "unknown:main"
+       }
+[00270] [15:06:12.529] [WARN   ] [UI        ] [CLICK -> PAINT] button ("System Diagnostics & Error Logs") in [settings] took 212.9ms (rAF=204.3ms, inBetween=1, longTasks=1/199ms)
+       DATA: {
+         "target": "button (\"System Diagnostics & Error Logs\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 204.3,
+           "paintComplete": 212.9,
+           "longTasksTotal": 199
+         },
+         "domDelta": {
+           "nodesBefore": 956,
+           "nodesAfter": 2997,
+           "diff": 2041,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 159.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [
+           "+211ms [LONGTASK] Main-thread LongTask (unknown:main) [199ms]"
+         ],
+         "longTasksInWindow": [
+           "199ms (unknown:main)"
+         ]
+       }
+[00271] [15:06:14.884] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Save TXT File") in [settings] took 9.4ms (rAF=2.4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Save TXT File\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 2.4,
+           "paintComplete": 9.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 3013,
+           "nodesAfter": 3013,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 162.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "23 -> 23",
+           "filmstrips": "18 -> 18",
+           "albumCacheItems": 1157
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+
+================================================================================
+ END OF ADVANCED DIAGNOSTIC TRACE
+================================================================================

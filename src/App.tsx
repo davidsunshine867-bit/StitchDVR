@@ -165,10 +165,16 @@ import {
   useAppVersion,
 } from "./config/version";
 import {
+  ALWAYS_CHECK_INTERVAL_MS,
   AvailableUpdateInfo,
   OPEN_UPDATE_MODAL_EVENT,
+  UPDATER_PREFS_EVENT,
+  WEEK_MS,
   checkForAppUpdate,
+  clearSnooze,
   closePendingUpdateHandle,
+  getLastUpdateCheckAt,
+  getUpdaterPrefs,
   isSnoozed,
   isTauriRuntime,
 } from "./services/updaterService";
@@ -205,6 +211,10 @@ export default function App() {
   }, []);
 
   const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdateInfo | null>(null);
+  const availableUpdateRef = useRef<AvailableUpdateInfo | null>(null);
+  useEffect(() => {
+    availableUpdateRef.current = availableUpdate;
+  }, [availableUpdate]);
 
   useEffect(() => {
     const syncStoredVersion = (versionLabel: string) => {
@@ -232,33 +242,110 @@ export default function App() {
     };
     window.addEventListener(OPEN_UPDATE_MODAL_EVENT, handleOpenUpdateModal);
 
-    // Boot-up auto-update check (only when not snoozed and inside Tauri runtime)
-    let bootTimer: ReturnType<typeof setTimeout> | null = null;
-    if (isTauriRuntime() && !isSnoozed()) {
-      bootTimer = setTimeout(() => {
-        if (cancelled) return;
-        checkForAppUpdate({ ignoreSnooze: false })
-          .then((result) => {
-            if (cancelled) {
-              if (result.status === "update-available") {
-                void closePendingUpdateHandle(result.update.handle);
-              }
-              return;
-            }
+    let checkInFlight = false;
+    const runBackgroundUpdateCheck = (ignoreSnooze: boolean) => {
+      if (cancelled || !isTauriRuntime() || checkInFlight || availableUpdateRef.current) {
+        return;
+      }
+      checkInFlight = true;
+      checkForAppUpdate({ ignoreSnooze })
+        .then((result) => {
+          if (cancelled) {
             if (result.status === "update-available") {
+              void closePendingUpdateHandle(result.update.handle);
+            }
+            return;
+          }
+          if (result.status === "update-available") {
+            if (availableUpdateRef.current) {
+              void closePendingUpdateHandle(result.update.handle);
+            } else {
               setAvailableUpdate(result.update);
             }
-          })
-          .catch(() => {
-            // Non-blocking boot check fails quietly offline or outside desktop bundle
-          });
-      }, 1500);
+          }
+        })
+        .catch(() => {
+          // Non-blocking background check fails quietly offline or outside desktop bundle
+        })
+        .finally(() => {
+          checkInFlight = false;
+        });
+    };
+
+    // Boot-up auto-update check (runs immediately when Always Check is enabled or not snoozed)
+    let bootTimer: ReturnType<typeof setTimeout> | null = null;
+    if (isTauriRuntime()) {
+      const initialPrefs = getUpdaterPrefs();
+      if (initialPrefs.alwaysCheck || !isSnoozed()) {
+        bootTimer = setTimeout(() => {
+          runBackgroundUpdateCheck(initialPrefs.alwaysCheck);
+        }, 1500);
+      }
     }
+
+    // 24/7 periodic background update scheduler:
+    // - Always Check enabled: calls home once every 4 hours.
+    // - Otherwise: checks every 15 minutes whether an active snooze expired or the configured N-week interval elapsed.
+    let alwaysCheckTimer: ReturnType<typeof setInterval> | null = null;
+    let snoozeHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
+
+    const scheduleBackgroundChecks = (triggerImmediateIfDue = false) => {
+      if (alwaysCheckTimer) {
+        clearInterval(alwaysCheckTimer);
+        alwaysCheckTimer = null;
+      }
+      if (snoozeHeartbeatTimer) {
+        clearInterval(snoozeHeartbeatTimer);
+        snoozeHeartbeatTimer = null;
+      }
+      if (!isTauriRuntime()) return;
+
+      const prefs = getUpdaterPrefs();
+      if (prefs.alwaysCheck) {
+        if (
+          triggerImmediateIfDue &&
+          Date.now() - getLastUpdateCheckAt() >= ALWAYS_CHECK_INTERVAL_MS
+        ) {
+          runBackgroundUpdateCheck(true);
+        }
+        alwaysCheckTimer = setInterval(() => {
+          if (getUpdaterPrefs().alwaysCheck) {
+            runBackgroundUpdateCheck(true);
+          }
+        }, ALWAYS_CHECK_INTERVAL_MS);
+      } else {
+        const HEARTBEAT_MS = 15 * 60 * 1000;
+        snoozeHeartbeatTimer = setInterval(() => {
+          const latest = getUpdaterPrefs();
+          if (latest.alwaysCheck) return;
+          if (latest.snoozedUntil !== null) {
+            if (Date.now() >= latest.snoozedUntil) {
+              clearSnooze();
+              runBackgroundUpdateCheck(false);
+            }
+          } else {
+            const lastCheck = getLastUpdateCheckAt();
+            if (lastCheck > 0 && Date.now() - lastCheck >= latest.snoozeWeeks * WEEK_MS) {
+              runBackgroundUpdateCheck(false);
+            }
+          }
+        }, HEARTBEAT_MS);
+      }
+    };
+
+    scheduleBackgroundChecks(false);
+    const handlePrefsChange = () => {
+      scheduleBackgroundChecks(true);
+    };
+    window.addEventListener(UPDATER_PREFS_EVENT, handlePrefsChange);
 
     return () => {
       cancelled = true;
       if (bootTimer) clearTimeout(bootTimer);
+      if (alwaysCheckTimer) clearInterval(alwaysCheckTimer);
+      if (snoozeHeartbeatTimer) clearInterval(snoozeHeartbeatTimer);
       window.removeEventListener(OPEN_UPDATE_MODAL_EVENT, handleOpenUpdateModal);
+      window.removeEventListener(UPDATER_PREFS_EVENT, handlePrefsChange);
     };
   }, []);
 
@@ -1809,7 +1896,7 @@ export default function App() {
       }
       // Halt background directory scanning in fullscreen, during playback, or while user is interacting/moving mouse
       if (typeof document !== "undefined" && document.fullscreenElement) return;
-      if (ThumbnailPrioritization.isPlaying || isUiBusy() || isMouseMoving()) return;
+      if (ThumbnailPrioritization.isFullscreenPriorityActive || ThumbnailPrioritization.isPlaying || isUiBusy() || isMouseMoving()) return;
       if (!globalDirHandle || refinerRef.current.isRunning) return;
       try {
         const newFiles = await scanDirHandle(globalDirHandle, undefined, includePhotos, includeVideos, undefined, undefined, () => cancelScanRef.current);
@@ -5496,6 +5583,7 @@ export default function App() {
     activeVideoId: activePlayingVideo?.id || null,
     searchQuery,
     isTimelineFiltered,
+    isAppFullscreen,
   });
   perfInspectorSnapshotRef.current = {
     version: appDisplayVersion,
@@ -5512,6 +5600,7 @@ export default function App() {
     activeVideoId: activePlayingVideo?.id || null,
     searchQuery,
     isTimelineFiltered,
+    isAppFullscreen,
   };
 
   useEffect(() => {
@@ -5540,6 +5629,9 @@ export default function App() {
         activeVideoId: snap.activeVideoId,
         searchQuery: snap.searchQuery,
         isTimelineFiltered: snap.isTimelineFiltered,
+        isAppFullscreen: snap.isAppFullscreen,
+        isFullscreenPriorityActive: ThumbnailPrioritization.isFullscreenPriorityActive,
+        scrubBarMode: safeLocalStorage.getItem("stitch_dvr_scrub_bar_mode"),
       };
     });
     return () => registerAppPerformanceInspector(null);

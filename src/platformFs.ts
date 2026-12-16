@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ThumbnailPrioritization } from "./utils";
 
 export interface SystemDriveInfo {
   letter: string;
@@ -198,12 +199,17 @@ export const useSystemDrives = () => {
     void rescanDrives(false);
 
     // Plug-and-play detection for newly inserted SD cards / USB drives
+    // Suppressed during active playback / fullscreen priority so disk/IPC never competes with video streaming
     const timer = window.setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (ThumbnailPrioritization.isPlaying || ThumbnailPrioritization.isFullscreenPriorityActive) return;
       void rescanDrives(true);
     }, 3000);
 
-    const handleFocus = () => void rescanDrives(true);
+    const handleFocus = () => {
+      if (ThumbnailPrioritization.isPlaying || ThumbnailPrioritization.isFullscreenPriorityActive) return;
+      void rescanDrives(true);
+    };
     window.addEventListener("focus", handleFocus);
     return () => {
       window.clearInterval(timer);

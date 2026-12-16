@@ -46,6 +46,9 @@ static ACTIVE_LIQUIDFLOW_JOB_GEN: AtomicU64 = AtomicU64::new(0);
 static ACTIVE_RIFE_EXPORT_GEN: AtomicU64 = AtomicU64::new(0);
 static ACTIVE_CACHE_WORK_NAMES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static ACTIVE_PLAYBACK_MP4_NAME: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+static PLAYBACK_POWER_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PLAYBACK_FULLSCREEN_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static EXEC_STATE_SENDER: OnceLock<Mutex<std::sync::mpsc::Sender<bool>>> = OnceLock::new();
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -890,17 +893,191 @@ fn build_cache_stats_snapshot(app: &tauri::AppHandle) -> Result<LiquidFlowCacheS
   })
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybackPowerPriorityStatus {
+  pub supported: bool,
+  pub active: bool,
+  pub fullscreen: bool,
+  pub priority_class: String,
+  pub eco_qos_disabled: bool,
+  pub display_wake_lock: bool,
+}
+
+#[cfg(target_os = "windows")]
+fn ensure_windows_execution_state_thread(keep_awake: bool) {
+  let sender_lock = EXEC_STATE_SENDER.get_or_init(|| {
+    let (tx, rx) = std::sync::mpsc::channel::<bool>();
+    let _ = std::thread::Builder::new()
+      .name("stitch-exec-state".to_string())
+      .spawn(move || {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+          fn SetThreadExecutionState(es_flags: u32) -> u32;
+        }
+        const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
+        const ES_DISPLAY_REQUIRED: u32 = 0x0000_0002;
+        const ES_CONTINUOUS: u32 = 0x8000_0000;
+
+        let mut current_awake = false;
+        while let Ok(next_awake) = rx.recv() {
+          // Coalesce bursty updates in the channel
+          let mut desired = next_awake;
+          while let Ok(more) = rx.try_recv() {
+            desired = more;
+          }
+          if desired != current_awake || desired {
+            current_awake = desired;
+            let flags = if desired {
+              ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+            } else {
+              ES_CONTINUOUS
+            };
+            unsafe {
+              SetThreadExecutionState(flags);
+            }
+          }
+        }
+      });
+    Mutex::new(tx)
+  });
+
+  if let Ok(tx) = sender_lock.lock() {
+    let _ = tx.send(keep_awake);
+  }
+}
+
+fn apply_native_playback_power_state(active: bool, fullscreen: bool) -> PlaybackPowerPriorityStatus {
+  PLAYBACK_POWER_ACTIVE.store(active, Ordering::SeqCst);
+  PLAYBACK_FULLSCREEN_ACTIVE.store(fullscreen, Ordering::SeqCst);
+
+  #[cfg(target_os = "windows")]
+  {
+    #[repr(C)]
+    struct ProcessPowerThrottlingState {
+      version: u32,
+      control_mask: u32,
+      state_mask: u32,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+      fn GetCurrentProcess() -> *mut std::ffi::c_void;
+      fn SetPriorityClass(h_process: *mut std::ffi::c_void, dw_priority_class: u32) -> i32;
+      fn SetProcessInformation(
+        h_process: *mut std::ffi::c_void,
+        process_information_class: i32,
+        process_information: *const std::ffi::c_void,
+        process_information_size: u32,
+      ) -> i32;
+    }
+
+    const PROCESS_POWER_THROTTLING: i32 = 4;
+    const PROCESS_POWER_THROTTLING_CURRENT_VERSION: u32 = 1;
+    const PROCESS_POWER_THROTTLING_EXECUTION_SPEED: u32 = 0x1;
+    const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x0000_8000;
+    const HIGH_PRIORITY_CLASS: u32 = 0x0000_0080;
+
+    let priority_flag = if active && fullscreen {
+      HIGH_PRIORITY_CLASS
+    } else {
+      ABOVE_NORMAL_PRIORITY_CLASS
+    };
+    let priority_label = if active && fullscreen {
+      "HIGH_PRIORITY_CLASS".to_string()
+    } else {
+      "ABOVE_NORMAL_PRIORITY_CLASS".to_string()
+    };
+
+    let throttling = ProcessPowerThrottlingState {
+      version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+      control_mask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+      // state_mask = 0 explicitly disables Windows Efficiency Mode (EcoQoS)
+      state_mask: 0,
+    };
+
+    let eco_disabled = unsafe {
+      let proc_handle = GetCurrentProcess();
+      let _ = SetPriorityClass(proc_handle, priority_flag);
+      SetProcessInformation(
+        proc_handle,
+        PROCESS_POWER_THROTTLING,
+        (&throttling as *const ProcessPowerThrottlingState).cast::<std::ffi::c_void>(),
+        std::mem::size_of::<ProcessPowerThrottlingState>() as u32,
+      ) != 0
+    };
+
+    ensure_windows_execution_state_thread(active);
+
+    return PlaybackPowerPriorityStatus {
+      supported: true,
+      active,
+      fullscreen,
+      priority_class: priority_label,
+      eco_qos_disabled: eco_disabled,
+      display_wake_lock: active,
+    };
+  }
+
+  #[cfg(not(target_os = "windows"))]
+  {
+    PlaybackPowerPriorityStatus {
+      supported: false,
+      active,
+      fullscreen,
+      priority_class: if active && fullscreen {
+        "HIGH (non-Windows noop)".to_string()
+      } else {
+        "NORMAL".to_string()
+      },
+      eco_qos_disabled: false,
+      display_wake_lock: false,
+    }
+  }
+}
+
+#[tauri::command]
+fn set_playback_power_priority(active: bool, fullscreen: bool) -> PlaybackPowerPriorityStatus {
+  apply_native_playback_power_state(active, fullscreen)
+}
+
+#[tauri::command]
+fn get_playback_power_priority_status() -> PlaybackPowerPriorityStatus {
+  let active = PLAYBACK_POWER_ACTIVE.load(Ordering::SeqCst);
+  let fullscreen = PLAYBACK_FULLSCREEN_ACTIVE.load(Ordering::SeqCst);
+  PlaybackPowerPriorityStatus {
+    supported: cfg!(target_os = "windows"),
+    active,
+    fullscreen,
+    priority_class: if cfg!(target_os = "windows") {
+      if active && fullscreen {
+        "HIGH_PRIORITY_CLASS".to_string()
+      } else {
+        "ABOVE_NORMAL_PRIORITY_CLASS".to_string()
+      }
+    } else {
+      "NORMAL".to_string()
+    },
+    eco_qos_disabled: cfg!(target_os = "windows"),
+    display_wake_lock: cfg!(target_os = "windows") && active,
+  }
+}
+
 fn apply_windows_webview2_gpu_flags() {
   #[cfg(target_os = "windows")]
   {
+    // Opt host process out of Windows 11 Efficiency Mode (EcoQoS) immediately on launch
+    let _ = apply_native_playback_power_state(false, false);
+
     if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_some() {
       return;
     }
     let mode = read_persisted_gpu_mode().unwrap_or_else(|| "auto".to_string());
+    let anti_throttle = "--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess";
     let args = if mode == "software" {
-      "--disable-gpu --disable-gpu-compositing"
+      format!("--disable-gpu --disable-gpu-compositing {anti_throttle}")
     } else {
-      "--ignore-gpu-blocklist --use-angle=d3d11 --enable-gpu-rasterization --enable-zero-copy --enable-features=D3D11VideoDecoder,PlatformHEVCDecoderSupport,CanvasOopRasterization"
+      format!("--ignore-gpu-blocklist --use-angle=d3d11 --enable-gpu-rasterization --enable-zero-copy --enable-features=D3D11VideoDecoder,PlatformHEVCDecoderSupport,CanvasOopRasterization {anti_throttle}")
     };
     unsafe {
       std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", args);
@@ -3109,6 +3286,8 @@ pub fn run() {
       read_native_file_slice,
       set_desktop_gpu_mode,
       get_desktop_gpu_capabilities,
+      set_playback_power_priority,
+      get_playback_power_priority_status,
       interpolate_clip_fps,
       cancel_liquidflow_job,
       verify_rife_video_files,
@@ -3158,6 +3337,7 @@ pub fn run() {
     .expect("error while building tauri application")
     .run(|app_handle, event| {
       if let tauri::RunEvent::Exit = event {
+        let _ = apply_native_playback_power_state(false, false);
         ACTIVE_LIQUIDFLOW_JOB_GEN.fetch_add(1, Ordering::SeqCst);
         ACTIVE_RIFE_EXPORT_GEN.fetch_add(1, Ordering::SeqCst);
         if has_any_active_cache_job() {
