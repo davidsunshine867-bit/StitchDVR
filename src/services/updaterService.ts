@@ -8,12 +8,15 @@ import {
 } from "../config/version";
 
 export const UPDATER_PREFS_STORAGE_KEY = "stitchdvr_updater_prefs";
+export const UPDATER_LAST_CHECK_STORAGE_KEY = "stitchdvr_updater_last_check_at";
 export const UPDATER_PREFS_EVENT = "stitchdvr-updater-prefs-changed";
 export const OPEN_UPDATE_MODAL_EVENT = "stitchdvr-open-update-modal";
 
-const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+export const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+export const ALWAYS_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 
 export interface UpdaterPrefs {
+  alwaysCheck: boolean;
   snoozeWeeks: number;
   snoozedUntil: number | null;
 }
@@ -54,10 +57,33 @@ export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
+export function getLastUpdateCheckAt(): number {
+  try {
+    const raw = safeLocalStorage.getItem(UPDATER_LAST_CHECK_STORAGE_KEY);
+    const parsed = raw ? Number(raw) : 0;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function recordUpdateCheckAt(timestamp: number = Date.now()): void {
+  try {
+    if (Number.isFinite(timestamp) && timestamp > 0) {
+      safeLocalStorage.setItem(UPDATER_LAST_CHECK_STORAGE_KEY, String(Math.round(timestamp)));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 function writeUpdaterPrefs(prefs: UpdaterPrefs): UpdaterPrefs {
+  const alwaysCheck = Boolean(prefs.alwaysCheck);
   const normalized: UpdaterPrefs = {
+    alwaysCheck,
     snoozeWeeks: clampSnoozeWeeks(prefs.snoozeWeeks),
     snoozedUntil:
+      !alwaysCheck &&
       typeof prefs.snoozedUntil === "number" &&
       Number.isFinite(prefs.snoozedUntil) &&
       prefs.snoozedUntil > 0
@@ -74,15 +100,18 @@ function writeUpdaterPrefs(prefs: UpdaterPrefs): UpdaterPrefs {
 }
 
 export function getUpdaterPrefs(): UpdaterPrefs {
-  const fallback: UpdaterPrefs = { snoozeWeeks: 1, snoozedUntil: null };
+  const fallback: UpdaterPrefs = { alwaysCheck: false, snoozeWeeks: 1, snoozedUntil: null };
   try {
     const raw = safeLocalStorage.getItem(UPDATER_PREFS_STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return fallback;
+    const alwaysCheck = Boolean(parsed.alwaysCheck);
     return {
+      alwaysCheck,
       snoozeWeeks: clampSnoozeWeeks(parsed.snoozeWeeks ?? 1),
       snoozedUntil:
+        !alwaysCheck &&
         typeof parsed.snoozedUntil === "number" &&
         Number.isFinite(parsed.snoozedUntil) &&
         parsed.snoozedUntil > 0
@@ -94,10 +123,23 @@ export function getUpdaterPrefs(): UpdaterPrefs {
   }
 }
 
-export function setSnoozeWeeks(weeks: number): UpdaterPrefs {
+export function setAlwaysCheck(enabled: boolean): UpdaterPrefs {
   const current = getUpdaterPrefs();
   return writeUpdaterPrefs({
     ...current,
+    alwaysCheck: Boolean(enabled),
+    snoozedUntil: enabled ? null : current.snoozedUntil,
+  });
+}
+
+export function setSnoozeWeeks(
+  weeks: number,
+  options?: { disableAlwaysCheck?: boolean },
+): UpdaterPrefs {
+  const current = getUpdaterPrefs();
+  return writeUpdaterPrefs({
+    ...current,
+    alwaysCheck: options?.disableAlwaysCheck ? false : current.alwaysCheck,
     snoozeWeeks: clampSnoozeWeeks(weeks),
   });
 }
@@ -106,6 +148,7 @@ export function snoozeCurrentUpdate(weeks?: number): UpdaterPrefs {
   const current = getUpdaterPrefs();
   const clamped = clampSnoozeWeeks(weeks ?? current.snoozeWeeks);
   return writeUpdaterPrefs({
+    alwaysCheck: false,
     snoozeWeeks: clamped,
     snoozedUntil: Date.now() + clamped * WEEK_MS,
   });
@@ -121,6 +164,7 @@ export function clearSnooze(): UpdaterPrefs {
 
 export function isSnoozed(): boolean {
   const prefs = getUpdaterPrefs();
+  if (prefs.alwaysCheck) return false;
   return prefs.snoozedUntil !== null && Date.now() < prefs.snoozedUntil;
 }
 
@@ -145,7 +189,12 @@ export async function checkForAppUpdate(options?: {
   const runtimeVersion = await resolveRuntimeAppVersion();
   const currentDisplay = runtimeVersion.displayVersion || getCurrentDisplayVersion();
 
-  if (!ignoreSnooze && prefs.snoozedUntil !== null && Date.now() < prefs.snoozedUntil) {
+  if (
+    !ignoreSnooze &&
+    !prefs.alwaysCheck &&
+    prefs.snoozedUntil !== null &&
+    Date.now() < prefs.snoozedUntil
+  ) {
     return {
       status: "snoozed",
       currentVersion: currentDisplay,
@@ -164,6 +213,7 @@ export async function checkForAppUpdate(options?: {
   try {
     const { check } = await import("@tauri-apps/plugin-updater");
     const update = await check();
+    recordUpdateCheckAt();
 
     if (!update) {
       return {

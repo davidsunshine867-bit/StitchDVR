@@ -122,6 +122,7 @@ import {
   clampSnoozeWeeks,
   clearSnooze,
   getUpdaterPrefs,
+  setAlwaysCheck,
   setSnoozeWeeks,
   triggerOpenUpdateModal,
 } from "../services/updaterService";
@@ -9128,50 +9129,91 @@ export default function SettingsManager({
                   <Clock className="w-4 h-4 text-blue-400" />
                   <span>Auto-Update Snooze Preferences</span>
                 </div>
-                <p className="text-[11px] text-zinc-400">
-                  Default reminder snooze duration:{" "}
-                  <span className="text-zinc-200 font-mono font-semibold">
-                    {updaterPrefs.snoozeWeeks} {updaterPrefs.snoozeWeeks === 1 ? "week" : "weeks"}
-                  </span>
-                  {updaterPrefs.snoozedUntil !== null && Date.now() < updaterPrefs.snoozedUntil ? (
-                    <span className="ml-2 text-amber-300 font-mono">
-                      (Snoozed until {new Date(updaterPrefs.snoozedUntil).toLocaleDateString()})
+                {updaterPrefs.alwaysCheck ? (
+                  <p className="text-[11px] text-emerald-400">
+                    <span className="font-semibold">Always Check</span> enabled — checks for updates on launch and every{" "}
+                    <span className="font-mono font-semibold">4 hours</span> while running 24/7.
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-zinc-400">
+                    Default reminder snooze duration:{" "}
+                    <span className="text-zinc-200 font-mono font-semibold">
+                      {updaterPrefs.snoozeWeeks} {updaterPrefs.snoozeWeeks === 1 ? "week" : "weeks"}
                     </span>
-                  ) : null}
-                </p>
+                    <span className="text-zinc-500">
+                      {" "}• checks on launch (when not snoozed) &amp; every {updaterPrefs.snoozeWeeks}{" "}
+                      {updaterPrefs.snoozeWeeks === 1 ? "week" : "weeks"}
+                    </span>
+                    {updaterPrefs.snoozedUntil !== null && Date.now() < updaterPrefs.snoozedUntil ? (
+                      <span className="ml-2 text-amber-300 font-mono">
+                        (Snoozed until {new Date(updaterPrefs.snoozedUntil).toLocaleDateString()})
+                      </span>
+                    ) : null}
+                  </p>
+                )}
               </div>
 
-              <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <label
+                  className={`flex items-center gap-2 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
+                    updaterPrefs.alwaysCheck
+                      ? "bg-emerald-500/15 border-emerald-500/45 text-emerald-300"
+                      : "bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:text-white"
+                  }`}
+                  title="Check for updates immediately on startup and automatically every 4 hours while running 24/7"
+                >
+                  <input
+                    type="checkbox"
+                    checked={updaterPrefs.alwaysCheck}
+                    onChange={(e) => {
+                      const updated = setAlwaysCheck(e.target.checked);
+                      setUpdaterPrefs(updated);
+                    }}
+                    className="accent-emerald-500 w-3.5 h-3.5 rounded cursor-pointer"
+                  />
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Always Check</span>
+                </label>
+
                 <label className="flex items-center gap-1.5 text-[11px] text-zinc-400">
                   <span>Default snooze:</span>
                   <select
-                    value={updaterPrefs.snoozeWeeks}
+                    value={updaterPrefs.alwaysCheck ? "always" : String(updaterPrefs.snoozeWeeks)}
                     onChange={(e) => {
-                      const updated = setSnoozeWeeks(
-                        clampSnoozeWeeks(parseInt(e.target.value, 10)),
-                      );
-                      setUpdaterPrefs(updated);
+                      const val = e.target.value;
+                      if (val === "always") {
+                        setUpdaterPrefs(setAlwaysCheck(true));
+                      } else {
+                        const updated = setSnoozeWeeks(
+                          clampSnoozeWeeks(parseInt(val, 10)),
+                          { disableAlwaysCheck: true },
+                        );
+                        setUpdaterPrefs(updated);
+                      }
                     }}
                     className="bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1 text-xs font-mono text-zinc-200 focus:border-blue-500 focus:outline-none cursor-pointer"
                   >
+                    <option value="always">Always Check (4 hrs)</option>
                     {Array.from({ length: 52 }, (_, i) => i + 1).map((wk) => (
-                      <option key={wk} value={wk}>
+                      <option key={wk} value={String(wk)}>
                         {wk} {wk === 1 ? "week" : "weeks"}
                       </option>
                     ))}
                   </select>
                 </label>
 
-                {updaterPrefs.snoozedUntil !== null && Date.now() < updaterPrefs.snoozedUntil && (
-                  <button
-                    type="button"
-                    onClick={() => setUpdaterPrefs(clearSnooze())}
-                    className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <BellOff className="w-3 h-3" />
-                    <span>Clear Active Snooze</span>
-                  </button>
-                )}
+                {!updaterPrefs.alwaysCheck &&
+                  updaterPrefs.snoozedUntil !== null &&
+                  Date.now() < updaterPrefs.snoozedUntil && (
+                    <button
+                      type="button"
+                      onClick={() => setUpdaterPrefs(clearSnooze())}
+                      className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <BellOff className="w-3 h-3" />
+                      <span>Clear Active Snooze</span>
+                    </button>
+                  )}
               </div>
             </div>
 

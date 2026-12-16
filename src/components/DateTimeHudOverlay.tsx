@@ -319,6 +319,137 @@ const FONT_PRESETS: { id: FontPreset; label: string; className: string }[] = [
   { id: "pilot-stencil", label: "Pilot Stencil", className: "font-sans uppercase tracking-tight font-extrabold" },
 ];
 
+export interface ClockStylePresetItem {
+  id: ClockStylePreset;
+  label: string;
+  badge: string;
+  category: "digital" | "analog" | "hybrid";
+  previewSample: string;
+  fontClass: string;
+  previewStyle?: React.CSSProperties;
+  styleDesc: string;
+}
+
+export const CLOCK_STYLE_PRESETS: ClockStylePresetItem[] = [
+  {
+    id: "digital-clean",
+    label: "Digital Clean",
+    badge: "Clean",
+    category: "digital",
+    previewSample: "12:45:00 PM",
+    fontClass: "font-sans font-semibold tracking-normal text-white",
+    styleDesc: "Modern minimalist crisp sans-serif",
+  },
+  {
+    id: "simple-glow-text",
+    label: "Simple Glow Text",
+    badge: "Glow",
+    category: "digital",
+    previewSample: "12:45:00",
+    fontClass: "font-mono font-black tracking-tight text-cyan-300",
+    previewStyle: { textShadow: "0 0 8px rgba(6, 182, 212, 0.95), 0 0 16px rgba(6, 182, 212, 0.55)" },
+    styleDesc: "Border-free glowing luminescent typography",
+  },
+  {
+    id: "tube-clock",
+    label: "Nixie Tube Glass Clock",
+    badge: "Nixie",
+    category: "digital",
+    previewSample: "12:45:00",
+    fontClass: "font-mono font-bold tracking-wider text-amber-500",
+    previewStyle: { textShadow: "0 0 8px #ff8800, 0 0 18px #ff4400" },
+    styleDesc: "Vintage warm glowing vacuum filament tubes",
+  },
+  {
+    id: "digital-led",
+    label: "3D Digital LED Clock",
+    badge: "LED",
+    category: "digital",
+    previewSample: "12:45:00",
+    fontClass: "font-mono font-black tracking-widest text-emerald-400 uppercase",
+    previewStyle: { fontFamily: "Courier New, monospace", textShadow: "0 0 8px #10b981" },
+    styleDesc: "Bold 7-segment illuminated wall clock",
+  },
+  {
+    id: "retro-lcd",
+    label: "Classic Indiglo LCD",
+    badge: "LCD",
+    category: "digital",
+    previewSample: "12:45:00",
+    fontClass: "font-mono font-black tracking-tight text-teal-300",
+    previewStyle: { textShadow: "0 0 5px rgba(45, 212, 191, 0.7)" },
+    styleDesc: "80s retro digital watch with teal backlight",
+  },
+  {
+    id: "luxury-hand-watch",
+    label: "Luxury Hand Watch",
+    badge: "Luxury",
+    category: "analog",
+    previewSample: "XII • VI • 12:45",
+    fontClass: "font-serif italic font-semibold text-amber-300",
+    previewStyle: { textShadow: "0 0 6px rgba(251, 191, 36, 0.5)" },
+    styleDesc: "Refined gold analog dial with serif accents",
+  },
+  {
+    id: "train-engineer-pocket",
+    label: "Engineer Pocket Watch",
+    badge: "Pocket",
+    category: "analog",
+    previewSample: "POCKET • 12:45",
+    fontClass: "font-serif font-bold text-amber-200",
+    styleDesc: "Heritage locomotive pocket watch dial",
+  },
+  {
+    id: "aviation-chrono",
+    label: "Aviation Chrono",
+    badge: "Chrono",
+    category: "analog",
+    previewSample: "AV-NAV 12:45",
+    fontClass: "font-sans uppercase font-black text-zinc-100 tracking-wider",
+    styleDesc: "High-contrast tactical cockpit flight gauge",
+  },
+  {
+    id: "tactical-touch",
+    label: "Tactical Dual Watch",
+    badge: "Dual",
+    category: "hybrid",
+    previewSample: "SEC-OPS 12:45",
+    fontClass: "font-mono uppercase font-bold text-cyan-400 tracking-wider",
+    previewStyle: { textShadow: "0 0 6px rgba(34, 211, 238, 0.6)" },
+    styleDesc: "Military hybrid dial with cyan digital HUD",
+  },
+  {
+    id: "scientific-lab",
+    label: "Scientific Lab Banner",
+    badge: "Lab",
+    category: "digital",
+    previewSample: "[T:12:45:00]",
+    fontClass: "font-mono font-bold uppercase text-amber-400 tracking-widest",
+    previewStyle: { textShadow: "0 0 5px rgba(251, 191, 36, 0.5)" },
+    styleDesc: "Telemetry experiment timestamp banner",
+  },
+  {
+    id: "cyber-neon",
+    label: "Cyber Neon Matrix",
+    badge: "Neon",
+    category: "digital",
+    previewSample: "NEON 12:45:00",
+    fontClass: "font-mono font-black uppercase text-cyan-300 tracking-widest",
+    previewStyle: { textShadow: "0 0 8px rgba(34, 211, 238, 0.9), 0 0 18px rgba(34, 211, 238, 0.5)" },
+    styleDesc: "Futuristic neon glowing cyber matrix",
+  },
+  {
+    id: "golden-classic",
+    label: "Golden Vintage Serif",
+    badge: "Vintage",
+    category: "digital",
+    previewSample: "12:45:00 PM",
+    fontClass: "font-serif italic font-semibold text-amber-300 tracking-wide",
+    previewStyle: { textShadow: "0 0 6px rgba(251, 191, 36, 0.4)" },
+    styleDesc: "Warm antique gold serif numerals",
+  },
+];
+
 export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
   timestamp,
   isOpen,
@@ -359,6 +490,13 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
       "digital-clean"
     );
   });
+  const [isStyleDropdownOpen, setIsStyleDropdownOpen] = useState(false);
+  const [isStyleCycleActive, setIsStyleCycleActive] = useState(false);
+  const styleDropdownWrapperRef = useRef<HTMLDivElement | null>(null);
+  const styleOptionRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const wheelDeltaAccumRef = useRef<number>(0);
+  const lastWheelStepTimeRef = useRef<number>(0);
+  const activeStylePreset = stylePreset;
 
   // Display Mode: "both", "dial_only", "digital_only"
   const [displayMode, setDisplayMode] = useState<"both" | "dial_only" | "digital_only">(() => {
@@ -540,7 +678,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
 
     const handleWindowMouseLeave = () => {
       if (mouseLeaveTimerRef.current) clearTimeout(mouseLeaveTimerRef.current);
-      if (!isFormulaGuideOpen) {
+      if (!isFormulaGuideOpen && !isStyleCycleActive && !isStyleDropdownOpen) {
         mouseLeaveTimerRef.current = setTimeout(() => {
           setIsMenuOpen(false);
         }, 1500);
@@ -555,7 +693,88 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
         mouseLeaveTimerRef.current = null;
       }
     };
-  }, [isMenuOpen, isFormulaGuideOpen]);
+  }, [isMenuOpen, isFormulaGuideOpen, isStyleCycleActive, isStyleDropdownOpen]);
+
+  useEffect(() => {
+    if (!isMenuOpen) {
+      setIsStyleDropdownOpen(false);
+      setIsStyleCycleActive(false);
+    }
+  }, [isMenuOpen]);
+
+  const stepStylePreset = useCallback((delta: 1 | -1) => {
+    setStylePreset((prev) => {
+      const currentIndex = CLOCK_STYLE_PRESETS.findIndex((p) => p.id === prev);
+      const safeIndex = currentIndex === -1 ? 0 : currentIndex;
+      const nextIndex = (safeIndex + delta + CLOCK_STYLE_PRESETS.length) % CLOCK_STYLE_PRESETS.length;
+      return CLOCK_STYLE_PRESETS[nextIndex].id;
+    });
+  }, []);
+
+  // Scroll the selected watch style button into view inside the dropdown list
+  useEffect(() => {
+    if (!isStyleDropdownOpen) return;
+    const btn = styleOptionRefs.current[stylePreset];
+    if (btn) {
+      btn.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }, [stylePreset, isStyleDropdownOpen]);
+
+  // Keyboard ArrowUp/ArrowDown, Mouse Wheel cycling, and Click-Outside deactivation
+  useEffect(() => {
+    if (!isMenuOpen || (!isStyleCycleActive && !isStyleDropdownOpen)) return;
+
+    const handleOutsideMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (styleDropdownWrapperRef.current && target && !styleDropdownWrapperRef.current.contains(target)) {
+        setIsStyleCycleActive(false);
+        setIsStyleDropdownOpen(false);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        e.stopPropagation();
+        stepStylePreset(1);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        e.stopPropagation();
+        stepStylePreset(-1);
+      } else if (e.key === "Escape" || e.key === "Enter") {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsStyleCycleActive(false);
+        setIsStyleDropdownOpen(false);
+      }
+    };
+
+    const handleWheel = (e: WheelEvent) => {
+      if (!isStyleCycleActive) return;
+      if (Math.abs(e.deltaY) < 1) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const now = Date.now();
+      if (now - lastWheelStepTimeRef.current < 45) return;
+      wheelDeltaAccumRef.current += e.deltaY;
+      if (Math.abs(wheelDeltaAccumRef.current) >= 25) {
+        const dir: 1 | -1 = wheelDeltaAccumRef.current > 0 ? 1 : -1;
+        wheelDeltaAccumRef.current = 0;
+        lastWheelStepTimeRef.current = now;
+        stepStylePreset(dir);
+      }
+    };
+
+    window.addEventListener("mousedown", handleOutsideMouseDown, true);
+    window.addEventListener("keydown", handleKeyDown, true);
+    window.addEventListener("wheel", handleWheel, { passive: false, capture: true });
+
+    return () => {
+      window.removeEventListener("mousedown", handleOutsideMouseDown, true);
+      window.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("wheel", handleWheel, { capture: true } as EventListenerOptions);
+    };
+  }, [isMenuOpen, isStyleCycleActive, isStyleDropdownOpen, stepStylePreset]);
 
   // Save changes to localStorage
   useEffect(() => {
@@ -575,8 +794,8 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
     const isAnalog =
       stylePreset === "luxury-hand-watch" ||
       stylePreset === "train-engineer-pocket" ||
-      stylePreset === "aviation-pilot-chrono" ||
-      stylePreset === "tactical-touch-chrono";
+      stylePreset === "aviation-chrono" ||
+      stylePreset === "tactical-touch";
     if (!isAnalog && displayMode === "dial_only") {
       setDisplayMode("digital_only");
     }
@@ -989,7 +1208,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
       clearInterval(interval);
       window.removeEventListener("resize", reportBounds);
     };
-  }, [reportBounds, position, dateSize, timeSize, stylePreset, watchDialScale, displayMode, isOpen]);
+  }, [reportBounds, position, dateSize, timeSize, activeStylePreset, watchDialScale, displayMode, isOpen]);
 
   // Dragging logic
   const handleMouseDown = (e: React.MouseEvent) => {
@@ -1031,10 +1250,15 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
   if (!isOpen) return null;
 
   const isAnalogStyle =
-    stylePreset === "luxury-hand-watch" ||
-    stylePreset === "train-engineer-pocket" ||
-    stylePreset === "aviation-chrono" ||
-    stylePreset === "tactical-touch";
+    activeStylePreset === "luxury-hand-watch" ||
+    activeStylePreset === "train-engineer-pocket" ||
+    activeStylePreset === "aviation-chrono" ||
+    activeStylePreset === "tactical-touch";
+
+  const activePresetItem =
+    CLOCK_STYLE_PRESETS.find((p) => p.id === activeStylePreset) ||
+    CLOCK_STYLE_PRESETS.find((p) => p.id === stylePreset) ||
+    CLOCK_STYLE_PRESETS[0];
 
   return (
     <>
@@ -1063,7 +1287,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
           if (mouseLeaveTimerRef.current) {
             clearTimeout(mouseLeaveTimerRef.current);
           }
-          if (isMenuOpen && !isFormulaGuideOpen) {
+          if (isMenuOpen && !isFormulaGuideOpen && !isStyleCycleActive && !isStyleDropdownOpen) {
             mouseLeaveTimerRef.current = setTimeout(() => {
               setIsMenuOpen(false);
             }, 1500);
@@ -1079,39 +1303,39 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
           opacity: isExpandedMode && !isMousedOver ? 0.8 : opacity / 100,
         }}
         className={`absolute ${
-          isMenuOpen || isMousedOver ? "z-[99999]" : "z-[150] hover:z-[99999]"
+          isMenuOpen || isMousedOver ? "z-[1000000]" : "z-[150] hover:z-[1000000]"
         } select-none cursor-move transition-all duration-150 animate-in fade-in zoom-in-95 group/clock overflow-visible`}
       >
         <div
           style={{
-            boxShadow: showBackground && stylePreset !== "simple-glow-text"
+            boxShadow: showBackground && activeStylePreset !== "simple-glow-text"
               ? `0 8px 32px rgba(0, 0, 0, 0.65), 0 0 20px ${hexToRgba(activeColorHex, 0.2)}`
               : "none",
           }}
           className={`relative flex ${
             isAnalogStyle && displayMode !== "dial_only" ? "flex-row items-center gap-4" : "flex-col"
           } rounded-2xl transition-all overflow-visible z-20 ${
-            !showBackground || stylePreset === "simple-glow-text"
+            !showBackground || activeStylePreset === "simple-glow-text"
               ? "bg-transparent border-transparent p-1 shadow-none"
-              : stylePreset === "tube-clock"
+              : activeStylePreset === "tube-clock"
               ? "bg-black/90 border-zinc-800/80 p-3 shadow-2xl border"
-              : stylePreset === "digital-led"
+              : activeStylePreset === "digital-led"
               ? "bg-black/90 border-zinc-800/80 p-3 shadow-2xl border"
-              : stylePreset === "retro-lcd"
+              : activeStylePreset === "retro-lcd"
               ? "bg-[#0b1f1f]/95 border-teal-500/70 ring-2 ring-teal-400/30 p-3 shadow-[inset_0_0_15px_rgba(34,211,238,0.2)] border"
-              : stylePreset === "luxury-hand-watch"
+              : activeStylePreset === "luxury-hand-watch"
               ? "bg-gradient-to-b from-zinc-900 to-black border-amber-500/50 ring-1 ring-amber-400/30 p-3 shadow-2xl border"
-              : stylePreset === "train-engineer-pocket"
+              : activeStylePreset === "train-engineer-pocket"
               ? "bg-stone-900/95 border-amber-700/80 ring-2 ring-amber-600/40 p-3.5 shadow-2xl border"
-              : stylePreset === "aviation-chrono"
+              : activeStylePreset === "aviation-chrono"
               ? "bg-zinc-950/95 border-zinc-700/80 p-3 ring-1 ring-white/20 shadow-2xl border"
-              : stylePreset === "tactical-touch"
+              : activeStylePreset === "tactical-touch"
               ? "bg-zinc-900/95 border-cyan-500/60 p-3 ring-2 ring-cyan-500/30 shadow-2xl border"
-              : stylePreset === "scientific-lab"
+              : activeStylePreset === "scientific-lab"
               ? "bg-zinc-950/95 border-amber-500/70 p-3 border"
-              : stylePreset === "cyber-neon"
+              : activeStylePreset === "cyber-neon"
               ? "bg-black/90 border-cyan-400/80 shadow-[0_0_25px_rgba(34,211,238,0.3)] p-3 border"
-              : stylePreset === "golden-classic"
+              : activeStylePreset === "golden-classic"
               ? "bg-zinc-950/90 border-amber-500/60 p-3 text-amber-200 font-serif border"
               : "bg-black/80 backdrop-blur-md border-zinc-800 p-3 border"
           }`}
@@ -1158,7 +1382,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                 </defs>
 
                 {/* Pocket Watch Top Winding Ring & Crown (if train-engineer-pocket) */}
-                {stylePreset === "train-engineer-pocket" && (
+                {activeStylePreset === "train-engineer-pocket" && (
                   <>
                     <circle
                       cx="100"
@@ -1186,11 +1410,11 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                   r="96"
                   fill="none"
                   stroke={
-                    stylePreset === "train-engineer-pocket"
+                    activeStylePreset === "train-engineer-pocket"
                       ? "url(#bezel-metallic)"
-                      : stylePreset === "aviation-chrono"
+                      : activeStylePreset === "aviation-chrono"
                       ? "#3f3f46"
-                      : stylePreset === "tactical-touch"
+                      : activeStylePreset === "tactical-touch"
                       ? "#06b6d4"
                       : "url(#steel-bezel)"
                   }
@@ -1203,11 +1427,11 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                   cy="100"
                   r="90"
                   fill={
-                    stylePreset === "train-engineer-pocket"
+                    activeStylePreset === "train-engineer-pocket"
                       ? "url(#pocket-face-grad)"
-                      : stylePreset === "aviation-chrono"
+                      : activeStylePreset === "aviation-chrono"
                       ? "#09090b"
-                      : stylePreset === "tactical-touch"
+                      : activeStylePreset === "tactical-touch"
                       ? "#111827"
                       : "url(#luxury-face-grad)"
                   }
@@ -1232,9 +1456,9 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                         x2={xTick2}
                         y2={yTick2}
                         stroke={
-                          stylePreset === "train-engineer-pocket"
+                          activeStylePreset === "train-engineer-pocket"
                             ? "#1c1917"
-                            : stylePreset === "aviation-chrono"
+                            : activeStylePreset === "aviation-chrono"
                             ? "#ffffff"
                             : activeColorHex
                         }
@@ -1242,8 +1466,8 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                         strokeLinecap="round"
                       />
                       {/* Numerals for Pocket Watch & Aviation Watch */}
-                      {(stylePreset === "train-engineer-pocket" ||
-                        stylePreset === "aviation-chrono") && (
+                      {(activeStylePreset === "train-engineer-pocket" ||
+                        activeStylePreset === "aviation-chrono") && (
                         <text
                           x={xNum}
                           y={yNum}
@@ -1251,9 +1475,9 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                           fontSize="13"
                           fontWeight="bold"
                           fontFamily={
-                            stylePreset === "train-engineer-pocket" ? "serif" : "monospace"
+                            activeStylePreset === "train-engineer-pocket" ? "serif" : "monospace"
                           }
-                          fill={stylePreset === "train-engineer-pocket" ? "#1c1917" : "#ffffff"}
+                          fill={activeStylePreset === "train-engineer-pocket" ? "#1c1917" : "#ffffff"}
                         >
                           {hour}
                         </text>
@@ -1263,7 +1487,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                 })}
 
                 {/* Aviation Watch 12 o'clock Pilot Orientation Triangle */}
-                {stylePreset === "aviation-chrono" && (
+                {activeStylePreset === "aviation-chrono" && (
                   <g transform="translate(100, 32)">
                     <polygon points="0,-10 8,5 -8,5" fill="#facc15" />
                     <circle cx="-12" cy="0" r="2.5" fill="#facc15" />
@@ -1297,15 +1521,15 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                 </g>
 
                 {/* Sub-seconds Dial (for Pocket Watch & Aviation Chrono) */}
-                {(stylePreset === "train-engineer-pocket" ||
-                  stylePreset === "aviation-chrono") && (
+                {(activeStylePreset === "train-engineer-pocket" ||
+                  activeStylePreset === "aviation-chrono") && (
                   <g transform="translate(100, 140)">
                     <circle
                       cx="0"
                       cy="0"
                       r="22"
                       fill="none"
-                      stroke={stylePreset === "train-engineer-pocket" ? "#a8a29e" : "#52525b"}
+                      stroke={activeStylePreset === "train-engineer-pocket" ? "#a8a29e" : "#52525b"}
                       strokeWidth="1"
                     />
                     {/* Sub-seconds hand */}
@@ -1323,7 +1547,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                 )}
 
                 {/* Tactical Touch Lower Digital Arc Display */}
-                {stylePreset === "tactical-touch" && (
+                {activeStylePreset === "tactical-touch" && (
                   <g transform="translate(100, 145)">
                     <rect
                       x="-38"
@@ -1364,7 +1588,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                   x2="100"
                   y2="52"
                   stroke={
-                    stylePreset === "train-engineer-pocket"
+                    activeStylePreset === "train-engineer-pocket"
                       ? "#1e3a8a" // Blued steel filigree
                       : "#ffffff"
                   }
@@ -1381,7 +1605,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                   x2="100"
                   y2="30"
                   stroke={
-                    stylePreset === "train-engineer-pocket"
+                    activeStylePreset === "train-engineer-pocket"
                       ? "#1e3a8a" // Blued steel filigree
                       : "#ffffff"
                   }
@@ -1416,7 +1640,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
           {displayMode !== "dial_only" && (
             <div className="flex flex-col select-text min-w-0">
               {/* Retro LCD Classic Header Ribbon */}
-              {stylePreset === "retro-lcd" && (
+              {activeStylePreset === "retro-lcd" && (
                 <div className="flex items-center justify-between text-[10px] font-mono text-teal-300/90 font-bold border-b border-teal-800/60 pb-1 mb-1 tracking-wider uppercase select-none">
                   <span>CLASSIC INDIGLO</span>
                   <div className="flex items-center gap-2">
@@ -1450,7 +1674,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                         </div>
                       )}
 
-                      {stylePreset === "simple-glow-text" ? (
+                      {activeStylePreset === "simple-glow-text" ? (
                         <>
                           {showDate && clockData.dateStr && (
                             <div
@@ -1477,7 +1701,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                             </div>
                           )}
                         </>
-                      ) : stylePreset === "tube-clock" ? (
+                      ) : activeStylePreset === "tube-clock" ? (
                         <div className="flex flex-col select-text min-w-0 items-center">
                           {showDate && clockData.dateStr && (
                             <div
@@ -1541,7 +1765,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                             </div>
                           )}
                         </div>
-                      ) : stylePreset === "digital-led" ? (
+                      ) : activeStylePreset === "digital-led" ? (
                         <div className="flex flex-col select-text min-w-0">
                           {showDate && clockData.dateStr && (
                             <div
@@ -1739,7 +1963,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                           style={{
                             fontSize: `${Math.max(11, Math.round(dateSize * 0.85))}px`,
                             color: activeColorHex,
-                            textShadow: stylePreset === "simple-glow-text" ? `0 0 10px ${hexToRgba(activeColorHex, 0.8)}` : "none",
+                            textShadow: activeStylePreset === "simple-glow-text" ? `0 0 10px ${hexToRgba(activeColorHex, 0.8)}` : "none",
                           }}
                           className="font-mono font-bold tracking-tight text-zinc-100 truncate"
                         >
@@ -1759,7 +1983,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
               position.yPercent < 4 ? "top-1.5" : "-top-3.5"
             } right-2 flex items-center gap-1.5 opacity-0 group-hover/clock:opacity-100 ${
               isMousedOver ? "!opacity-100" : ""
-            } transition-all duration-150 no-drag-clock z-[99999] pointer-events-auto bg-zinc-950/95 border border-zinc-700/90 p-0.5 rounded-lg shadow-[0_4px_16px_rgba(0,0,0,0.85),0_0_10px_rgba(255,255,255,0.15)]`}
+            } transition-all duration-150 no-drag-clock z-[1000000] pointer-events-auto bg-zinc-950/95 border border-zinc-700/90 p-0.5 rounded-lg shadow-[0_4px_16px_rgba(0,0,0,0.85),0_0_10px_rgba(255,255,255,0.15)]`}
           >
             <button
               type="button"
@@ -1783,43 +2007,139 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
           {/* SETTINGS POP-OUT DRAWER                                    */}
           {/* ========================================================= */}
           {isMenuOpen && (
-            <div className="mt-3 pt-3 border-t border-zinc-800/80 text-xs font-mono space-y-3 no-drag-clock w-full">
-              {/* Watch & Clock Design Style Presets */}
-              <div>
-                <span className="text-zinc-400 text-[10px] font-bold block mb-1 uppercase">
-                  Watch & Clock Design Style:
-                </span>
-                <div className="grid grid-cols-2 gap-1 text-[10px]">
-                  {(
-                    [
-                      { id: "digital-clean", label: "Digital Clean" },
-                      { id: "simple-glow-text", label: "Simple Glow Text" },
-                      { id: "tube-clock", label: "Nixie Tube Glass Clock" },
-                      { id: "digital-led", label: "3D Digital LED Clock" },
-                      { id: "retro-lcd", label: "Classic Indiglo LCD" },
-                      { id: "luxury-hand-watch", label: "Luxury Hand Watch" },
-                      { id: "train-engineer-pocket", label: "Engineer Pocket Watch" },
-                      { id: "aviation-chrono", label: "Aviation Chrono" },
-                      { id: "tactical-touch", label: "Tactical Dual Watch" },
-                      { id: "scientific-lab", label: "Scientific Lab Banner" },
-                      { id: "cyber-neon", label: "Cyber Neon Matrix" },
-                      { id: "golden-classic", label: "Golden Vintage Serif" },
-                    ] as const
-                  ).map((st) => (
-                    <button
-                      key={st.id}
-                      onClick={() => setStylePreset(st.id)}
-                      className={`px-2 py-1 rounded border text-left truncate transition-colors cursor-pointer ${
-                        stylePreset === st.id
-                          ? "bg-blue-600/30 border-blue-400 text-blue-300 font-bold"
-                          : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-white"
-                      }`}
-                    >
-                      {st.label}
-                    </button>
-                  ))}
+            <div
+              className="mt-3 pt-3 border-t border-zinc-800/80 text-xs font-mono space-y-3 no-drag-clock w-full"
+              onWheel={(e) => e.stopPropagation()}
+            >
+              {/* Scrollable Container for short monitors */}
+              <div className="space-y-3 max-h-[min(480px,58vh)] overflow-y-auto pr-1.5 clock-menu-scrollbar">
+                {/* Watch & Clock Design Style Dropdown */}
+                <div ref={styleDropdownWrapperRef} className="relative">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-zinc-400 text-[10px] font-bold uppercase tracking-wider">
+                      Watch &amp; Clock Design Style:
+                    </span>
+                    {isStyleCycleActive && (
+                      <span className="text-[9px] font-semibold text-blue-400">
+                        ↑/↓ or Wheel to cycle • Click outside to set
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Dropdown Toggle Button */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextOpen = !isStyleDropdownOpen;
+                      setIsStyleDropdownOpen(nextOpen);
+                      setIsStyleCycleActive(nextOpen);
+                    }}
+                    className={`w-full flex items-center justify-between p-2 rounded-xl bg-zinc-900 hover:bg-zinc-850 border transition-colors cursor-pointer group shadow-sm text-left ${
+                      isStyleCycleActive
+                        ? "border-blue-400 ring-2 ring-blue-500/40"
+                        : "border-zinc-700/80 hover:border-zinc-500"
+                    }`}
+                    title="Click to select clock visual design style (supports Arrow Up/Down & Mouse Wheel)"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-6 h-6 rounded-lg bg-zinc-800 border border-zinc-700 flex items-center justify-center shrink-0">
+                        <Watch className="w-3.5 h-3.5 text-blue-400" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-bold text-white text-[11px] truncate">
+                            {activePresetItem.label}
+                          </span>
+                          <span className="text-[9px] px-1.5 py-0.2 rounded bg-blue-600/30 border border-blue-500/40 text-blue-300 font-sans font-semibold shrink-0">
+                            {activePresetItem.badge}
+                          </span>
+                        </div>
+                        <div className="text-[9px] text-zinc-400 truncate">
+                          {activePresetItem.styleDesc}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0 ml-2">
+                      <span
+                        style={activePresetItem.previewStyle}
+                        className={`text-[10.5px] px-2 py-0.5 rounded bg-black/60 border border-white/10 ${activePresetItem.fontClass} truncate max-w-[120px]`}
+                      >
+                        {activePresetItem.previewSample}
+                      </span>
+                      <ChevronDown
+                        className={`w-4 h-4 text-zinc-400 transition-transform duration-200 ${
+                          isStyleDropdownOpen ? "rotate-180 text-blue-400" : ""
+                        }`}
+                      />
+                    </div>
+                  </button>
+
+                  {/* Dropdown Options List */}
+                  {isStyleDropdownOpen && (
+                    <div className="mt-1.5 w-full bg-zinc-950/98 border border-blue-500/50 rounded-xl p-1.5 shadow-2xl space-y-1 max-h-64 overflow-y-auto clock-menu-scrollbar z-30">
+                      <div className="px-2 py-1 text-[9px] text-zinc-400 border-b border-zinc-800/80 font-mono flex items-center justify-between">
+                        <span>Click a style, then ↑/↓ keys or Wheel to step</span>
+                        <span>12 Styles</span>
+                      </div>
+                      {CLOCK_STYLE_PRESETS.map((st) => {
+                        const isSelected = stylePreset === st.id;
+                        return (
+                          <button
+                            key={st.id}
+                            ref={(el) => {
+                              styleOptionRefs.current[st.id] = el;
+                            }}
+                            type="button"
+                            onClick={() => {
+                              setStylePreset(st.id);
+                              setIsStyleCycleActive(true);
+                            }}
+                            className={`w-full flex items-center justify-between p-2 rounded-lg text-left transition-all cursor-pointer border ${
+                              isSelected
+                                ? "bg-blue-600/25 border-blue-400 ring-1 ring-blue-400/50 text-blue-100 shadow-sm"
+                                : "bg-zinc-900/70 border-zinc-800/80 hover:bg-zinc-800 hover:border-zinc-700 text-zinc-300"
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0 pr-2">
+                              <div
+                                className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                                  isSelected
+                                    ? "bg-blue-500 border-blue-400 text-black"
+                                    : "border-zinc-600 bg-zinc-800"
+                                }`}
+                              >
+                                {isSelected && <Check className="w-2.5 h-2.5 text-white stroke-[3]" />}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className={`text-[11px] font-bold truncate ${isSelected ? "text-blue-300" : "text-zinc-200"}`}>
+                                    {st.label}
+                                  </span>
+                                  <span className="text-[8.5px] px-1.5 py-0.2 rounded bg-zinc-800 border border-zinc-700 text-zinc-400 font-sans">
+                                    {st.badge}
+                                  </span>
+                                </div>
+                                <div className="text-[9px] text-zinc-400 truncate">
+                                  {st.styleDesc}
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Representative Sample Text with specific fonts, glows, and colors */}
+                            <div className="shrink-0 pl-1">
+                              <div
+                                style={st.previewStyle}
+                                className={`px-2 py-0.5 rounded bg-black/80 border border-white/10 text-[10.5px] ${st.fontClass}`}
+                              >
+                                {st.previewSample}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-              </div>
 
               {/* Background Card Toggle */}
               <div className="flex items-center justify-between p-2 rounded-xl bg-zinc-950 border border-zinc-800">
@@ -2274,7 +2594,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                   </div>
                 )}
                 {displayMode !== "dial_only" && (
-                  <>
+                  <div className="grid grid-cols-2 gap-2.5">
                     <div>
                       <div className="flex items-center justify-between text-[10px] text-zinc-400 mb-0.5">
                         <span>Time Font Size:</span>
@@ -2287,7 +2607,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                         step="1"
                         value={timeSize}
                         onChange={(e) => setTimeSize(parseInt(e.target.value, 10))}
-                        className="w-full accent-blue-500 bg-zinc-800 rounded h-1.5"
+                        className="w-full accent-blue-500 bg-zinc-800 rounded h-1.5 cursor-pointer"
                       />
                     </div>
                     <div>
@@ -2302,10 +2622,10 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                         step="1"
                         value={dateSize}
                         onChange={(e) => setDateSize(parseInt(e.target.value, 10))}
-                        className="w-full accent-blue-500 bg-zinc-800 rounded h-1.5"
+                        className="w-full accent-blue-500 bg-zinc-800 rounded h-1.5 cursor-pointer"
                       />
                     </div>
-                  </>
+                  </div>
                 )}
               </div>
 
@@ -2369,22 +2689,23 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                   </div>
                 )}
               </div>
-
-              {/* Bottom Bar with Close Button */}
-              <div className="pt-2 mt-3 border-t border-zinc-800/80 flex items-center justify-between gap-2">
-                <span className="text-[10px] text-zinc-500 font-mono italic">
-                  Dismisses 3s after mouse leaves
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setIsMenuOpen(false)}
-                  className="px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 active:bg-zinc-900 text-zinc-200 hover:text-white rounded-lg text-xs font-mono font-medium border border-zinc-700 shadow-sm transition-colors cursor-pointer flex items-center gap-1.5"
-                >
-                  <X className="w-3.5 h-3.5" />
-                  <span>Close</span>
-                </button>
-              </div>
             </div>
+
+            {/* Bottom Bar with Close Button (pinned outside scroll container) */}
+            <div className="pt-2 mt-2 border-t border-zinc-800/80 flex items-center justify-between gap-2">
+              <span className="text-[10px] text-zinc-500 font-mono italic">
+                Dismisses 3s after mouse leaves
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsMenuOpen(false)}
+                className="px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 active:bg-zinc-900 text-zinc-200 hover:text-white rounded-lg text-xs font-mono font-medium border border-zinc-700 shadow-sm transition-colors cursor-pointer flex items-center gap-1.5"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Close</span>
+              </button>
+            </div>
+          </div>
           )}
         </div>
       </div>

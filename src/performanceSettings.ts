@@ -436,6 +436,41 @@ export async function syncDesktopGpuModeToTauri(
   }
 }
 
+export interface PlaybackPowerPriorityStatus {
+  supported: boolean;
+  active: boolean;
+  fullscreen: boolean;
+  priorityClass: string;
+  ecoQosDisabled: boolean;
+  displayWakeLock: boolean;
+}
+
+let cachedPlaybackPowerStatus: PlaybackPowerPriorityStatus | null = null;
+
+export function getCachedPlaybackPowerPriorityStatus(): PlaybackPowerPriorityStatus | null {
+  return cachedPlaybackPowerStatus;
+}
+
+export async function syncPlaybackPowerPriorityToTauri(
+  active: boolean,
+  fullscreen: boolean,
+): Promise<PlaybackPowerPriorityStatus | null> {
+  if (!isTauriEnvironment()) return null;
+  try {
+    const status = await invokeTauriCommand<PlaybackPowerPriorityStatus>(
+      "set_playback_power_priority",
+      { active, fullscreen },
+    );
+    if (status && typeof status === "object") {
+      cachedPlaybackPowerStatus = status;
+      return status;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function invokeInterpolateClipFps(params: {
   sourcePath: string;
   targetFps: number;

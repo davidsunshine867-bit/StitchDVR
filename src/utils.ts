@@ -220,8 +220,10 @@ export const flushMetadataCache = async (force: boolean = false) => {
     cacheSaveTimeout = null;
   }
   if (!cacheSaveDirty) return;
-  if (!force && (ThumbnailPrioritization.isPlaying || isUiBusy() || isMouseMoving())) {
-    const waitMs = Math.max(800, getMouseIdleRemainingMs() + 250);
+  if (!force && (ThumbnailPrioritization.isPlaying || ThumbnailPrioritization.isFullscreenPriorityActive || isUiBusy() || isMouseMoving())) {
+    const waitMs = (ThumbnailPrioritization.isPlaying || ThumbnailPrioritization.isFullscreenPriorityActive)
+      ? 3500
+      : Math.max(800, getMouseIdleRemainingMs() + 250);
     cacheSaveTimeout = setTimeout(() => {
       cacheSaveTimeout = null;
       void flushMetadataCache(false);
@@ -368,9 +370,11 @@ export const installUiActivityListeners = () => {
         return;
       }
       window.dispatchEvent(new CustomEvent(MOUSE_IDLE_EVENT));
-      pumpVideoThumbQueue();
-      pumpPhotoThumbQueue();
-      void processFilmstripQueue();
+      if (!(ThumbnailPrioritization.isPlaying && ThumbnailPrioritization.isFullscreenPriorityActive)) {
+        pumpVideoThumbQueue();
+        pumpPhotoThumbQueue();
+        void processFilmstripQueue();
+      }
     }, cfg.mouseIdleDelayMs + 15);
   };
   const markPointerMotion = (e: PointerEvent | MouseEvent) => {
