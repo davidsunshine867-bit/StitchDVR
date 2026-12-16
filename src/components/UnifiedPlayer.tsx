@@ -3116,6 +3116,13 @@ export default function UnifiedPlayer({
   });
   const isExpandedMode = isFullViewport;
   const isAnyFullscreen = isFullscreen || isFullWindow || isExpandedMode;
+  const isAnyHudMenuOpen =
+    (isClockOverlayOpen && isClockMenuOpen) ||
+    (isAgeClockOverlayOpen && isAgeClockMenuOpen) ||
+    (isStopwatchOverlayOpen && isStopwatchMenuOpen) ||
+    (isGrowthChartOverlayOpen && isGrowthChartMenuOpen) ||
+    Boolean(isPicturePopoverOpen) ||
+    Boolean(isAdvancedZoomOpen);
 
   useEffect(() => {
     const active = Boolean(
@@ -10475,7 +10482,7 @@ export default function UnifiedPlayer({
           setIsMouseMovingFullscreen((prev) => !prev);
         }
       }}
-      onWheel={handleWheelScrub}
+
       className={`flex flex-col bg-zinc-950 select-none ${
         (isClockOverlayOpen && isClockMenuOpen) ||
         (isAgeClockOverlayOpen && isAgeClockMenuOpen) ||
@@ -12753,7 +12760,16 @@ export default function UnifiedPlayer({
         {/* Minimal Mode (Full Viewport Overlay): Translucent Play/Pause & Compact Buttons at bottom-left + Gapless Footage Scrub */}
         {scrubBarMode === "minimal" && isExpandedMode && (
           <div
-            className={`absolute bottom-0 left-0 right-0 z-[170] p-3 flex items-end gap-3 select-none bg-gradient-to-t from-black/85 via-black/35 to-transparent transition-opacity duration-300 ${
+            className={`absolute bottom-0 left-0 right-0 ${
+              (isClockOverlayOpen && isClockMenuOpen) ||
+              (isAgeClockOverlayOpen && isAgeClockMenuOpen) ||
+              (isStopwatchOverlayOpen && isStopwatchMenuOpen) ||
+              (isGrowthChartOverlayOpen && isGrowthChartMenuOpen) ||
+              isPicturePopoverOpen ||
+              isAdvancedZoomOpen
+                ? "z-[50]"
+                : "z-[170]"
+            } p-3 flex items-end gap-3 select-none bg-gradient-to-t from-black/85 via-black/35 to-transparent transition-opacity duration-300 ${
               isPlayerLocked || shouldAutoHideControls ? "opacity-0 pointer-events-none" : "opacity-100 pointer-events-auto"
             }`}
             onClick={(e) => e.stopPropagation()}
@@ -12922,7 +12938,16 @@ export default function UnifiedPlayer({
         ref={lowerPanelRef}
         className={`flex gap-4 select-none ${isMobileView ? "flex-col p-2" : "flex-row"} ${
           isExpandedMode
-            ? `absolute bottom-0 left-0 right-0 z-[170] p-3 pb-2 bg-gradient-to-t from-black/90 via-black/50 to-transparent pointer-events-auto ${
+            ? `absolute bottom-0 left-0 right-0 ${
+                (isClockOverlayOpen && isClockMenuOpen) ||
+                (isAgeClockOverlayOpen && isAgeClockMenuOpen) ||
+                (isStopwatchOverlayOpen && isStopwatchMenuOpen) ||
+                (isGrowthChartOverlayOpen && isGrowthChartMenuOpen) ||
+                isPicturePopoverOpen ||
+                isAdvancedZoomOpen
+                  ? "z-[50]"
+                  : "z-[170]"
+              } p-3 pb-2 bg-gradient-to-t from-black/90 via-black/50 to-transparent pointer-events-auto ${
                 scrubBarMode === "basic" ? "items-end" : "items-center"
               }`
             : scrubBarMode === "compact"
