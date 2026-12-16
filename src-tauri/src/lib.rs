@@ -105,6 +105,9 @@ struct LiquidFlowCacheStats {
   cache_dir: String,
   default_cache_dir: String,
   is_custom_dir: bool,
+  rife_videos_dir: String,
+  rife_videos_bytes: u64,
+  rife_videos_count: u64,
   used_bytes: u64,
   active_bytes: u64,
   clearable_bytes: u64,
@@ -642,6 +645,35 @@ fn resolve_rife_cache_dir(app: &tauri::AppHandle) -> Result<(PathBuf, bool, Path
   Ok((default_dir.clone(), false, default_dir))
 }
 
+fn default_rife_videos_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+  let default_cache = default_rife_cache_dir(app)?;
+  if let Some(parent) = default_cache.parent() {
+    return Ok(normalize_win_pathbuf(parent.join("rife_videos")));
+  }
+  let base = app
+    .path()
+    .app_local_data_dir()
+    .map_err(|e| format!("Failed to resolve app local data dir: {e}"))?;
+  Ok(normalize_win_pathbuf(base.join("rife_videos")))
+}
+
+fn resolve_rife_videos_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+  let default_videos = default_rife_videos_dir(app)?;
+  if let Some(custom_dir) = read_persisted_cache_dir() {
+    let sibling = if let Some(parent) = custom_dir.parent().filter(|p| !p.as_os_str().is_empty()) {
+      parent.join("rife_videos")
+    } else {
+      custom_dir.join("rife_videos")
+    };
+    let clean_sibling = normalize_win_pathbuf(sibling);
+    if fs::create_dir_all(&clean_sibling).is_ok() {
+      return Ok(clean_sibling);
+    }
+  }
+  let _ = fs::create_dir_all(&default_videos);
+  Ok(default_videos)
+}
+
 fn get_disk_space_for_path(path: &Path) -> (Option<u64>, Option<u64>) {
   let mut probe = normalize_win_pathbuf(path.to_path_buf());
   while !probe.exists() {
@@ -737,6 +769,9 @@ fn measure_rife_cache_usage(cache_root: &Path) -> (u64, u64, u64, u64, u64) {
   for entry in entries.flatten() {
     let p = entry.path();
     let name = entry.file_name().to_string_lossy().to_string();
+    if name.eq_ignore_ascii_case("rife_videos") {
+      continue;
+    }
     let is_active = is_cache_entry_active(&name);
     let Ok(meta) = entry.metadata() else {
       continue;
@@ -781,6 +816,10 @@ fn cleanup_rife_cache_dir(cache_root: &Path, preserve_active: bool) -> (u64, u64
   for entry in entries.flatten() {
     let p = entry.path();
     let name = entry.file_name().to_string_lossy().to_string();
+    // Persistent RIFE videos folder is NEVER deleted automatically during cache cleanup
+    if name.eq_ignore_ascii_case("rife_videos") {
+      continue;
+    }
     if preserve_active && is_cache_entry_active(&name) {
       skipped_active = skipped_active.saturating_add(1);
       continue;
@@ -801,27 +840,6 @@ fn cleanup_rife_cache_dir(cache_root: &Path, preserve_active: bool) -> (u64, u64
   }
 
   (deleted_files, freed_bytes, skipped_active)
-}
-
-fn prune_unused_playback_mp4s(cache_root: &Path, keep_name: &str) {
-  let keep_key = cache_entry_key(keep_name);
-  let Ok(entries) = fs::read_dir(cache_root) else {
-    return;
-  };
-  for entry in entries.flatten() {
-    let p = entry.path();
-    if !p.is_file() {
-      continue;
-    }
-    let name = entry.file_name().to_string_lossy().to_string();
-    let key = cache_entry_key(&name);
-    if key == keep_key || is_cache_entry_active(&name) {
-      continue;
-    }
-    if key.ends_with(".mp4") {
-      let _ = fs::remove_file(&p);
-    }
-  }
 }
 
 fn cleanup_all_rife_caches_lifecycle(app: &tauri::AppHandle) {
@@ -848,6 +866,9 @@ fn cleanup_all_rife_caches_lifecycle(app: &tauri::AppHandle) {
 fn build_cache_stats_snapshot(app: &tauri::AppHandle) -> Result<LiquidFlowCacheStats, String> {
   let (cache_root, is_custom_dir, default_dir) = resolve_rife_cache_dir(app)?;
   let _ = fs::create_dir_all(&cache_root);
+  let rife_videos_dir = resolve_rife_videos_dir(app)?;
+  let _ = fs::create_dir_all(&rife_videos_dir);
+  let (rife_videos_bytes, rife_videos_count) = count_dir_bytes_and_files(&rife_videos_dir);
   let (used_bytes, active_bytes, clearable_bytes, file_count, active_work_dirs) =
     measure_rife_cache_usage(&cache_root);
   let (free_bytes, total_bytes) = get_disk_space_for_path(&cache_root);
@@ -855,6 +876,9 @@ fn build_cache_stats_snapshot(app: &tauri::AppHandle) -> Result<LiquidFlowCacheS
     cache_dir: normalize_win_path_str(&cache_root),
     default_cache_dir: normalize_win_path_str(&default_dir),
     is_custom_dir,
+    rife_videos_dir: normalize_win_path_str(&rife_videos_dir),
+    rife_videos_bytes,
+    rife_videos_count,
     used_bytes,
     active_bytes,
     clearable_bytes,
@@ -1478,13 +1502,34 @@ async fn interpolate_clip_fps(
   tauri::async_runtime::spawn_blocking(move || {
     let (cache_root, _, _) = resolve_rife_cache_dir(&app_clone)?;
     fs::create_dir_all(&cache_root).map_err(|e| format!("Failed to create cache dir: {e}"))?;
+    let rife_videos_dir = resolve_rife_videos_dir(&app_clone)?;
+    fs::create_dir_all(&rife_videos_dir).map_err(|e| format!("Failed to create rife_videos dir: {e}"))?;
 
     let key = cache_key(&source_cli, target_fps, gpu);
-    let out_mp4_name = format!("{key}_{target_fps}fps.mp4");
-    let out_mp4 = normalize_win_pathbuf(cache_root.join(&out_mp4_name));
-    if out_mp4.is_file() && out_mp4.metadata().map(|m| m.len() > 1024).unwrap_or(false) {
-      set_active_playback_mp4(Some(&out_mp4_name));
-      prune_unused_playback_mp4s(&cache_root, &out_mp4_name);
+    let safe_stem: String = Path::new(&source_cli)
+      .file_stem()
+      .and_then(|s| s.to_str())
+      .unwrap_or("clip")
+      .chars()
+      .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+      .take(40)
+      .collect();
+    let safe_stem = if safe_stem.is_empty() { "clip".to_string() } else { safe_stem };
+    let out_mp4_name = format!("{safe_stem}_{key}_{target_fps}fps.mp4");
+    let legacy_mp4_name = format!("{key}_{target_fps}fps.mp4");
+    let out_mp4 = normalize_win_pathbuf(rife_videos_dir.join(&out_mp4_name));
+    let legacy_out_mp4 = normalize_win_pathbuf(rife_videos_dir.join(&legacy_mp4_name));
+
+    let existing_ready = if out_mp4.is_file() && out_mp4.metadata().map(|m| m.len() > 1024).unwrap_or(false) {
+      Some((out_mp4.clone(), out_mp4_name.clone()))
+    } else if legacy_out_mp4.is_file() && legacy_out_mp4.metadata().map(|m| m.len() > 1024).unwrap_or(false) {
+      Some((legacy_out_mp4, legacy_mp4_name))
+    } else {
+      None
+    };
+
+    if let Some((existing_path, existing_name)) = existing_ready {
+      set_active_playback_mp4(Some(&existing_name));
       emit_interp_progress(
         &app_clone,
         &source_path,
@@ -1496,9 +1541,9 @@ async fn interpolate_clip_fps(
         0,
         0,
         target_fps as f64,
-        "Loaded synthesized clip from disk cache".into(),
+        "Loaded synthesized clip from persistent RIFE library".into(),
       );
-      return Ok(normalize_win_path_str(&out_mp4));
+      return Ok(normalize_win_path_str(&existing_path));
     }
 
     let ffmpeg = find_sidecar_binary(&[
@@ -1926,7 +1971,6 @@ async fn interpolate_clip_fps(
     }
     let _ = fs::remove_dir_all(&work_dir);
     set_active_playback_mp4(Some(&out_mp4_name));
-    prune_unused_playback_mp4s(&cache_root, &out_mp4_name);
 
     emit_interp_progress(
       &app_clone,
@@ -1946,6 +1990,42 @@ async fn interpolate_clip_fps(
   })
   .await
   .map_err(|e| format!("LiquidFlow background worker failed: {e}"))?
+}
+
+#[tauri::command]
+fn verify_rife_video_files(paths: Vec<String>) -> Vec<String> {
+  let mut valid = Vec::new();
+  for raw in paths {
+    let clean = normalize_win_cli_str(raw.trim());
+    if clean.is_empty() {
+      continue;
+    }
+    let p = Path::new(&clean);
+    if p.is_file() && fs::metadata(p).map(|m| m.len() > 1024).unwrap_or(false) {
+      valid.push(clean);
+    }
+  }
+  valid
+}
+
+#[tauri::command]
+fn delete_rife_video_file(app: tauri::AppHandle, path: String) -> Result<bool, String> {
+  let clean = normalize_win_cli_str(path.trim());
+  if clean.is_empty() {
+    return Ok(false);
+  }
+  let target = normalize_win_pathbuf(PathBuf::from(&clean));
+  if !target.is_file() {
+    return Ok(false);
+  }
+  let rife_videos_dir = resolve_rife_videos_dir(&app)?;
+  let default_videos_dir = default_rife_videos_dir(&app)?;
+  let allowed = target.starts_with(&rife_videos_dir) || target.starts_with(&default_videos_dir);
+  if !allowed {
+    return Err("Refused to delete file outside the RIFE videos directory.".into());
+  }
+  fs::remove_file(&target).map_err(|e| format!("Failed to delete RIFE video file: {e}"))?;
+  Ok(true)
 }
 
 #[tauri::command]
@@ -3031,6 +3111,8 @@ pub fn run() {
       get_desktop_gpu_capabilities,
       interpolate_clip_fps,
       cancel_liquidflow_job,
+      verify_rife_video_files,
+      delete_rife_video_file,
       run_liquidflow_self_test,
       clear_interpolated_cache,
       get_liquidflow_cache_stats,

@@ -137,6 +137,9 @@ export interface LiquidFlowCacheStats {
   cacheDir: string;
   defaultCacheDir: string;
   isCustomDir: boolean;
+  rifeVideosDir?: string;
+  rifeVideosBytes?: number;
+  rifeVideosCount?: number;
   usedBytes: number;
   activeBytes: number;
   clearableBytes: number;
@@ -454,6 +457,25 @@ export async function invokeCancelLiquidFlowJob(): Promise<void> {
     await invokeTauriCommand("cancel_liquidflow_job");
   } catch {
     // ignore
+  }
+}
+
+export async function verifyRifeVideoFiles(paths: string[]): Promise<string[]> {
+  if (!isTauriEnvironment() || paths.length === 0) return [];
+  try {
+    const res = await invokeTauriCommand<string[]>("verify_rife_video_files", { paths });
+    return Array.isArray(res) ? res : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function deleteRifeVideoFile(path: string): Promise<boolean> {
+  if (!isTauriEnvironment() || !path) return false;
+  try {
+    return Boolean(await invokeTauriCommand<boolean>("delete_rife_video_file", { path }));
+  } catch {
+    return false;
   }
 }
 

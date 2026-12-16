@@ -922,6 +922,7 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
   const isDraggingRef = useRef(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
+
   // Reset scroll to top when switching between List / Add / Edit views
   useEffect(() => {
     setMemberFormError(null);
@@ -1361,8 +1362,6 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
     return () => window.removeEventListener("resize", reportBounds);
   }, [reportBounds]);
 
-  if (!isOpen) return null;
-
   // Compute active colors and glowing drop-shadows
   const isCustom = colorPreset === "custom";
   const selectedPreset = COLOR_PRESETS.find((c) => c.id === colorPreset);
@@ -1381,6 +1380,36 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
 
   const isInteractingWithMenu = isMenuOpen || isColorPickerOpen || isMemberManagerOpen || isDraggingRef.current;
   const showControls = isDraggingRef.current || (isMousedOver && (!isIdle || isInteractingWithMenu));
+
+  const textInnerRef = useRef<HTMLDivElement>(null);
+  const [rollingAvgWidth, setRollingAvgWidth] = useState<number>(0);
+
+  useEffect(() => {
+    if (!textInnerRef.current || showControls || isMenuOpen || isColorPickerOpen || isMemberManagerOpen) return;
+
+    const updateWidth = () => {
+      if (!textInnerRef.current) return;
+      const rect = textInnerRef.current.getBoundingClientRect();
+      const currentWidth = rect.width;
+      if (currentWidth <= 0) return;
+
+      const now = Date.now();
+      const storedSamples = (textInnerRef.current as any).__widthSamples || [];
+      const recent = storedSamples.filter((s) => now - s.time <= 10000);
+      const updated = [...recent, { time: now, width: currentWidth }];
+      (textInnerRef.current as any).__widthSamples = updated;
+
+      const sum = updated.reduce((acc, s) => acc + s.width, 0);
+      const avg = sum / updated.length;
+      setRollingAvgWidth(avg);
+    };
+
+    updateWidth();
+    const interval = setInterval(updateWidth, 250);
+    return () => clearInterval(interval);
+  }, [displayedSubjects, ageSize, nameSize, stylePreset, ageFormat, showControls, isMenuOpen, isColorPickerOpen, isMemberManagerOpen, timestamp]);
+
+  if (!isOpen) return null;
 
   // Formatting helper for an individual subject age
   const renderSubjectAgeString = (subj: AgeClockSubject) => {
@@ -1601,8 +1630,8 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
       ref={containerRef}
       className={`absolute select-none pointer-events-auto transition-all duration-300 ${
         isMenuOpen || isColorPickerOpen || isMemberManagerOpen || isMousedOver || showControls || isInteractingWithMenu
-          ? "z-[99999]"
-          : "z-[140] hover:z-[99999]"
+          ? "z-[1000000]"
+          : "z-[140] hover:z-[1000000]"
       } ${
         isRightAligned ? "text-right" : "text-left"
       }`}
@@ -1645,6 +1674,11 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
             ? "border-cyan-500/30 ring-1 ring-cyan-500/20"
             : ""
         }`}
+        style={{
+          ...(!(showControls || isMenuOpen || isColorPickerOpen || isMemberManagerOpen) && rollingAvgWidth > 0
+            ? { width: `${rollingAvgWidth + (showAgeClockBackground ? 16 : 8)}px` }
+            : {}),
+        }}
       >
         {/* Top Control Bar (Autohides when idle, Mirrored on Right Side) */}
         <div
@@ -1765,7 +1799,7 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
 
         {/* Displayed Subjects List / Cards - Completely hidden during menu configuration so the settings menu sits directly under the header without being pushed down */}
         {!(isMenuOpen || isColorPickerOpen || isMemberManagerOpen) && (
-          <div className="space-y-2 w-full">
+          <div ref={textInnerRef} className="space-y-2 w-max">
           {displayedSubjects.length === 0 && showControls && (
             <div className="text-zinc-500 text-xs italic py-1 px-1">
               (No member selected in category)
@@ -1994,7 +2028,7 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
 
         {/* Dedicated Members Manager & Edit Menu Modal / Popover */}
         {isMemberManagerOpen && (
-          <div ref={memberAnchorRef} className="w-full relative z-[200]">
+          <div ref={memberAnchorRef} className="w-full relative z-[1000000]">
             <div
               className={`interactive-part mt-2.5 w-[500px] sm:w-[620px] max-w-[96vw] bg-zinc-950/98 border border-zinc-700/80 rounded-2xl shadow-2xl text-xs text-zinc-200 flex flex-col overflow-hidden animate-in fade-in duration-150 ${
                 isRightAligned ? "ml-auto text-left" : "mr-auto text-left"
@@ -2941,7 +2975,7 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
         {/* Dedicated Custom Color Palette Popover */}
         {isColorPickerOpen && (
           <div
-            className={`mt-2.5 w-[450px] sm:w-[540px] max-w-[96vw] bg-zinc-950/98 border border-zinc-700/80 rounded-2xl p-5 shadow-2xl text-xs space-y-4 z-[200] text-zinc-200 animate-in fade-in zoom-in-95 duration-150 ${
+            className={`mt-2.5 w-[450px] sm:w-[540px] max-w-[96vw] bg-zinc-950/98 border border-zinc-700/80 rounded-2xl p-5 shadow-2xl text-xs space-y-4 z-[1000000] text-zinc-200 animate-in fade-in zoom-in-95 duration-150 ${
               isRightAligned ? "right-0 origin-top-right text-left" : "left-0 origin-top-left text-left"
             }`}
             onClick={(e) => e.stopPropagation()}
@@ -3077,7 +3111,7 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
         {/* Style & Precision Customization Popover */}
         {isMenuOpen && (
           <div
-            className={`mt-2.5 w-[1160px] lg:w-[1280px] xl:w-[1380px] max-w-[98vw] bg-zinc-950/98 border border-zinc-700/80 rounded-2xl p-6 shadow-2xl text-xs space-y-5 z-[200] text-zinc-200 animate-in fade-in zoom-in-95 duration-150 max-h-[88vh] overflow-y-auto ${
+            className={`mt-2.5 w-[1160px] lg:w-[1280px] xl:w-[1380px] max-w-[98vw] bg-zinc-950/98 border border-zinc-700/80 rounded-2xl p-6 shadow-2xl text-xs space-y-5 z-[1000000] text-zinc-200 animate-in fade-in zoom-in-95 duration-150 max-h-[88vh] overflow-y-auto ${
               isRightAligned ? "right-0 origin-top-right text-left" : "left-0 origin-top-left text-left"
             }`}
             onClick={(e) => e.stopPropagation()}

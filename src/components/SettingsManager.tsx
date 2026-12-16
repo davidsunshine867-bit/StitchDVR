@@ -8119,6 +8119,55 @@ export default function SettingsManager({
                     </div>
                   )}
 
+                  {/* Persistent RIFE Videos Library Folder (Retained across cache clears & restarts) */}
+                  <div className="p-3 rounded-lg bg-zinc-900/60 border border-zinc-800 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="text-[11px] font-semibold text-zinc-200 block">
+                          Persistent RIFE Videos Folder (Retained Across Restarts)
+                        </span>
+                        <span className="text-[10.5px] text-zinc-400 block">
+                          Completed RIFE synthesized playback videos are saved here and never wiped when clearing scratch cache.
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {perfCaps?.isDesktopTauri && (
+                          <span className="text-[11px] font-mono text-emerald-300 tabular-nums">
+                            {liquidFlowCacheStats?.rifeVideosCount ?? 0} video
+                            {(liquidFlowCacheStats?.rifeVideosCount ?? 0) === 1 ? "" : "s"}
+                            {liquidFlowCacheStats?.rifeVideosBytes
+                              ? ` · ${formatBytes(
+                                  liquidFlowCacheStats.rifeVideosBytes,
+                                  liquidFlowCacheStats.rifeVideosBytes >= 1024 * 1024 * 1024 ? 2 : 1,
+                                )}`
+                              : ""}
+                          </span>
+                        )}
+                        {liquidFlowCacheStats?.rifeVideosDir && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void revealInFileExplorer(liquidFlowCacheStats.rifeVideosDir!)
+                            }
+                            className="px-2.5 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-medium text-zinc-200 cursor-pointer"
+                          >
+                            Open Folder
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div
+                      className="text-[11px] font-mono text-zinc-300 bg-black/50 px-2.5 py-1.5 rounded border border-zinc-800 break-all select-text"
+                      title={
+                        liquidFlowCacheStats?.rifeVideosDir ||
+                        "%LOCALAPPDATA%\\com.ds867.stitchdvr\\rife_videos"
+                      }
+                    >
+                      {liquidFlowCacheStats?.rifeVideosDir ||
+                        "%LOCALAPPDATA%\\com.ds867.stitchdvr\\rife_videos"}
+                    </div>
+                  </div>
+
                   {/* Recommended Disk Space Guide for 1080p & 4K */}
                   <div className="pt-2 border-t border-zinc-800/80 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
