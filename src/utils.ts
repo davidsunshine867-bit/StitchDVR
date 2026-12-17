@@ -3640,6 +3640,8 @@ export const formatBytes = (bytes: number, decimals = 2) => {
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(dm))} ${sizes[i]}`;
 };
 
+export const formatSize = formatBytes;
+
 export const formatInfoSize = (bytes?: number): string => {
   if (bytes === undefined || isNaN(bytes) || bytes === Infinity || bytes === -Infinity || bytes <= 0) {
     return '0 MB';

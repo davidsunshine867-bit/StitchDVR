@@ -16335,30 +16335,32 @@ export default function UnifiedPlayer({
         webglAvailable={webglAvailable}
       />
 
-      {/* Floating Unlock Button (Always visible during locked mode on top) */}
+      {/* Floating Unlock Button (Hidden by default, visible only on mouse-over) */}
       {isPlayerLocked && (
         <div
-          className="absolute top-4 right-4 z-[200] flex flex-col items-end gap-1.5 select-none animate-in fade-in zoom-in-95 duration-150 pointer-events-auto cursor-default"
+          className="absolute top-4 right-4 z-[200] group p-3 flex flex-col items-end gap-1.5 select-none cursor-default"
           onClick={(e) => e.stopPropagation()}
         >
-          <button
-            onDoubleClick={(e) => {
-              e.stopPropagation();
-              triggerUnlockRequest();
-            }}
-            onClick={(e) => {
-              e.stopPropagation();
-              triggerUnlockRequest();
-            }}
-            className="px-4 py-2.5 bg-amber-500 hover:bg-amber-400 active:scale-95 text-zinc-950 font-bold rounded-xl shadow-[0_0_25px_rgba(245,158,11,0.6)] flex items-center gap-2 border-2 border-amber-300 cursor-pointer transition-all hover:scale-105"
-            title="Click to Unlock (or press 'U')"
-          >
-            <LockOpen className="w-5 h-5 animate-pulse" />
-            <span className="text-sm font-sans tracking-wide">Unlock Controls</span>
-          </button>
-          <span className="text-[11px] font-mono text-zinc-300 bg-black/90 px-2.5 py-0.5 rounded-md border border-zinc-750 shadow">
-            or Press <kbd className="text-amber-400 font-bold">[U]</kbd> key
-          </span>
+          <div className="flex flex-col items-end gap-1.5 opacity-0 group-hover:opacity-100 pointer-events-none group-hover:pointer-events-auto transition-opacity duration-200">
+            <button
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                triggerUnlockRequest();
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                triggerUnlockRequest();
+              }}
+              className="px-4 py-2.5 bg-amber-500 hover:bg-amber-400 active:scale-95 text-zinc-950 font-bold rounded-xl shadow-[0_0_25px_rgba(245,158,11,0.6)] flex items-center gap-2 border-2 border-amber-300 cursor-pointer transition-all hover:scale-105"
+              title="Click to Unlock (or press 'U')"
+            >
+              <LockOpen className="w-5 h-5 animate-pulse" />
+              <span className="text-sm font-sans tracking-wide">Unlock Controls</span>
+            </button>
+            <span className="text-[11px] font-mono text-zinc-300 bg-black/90 px-2.5 py-0.5 rounded-md border border-zinc-750 shadow">
+              or Press <kbd className="text-amber-400 font-bold">[U]</kbd> key
+            </span>
+          </div>
         </div>
       )}
 

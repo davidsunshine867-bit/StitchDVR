@@ -1219,6 +1219,7 @@ export const LeftDriveExplorer: React.FC<LeftDriveExplorerProps> = ({
             duration: meta?.durationSec || 0,
             width: meta?.width,
             height: meta?.height,
+            lastModified: entry.modifiedMs || Date.now(),
             absolutePath: cleanPath,
             file: createNativeFileProxy({
               path: cleanPath,
