@@ -30,9 +30,10 @@ import {
 } from '../ageSearchUtils';
 import { AgeClockSubject } from './AgeClockHudOverlay';
 import { SessionsPhotosIcon } from './SessionsPhotosIcon';
+import AlbumDirectoryBrowser from './AlbumDirectoryBrowser';
 
 type Grouping = 'day' | 'week' | 'month' | 'year' | 'hour' | 'source' | 'session';
-type SidebarTab = 'days' | 'search' | 'history';
+type SidebarTab = 'days' | 'folders' | 'search' | 'history';
 
 interface CalendarSidebarProps {
   videos: VideoFile[];
@@ -71,6 +72,11 @@ interface CalendarSidebarProps {
   daypartFilter?: DaypartFilter;
   onDaypartFilterChange?: (dp: DaypartFilter) => void;
   activeAlbumId?: string | null;
+  activeAlbum?: Album | null;
+  isNonStitchedMode?: boolean;
+  onSelectNonStitchedMedia?: (video: VideoFile) => void;
+  includePhotos?: boolean;
+  onTogglePhotos?: () => void;
   onPlayHistoryItem?: (item: WatchHistoryItem) => void | Promise<void>;
   onOpenHistoryInAlbum?: (item: WatchHistoryItem) => void | Promise<void>;
 }
@@ -108,6 +114,11 @@ export default function CalendarSidebar({
   daypartFilter: controlledDaypartFilter,
   onDaypartFilterChange,
   activeAlbumId,
+  activeAlbum = null,
+  isNonStitchedMode = false,
+  onSelectNonStitchedMedia,
+  includePhotos = false,
+  onTogglePhotos,
   onPlayHistoryItem,
   onOpenHistoryInAlbum,
 }: CalendarSidebarProps) {
@@ -311,8 +322,17 @@ export default function CalendarSidebar({
     if (onSearchScopeChange) onSearchScopeChange(newScope);
   };
 
-  // Sidebar Tab: days | search | history
-  const [sidebarTab, setSidebarTab] = useState<SidebarTab>("days");
+  // Sidebar Tab: days | folders | search | history
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>(() =>
+    isNonStitchedMode ? "folders" : "days"
+  );
+  useEffect(() => {
+    if (isNonStitchedMode) {
+      setSidebarTab((prev) => (prev === "days" ? "folders" : prev));
+    } else {
+      setSidebarTab((prev) => (prev === "folders" ? "days" : prev));
+    }
+  }, [isNonStitchedMode]);
   const [watchHistoryCount, setWatchHistoryCount] = useState<number>(() => getWatchHistory().length);
   const [isSearchHelpOpen, setIsSearchHelpOpen] = useState(false);
   const [isAgeSearchOpen, setIsAgeSearchOpen] = useState(false);
@@ -1627,18 +1647,33 @@ export default function CalendarSidebar({
 
         {/* Sidebar Primary Navigation Tabs */}
         <div data-font-group="sidebar_nav_tabs" className="adaptive-btn-row flex items-center gap-1 bg-zinc-900/90 border border-zinc-800 rounded-lg p-1 mb-2.5 shrink-0 font-group-hover-highlight min-w-0 max-w-full">
-          <button
-            type="button"
-            onClick={() => setSidebarTab("days")}
-            className={`flex-1 min-w-0 flex items-center justify-center gap-1 py-1.5 px-1 rounded-md text-xs font-mono font-medium transition-all cursor-pointer active:scale-95 overflow-hidden ${
-              sidebarTab === "days"
-                ? "bg-zinc-800 text-white font-bold shadow-sm"
-                : "text-zinc-500 hover:text-zinc-300"
-            }`}
-          >
-            <Calendar className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-            <span className="truncate">Days</span>
-          </button>
+          {isNonStitchedMode ? (
+            <button
+              type="button"
+              onClick={() => setSidebarTab("folders")}
+              className={`flex-1 min-w-0 flex items-center justify-center gap-1 py-1.5 px-1 rounded-md text-xs font-mono font-medium transition-all cursor-pointer active:scale-95 overflow-hidden ${
+                sidebarTab === "folders"
+                  ? "bg-zinc-800 text-white font-bold shadow-sm"
+                  : "text-zinc-500 hover:text-zinc-300"
+              }`}
+            >
+              <Folder className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span className="truncate">Folders</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setSidebarTab("days")}
+              className={`flex-1 min-w-0 flex items-center justify-center gap-1 py-1.5 px-1 rounded-md text-xs font-mono font-medium transition-all cursor-pointer active:scale-95 overflow-hidden ${
+                sidebarTab === "days"
+                  ? "bg-zinc-800 text-white font-bold shadow-sm"
+                  : "text-zinc-500 hover:text-zinc-300"
+              }`}
+            >
+              <Calendar className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+              <span className="truncate">Days</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1749,6 +1784,33 @@ export default function CalendarSidebar({
                 if (onSearchQueryChange) onSearchQueryChange(q);
                 setSidebarTab("search");
               }}
+            />
+          </div>
+        )}
+
+        {/* Tab Content: Organized Album Folder Explorer (Non-Stitched Mode) */}
+        {sidebarTab === "folders" && (
+          <div className="flex-1 w-full relative min-h-0 overflow-hidden rounded-lg border border-zinc-800/70">
+            <AlbumDirectoryBrowser
+              album={activeAlbum}
+              videos={videos}
+              activePlayingVideo={activePlayingVideo}
+              onSelectMedia={(selectedVid) => {
+                if (onSelectNonStitchedMedia) {
+                  onSelectNonStitchedMedia(selectedVid);
+                } else if (onJumpToVideo) {
+                  onJumpToVideo(selectedVid.startTime, selectedVid, {
+                    autoPlay: true,
+                    fromSearch: false,
+                    offsetSec: 0,
+                  });
+                }
+              }}
+              variant="sidebar"
+              includePhotos={includePhotos}
+              onTogglePhotos={onTogglePhotos}
+              searchQuery={searchQuery}
+              onSearchQueryChange={onSearchQueryChange}
             />
           </div>
         )}

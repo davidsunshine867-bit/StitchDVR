@@ -59,6 +59,16 @@ import {
   getAiVisionConfig,
   saveAiVisionConfig,
 } from "../aiVisionUtils";
+import {
+  LastStateConfig,
+  LastStateSnapshot,
+  LAST_STATE_CONFIG_EVENT,
+  getLastStateConfig,
+  saveLastStateConfig,
+  getLastStateSnapshot,
+  clearLastStateSnapshot,
+  isAnyLastStateOptionEnabled,
+} from "../lastStateUtils";
 import AiVisionSettingsModal from "./AiVisionSettingsModal";
 import { RifeExportPanel } from "./RifeExportModal";
 import React, { useState, useEffect, useMemo, useRef, FormEvent } from "react";
@@ -445,6 +455,13 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     tabLabel: "Appearance & Settings",
     title: "Album Loading Screen (Auto Close Upon Completion)",
     keywords: "album loading screen auto close upon completion 1000ms minimum modal checkbox enable disable scan finish",
+  },
+  {
+    id: "ui_last_state",
+    tabId: "ui",
+    tabLabel: "Appearance & Settings",
+    title: "Last State & Startup Session Restoration",
+    keywords: "last state resume startup reopen reload album auto play pause jump previous location view zoom volume workspace restore clean start",
   },
   {
     id: "ui_themes",
@@ -1041,6 +1058,23 @@ export default function SettingsManager({
   const updateThumbIdleSetting = (partial: Partial<ThumbIdleConfig>) => {
     const updated = saveThumbIdleConfig(partial);
     setThumbIdleConfig(updated);
+  };
+
+  const [lastStateConfig, setLastStateConfig] = useState<LastStateConfig>(() => getLastStateConfig());
+  const [savedLastStateSnap, setSavedLastStateSnap] = useState<LastStateSnapshot | null>(() => getLastStateSnapshot());
+
+  useEffect(() => {
+    const syncLastStateCfg = () => {
+      setLastStateConfig(getLastStateConfig());
+      setSavedLastStateSnap(getLastStateSnapshot());
+    };
+    window.addEventListener(LAST_STATE_CONFIG_EVENT, syncLastStateCfg);
+    return () => window.removeEventListener(LAST_STATE_CONFIG_EVENT, syncLastStateCfg);
+  }, []);
+
+  const updateLastStateSetting = (partial: Partial<LastStateConfig>) => {
+    const updated = saveLastStateConfig({ ...lastStateConfig, ...partial });
+    setLastStateConfig(updated);
   };
 
   // Core Options
@@ -3664,6 +3698,140 @@ export default function SettingsManager({
                     className="form-checkbox bg-zinc-900 border-zinc-600 text-emerald-500 rounded w-4 h-4 cursor-pointer accent-emerald-500"
                   />
                   <span>Auto Close Upon Completion</span>
+                </label>
+              </div>
+            </div>
+            </SearchableSettingCard>
+
+            {/* LAST STATE & STARTUP RESTORATION */}
+            <SearchableSettingCard sectionId="ui_last_state" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_last_state")} onOpenTab={handleSelectSettingsTab}>
+            <div data-font-group="settings_appearance_cards" className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4 font-group-hover-highlight">
+              <div className="flex justify-between items-start flex-wrap gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-blue-400" />
+                    <span>Last State & Startup Restoration</span>
+                    <SettingInfoTooltip
+                      title="Last State System"
+                      description="Controls what Stitch DVR restores on launch: reload the last open album, automatically resume playback if playing when closed (or preserve paused state), jump paused to your previous timeline location, and restore full view/panel/zoom/crop/volume settings. Turn everything off for a completely clean empty start."
+                      defaultValue="All Enabled"
+                    />
+                  </h3>
+                  <p className="text-xs text-zinc-500 mt-1">
+                    {!isAnyLastStateOptionEnabled(lastStateConfig)
+                      ? "All options disabled — launches with a clean empty workspace and no album loaded."
+                      : savedLastStateSnap
+                      ? `Saved: ${savedLastStateSnap.albumName || "No Album"} · View: ${savedLastStateSnap.viewMode} · ${savedLastStateSnap.wasPlaying ? "Playing" : "Paused"}`
+                      : "Waiting for session activity to record your startup state."}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateLastStateSetting({
+                        reloadLastAlbum: false,
+                        autoResumePlaying: false,
+                        jumpToLastLocation: false,
+                        restoreFullWorkspaceState: false,
+                      });
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 hover:border-zinc-700 text-xs font-mono text-zinc-300 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                    title="Disable all Last State restoration options for a clean start"
+                  >
+                    Clean Start (All Off)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearLastStateSnapshot();
+                      setSavedLastStateSnap(null);
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 hover:border-red-900/60 text-xs font-mono text-zinc-400 hover:text-red-300 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                    title="Clear the saved startup snapshot"
+                  >
+                    Clear Saved State
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                <label className="flex items-start gap-2.5 p-3 rounded-xl bg-zinc-950/70 hover:bg-zinc-900 border border-zinc-800 hover:border-zinc-700 cursor-pointer transition-colors select-none">
+                  <input
+                    type="checkbox"
+                    checked={lastStateConfig.reloadLastAlbum}
+                    onChange={(e) => {
+                      const nextReload = e.target.checked;
+                      updateLastStateSetting({
+                        reloadLastAlbum: nextReload,
+                        ...(nextReload ? {} : { autoResumePlaying: false, jumpToLastLocation: false }),
+                      });
+                    }}
+                    className="mt-0.5 bg-zinc-900 border-zinc-600 text-blue-500 rounded w-4 h-4 cursor-pointer accent-blue-500 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-zinc-200">Reload Last Open Album</div>
+                    <div className="text-[11px] text-zinc-500 mt-0.5">
+                      Automatically reopen the album that was loaded when the player closed.
+                    </div>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-2.5 p-3 rounded-xl bg-zinc-950/70 hover:bg-zinc-900 border border-zinc-800 hover:border-zinc-700 cursor-pointer transition-colors select-none">
+                  <input
+                    type="checkbox"
+                    checked={lastStateConfig.autoResumePlaying}
+                    onChange={(e) => {
+                      const nextAuto = e.target.checked;
+                      updateLastStateSetting({
+                        autoResumePlaying: nextAuto,
+                        ...(nextAuto ? { reloadLastAlbum: true } : {}),
+                      });
+                    }}
+                    className="mt-0.5 bg-zinc-900 border-zinc-600 text-emerald-500 rounded w-4 h-4 cursor-pointer accent-emerald-500 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-zinc-200">Auto Resume Playing</div>
+                    <div className="text-[11px] text-zinc-500 mt-0.5">
+                      Resume playback at the exact spot if playing when closed; stay paused if closed paused.
+                    </div>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-2.5 p-3 rounded-xl bg-zinc-950/70 hover:bg-zinc-900 border border-zinc-800 hover:border-zinc-700 cursor-pointer transition-colors select-none">
+                  <input
+                    type="checkbox"
+                    checked={lastStateConfig.jumpToLastLocation}
+                    onChange={(e) => {
+                      const nextJump = e.target.checked;
+                      updateLastStateSetting({
+                        jumpToLastLocation: nextJump,
+                        ...(nextJump ? { reloadLastAlbum: true } : {}),
+                      });
+                    }}
+                    className="mt-0.5 bg-zinc-900 border-zinc-600 text-amber-500 rounded w-4 h-4 cursor-pointer accent-amber-500 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-zinc-200">Jump Back to Previous Location</div>
+                    <div className="text-[11px] text-zinc-500 mt-0.5">
+                      When Auto Resume Playing is off, still jump paused back to your last timeline spot instead of album start.
+                    </div>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-2.5 p-3 rounded-xl bg-zinc-950/70 hover:bg-zinc-900 border border-zinc-800 hover:border-zinc-700 cursor-pointer transition-colors select-none">
+                  <input
+                    type="checkbox"
+                    checked={lastStateConfig.restoreFullWorkspaceState}
+                    onChange={(e) => updateLastStateSetting({ restoreFullWorkspaceState: e.target.checked })}
+                    className="mt-0.5 bg-zinc-900 border-zinc-600 text-blue-500 rounded w-4 h-4 cursor-pointer accent-blue-500 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-zinc-200">Restore Full Workspace & Settings</div>
+                    <div className="text-[11px] text-zinc-500 mt-0.5">
+                      Restore active view, open Flags/Sessions panels, video zoom/pan/crop, timeline zoom, scrub mode, and volume.
+                    </div>
+                  </div>
                 </label>
               </div>
             </div>

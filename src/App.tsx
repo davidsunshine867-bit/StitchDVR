@@ -16,9 +16,16 @@ import {
   scanNativePaths,
   createNativeFileProxy,
 } from "./platformFs";
-import { VideoFile, Album, AlbumScanStats } from "./types";
+import { VideoFile, Album, AlbumScanStats, PlayerUiStateSnapshot } from "./types";
 import { SavedFlag, verifyFlagInCurrentAlbum, buildStitchedPlaylistForFlags, resolveFlagParentAlbum } from "./flagsUtils";
 import { isVideoMatchingSearch, getSearchEngineConfig, SearchScope, WatchHistoryItem, resolveHistoryItemAlbum } from "./searchUtils";
+import {
+  LastStateSnapshot,
+  getLastStateConfig,
+  getLastStateSnapshot,
+  saveLastStateSnapshot,
+  isAnyLastStateOptionEnabled,
+} from "./lastStateUtils";
 import {
   AgeSearchConfig,
   getAgeSearchConfig,
@@ -182,6 +189,19 @@ import {
 export default function App() {
   const { displayVersion: appDisplayVersion } = useAppVersion();
   const rifeQueueSnapshot = useRifeExportQueue();
+  const [startupLastState] = useState(() => {
+    const cfg = getLastStateConfig();
+    const snap = getLastStateSnapshot();
+    const anyEnabled = isAnyLastStateOptionEnabled(cfg);
+    return {
+      cfg,
+      snap: anyEnabled ? snap : null,
+      anyEnabled,
+    };
+  });
+  const isRestoringLastStateRef = useRef<boolean>(
+    Boolean(startupLastState.cfg.reloadLastAlbum && startupLastState.snap?.albumId)
+  );
   const [liveLiquidFlowStatus, setLiveLiquidFlowStatus] = useState<{
     job: { percent: number; stage: string; targetFps: number; message?: string } | null;
     dismissed: boolean;
@@ -413,8 +433,12 @@ export default function App() {
     if (saved !== null) return saved === "true";
     return window.innerWidth < 768;
   });
-  const [isSessionsOpen, setIsSessionsOpen] = useState<boolean>(false);
-  const [isFlagsOpen, setIsFlagsOpen] = useState<boolean>(false);
+  const [isSessionsOpen, setIsSessionsOpen] = useState<boolean>(() =>
+    Boolean(startupLastState.cfg.restoreFullWorkspaceState && startupLastState.snap?.isSessionsOpen)
+  );
+  const [isFlagsOpen, setIsFlagsOpen] = useState<boolean>(() =>
+    Boolean(startupLastState.cfg.restoreFullWorkspaceState && startupLastState.snap?.isFlagsOpen)
+  );
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   // V22.4e: Persistent right panel pin state (dock side-by-side and resize center windows)
@@ -528,7 +552,17 @@ export default function App() {
 
   const [viewMode, setViewMode] = useState<
     "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions"
-  >("albums");
+  >(() => {
+    if (startupLastState.cfg.restoreFullWorkspaceState && startupLastState.snap?.viewMode) {
+      const savedMode = startupLastState.snap.viewMode;
+      // Only launch straight into player view if reloadLastAlbum is active with a saved album
+      if (savedMode === "player" && (!startupLastState.cfg.reloadLastAlbum || !startupLastState.snap.albumId)) {
+        return "albums";
+      }
+      return savedMode;
+    }
+    return "albums";
+  });
 
   useEffect(() => {
     if (viewMode === "player") {
@@ -546,6 +580,13 @@ export default function App() {
   } | number | null>(null);
 
   const [globalVolume, setGlobalVolume] = useState<number>(() => {
+    if (
+      startupLastState.cfg.restoreFullWorkspaceState &&
+      typeof startupLastState.snap?.volume === "number" &&
+      !isNaN(startupLastState.snap.volume)
+    ) {
+      return Math.max(0, Math.min(1, startupLastState.snap.volume));
+    }
     const saved = safeLocalStorage.getItem("stitch_player_volume");
     if (saved !== null) {
       const parsed = parseFloat(saved);
@@ -671,8 +712,15 @@ export default function App() {
       includeFiles: incFiles === null ? true : incFiles === "true",
     };
   });
-  const [isTimelineFiltered, setIsTimelineFiltered] = useState<boolean>(false);
-  const [daypartFilter, setDaypartFilter] = useState<DaypartFilter>("all");
+  const [isTimelineFiltered, setIsTimelineFiltered] = useState<boolean>(() =>
+    Boolean(startupLastState.cfg.restoreFullWorkspaceState && startupLastState.snap?.isTimelineFiltered)
+  );
+  const [daypartFilter, setDaypartFilter] = useState<DaypartFilter>(() => {
+    if (startupLastState.cfg.restoreFullWorkspaceState && startupLastState.snap?.daypartFilter) {
+      return startupLastState.snap.daypartFilter;
+    }
+    return "all";
+  });
   const [ageSearchConfig, setAgeSearchConfig] = useState<AgeSearchConfig>(() => getAgeSearchConfig());
   const [ageClockSubjects, setAgeClockSubjects] = useState<AgeClockSubject[]>(() => getStoredAgeClockSubjects());
 
@@ -1100,6 +1148,42 @@ export default function App() {
     activeAlbumIdRef.current = activeAlbum?.id || null;
     activeAlbumNameRef.current = activeAlbum?.name || "None";
   }, [activeAlbum]);
+
+  // Keep activeAlbum synchronized when Stitch / Photos / Videos toggles change in AlbumManager
+  useEffect(() => {
+    if (!activeAlbum) return;
+    const updated = albums.find((a) => a.id === activeAlbum.id);
+    if (!updated) return;
+    if (
+      updated.stitch !== activeAlbum.stitch ||
+      updated.includePhotos !== activeAlbum.includePhotos ||
+      updated.includeVideos !== activeAlbum.includeVideos ||
+      updated.name !== activeAlbum.name
+    ) {
+      setActiveAlbum(updated);
+      if (updated.includePhotos !== undefined) {
+        setIncludePhotos(updated.includePhotos);
+      }
+      if (updated.includeVideos !== undefined) {
+        setIncludeVideos(updated.includeVideos);
+      }
+    }
+  }, [albums, activeAlbum]);
+
+  const isNonStitchedMode = Boolean(
+    activeAlbum &&
+      activeAlbum.includeVideos !== false &&
+      activeAlbum.stitch === false
+  );
+
+  const [nonStitchedBrowserOpen, setNonStitchedBrowserOpen] = useState<boolean>(false);
+  useEffect(() => {
+    if (isNonStitchedMode) {
+      setNonStitchedBrowserOpen(true);
+    } else {
+      setNonStitchedBrowserOpen(false);
+    }
+  }, [activeAlbum?.id, isNonStitchedMode]);
 
   const [unloadingAlbumInfo, setUnloadingAlbumInfo] = useState<{
     currentAlbumName: string;
@@ -3064,7 +3148,7 @@ export default function App() {
   };
 
   // Direct Playback of an Album's sub-timeline
-  const handleOpenAlbum = async (album: Album, preservePos?: number | null, options?: { autoPlay?: boolean }): Promise<boolean> => {
+  const handleOpenAlbum = async (album: Album, preservePos?: number | null, options?: { autoPlay?: boolean; deferJump?: boolean }): Promise<boolean> => {
     const wasInAlbumsTab = viewMode === "albums";
     resetBackgroundProcessingPaused();
     setIsBackgroundPaused(false);
@@ -3231,15 +3315,17 @@ export default function App() {
           setTimeRange({ start: minTime, end: maxTime });
           const focusPos = preservePos !== undefined && preservePos !== null ? preservePos : (activePlayingVideo?.startTime ?? getGlobalFocusTime());
           const shouldAutoPlay = Boolean(options?.autoPlay);
-          if (focusPos !== null && focusPos !== undefined && (activeAlbumIdRef.current === cleanAlbum.id || preservePos !== undefined)) {
-            setJumpToTime({
-              timestamp: focusPos,
-              reqId: Date.now() + Math.random(),
-              autoPlay: shouldAutoPlay,
-              fromSearch: false,
-            });
-          } else {
-            setJumpToTime(minTime);
+          if (!options?.deferJump) {
+            if (focusPos !== null && focusPos !== undefined && (activeAlbumIdRef.current === cleanAlbum.id || preservePos !== undefined)) {
+              setJumpToTime({
+                timestamp: focusPos,
+                reqId: Date.now() + Math.random(),
+                autoPlay: shouldAutoPlay,
+                fromSearch: false,
+              });
+            } else {
+              setJumpToTime(minTime);
+            }
           }
           setForceContinuousPlay(false);
           setStartPaused(!shouldAutoPlay);
@@ -3418,16 +3504,18 @@ export default function App() {
         timeRangeRef.current = newTimeRange;
 
         const shouldAutoPlay = Boolean(options?.autoPlay);
-        if (focusPos !== null && focusPos !== undefined && (isSameAlbum || (preservePos !== undefined && preservePos !== null))) {
-          setJumpToTime({
-            timestamp: focusPos,
-            reqId: Date.now() + Math.random(),
-            autoPlay: shouldAutoPlay,
-            fromSearch: false,
-          });
-          if (isSameAlbum && currentActiveVid) setActivePlayingVideo(currentActiveVid);
-        } else {
-          setJumpToTime(minTime);
+        if (!options?.deferJump) {
+          if (focusPos !== null && focusPos !== undefined && (isSameAlbum || (preservePos !== undefined && preservePos !== null))) {
+            setJumpToTime({
+              timestamp: focusPos,
+              reqId: Date.now() + Math.random(),
+              autoPlay: shouldAutoPlay,
+              fromSearch: false,
+            });
+            if (isSameAlbum && currentActiveVid) setActivePlayingVideo(currentActiveVid);
+          } else {
+            setJumpToTime(minTime);
+          }
         }
         setForceContinuousPlay(false);
         setStartPaused(!shouldAutoPlay);
@@ -3905,7 +3993,7 @@ export default function App() {
 
       setFolderFilterContext(null);
       setTimeRange({ start: targetStart, end: targetEnd });
-      if (!userEnteredPlayerEarly) {
+      if (!userEnteredPlayerEarly && !options?.deferJump) {
         const shouldAutoPlay = Boolean(options?.autoPlay);
         if (preservePos !== undefined && preservePos !== null) {
           setJumpToTime({
@@ -5418,6 +5506,269 @@ export default function App() {
   const [startPaused, setStartPaused] = useState(false);
   const [highlightDriveAuth, setHighlightDriveAuth] = useState(false);
 
+  // Last State live player snapshot & startup restoration
+  const lastPlayerStateRef = useRef<{
+    currentTimestamp: number;
+    activeVideoId: string | null;
+    activeVideoName: string | null;
+    offsetSec: number;
+    isPlaying: boolean;
+    playerUi: PlayerUiStateSnapshot;
+  }>({
+    currentTimestamp: startupLastState.snap?.timestampMs ?? 0,
+    activeVideoId: startupLastState.snap?.activeVideoId ?? null,
+    activeVideoName: startupLastState.snap?.activeVideoName ?? null,
+    offsetSec: startupLastState.snap?.offsetSec ?? 0,
+    isPlaying: false,
+    playerUi: startupLastState.snap?.playerUi ?? {},
+  });
+
+  const handlePlayerStateSnapshotChange = useCallback(
+    (snap: {
+      currentTimestamp: number;
+      activeVideoId: string | null;
+      activeVideoName: string | null;
+      offsetSec: number;
+      isPlaying: boolean;
+      playerUi: PlayerUiStateSnapshot;
+    }) => {
+      lastPlayerStateRef.current = snap;
+    },
+    []
+  );
+
+  const persistCurrentLastStateNow = useCallback(() => {
+    if (isRestoringLastStateRef.current) return;
+    const cfg = getLastStateConfig();
+    if (!isAnyLastStateOptionEnabled(cfg)) return;
+    const playerSnap = lastPlayerStateRef.current;
+    const curVid = activePlayingVideo;
+    const snapshot: LastStateSnapshot = {
+      version: 1,
+      savedAt: Date.now(),
+      viewMode,
+      isFlagsOpen,
+      isSessionsOpen,
+      albumId: activeAlbum?.id || null,
+      albumName: activeAlbum?.name || null,
+      timeRange: timeRange ? { ...timeRange } : null,
+      timestampMs:
+        playerSnap.currentTimestamp > 0
+          ? playerSnap.currentTimestamp
+          : getGlobalFocusTime() || curVid?.startTime || null,
+      activeVideoId: playerSnap.activeVideoId || curVid?.id || null,
+      activeVideoName: playerSnap.activeVideoName || curVid?.name || null,
+      offsetSec: playerSnap.offsetSec || 0,
+      wasPlaying: playerSnap.isPlaying,
+      volume: globalVolume,
+      daypartFilter,
+      isTimelineFiltered,
+      folderFilterContext,
+      playerUi: playerSnap.playerUi || {},
+    };
+    saveLastStateSnapshot(snapshot);
+  }, [
+    viewMode,
+    isFlagsOpen,
+    isSessionsOpen,
+    activeAlbum,
+    timeRange,
+    activePlayingVideo,
+    globalVolume,
+    daypartFilter,
+    isTimelineFiltered,
+    folderFilterContext,
+  ]);
+
+  useEffect(() => {
+    persistCurrentLastStateNow();
+  }, [persistCurrentLastStateNow]);
+
+  useEffect(() => {
+    const id = window.setInterval(persistCurrentLastStateNow, 1500);
+    const onBeforeUnload = () => persistCurrentLastStateNow();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") persistCurrentLastStateNow();
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [persistCurrentLastStateNow]);
+
+  const didAttemptStartupRestoreRef = useRef(false);
+  useEffect(() => {
+    if (didAttemptStartupRestoreRef.current) return;
+    didAttemptStartupRestoreRef.current = true;
+
+    const { cfg, snap } = startupLastState;
+    if (!isAnyLastStateOptionEnabled(cfg) || !snap) {
+      isRestoringLastStateRef.current = false;
+      return;
+    }
+
+    if (!cfg.reloadLastAlbum || !snap.albumId) {
+      isRestoringLastStateRef.current = false;
+      return;
+    }
+
+    const targetAlbum = albums.find((a) => a.id === snap.albumId);
+    if (!targetAlbum) {
+      isRestoringLastStateRef.current = false;
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      if (cancelled) return;
+      try {
+        const opened = await handleOpenAlbum(targetAlbum, null, {
+          autoPlay: false,
+          deferJump: true,
+        });
+        if (cancelled || !opened) {
+          isRestoringLastStateRef.current = false;
+          return;
+        }
+
+        const loadedPool = [...videosRef.current].sort((a, b) => a.startTime - b.startTime);
+        if (loadedPool.length > 0) {
+          const wantsLocationRestore = Boolean(cfg.autoResumePlaying || cfg.jumpToLastLocation);
+          const minT = loadedPool[0].startTime;
+          const lastItem = loadedPool[loadedPool.length - 1];
+          const maxT = lastItem.startTime + getMediaDurationMs(lastItem, pictureDuration);
+
+          if (wantsLocationRestore && (snap.timestampMs !== null || snap.activeVideoId || snap.activeVideoName)) {
+            const targetTs = snap.timestampMs ?? minT;
+            const targetVid =
+              (snap.activeVideoId ? loadedPool.find((v) => v.id === snap.activeVideoId) : undefined) ||
+              (snap.activeVideoName ? loadedPool.find((v) => v.name === snap.activeVideoName) : undefined) ||
+              loadedPool.find(
+                (v) =>
+                  targetTs >= v.startTime &&
+                  targetTs < v.startTime + Math.max((v.duration || 0) * 1000, 1000)
+              ) ||
+              loadedPool[0];
+
+            if (
+              cfg.restoreFullWorkspaceState &&
+              snap.timeRange &&
+              snap.timeRange.end > snap.timeRange.start
+            ) {
+              setTimeRange({
+                start: Math.min(snap.timeRange.start, targetVid.startTime),
+                end: Math.max(
+                  snap.timeRange.end,
+                  targetVid.startTime + getMediaDurationMs(targetVid, pictureDuration)
+                ),
+              });
+            } else {
+              setTimeRange({ start: Math.min(minT, targetTs), end: Math.max(maxT, targetTs) });
+            }
+
+            const shouldAutoPlay = Boolean(cfg.autoResumePlaying && snap.wasPlaying);
+            const offsetSec =
+              typeof snap.offsetSec === "number" && !isNaN(snap.offsetSec)
+                ? Math.max(0, snap.offsetSec)
+                : Math.max(0, (targetTs - targetVid.startTime) / 1000);
+            const resolvedTs = targetVid.startTime + offsetSec * 1000;
+
+            setStartPaused(!shouldAutoPlay);
+            setActivePlayingVideo(targetVid);
+            setLastViewedVideoId(targetVid.id);
+            setLastPlayedVideoName(targetVid.name);
+            setGlobalFocusTime(resolvedTs);
+            if (targetAlbum.stitch === false && targetAlbum.includeVideos !== false) {
+              setNonStitchedBrowserOpen(false);
+            }
+            setJumpToTime({
+              timestamp: resolvedTs,
+              videoId: targetVid.id,
+              videoName: targetVid.name,
+              offsetSec,
+              reqId: Date.now() + Math.random(),
+              autoPlay: shouldAutoPlay,
+              fromSearch: false,
+            });
+          } else {
+            // Album reloaded without restoring previous location -> start paused at start
+            setStartPaused(true);
+            setTimeRange({ start: minT, end: maxT });
+            setActivePlayingVideo(loadedPool[0]);
+            setLastViewedVideoId(loadedPool[0].id);
+            setLastPlayedVideoName(loadedPool[0].name);
+            setGlobalFocusTime(minT);
+            setJumpToTime({
+              timestamp: minT,
+              videoId: loadedPool[0].id,
+              videoName: loadedPool[0].name,
+              offsetSec: 0,
+              reqId: Date.now() + Math.random(),
+              autoPlay: false,
+              fromSearch: false,
+            });
+          }
+        }
+
+        if (cfg.restoreFullWorkspaceState) {
+          setViewMode(snap.viewMode || "player");
+          setIsFlagsOpen(Boolean(snap.isFlagsOpen));
+          setIsSessionsOpen(Boolean(snap.isSessionsOpen));
+          if (snap.folderFilterContext !== undefined) {
+            setFolderFilterContext(snap.folderFilterContext);
+          }
+        } else {
+          setViewMode("player");
+        }
+      } finally {
+        window.setTimeout(() => {
+          isRestoringLastStateRef.current = false;
+        }, 500);
+      }
+    }, 180);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  const handleSelectNonStitchedMedia = useCallback(
+    (v: VideoFile) => {
+      setNonStitchedBrowserOpen(false);
+      setViewMode("player");
+      setFolderFilterContext(null);
+      setTimeRange((prevRange) => {
+        const vEnd = v.startTime + getMediaDurationMs(v, pictureDuration);
+        if (!prevRange || v.startTime < prevRange.start || vEnd > prevRange.end) {
+          return {
+            start: Math.min(prevRange?.start ?? v.startTime, getStartOfDay(v.startTime)),
+            end: Math.max(prevRange?.end ?? vEnd, getEndOfDay(vEnd)),
+          };
+        }
+        return prevRange;
+      });
+      setActivePlayingVideo(v);
+      setLastViewedVideoId(v.id);
+      setLastPlayedVideoName(v.name);
+      setStartPaused(false);
+      setGlobalFocusTime(v.startTime);
+      setJumpToTime({
+        timestamp: v.startTime,
+        videoId: v.id,
+        videoName: v.name,
+        offsetSec: 0,
+        reqId: Date.now() + Math.random(),
+        autoPlay: true,
+        fromSearch: false,
+      });
+    },
+    [pictureDuration]
+  );
+
   useEffect(() => {
     if (highlightDriveAuth) {
       const timer = setTimeout(() => {
@@ -6490,6 +6841,7 @@ export default function App() {
         setLastViewedVideoId(targetVid.id);
         setLastPlayedVideoName(targetVid.name);
         setStartPaused(false);
+        setNonStitchedBrowserOpen(false);
         setJumpToTime({
           timestamp: flag.startMs,
           videoId: targetVid.id,
@@ -6509,22 +6861,97 @@ export default function App() {
       return;
     }
 
-    // Full album load & jump directly to flag startMs
+    // Full album load: wait until album scanning & timeline construction complete 100% before jumping!
     if (!isRightPanelPinned) {
       setIsFlagsOpen(false);
     }
-    const opened = await handleOpenAlbum(targetAlbum, flag.startMs, { autoPlay: true });
+    setViewMode("player");
+    const opened = await handleOpenAlbum(targetAlbum, flag.startMs, { autoPlay: true, deferJump: true });
     if (opened) {
-      if (flag.mediaFiles?.some((m) => m.isPhoto) && targetAlbum.includePhotos === false) {
+      const hasPhotoFlag = Boolean(flag.mediaFiles?.some((m) => m.isPhoto));
+      const albumIncludePhotos = targetAlbum.includePhotos !== undefined ? targetAlbum.includePhotos : false;
+      const albumIncludeVideos = targetAlbum.includeVideos !== undefined ? targetAlbum.includeVideos : true;
+      if (hasPhotoFlag && !albumIncludePhotos) {
         setIncludePhotos(true);
       }
-      setStartPaused(false);
-      setJumpToTime({
-        timestamp: flag.startMs,
-        reqId: Date.now() + Math.random(),
-        autoPlay: true,
-        fromSearch: false,
-      });
+
+      const allScanned = videosRef.current;
+      const matchingVids = allScanned
+        .filter((v) => {
+          const isPic = isPhoto(v.file);
+          if (isPic && !albumIncludePhotos && !hasPhotoFlag) return false;
+          if (!isPic && !albumIncludeVideos) return false;
+          return isMobileView
+            ? (v as any).albumId === targetAlbum.id
+            : targetAlbum.directories.some((dir) => doesMediaMatchAlbumEntry(v, dir));
+        })
+        .sort((a, b) => a.startTime - b.startTime);
+
+      const pool = matchingVids.length > 0 ? matchingVids : [...allScanned].sort((a, b) => a.startTime - b.startTime);
+      const targetVid =
+        (flag.mediaFiles && flag.mediaFiles.length > 0
+          ? pool.find((v) =>
+              flag.mediaFiles!.some(
+                (mf) =>
+                  mf.name === v.name &&
+                  flag.startMs >= v.startTime - 2000 &&
+                  flag.startMs <= v.startTime + Math.max((v.duration || 0) * 1000, 2000) + 2000
+              )
+            )
+          : undefined) ||
+        pool.find(
+          (v) => flag.startMs >= v.startTime && flag.startMs < v.startTime + Math.max((v.duration || 0) * 1000, 1000)
+        ) ||
+        pool.find((v) => Math.abs(v.startTime - flag.startMs) < 15000) ||
+        pool[0];
+
+      if (pool.length > 0) {
+        const minTime = Math.min(pool[0].startTime, flag.startMs);
+        const lastV = pool[pool.length - 1];
+        const maxTime = Math.max(
+          lastV.startTime + getMediaDurationMs(lastV, pictureDuration),
+          flag.startMs + 60000
+        );
+        const nextRange = { start: minTime, end: maxTime };
+        setFolderFilterContext(null);
+        setTimeRange(nextRange);
+        timeRangeRef.current = nextRange;
+      }
+
+      if (targetVid) {
+        const offsetSec = Math.max(
+          0,
+          Math.min(
+            Math.max(0, (targetVid.duration || 0) - 0.05),
+            (flag.startMs - targetVid.startTime) / 1000
+          )
+        );
+        setActivePlayingVideo(targetVid);
+        setLastViewedVideoId(targetVid.id);
+        setLastPlayedVideoName(targetVid.name);
+        setStartPaused(false);
+        setNonStitchedBrowserOpen(false);
+        setJumpToTime({
+          timestamp: flag.startMs,
+          videoId: targetVid.id,
+          videoName: targetVid.name,
+          offsetSec,
+          reqId: Date.now() + Math.random(),
+          autoPlay: true,
+          fromSearch: false,
+        });
+        setGlobalFocusTime(flag.startMs);
+      } else {
+        setStartPaused(false);
+        setNonStitchedBrowserOpen(false);
+        setJumpToTime({
+          timestamp: flag.startMs,
+          reqId: Date.now() + Math.random(),
+          autoPlay: true,
+          fromSearch: false,
+        });
+        setGlobalFocusTime(flag.startMs);
+      }
     }
   }, [
     albums,
@@ -6627,6 +7054,11 @@ export default function App() {
             onRescanDrives={() => handleRescanSystemDrives(false)}
             albums={albums}
             activeAlbumId={activeAlbum?.id || null}
+            activeAlbum={activeAlbum}
+            isNonStitchedMode={isNonStitchedMode}
+            onSelectNonStitchedMedia={handleSelectNonStitchedMedia}
+            includePhotos={includePhotos}
+            onTogglePhotos={togglePhotos}
             onPlaySingleMedia={handlePlaySingleMedia}
             onPlayHistoryItem={handlePlayHistoryItem}
             onOpenHistoryInAlbum={handleOpenHistoryInAlbum}
@@ -7079,6 +7511,12 @@ export default function App() {
                   <UnifiedPlayer
                     isActive={viewMode === "player"}
                     isSystemModalOpen={hasBlockingAppModal}
+                    initialPlayerUiState={startupLastState.cfg.restoreFullWorkspaceState ? startupLastState.snap?.playerUi ?? null : null}
+                    onPlayerStateSnapshotChange={handlePlayerStateSnapshotChange}
+                    isNonStitchedMode={isNonStitchedMode}
+                    onSelectNonStitchedMedia={handleSelectNonStitchedMedia}
+                    nonStitchedBrowserOpen={nonStitchedBrowserOpen}
+                    onSetNonStitchedBrowserOpen={setNonStitchedBrowserOpen}
                 volume={globalVolume}
                 onVolumeChange={handleGlobalVolumeChange}
                 videos={currentViewVideos}

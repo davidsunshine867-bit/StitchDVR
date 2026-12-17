@@ -1312,6 +1312,9 @@ export default function AlbumManager({
     
     albums.forEach(album => {
       text += `[Album: ${album.name}]\n`;
+      if (album.stitch !== undefined) {
+        text += `Stitch=${album.stitch}\n`;
+      }
       if (album.includePhotos !== undefined) {
         text += `IncludePhotos=${album.includePhotos}\n`;
       }
@@ -1362,6 +1365,7 @@ export default function AlbumManager({
       let currentAlbum: {
         name: string;
         directories: string[];
+        stitch?: boolean;
         includePhotos?: boolean;
         includeVideos?: boolean;
         scanStats?: AlbumScanStats;
@@ -1375,6 +1379,7 @@ export default function AlbumManager({
             name: currentAlbum.name,
             directories: Array.from(new Set(currentAlbum.directories)).sort((a, b) => b.localeCompare(a)),
             includeSubfolders: true,
+            stitch: currentAlbum.stitch !== undefined ? currentAlbum.stitch : true,
             includePhotos: currentAlbum.includePhotos ?? true,
             includeVideos: currentAlbum.includeVideos ?? true,
             scanStats: currentAlbum.scanStats,
@@ -1428,7 +1433,10 @@ export default function AlbumManager({
             directories: []
           };
         } else if (currentSection === 'album' && currentAlbum) {
-          if (trimmed.toLowerCase().startsWith('includephotos=')) {
+          if (trimmed.toLowerCase().startsWith('stitch=')) {
+            const val = trimmed.split('=')[1]?.trim();
+            currentAlbum.stitch = val?.toLowerCase() !== 'false';
+          } else if (trimmed.toLowerCase().startsWith('includephotos=')) {
             const val = trimmed.split('=')[1]?.trim();
             currentAlbum.includePhotos = val?.toLowerCase() === 'true';
           } else if (trimmed.toLowerCase().startsWith('includevideos=')) {
@@ -2603,9 +2611,26 @@ export default function AlbumManager({
                                 )}
                               </div>
                               
-                              {/* Photos & Videos Filter Checkboxes */}
+                              {/* Stitch, Photos & Videos Filter Checkboxes */}
                               {!isMobileView && (
-                                <div className="flex items-center gap-3 bg-zinc-950/40 px-2 py-0.5 rounded-lg border border-zinc-800/40 shrink-0">
+                                <div className="flex items-center gap-3 bg-zinc-950/40 px-2.5 py-0.5 rounded-lg border border-zinc-800/40 shrink-0">
+                                  <label
+                                    className="flex items-center gap-1 text-[11px] text-zinc-300 cursor-pointer hover:text-white select-none"
+                                    title="When enabled, stitch videos into a chronological continuous timeline. Uncheck to organize & play files directly by Drive and Folder."
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={album.stitch !== undefined ? album.stitch : true}
+                                      onChange={(e) => {
+                                        const newVal = e.target.checked;
+                                        const updated = albums.map(a => a.id === album.id ? { ...a, stitch: newVal } : a);
+                                        setAlbums(updated);
+                                      }}
+                                      className="rounded border-zinc-700 text-amber-500 focus:ring-amber-500 bg-zinc-950 w-3 h-3 cursor-pointer accent-amber-500"
+                                    />
+                                    <span>Stitch</span>
+                                  </label>
+                                  <span className="h-3 w-px bg-zinc-800" aria-hidden="true" />
                                   <label className="flex items-center gap-1 text-[11px] text-zinc-400 cursor-pointer hover:text-zinc-200 select-none">
                                     <input 
                                       type="checkbox" 

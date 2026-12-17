@@ -56,6 +56,12 @@ import {
   SplitSquareHorizontal,
   SplitSquareVertical,
 } from "lucide-react";
+import {
+  VideoFile,
+  Album,
+  PlayerUiStateSnapshot,
+} from "../types";
+import AlbumDirectoryBrowser from "./AlbumDirectoryBrowser";
 import React, {
   useState,
   useRef,
@@ -63,7 +69,6 @@ import React, {
   useMemo,
   useCallback,
 } from "react";
-import { VideoFile, Album } from "../types";
 import { getFrameWithinSecond } from "../clockUtils";
 import NewFlagModal from "./NewFlagModal";
 import {
@@ -315,6 +320,19 @@ interface UnifiedPlayerProps {
   daypartFilter?: DaypartFilter;
   onClearDaypartFilter?: () => void;
   isSystemModalOpen?: boolean;
+  initialPlayerUiState?: PlayerUiStateSnapshot | null;
+  onPlayerStateSnapshotChange?: (snap: {
+    currentTimestamp: number;
+    activeVideoId: string | null;
+    activeVideoName: string | null;
+    offsetSec: number;
+    isPlaying: boolean;
+    playerUi: PlayerUiStateSnapshot;
+  }) => void;
+  isNonStitchedMode?: boolean;
+  onSelectNonStitchedMedia?: (video: VideoFile) => void;
+  nonStitchedBrowserOpen?: boolean;
+  onSetNonStitchedBrowserOpen?: (open: boolean) => void;
 }
 
 function EditableText({
@@ -520,6 +538,12 @@ export default function UnifiedPlayer({
   daypartFilter = "all",
   onClearDaypartFilter,
   isSystemModalOpen = false,
+  initialPlayerUiState,
+  onPlayerStateSnapshotChange,
+  isNonStitchedMode = false,
+  onSelectNonStitchedMedia,
+  nonStitchedBrowserOpen,
+  onSetNonStitchedBrowserOpen,
 }: UnifiedPlayerProps) {
   const activeAlbumRef = useRef<Album | null>(activeAlbum || null);
   activeAlbumRef.current = activeAlbum || null;
@@ -2002,7 +2026,26 @@ export default function UnifiedPlayer({
 
   const [wheelActionOverride, setWheelActionOverride] = useState<
     "scrub" | "zoom"
-  >("scrub");
+  >(() => initialPlayerUiState?.wheelActionOverride ?? "scrub");
+  const isNonStitchedModeRef = useRef(isNonStitchedMode);
+  isNonStitchedModeRef.current = isNonStitchedMode;
+  const [internalNonStitchedBrowserOpen, setInternalNonStitchedBrowserOpen] = useState<boolean>(
+    () => Boolean(isNonStitchedMode)
+  );
+  const showNonStitchedBrowser =
+    isNonStitchedMode
+      ? nonStitchedBrowserOpen !== undefined
+        ? nonStitchedBrowserOpen
+        : internalNonStitchedBrowserOpen
+      : false;
+  const setShowNonStitchedBrowser = useCallback(
+    (next: boolean) => {
+      setInternalNonStitchedBrowserOpen(next);
+      onSetNonStitchedBrowserOpen?.(next);
+    },
+    [onSetNonStitchedBrowserOpen]
+  );
+
   const [isRenderingAll, setIsRenderingAll] = useState(false);
 
   const handleRenderAllThumbnails = useCallback(() => {
@@ -2072,7 +2115,7 @@ export default function UnifiedPlayer({
   const wheelZoomOverlayTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const [isAdvancedZoomOpen, setIsAdvancedZoomOpen] = useState(false);
   const [advancedZoom, setAdvancedZoom] = useState<AdvancedZoomGeometry>(
-    DEFAULT_ADVANCED_ZOOM,
+    () => initialPlayerUiState?.advancedZoom ?? DEFAULT_ADVANCED_ZOOM,
   );
   const videoZoom = advancedZoom.aspectLocked
     ? advancedZoom.zoomX
@@ -2348,6 +2391,9 @@ export default function UnifiedPlayer({
   const [acknowledgedLimit, setAcknowledgedLimit] = useState(false);
   const [currentLimitHit, setCurrentLimitHit] = useState(false);
   const [scrubBarModeState, setScrubBarMode] = useState<"detailed" | "basic" | "compact" | "minimal">(() => {
+    if (initialPlayerUiState?.scrubBarMode) {
+      return initialPlayerUiState.scrubBarMode;
+    }
     const saved = safeLocalStorage.getItem("stitch_dvr_scrub_bar_mode");
     if (saved === "basic" || saved === "compact" || saved === "minimal" || saved === "detailed") {
       return saved;
@@ -2364,6 +2410,9 @@ export default function UnifiedPlayer({
   }, [scrubBarModeState]);
 
   const [compactScrubSource, setCompactScrubSource] = useState<"gapless" | "current" | "timeline">(() => {
+    if (initialPlayerUiState?.compactScrubSource) {
+      return initialPlayerUiState.compactScrubSource;
+    }
     const saved = safeLocalStorage.getItem("stitch_dvr_compact_scrub_source");
     if (saved === "gapless" || saved === "current" || saved === "timeline") {
       return saved;
@@ -2474,13 +2523,20 @@ export default function UnifiedPlayer({
   const [globalWidth, setGlobalWidth] = useState<number>(600);
   const clickTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
-  const [zoomSlider, setZoomSlider] = useState<number>(0);
-  const [continuousZoomState, setContinuousZoomState] = useState<{ startContig: number; endContig: number; spanContig: number; centerContig: number } | null>(null);
-  const continuousZoomStateRef = useRef<{ startContig: number; endContig: number; spanContig: number; centerContig: number } | null>(null);
+  const [zoomSlider, setZoomSlider] = useState<number>(() => initialPlayerUiState?.zoomSlider ?? 0);
+  const [continuousZoomState, setContinuousZoomState] = useState<{ startContig: number; endContig: number; spanContig: number; centerContig: number } | null>(
+    () => initialPlayerUiState?.continuousZoomState ?? null
+  );
+  const continuousZoomStateRef = useRef<{ startContig: number; endContig: number; spanContig: number; centerContig: number } | null>(
+    initialPlayerUiState?.continuousZoomState ?? null
+  );
   const isZoomingRef = useRef(false);
-  const [zoomPlaybackMode, setZoomPlaybackMode] = useState<"loop" | "continuous">("continuous");
-  const zoomPlaybackModeRef = useRef<"loop" | "continuous">("continuous");
-  const zoomSliderRef = useRef<number>(0);
+  const skipInitialZoomResetRef = useRef(Boolean(initialPlayerUiState?.zoomSlider));
+  const [zoomPlaybackMode, setZoomPlaybackMode] = useState<"loop" | "continuous">(
+    () => initialPlayerUiState?.zoomPlaybackMode ?? "continuous"
+  );
+  const zoomPlaybackModeRef = useRef<"loop" | "continuous">(initialPlayerUiState?.zoomPlaybackMode ?? "continuous");
+  const zoomSliderRef = useRef<number>(initialPlayerUiState?.zoomSlider ?? 0);
 
   useEffect(() => {
     zoomSliderRef.current = zoomSlider;
@@ -2492,6 +2548,11 @@ export default function UnifiedPlayer({
   };
 
   useEffect(() => {
+    if (skipInitialZoomResetRef.current) {
+      skipInitialZoomResetRef.current = false;
+      isZoomingRef.current = false;
+      return;
+    }
     if (!isZoomingRef.current) {
       setZoomSlider(0);
       setContinuousZoomState(null);
@@ -3120,6 +3181,9 @@ export default function UnifiedPlayer({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isFullWindow, setIsFullWindow] = useState(false);
   const [isFullViewport, setIsFullViewport] = useState<boolean>(() => {
+    if (initialPlayerUiState?.isFullViewport !== undefined) {
+      return initialPlayerUiState.isFullViewport;
+    }
     return safeLocalStorage.getItem("stitch_dvr_full_viewport") === "true";
   });
   const isExpandedMode = isFullViewport;
@@ -5192,6 +5256,7 @@ export default function UnifiedPlayer({
       setLastManualScrubTime(null);
       lastJumpTimeRef.current = performance.now();
       prevActiveVideoIdRef.current = targetVideo.id;
+      prevActiveStartTimeRef.current = targetVideo.startTime;
 
       const isFlagSegment = (targetVideo as any).flagId !== undefined || (targetVideo as any).flagStartOffsetSec !== undefined;
       const baseOffset = (targetVideo as any).flagStartOffsetSec || 0;
@@ -5495,6 +5560,7 @@ export default function UnifiedPlayer({
       };
       lastJumpTimeRef.current = performance.now();
       prevActiveVideoIdRef.current = null;
+      prevActiveStartTimeRef.current = null;
       prevActiveOffsetMsRef.current = 0;
       executeJump("jumpToTime-prop");
     }
@@ -5521,8 +5587,9 @@ export default function UnifiedPlayer({
       const currentVal = currentTimestampRef.current;
 
       // Stability preservation: ONLY re-align playhead if active video's startTime actually shifted
-      // in background (avoid snapping back to stale offset during smooth active playback).
+      // in background AND we did not just execute a direct jump across clips.
       if (
+        !isRecentlyJumped &&
         lastVideosRef.current !== videos &&
         prevActiveVideoIdRef.current &&
         prevActiveStartTimeRef.current !== null &&
@@ -5530,6 +5597,7 @@ export default function UnifiedPlayer({
       ) {
         const prevId = prevActiveVideoIdRef.current;
         const prevStart = prevActiveStartTimeRef.current;
+        const prevInOld = lastVideosRef.current.find((v) => v.id === prevId);
         let found: VideoFile | null = null;
         for (let i = 0; i < sortedVideos.length; i++) {
           if (sortedVideos[i].id === prevId) {
@@ -5537,7 +5605,12 @@ export default function UnifiedPlayer({
             break;
           }
         }
-        if (found && Math.abs(found.startTime - prevStart) > 5) {
+        if (
+          prevInOld &&
+          Math.abs(prevInOld.startTime - prevStart) <= 5 &&
+          found &&
+          Math.abs(found.startTime - prevStart) > 5
+        ) {
           const delta = found.startTime - prevStart;
           const nextTimestamp = currentVal + delta;
           prevActiveStartTimeRef.current = found.startTime;
@@ -6316,6 +6389,116 @@ export default function UnifiedPlayer({
       isPlaying,
     ]
   );
+
+  const handleWheelScrubRef = useRef(handleWheelScrub);
+  handleWheelScrubRef.current = handleWheelScrub;
+
+  // Non-passive mouse wheel listener attached directly to the video viewport
+  // Restores wheel frame stepping and wheel zoom while preserving scrolling inside HUD overlays & menus
+  useEffect(() => {
+    const viewportEl = videoViewportRef.current;
+    if (!viewportEl) return;
+
+    const onViewportWheel = (e: WheelEvent) => {
+      if (!isActive || isPlayerLocked) return;
+      if (isNonStitchedModeRef.current && showNonStitchedBrowser) return;
+      if (!videosRef.current || videosRef.current.length === 0) return;
+
+      const target = e.target as HTMLElement | null;
+      if (target) {
+        if (
+          target.closest(
+            "input, select, textarea, button, [data-interactive], [data-picture-mode-ui], [data-picture-mode-trigger], [data-liquidflow-menu], [data-liquidflow-progress], [data-album-dir-browser], [data-advanced-zoom-modal], [data-wheel-passthrough], [data-stopwatch-interactive], [data-growth-interactive], [data-fps-hud], .fps-telemetry-hud, .no-drag-stopwatch, .stopwatch-hud, .group\\/stopwatch, .no-drag-clock, .group\\/clock, .no-drag-age-clock, .group\\/ageclock, .growth-hud, .group\\/growth"
+          )
+        ) {
+          return;
+        }
+        // Let scrollable menu panels inside viewport scroll naturally
+        let node: HTMLElement | null = target;
+        while (node && node !== viewportEl) {
+          if (node.scrollHeight > node.clientHeight + 2) {
+            const overflowY = window.getComputedStyle(node).overflowY;
+            if (overflowY === "auto" || overflowY === "scroll") {
+              return;
+            }
+          }
+          node = node.parentElement;
+        }
+      }
+
+      handleWheelScrubRef.current(e);
+    };
+
+    viewportEl.addEventListener("wheel", onViewportWheel, { passive: false });
+    return () => {
+      viewportEl.removeEventListener("wheel", onViewportWheel);
+    };
+  }, [isActive, isPlayerLocked, showNonStitchedBrowser]);
+
+  // Report live player & UI state continuously for "Last State" restoration
+  const onPlayerStateSnapshotChangeRef = useRef(onPlayerStateSnapshotChange);
+  onPlayerStateSnapshotChangeRef.current = onPlayerStateSnapshotChange;
+  const lastSnapshotEmitAtRef = useRef<number>(0);
+
+  const buildPlayerSnapshot = useCallback(() => {
+    const curVid = activeVideoRef.current;
+    const baseOffset = ((curVid as any)?.flagStartOffsetSec as number | undefined) || 0;
+    const offsetSec = curVid
+      ? Math.max(0, baseOffset + (currentTimestampRef.current - curVid.startTime) / 1000)
+      : 0;
+    return {
+      currentTimestamp: currentTimestampRef.current,
+      activeVideoId: curVid?.id || null,
+      activeVideoName: curVid?.name || null,
+      offsetSec,
+      isPlaying: isPlayingRef.current,
+      playerUi: {
+        scrubBarMode: scrubBarModeState,
+        compactScrubSource,
+        wheelActionOverride,
+        advancedZoom,
+        zoomSlider,
+        continuousZoomState,
+        zoomPlaybackMode,
+        isFullViewport,
+      } as PlayerUiStateSnapshot,
+    };
+  }, [
+    scrubBarModeState,
+    compactScrubSource,
+    wheelActionOverride,
+    advancedZoom,
+    zoomSlider,
+    continuousZoomState,
+    zoomPlaybackMode,
+    isFullViewport,
+  ]);
+
+  useEffect(() => {
+    if (!onPlayerStateSnapshotChangeRef.current) return;
+    const now = performance.now();
+    const minInterval = isPlaying ? 800 : 120;
+    if (now - lastSnapshotEmitAtRef.current >= minInterval) {
+      lastSnapshotEmitAtRef.current = now;
+      onPlayerStateSnapshotChangeRef.current(buildPlayerSnapshot());
+    }
+  }, [currentTimestamp, isPlaying, activeVideo?.id, buildPlayerSnapshot]);
+
+  useEffect(() => {
+    if (!onPlayerStateSnapshotChangeRef.current) return;
+    lastSnapshotEmitAtRef.current = performance.now();
+    onPlayerStateSnapshotChangeRef.current(buildPlayerSnapshot());
+  }, [
+    scrubBarModeState,
+    compactScrubSource,
+    wheelActionOverride,
+    advancedZoom,
+    zoomSlider,
+    continuousZoomState,
+    zoomPlaybackMode,
+    isFullViewport,
+    buildPlayerSnapshot,
+  ]);
 
   const exitCompleteFullscreen = useCallback(async () => {
     suppressNextActivityRevealUntilRef.current = 0;
@@ -7248,6 +7431,9 @@ export default function UnifiedPlayer({
   // Manage main video loading and source switching
   useEffect(() => {
     let probeDelayTimer: ReturnType<typeof setTimeout> | null = null;
+    if (pendingJumpRef.current) {
+      return;
+    }
     if (activeVideo) {
       const isPhotoMode = isPhoto(activeVideo.file as unknown as File);
       if (
@@ -8972,6 +9158,16 @@ export default function UnifiedPlayer({
           lastJumpTimeRef.current = performance.now();
           executeJumpRef.current("repeat-active-fallback");
         }
+        return true;
+      }
+
+      if (isNonStitchedModeRef.current) {
+        gapHoldRef.current = null;
+        isPlayingRef.current = false;
+        setIsPlaying(false);
+        if (finishedEl && !finishedEl.paused) finishedEl.pause();
+        if (videoRef1.current && !videoRef1.current.paused) videoRef1.current.pause();
+        if (videoRef2.current && !videoRef2.current.paused) videoRef2.current.pause();
         return true;
       }
 
@@ -11104,7 +11300,43 @@ export default function UnifiedPlayer({
           }
         }}
       >
-        {(!videos || videos.length === 0) && (
+        {isNonStitchedMode && showNonStitchedBrowser && (
+          <div
+            className="absolute inset-0 z-[125] bg-zinc-950 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <AlbumDirectoryBrowser
+              album={activeAlbum || null}
+              videos={allVideos && allVideos.length > 0 ? allVideos : videos}
+              activePlayingVideo={activeVideo || null}
+              onSelectMedia={(selectedVid) => {
+                setShowNonStitchedBrowser(false);
+                if (onSelectNonStitchedMedia) {
+                  onSelectNonStitchedMedia(selectedVid);
+                } else {
+                  pendingJumpRef.current = {
+                    timestamp: selectedVid.startTime,
+                    videoId: selectedVid.id,
+                    videoName: selectedVid.name,
+                    offsetSec: 0,
+                    reqId: Date.now() + Math.random(),
+                    requestedAt: Date.now(),
+                    autoPlay: true,
+                    fromSearch: false,
+                  };
+                  executeJump("non-stitched-select");
+                }
+              }}
+              onSwitchToPlayback={activeVideo ? () => setShowNonStitchedBrowser(false) : undefined}
+              variant="player"
+              includePhotos={includePhotos}
+              onTogglePhotos={onTogglePhotos}
+              searchQuery={searchQuery}
+              onSearchQueryChange={onSearchQueryChange}
+            />
+          </div>
+        )}
+        {(!videos || videos.length === 0) && !(isNonStitchedMode && showNonStitchedBrowser) && (
           <div
             id="player-idle-container"
             className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-zinc-950 text-white p-8"
@@ -12980,6 +13212,25 @@ export default function UnifiedPlayer({
               }}
               onClick={(e) => e.stopPropagation()}
             >
+              {/* Non-Stitched Album Folder Browser Toggle */}
+              {isNonStitchedMode && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowNonStitchedBrowser(!showNonStitchedBrowser);
+                  }}
+                  className={`px-2.5 py-2 rounded backdrop-blur-sm border transition-colors flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                    showNonStitchedBrowser
+                      ? "bg-amber-500/30 border-amber-400 text-amber-200"
+                      : "bg-black/60 hover:bg-black/80 text-white border-zinc-800"
+                  }`}
+                  title="Browse Album Folders & Files (Unstitched Library)"
+                >
+                  <FolderOpen className="w-4 h-4 shrink-0" />
+                  <span>Album Folders</span>
+                </button>
+              )}
               {/* Lock Controls Button */}
               <button
                 onClick={(e) => {

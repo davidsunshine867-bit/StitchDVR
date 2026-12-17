@@ -47,12 +47,42 @@ export interface Album {
   includeSubfolders: boolean;
   includePhotos?: boolean;
   includeVideos?: boolean;
+  stitch?: boolean;
   scanStats?: AlbumScanStats;
   createdAt?: number;
   lastModified?: number;
   customThumbnail?: string;
   groupId?: string;
   order?: number;
+}
+
+export interface PlayerUiStateSnapshot {
+  scrubBarMode?: "detailed" | "basic" | "compact" | "minimal";
+  compactScrubSource?: "gapless" | "current" | "timeline";
+  wheelActionOverride?: "scrub" | "zoom";
+  advancedZoom?: {
+    zoomX: number;
+    zoomY: number;
+    panX: number;
+    panY: number;
+    aspectLocked: boolean;
+    crop: {
+      top: number;
+      right: number;
+      bottom: number;
+      left: number;
+    };
+    ratioPreset: string;
+  };
+  zoomSlider?: number;
+  continuousZoomState?: {
+    startContig: number;
+    endContig: number;
+    spanContig: number;
+    centerContig: number;
+  } | null;
+  zoomPlaybackMode?: "loop" | "continuous";
+  isFullViewport?: boolean;
 }
 
 export interface AlbumGroup {
