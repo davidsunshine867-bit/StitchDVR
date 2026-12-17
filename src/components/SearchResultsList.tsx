@@ -50,6 +50,8 @@ import {
   formatAgeRangeCriteriaStr,
 } from "../ageSearchUtils";
 import { AgeClockSubject } from "./AgeClockHudOverlay";
+import { useContextMenu } from "../context/ContextMenuContext";
+import { getVideoAbsoluteOrRelativePath } from "../contextMenuTypes";
 
 interface SearchResultsListProps {
   videos: VideoFile[];
@@ -207,6 +209,7 @@ export default function SearchResultsList({
   const [sortBy, setSortBy] = useState<SortOption>("time_asc");
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [isFullWindowActive, setIsFullWindowActive] = useState(false);
+  const { openContextMenu } = useContextMenu();
 
   const aiResultValues = useMemo(
     () => (aiResultsMap ? Object.values(aiResultsMap) : []),
@@ -881,6 +884,29 @@ export default function SearchResultsList({
                     if (onSelectVideoRange) {
                       onSelectVideoRange(v);
                     }
+                  }}
+                  onContextMenu={(e) => {
+                    openContextMenu(e, {
+                      type: "file",
+                      path: getVideoAbsoluteOrRelativePath(v),
+                      name: v.name,
+                      mediaType: isPhoto(v.file as any) ? "photo" : "video",
+                      video: v,
+                      sourceView: "search-results",
+                      onPlayPrimary: () => {
+                        if (onMatchIndexChange) {
+                          onMatchIndexChange(idx);
+                        }
+                        onJumpToVideo(targetTimestamp, v, {
+                          autoPlay: searchConfig.autoPlayOnJump,
+                          fromSearch: true,
+                          offsetSec: jumpOffsetSec,
+                        });
+                        if (onSelectVideoRange) {
+                          onSelectVideoRange(v);
+                        }
+                      },
+                    });
                   }}
                   title={
                     item.actionTime

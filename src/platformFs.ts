@@ -224,3 +224,133 @@ export const useSystemDrives = () => {
     rescanDrives,
   };
 };
+
+export interface DrivePropertiesInfo {
+  rootPath: string;
+  label: string;
+  fileSystem: string;
+  driveType: string;
+  totalBytes: number;
+  freeBytes: number;
+  availableBytes: number;
+  isRemovable: boolean;
+  isAccessible: boolean;
+}
+
+export interface PathMediaSummary {
+  path: string;
+  videoCount: number;
+  photoCount: number;
+  mediaCount: number;
+  folderCount: number;
+  totalBytes: number;
+}
+
+export interface MediaFileDetailsInfo {
+  path: string;
+  name: string;
+  extension: string;
+  isPhoto: boolean;
+  sizeBytes: number;
+  modifiedMs: number;
+  createdMs: number;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  codec: string | null;
+  bitrateKbps: number | null;
+  durationSec: number | null;
+  creationTimeTag: string | null;
+  gpsCoordinates: string | null;
+  cameraModel: string | null;
+}
+
+export interface RenameEntryResult {
+  oldPath: string;
+  newPath: string;
+  newName: string;
+  isDir: boolean;
+}
+
+export const openInExplorer = async (path: string, select: boolean = false): Promise<void> => {
+  if (!isTauriDesktop()) {
+    throw new Error("Open in Windows Explorer is only available in the StitchDVR desktop app.");
+  }
+  const { invoke } = await getTauriCore();
+  await invoke("open_in_explorer", { path, select });
+};
+
+export const getDriveProperties = async (path: string): Promise<DrivePropertiesInfo | null> => {
+  if (!isTauriDesktop()) return null;
+  const { invoke } = await getTauriCore();
+  return await invoke<DrivePropertiesInfo>("get_drive_properties", { path });
+};
+
+export const scanPathMediaSummary = async (
+  path: string,
+  includeSubfolders: boolean = true,
+): Promise<PathMediaSummary | null> => {
+  if (!isTauriDesktop()) return null;
+  const { invoke } = await getTauriCore();
+  return await invoke<PathMediaSummary>("scan_path_media_summary", {
+    path,
+    includeSubfolders,
+  });
+};
+
+export const getMediaFileDetails = async (path: string): Promise<MediaFileDetailsInfo | null> => {
+  if (!isTauriDesktop()) return null;
+  const { invoke } = await getTauriCore();
+  return await invoke<MediaFileDetailsInfo>("get_media_file_details", { path });
+};
+
+export const renameFsEntry = async (
+  path: string,
+  newName: string,
+): Promise<RenameEntryResult> => {
+  if (!isTauriDesktop()) {
+    throw new Error("Renaming files or folders on disk requires the StitchDVR desktop app.");
+  }
+  const { invoke } = await getTauriCore();
+  return await invoke<RenameEntryResult>("rename_filesystem_entry", {
+    path,
+    newName,
+  });
+};
+
+export const deleteFsEntry = async (
+  path: string,
+  moveToRecycleBin: boolean = true,
+): Promise<void> => {
+  if (!isTauriDesktop()) {
+    throw new Error("Deleting files or folders from disk requires the StitchDVR desktop app.");
+  }
+  const { invoke } = await getTauriCore();
+  await invoke("delete_filesystem_entry", {
+    path,
+    moveToRecycleBin,
+  });
+};
+
+export const checkPathsExist = async (paths: string[]): Promise<boolean[]> => {
+  if (!isTauriDesktop() || paths.length === 0) return paths.map(() => true);
+  try {
+    const { invoke } = await getTauriCore();
+    const res = await invoke<boolean[]>("check_paths_exist", { paths });
+    return Array.isArray(res) && res.length === paths.length ? res : paths.map(() => true);
+  } catch {
+    return paths.map(() => true);
+  }
+};
+
+export const openMediaInNewWindow = async (
+  mediaPath: string,
+  title?: string,
+): Promise<void> => {
+  if (!isTauriDesktop()) {
+    throw new Error("Opening standalone windows requires the StitchDVR desktop app.");
+  }
+  const { invoke } = await getTauriCore();
+  await invoke("open_media_window", { mediaPath, title: title ?? null });
+};
+

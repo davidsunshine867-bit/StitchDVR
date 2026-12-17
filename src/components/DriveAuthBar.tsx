@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { HardDrive, Plus, Check, X, RefreshCw, Usb } from "lucide-react";
 import { Album } from "../types";
 import { SystemDriveInfo, isTauriDesktop } from "../platformFs";
+import { useContextMenu } from "../context/ContextMenuContext";
 
 interface DriveAuthBarProps {
   authorizedDrives: string[];
@@ -41,6 +42,7 @@ export const DriveAuthBar: React.FC<DriveAuthBarProps> = ({
   const [isAddingCustom, setIsAddingCustom] = useState(false);
   const [customLetter, setCustomLetter] = useState("");
   const desktop = isDesktopMode ?? isTauriDesktop();
+  const { openContextMenu } = useContextMenu();
 
   const driveLetters = useMemo(() => {
     const albumDirs = (albums || [])
@@ -111,12 +113,37 @@ export const DriveAuthBar: React.FC<DriveAuthBarProps> = ({
                     );
                   }
                 }}
+                onContextMenu={(e) => {
+                  onInteract?.();
+                  openContextMenu(e, {
+                    type: "drive",
+                    path: drv.rootPath,
+                    name: drv.label
+                      ? `${drv.letter}: (${drv.label})`
+                      : `${drv.letter}:`,
+                    label: drv.label,
+                    driveInfo: drv,
+                    sourceView: "drive-auth-bar",
+                    onOpenBrowse: () => {
+                      if (onOpenDriveExplorer) {
+                        onOpenDriveExplorer(drv.rootPath);
+                      } else {
+                        window.dispatchEvent(
+                          new CustomEvent("stitch-open-drive-explorer", {
+                            detail: { drive: drv.rootPath },
+                          }),
+                        );
+                      }
+                    },
+                    onRefreshTarget: onRescanDrives,
+                  });
+                }}
                 className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[10px] font-mono transition-all cursor-pointer active:scale-95 ${
                   drv.isRemovable
                     ? "bg-emerald-950/40 border-emerald-700/50 text-emerald-300 hover:bg-emerald-900/40"
                     : "bg-zinc-900 border-zinc-800 text-zinc-200 hover:text-white hover:border-zinc-700 hover:bg-zinc-800"
                 }`}
-                title={`Browse ${drv.rootPath}${drv.label ? ` (${drv.label})` : ""} (${drv.driveType})`}
+                title={`Browse ${drv.rootPath}${drv.label ? ` (${drv.label})` : ""} (${drv.driveType}) · Right-click for drive options`}
               >
                 {drv.isRemovable ? (
                   <Usb className="w-3 h-3 text-emerald-400 shrink-0" />
@@ -194,6 +221,25 @@ export const DriveAuthBar: React.FC<DriveAuthBarProps> = ({
                     onOpenDriveExplorer(letter);
                   }
                 }
+              }}
+              onContextMenu={(e) => {
+                onInteract?.();
+                openContextMenu(e, {
+                  type: "drive",
+                  path: `${letter}:\\`,
+                  name: `Drive ${letter}:`,
+                  sourceView: "drive-auth-bar",
+                  onOpenBrowse: async () => {
+                    if (isAuth && onOpenDriveExplorer) {
+                      onOpenDriveExplorer(letter);
+                    } else {
+                      const res = await onAuthorizeDrive(letter);
+                      if (res === true && onOpenDriveExplorer) {
+                        onOpenDriveExplorer(letter);
+                      }
+                    }
+                  },
+                });
               }}
               className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[10px] font-mono transition-all group cursor-pointer active:scale-95 ${
                 isAuth

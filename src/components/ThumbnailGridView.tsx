@@ -68,6 +68,11 @@ import {
   runAiVisionSearch,
 } from '../aiVisionUtils';
 import AiVisionSettingsModal from './AiVisionSettingsModal';
+import { useContextMenu } from '../context/ContextMenuContext';
+import {
+  getVideoAbsoluteOrRelativePath,
+  normalizeContextPathForDisplay,
+} from '../contextMenuTypes';
 
 export type ThumbSortField = 'date' | 'name' | 'size' | 'duration' | 'folder' | 'type';
 export type ThumbSortDir = 'asc' | 'desc';
@@ -519,6 +524,8 @@ const ThumbnailCard: React.FC<ThumbnailCardProps> = React.memo(
     const hoverTimeSec =
       hoverFrac !== null && video.duration > 0 ? Math.floor(hoverFrac * video.duration) : null;
 
+    const { openContextMenu } = useContextMenu();
+
     const rotationStyle: React.CSSProperties | undefined =
       video.rotation && video.rotation !== 0
         ? { transform: `rotate(${video.rotation}deg)` }
@@ -529,6 +536,17 @@ const ThumbnailCard: React.FC<ThumbnailCardProps> = React.memo(
         ref={cardRef}
         onClick={() => onPreview(video)}
         onDoubleClick={() => onPlay(video)}
+        onContextMenu={(e) => {
+          openContextMenu(e, {
+            type: 'file',
+            path: getVideoAbsoluteOrRelativePath(video),
+            name: video.name,
+            mediaType: isPic ? 'photo' : 'video',
+            video,
+            sourceView: 'thumbnail-grid',
+            onPlayPrimary: () => onPlay(video, hoverTimeSec ?? undefined),
+          });
+        }}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
         className={`group relative rounded-xl overflow-hidden bg-zinc-950 border transition-all cursor-pointer select-none flex flex-col ${
@@ -732,6 +750,7 @@ export default function ThumbnailGridView({
   onToggleExclude,
   activeAlbumName,
 }: ThumbnailGridViewProps) {
+  const { openContextMenu } = useContextMenu();
   const [tileWidth, setTileWidth] = useState<number>(() => {
     const saved = parseInt(safeLocalStorage.getItem('stitch_dvr_thumb_tile_width') || '220', 10);
     return !isNaN(saved) && saved >= 130 && saved <= 440 ? saved : 220;
@@ -1781,7 +1800,22 @@ export default function ThumbnailGridView({
               const isCollapsed = !!collapsedGroups[sec.key];
               return (
                 <section key={sec.key} className="space-y-2.5">
-                  <div className="sticky top-0 z-10 flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-zinc-900/95 backdrop-blur border border-zinc-800 shadow-sm">
+                  <div
+                    onContextMenu={(e) => {
+                      if (groupBy !== 'folder') return;
+                      const folderPath = normalizeContextPathForDisplay(sec.subtitle || sec.key);
+                      openContextMenu(e, {
+                        type: 'folder',
+                        path: folderPath,
+                        name: sec.title,
+                        videosInScope: sec.items,
+                        sourceView: 'thumbnail-grid-group',
+                        onOpenBrowse: () =>
+                          setSelectedFolder((prev) => (prev === sec.key ? null : sec.key)),
+                      });
+                    }}
+                    className="sticky top-0 z-10 flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-zinc-900/95 backdrop-blur border border-zinc-800 shadow-sm"
+                  >
                     <button
                       type="button"
                       onClick={() =>

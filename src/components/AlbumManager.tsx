@@ -15,6 +15,8 @@ import { isPhoto, createPlayableMediaUrl, doesMediaMatchAlbumEntry, formatBytes,
 import { ensurePictureModesPersisted } from '../videoAdjustments';
 import { useAppVersion } from '../config/version';
 import { SystemDriveInfo, isTauriDesktop } from '../platformFs';
+import { useContextMenu } from '../context/ContextMenuContext';
+import { normalizeContextPathForDisplay } from '../contextMenuTypes';
 
 interface AlbumManagerProps {
   albums: Album[];
@@ -2698,10 +2700,14 @@ export default function AlbumManager({
                               ) : (
                                 <div className="font-mono text-zinc-350 bg-zinc-950/75 p-2 rounded-xl border border-zinc-850 mt-1 max-h-[85px] overflow-y-auto w-full space-y-1">
                                   {album.directories.map((dir, idx) => (
-                                    <div key={idx} className="flex items-center justify-between hover:bg-zinc-900/60 py-0.5 px-2 rounded-lg gap-3">
-                                      <span className="truncate flex-1 tracking-tight select-all text-[10px]" title={dir}>{dir}</span>
-                                      <span className="text-[8px] text-zinc-650 font-mono font-medium select-none">#{idx + 1}</span>
-                                    </div>
+                                    <AlbumDirectoryRow
+                                      key={idx}
+                                      dir={dir}
+                                      idx={idx}
+                                      albumId={album.id}
+                                      sortedVids={sortedVids}
+                                      onOpenAlbum={() => onOpenAlbum(album)}
+                                    />
                                   ))}
                                 </div>
                               )}
@@ -3661,3 +3667,49 @@ export default function AlbumManager({
     </div>
   );
 }
+
+const AlbumDirectoryRow: React.FC<{
+  dir: string;
+  idx: number;
+  albumId: string;
+  sortedVids: VideoFile[];
+  onOpenAlbum: () => void;
+}> = ({ dir, idx, albumId, sortedVids, onOpenAlbum }) => {
+  const { openContextMenu } = useContextMenu();
+  const cleanDir = dir.replace(/^file:/i, '').trim();
+  const isFileRule = /^file:/i.test(dir.trim());
+  const isDrive = !isFileRule && /^[a-zA-Z]:[/\\]?$/.test(cleanDir);
+  const displayPath = normalizeContextPathForDisplay(cleanDir);
+  const shortName =
+    displayPath.split(/[/\\]/).filter(Boolean).pop() || displayPath;
+
+  return (
+    <div
+      onContextMenu={(e) => {
+        const matched = sortedVids.filter((v) =>
+          doesMediaMatchAlbumEntry(v, dir),
+        );
+        openContextMenu(e, {
+          type: isFileRule ? 'file' : isDrive ? 'drive' : 'folder',
+          path: displayPath,
+          name: isDrive ? `Drive ${shortName}` : shortName,
+          albumId,
+          videosInScope: matched,
+          sourceView: 'album-manager-dir',
+          onOpenBrowse: onOpenAlbum,
+        });
+      }}
+      className="flex items-center justify-between hover:bg-zinc-900/60 py-0.5 px-2 rounded-lg gap-3 cursor-context-menu"
+    >
+      <span
+        className="truncate flex-1 tracking-tight select-all text-[10px]"
+        title={`${dir} (Right-click for options)`}
+      >
+        {dir}
+      </span>
+      <span className="text-[8px] text-zinc-650 font-mono font-medium select-none">
+        #{idx + 1}
+      </span>
+    </div>
+  );
+};

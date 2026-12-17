@@ -53,6 +53,8 @@ import {
   safeLocalStorage,
   thumbnailCache,
 } from "../utils";
+import { useContextMenu } from "../context/ContextMenuContext";
+import { normalizeContextPathForDisplay } from "../contextMenuTypes";
 
 export interface SelectedExplorerMedia {
   name: string;
@@ -262,13 +264,7 @@ export const LeftDriveExplorer: React.FC<LeftDriveExplorerProps> = ({
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const addCurrentFolderRef = useRef<HTMLDivElement | null>(null);
-
-  const [contextMenu, setContextMenu] = useState<{
-    x: number;
-    y: number;
-    entry: BrowserExplorerEntry;
-    showAlbumSubmenu: boolean;
-  } | null>(null);
+  const { openContextMenu } = useContextMenu();
 
   const feedbackTimerRef = useRef<number | null>(null);
 
@@ -389,13 +385,11 @@ export const LeftDriveExplorer: React.FC<LeftDriveExplorerProps> = ({
     return () => window.removeEventListener("thumb-generated", onThumbGen);
   }, []);
 
-  // Dismiss menus on click outside / Escape
+  // Dismiss Add Current Folder dropdown on click outside
   useEffect(() => {
-    if (!contextMenu && !isAddCurrentFolderOpen) return;
+    if (!isAddCurrentFolderOpen) return;
     const handleDismiss = (e: MouseEvent) => {
-      if (contextMenu) setContextMenu(null);
       if (
-        isAddCurrentFolderOpen &&
         addCurrentFolderRef.current &&
         !addCurrentFolderRef.current.contains(e.target as Node)
       ) {
@@ -404,7 +398,7 @@ export const LeftDriveExplorer: React.FC<LeftDriveExplorerProps> = ({
     };
     window.addEventListener("click", handleDismiss);
     return () => window.removeEventListener("click", handleDismiss);
-  }, [contextMenu, isAddCurrentFolderOpen]);
+  }, [isAddCurrentFolderOpen]);
 
   const loadPathContents = useCallback(
     async (targetPath: string) => {
@@ -1160,7 +1154,6 @@ export const LeftDriveExplorer: React.FC<LeftDriveExplorerProps> = ({
   );
 
   const handleEntryClick = (entry: BrowserExplorerEntry) => {
-    setContextMenu(null);
     if (entry.isDir) {
       navigateToPath(entry.path, true);
       return;
@@ -1177,17 +1170,97 @@ export const LeftDriveExplorer: React.FC<LeftDriveExplorerProps> = ({
     e: React.MouseEvent,
     entry: BrowserExplorerEntry,
   ) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const menuWidth = 236;
-    const menuHeight = 220;
-    const clampedX = Math.min(e.clientX, window.innerWidth - menuWidth - 12);
-    const clampedY = Math.min(e.clientY, window.innerHeight - menuHeight - 12);
-    setContextMenu({
-      x: Math.max(8, clampedX),
-      y: Math.max(8, clampedY),
-      entry,
-      showAlbumSubmenu: true,
+    const cleanPath = normalizeContextPathForDisplay(entry.path);
+    if (entry.isDir) {
+      openContextMenu(e, {
+        type: "folder",
+        path: cleanPath,
+        name: entry.name,
+        sourceView: "left-drive-explorer",
+        browserFolderHandle:
+          !isDesktopMode && entry.browserHandle
+            ? (entry.browserHandle as FileSystemDirectoryHandle)
+            : undefined,
+        onOpenBrowse: () => navigateToPath(entry.path, true),
+        onRefreshTarget: () => loadPathContents(currentPath),
+        onAfterRename: (oldPath, newPath, newName) => {
+          setEntries((prev) =>
+            prev.map((item) =>
+              item.path === oldPath
+                ? { ...item, path: newPath, name: newName }
+                : item,
+            ),
+          );
+          if (selectedEntryPath === oldPath) {
+            setSelectedEntryPath(newPath);
+          }
+        },
+        onAfterDelete: (deletedPath) => {
+          setEntries((prev) => prev.filter((item) => item.path !== deletedPath));
+          if (selectedEntryPath === deletedPath) {
+            setSelectedEntryPath(null);
+          }
+        },
+      });
+      return;
+    }
+
+    const loadedMatch = getLoadedVideoMatch(entry);
+    const meta = getEffectiveMeta(entry);
+    const isPic = entry.mediaType === "photo" || isPhoto(entry.name);
+    const resolvedVideo: VideoFile | undefined =
+      loadedMatch ||
+      (isDesktopMode
+        ? ({
+            id: `explorer_${entry.path}`,
+            name: entry.name,
+            size: entry.size,
+            startTime: entry.modifiedMs || Date.now(),
+            duration: meta?.durationSec || 0,
+            width: meta?.width,
+            height: meta?.height,
+            absolutePath: cleanPath,
+            file: createNativeFileProxy({
+              path: cleanPath,
+              relativePath: cleanPath,
+              name: entry.name,
+              size: entry.size,
+              modifiedMs: entry.modifiedMs,
+            }),
+          } as VideoFile)
+        : undefined);
+
+    openContextMenu(e, {
+      type: "file",
+      path: cleanPath,
+      name: entry.name,
+      mediaType: isPic ? "photo" : "video",
+      video: resolvedVideo,
+      browserFileHandle:
+        !isDesktopMode && entry.browserHandle
+          ? (entry.browserHandle as FileSystemFileHandle)
+          : undefined,
+      sourceView: "left-drive-explorer",
+      onPlayPrimary: () => playMediaEntry(entry),
+      onRefreshTarget: () => loadPathContents(currentPath),
+      onAfterRename: (oldPath, newPath, newName) => {
+        setEntries((prev) =>
+          prev.map((item) =>
+            item.path === oldPath
+              ? { ...item, path: newPath, name: newName }
+              : item,
+          ),
+        );
+        if (selectedEntryPath === oldPath) {
+          setSelectedEntryPath(newPath);
+        }
+      },
+      onAfterDelete: (deletedPath) => {
+        setEntries((prev) => prev.filter((item) => item.path !== deletedPath));
+        if (selectedEntryPath === deletedPath) {
+          setSelectedEntryPath(null);
+        }
+      },
     });
   };
 
@@ -1231,7 +1304,7 @@ export const LeftDriveExplorer: React.FC<LeftDriveExplorerProps> = ({
 
   // Full screen keyboard shortcuts
   useEffect(() => {
-    if (!isFullScreen && !contextMenu) return;
+    if (!isFullScreen) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -1243,10 +1316,6 @@ export const LeftDriveExplorer: React.FC<LeftDriveExplorerProps> = ({
           target.isContentEditable);
 
       if (e.key === "Escape") {
-        if (contextMenu) {
-          setContextMenu(null);
-          return;
-        }
         if (isAddCurrentFolderOpen) {
           setIsAddCurrentFolderOpen(false);
           return;
@@ -1284,7 +1353,6 @@ export const LeftDriveExplorer: React.FC<LeftDriveExplorerProps> = ({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
     isFullScreen,
-    contextMenu,
     isAddCurrentFolderOpen,
     handleGoUp,
     stepSelection,
@@ -1607,6 +1675,20 @@ export const LeftDriveExplorer: React.FC<LeftDriveExplorerProps> = ({
                   key={drv.letter}
                   type="button"
                   onClick={() => navigateToPath(drv.rootPath, true)}
+                  onContextMenu={(e) =>
+                    openContextMenu(e, {
+                      type: "drive",
+                      path: drv.rootPath,
+                      name: drv.label
+                        ? `${drv.letter}: (${drv.label})`
+                        : `${drv.letter}:`,
+                      label: drv.label,
+                      driveInfo: drv,
+                      sourceView: "left-drive-explorer-switcher",
+                      onOpenBrowse: () => navigateToPath(drv.rootPath, true),
+                      onRefreshTarget: onRescanDrives,
+                    })
+                  }
                   className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-mono border transition-all cursor-pointer active:scale-95 ${
                     isSelected
                       ? "bg-blue-600 border-blue-400 text-white font-bold shadow-sm"
@@ -1644,6 +1726,15 @@ export const LeftDriveExplorer: React.FC<LeftDriveExplorerProps> = ({
                 key={letter}
                 type="button"
                 onClick={() => navigateToPath(letter, true)}
+                onContextMenu={(e) =>
+                  openContextMenu(e, {
+                    type: "drive",
+                    path: `${letter}:\\`,
+                    name: `Drive ${letter}:`,
+                    sourceView: "left-drive-explorer-switcher",
+                    onOpenBrowse: () => navigateToPath(letter, true),
+                  })
+                }
                 className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-mono border transition-all cursor-pointer active:scale-95 ${
                   isSelected
                     ? "bg-blue-600 border-blue-400 text-white font-bold"
@@ -2487,108 +2578,6 @@ export const LeftDriveExplorer: React.FC<LeftDriveExplorerProps> = ({
         </div>
       </div>
 
-      {/* Right-Click Context Menu */}
-      {contextMenu && (
-        <div
-          style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
-          onClick={(e) => e.stopPropagation()}
-          className="fixed z-[210] w-60 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl py-1.5 text-xs font-mono text-zinc-200"
-        >
-          <div className="px-3 py-1 border-b border-zinc-800 text-[10px] text-zinc-400 truncate">
-            {contextMenu.entry.name}
-          </div>
-
-          {!contextMenu.entry.isDir && (
-            <button
-              type="button"
-              onClick={() => {
-                const target = contextMenu.entry;
-                setContextMenu(null);
-                playMediaEntry(target);
-              }}
-              className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-blue-600/30 hover:text-white text-left cursor-pointer"
-            >
-              <Play className="w-3.5 h-3.5 text-blue-400" />
-              <span>Play in Main Player</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={async () => {
-              const pathToCopy = contextMenu.entry.path;
-              setContextMenu(null);
-              const ok = await safeCopyToClipboard(pathToCopy);
-              showTempNotice(ok ? "Copied path to clipboard" : "Copy blocked");
-            }}
-            className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-zinc-800 text-left cursor-pointer"
-          >
-            <Copy className="w-3.5 h-3.5 text-zinc-400" />
-            <span>Copy Full Path</span>
-          </button>
-
-          {/* Expandable Add to Album Section */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() =>
-                setContextMenu((prev) =>
-                  prev
-                    ? { ...prev, showAlbumSubmenu: !prev.showAlbumSubmenu }
-                    : null,
-                )
-              }
-              className="w-full px-3 py-1.5 flex items-center justify-between gap-2 bg-zinc-800/40 hover:bg-zinc-800 text-amber-300 font-semibold cursor-pointer"
-            >
-              <span className="flex items-center gap-2">
-                <FolderPlus className="w-3.5 h-3.5 text-amber-400" />
-                <span>Add to Album</span>
-              </span>
-              <ChevronRight
-                className={`w-3.5 h-3.5 transition-transform ${
-                  contextMenu.showAlbumSubmenu ? "rotate-90" : ""
-                }`}
-              />
-            </button>
-
-            {contextMenu.showAlbumSubmenu && (
-              <div className="max-h-52 overflow-y-auto border-t border-zinc-800 bg-zinc-950/90 py-1">
-                {albums.length === 0 ? (
-                  <div className="px-3 py-2 text-[11px] text-zinc-500">
-                    No albums created yet.
-                  </div>
-                ) : (
-                  albums.map((alb) => {
-                    const alreadyAdded = isPathAlreadyInAlbum(
-                      alb,
-                      contextMenu.entry.path,
-                    );
-                    return (
-                      <button
-                        key={alb.id}
-                        type="button"
-                        onClick={() => {
-                          onAddPathToAlbum(alb.id, contextMenu.entry.path);
-                          showTempNotice(
-                            `Added "${contextMenu.entry.name}" to ${alb.name}`,
-                          );
-                          setContextMenu(null);
-                        }}
-                        className="w-full px-3 py-1.5 flex items-center justify-between gap-2 hover:bg-blue-600/30 text-left cursor-pointer"
-                      >
-                        <span className="truncate text-zinc-200">{alb.name}</span>
-                        {alreadyAdded && (
-                          <Check className="w-3 h-3 text-emerald-400 shrink-0" />
-                        )}
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 

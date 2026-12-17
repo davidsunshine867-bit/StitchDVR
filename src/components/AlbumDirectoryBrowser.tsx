@@ -9,6 +9,8 @@ import {
   thumbnailCache,
 } from "../utils";
 import { requestQueuedThumbnail } from "./ThumbnailGridView";
+import { useContextMenu } from "../context/ContextMenuContext";
+import { normalizeContextPathForDisplay } from "../contextMenuTypes";
 import {
   HardDrive,
   Folder,
@@ -215,6 +217,7 @@ export default function AlbumDirectoryBrowser({
   onSearchQueryChange,
 }: AlbumDirectoryBrowserProps) {
   const isSidebar = variant === "sidebar";
+  const { openContextMenu } = useContextMenu();
 
   const [viewMode, setViewMode] = useState<"grid" | "list">(() => {
     const saved = safeLocalStorage.getItem(`${LS_BROWSER_VIEW_MODE}_${variant}`);
@@ -518,6 +521,26 @@ export default function AlbumDirectoryBrowser({
     return album ? `${album.name} (All Drives & Folders)` : "All Folders";
   }, [selectedFolderKey, selectedDrive, album]);
 
+  const getVideosForTreeNode = useCallback(
+    (node: FolderTreeNode): VideoFile[] => {
+      if (node.isDriveRoot) {
+        return driveItemsMap.get(node.driveKey) || [];
+      }
+      if (includeSubfolders) {
+        const prefix = `${node.key}/`;
+        const collected: VideoFile[] = [];
+        for (const [fKey, list] of folderItemsMap.entries()) {
+          if (fKey === node.key || fKey.startsWith(prefix)) {
+            collected.push(...list);
+          }
+        }
+        return collected;
+      }
+      return folderItemsMap.get(node.key) || [];
+    },
+    [driveItemsMap, folderItemsMap, includeSubfolders],
+  );
+
   const renderTreeNode = (node: FolderTreeNode, depth: number = 0): React.ReactNode => {
     const hasChildren = node.children.length > 0;
     const expanded = isFolderExpanded(node.key, depth < 2);
@@ -541,6 +564,41 @@ export default function AlbumDirectoryBrowser({
             } else {
               setSelectedDrive(node.driveKey);
               setSelectedFolderKey(node.key);
+            }
+          }}
+          onContextMenu={(e) => {
+            const scoped = getVideosForTreeNode(node);
+            if (node.isDriveRoot) {
+              const drvPath =
+                node.driveKey === "Sources"
+                  ? node.fullDisplayPath
+                  : `${node.driveKey}\\`;
+              openContextMenu(e, {
+                type: "drive",
+                path: drvPath,
+                name: node.name,
+                videosInScope: scoped,
+                albumId: album?.id,
+                sourceView: `album-browser-tree-${variant}`,
+                onOpenBrowse: () => {
+                  setSelectedDrive(node.driveKey);
+                  setSelectedFolderKey(null);
+                },
+              });
+            } else {
+              openContextMenu(e, {
+                type: "folder",
+                path: normalizeContextPathForDisplay(node.fullDisplayPath),
+                name: node.name,
+                videosInScope: scoped,
+                albumId: album?.id,
+                includeSubfoldersDefault: includeSubfolders,
+                sourceView: `album-browser-tree-${variant}`,
+                onOpenBrowse: () => {
+                  setSelectedDrive(node.driveKey);
+                  setSelectedFolderKey(node.key);
+                },
+              });
             }
           }}
           title={node.fullDisplayPath}
@@ -697,6 +755,21 @@ export default function AlbumDirectoryBrowser({
                   setSelectedDrive(dk);
                   setSelectedFolderKey(null);
                 }}
+                onContextMenu={(e) => {
+                  if (dk === "Sources") return;
+                  openContextMenu(e, {
+                    type: "drive",
+                    path: `${dk}\\`,
+                    name: `Drive ${dk}`,
+                    videosInScope: driveItemsMap.get(dk) || [],
+                    albumId: album?.id,
+                    sourceView: `album-browser-pill-${variant}`,
+                    onOpenBrowse: () => {
+                      setSelectedDrive(dk);
+                      setSelectedFolderKey(null);
+                    },
+                  });
+                }}
                 className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-mono whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
                   selectedDrive === dk && !selectedFolderKey
                     ? "bg-emerald-600/20 border-emerald-500/60 text-emerald-200 font-semibold"
@@ -851,12 +924,26 @@ export default function AlbumDirectoryBrowser({
                       key={v.id}
                       type="button"
                       onClick={() => onSelectMedia(v)}
+                      onContextMenu={(e) =>
+                        openContextMenu(e, {
+                          type: "file",
+                          path: normalizeContextPathForDisplay(
+                            getMediaFullNormalizedPath(v),
+                          ),
+                          name: v.name,
+                          mediaType: isPic ? "photo" : "video",
+                          video: v,
+                          albumId: album?.id,
+                          sourceView: `album-browser-grid-${variant}`,
+                          onPlayPrimary: () => onSelectMedia(v),
+                        })
+                      }
                       className={`group text-left flex flex-col rounded-lg overflow-hidden border transition-colors cursor-pointer bg-zinc-900/70 ${
                         isCurrent
                           ? "border-blue-500 ring-1 ring-blue-500/40"
                           : "border-zinc-800 hover:border-zinc-600"
                       }`}
-                      title={`Click to play "${v.name}"\n${getMediaFullNormalizedPath(v)}\nScroll wheel over thumbnail to resize`}
+                      title={`Click to play "${v.name}"\n${getMediaFullNormalizedPath(v)}\nRight-click for file actions · Scroll wheel to resize`}
                     >
                       <div className="relative aspect-video w-full overflow-hidden border-b border-zinc-800/70">
                         <MediaThumbnail video={v} className="w-full h-full" />
@@ -896,12 +983,26 @@ export default function AlbumDirectoryBrowser({
                       key={v.id}
                       type="button"
                       onClick={() => onSelectMedia(v)}
+                      onContextMenu={(e) =>
+                        openContextMenu(e, {
+                          type: "file",
+                          path: normalizeContextPathForDisplay(
+                            getMediaFullNormalizedPath(v),
+                          ),
+                          name: v.name,
+                          mediaType: isPic ? "photo" : "video",
+                          video: v,
+                          albumId: album?.id,
+                          sourceView: `album-browser-list-${variant}`,
+                          onPlayPrimary: () => onSelectMedia(v),
+                        })
+                      }
                       className={`group w-full text-left flex items-center gap-2.5 px-2 py-1.5 rounded-lg border transition-colors cursor-pointer ${
                         isCurrent
                           ? "bg-blue-950/50 border-blue-500/80 text-white"
                           : "bg-zinc-900/50 hover:bg-zinc-800/80 border-zinc-800/70 hover:border-zinc-700"
                       }`}
-                      title={`Click to play "${v.name}"\n${getMediaFullNormalizedPath(v)}\nScroll wheel over thumbnail to resize`}
+                      title={`Click to play "${v.name}"\n${getMediaFullNormalizedPath(v)}\nRight-click for file actions · Scroll wheel to resize`}
                     >
                       <div
                         style={{ width: `${thumbW}px`, height: `${thumbH}px` }}
