@@ -29,6 +29,7 @@ export interface LastStateSnapshot {
   viewMode: "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions";
   isFlagsOpen: boolean;
   isSessionsOpen: boolean;
+  isBookmarksOpen?: boolean;
   albumId: string | null;
   albumName?: string | null;
   timeRange: { start: number; end: number } | null;

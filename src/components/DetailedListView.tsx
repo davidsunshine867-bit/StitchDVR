@@ -58,6 +58,8 @@ import {
 } from 'lucide-react';
 import BatchRifeExportModal from './BatchRifeExportModal';
 import { rifeExportQueue, useRifeExportQueue } from '../rifeExportQueue';
+import { useContextMenu } from '../context/ContextMenuContext';
+import { normalizeContextPathForDisplay } from '../contextMenuTypes';
 
 export type SortField = 'name' | 'date' | 'offset';
 export type SortDir = 'asc' | 'desc';
@@ -496,16 +498,7 @@ export default function DetailedListView({
   const [batchOffsetInputText, setBatchOffsetInputText] = useState<string>('+0h');
   const [batchRifeVideos, setBatchRifeVideos] = useState<VideoFile[] | null>(null);
   const exportQueueSnapshot = useRifeExportQueue();
-
-  // Context Menu state
-  const [contextMenu, setContextMenu] = useState<{
-    x: number;
-    y: number;
-    video?: VideoFile;
-    folderPath?: string;
-    folderVideos?: VideoFile[];
-    selectedCount: number;
-  } | null>(null);
+  const { openContextMenu } = useContextMenu();
   const [copiedNotification, setCopiedNotification] = useState<string | null>(null);
 
   // Preview state (Right-side video player panel)
@@ -1862,16 +1855,52 @@ export default function DetailedListView({
                     setSelectedIds(new Set());
                   }}
                   onContextMenu={(e) => {
-                    e.preventDefault();
                     if (!selectedIds.has(rowId)) {
                       setSelectedIds(new Set([rowId]));
                     }
-                    setContextMenu({
-                      x: e.clientX,
-                      y: e.clientY,
-                      folderPath: folder.path,
-                      folderVideos: folder.videos,
-                      selectedCount: selectedIds.has(rowId) ? selectedIds.size : 1,
+                    const isAbs = /^[a-zA-Z]:[/\\]/.test(folder.path);
+                    const fullFolderPath = isAbs
+                      ? normalizeContextPathForDisplay(folder.path)
+                      : normalizeContextPathForDisplay(
+                          `${commonBaseDir.replace(/[\\/]+$/, '')}\\${folder.path.replace(/^[/\\]+/, '')}`
+                        );
+                    const folderVideoIds = folder.videos.map((v) => v.id);
+                    const nonPhotoVids = folder.videos.filter(
+                      (v) => !isPhoto(v.file as any)
+                    );
+                    openContextMenu(e, {
+                      type: 'folder',
+                      path: fullFolderPath,
+                      name: folder.name,
+                      videosInScope: folder.videos,
+                      albumId: activeAlbum?.id,
+                      sourceView: 'detailed-list-view',
+                      onOpenBrowse: () => setCurrentFolder(folder.path),
+                      extraActions: [
+                        {
+                          id: 'list-include-folder',
+                          label: 'Include Folder in Album',
+                          icon: 'check',
+                          accent: 'emerald',
+                          onClick: () => onBatchToggleExclude?.(folderVideoIds, false),
+                        },
+                        {
+                          id: 'list-exclude-folder',
+                          label: 'Exclude Folder from Album',
+                          icon: 'square',
+                          accent: 'red',
+                          onClick: () => onBatchToggleExclude?.(folderVideoIds, true),
+                        },
+                        {
+                          id: 'list-batch-rife-folder',
+                          label: 'Export Folder Videos with RIFE…',
+                          icon: 'rife',
+                          accent: 'blue',
+                          disabled: nonPhotoVids.length === 0,
+                          dividerBefore: true,
+                          onClick: () => setBatchRifeVideos(nonPhotoVids),
+                        },
+                      ],
                     });
                   }}
                   className={`flex items-center text-xs border-b border-zinc-900 transition-colors group cursor-pointer h-8.5 select-none ${
@@ -1999,15 +2028,63 @@ export default function DetailedListView({
                     handlePlayVideo(video, video.startTime);
                   }}
                   onContextMenu={(e) => {
-                    e.preventDefault();
+                    const hasMulti = selectedIds.has(video.id) && selectedIds.size > 1;
                     if (!selectedIds.has(video.id)) {
                       setSelectedIds(new Set([video.id]));
                     }
-                    setContextMenu({
-                      x: e.clientX,
-                      y: e.clientY,
+                    const fullPath = normalizeContextPathForDisplay(
+                      getVideoFullPath(video)
+                    );
+                    openContextMenu(e, {
+                      type: 'file',
+                      path: fullPath,
+                      name: video.name,
+                      mediaType: isPic ? 'photo' : 'video',
                       video,
-                      selectedCount: selectedIds.has(video.id) ? selectedIds.size : 1,
+                      albumId: activeAlbum?.id,
+                      selectedCount: hasMulti ? selectedIds.size : 1,
+                      selectedVideos: hasMulti ? getSelectedVideosList() : [video],
+                      sourceView: 'detailed-list-view',
+                      onPlayPrimary: () => {
+                        ThumbnailPrioritization.tagPriorityRange(videos, video, 3);
+                        handlePlayVideo(video, video.startTime);
+                      },
+                      extraActions: [
+                        {
+                          id: 'list-toggle-exclude-file',
+                          label: video.excluded
+                            ? 'Include in Album'
+                            : 'Exclude from Album',
+                          icon: video.excluded ? 'check' : 'square',
+                          accent: video.excluded ? 'emerald' : 'red',
+                          onClick: () => onToggleExclude?.(video),
+                        },
+                        {
+                          id: 'list-adjust-offset',
+                          label: 'Adjust Time Offset…',
+                          icon: 'clock',
+                          accent: 'amber',
+                          onClick: () => {
+                            setEditingOffsetVideo(video);
+                            setOffsetInputText(
+                              formatOffsetDisplay(video.timeOffsetHours)
+                            );
+                          },
+                        },
+                        ...(hasMulti && !isPic
+                          ? [
+                              {
+                                id: 'list-batch-rife-selected',
+                                label: `Export Selected (${selectedIds.size}) with RIFE…`,
+                                icon: 'rife' as const,
+                                accent: 'blue' as const,
+                                dividerBefore: true,
+                                onClick: () =>
+                                  setBatchRifeVideos(getSelectedVideosList()),
+                              },
+                            ]
+                          : []),
+                      ],
                     });
                   }}
                   className={`flex flex-col text-xs border-b border-zinc-900 transition-colors group cursor-pointer select-none ${
@@ -2696,242 +2773,6 @@ export default function DetailedListView({
             </div>
           </div>
         </div>
-      )}
-
-      {/* Right Click Context Menu */}
-      {contextMenu && (
-        <>
-          <div
-            className="fixed inset-0 z-[119] bg-transparent cursor-default"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              setContextMenu(null);
-            }}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              setContextMenu(null);
-            }}
-          />
-          <div
-            className="fixed z-[120] bg-zinc-950/95 border border-zinc-800 rounded-xl shadow-2xl p-1.5 w-60 text-xs text-zinc-300 animate-in fade-in duration-100"
-            style={{
-              left: `${
-                contextMenu.x + 240 > window.innerWidth
-                  ? Math.max(10, contextMenu.x - 240)
-                  : Math.max(10, contextMenu.x)
-              }px`,
-              top: `${Math.min(window.innerHeight - 200, Math.max(10, contextMenu.y))}px`,
-              maxHeight: '90vh',
-              overflowY: 'auto',
-            }}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-2.5 py-1.5 border-b border-zinc-900 mb-1 flex items-center justify-between">
-              <span
-                className="font-mono text-[11px] text-zinc-400 block truncate max-w-[180px]"
-                title={contextMenu.video ? contextMenu.video.name : contextMenu.folderPath}
-              >
-                {contextMenu.video ? contextMenu.video.name : contextMenu.folderPath}
-              </span>
-            </div>
-
-            {/* If Folder is clicked */}
-            {contextMenu.folderPath && contextMenu.folderVideos && (
-              <>
-                <button
-                  onClick={() => {
-                    const fPath = contextMenu.folderPath!;
-                    setCurrentFolder(fPath);
-                    setContextMenu(null);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-zinc-900 hover:text-white rounded-lg transition-colors cursor-pointer text-left text-xs"
-                >
-                  <FolderOpen className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Open Folder</span>
-                </button>
-
-                <button
-                  onClick={() => {
-                    const ids = contextMenu.folderVideos!.map((v) => v.id);
-                    if (onBatchToggleExclude) {
-                      onBatchToggleExclude(ids, false);
-                    }
-                    setContextMenu(null);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-zinc-900 hover:text-emerald-300 rounded-lg transition-colors cursor-pointer text-left text-xs"
-                >
-                  <CheckSquare className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Include Folder in Album</span>
-                </button>
-
-                <button
-                  onClick={() => {
-                    const ids = contextMenu.folderVideos!.map((v) => v.id);
-                    if (onBatchToggleExclude) {
-                      onBatchToggleExclude(ids, true);
-                    }
-                    setContextMenu(null);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-zinc-900 hover:text-red-300 rounded-lg transition-colors cursor-pointer text-left text-xs"
-                >
-                  <Square className="w-3.5 h-3.5 text-red-400" />
-                  <span>Exclude Folder from Album</span>
-                </button>
-
-                <div className="border-t border-zinc-900 my-1" />
-
-                <button
-                  onClick={() => {
-                    const folderVids = contextMenu.folderVideos!.filter(
-                      (v) => !isPhoto(v.file as any),
-                    );
-                    setContextMenu(null);
-                    if (folderVids.length > 0) {
-                      setBatchRifeVideos(folderVids);
-                    }
-                  }}
-                  disabled={
-                    contextMenu.folderVideos.filter((v) => !isPhoto(v.file as any)).length === 0
-                  }
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-blue-950/40 hover:text-blue-200 disabled:opacity-40 rounded-lg transition-colors cursor-pointer text-left text-xs font-medium"
-                >
-                  <Gauge className="w-3.5 h-3.5 text-blue-400" />
-                  <span>Export Folder Videos with RIFE...</span>
-                </button>
-
-                <div className="border-t border-zinc-900 my-1" />
-
-                <button
-                  onClick={() => {
-                    copyWithFeedback(contextMenu.folderPath!, 'Folder Path');
-                    setContextMenu(null);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-zinc-900 hover:text-white rounded-lg transition-colors cursor-pointer text-left text-xs"
-                >
-                  <Copy className="w-3.5 h-3.5 text-zinc-400" />
-                  <span>Copy Folder Path</span>
-                </button>
-              </>
-            )}
-
-            {/* If Video/File is clicked */}
-            {contextMenu.video && (
-              <>
-                <button
-                  onClick={() => {
-                    const v = contextMenu.video!;
-                    setContextMenu(null);
-                    ThumbnailPrioritization.tagPriorityRange(videos, v, 3);
-                    handlePlayVideo(v, v.startTime);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-blue-950/40 hover:text-blue-200 rounded-lg transition-colors cursor-pointer text-left text-xs font-semibold"
-                >
-                  <Play className="w-3.5 h-3.5 text-blue-400 fill-current" />
-                  <span>Play in Timeline Player</span>
-                </button>
-
-                <button
-                  onClick={() => {
-                    const v = contextMenu.video!;
-                    if (onToggleExclude) {
-                      onToggleExclude(v);
-                    }
-                    setContextMenu(null);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-zinc-900 hover:text-white rounded-lg transition-colors cursor-pointer text-left text-xs"
-                >
-                  {contextMenu.video.excluded ? (
-                    <>
-                      <CheckSquare className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>Include in Album</span>
-                    </>
-                  ) : (
-                    <>
-                      <Square className="w-3.5 h-3.5 text-red-400" />
-                      <span>Exclude from Album</span>
-                    </>
-                  )}
-                </button>
-
-                <div className="border-t border-zinc-900 my-1" />
-
-                <button
-                  onClick={() => {
-                    const fullPath = getVideoFullPath(contextMenu.video!);
-                    copyWithFeedback(fullPath, 'Full Path');
-                    setContextMenu(null);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-zinc-900 hover:text-white rounded-lg transition-colors cursor-pointer text-left text-xs"
-                >
-                  <Copy className="w-3.5 h-3.5 text-zinc-400" />
-                  <span>Copy Full Path</span>
-                </button>
-
-                <button
-                  onClick={() => {
-                    const dirPath = getVideoFullDirPath(contextMenu.video!);
-                    copyWithFeedback(dirPath, 'Directory Path');
-                    setContextMenu(null);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-zinc-900 hover:text-white rounded-lg transition-colors cursor-pointer text-left text-xs"
-                >
-                  <Copy className="w-3.5 h-3.5 text-zinc-400" />
-                  <span>Copy Directory Path</span>
-                </button>
-
-                <button
-                  onClick={() => {
-                    copyWithFeedback(contextMenu.video!.name, 'File Name');
-                    setContextMenu(null);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-zinc-900 hover:text-white rounded-lg transition-colors cursor-pointer text-left text-xs"
-                >
-                  <Copy className="w-3.5 h-3.5 text-zinc-400" />
-                  <span>Copy File Name</span>
-                </button>
-
-                <div className="border-t border-zinc-900 my-1" />
-
-                <button
-                  onClick={() => {
-                    const v = contextMenu.video!;
-                    setContextMenu(null);
-                    setEditingOffsetVideo(v);
-                    setOffsetInputText(formatOffsetDisplay(v.timeOffsetHours));
-                  }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-zinc-900 hover:text-amber-300 rounded-lg transition-colors cursor-pointer text-left text-xs"
-                >
-                  <Clock className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Adjust Time Offset...</span>
-                </button>
-
-                {!isPhoto(contextMenu.video.file as any) && (
-                  <button
-                    onClick={() => {
-                      const clicked = contextMenu.video!;
-                      const targets =
-                        selectedIds.has(clicked.id) && selectedIds.size > 1
-                          ? getSelectedVideosList()
-                          : [clicked];
-                      setContextMenu(null);
-                      setBatchRifeVideos(targets);
-                    }}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-blue-950/40 hover:text-blue-200 rounded-lg transition-colors cursor-pointer text-left text-xs font-medium"
-                  >
-                    <Gauge className="w-3.5 h-3.5 text-blue-400" />
-                    <span>
-                      {selectedIds.has(contextMenu.video.id) && selectedIds.size > 1
-                        ? `Export Selected with RIFE...`
-                        : `Export Video with RIFE...`}
-                    </span>
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-        </>
       )}
 
       {/* Batch RIFE Export Modal (Multi-Select / Context Menu) */}

@@ -2642,24 +2642,80 @@ async fn probe_video_file_info(source_path: String) -> Result<VideoFileProbeInfo
   .map_err(|e| format!("Video probe worker failed: {e}"))?
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DrivePropertiesInfo {
+  root_path: String,
+  label: String,
+  file_system: String,
+  drive_type: String,
+  total_bytes: u64,
+  free_bytes: u64,
+  available_bytes: u64,
+  is_removable: bool,
+  is_accessible: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PathMediaSummary {
+  path: String,
+  video_count: u64,
+  photo_count: u64,
+  media_count: u64,
+  folder_count: u64,
+  total_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MediaFileDetailsInfo {
+  path: String,
+  name: String,
+  extension: String,
+  is_photo: bool,
+  size_bytes: u64,
+  modified_ms: u64,
+  created_ms: u64,
+  width: Option<u32>,
+  height: Option<u32>,
+  fps: Option<f64>,
+  codec: Option<String>,
+  bitrate_kbps: Option<u64>,
+  duration_sec: Option<f64>,
+  creation_time_tag: Option<String>,
+  gps_coordinates: Option<String>,
+  camera_model: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RenameEntryResult {
+  old_path: String,
+  new_path: String,
+  new_name: String,
+  is_dir: bool,
+}
+
 #[tauri::command]
-fn reveal_in_file_explorer(path: String) -> Result<(), String> {
+fn open_in_explorer(path: String, select: Option<bool>) -> Result<(), String> {
   let clean = normalize_win_cli_str(path.trim());
   if clean.is_empty() {
     return Err("Path is empty.".into());
   }
   let p = Path::new(&clean);
+  let should_select = select.unwrap_or(false);
 
   #[cfg(target_os = "windows")]
   {
-    if p.is_file() {
+    if should_select && p.is_file() {
       Command::new("explorer")
         .arg(format!("/select,{clean}"))
         .spawn()
         .map_err(|e| format!("Failed to open Explorer: {e}"))?;
       return Ok(());
     }
-    if p.is_dir() {
+    if p.exists() {
       Command::new("explorer")
         .arg(&clean)
         .spawn()
@@ -2687,11 +2743,15 @@ fn reveal_in_file_explorer(path: String) -> Result<(), String> {
     };
     #[cfg(target_os = "macos")]
     {
-      let arg = if p.is_file() { vec!["-R", &clean] } else { vec![target.to_str().unwrap_or("")] };
+      let arg = if should_select && p.is_file() {
+        vec!["-R", &clean]
+      } else {
+        vec![target.to_str().unwrap_or("")]
+      };
       Command::new("open")
         .args(arg)
         .spawn()
-        .map_err(|e| format!("Failed to reveal file: {e}"))?;
+        .map_err(|e| format!("Failed to open Finder: {e}"))?;
       return Ok(());
     }
     #[cfg(not(target_os = "macos"))]
@@ -2699,10 +2759,616 @@ fn reveal_in_file_explorer(path: String) -> Result<(), String> {
       Command::new("xdg-open")
         .arg(target)
         .spawn()
-        .map_err(|e| format!("Failed to reveal folder: {e}"))?;
+        .map_err(|e| format!("Failed to open file manager: {e}"))?;
       Ok(())
     }
   }
+}
+
+#[tauri::command]
+fn reveal_in_file_explorer(path: String) -> Result<(), String> {
+  open_in_explorer(path, Some(true))
+}
+
+#[tauri::command]
+fn get_drive_properties(path: String) -> Result<DrivePropertiesInfo, String> {
+  let clean = normalize_win_cli_str(path.trim());
+  if clean.is_empty() {
+    return Err("Drive path is empty.".into());
+  }
+
+  #[cfg(target_os = "windows")]
+  {
+    let root_path = if clean.len() >= 2 && clean.as_bytes()[1] == b':' {
+      format!("{}:\\", &clean[0..1].to_ascii_uppercase())
+    } else if clean.ends_with('\\') {
+      clean.clone()
+    } else {
+      format!("{clean}\\")
+    };
+
+    let mut wide_root: Vec<u16> = root_path.encode_utf16().collect();
+    wide_root.push(0);
+
+    unsafe {
+      let mut prev_mode: u32 = 0;
+      SetThreadErrorMode(1, &mut prev_mode);
+
+      let dt = GetDriveTypeW(wide_root.as_ptr());
+      if dt <= 1 {
+        SetThreadErrorMode(prev_mode, std::ptr::null_mut());
+        return Err(format!("Drive '{root_path}' is not mounted or unavailable."));
+      }
+
+      let (drive_type, is_removable) = match dt {
+        2 => ("Removable", true),
+        3 => ("Fixed", false),
+        4 => ("Network", false),
+        5 => ("Optical", true),
+        6 => ("RAM Disk", false),
+        _ => ("Drive", false),
+      };
+
+      let mut vol_name_buf = [0u16; 261];
+      let mut fs_name_buf = [0u16; 65];
+      let ok_vol = GetVolumeInformationW(
+        wide_root.as_ptr(),
+        vol_name_buf.as_mut_ptr(),
+        vol_name_buf.len() as u32,
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+        fs_name_buf.as_mut_ptr(),
+        fs_name_buf.len() as u32,
+      );
+
+      let label = if ok_vol != 0 {
+        let len = vol_name_buf.iter().position(|&c| c == 0).unwrap_or(vol_name_buf.len());
+        String::from_utf16_lossy(&vol_name_buf[..len])
+      } else {
+        String::new()
+      };
+
+      let file_system = if ok_vol != 0 {
+        let len = fs_name_buf.iter().position(|&c| c == 0).unwrap_or(fs_name_buf.len());
+        String::from_utf16_lossy(&fs_name_buf[..len])
+      } else {
+        String::new()
+      };
+
+      let mut avail_bytes: u64 = 0;
+      let mut total_bytes: u64 = 0;
+      let mut free_bytes: u64 = 0;
+      let ok_space = GetDiskFreeSpaceExW(
+        wide_root.as_ptr(),
+        &mut avail_bytes,
+        &mut total_bytes,
+        &mut free_bytes,
+      );
+
+      SetThreadErrorMode(prev_mode, std::ptr::null_mut());
+
+      let is_accessible = fs::read_dir(&root_path).is_ok();
+      Ok(DrivePropertiesInfo {
+        root_path,
+        label,
+        file_system,
+        drive_type: drive_type.to_string(),
+        total_bytes: if ok_space != 0 { total_bytes } else { 0 },
+        free_bytes: if ok_space != 0 { free_bytes } else { 0 },
+        available_bytes: if ok_space != 0 { avail_bytes } else { 0 },
+        is_removable,
+        is_accessible,
+      })
+    }
+  }
+
+  #[cfg(not(target_os = "windows"))]
+  {
+    let is_accessible = fs::read_dir(&clean).is_ok();
+    Ok(DrivePropertiesInfo {
+      root_path: clean,
+      label: "Drive".into(),
+      file_system: "POSIX".into(),
+      drive_type: "Fixed".into(),
+      total_bytes: 0,
+      free_bytes: 0,
+      available_bytes: 0,
+      is_removable: false,
+      is_accessible,
+    })
+  }
+}
+
+#[tauri::command]
+async fn scan_path_media_summary(
+  path: String,
+  include_subfolders: Option<bool>,
+) -> Result<PathMediaSummary, String> {
+  let clean = normalize_win_cli_str(path.trim());
+  if clean.is_empty() {
+    return Err("Path is empty.".into());
+  }
+  let recursive = include_subfolders.unwrap_or(true);
+
+  tauri::async_runtime::spawn_blocking(move || {
+    let root = PathBuf::from(&clean);
+    if !root.exists() {
+      return Err(format!("Path does not exist: {clean}"));
+    }
+
+    let mut video_count = 0u64;
+    let mut photo_count = 0u64;
+    let mut folder_count = 0u64;
+    let mut total_bytes = 0u64;
+
+    if root.is_file() {
+      let ext = extension_lower(&root);
+      let size = fs::metadata(&root).map(|m| m.len()).unwrap_or(0);
+      if is_photo_ext(&ext) {
+        photo_count = 1;
+      } else if is_video_ext(&ext) {
+        video_count = 1;
+      }
+      total_bytes = size;
+      return Ok(PathMediaSummary {
+        path: clean,
+        video_count,
+        photo_count,
+        media_count: video_count + photo_count,
+        folder_count: 0,
+        total_bytes,
+      });
+    }
+
+    let mut stack: Vec<(PathBuf, bool)> = vec![(root, true)];
+    let mut dirs_visited = 0usize;
+    while let Some((dir, _is_root)) = stack.pop() {
+      dirs_visited += 1;
+      if dirs_visited > 25000 {
+        break;
+      }
+      let Ok(rd) = fs::read_dir(&dir) else {
+        continue;
+      };
+      for entry in rd.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('$') || name.eq_ignore_ascii_case("System Volume Information") {
+          continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+          continue;
+        };
+        if meta.is_dir() {
+          folder_count += 1;
+          if recursive {
+            stack.push((entry.path(), false));
+          }
+        } else if meta.is_file() {
+          let ext = extension_lower(&entry.path());
+          if is_photo_ext(&ext) {
+            photo_count += 1;
+            total_bytes = total_bytes.saturating_add(meta.len());
+          } else if is_video_ext(&ext) {
+            video_count += 1;
+            total_bytes = total_bytes.saturating_add(meta.len());
+          }
+        }
+      }
+    }
+
+    Ok(PathMediaSummary {
+      path: clean,
+      video_count,
+      photo_count,
+      media_count: video_count + photo_count,
+      folder_count,
+      total_bytes,
+    })
+  })
+  .await
+  .map_err(|e| format!("Path media scan worker failed: {e}"))?
+}
+
+#[tauri::command]
+async fn get_media_file_details(path: String) -> Result<MediaFileDetailsInfo, String> {
+  let clean = normalize_win_cli_str(path.trim());
+  if clean.is_empty() {
+    return Err("File path is empty.".into());
+  }
+
+  tauri::async_runtime::spawn_blocking(move || {
+    let p = Path::new(&clean);
+    if !p.exists() {
+      return Err(format!("File not found: {clean}"));
+    }
+    let meta = fs::metadata(p).map_err(|e| format!("Unable to read metadata: {e}"))?;
+    let name = p
+      .file_name()
+      .and_then(|n| n.to_str())
+      .unwrap_or(&clean)
+      .to_string();
+    let ext = extension_lower(p);
+    let is_photo_file = is_photo_ext(&ext);
+    let size_bytes = meta.len();
+    let modified_ms = modified_ms_from_meta(&meta);
+    let created_ms = meta
+      .created()
+      .ok()
+      .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+      .map(|d| d.as_millis() as u64)
+      .unwrap_or(modified_ms);
+
+    let mut width: Option<u32> = None;
+    let mut height: Option<u32> = None;
+    let mut fps: Option<f64> = None;
+    let mut codec: Option<String> = None;
+    let mut bitrate_kbps: Option<u64> = None;
+    let mut duration_sec: Option<f64> = None;
+    let mut creation_time_tag: Option<String> = None;
+    let mut gps_coordinates: Option<String> = None;
+    let mut camera_model: Option<String> = None;
+
+    if let Some(ffmpeg) = find_sidecar_binary(&[
+      "ffmpeg-x86_64-pc-windows-msvc.exe",
+      "ffmpeg.exe",
+      "ffmpeg",
+    ]) {
+      let mut cmd = Command::new(&ffmpeg);
+      cmd.args(["-hide_banner", "-i", &clean]);
+      apply_no_window_flags(&mut cmd);
+      if let Ok(output) = cmd.output() {
+        let text = format!(
+          "{}\n{}",
+          String::from_utf8_lossy(&output.stdout),
+          String::from_utf8_lossy(&output.stderr)
+        );
+        for line in text.lines() {
+          let trimmed = line.trim();
+          let lower = trimmed.to_ascii_lowercase();
+
+          if duration_sec.is_none() && trimmed.contains("Duration:") {
+            if let Some(pos) = trimmed.find("Duration:") {
+              let token = trimmed[pos + 9..].split(',').next().unwrap_or("").trim();
+              if let Some(secs) = parse_hms_seconds(token) {
+                if secs > 0.0 {
+                  duration_sec = Some(secs);
+                }
+              }
+            }
+          }
+
+          if bitrate_kbps.is_none() && lower.contains("bitrate:") {
+            if let Some(pos) = lower.find("bitrate:") {
+              let after = trimmed[pos + 8..].trim();
+              let num_str: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+              if let Ok(kb) = num_str.parse::<u64>() {
+                if kb > 0 {
+                  bitrate_kbps = Some(kb);
+                }
+              }
+            }
+          }
+
+          if trimmed.contains("Video:") {
+            if let Some(vpos) = trimmed.find("Video:") {
+              let vrest = trimmed[vpos + 6..].trim();
+              let parts: Vec<&str> = vrest.split(',').collect();
+              if let Some(first) = parts.first() {
+                let c = first.split_whitespace().next().unwrap_or("").trim();
+                if !c.is_empty() {
+                  codec = Some(c.to_string());
+                }
+              }
+              for seg in parts {
+                let s = seg.trim();
+                if width.is_none() {
+                  for token in s.split_whitespace() {
+                    if let Some((w_str, h_str)) = token.split_once('x') {
+                      if let (Ok(w), Ok(h)) = (w_str.parse::<u32>(), h_str.parse::<u32>()) {
+                        if w >= 32 && h >= 32 && w <= 16384 && h <= 16384 {
+                          width = Some(w);
+                          height = Some(h);
+                          break;
+                        }
+                      }
+                    }
+                  }
+                }
+                if fps.is_none() {
+                  if let Some(num_str) = s.strip_suffix(" fps") {
+                    if let Ok(val) = num_str.trim().parse::<f64>() {
+                      if val >= 1.0 && val <= 480.0 {
+                        fps = Some(val);
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          if creation_time_tag.is_none() && lower.starts_with("creation_time") {
+            if let Some((_, val)) = trimmed.split_once(':') {
+              let clean_val = val.trim();
+              if !clean_val.is_empty() {
+                creation_time_tag = Some(clean_val.to_string());
+              }
+            }
+          }
+
+          if gps_coordinates.is_none()
+            && (lower.starts_with("location") || lower.starts_with("com.apple.quicktime.location") || lower.contains("gps"))
+          {
+            if let Some((_, val)) = trimmed.split_once(':') {
+              let clean_val = val.trim();
+              if !clean_val.is_empty() && clean_val.chars().any(|c| c.is_ascii_digit()) {
+                gps_coordinates = Some(clean_val.to_string());
+              }
+            }
+          }
+
+          if camera_model.is_none()
+            && (lower.starts_with("com.apple.quicktime.model")
+              || lower.starts_with("model ")
+              || lower.starts_with("model:")
+              || lower.starts_with("device_model"))
+          {
+            if let Some((_, val)) = trimmed.split_once(':') {
+              let clean_val = val.trim();
+              if !clean_val.is_empty() {
+                camera_model = Some(clean_val.to_string());
+              }
+            }
+          }
+        }
+      }
+    }
+
+    Ok(MediaFileDetailsInfo {
+      path: clean,
+      name,
+      extension: ext,
+      is_photo: is_photo_file,
+      size_bytes,
+      modified_ms,
+      created_ms,
+      width,
+      height,
+      fps,
+      codec,
+      bitrate_kbps,
+      duration_sec,
+      creation_time_tag,
+      gps_coordinates,
+      camera_model,
+    })
+  })
+  .await
+  .map_err(|e| format!("Media details probe worker failed: {e}"))?
+}
+
+fn validate_entry_filename(name: &str) -> Result<String, String> {
+  let trimmed = name.trim();
+  if trimmed.is_empty() {
+    return Err("Name cannot be empty.".into());
+  }
+  if trimmed == "." || trimmed == ".." {
+    return Err("Invalid folder or file name.".into());
+  }
+  let invalid_chars = ['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
+  if trimmed.chars().any(|c| c.is_control() || invalid_chars.contains(&c)) {
+    return Err("Name contains invalid filename characters (< > : \" / \\ | ? *).".into());
+  }
+  if trimmed.ends_with('.') || trimmed.ends_with(' ') {
+    return Err("Name cannot end with a period or space.".into());
+  }
+  Ok(trimmed.to_string())
+}
+
+#[tauri::command]
+fn rename_filesystem_entry(path: String, new_name: String) -> Result<RenameEntryResult, String> {
+  let clean = normalize_win_cli_str(path.trim());
+  if clean.is_empty() {
+    return Err("Path is empty.".into());
+  }
+  let valid_name = validate_entry_filename(&new_name)?;
+  let src = PathBuf::from(&clean);
+  if !src.exists() {
+    return Err(format!("Item not found: {clean}"));
+  }
+  let Some(parent) = src.parent() else {
+    return Err("Cannot rename a root drive.".into());
+  };
+  if src.file_name().is_none() || clean.len() <= 3 && clean.ends_with(":\\") {
+    return Err("Cannot rename a root drive.".into());
+  }
+
+  let dst = parent.join(&valid_name);
+  let is_case_only_rename = clean.eq_ignore_ascii_case(&dst.to_string_lossy());
+  if dst.exists() && !is_case_only_rename {
+    return Err(format!("An item named \"{valid_name}\" already exists in this folder."));
+  }
+
+  let is_dir = src.is_dir();
+  fs::rename(&src, &dst).map_err(|e| {
+    format!(
+      "Failed to rename \"{}\" to \"{valid_name}\": {e}",
+      src.file_name().and_then(|n| n.to_str()).unwrap_or(&clean)
+    )
+  })?;
+
+  Ok(RenameEntryResult {
+    old_path: clean,
+    new_path: normalize_win_path_str(&dst),
+    new_name: valid_name,
+    is_dir,
+  })
+}
+
+#[cfg(target_os = "windows")]
+fn send_to_windows_recycle_bin(target: &Path) -> Result<(), String> {
+  #[repr(C)]
+  struct ShFileOpStructW {
+    hwnd: *mut std::ffi::c_void,
+    w_func: u32,
+    p_from: *const u16,
+    p_to: *const u16,
+    f_flags: u16,
+    f_any_operations_aborted: i32,
+    h_name_mappings: *mut std::ffi::c_void,
+    lpsz_progress_title: *const u16,
+  }
+
+  #[link(name = "shell32")]
+  unsafe extern "system" {
+    fn SHFileOperationW(lp_file_op: *mut ShFileOpStructW) -> i32;
+  }
+
+  const FO_DELETE: u32 = 3;
+  const FOF_SILENT: u16 = 0x0004;
+  const FOF_NOCONFIRMATION: u16 = 0x0010;
+  const FOF_ALLOWUNDO: u16 = 0x0040;
+  const FOF_NOERRORUI: u16 = 0x0400;
+
+  let path_str = normalize_win_path_str(target);
+  let mut wide: Vec<u16> = path_str.encode_utf16().collect();
+  wide.push(0);
+  wide.push(0); // double-null terminated
+
+  let mut op = ShFileOpStructW {
+    hwnd: std::ptr::null_mut(),
+    w_func: FO_DELETE,
+    p_from: wide.as_ptr(),
+    p_to: std::ptr::null(),
+    f_flags: FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT,
+    f_any_operations_aborted: 0,
+    h_name_mappings: std::ptr::null_mut(),
+    lpsz_progress_title: std::ptr::null(),
+  };
+
+  let res = unsafe { SHFileOperationW(&mut op) };
+  if res != 0 {
+    return Err(format!("Recycle Bin operation failed (code {res})."));
+  }
+  if op.f_any_operations_aborted != 0 {
+    return Err("Recycle Bin operation was aborted.".into());
+  }
+  Ok(())
+}
+
+#[tauri::command]
+fn delete_filesystem_entry(path: String, move_to_recycle_bin: Option<bool>) -> Result<(), String> {
+  let clean = normalize_win_cli_str(path.trim());
+  if clean.is_empty() {
+    return Err("Path is empty.".into());
+  }
+  let p = Path::new(&clean);
+  if !p.exists() {
+    return Err(format!("Item does not exist: {clean}"));
+  }
+  if p.parent().is_none() || p.file_name().is_none() || (clean.len() <= 3 && clean.ends_with(":\\")) {
+    return Err("Refusing to delete a root drive.".into());
+  }
+
+  let use_recycle = move_to_recycle_bin.unwrap_or(true);
+  #[cfg(target_os = "windows")]
+  if use_recycle {
+    return send_to_windows_recycle_bin(p);
+  }
+
+  if !use_recycle {
+    if p.is_dir() {
+      fs::remove_dir_all(p).map_err(|e| format!("Failed to delete folder: {e}"))?;
+    } else {
+      fs::remove_file(p).map_err(|e| format!("Failed to delete file: {e}"))?;
+    }
+    return Ok(());
+  }
+
+  #[cfg(not(target_os = "windows"))]
+  {
+    if p.is_dir() {
+      fs::remove_dir_all(p).map_err(|e| format!("Failed to delete folder: {e}"))?;
+    } else {
+      fs::remove_file(p).map_err(|e| format!("Failed to delete file: {e}"))?;
+    }
+    Ok(())
+  }
+}
+
+#[tauri::command]
+fn check_paths_exist(paths: Vec<String>) -> Vec<bool> {
+  paths
+    .into_iter()
+    .map(|raw| {
+      let clean = normalize_win_cli_str(raw.trim());
+      if clean.is_empty() {
+        false
+      } else {
+        Path::new(&clean).exists()
+      }
+    })
+    .collect()
+}
+
+fn percent_encode_query_component(input: &str) -> String {
+  let mut out = String::with_capacity(input.len());
+  for b in input.as_bytes() {
+    match b {
+      b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+        out.push(*b as char);
+      }
+      _ => {
+        out.push_str(&format!("%{:02X}", b));
+      }
+    }
+  }
+  out
+}
+
+#[tauri::command]
+fn open_media_window(
+  app: tauri::AppHandle,
+  media_path: String,
+  title: Option<String>,
+) -> Result<(), String> {
+  let clean = normalize_win_cli_str(media_path.trim());
+  if clean.is_empty() {
+    return Err("Media path is empty.".into());
+  }
+  if !Path::new(&clean).exists() {
+    return Err(format!("Media file not found: {clean}"));
+  }
+  let mut hasher = DefaultHasher::new();
+  clean.hash(&mut hasher);
+  let ts = std::time::SystemTime::now()
+    .duration_since(UNIX_EPOCH)
+    .map(|d| d.as_millis())
+    .unwrap_or(0);
+  let label = format!("media-{:x}-{}", hasher.finish() & 0xFFFFFF, ts % 10000);
+  let url_str = format!(
+    "index.html?standaloneMedia={}",
+    percent_encode_query_component(&clean)
+  );
+  let win_title = title
+    .filter(|t| !t.trim().is_empty())
+    .unwrap_or_else(|| {
+      Path::new(&clean)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("StitchDVR Media Player")
+        .to_string()
+    });
+
+  tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::App(url_str.into()))
+    .title(&format!("{win_title} — StitchDVR"))
+    .inner_size(1120.0, 720.0)
+    .min_inner_size(480.0, 320.0)
+    .build()
+    .map_err(|e| format!("Failed to open new player window: {e}"))?;
+
+  Ok(())
 }
 
 #[tauri::command]
@@ -3303,7 +3969,15 @@ pub fn run() {
       pick_rife_source_video,
       pick_rife_output_folder,
       probe_video_file_info,
-      reveal_in_file_explorer
+      reveal_in_file_explorer,
+      open_in_explorer,
+      get_drive_properties,
+      scan_path_media_summary,
+      get_media_file_details,
+      rename_filesystem_entry,
+      delete_filesystem_entry,
+      check_paths_exist,
+      open_media_window
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {

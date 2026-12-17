@@ -31,6 +31,8 @@ import {
 import { AgeClockSubject } from './AgeClockHudOverlay';
 import { SessionsPhotosIcon } from './SessionsPhotosIcon';
 import AlbumDirectoryBrowser from './AlbumDirectoryBrowser';
+import { useContextMenu } from '../context/ContextMenuContext';
+import { normalizeContextPathForDisplay } from '../contextMenuTypes';
 
 type Grouping = 'day' | 'week' | 'month' | 'year' | 'hour' | 'source' | 'session';
 type SidebarTab = 'days' | 'folders' | 'search' | 'history';
@@ -122,6 +124,7 @@ export default function CalendarSidebar({
   onPlayHistoryItem,
   onOpenHistoryInAlbum,
 }: CalendarSidebarProps) {
+  const { openContextMenu } = useContextMenu();
   const [explorerDrive, setExplorerDrive] = useState<string | null>(null);
   useEffect(() => {
     const handleOpenExplorer = (e: any) => {
@@ -2111,6 +2114,24 @@ export default function CalendarSidebar({
                           else if (grouping === 'month') handleDrillDown(group, 'week');
                           else if (grouping === 'week') handleDrillDown(group, 'day');
                           else if (grouping === 'source') handleDrillDown(group, 'day');
+                        }}
+                        onContextMenu={(e) => {
+                          if (grouping !== 'source') return;
+                          const folderPath = normalizeContextPathForDisplay(
+                            group.fullPath || group.key,
+                          );
+                          openContextMenu(e, {
+                            type: 'folder',
+                            path: folderPath,
+                            name: groupTitle,
+                            videosInScope: group.videos,
+                            albumId: activeAlbumId || undefined,
+                            sourceView: 'calendar-sidebar-source',
+                            onOpenBrowse: () => {
+                              setActiveFilterOrigin(grouping);
+                              onSelectRange(group.startMs, group.endMs, 'list');
+                            },
+                          });
                         }}
                         className={`w-full text-left rounded-xl p-2.5 transition-all group border cursor-pointer select-none overflow-hidden min-w-0 max-w-full box-border ${
                           isHighlighted 

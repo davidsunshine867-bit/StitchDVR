@@ -28,6 +28,11 @@ import {
 } from "../searchUtils";
 import { Album, VideoFile } from "../types";
 import { thumbnailCache, formatDuration } from "../utils";
+import { useContextMenu } from "../context/ContextMenuContext";
+import {
+  getVideoAbsoluteOrRelativePath,
+  normalizeContextPathForDisplay,
+} from "../contextMenuTypes";
 
 interface HistoryPanelProps {
   onJumpToTimestamp?: (timestamp: number) => void;
@@ -53,6 +58,7 @@ export default function HistoryPanel({
   const [searchItems, setSearchItems] = useState<SearchHistoryItem[]>(() => getSearchHistory());
   const [loadingItemId, setLoadingItemId] = useState<string | null>(null);
   const [loadingActionType, setLoadingActionType] = useState<"single" | "album" | null>(null);
+  const { openContextMenu } = useContextMenu();
 
   // Listen for history updates
   useEffect(() => {
@@ -210,10 +216,39 @@ export default function HistoryPanel({
               const isLoadingThis = loadingItemId === item.id;
               const canOpenInAlbum = Boolean(onOpenInAlbum && (matchedAlbum || item.albumId || item.albumName));
 
+              const matchedVideo = loadedVideos.find(
+                (v) =>
+                  !(v as any).flagId &&
+                  (v.id === item.videoId ||
+                    (item.absolutePath &&
+                      v.absolutePath &&
+                      v.absolutePath.toLowerCase() === item.absolutePath.toLowerCase()) ||
+                    (v.name === item.videoName &&
+                      (!item.fileSize || v.size === item.fileSize)))
+              );
+              const fallbackPath =
+                item.absolutePath ||
+                (matchedVideo ? getVideoAbsoluteOrRelativePath(matchedVideo) : "") ||
+                (item.folderPath
+                  ? `${item.folderPath.replace(/[\\/]+$/, "")}\\${item.videoName}`
+                  : item.videoName);
+
               return (
                 <div
                   key={item.id}
                   onClick={() => void handleClickWatchItem(item)}
+                  onContextMenu={(e) => {
+                    openContextMenu(e, {
+                      type: "file",
+                      path: normalizeContextPathForDisplay(fallbackPath),
+                      name: item.videoName,
+                      mediaType: item.isPhoto ? "photo" : "video",
+                      video: matchedVideo,
+                      albumId: matchedAlbum?.id || item.albumId,
+                      sourceView: "history-panel",
+                      onPlayPrimary: () => void handleClickWatchItem(item),
+                    });
+                  }}
                   className={`group relative flex flex-col gap-1.5 p-2 rounded-xl border transition-all cursor-pointer text-left select-none overflow-hidden min-w-0 max-w-full ${
                     isLoadingThis
                       ? "bg-blue-950/30 border-blue-500/60"

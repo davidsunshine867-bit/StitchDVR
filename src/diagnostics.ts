@@ -19,6 +19,7 @@ import {
   getTargetFpsLabel,
 } from "./performanceSettings";
 import { formatEtaDuration, rifeExportQueue } from "./rifeExportQueue";
+import { getBookmarkDiagnosticsSummary } from "./bookmarksUtils";
 
 export type DiagnosticLevel = "INFO" | "WARN" | "ERROR" | "SUCCESS";
 
@@ -836,6 +837,22 @@ function formatRuntimeSnapshotSection(appContext?: AppInspectorContext): string 
     out += `- Real FPS Telemetry Overlay: ${perfSettings.showRealFps ? "Shown" : "Hidden"}\n\n`;
   } catch {
     // ignore snapshot formatting errors
+  }
+
+  try {
+    const bmStats = getBookmarkDiagnosticsSummary();
+    const catBreakdown = Object.entries(bmStats.byCategory)
+      .map(([cat, count]) => `${cat}=${count}`)
+      .join(", ");
+    out += `### BOOKMARKS SYSTEM STATE:\n`;
+    out += `- Total Bookmarks: ${bmStats.total} (Drives=${bmStats.drives}, Folders=${bmStats.folders}, Videos=${bmStats.videos}, Photos=${bmStats.photos})\n`;
+    out += `- Categories Defined: ${bmStats.categoriesCount} | Cached Offline/Unavailable Paths: ${bmStats.unavailableCount}\n`;
+    if (catBreakdown) {
+      out += `- Distribution by Category: ${catBreakdown}\n`;
+    }
+    out += `\n`;
+  } catch {
+    // ignore bookmark snapshot errors
   }
 
   out += `### RECENT INTERACTION LATENCY BENCHMARKS (Click -> Paint, latest ${recentClickBenchmarks.length}):\n`;

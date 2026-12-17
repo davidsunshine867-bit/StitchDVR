@@ -3279,6 +3279,24 @@ export default function UnifiedPlayer({
     };
   }, [isPlaying, isActive]);
 
+  // Anti-Throttle & Anti-Stall Keepalive Guard for Video Pipeline during Fullscreen / Minimal / Hidden Controls
+  useEffect(() => {
+    if (!isPlaying || !isActive) return;
+    const interval = setInterval(() => {
+      const activeEl = activeVideoIndex === 1 ? videoRef1.current : videoRef2.current;
+      if (!activeEl || !isPlayingRef.current) return;
+      if (activeEl.paused && !activeEl.ended && !scrubStateRef.current && !isWheelScrubbingActiveRef.current) {
+        activeEl.play().catch(() => {});
+      }
+      if (shouldAutoHideControlsRef.current || shouldHideCursorRef.current) {
+        if (activeEl.playbackRate !== playbackRateRef.current) {
+          activeEl.playbackRate = playbackRateRef.current;
+        }
+      }
+    }, 350);
+    return () => clearInterval(interval);
+  }, [isPlaying, isActive, activeVideoIndex]);
+
   useEffect(() => {
     safeLocalStorage.setItem("stitch_dvr_full_viewport", String(isFullViewport));
   }, [isFullViewport]);
