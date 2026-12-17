@@ -194,7 +194,6 @@ jobs:
           releaseName: 'Stitch DVR v__VERSION__'
           releaseBody: 'Automated release of Stitch DVR v__VERSION__. Existing installations will update automatically.'
           releaseDraft: false
-          
           prerelease: false
           
           uploadUpdaterJson: true
