@@ -1879,7 +1879,6 @@ async fn interpolate_clip_fps(
     let total_target_frames = ((input_count as f64) * ratio)
       .round()
       .max(input_count as f64) as u64;
-    let mux_fps = ((total_target_frames as f64) / (input_count as f64)) * source_fps;
 
     emit_interp_progress(
       &app_clone,
@@ -3277,24 +3276,12 @@ fn delete_filesystem_entry(path: String, move_to_recycle_bin: Option<bool>) -> R
     return send_to_windows_recycle_bin(p);
   }
 
-  if !use_recycle {
-    if p.is_dir() {
-      fs::remove_dir_all(p).map_err(|e| format!("Failed to delete folder: {e}"))?;
-    } else {
-      fs::remove_file(p).map_err(|e| format!("Failed to delete file: {e}"))?;
-    }
-    return Ok(());
+  if p.is_dir() {
+    fs::remove_dir_all(p).map_err(|e| format!("Failed to delete folder: {e}"))?;
+  } else {
+    fs::remove_file(p).map_err(|e| format!("Failed to delete file: {e}"))?;
   }
-
-  #[cfg(not(target_os = "windows"))]
-  {
-    if p.is_dir() {
-      fs::remove_dir_all(p).map_err(|e| format!("Failed to delete folder: {e}"))?;
-    } else {
-      fs::remove_file(p).map_err(|e| format!("Failed to delete file: {e}"))?;
-    }
-    Ok(())
-  }
+  Ok(())
 }
 
 #[tauri::command]
@@ -3624,7 +3611,6 @@ async fn export_rife_video(
     let total_target_frames = ((input_count as f64) * ratio)
       .round()
       .max(input_count as f64) as u64;
-    let mux_fps = ((total_target_frames as f64) / (input_count as f64)) * source_fps;
 
     emit_rife_export_progress(
       &app_clone,
