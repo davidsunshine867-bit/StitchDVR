@@ -1451,8 +1451,13 @@ export const pumpVideoThumbQueue = () => {
   const hasImmediate = videoThumbQueue.some((q) => q.priorityTier === 'immediate');
   const hasVisible = videoThumbQueue.some((q) => q.priorityTier === 'visible');
 
-  // Immediate hover previews bypass idle waits. Visible thumbnails wait cleanly during mouse movement when
-  // pauseVisibleDuringMouseMove is enabled, then burst immediately once the mouse is idle.
+  if (isPlaying && ThumbnailPrioritization.isFullscreenPriorityActive) {
+    scheduleVideoThumbPump(350);
+    return;
+  }
+
+  // Immediate hover previews bypass idle waits (outside active fullscreen playback). Visible thumbnails wait cleanly
+  // during mouse movement when pauseVisibleDuringMouseMove is enabled, then burst immediately once idle.
   if (!hasImmediate) {
     if (uiBusy) {
       scheduleVideoThumbPump(160);
@@ -1550,6 +1555,11 @@ const pumpPhotoThumbQueue = () => {
   const hasImmediate = photoThumbQueue.some((q) => q.priorityTier === 'immediate');
   const hasVisible = photoThumbQueue.some((q) => q.priorityTier === 'visible');
   const hasPriorityPhoto = hasImmediate || hasVisible;
+
+  if (ThumbnailPrioritization.isPlaying && ThumbnailPrioritization.isFullscreenPriorityActive) {
+    schedulePhotoThumbPump(350);
+    return;
+  }
 
   if (ThumbnailPrioritization.isScrubbing || (!hasPriorityPhoto && uiBusy)) {
     schedulePhotoThumbPump(140);
@@ -1783,9 +1793,9 @@ export const generateMultipleThumbsForFile = async (
       return remainingTargets.shift() || null;
     };
 
-    const scheduleNextSeek = () => {
+    const scheduleNextSeek = (customDelayMs?: number) => {
       if (isDone) return;
-      const delayMs = isUiBusy() ? 160 : (ThumbnailPrioritization.isPlaying ? 80 : 28);
+      const delayMs = customDelayMs ?? (isUiBusy() ? 160 : (ThumbnailPrioritization.isPlaying ? 260 : 28));
       yieldTimer = setTimeout(() => {
         if (!isDone) processNext();
       }, delayMs);
@@ -1798,8 +1808,12 @@ export const generateMultipleThumbsForFile = async (
         finish();
         return;
       }
-      if (isUiBusy()) {
-        scheduleNextSeek();
+      if (isUiBusy() || (ThumbnailPrioritization.isPlaying && ThumbnailPrioritization.isFullscreenPriorityActive)) {
+        scheduleNextSeek(350);
+        return;
+      }
+      if (ThumbnailPrioritization.isPlaying && (!getHoveredBlockIndex || getHoveredBlockIndex() === null)) {
+        scheduleNextSeek(280);
         return;
       }
 

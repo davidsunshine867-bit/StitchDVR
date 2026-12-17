@@ -135,6 +135,7 @@ import {
   applyMediaCorsForUrl,
   filmstripFailCountMap,
   wasLastFilmstripPreempted,
+  getRuntimeResourceSnapshot,
 } from "../utils";
 import { ThumbnailGeneratorModal } from "./ThumbnailGeneratorModal";
 import { DateTimeHudOverlay, OverlayBounds } from "./DateTimeHudOverlay";
@@ -3263,6 +3264,56 @@ export default function UnifiedPlayer({
     recoveries: 0,
     lastSummary: null as string | null,
   });
+  const playbackAnomalyStatsRef = useRef({
+    slowdowns: 0,
+    dropBursts: 0,
+    lastSummary: null as string | null,
+    lastWarnWallMs: 0,
+  });
+  const vfcMetricsRef = useRef<{
+    supported: boolean;
+    count: number;
+    lastFrameWallMs: number;
+    maxGapMs: number;
+  }>({
+    supported:
+      typeof HTMLVideoElement !== "undefined" &&
+      "requestVideoFrameCallback" in HTMLVideoElement.prototype,
+    count: 0,
+    lastFrameWallMs: 0,
+    maxGapMs: 0,
+  });
+  const playbackTelemetryRef = useRef<{
+    windowStartWallMs: number;
+    lastLoopWallMs: number;
+    rafCount: number;
+    rafMaxGapMs: number;
+    lastMediaTime: number;
+    lastTotalFrames: number | null;
+    lastDroppedFrames: number | null;
+    lastBufAhead: number | null;
+    playbackStartedWallMs: number;
+    lastLiveMetrics: {
+      rafFps: number;
+      rafMaxGapMs: number;
+      vfcFps: number | null;
+      vfcMaxGapMs: number | null;
+      decodedFps: number | null;
+      droppedPerSec: number | null;
+      playbackSpeedRatio: number | null;
+    } | null;
+  }>({
+    windowStartWallMs: 0,
+    lastLoopWallMs: 0,
+    rafCount: 0,
+    rafMaxGapMs: 0,
+    lastMediaTime: -1,
+    lastTotalFrames: null,
+    lastDroppedFrames: null,
+    lastBufAhead: null,
+    playbackStartedWallMs: 0,
+    lastLiveMetrics: null,
+  });
 
   useEffect(() => {
     const active = Boolean(
@@ -3334,6 +3385,53 @@ export default function UnifiedPlayer({
     };
   }, [isPlaying, isActive]);
 
+  // Attach requestVideoFrameCallback tracer on the active video element to verify actual presented compositor frames
+  useEffect(() => {
+    const isPhotoItem = activeVideo ? isPhoto(activeVideo.file as unknown as File) : true;
+    const el = activeVideoIndex === 1 ? videoRef1.current : videoRef2.current;
+    if (!isPlaying || !isActive || isPhotoItem || !el) return;
+    const anyEl = el as any;
+    if (typeof anyEl.requestVideoFrameCallback !== "function") {
+      vfcMetricsRef.current.supported = false;
+      return;
+    }
+    vfcMetricsRef.current.supported = true;
+    vfcMetricsRef.current.lastFrameWallMs = performance.now();
+    let cancelled = false;
+    let handle = 0;
+    const onFrame = (nowTs: number) => {
+      if (cancelled) return;
+      const m = vfcMetricsRef.current;
+      const now = nowTs || performance.now();
+      if (m.lastFrameWallMs > 0) {
+        const gap = now - m.lastFrameWallMs;
+        if (gap > m.maxGapMs) m.maxGapMs = gap;
+      }
+      m.lastFrameWallMs = now;
+      m.count += 1;
+      try {
+        handle = anyEl.requestVideoFrameCallback(onFrame);
+      } catch {
+        // ignore if element detached
+      }
+    };
+    try {
+      handle = anyEl.requestVideoFrameCallback(onFrame);
+    } catch {
+      // ignore
+    }
+    return () => {
+      cancelled = true;
+      if (handle && typeof anyEl.cancelVideoFrameCallback === "function") {
+        try {
+          anyEl.cancelVideoFrameCallback(handle);
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [isPlaying, isActive, activeVideoIndex, activeVideo?.id]);
+
   // Anti-Throttle & Anti-Stall Keepalive Guard for Video Pipeline during Fullscreen / Minimal / Hidden Controls
   useEffect(() => {
     if (!isPlaying || !isActive) return;
@@ -3350,7 +3448,11 @@ export default function UnifiedPlayer({
       ) {
         activeEl.play().catch(() => {});
       }
-      if (shouldAutoHideControlsRef.current || shouldHideCursorRef.current) {
+      if (
+        shouldAutoHideControlsRef.current ||
+        shouldHideCursorRef.current ||
+        isFullscreenPriorityRef.current
+      ) {
         if (activeEl.playbackRate !== playbackRateRef.current) {
           activeEl.playbackRate = playbackRateRef.current;
         }
@@ -3358,8 +3460,9 @@ export default function UnifiedPlayer({
         if (compositorKeepaliveRef.current) {
           tick = !tick;
           compositorKeepaliveRef.current.style.transform = tick
-            ? "translate3d(0.25px, 0px, 0px)"
+            ? "translate3d(1px, 0px, 0px)"
             : "translate3d(0px, 0px, 0px)";
+          compositorKeepaliveRef.current.style.opacity = tick ? "0.96" : "0.92";
         }
       }
     }, 350);
@@ -8448,6 +8551,16 @@ export default function UnifiedPlayer({
         stallCountSession: stallStatsRef.current.count,
         stallRecoveryCountSession: stallStatsRef.current.recoveries,
         lastStallSummary: stallStatsRef.current.lastSummary,
+        slowdownCountSession: playbackAnomalyStatsRef.current.slowdowns,
+        dropBurstCountSession: playbackAnomalyStatsRef.current.dropBursts,
+        lastAnomalySummary: playbackAnomalyStatsRef.current.lastSummary,
+        compositorKeepaliveActive: Boolean(compositorKeepaliveRef.current),
+        viewportSize: {
+          w: typeof window !== "undefined" ? window.innerWidth : 0,
+          h: typeof window !== "undefined" ? window.innerHeight : 0,
+          dpr: typeof window !== "undefined" ? (window.devicePixelRatio || 1) : 1,
+        },
+        liveMetrics: playbackTelemetryRef.current.lastLiveMetrics,
         video1: describeVideoElementMetrics(videoRef1.current),
         video2: describeVideoElementMetrics(videoRef2.current),
       };
@@ -8952,20 +9065,26 @@ export default function UnifiedPlayer({
   const playbackWatchdogRef = useRef<{
     videoId: string | null;
     lastMediaTime: number;
+    lastTotalFrames: number | null;
     lastProgressWallMs: number;
     stallStartWallMs: number;
     seekingStartWallMs: number;
     lastRecoveryWallMs: number;
     recoveryAttempts: number;
+    pendingRecoverySeekTarget: number | null;
+    recoverySeekIssuedWallMs: number;
     lastPausedGuardMs: number;
   }>({
     videoId: null,
     lastMediaTime: -1,
+    lastTotalFrames: null,
     lastProgressWallMs: 0,
     stallStartWallMs: 0,
     seekingStartWallMs: 0,
     lastRecoveryWallMs: 0,
     recoveryAttempts: 0,
+    pendingRecoverySeekTarget: null,
+    recoverySeekIssuedWallMs: 0,
     lastPausedGuardMs: 0,
   });
 
@@ -9394,29 +9513,152 @@ export default function UnifiedPlayer({
           reportAdvancedDiagnostic("WARN", "JUMP", `[PLAYBACK-REVERT-DETECTED] Playhead jumped backward by ${Math.round(lastDiagTimestampRef.current - curTs)}ms! From ${new Date(lastDiagTimestampRef.current).toLocaleTimeString()} -> ${new Date(curTs).toLocaleTimeString()}. Active item: "${curActiveVideo?.name}" (${curActiveVideo?.id}). Video1 time: ${videoRef1.current?.currentTime?.toFixed(2)}s, Video2 time: ${videoRef2.current?.currentTime?.toFixed(2)}s, ActiveIndex: ${curActiveVideoIndex}`);
         }
         lastDiagTimestampRef.current = curTs;
+      }
 
-        // 3. Periodic high-resolution telemetry tick (every 1000ms)
-        if (now - lastDiagTickTimeRef.current > 1000) {
-          lastDiagTickTimeRef.current = now;
+      // 3. Periodic 1000ms live frame-pacing, rAF/vFC & root-cause anomaly evaluation
+      const tm = playbackTelemetryRef.current;
+        if (tm.windowStartWallMs === 0) {
+          tm.windowStartWallMs = now;
+          tm.lastLoopWallMs = now;
+        }
+        const loopGapMs = tm.lastLoopWallMs > 0 ? now - tm.lastLoopWallMs : dt;
+        tm.lastLoopWallMs = now;
+        tm.rafCount += 1;
+        if (loopGapMs > tm.rafMaxGapMs) tm.rafMaxGapMs = loopGapMs;
+
+        if (now - tm.windowStartWallMs >= 1000) {
+          const winSec = Math.max(0.25, (now - tm.windowStartWallMs) / 1000);
           const el1 = videoRef1.current;
           const el2 = videoRef2.current;
           const m1 = describeVideoElementMetrics(el1);
           const m2 = describeVideoElementMetrics(el2);
-          const vis = typeof document !== "undefined" ? document.visibilityState : "?";
-          const focus = typeof document !== "undefined" && typeof document.hasFocus === "function" ? document.hasFocus() : true;
-          const pwr = getCachedPlaybackPowerPriorityStatus();
-          reportAdvancedDiagnostic(
-            "INFO",
-            "PLAYER",
-            `[PLAYBACK-TICK] Playhead: ${new Date(curTs).toLocaleTimeString()} (${curTs}ms). Active: "${curActiveVideo?.name}" (${curActiveVideo?.id}, isPhoto=${curActiveVideo ? isPhoto(curActiveVideo.file as any) : false}, dur=${curActiveVideo?.duration}s). Video1: [id=${el1?.dataset.videoId}, time=${el1?.currentTime?.toFixed(2)}s, paused=${el1?.paused}, state=${el1?.readyState}, net=${el1?.networkState}, buf=${m1?.bufferedAheadSec?.toFixed(2)}s, q=${m1?.totalFrames}/${m1?.droppedFrames}]. Video2: [id=${el2?.dataset.videoId}, time=${el2?.currentTime?.toFixed(2)}s, paused=${el2?.paused}, state=${el2?.readyState}, net=${el2?.networkState}, buf=${m2?.bufferedAheadSec?.toFixed(2)}s, q=${m2?.totalFrames}/${m2?.droppedFrames}]. ActiveIndex=${curActiveVideoIndex} | vis=${vis}, focus=${focus}, fsPrio=${isFullscreenPriorityRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}, cursorHidden=${shouldHideCursorRef.current}${pwr ? `, winPrio=${pwr.priorityClass}/ecoOff=${pwr.ecoQosDisabled}` : ""}`,
-          );
-        }
+          const activeMetrics = curActiveVideoIndex === 1 ? m1 : m2;
+          const activeRawEl = curActiveVideoIndex === 1 ? el1 : el2;
+          const isVideoPlayingNow =
+            isPlaying &&
+            Boolean(curActiveVideo) &&
+            !isPhoto(curActiveVideo!.file as any) &&
+            Boolean(activeRawEl) &&
+            !activeRawEl!.paused &&
+            !activeRawEl!.ended;
+
+          const rafFps = Math.round(tm.rafCount / winSec);
+          const rafMaxGapMs = Math.round(tm.rafMaxGapMs);
+          const vfcSnap = vfcMetricsRef.current;
+          const vfcFps = vfcSnap.supported ? Math.round((vfcSnap.count / winSec) * 10) / 10 : null;
+          const vfcMaxGapMs = vfcSnap.supported ? Math.round(vfcSnap.maxGapMs) : null;
+
+          let decodedFps: number | null = null;
+          let droppedPerSec: number | null = null;
+          let speedRatio: number | null = null;
+          let bufDeltaSec: number | null = null;
+
+          if (activeMetrics && isVideoPlayingNow) {
+            if (tm.playbackStartedWallMs === 0) tm.playbackStartedWallMs = now;
+            if (
+              tm.lastMediaTime >= 0 &&
+              activeMetrics.currentTime !== null &&
+              Math.abs(activeMetrics.currentTime - tm.lastMediaTime) < 3.0
+            ) {
+              const mediaDtSec = activeMetrics.currentTime - tm.lastMediaTime;
+              const expectedDtSec = winSec * Math.max(0.1, playbackRateRef.current || 1);
+              speedRatio = Math.max(0, mediaDtSec / expectedDtSec);
+            }
+            if (tm.lastTotalFrames !== null && activeMetrics.totalFrames !== null && activeMetrics.totalFrames >= tm.lastTotalFrames) {
+              decodedFps = Math.round(((activeMetrics.totalFrames - tm.lastTotalFrames) / winSec) * 10) / 10;
+            }
+            if (tm.lastDroppedFrames !== null && activeMetrics.droppedFrames !== null && activeMetrics.droppedFrames >= tm.lastDroppedFrames) {
+              droppedPerSec = activeMetrics.droppedFrames - tm.lastDroppedFrames;
+            }
+            if (tm.lastBufAhead !== null && activeMetrics.bufferedAheadSec !== null) {
+              bufDeltaSec = Math.round((activeMetrics.bufferedAheadSec - tm.lastBufAhead) * 100) / 100;
+            }
+            tm.lastMediaTime = activeMetrics.currentTime ?? -1;
+            tm.lastTotalFrames = activeMetrics.totalFrames ?? null;
+            tm.lastDroppedFrames = activeMetrics.droppedFrames ?? null;
+            tm.lastBufAhead = activeMetrics.bufferedAheadSec ?? null;
+          } else {
+            tm.playbackStartedWallMs = 0;
+            tm.lastMediaTime = -1;
+            tm.lastTotalFrames = null;
+            tm.lastDroppedFrames = null;
+            tm.lastBufAhead = null;
+          }
+
+          tm.lastLiveMetrics = {
+            rafFps,
+            rafMaxGapMs,
+            vfcFps,
+            vfcMaxGapMs,
+            decodedFps,
+            droppedPerSec,
+            playbackSpeedRatio: speedRatio !== null ? Math.round(speedRatio * 100) / 100 : null,
+          };
+
+          const settledPlayback = tm.playbackStartedWallMs > 0 && now - tm.playbackStartedWallMs >= 1500;
+          const anom = playbackAnomalyStatsRef.current;
+          if (
+            isVideoPlayingNow &&
+            settledPlayback &&
+            activeRawEl &&
+            !activeRawEl.seeking &&
+            !pendingJumpRef.current &&
+            now - lastJumpTimeRef.current >= 1500 &&
+            now - anom.lastWarnWallMs >= 2500
+          ) {
+            const isSlowdown = speedRatio !== null && speedRatio < 0.78 && activeRawEl.readyState >= 2;
+            const isDropBurst = droppedPerSec !== null && droppedPerSec >= 4;
+            const isRafStall = rafMaxGapMs >= 160;
+            const isVfcFreeze = vfcSnap.supported && vfcSnap.count === 0 && (speedRatio === null || speedRatio < 0.25);
+
+            if (isSlowdown || isDropBurst || isRafStall || isVfcFreeze) {
+              anom.lastWarnWallMs = now;
+              if (isSlowdown) anom.slowdowns += 1;
+              if (isDropBurst) anom.dropBursts += 1;
+              const kinds = [
+                isSlowdown ? "SLOWDOWN" : null,
+                isDropBurst ? "DROP-BURST" : null,
+                isRafStall ? "RAF-STALL" : null,
+                isVfcFreeze ? "VFC-FREEZE" : null,
+              ]
+                .filter(Boolean)
+                .join("+");
+              const resSnap = getRuntimeResourceSnapshot();
+              const vis = typeof document !== "undefined" ? document.visibilityState : "?";
+              const focus = typeof document !== "undefined" && typeof document.hasFocus === "function" ? document.hasFocus() : true;
+              const winDim = typeof window !== "undefined" ? `${window.innerWidth}x${window.innerHeight}@${(window.devicePixelRatio || 1).toFixed(2)}` : "?";
+              const detailStr = `[PLAYBACK-ANOMALY:${kinds}] "${curActiveVideo?.name}" t=${activeMetrics?.currentTime?.toFixed(2)}s | ratio=${speedRatio?.toFixed(2) ?? "?"}x, decFps=${decodedFps ?? "?"}, drop+=${droppedPerSec ?? "?"}, vfc=${vfcFps ?? "?"}fps(gap=${vfcMaxGapMs ?? "?"}ms), raf=${rafFps}Hz(gap=${rafMaxGapMs}ms) | ready=${activeRawEl.readyState}, net=${activeRawEl.networkState}, buf=${activeMetrics?.bufferedAheadSec?.toFixed(2)}s(d=${bufDeltaSec ?? "?"}s) | queues(vid=${resSnap.videoThumbQueueLen}/act=${resSnap.activeVideoThumbDecoders}, pho=${resSnap.photoThumbQueueLen}/act=${resSnap.activePhotoThumbDecoders}, fs=${resSnap.filmstripQueueLen}/act=${resSnap.activeFilmstripWorkers}) | fsPrio=${isFullscreenPriorityRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}, cursorHidden=${shouldHideCursorRef.current}, keepalive=${compositorKeepaliveRef.current ? "z19" : "none"}, vis=${vis}, focus=${focus}, win=${winDim}`;
+              anom.lastSummary = detailStr;
+              reportDiagnostic("WARN", "PERF", detailStr);
+            }
+          }
+
+          tm.windowStartWallMs = now;
+          tm.rafCount = 0;
+          tm.rafMaxGapMs = 0;
+          vfcMetricsRef.current.count = 0;
+          vfcMetricsRef.current.maxGapMs = 0;
+
+          if (isAdvancedDiagEnabled()) {
+            lastDiagTickTimeRef.current = now;
+            const vis = typeof document !== "undefined" ? document.visibilityState : "?";
+            const focus = typeof document !== "undefined" && typeof document.hasFocus === "function" ? document.hasFocus() : true;
+            const pwr = getCachedPlaybackPowerPriorityStatus();
+            reportAdvancedDiagnostic(
+              "INFO",
+              "PLAYER",
+              `[PLAYBACK-TICK] Playhead: ${new Date(curTs).toLocaleTimeString()} (${curTs}ms). Active: "${curActiveVideo?.name}" (${curActiveVideo?.id}, isPhoto=${curActiveVideo ? isPhoto(curActiveVideo.file as any) : false}, dur=${curActiveVideo?.duration}s). Video1: [id=${el1?.dataset.videoId}, time=${el1?.currentTime?.toFixed(2)}s, paused=${el1?.paused}, state=${el1?.readyState}, net=${el1?.networkState}, buf=${m1?.bufferedAheadSec?.toFixed(2)}s, q=${m1?.totalFrames}/${m1?.droppedFrames}]. Video2: [id=${el2?.dataset.videoId}, time=${el2?.currentTime?.toFixed(2)}s, paused=${el2?.paused}, state=${el2?.readyState}, net=${el2?.networkState}, buf=${m2?.bufferedAheadSec?.toFixed(2)}s, q=${m2?.totalFrames}/${m2?.droppedFrames}]. ActiveIndex=${curActiveVideoIndex} | raf=${rafFps}Hz(gap=${rafMaxGapMs}ms), vfc=${vfcFps ?? "?"}fps, dec=${decodedFps ?? "?"}fps, drop+=${droppedPerSec ?? "?"}, ratio=${speedRatio?.toFixed(2) ?? "?"}x | vis=${vis}, focus=${focus}, fsPrio=${isFullscreenPriorityRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}, cursorHidden=${shouldHideCursorRef.current}, keepalive=${compositorKeepaliveRef.current ? "z19" : "none"}${pwr ? `, winPrio=${pwr.priorityClass}/ecoOff=${pwr.ecoQosDisabled}` : ""}`,
+            );
+          }
       }
 
       if (!isPlaying || isWheelScrubbingActiveRef.current || scrubStateRef.current !== null) {
         playbackWatchdogRef.current.videoId = null;
+        playbackWatchdogRef.current.lastTotalFrames = null;
         playbackWatchdogRef.current.stallStartWallMs = 0;
         playbackWatchdogRef.current.recoveryAttempts = 0;
+        playbackWatchdogRef.current.pendingRecoverySeekTarget = null;
+        playbackWatchdogRef.current.recoverySeekIssuedWallMs = 0;
       }
 
       if (isWheelScrubbingActiveRef.current || scrubStateRef.current !== null) {
@@ -9513,21 +9755,22 @@ export default function UnifiedPlayer({
           }
         }
 
-        // Maintain subtle GPU compositor liveness in RAF when fullscreen controls/cursor are hidden
+        // Maintain subtle GPU compositor liveness in RAF when fullscreen or controls/cursor are hidden
         if (
           !isPhotoMode &&
           curActiveVideo &&
           activeEl &&
           !activeEl.paused &&
-          (shouldAutoHideControlsRef.current || shouldHideCursorRef.current) &&
+          (isFullscreenPriorityRef.current || shouldAutoHideControlsRef.current || shouldHideCursorRef.current) &&
           compositorKeepaliveRef.current &&
-          now - compositorTickRef.current.lastMs >= 250
+          now - compositorTickRef.current.lastMs >= 120
         ) {
           compositorTickRef.current.lastMs = now;
           compositorTickRef.current.flip = !compositorTickRef.current.flip;
           compositorKeepaliveRef.current.style.transform = compositorTickRef.current.flip
-            ? "translate3d(0.25px, 0px, 0px)"
+            ? "translate3d(1px, 0px, 0px)"
             : "translate3d(0px, 0px, 0px)";
+          compositorKeepaliveRef.current.style.opacity = compositorTickRef.current.flip ? "0.96" : "0.92";
         }
 
         if (
@@ -9542,6 +9785,14 @@ export default function UnifiedPlayer({
         ) {
           const wd = playbackWatchdogRef.current;
           const mediaT = Number.isFinite(activeEl.currentTime) ? activeEl.currentTime : 0;
+          let curTotalFrames: number | null = null;
+          try {
+            if (typeof activeEl.getVideoPlaybackQuality === "function") {
+              curTotalFrames = activeEl.getVideoPlaybackQuality()?.totalVideoFrames ?? null;
+            }
+          } catch {
+            // ignore
+          }
 
           if (activeEl.seeking) {
             if (wd.seekingStartWallMs === 0) {
@@ -9552,123 +9803,166 @@ export default function UnifiedPlayer({
           }
           const stuckSeekingMs = wd.seekingStartWallMs > 0 ? now - wd.seekingStartWallMs : 0;
 
-          // Only ignore active seeking briefly (<1400ms); if seeking stays wedged, do NOT deadlock watchdog recovery!
-          if (!activeEl.seeking || stuckSeekingMs >= 1400) {
+          // Only ignore active seeking briefly (<1800ms); if seeking stays wedged, do NOT deadlock watchdog recovery!
+          if (!activeEl.seeking || stuckSeekingMs >= 1800) {
             if (pendingSeekForActive && !activeEl.seeking) {
               pendingVideoSeekRef.current = null;
             }
 
-            // Active Playback Stall Watchdog & Automatic Pipeline Recovery (never wait for mouse movement)
+            // Expire stale recovery seek expectation after 8s so state never wedges
+            if (
+              wd.pendingRecoverySeekTarget !== null &&
+              wd.recoverySeekIssuedWallMs > 0 &&
+              now - wd.recoverySeekIssuedWallMs > 8000
+            ) {
+              wd.pendingRecoverySeekTarget = null;
+              wd.recoverySeekIssuedWallMs = 0;
+            }
+
+            // Active Playback Stall Watchdog & Automatic Pipeline Recovery (no pause/play frame-flush & no self-resetting seek loop)
             if (wd.videoId !== curActiveVideo.id) {
               wd.videoId = curActiveVideo.id;
               wd.lastMediaTime = mediaT;
+              wd.lastTotalFrames = curTotalFrames;
               wd.lastProgressWallMs = now;
               wd.stallStartWallMs = 0;
               wd.seekingStartWallMs = 0;
               wd.lastRecoveryWallMs = 0;
               wd.recoveryAttempts = 0;
-            } else if (Math.abs(mediaT - wd.lastMediaTime) > 0.002) {
-              if (wd.stallStartWallMs > 0) {
-                const recoveredMs = Math.round(now - wd.stallStartWallMs);
-                stallStatsRef.current.recoveries += 1;
-                reportAdvancedDiagnostic(
-                  "INFO",
-                  "PLAYER",
-                  `[PLAYBACK-STALL-RECOVERED] "${curActiveVideo.name}" resumed advancing after ${recoveredMs}ms (${wd.recoveryAttempts} recovery step(s)) at ${mediaT.toFixed(2)}s (ready=${activeEl.readyState}).`,
-                );
-              }
-              wd.lastMediaTime = mediaT;
-              wd.lastProgressWallMs = now;
-              wd.stallStartWallMs = 0;
-              wd.recoveryAttempts = 0;
-            } else if (
-              Number.isFinite(activeEl.duration) &&
-              activeEl.duration > 0 &&
-              mediaT < activeEl.duration - 0.12
-            ) {
-              if (wd.stallStartWallMs === 0) {
-                wd.stallStartWallMs = wd.lastProgressWallMs || now;
-              }
-              const stallDurationMs = now - wd.stallStartWallMs;
-              const stuckThresholdMs = activeEl.readyState <= 2 ? 1100 : 1500;
-              if (stallDurationMs >= stuckThresholdMs && now - wd.lastRecoveryWallMs >= 1800) {
-                wd.lastRecoveryWallMs = now;
-                if (wd.recoveryAttempts === 0) {
-                  stallStatsRef.current.count += 1;
+              wd.pendingRecoverySeekTarget = null;
+              wd.recoverySeekIssuedWallMs = 0;
+            } else {
+              const rawTimeMoved = Math.abs(mediaT - wd.lastMediaTime) > 0.002;
+              const waitingOnOwnRecoverySeek =
+                wd.pendingRecoverySeekTarget !== null &&
+                (activeEl.seeking ||
+                  activeEl.readyState < 3 ||
+                  (mediaT >= wd.pendingRecoverySeekTarget - 0.1 &&
+                    mediaT < wd.pendingRecoverySeekTarget + 0.15));
+
+              if (rawTimeMoved && !waitingOnOwnRecoverySeek) {
+                if (wd.stallStartWallMs > 0 && (now - wd.stallStartWallMs >= 450 || wd.recoveryAttempts > 0)) {
+                  const recoveredMs = Math.round(now - wd.stallStartWallMs);
+                  stallStatsRef.current.recoveries += 1;
+                  reportAdvancedDiagnostic(
+                    "INFO",
+                    "PLAYER",
+                    `[PLAYBACK-STALL-RECOVERED] "${curActiveVideo.name}" resumed advancing after ${recoveredMs}ms (${wd.recoveryAttempts} recovery step(s)) at ${mediaT.toFixed(2)}s (ready=${activeEl.readyState}).`,
+                  );
                 }
-                const attempt = ++wd.recoveryAttempts;
-                const m = describeVideoElementMetrics(activeEl);
-                const vis = typeof document !== "undefined" ? document.visibilityState : "?";
-                const focus = typeof document !== "undefined" && typeof document.hasFocus === "function" ? document.hasFocus() : true;
-                const summary = `attempt=#${attempt} stalledFor=${Math.round(stallDurationMs)}ms seekingFor=${Math.round(stuckSeekingMs)}ms at ${mediaT.toFixed(2)}s (ready=${activeEl.readyState}, seeking=${activeEl.seeking}, net=${activeEl.networkState}, bufAhead=${m?.bufferedAheadSec?.toFixed(2)}s, ranges=${m?.bufferedRanges}, vis=${vis}, focus=${focus}, cursorHidden=${shouldHideCursorRef.current})`;
-                stallStatsRef.current.lastSummary = summary;
-
-                reportAdvancedDiagnostic(
-                  "WARN",
-                  "BUFFER",
-                  `[PLAYBACK-STALL-DETECTED] "${curActiveVideo.name}": ${summary}. Triggering auto-recovery.`,
-                );
-
-                activeEl.preload = "auto";
-                activeEl.playbackRate = playbackRateRef.current;
-
-                if (attempt === 1 && !activeEl.seeking) {
-                  // Clean pause/play toggle wakes Chromium/WebView2 decoder without flushing MKV/HEVC decoded buffers
-                  watchdogBypassPauseUntilRef.current = now + 300;
-                  const targetVidId = curActiveVideo.id;
-                  activeEl.pause();
-                  window.setTimeout(() => {
-                    if (
-                      isPlayingRef.current &&
-                      activeEl.dataset.videoId === targetVidId &&
-                      !activeEl.ended
-                    ) {
-                      activeEl.playbackRate = playbackRateRef.current;
-                      activeEl.play().catch(() => {});
-                    }
-                  }, 18);
-                } else if (attempt <= 2 && stallDurationMs < 4000) {
-                  // Keyframe-tolerant small nudge if clean pause/play did not resume progress
-                  if (activeEl.readyState >= 1) {
-                    try {
-                      activeEl.currentTime = Math.min(activeEl.duration - 0.05, Math.max(0, mediaT + 0.08));
-                    } catch {
-                      // ignore seek errors
-                    }
+                wd.lastMediaTime = mediaT;
+                wd.lastTotalFrames = curTotalFrames;
+                wd.lastProgressWallMs = now;
+                wd.stallStartWallMs = 0;
+                wd.recoveryAttempts = 0;
+                wd.pendingRecoverySeekTarget = null;
+                wd.recoverySeekIssuedWallMs = 0;
+              } else if (
+                Number.isFinite(activeEl.duration) &&
+                activeEl.duration > 0 &&
+                mediaT < activeEl.duration - 0.15
+              ) {
+                // Keep synced to recovery seek target without resetting recoveryAttempts until genuine forward playback resumes
+                if (waitingOnOwnRecoverySeek && rawTimeMoved) {
+                  wd.lastMediaTime = mediaT;
+                }
+                const sinceLastProgressMs = wd.lastProgressWallMs > 0 ? now - wd.lastProgressWallMs : 0;
+                // Wait >= 400ms before treating identical 24fps timestamps across 144Hz ticks as a real stall
+                if (wd.stallStartWallMs === 0 && sinceLastProgressMs >= 400) {
+                  wd.stallStartWallMs = wd.lastProgressWallMs;
+                }
+                const stallDurationMs = wd.stallStartWallMs > 0 ? now - wd.stallStartWallMs : 0;
+                const framesStillDecoding =
+                  curTotalFrames !== null &&
+                  wd.lastTotalFrames !== null &&
+                  curTotalFrames > wd.lastTotalFrames;
+                if (curTotalFrames !== null && !waitingOnOwnRecoverySeek) {
+                  wd.lastTotalFrames = curTotalFrames;
+                }
+                const stuckThresholdMs = activeEl.readyState <= 2 ? 2000 : 2400;
+                if (
+                  stallDurationMs >= stuckThresholdMs &&
+                  now - wd.lastRecoveryWallMs >= 2400
+                ) {
+                  wd.lastRecoveryWallMs = now;
+                  if (wd.recoveryAttempts === 0) {
+                    stallStatsRef.current.count += 1;
                   }
-                  activeEl.play().catch(() => {});
-                } else if (stallDurationMs >= 4000 || attempt >= 3) {
-                  // Hard stream re-open at exact timestamp when byte-range pipeline or seeking is wedged
-                  const reloadUrl = activeEl.currentSrc || activeEl.src;
-                  if (reloadUrl) {
-                    pendingVideoSeekRef.current = {
-                      videoId: curActiveVideo.id,
-                      targetTime: mediaT,
-                      reqId: Date.now() + Math.random(),
-                      autoPlay: true,
-                      applied: false,
-                    };
-                    lastJumpTimeRef.current = now;
-                    const targetVidId = curActiveVideo.id;
-                    activeEl.addEventListener(
-                      "loadedmetadata",
-                      () => {
-                        if (activeEl.dataset.videoId !== targetVidId) return;
-                        if (mediaT > 0.05 && Number.isFinite(activeEl.duration) && mediaT < activeEl.duration) {
-                          activeEl.currentTime = mediaT;
-                        }
-                        activeEl.playbackRate = playbackRateRef.current;
-                        if (isPlayingRef.current) {
-                          activeEl.play().catch(() => {});
-                        }
-                      },
-                      { once: true },
-                    );
-                    activeEl.src = reloadUrl;
-                    activeEl.load();
-                    wd.stallStartWallMs = now;
-                    wd.seekingStartWallMs = 0;
-                    wd.recoveryAttempts = 0;
+                  const attempt = ++wd.recoveryAttempts;
+                  const m = describeVideoElementMetrics(activeEl);
+                  const vis = typeof document !== "undefined" ? document.visibilityState : "?";
+                  const focus = typeof document !== "undefined" && typeof document.hasFocus === "function" ? document.hasFocus() : true;
+                  const summary = `attempt=#${attempt} stalledFor=${Math.round(stallDurationMs)}ms seekingFor=${Math.round(stuckSeekingMs)}ms at ${mediaT.toFixed(2)}s (ready=${activeEl.readyState}, seeking=${activeEl.seeking}, net=${activeEl.networkState}, bufAhead=${m?.bufferedAheadSec?.toFixed(2)}s, ranges=${m?.bufferedRanges}, frames=${m?.totalFrames}/${m?.droppedFrames}, decoding=${framesStillDecoding}, vis=${vis}, focus=${focus}, cursorHidden=${shouldHideCursorRef.current})`;
+                  stallStatsRef.current.lastSummary = summary;
+
+                  reportAdvancedDiagnostic(
+                    "WARN",
+                    "BUFFER",
+                    `[PLAYBACK-STALL-DETECTED] "${curActiveVideo.name}": ${summary}. Triggering auto-recovery.`,
+                  );
+
+                  activeEl.preload = "auto";
+                  activeEl.playbackRate = playbackRateRef.current;
+
+                  if (attempt === 1 && !activeEl.seeking) {
+                    // Non-destructive wakeup: keep decoded buffer queue intact (NO pause() flush) & poke compositor layer
+                    if (compositorKeepaliveRef.current) {
+                      compositorTickRef.current.flip = !compositorTickRef.current.flip;
+                      compositorKeepaliveRef.current.style.transform = compositorTickRef.current.flip
+                        ? "translate3d(1px, 0px, 0px)"
+                        : "translate3d(0px, 0px, 0px)";
+                      compositorKeepaliveRef.current.style.opacity = compositorTickRef.current.flip ? "0.96" : "0.92";
+                    }
+                    activeEl.play().catch(() => {});
+                  } else if (attempt === 2 && stallDurationMs < 5500) {
+                    // Keyframe/GOP-tolerant nudge forward; track target so next tick does not reset attempt counter
+                    if (activeEl.readyState >= 1) {
+                      try {
+                        const seekTarget = Math.min(activeEl.duration - 0.05, Math.max(0, mediaT + 0.25));
+                        wd.pendingRecoverySeekTarget = seekTarget;
+                        wd.recoverySeekIssuedWallMs = now;
+                        activeEl.currentTime = seekTarget;
+                      } catch {
+                        // ignore seek errors
+                      }
+                    }
+                    activeEl.play().catch(() => {});
+                  } else if (stallDurationMs >= 5500 || attempt >= 3) {
+                    // Hard stream re-open at exact timestamp when byte-range pipeline or seeking is wedged
+                    const reloadUrl = activeEl.currentSrc || activeEl.src;
+                    if (reloadUrl) {
+                      pendingVideoSeekRef.current = {
+                        videoId: curActiveVideo.id,
+                        targetTime: mediaT,
+                        reqId: Date.now() + Math.random(),
+                        autoPlay: true,
+                        applied: false,
+                      };
+                      lastJumpTimeRef.current = now;
+                      const targetVidId = curActiveVideo.id;
+                      activeEl.addEventListener(
+                        "loadedmetadata",
+                        () => {
+                          if (activeEl.dataset.videoId !== targetVidId) return;
+                          if (mediaT > 0.05 && Number.isFinite(activeEl.duration) && mediaT < activeEl.duration) {
+                            activeEl.currentTime = mediaT;
+                          }
+                          activeEl.playbackRate = playbackRateRef.current;
+                          if (isPlayingRef.current) {
+                            activeEl.play().catch(() => {});
+                          }
+                        },
+                        { once: true },
+                      );
+                      activeEl.src = reloadUrl;
+                      activeEl.load();
+                      wd.stallStartWallMs = 0;
+                      wd.lastProgressWallMs = now;
+                      wd.seekingStartWallMs = 0;
+                      wd.recoveryAttempts = 0;
+                      wd.pendingRecoverySeekTarget = null;
+                      wd.recoverySeekIssuedWallMs = 0;
+                    }
                   }
                 }
               }
@@ -11602,7 +11896,10 @@ export default function UnifiedPlayer({
             natH,
             activeRot,
           );
-          const mediaTransform = `translate3d(${advancedZoom.panX}px, ${advancedZoom.panY}px, 0) scale(${advancedZoom.zoomX}, ${advancedZoom.zoomY}) rotate(${activeRot}deg)`;
+          const hasVideoVisualTransform = hasAnyZoomModification || activeRot !== 0;
+          const mediaTransform = hasVideoVisualTransform
+            ? `translate3d(${advancedZoom.panX}px, ${advancedZoom.panY}px, 0) scale(${advancedZoom.zoomX}, ${advancedZoom.zoomY}) rotate(${activeRot}deg)`
+            : undefined;
           const cssFilterFallbackActive =
             (!effectiveHwAccel || !webglAvailable || webglSurfaceBypassed) &&
             !isOriginalBypass &&
@@ -11623,7 +11920,7 @@ export default function UnifiedPlayer({
                 style={{
                   transform: mediaTransform,
                   clipPath: activeClipPath,
-                  backfaceVisibility: "hidden",
+                  backfaceVisibility: hasVideoVisualTransform ? "hidden" : undefined,
                   userSelect: "none",
                   WebkitUserSelect: "none",
                   filter: cssFilterFallbackActive
@@ -11648,12 +11945,12 @@ export default function UnifiedPlayer({
               >
                 <video
                   ref={assignVideoRef1}
-                  className={`absolute inset-0 w-full h-full object-contain select-none ${shouldHideCursor ? "cursor-none" : (hasAnyZoomModification ? "cursor-move" : "cursor-grab active:cursor-grabbing")} ${codecWarning ? "opacity-0" : ""}`}
+                  className={`absolute inset-0 w-full h-full object-contain select-none ${hasAnyZoomModification ? "cursor-move" : "cursor-grab active:cursor-grabbing"} ${codecWarning ? "opacity-0" : ""}`}
                   style={{
                     transform: mediaTransform,
                     clipPath: activeClipPath,
-                    willChange: isPlaying ? "transform" : undefined,
-                    backfaceVisibility: "hidden",
+                    willChange: hasVideoVisualTransform && isPlaying ? "transform" : undefined,
+                    backfaceVisibility: hasVideoVisualTransform ? "hidden" : undefined,
                     userSelect: "none",
                     WebkitUserSelect: "none",
                     filter: cssFilterFallbackActive
@@ -11690,12 +11987,12 @@ export default function UnifiedPlayer({
                 />
                 <video
                   ref={assignVideoRef2}
-                  className={`absolute inset-0 w-full h-full object-contain select-none ${shouldHideCursor ? "cursor-none" : (hasAnyZoomModification ? "cursor-move" : "cursor-grab active:cursor-grabbing")} ${codecWarning || missingFileError ? "opacity-0" : ""}`}
+                  className={`absolute inset-0 w-full h-full object-contain select-none ${hasAnyZoomModification ? "cursor-move" : "cursor-grab active:cursor-grabbing"} ${codecWarning || missingFileError ? "opacity-0" : ""}`}
                   style={{
                     transform: mediaTransform,
                     clipPath: activeClipPath,
-                    willChange: isPlaying ? "transform" : undefined,
-                    backfaceVisibility: "hidden",
+                    willChange: hasVideoVisualTransform && isPlaying ? "transform" : undefined,
+                    backfaceVisibility: hasVideoVisualTransform ? "hidden" : undefined,
                     userSelect: "none",
                     WebkitUserSelect: "none",
                     filter: cssFilterFallbackActive
@@ -11733,7 +12030,7 @@ export default function UnifiedPlayer({
               </div>
             )}
 
-            {/* 1x1 Compositor Keepalive Layer for Fullscreen Hidden-Controls WebView2 Presentation Stability */}
+            {/* Non-occluded 2x2 Compositor Keepalive Layer above video/canvas (zIndex: 19) to prevent DirectComposition MPO overlay stalls when controls/cursor auto-hide */}
             <div
               ref={compositorKeepaliveRef}
               aria-hidden="true"
@@ -11743,10 +12040,11 @@ export default function UnifiedPlayer({
                 left: 0,
                 width: "2px",
                 height: "2px",
-                backgroundColor: "rgba(255,255,255,0.005)",
-                willChange: "transform",
+                backgroundColor: "rgba(255,255,255,0.015)",
+                opacity: 0.96,
+                willChange: "transform, opacity",
                 pointerEvents: "none",
-                zIndex: 0,
+                zIndex: 19,
               }}
             />
 
