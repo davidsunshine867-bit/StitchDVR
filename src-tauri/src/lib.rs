@@ -976,15 +976,13 @@ fn apply_native_playback_power_state(active: bool, fullscreen: bool) -> Playback
     const PROCESS_POWER_THROTTLING_CURRENT_VERSION: u32 = 1;
     const PROCESS_POWER_THROTTLING_EXECUTION_SPEED: u32 = 0x1;
     const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x0000_8000;
-    const HIGH_PRIORITY_CLASS: u32 = 0x0000_0080;
 
-    let priority_flag = if active && fullscreen {
-      HIGH_PRIORITY_CLASS
-    } else {
-      ABOVE_NORMAL_PRIORITY_CLASS
-    };
+    // Keep host process above normal with EcoQoS disabled without exceeding or starving
+    // WebView2's child GPU/MediaFoundation decoder threads (which run at NORMAL priority).
+    let _ = fullscreen;
+    let priority_flag = ABOVE_NORMAL_PRIORITY_CLASS;
     let priority_label = if active && fullscreen {
-      "HIGH_PRIORITY_CLASS".to_string()
+      "ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)".to_string()
     } else {
       "ABOVE_NORMAL_PRIORITY_CLASS".to_string()
     };
@@ -1051,7 +1049,7 @@ fn get_playback_power_priority_status() -> PlaybackPowerPriorityStatus {
     fullscreen,
     priority_class: if cfg!(target_os = "windows") {
       if active && fullscreen {
-        "HIGH_PRIORITY_CLASS".to_string()
+        "ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)".to_string()
       } else {
         "ABOVE_NORMAL_PRIORITY_CLASS".to_string()
       }
@@ -1073,11 +1071,13 @@ fn apply_windows_webview2_gpu_flags() {
       return;
     }
     let mode = read_persisted_gpu_mode().unwrap_or_else(|| "auto".to_string());
-    let anti_throttle = "--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess";
+    let anti_throttle = "--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess,DirectCompositionPreferOverlays";
     let args = if mode == "software" {
       format!("--disable-gpu --disable-gpu-compositing {anti_throttle}")
     } else {
-      format!("--ignore-gpu-blocklist --use-angle=d3d11 --enable-gpu-rasterization --enable-zero-copy --enable-features=D3D11VideoDecoder,PlatformHEVCDecoderSupport,CanvasOopRasterization {anti_throttle}")
+      // Disable DirectComposition Video Overlays & zero-copy scanout so fullscreen hidden-HUD video stays
+      // on Chromium's stable standard D3D11 compositor swapchain instead of stalling in MPO overlay promotion.
+      format!("--ignore-gpu-blocklist --use-angle=d3d11 --enable-gpu-rasterization --disable-direct-composition-video-overlays --enable-features=D3D11VideoDecoder,PlatformHEVCDecoderSupport,CanvasOopRasterization {anti_throttle}")
     };
     unsafe {
       std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", args);

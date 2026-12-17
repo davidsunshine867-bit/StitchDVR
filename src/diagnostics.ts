@@ -90,6 +90,20 @@ export interface PlayerPlaybackDiagnosticsSnapshot {
   stallCountSession: number;
   stallRecoveryCountSession: number;
   lastStallSummary: string | null;
+  slowdownCountSession?: number;
+  dropBurstCountSession?: number;
+  lastAnomalySummary?: string | null;
+  compositorKeepaliveActive?: boolean;
+  viewportSize?: { w: number; h: number; dpr: number } | null;
+  liveMetrics?: {
+    rafFps: number;
+    rafMaxGapMs: number;
+    vfcFps: number | null;
+    vfcMaxGapMs: number | null;
+    decodedFps: number | null;
+    droppedPerSec: number | null;
+    playbackSpeedRatio: number | null;
+  } | null;
   video1: {
     videoId: string | null;
     currentTime: number | null;
@@ -789,10 +803,21 @@ function formatRuntimeSnapshotSection(appContext?: AppInspectorContext): string 
       if (!s) return `${label}=unmounted`;
       return `${label}[id=${s.videoId || "none"}, t=${s.currentTime?.toFixed(2) ?? "?"}/${s.duration?.toFixed(2) ?? "?"}s, paused=${s.paused}, ready=${s.readyState}, net=${s.networkState}, bufAhead=${s.bufferedAheadSec?.toFixed(2) ?? "?"}s, ranges=${s.bufferedRanges || "none"}, frames=${s.totalFrames ?? "?"}/drop=${s.droppedFrames ?? "?"}, rate=${s.playbackRate ?? "?"}]`;
     };
-    out += `- Live Media Engine: activeIdx=${playerSnap.activeVideoIndex}, clip="${playerSnap.activeClipName || "None"}", isPlaying=${playerSnap.isPlaying}, anyFS=${playerSnap.isAnyFullscreen}, fsPrio=${playerSnap.isFullscreenPriorityActive}, controlsHidden=${playerSnap.shouldAutoHideControls}, cursorHidden=${playerSnap.shouldHideCursor}, screenWakeLock=${playerSnap.wakeLockActive}, stalls=${playerSnap.stallCountSession}, recoveries=${playerSnap.stallRecoveryCountSession}\n`;
+    const vpStr = playerSnap.viewportSize
+      ? `${Math.round(playerSnap.viewportSize.w)}x${Math.round(playerSnap.viewportSize.h)}@${playerSnap.viewportSize.dpr.toFixed(2)}`
+      : "?";
+    const lm = playerSnap.liveMetrics;
+    const lmStr = lm
+      ? `raf=${lm.rafFps}Hz(maxGap=${Math.round(lm.rafMaxGapMs)}ms), vfc=${lm.vfcFps ?? "?"}fps(maxGap=${lm.vfcMaxGapMs !== null ? Math.round(lm.vfcMaxGapMs) : "?"}ms), decFps=${lm.decodedFps ?? "?"}, drop/s=${lm.droppedPerSec ?? "?"}, speedRatio=${lm.playbackSpeedRatio?.toFixed(2) ?? "?"}x`
+      : "n/a";
+    out += `- Live Media Engine: activeIdx=${playerSnap.activeVideoIndex}, clip="${playerSnap.activeClipName || "None"}", isPlaying=${playerSnap.isPlaying}, anyFS=${playerSnap.isAnyFullscreen}, fsPrio=${playerSnap.isFullscreenPriorityActive}, controlsHidden=${playerSnap.shouldAutoHideControls}, cursorHidden=${playerSnap.shouldHideCursor}, keepalive=${Boolean(playerSnap.compositorKeepaliveActive)}, viewport=${vpStr}, screenWakeLock=${playerSnap.wakeLockActive}, stalls=${playerSnap.stallCountSession}, recoveries=${playerSnap.stallRecoveryCountSession}, slowdowns=${playerSnap.slowdownCountSession ?? 0}, dropBursts=${playerSnap.dropBurstCountSession ?? 0}\n`;
+    out += `  -> Live Frame Pacing: ${lmStr}\n`;
     out += `  -> ${fmtEl("Video1", playerSnap.video1)} | ${fmtEl("Video2", playerSnap.video2)}\n`;
     if (playerSnap.lastStallSummary) {
       out += `  -> Last Stall Event: ${playerSnap.lastStallSummary}\n`;
+    }
+    if (playerSnap.lastAnomalySummary) {
+      out += `  -> Last Playback Anomaly: ${playerSnap.lastAnomalySummary}\n`;
     }
   }
   out += `- Caches: thumbnailCache=${resources.thumbnailCacheSize} (valid=${resources.validThumbnailCount}), filmstripCache=${resources.filmstripCacheSize} (valid=${resources.validFilmstripCount}), stageMap=${resources.thumbnailStageSize}, metadataCache=${resources.metadataCacheSize}\n`;
@@ -821,6 +846,9 @@ function formatRuntimeSnapshotSection(appContext?: AppInspectorContext): string 
       perfSettings.liquidFlowMethod === "rife" ? "RIFE (Vulkan)" : "Fast Optical Flow";
     out += `### LIQUIDFLOW MOTION ENGINE & RIFE EXPORT STATE:\n`;
     out += `- Environment: ${perfCaps?.environmentLabel || env.environmentLabel} | HW Accel: ${perfSettings.hardwareAccelerationMode.toUpperCase()} (${perfCaps?.hwAccelEffectiveStatus || "Pending probe"})\n`;
+    if (perfCaps?.webview2GpuArgsApplied) {
+      out += `- WebView2 GPU Flags: ${perfCaps.webview2GpuArgsApplied}\n`;
+    }
     if (perfCaps?.gpuCleanName || perfCaps?.gpuRenderer) {
       out += `- GPU Adapter: ${perfCaps.gpuCleanName || perfCaps.gpuRenderer}${perfCaps.gpuRenderer && perfCaps.gpuCleanName !== perfCaps.gpuRenderer ? ` (${perfCaps.gpuRenderer})` : ""}\n`;
     }

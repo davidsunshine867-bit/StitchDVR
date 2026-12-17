@@ -1,0 +1,1064 @@
+================================================================================
+ STITCH DVR - ADVANCED PERFORMANCE, CLICK LATENCY & PLAYBACK TRACE
+ Generated At : 2026-12-17T22:56:52.602Z (12/17/2026, 3:56:52 PM)
+ App Version  : V1.0.33
+ Log Buffer   : 269 Events captured (147.8 KB / 1.00 MB max)
+ Auto-Stopped : NO (Actively recording)
+ User Agent   : Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0
+================================================================================
+
+--------------------------------------------------------------------------------
+ 1. ACTIVE PLAYER CONTEXT, MEMORY & CACHE TELEMETRY
+--------------------------------------------------------------------------------
+Active Album Name        : Download
+Total Media Items        : 18
+Active Time Range        : 9/24/2024, 11:12:59 PM -> 12/17/2026, 11:59:59 PM (19536.78 hours total)
+Current Playhead Time    : 12/16/2026, 11:48:18 PM (1797490098838.6255)
+Active Playing Video ID  : Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549
+Active Search Query      : ""
+
+### LIVE RUNTIME, MEMORY, DOM & CACHE SNAPSHOT:
+- Current View Mode: settings
+- Active Album: Download
+- Loaded Videos (in active state): 18 (All Album Scope: 18)
+- Retained Album LRU Cache: 1 album(s), 18 retained VideoFile objects
+- Background Engine Paused: NO | Scanning Dirs: NO | Refiner Running: YES
+- Background Status Banner: Step 2P: Priority Thumbnail Generation - 34.3% complete - Time Remaining: 1m 1s
+- Input / Activity State: isPlaying=false, isScrubbing=false, isUiBusy=true, isMouseMoving=true (idleWait=376ms)
+- Window / Visibility State: visibilityState=visible, hidden=false, hasFocus=true, domFullscreen=false, appFullscreen=false, fullscreenPriorityActive=false, scrubBarMode=compact
+- OS Power / Priority Guard: supported=true, active=false, fullscreen=false, priorityClass=ABOVE_NORMAL_PRIORITY_CLASS, ecoQosDisabled=true, displayWakeLock=false
+- Live Media Engine: activeIdx=1, clip="Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv", isPlaying=false, anyFS=false, fsPrio=false, controlsHidden=true, cursorHidden=false, screenWakeLock=false, stalls=16, recoveries=50
+  -> Video1[id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, t=1335.93/2681.07s, paused=true, ready=4, net=1, bufAhead=2.82s, ranges=0.0-48.4s,1199.0-1338.8s,1375.2-1568.9s, frames=3505/drop=198, rate=1] | Video2[id=none, t=0.00/?s, paused=true, ready=0, net=0, bufAhead=0.00s, ranges=empty, frames=0/drop=0, rate=1]
+  -> Last Stall Event: attempt=#1 stalledFor=1104ms seekingFor=0ms at 1333.89s (ready=2, seeking=false, net=1, bufAhead=2.30s, ranges=0.0-48.4s,1199.0-1336.2s,1375.2-1568.9s, vis=visible, focus=true, cursorHidden=true)
+- Caches: thumbnailCache=4 (valid=4), filmstripCache=1 (valid=1), stageMap=2, metadataCache=125234
+- Queues & Workers: videoThumbQueue=10 (active=0), photoThumbQueue=0 (active=0), filmstripQueue=0 (active=0)
+- Prioritization Tracking: visibleVideos=0, userPriorityIds=0, activeVideoId=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549
+- DOM Footprint: 3117 total nodes | <video>=2 | <img>=4 | <canvas>=1
+- JS Heap Memory: 59.1 MB used / 90 MB allocated (limit 4192 MB)
+
+### LIQUIDFLOW MOTION ENGINE & RIFE EXPORT STATE:
+- Environment: Windows Desktop (.exe / WebView2) | HW Accel: HARDWARE (Hardware Accelerated (WebGL2 · NVIDIA GeForce / RTX))
+- GPU Adapter: NVIDIA GeForce RTX 3090 (ANGLE (NVIDIA, NVIDIA GeForce RTX 3090 (0x00002204) Direct3D11 vs_5_0 ps_5_0, D3D11))
+- LiquidFlow Enabled: NO | Method: Fast Optical Flow | Target: 60 FPS (60 Hz) | Display Hz: 144 Hz | GPU Index: 0
+- Playback Synthesis: Disabled (Native Playback) | Clip="Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv"
+- RIFE Video Export Status: None
+- Real FPS Telemetry Overlay: Hidden
+
+### BOOKMARKS SYSTEM STATE:
+- Total Bookmarks: 0 (Drives=0, Folders=0, Videos=0, Photos=0)
+- Categories Defined: 6 | Cached Offline/Unavailable Paths: 0
+
+### RECENT INTERACTION LATENCY BENCHMARKS (Click -> Paint, latest 21):
+  [1] [15:56:52.539] button ("Save TXT File") @ settings => paint=4.4ms (rAF=1.4ms, longTasks=0/0ms)
+  [2] [15:56:50.503] button ("System Diagnostics & Error Logs") @ settings => paint=209.2ms (rAF=22.8ms, longTasks=0/0ms)
+  [3] [15:56:50.442] button ("System Diagnostics & Error Logs") @ settings => paint=10.6ms (rAF=3.5ms, longTasks=0/0ms)
+  [4] [15:56:48.596] button ("Settings") @ player -> settings => paint=46ms (rAF=39.1ms, longTasks=0/0ms)
+       -> +1ms [UI] Switched view -> settings (from player)
+  [5] [15:56:48.549] button ("Settings") @ player => paint=7.4ms (rAF=1.9ms, longTasks=0/0ms)
+  [6] [15:56:47.459] video @ player => paint=6.7ms (rAF=1ms, longTasks=0/0ms)
+  [7] [15:56:47.367] video @ player => paint=8ms (rAF=1.3ms, longTasks=0/0ms)
+  [8] [15:56:47.305] video @ player => paint=9.8ms (rAF=1.1ms, longTasks=0/0ms)
+  [9] [15:56:47.238] video @ player => paint=12.9ms (rAF=5.3ms, longTasks=0/0ms)
+  [10] [15:54:17.150] video @ player => paint=21.3ms (rAF=4.9ms, longTasks=0/0ms)
+  [11] [15:54:17.079] video @ player => paint=6.3ms (rAF=2ms, longTasks=0/0ms)
+  [12] [15:54:17.018] video @ player => paint=11.3ms (rAF=4.4ms, longTasks=0/0ms)
+  [13] [15:54:16.953] video @ player => paint=6.8ms (rAF=1.4ms, longTasks=0/0ms)
+  [14] [15:54:16.588] button ("Play / Pause (Space)") @ player => paint=16.8ms (rAF=6.6ms, longTasks=0/0ms)
+  [15] [15:54:16.518] button ("Play / Pause (Space)") @ player => paint=11.6ms (rAF=4.5ms, longTasks=0/0ms)
+  [16] [15:54:14.353] video @ player => paint=153.7ms (rAF=3.3ms, longTasks=0/0ms)
+  [17] [15:54:13.803] button ("Player") @ settings -> player => paint=15.3ms (rAF=12.2ms, longTasks=0/0ms)
+       -> +1ms [UI] Switched view -> player (from settings)
+  [18] [15:54:13.725] button ("Player") @ settings => paint=11.7ms (rAF=4.8ms, longTasks=0/0ms)
+  [19] [15:54:12.901] window/non-element @ settings => paint=10.8ms (rAF=7.2ms, longTasks=0/0ms)
+  [20] [15:54:12.823] window/non-element @ settings => paint=11.7ms (rAF=3.9ms, longTasks=0/0ms)
+
+### RECENT MAIN-THREAD LONG TASKS (>=20ms, latest 4):
+  [1] [15:56:50.751] 178ms (unknown:main)
+  [2] [15:56:47.558] 56ms (unknown:main)
+  [3] [15:54:15.125] 54ms (unknown:main)
+  [4] [15:54:14.510] 146ms (unknown:main)
+
+--------------------------------------------------------------------------------
+ 2. CHRONOLOGICAL HIGH-RESOLUTION EVENT LOG (269 events)
+--------------------------------------------------------------------------------
+[00001] [15:54:12.092] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Clear all logged events") in [settings] took 10.4ms (rAF=7ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Clear all logged events\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 7,
+           "paintComplete": 10.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1776,
+           "nodesAfter": 1242,
+           "diff": -534,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 57
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 18
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00002] [15:54:12.835] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [settings] took 11.7ms (rAF=3.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 3.9,
+           "paintComplete": 11.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1244,
+           "nodesAfter": 1244,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 57.6
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 18
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00003] [15:54:12.911] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [settings] took 10.8ms (rAF=7.2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 7.2,
+           "paintComplete": 10.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1252,
+           "nodesAfter": 1113,
+           "diff": -139,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 57.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 18
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00004] [15:54:13.737] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Player") in [settings] took 11.7ms (rAF=4.8ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Player\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 4.8,
+           "paintComplete": 11.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1113,
+           "nodesAfter": 1113,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 58.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 18
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00005] [15:54:13.818] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Player") in [settings -> player] took 15.3ms (rAF=12.2ms, inBetween=1, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Player\")",
+         "view": "settings -> player",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 12.2,
+           "paintComplete": 15.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1113,
+           "nodesAfter": 978,
+           "diff": -135,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 58.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 18
+         },
+         "processesInBetween": [
+           "+1ms [UI] Switched view -> player (from settings)"
+         ],
+         "longTasksInWindow": []
+       }
+[00006] [15:54:14.506] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 153.7ms (rAF=3.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 3.3,
+           "paintComplete": 153.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 978,
+           "nodesAfter": 978,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 60.6
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 18
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00007] [15:54:14.510] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 146ms (unknown:main)
+       DATA: {
+         "durationMs": 146,
+         "startTime": 34023,
+         "attribution": "unknown:main"
+       }
+[00008] [15:54:15.121] [WARN   ] [ENGINE    ] videoThumb(visible, s1) Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv (243ms)
+       DATA: {
+         "durationMs": 243
+       }
+[00009] [15:54:15.125] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 54ms (unknown:main)
+       DATA: {
+         "durationMs": 54,
+         "startTime": 34729,
+         "attribution": "unknown:main"
+       }
+[00010] [15:54:15.197] [WARN   ] [ENGINE    ] videoThumb(visible, s1) Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv (318ms)
+       DATA: {
+         "durationMs": 318
+       }
+[00011] [15:54:15.407] [WARN   ] [ENGINE    ] videoThumb(visible, s1) Resident.Alien.S04E05.1080p.WEBRip.x264-BAE[EZTVx.to].mkv (275ms)
+       DATA: {
+         "durationMs": 275
+       }
+[00012] [15:54:15.531] [WARN   ] [ENGINE    ] videoThumb(visible, s1) Resident.Alien.S04E01.1080p.WEBRip.x264-BAE[EZTVx.to].mkv (333ms)
+       DATA: {
+         "durationMs": 333
+       }
+[00013] [15:54:16.529] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Play / Pause (Space)") in [player] took 11.6ms (rAF=4.5ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Play / Pause (Space)\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 1.2,
+           "nextFrame": 4.5,
+           "paintComplete": 11.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 946,
+           "nodesAfter": 946,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 4,
+           "heapUsedMB": 63.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 10,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4 -> 4",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 18
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00014] [15:54:16.595] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:18 PM (1797489978357.1167ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1215.49s, paused=false, state=4, net=1, buf=2.35s, q=396/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00015] [15:54:16.605] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Play / Pause (Space)") in [player] took 16.8ms (rAF=6.6ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Play / Pause (Space)\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.9,
+           "nextFrame": 6.6,
+           "paintComplete": 16.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 946,
+           "nodesAfter": 951,
+           "diff": 5,
+           "videosAfter": 2,
+           "imgsAfter": 4,
+           "heapUsedMB": 63.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 10,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4 -> 4",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 18
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00016] [15:54:16.651] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 42ms (0 recovery step(s)) at 1215.51s (ready=4).
+[00017] [15:54:16.960] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 6.8ms (rAF=1.4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 1.4,
+           "paintComplete": 6.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 951,
+           "nodesAfter": 951,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 4,
+           "heapUsedMB": 69.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 10,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4 -> 4",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 18
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00018] [15:54:17.029] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 11.3ms (rAF=4.4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 4.4,
+           "paintComplete": 11.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 951,
+           "nodesAfter": 951,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 4,
+           "heapUsedMB": 70.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 10,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4 -> 4",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 18
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00019] [15:54:17.085] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 6.3ms (rAF=2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 2,
+           "paintComplete": 6.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 951,
+           "nodesAfter": 951,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 4,
+           "heapUsedMB": 71.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 10,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4 -> 4",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 18
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00020] [15:54:17.171] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 21.3ms (rAF=4.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 4.9,
+           "paintComplete": 21.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 951,
+           "nodesAfter": 951,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 4,
+           "heapUsedMB": 72.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 10,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4 -> 4",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 18
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00021] [15:54:17.592] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:19 PM (1797489979374.5867ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1216.45s, paused=false, state=4, net=1, buf=2.39s, q=421/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00022] [15:54:18.592] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:20 PM (1797489980374.8306ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1217.45s, paused=false, state=4, net=1, buf=2.48s, q=445/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00023] [15:54:19.592] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:21 PM (1797489981374.9065ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1218.45s, paused=false, state=4, net=1, buf=2.48s, q=469/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00024] [15:54:20.592] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:22 PM (1797489982375.1326ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1219.45s, paused=false, state=4, net=1, buf=2.35s, q=493/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00025] [15:54:21.592] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:23 PM (1797489983375.3396ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1220.45s, paused=false, state=4, net=1, buf=2.51s, q=517/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00026] [15:54:22.593] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:24 PM (1797489984375.4487ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1221.45s, paused=false, state=4, net=1, buf=2.51s, q=541/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00027] [15:54:23.190] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 14ms (0 recovery step(s)) at 1222.05s (ready=4).
+[00028] [15:54:23.593] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:25 PM (1797489985375.6865ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1222.45s, paused=false, state=4, net=1, buf=2.51s, q=565/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00029] [15:54:24.593] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:26 PM (1797489986375.9487ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1223.45s, paused=false, state=4, net=1, buf=2.51s, q=589/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00030] [15:54:25.419] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 14ms (0 recovery step(s)) at 1224.28s (ready=4).
+[00031] [15:54:25.593] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:27 PM (1797489987376.2566ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1224.45s, paused=false, state=4, net=1, buf=2.56s, q=613/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00032] [15:54:26.593] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:28 PM (1797489988376.1216ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1225.45s, paused=false, state=4, net=1, buf=2.56s, q=637/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00033] [15:54:27.594] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:29 PM (1797489989376.3745ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1226.45s, paused=false, state=4, net=1, buf=2.39s, q=661/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00034] [15:54:28.594] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:30 PM (1797489990376.5105ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1227.45s, paused=false, state=4, net=1, buf=2.39s, q=685/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00035] [15:54:29.594] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:31 PM (1797489991376.6907ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1228.45s, paused=false, state=4, net=1, buf=2.40s, q=709/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00036] [15:54:30.594] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:32 PM (1797489992376.6135ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1229.45s, paused=false, state=4, net=1, buf=2.40s, q=733/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00037] [15:54:31.594] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:33 PM (1797489993377.0205ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1230.45s, paused=false, state=4, net=1, buf=2.40s, q=757/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00038] [15:54:32.171] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 14ms (0 recovery step(s)) at 1231.03s (ready=4).
+[00039] [15:54:32.595] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:34 PM (1797489994377.0996ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1231.45s, paused=false, state=4, net=1, buf=2.40s, q=781/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00040] [15:54:33.595] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:35 PM (1797489995377.4827ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1232.45s, paused=false, state=4, net=1, buf=2.41s, q=805/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00041] [15:54:34.595] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:36 PM (1797489996377.5295ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1233.45s, paused=false, state=4, net=1, buf=2.47s, q=829/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00042] [15:54:35.595] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:37 PM (1797489997377.7495ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1234.45s, paused=false, state=4, net=1, buf=2.48s, q=853/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00043] [15:54:36.595] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:38 PM (1797489998377.8535ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1235.45s, paused=false, state=4, net=1, buf=2.48s, q=877/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00044] [15:54:37.595] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:39 PM (1797489999378.0447ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1236.45s, paused=false, state=4, net=1, buf=2.48s, q=901/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00045] [15:54:38.595] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:40 PM (1797490000378.1755ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1237.45s, paused=false, state=4, net=1, buf=2.48s, q=924/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00046] [15:54:39.595] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:41 PM (1797490001378.3625ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1238.45s, paused=false, state=4, net=1, buf=2.48s, q=948/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00047] [15:54:40.188] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 14ms (0 recovery step(s)) at 1239.04s (ready=4).
+[00048] [15:54:40.596] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:42 PM (1797490002378.6516ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1239.45s, paused=false, state=4, net=1, buf=2.53s, q=972/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00049] [15:54:41.596] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:43 PM (1797490003379.0427ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1240.45s, paused=false, state=4, net=1, buf=2.53s, q=996/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00050] [15:54:41.970] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1240.83s, paused=false, ready=4, net=1, bufAhead=2.48s, ranges=0.0-48.4s,1199.0-1243.3s,1375.2-1472.0s, frames=1005/26, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00051] [15:54:42.596] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:44 PM (1797490004378.9397ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1241.45s, paused=false, state=4, net=1, buf=2.37s, q=1020/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00052] [15:54:43.596] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:45 PM (1797490005379.1956ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1242.45s, paused=false, state=4, net=1, buf=2.62s, q=1044/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00053] [15:54:44.596] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:46 PM (1797490006379.2366ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1243.45s, paused=false, state=4, net=1, buf=2.61s, q=1068/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00054] [15:54:45.596] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:47 PM (1797490007379.4976ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1244.45s, paused=false, state=4, net=1, buf=2.52s, q=1092/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00055] [15:54:46.597] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:48 PM (1797490008379.6016ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1245.45s, paused=false, state=4, net=1, buf=2.52s, q=1116/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00056] [15:54:47.597] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:49 PM (1797490009379.8196ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1246.45s, paused=false, state=4, net=1, buf=2.53s, q=1140/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00057] [15:54:48.597] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:50 PM (1797490010379.9956ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1247.45s, paused=false, state=4, net=1, buf=2.66s, q=1164/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00058] [15:54:49.597] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:51 PM (1797490011380.1816ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1248.45s, paused=false, state=4, net=1, buf=2.66s, q=1188/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00059] [15:54:50.597] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:52 PM (1797490012380.3486ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1249.45s, paused=false, state=4, net=1, buf=2.58s, q=1212/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00060] [15:54:51.598] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:53 PM (1797490013380.5986ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1250.45s, paused=false, state=4, net=1, buf=2.58s, q=1236/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00061] [15:54:52.598] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:54 PM (1797490014380.6797ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1251.45s, paused=false, state=4, net=1, buf=2.41s, q=1260/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00062] [15:54:53.598] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:55 PM (1797490015381.0256ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1252.45s, paused=false, state=4, net=1, buf=2.41s, q=1284/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00063] [15:54:54.598] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:56 PM (1797490016381.2236ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1253.45s, paused=false, state=4, net=1, buf=2.42s, q=1308/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00064] [15:54:55.598] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:57 PM (1797490017381.3486ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1254.45s, paused=false, state=4, net=1, buf=2.55s, q=1332/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00065] [15:54:56.598] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:58 PM (1797490018381.4775ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1255.46s, paused=false, state=4, net=1, buf=2.55s, q=1356/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00066] [15:54:57.599] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:46:59 PM (1797490019381.6396ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1256.46s, paused=false, state=4, net=1, buf=2.53s, q=1380/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00067] [15:54:58.272] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 14ms (0 recovery step(s)) at 1257.13s (ready=4).
+[00068] [15:54:58.599] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:00 PM (1797490020381.8005ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1257.46s, paused=false, state=4, net=1, buf=2.66s, q=1404/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00069] [15:54:59.599] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:01 PM (1797490021382.0146ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1258.46s, paused=false, state=4, net=1, buf=2.66s, q=1428/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00070] [15:55:00.599] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:02 PM (1797490022382.2107ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1259.46s, paused=false, state=4, net=1, buf=2.50s, q=1452/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00071] [15:55:01.231] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 14ms (0 recovery step(s)) at 1260.09s (ready=4).
+[00072] [15:55:01.599] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:03 PM (1797490023382.4475ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1260.46s, paused=false, state=4, net=1, buf=2.50s, q=1476/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00073] [15:55:02.600] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:04 PM (1797490024382.5327ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1261.46s, paused=false, state=4, net=1, buf=2.50s, q=1500/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00074] [15:55:03.600] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:05 PM (1797490025382.9575ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1262.46s, paused=false, state=4, net=1, buf=2.50s, q=1524/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00075] [15:55:04.600] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:06 PM (1797490026383.2356ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1263.46s, paused=false, state=4, net=1, buf=2.51s, q=1548/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00076] [15:55:05.600] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:07 PM (1797490027383.3516ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1264.46s, paused=false, state=4, net=1, buf=2.51s, q=1572/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00077] [15:55:06.600] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:08 PM (1797490028383.4756ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1265.46s, paused=false, state=4, net=2, buf=2.51s, q=1596/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00078] [15:55:06.673] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1265.53s, paused=false, ready=4, net=1, bufAhead=2.61s, ranges=0.0-48.4s,1199.0-1268.1s,1375.2-1496.3s, frames=1598/26, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00079] [15:55:07.600] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:09 PM (1797490029383.6106ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1266.46s, paused=false, state=4, net=1, buf=2.51s, q=1620/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00080] [15:55:08.600] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:10 PM (1797490030383.7947ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1267.46s, paused=false, state=4, net=1, buf=2.64s, q=1644/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00081] [15:55:09.601] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:11 PM (1797490031384.1816ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1268.46s, paused=false, state=4, net=1, buf=2.62s, q=1668/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00082] [15:55:10.612] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:12 PM (1797490032374.9077ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1269.47s, paused=false, state=4, net=1, buf=2.57s, q=1691/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00083] [15:55:11.610] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:13 PM (1797490033394.1726ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1270.47s, paused=false, state=4, net=1, buf=2.58s, q=1715/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00084] [15:55:12.608] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:14 PM (1797490034391.2476ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1271.46s, paused=false, state=4, net=1, buf=2.41s, q=1739/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00085] [15:55:13.609] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:15 PM (1797490035391.4255ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1272.47s, paused=false, state=4, net=1, buf=2.54s, q=1763/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00086] [15:55:14.609] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:16 PM (1797490036391.6726ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1273.47s, paused=false, state=4, net=1, buf=2.54s, q=1787/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00087] [15:55:15.609] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:17 PM (1797490037391.8137ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1274.47s, paused=false, state=4, net=1, buf=2.55s, q=1811/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00088] [15:55:16.609] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:18 PM (1797490038391.9785ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1275.47s, paused=false, state=4, net=1, buf=2.55s, q=1835/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00089] [15:55:17.609] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:19 PM (1797490039392.1067ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1276.47s, paused=false, state=4, net=1, buf=2.60s, q=1859/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00090] [15:55:18.609] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:20 PM (1797490040392.7585ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1277.47s, paused=false, state=4, net=1, buf=2.60s, q=1883/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00091] [15:55:18.727] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 14ms (0 recovery step(s)) at 1277.58s (ready=4).
+[00092] [15:55:19.609] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:21 PM (1797490041392.5315ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1278.47s, paused=false, state=4, net=1, buf=2.43s, q=1907/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00093] [15:55:20.610] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:22 PM (1797490042392.6987ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1279.47s, paused=false, state=4, net=1, buf=2.60s, q=1931/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00094] [15:55:21.610] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:23 PM (1797490043393.0396ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1280.47s, paused=false, state=4, net=1, buf=2.52s, q=1955/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00095] [15:55:22.610] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:24 PM (1797490044393.0186ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1281.47s, paused=false, state=4, net=1, buf=2.52s, q=1979/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00096] [15:55:23.611] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:25 PM (1797490045393.3477ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1282.47s, paused=false, state=4, net=1, buf=2.63s, q=2003/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00097] [15:55:24.610] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:26 PM (1797490046393.3677ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1283.47s, paused=false, state=4, net=1, buf=2.63s, q=2027/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00098] [15:55:25.478] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 14ms (0 recovery step(s)) at 1284.34s (ready=4).
+[00099] [15:55:25.611] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:27 PM (1797490047393.5486ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1284.47s, paused=false, state=4, net=1, buf=2.46s, q=2051/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00100] [15:55:26.611] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:28 PM (1797490048393.7585ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1285.47s, paused=false, state=4, net=1, buf=2.47s, q=2074/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00101] [15:55:27.611] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:29 PM (1797490049393.9065ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1286.47s, paused=false, state=4, net=1, buf=2.47s, q=2098/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00102] [15:55:27.729] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 14ms (0 recovery step(s)) at 1286.59s (ready=4).
+[00103] [15:55:28.611] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:30 PM (1797490050394.0625ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1287.47s, paused=false, state=4, net=1, buf=2.56s, q=2122/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00104] [15:55:29.611] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:31 PM (1797490051394.6035ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1288.47s, paused=false, state=4, net=1, buf=2.56s, q=2146/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00105] [15:55:30.611] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:32 PM (1797490052394.4036ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1289.47s, paused=false, state=4, net=1, buf=2.52s, q=2170/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00106] [15:55:31.612] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:33 PM (1797490053394.6765ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1290.47s, paused=false, state=4, net=1, buf=2.44s, q=2193/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00107] [15:55:32.612] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:34 PM (1797490054394.9475ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1291.47s, paused=false, state=4, net=1, buf=2.44s, q=2217/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00108] [15:55:33.612] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:35 PM (1797490055394.9617ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1292.47s, paused=false, state=4, net=1, buf=2.29s, q=2240/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00109] [15:55:34.473] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 14ms (0 recovery step(s)) at 1293.33s (ready=4).
+[00110] [15:55:34.612] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:36 PM (1797490056395.1187ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1293.47s, paused=false, state=4, net=1, buf=2.32s, q=2264/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00111] [15:55:34.991] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1293.85s, paused=false, ready=4, net=1, bufAhead=2.34s, ranges=0.0-48.4s,1199.0-1296.2s,1375.2-1520.5s, frames=2273/26, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00112] [15:55:35.613] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:37 PM (1797490057395.5217ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1294.47s, paused=false, state=4, net=1, buf=2.32s, q=2288/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00113] [15:55:36.612] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:38 PM (1797490058395.4836ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1295.47s, paused=false, state=4, net=1, buf=2.28s, q=2311/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00114] [15:55:36.716] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 14ms (0 recovery step(s)) at 1295.57s (ready=4).
+[00115] [15:55:37.613] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:39 PM (1797490059395.6516ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1296.47s, paused=false, state=4, net=1, buf=2.32s, q=2335/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00116] [15:55:38.613] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:40 PM (1797490060396.0356ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1297.47s, paused=false, state=4, net=1, buf=2.33s, q=2358/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00117] [15:55:39.613] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:41 PM (1797490061396.0166ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1298.47s, paused=false, state=4, net=1, buf=2.31s, q=2380/26]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00118] [15:55:40.135] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1298.99s, paused=false, ready=2, net=1, bufAhead=2.30s, ranges=0.0-48.4s,1199.0-1301.3s,1375.2-1520.5s, frames=2391/26, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00119] [15:55:40.613] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:41 PM (1797490061923.8687ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1298.99s, paused=false, state=2, net=1, buf=2.47s, q=2401/33]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00120] [15:55:40.724] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 590ms (0 recovery step(s)) at 1299.06s (ready=4).
+[00121] [15:55:40.739] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 14ms (0 recovery step(s)) at 1299.07s (ready=4).
+[00122] [15:55:40.812] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 55ms (0 recovery step(s)) at 1299.09s (ready=4).
+[00123] [15:55:41.613] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:42 PM (1797490062816.5637ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1299.89s, paused=false, state=4, net=1, buf=2.32s, q=2412/33]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00124] [15:55:42.614] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:43 PM (1797490063816.5925ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1300.89s, paused=false, state=4, net=1, buf=2.30s, q=2425/33]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00125] [15:55:43.614] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:44 PM (1797490064816.6997ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1301.89s, paused=false, state=4, net=1, buf=2.30s, q=2434/33]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00126] [15:55:44.197] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1302.47s, paused=false, ready=2, net=1, bufAhead=2.32s, ranges=0.0-48.4s,1199.0-1304.8s,1375.2-1520.5s, frames=2442/33, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00127] [15:55:44.614] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:45 PM (1797490065406.9575ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1302.47s, paused=false, state=2, net=1, buf=2.32s, q=2445/37]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00128] [15:55:45.301] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv": attempt=#1 stalledFor=1104ms seekingFor=0ms at 1302.47s (ready=2, seeking=false, net=1, bufAhead=2.32s, ranges=0.0-48.4s,1199.0-1304.8s,1375.2-1520.5s, vis=visible, focus=true, cursorHidden=true). Triggering auto-recovery.
+[00129] [15:55:45.303] [INFO   ] [BUFFER    ] [MEDIA-EVENT:PAUSE] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1302.54s, paused=true, ready=2, net=1, bufAhead=2.25s, ranges=0.0-48.4s,1199.0-1304.8s,1375.2-1520.5s, frames=2452/44, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00130] [15:55:45.310] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1302.54s, paused=false, ready=2, net=1, bufAhead=2.25s, ranges=0.0-48.4s,1199.0-1304.8s,1375.2-1520.5s, frames=2452/44, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00131] [15:55:45.315] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 1118ms (1 recovery step(s)) at 1302.54s (ready=2).
+[00132] [15:55:45.614] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:45 PM (1797490065474.8696ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1302.54s, paused=false, state=2, net=1, buf=2.25s, q=2456/48]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00133] [15:55:46.614] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:45 PM (1797490065474.8696ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1302.54s, paused=false, state=2, net=1, buf=2.25s, q=2467/59]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00134] [15:55:47.107] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv": attempt=#1 stalledFor=1792ms seekingFor=0ms at 1302.54s (ready=2, seeking=false, net=1, bufAhead=2.25s, ranges=0.0-48.4s,1199.0-1304.8s,1375.2-1520.5s, vis=visible, focus=true, cursorHidden=true). Triggering auto-recovery.
+[00135] [15:55:47.108] [INFO   ] [BUFFER    ] [MEDIA-EVENT:PAUSE] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1302.54s, paused=true, ready=2, net=1, bufAhead=2.25s, ranges=0.0-48.4s,1199.0-1304.8s,1375.2-1520.5s, frames=2470/62, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00136] [15:55:47.115] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1302.54s, paused=false, ready=2, net=1, bufAhead=2.25s, ranges=0.0-48.4s,1199.0-1304.8s,1375.2-1520.5s, frames=2470/62, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00137] [15:55:47.614] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:45 PM (1797490065474.8696ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1302.54s, paused=false, state=2, net=1, buf=2.25s, q=2476/68]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00138] [15:55:48.614] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:45 PM (1797490065474.8696ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1302.54s, paused=false, state=4, net=1, buf=2.63s, q=2487/72]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00139] [15:55:48.621] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 3306ms (1 recovery step(s)) at 1302.55s (ready=4).
+[00140] [15:55:48.684] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 56ms (0 recovery step(s)) at 1302.56s (ready=4).
+[00141] [15:55:49.615] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:46 PM (1797490066417.8687ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1303.49s, paused=false, state=4, net=1, buf=2.30s, q=2491/72]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00142] [15:55:49.719] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 14ms (0 recovery step(s)) at 1303.60s (ready=4).
+[00143] [15:55:50.615] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:47 PM (1797490067417.9465ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1304.49s, paused=false, state=4, net=1, buf=2.30s, q=2502/72]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00144] [15:55:51.615] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:48 PM (1797490068418.4585ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1305.49s, paused=false, state=4, net=1, buf=2.30s, q=2512/72]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00145] [15:55:51.941] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1305.82s, paused=false, ready=2, net=1, bufAhead=2.30s, ranges=0.0-48.4s,1199.0-1308.1s,1375.2-1520.5s, frames=2517/72, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00146] [15:55:52.615] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:48 PM (1797490068751.2537ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1305.82s, paused=false, state=2, net=1, buf=2.30s, q=2522/78]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00147] [15:55:53.046] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv": attempt=#1 stalledFor=1104ms seekingFor=0ms at 1305.82s (ready=2, seeking=false, net=1, bufAhead=2.30s, ranges=0.0-48.4s,1199.0-1308.1s,1375.2-1520.5s, vis=visible, focus=true, cursorHidden=true). Triggering auto-recovery.
+[00148] [15:55:53.048] [INFO   ] [BUFFER    ] [MEDIA-EVENT:PAUSE] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1305.88s, paused=true, ready=2, net=1, bufAhead=2.23s, ranges=0.0-48.4s,1199.0-1308.1s,1375.2-1520.5s, frames=2526/82, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00149] [15:55:53.054] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1305.88s, paused=false, ready=2, net=1, bufAhead=2.23s, ranges=0.0-48.4s,1199.0-1308.1s,1375.2-1520.5s, frames=2526/82, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00150] [15:55:53.060] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 1118ms (1 recovery step(s)) at 1305.88s (ready=2).
+[00151] [15:55:53.615] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:48 PM (1797490068814.8696ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1305.88s, paused=false, state=2, net=1, buf=2.23s, q=2532/88]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00152] [15:55:54.615] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:48 PM (1797490068814.8696ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1305.88s, paused=false, state=2, net=1, buf=2.23s, q=2542/98]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00153] [15:55:54.851] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv": attempt=#1 stalledFor=1792ms seekingFor=0ms at 1305.88s (ready=2, seeking=false, net=1, bufAhead=2.23s, ranges=0.0-48.4s,1199.0-1308.1s,1375.2-1520.5s, vis=visible, focus=true, cursorHidden=true). Triggering auto-recovery.
+[00154] [15:55:54.854] [INFO   ] [BUFFER    ] [MEDIA-EVENT:PAUSE] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1305.88s, paused=true, ready=2, net=1, bufAhead=2.23s, ranges=0.0-48.4s,1199.0-1308.1s,1375.2-1520.5s, frames=2544/100, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00155] [15:55:54.860] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1305.88s, paused=false, ready=2, net=1, bufAhead=2.23s, ranges=0.0-48.4s,1199.0-1308.1s,1375.2-1520.5s, frames=2544/100, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00156] [15:55:55.616] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:48 PM (1797490068814.8696ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1305.88s, paused=false, state=2, net=1, buf=2.23s, q=2552/108]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00157] [15:55:56.623] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:48 PM (1797490068814.8696ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1305.88s, paused=false, state=2, net=1, buf=2.41s, q=2562/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00158] [15:55:56.657] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv": attempt=#2 stalledFor=3598ms seekingFor=0ms at 1305.88s (ready=2, seeking=false, net=1, bufAhead=2.41s, ranges=0.0-48.4s,1199.0-1308.3s,1375.2-1520.5s, vis=visible, focus=true, cursorHidden=true). Triggering auto-recovery.
+[00159] [15:55:56.662] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1305.96s, paused=false, ready=1, net=1, bufAhead=2.33s, ranges=0.0-48.4s,1199.0-1308.3s,1375.2-1520.5s, frames=2562/116, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00160] [15:55:57.623] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:48 PM (1797490068894.8687ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1305.96s, paused=false, state=1, net=1, buf=2.33s, q=2570/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00161] [15:55:58.067] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 5008ms (2 recovery step(s)) at 1305.96s (ready=1).
+[00162] [15:55:58.630] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:48 PM (1797490068894.8687ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1305.96s, paused=false, state=1, net=1, buf=2.33s, q=2579/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00163] [15:55:59.172] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv": attempt=#1 stalledFor=1104ms seekingFor=2508ms at 1305.96s (ready=1, seeking=true, net=1, bufAhead=2.33s, ranges=0.0-48.4s,1199.0-1308.3s,1375.2-1520.5s, vis=visible, focus=true, cursorHidden=true). Triggering auto-recovery.
+[00164] [15:55:59.179] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 1111ms (1 recovery step(s)) at 1306.04s (ready=1).
+[00165] [15:55:59.630] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:48 PM (1797490068974.8677ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1306.04s, paused=false, state=1, net=1, buf=2.25s, q=2587/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00166] [15:56:00.630] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:48 PM (1797490068974.8677ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1306.04s, paused=false, state=1, net=1, buf=2.25s, q=2595/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00167] [15:56:00.977] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv": attempt=#1 stalledFor=1799ms seekingFor=4313ms at 1306.04s (ready=1, seeking=true, net=1, bufAhead=2.25s, ranges=0.0-48.4s,1199.0-1308.3s,1375.2-1520.5s, vis=visible, focus=true, cursorHidden=true). Triggering auto-recovery.
+[00168] [15:56:00.984] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 1806ms (1 recovery step(s)) at 1306.12s (ready=1).
+[00169] [15:56:01.630] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:49 PM (1797490069054.8677ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1306.12s, paused=false, state=1, net=1, buf=2.23s, q=2603/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00170] [15:56:02.631] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:49 PM (1797490069054.8677ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1306.12s, paused=false, state=1, net=1, buf=2.23s, q=2611/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00171] [15:56:02.783] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv": attempt=#1 stalledFor=1799ms seekingFor=6119ms at 1306.12s (ready=1, seeking=true, net=1, bufAhead=2.23s, ranges=0.0-48.4s,1199.0-1308.4s,1375.2-1520.5s, vis=visible, focus=true, cursorHidden=true). Triggering auto-recovery.
+[00172] [15:56:02.790] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 1806ms (1 recovery step(s)) at 1306.20s (ready=1).
+[00173] [15:56:03.631] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:49 PM (1797490069134.8667ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1306.20s, paused=false, state=1, net=1, buf=2.24s, q=2619/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00174] [15:56:04.589] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv": attempt=#1 stalledFor=1799ms seekingFor=7925ms at 1306.20s (ready=1, seeking=true, net=1, bufAhead=2.24s, ranges=0.0-48.4s,1199.0-1308.4s,1375.2-1520.5s, vis=visible, focus=true, cursorHidden=true). Triggering auto-recovery.
+[00175] [15:56:04.596] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 1806ms (1 recovery step(s)) at 1306.28s (ready=1).
+[00176] [15:56:04.631] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:49 PM (1797490069214.8667ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1306.28s, paused=false, state=1, net=1, buf=2.24s, q=2627/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00177] [15:56:05.631] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:49 PM (1797490069214.8667ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1306.28s, paused=false, state=1, net=1, buf=2.24s, q=2636/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00178] [15:56:06.395] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv": attempt=#1 stalledFor=1799ms seekingFor=9731ms at 1306.28s (ready=1, seeking=true, net=1, bufAhead=2.24s, ranges=0.0-48.4s,1199.0-1308.5s,1375.2-1520.5s, vis=visible, focus=true, cursorHidden=true). Triggering auto-recovery.
+[00179] [15:56:06.402] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 1806ms (1 recovery step(s)) at 1306.36s (ready=1).
+[00180] [15:56:06.631] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:49 PM (1797490069294.8657ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1306.36s, paused=false, state=1, net=1, buf=2.25s, q=2642/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00181] [15:56:07.631] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:49 PM (1797490069294.8657ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1306.36s, paused=false, state=1, net=1, buf=2.25s, q=2650/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00182] [15:56:08.201] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv": attempt=#1 stalledFor=1799ms seekingFor=11537ms at 1306.36s (ready=1, seeking=true, net=1, bufAhead=2.25s, ranges=0.0-48.4s,1199.0-1308.6s,1375.2-1520.5s, vis=visible, focus=true, cursorHidden=true). Triggering auto-recovery.
+[00183] [15:56:08.208] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 1806ms (1 recovery step(s)) at 1306.44s (ready=1).
+[00184] [15:56:08.324] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1306.44s, paused=false, ready=1, net=1, bufAhead=2.23s, ranges=0.0-48.4s,1199.0-1308.7s,1375.2-1544.7s, frames=2654/116, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00185] [15:56:08.632] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:49 PM (1797490069374.8645ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1306.44s, paused=false, state=1, net=1, buf=2.23s, q=2658/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00186] [15:56:09.632] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:49 PM (1797490069374.8645ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1306.44s, paused=false, state=1, net=1, buf=2.23s, q=2665/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00187] [15:56:10.007] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv": attempt=#1 stalledFor=1799ms seekingFor=13343ms at 1306.44s (ready=1, seeking=true, net=1, bufAhead=2.23s, ranges=0.0-48.4s,1199.0-1308.7s,1375.2-1544.7s, vis=visible, focus=true, cursorHidden=true). Triggering auto-recovery.
+[00188] [15:56:10.014] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 1806ms (1 recovery step(s)) at 1306.52s (ready=1).
+[00189] [15:56:10.632] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:49 PM (1797490069454.8645ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1306.52s, paused=false, state=1, net=1, buf=2.24s, q=2672/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00190] [15:56:11.632] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:49 PM (1797490069454.8645ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1306.52s, paused=false, state=1, net=1, buf=2.24s, q=2679/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00191] [15:56:11.813] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv": attempt=#1 stalledFor=1799ms seekingFor=15149ms at 1306.52s (ready=1, seeking=true, net=1, bufAhead=2.24s, ranges=0.0-48.4s,1199.0-1308.8s,1375.2-1544.7s, vis=visible, focus=true, cursorHidden=true). Triggering auto-recovery.
+[00192] [15:56:11.820] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 1806ms (1 recovery step(s)) at 1306.60s (ready=1).
+[00193] [15:56:12.633] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:49 PM (1797490069534.8635ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1306.60s, paused=false, state=1, net=1, buf=2.24s, q=2686/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00194] [15:56:13.313] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 1493ms (0 recovery step(s)) at 1306.61s (ready=4).
+[00195] [15:56:13.633] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:49 PM (1797490069554.8635ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1306.62s, paused=false, state=4, net=1, buf=2.84s, q=2771/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00196] [15:56:13.966] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 639ms (0 recovery step(s)) at 1306.63s (ready=4).
+[00197] [15:56:14.633] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:50 PM (1797490070221.0496ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1307.29s, paused=false, state=4, net=1, buf=2.51s, q=2780/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00198] [15:56:15.634] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:51 PM (1797490071221.2256ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1308.30s, paused=false, state=4, net=1, buf=2.51s, q=2804/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00199] [15:56:16.633] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:52 PM (1797490072221.3816ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1309.29s, paused=false, state=4, net=1, buf=2.51s, q=2828/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00200] [15:56:17.633] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:53 PM (1797490073221.8196ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1310.30s, paused=false, state=4, net=1, buf=2.51s, q=2852/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00201] [15:56:18.633] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:54 PM (1797490074222.0537ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1311.30s, paused=false, state=4, net=1, buf=2.62s, q=2876/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00202] [15:56:19.634] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:55 PM (1797490075222.4746ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1312.30s, paused=false, state=4, net=1, buf=2.63s, q=2900/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00203] [15:56:19.849] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 14ms (0 recovery step(s)) at 1312.51s (ready=4).
+[00204] [15:56:20.634] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:56 PM (1797490076221.8367ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1313.30s, paused=false, state=4, net=1, buf=2.46s, q=2924/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00205] [15:56:21.634] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:57 PM (1797490077222.0815ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1314.30s, paused=false, state=4, net=1, buf=2.46s, q=2948/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00206] [15:56:22.634] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:58 PM (1797490078222.7207ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1315.30s, paused=false, state=4, net=1, buf=2.46s, q=2972/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00207] [15:56:23.634] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:47:59 PM (1797490079222.9297ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1316.30s, paused=false, state=4, net=1, buf=2.46s, q=2995/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00208] [15:56:24.635] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:00 PM (1797490080223.0857ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1317.30s, paused=false, state=4, net=1, buf=2.47s, q=3019/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00209] [15:56:25.635] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:01 PM (1797490081223.0857ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1318.30s, paused=false, state=4, net=1, buf=2.30s, q=3043/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00210] [15:56:26.635] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:02 PM (1797490082223.1975ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1319.30s, paused=false, state=4, net=1, buf=2.30s, q=3065/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00211] [15:56:27.635] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:03 PM (1797490083223.3577ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1320.30s, paused=false, state=4, net=1, buf=2.30s, q=3089/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00212] [15:56:28.635] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:04 PM (1797490084223.7395ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1321.30s, paused=false, state=4, net=1, buf=2.31s, q=3112/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00213] [15:56:29.635] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:05 PM (1797490085223.7595ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1322.30s, paused=false, state=4, net=1, buf=2.31s, q=3134/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00214] [15:56:30.636] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:06 PM (1797490086223.9116ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1323.30s, paused=false, state=4, net=1, buf=2.29s, q=3154/116]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00215] [15:56:30.795] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1323.46s, paused=false, ready=2, net=1, bufAhead=2.30s, ranges=0.0-48.4s,1199.0-1325.8s,1375.2-1544.7s, frames=3157/116, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00216] [15:56:31.392] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 597ms (0 recovery step(s)) at 1323.53s (ready=4).
+[00217] [15:56:31.462] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 56ms (0 recovery step(s)) at 1323.54s (ready=4).
+[00218] [15:56:31.636] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:06 PM (1797490086644.0356ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1323.72s, paused=false, state=4, net=1, buf=2.30s, q=3174/125]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00219] [15:56:32.636] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:07 PM (1797490087644.3137ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1324.72s, paused=false, state=4, net=1, buf=2.30s, q=3189/125]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00220] [15:56:33.636] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:08 PM (1797490088644.6865ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1325.72s, paused=false, state=4, net=1, buf=2.30s, q=3208/125]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00221] [15:56:34.636] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:09 PM (1797490089644.6006ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1326.72s, paused=false, state=4, net=1, buf=2.31s, q=3226/125]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00222] [15:56:34.851] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1326.93s, paused=false, ready=2, net=1, bufAhead=2.30s, ranges=0.0-48.4s,1199.0-1329.2s,1375.2-1544.7s, frames=3229/125, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00223] [15:56:35.636] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:09 PM (1797490089866.2407ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1326.93s, paused=false, state=2, net=1, buf=2.30s, q=3244/141]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00224] [15:56:35.956] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv": attempt=#1 stalledFor=1104ms seekingFor=0ms at 1326.93s (ready=2, seeking=false, net=1, bufAhead=2.56s, ranges=0.0-48.4s,1199.0-1329.5s,1375.2-1544.7s, vis=visible, focus=true, cursorHidden=true). Triggering auto-recovery.
+[00225] [15:56:35.958] [INFO   ] [BUFFER    ] [MEDIA-EVENT:PAUSE] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1327.00s, paused=true, ready=2, net=1, bufAhead=2.49s, ranges=0.0-48.4s,1199.0-1329.5s,1375.2-1544.7s, frames=3249/146, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00226] [15:56:35.964] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1327.00s, paused=false, ready=2, net=1, bufAhead=2.49s, ranges=0.0-48.4s,1199.0-1329.5s,1375.2-1544.7s, frames=3249/146, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00227] [15:56:35.970] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 1118ms (1 recovery step(s)) at 1327.00s (ready=2).
+[00228] [15:56:36.252] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 278ms (0 recovery step(s)) at 1327.01s (ready=4).
+[00229] [15:56:36.306] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 28ms (0 recovery step(s)) at 1327.02s (ready=4).
+[00230] [15:56:36.321] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 28ms (0 recovery step(s)) at 1327.02s (ready=4).
+[00231] [15:56:36.637] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:10 PM (1797490090265.0056ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1327.34s, paused=false, state=4, net=1, buf=2.47s, q=3259/146]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00232] [15:56:37.637] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:11 PM (1797490091265.1245ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1328.34s, paused=false, state=4, net=1, buf=2.31s, q=3275/146]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00233] [15:56:38.637] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:12 PM (1797490092265.4446ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1329.34s, paused=false, state=4, net=1, buf=2.31s, q=3293/146]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00234] [15:56:39.637] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:13 PM (1797490093265.8057ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1330.34s, paused=false, state=4, net=1, buf=2.29s, q=3310/146]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00235] [15:56:39.723] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1330.42s, paused=false, ready=2, net=1, bufAhead=2.29s, ranges=0.0-48.4s,1199.0-1332.7s,1375.2-1544.7s, frames=3311/146, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00236] [15:56:40.637] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:13 PM (1797490093356.8787ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1330.42s, paused=false, state=2, net=1, buf=2.29s, q=3327/163]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00237] [15:56:40.825] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv": attempt=#1 stalledFor=1104ms seekingFor=0ms at 1330.42s (ready=2, seeking=false, net=1, bufAhead=2.29s, ranges=0.0-48.4s,1199.0-1332.7s,1375.2-1544.7s, vis=visible, focus=true, cursorHidden=true). Triggering auto-recovery.
+[00238] [15:56:40.827] [INFO   ] [BUFFER    ] [MEDIA-EVENT:PAUSE] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1330.48s, paused=true, ready=2, net=1, bufAhead=2.23s, ranges=0.0-48.4s,1199.0-1332.7s,1375.2-1544.7s, frames=3330/166, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00239] [15:56:40.834] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1330.48s, paused=false, ready=2, net=1, bufAhead=2.23s, ranges=0.0-48.4s,1199.0-1332.7s,1375.2-1544.7s, frames=3330/166, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00240] [15:56:40.839] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 1118ms (1 recovery step(s)) at 1330.48s (ready=2).
+[00241] [15:56:41.353] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 514ms (0 recovery step(s)) at 1330.49s (ready=4).
+[00242] [15:56:41.422] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 56ms (0 recovery step(s)) at 1330.50s (ready=4).
+[00243] [15:56:41.637] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:13 PM (1797490093645.9656ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1330.72s, paused=false, state=4, net=1, buf=2.49s, q=3342/168]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00244] [15:56:42.297] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1331.38s, paused=false, ready=4, net=1, bufAhead=2.30s, ranges=0.0-48.4s,1199.0-1333.7s,1375.2-1568.9s, frames=3350/168, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00245] [15:56:42.638] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:14 PM (1797490094646.1096ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1331.72s, paused=false, state=4, net=1, buf=2.30s, q=3354/168]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00246] [15:56:43.638] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:15 PM (1797490095646.2485ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1332.72s, paused=false, state=4, net=1, buf=2.30s, q=3369/168]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00247] [15:56:44.638] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:16 PM (1797490096646.4626ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1333.72s, paused=false, state=4, net=1, buf=2.30s, q=3387/168]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00248] [15:56:44.812] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1333.89s, paused=false, ready=2, net=1, bufAhead=2.30s, ranges=0.0-48.4s,1199.0-1336.2s,1375.2-1568.9s, frames=3388/168, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00249] [15:56:45.638] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:16 PM (1797490096826.8376ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1333.89s, paused=false, state=2, net=1, buf=2.30s, q=3403/184]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=true, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00250] [15:56:45.916] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv": attempt=#1 stalledFor=1104ms seekingFor=0ms at 1333.89s (ready=2, seeking=false, net=1, bufAhead=2.30s, ranges=0.0-48.4s,1199.0-1336.2s,1375.2-1568.9s, vis=visible, focus=true, cursorHidden=true). Triggering auto-recovery.
+[00251] [15:56:45.918] [INFO   ] [BUFFER    ] [MEDIA-EVENT:PAUSE] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1333.96s, paused=true, ready=2, net=1, bufAhead=2.23s, ranges=0.0-48.4s,1199.0-1336.2s,1375.2-1568.9s, frames=3405/186, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00252] [15:56:45.924] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1333.96s, paused=false, ready=2, net=1, bufAhead=2.23s, ranges=0.0-48.4s,1199.0-1336.2s,1375.2-1568.9s, frames=3406/187, vis=visible, focus=true, controlsHidden=true, cursorHidden=true
+[00253] [15:56:45.930] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 1118ms (1 recovery step(s)) at 1333.96s (ready=2).
+[00254] [15:56:46.591] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 660ms (0 recovery step(s)) at 1333.96s (ready=4).
+[00255] [15:56:46.639] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:16 PM (1797490096912.9326ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1333.98s, paused=false, state=4, net=1, buf=2.47s, q=3424/197]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00256] [15:56:46.660] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 56ms (0 recovery step(s)) at 1333.98s (ready=4).
+[00257] [15:56:47.251] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 12.9ms (rAF=5.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.9,
+           "nextFrame": 5.3,
+           "paintComplete": 12.9,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 944,
+           "nodesAfter": 944,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 4,
+           "heapUsedMB": 69.6
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 10,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4 -> 4",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 18
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00258] [15:56:47.315] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 9.8ms (rAF=1.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 1.1,
+           "paintComplete": 9.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 944,
+           "nodesAfter": 944,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 4,
+           "heapUsedMB": 70.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 10,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4 -> 4",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 18
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00259] [15:56:47.375] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 8ms (rAF=1.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 1.3,
+           "paintComplete": 8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 944,
+           "nodesAfter": 944,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 4,
+           "heapUsedMB": 58.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 10,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4 -> 4",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 18
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00260] [15:56:47.465] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 6.7ms (rAF=1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 1,
+           "paintComplete": 6.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 944,
+           "nodesAfter": 944,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 4,
+           "heapUsedMB": 60.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 10,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4 -> 4",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 18
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00261] [15:56:47.558] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 56ms (unknown:main)
+       DATA: {
+         "durationMs": 56,
+         "startTime": 187144,
+         "attribution": "unknown:main"
+       }
+[00262] [15:56:47.650] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:48:17 PM (1797490097866.7737ms). Active: "Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, isPhoto=false, dur=2681.066s). Video1: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=1334.97s, paused=false, state=4, net=1, buf=2.65s, q=3448/198]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=false, controlsHidden=false, cursorHidden=false, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00263] [15:56:48.555] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Settings") in [player] took 7.4ms (rAF=1.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Settings\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.9,
+           "nextFrame": 1.9,
+           "paintComplete": 7.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 948,
+           "nodesAfter": 948,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 4,
+           "heapUsedMB": 64.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 10,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4 -> 4",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 18
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00264] [15:56:48.642] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Settings") in [player -> settings] took 46ms (rAF=39.1ms, inBetween=1, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Settings\")",
+         "view": "player -> settings",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 39.1,
+           "paintComplete": 46,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 948,
+           "nodesAfter": 1082,
+           "diff": 134,
+           "videosAfter": 2,
+           "imgsAfter": 4,
+           "heapUsedMB": 65.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 10,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4 -> 4",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 18
+         },
+         "processesInBetween": [
+           "+1ms [UI] Switched view -> settings (from player)"
+         ],
+         "longTasksInWindow": []
+       }
+[00265] [15:56:48.644] [INFO   ] [BUFFER    ] [MEDIA-EVENT:PAUSE] videoRef1 (ACTIVE, id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549): t=1335.95s, paused=true, ready=4, net=1, bufAhead=2.81s, ranges=0.0-48.4s,1199.0-1338.8s,1375.2-1568.9s, frames=3471/198, vis=visible, focus=true, controlsHidden=false, cursorHidden=false
+[00266] [15:56:50.452] [INFO   ] [UI        ] [CLICK -> PAINT] button ("System Diagnostics & Error Logs") in [settings] took 10.6ms (rAF=3.5ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"System Diagnostics & Error Logs\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 1.1,
+           "nextFrame": 3.5,
+           "paintComplete": 10.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1082,
+           "nodesAfter": 1082,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 4,
+           "heapUsedMB": 69.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 10,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4 -> 4",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 18
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00267] [15:56:50.712] [WARN   ] [UI        ] [CLICK -> PAINT] button ("System Diagnostics & Error Logs") in [settings] took 209.2ms (rAF=22.8ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"System Diagnostics & Error Logs\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 1,
+           "nextFrame": 22.8,
+           "paintComplete": 209.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1082,
+           "nodesAfter": 3093,
+           "diff": 2011,
+           "videosAfter": 2,
+           "imgsAfter": 4,
+           "heapUsedMB": 70.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 10,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4 -> 4",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 18
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00268] [15:56:50.751] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 178ms (unknown:main)
+       DATA: {
+         "durationMs": 178,
+         "startTime": 190200,
+         "attribution": "unknown:main"
+       }
+[00269] [15:56:52.544] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Save TXT File") in [settings] took 4.4ms (rAF=1.4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Save TXT File\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 1.4,
+           "paintComplete": 4.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 3109,
+           "nodesAfter": 3109,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 4,
+           "heapUsedMB": 58.6
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 10,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4 -> 4",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 18
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+
+================================================================================
+ END OF ADVANCED DIAGNOSTIC TRACE
+================================================================================
