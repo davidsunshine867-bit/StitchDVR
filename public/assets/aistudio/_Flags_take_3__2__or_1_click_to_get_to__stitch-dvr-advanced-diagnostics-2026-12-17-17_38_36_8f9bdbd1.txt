@@ -1,0 +1,2063 @@
+================================================================================
+ STITCH DVR - ADVANCED PERFORMANCE, CLICK LATENCY & PLAYBACK TRACE
+ Generated At : 2026-12-17T00:38:36.127Z (12/16/2026, 5:38:36 PM)
+ App Version  : V1.0.29
+ Log Buffer   : 287 Events captured (117.4 KB / 1.00 MB max)
+ Auto-Stopped : NO (Actively recording)
+ User Agent   : Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0
+================================================================================
+
+--------------------------------------------------------------------------------
+ 1. ACTIVE PLAYER CONTEXT, MEMORY & CACHE TELEMETRY
+--------------------------------------------------------------------------------
+Active Album Name        : Download
+Total Media Items        : 30
+Active Time Range        : 9/24/2024, 11:12:59 PM -> 12/15/2026, 11:41:22 PM (19488.47 hours total)
+Current Playhead Time    : 12/15/2026, 10:38:28 PM (1797399508885.9666)
+Active Playing Video ID  : Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758
+Active Search Query      : ""
+
+### LIVE RUNTIME, MEMORY, DOM & CACHE SNAPSHOT:
+- Current View Mode: settings
+- Active Album: Download
+- Loaded Videos (in active state): 30 (All Album Scope: 30)
+- Retained Album LRU Cache: 3 album(s), 4400 retained VideoFile objects
+- Background Engine Paused: NO | Scanning Dirs: NO | Refiner Running: NO
+- Background Status Banner: Complete
+- Input / Activity State: isPlaying=false, isScrubbing=false, isUiBusy=true, isMouseMoving=true (idleWait=496ms)
+- Window / Visibility State: visibilityState=visible, hidden=false, hasFocus=true, domFullscreen=false, appFullscreen=false, fullscreenPriorityActive=false, scrubBarMode=minimal
+- OS Power / Priority Guard: supported=true, active=false, fullscreen=true, priorityClass=ABOVE_NORMAL_PRIORITY_CLASS, ecoQosDisabled=true, displayWakeLock=false
+- Live Media Engine: activeIdx=1, clip="Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv", isPlaying=false, anyFS=true, fsPrio=false, controlsHidden=true, cursorHidden=false, screenWakeLock=false, stalls=0, recoveries=18
+  -> Video1[id=Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758, t=1442.92/2629.10s, paused=true, ready=4, net=1, bufAhead=2.71s, ranges=1435.2-1445.6s,1562.4-1586.9s, frames=382/drop=0, rate=1] | Video2[id=Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-307225843-1797400755674, t=0.99/2629.10s, paused=true, ready=4, net=1, bufAhead=34.06s, ranges=0.0-35.1s, frames=28/drop=2, rate=1]
+- Caches: thumbnailCache=0 (valid=0), filmstripCache=0 (valid=0), stageMap=2, metadataCache=125232
+- Queues & Workers: videoThumbQueue=0 (active=0), photoThumbQueue=0 (active=0), filmstripQueue=0 (active=0)
+- Prioritization Tracking: visibleVideos=0, userPriorityIds=0, activeVideoId=Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758
+- DOM Footprint: 3777 total nodes | <video>=2 | <img>=0 | <canvas>=1
+- JS Heap Memory: 89.1 MB used / 137.5 MB allocated (limit 4192 MB)
+
+### LIQUIDFLOW MOTION ENGINE & RIFE EXPORT STATE:
+- Environment: Windows Desktop (.exe / WebView2) | HW Accel: HARDWARE (Hardware Accelerated (WebGL2 · NVIDIA GeForce / RTX))
+- GPU Adapter: NVIDIA GeForce RTX 3090 (ANGLE (NVIDIA, NVIDIA GeForce RTX 3090 (0x00002204) Direct3D11 vs_5_0 ps_5_0, D3D11))
+- LiquidFlow Enabled: NO | Method: Fast Optical Flow | Target: 60 FPS (60 Hz) | Display Hz: 144 Hz | GPU Index: 0
+- Playback Synthesis: Disabled (Native Playback) | Clip="Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv"
+- RIFE Video Export Status: None
+- Real FPS Telemetry Overlay: Hidden
+
+### RECENT INTERACTION LATENCY BENCHMARKS (Click -> Paint, latest 30):
+  [1] [17:38:36.033] button ("Save TXT File") @ settings => paint=10.2ms (rAF=3.2ms, longTasks=0/0ms)
+  [2] [17:38:35.674] div ("Stitch DVR Diagnostic Engine • Max limit auto-st") @ settings => paint=9.4ms (rAF=2.1ms, longTasks=0/0ms)
+  [3] [17:38:35.602] div ("Stitch DVR Diagnostic Engine • Max limit auto-st") @ settings => paint=11.2ms (rAF=4.3ms, longTasks=0/0ms)
+  [4] [17:38:33.894] button ("System Diagnostics & Error Logs") @ settings => paint=183.2ms (rAF=171.1ms, longTasks=1/170ms)
+       -> +181ms [LONGTASK] Main-thread LongTask (unknown:main) [170ms]
+  [5] [17:38:33.825] button ("System Diagnostics & Error Logs") @ settings => paint=10.1ms (rAF=3ms, longTasks=0/0ms)
+  [6] [17:38:32.473] button ("System Terminal") @ settings => paint=20.7ms (rAF=9.8ms, longTasks=0/0ms)
+  [7] [17:38:32.415] button ("System Terminal") @ settings => paint=7.9ms (rAF=2.2ms, longTasks=0/0ms)
+  [8] [17:38:30.874] button ("About") @ settings => paint=34.8ms (rAF=29.4ms, longTasks=0/0ms)
+  [9] [17:38:30.798] button ("About") @ settings => paint=8.6ms (rAF=2.3ms, longTasks=0/0ms)
+  [10] [17:38:29.612] button ("Settings") @ player -> settings => paint=56.6ms (rAF=47.7ms, longTasks=0/0ms)
+       -> +1ms [UI] Switched view -> settings (from player)
+  [11] [17:38:29.535] button ("Settings") @ player => paint=8.7ms (rAF=2.2ms, longTasks=0/0ms)
+  [12] [17:38:27.646] window/non-element @ player => paint=9ms (rAF=5.6ms, longTasks=0/0ms)
+  [13] [17:38:27.576] window/non-element @ player => paint=8ms (rAF=3.1ms, longTasks=0/0ms)
+  [14] [17:38:25.312] button ("Load parent album and jump in-place to play full video / album timeline") @ player => paint=22.2ms (rAF=14.6ms, longTasks=0/0ms)
+       -> +8ms [JUMP] [JUMP-RESOLVED] Jumped to video "Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv" at 11:02:29 PM
+  [15] [17:38:25.232] button ("Load parent album and jump in-place to play full video / album timeline") @ player => paint=14.3ms (rAF=9ms, longTasks=0/0ms)
+       -> +9ms [PLAYER] Recorded watch history for "Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv" after 2s playback at 11:02:29 PM
+  [16] [17:38:22.670] button ("Load parent album and jump in-place to play full video / album timeline") @ player => paint=47.2ms (rAF=35.9ms, longTasks=0/0ms)
+       -> +9ms [JUMP] [JUMP-RESOLVED] Jumped to video "Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv" at 11:02:29 PM
+  [17] [17:38:22.583] button ("Load parent album and jump in-place to play full video / album timeline") @ player => paint=6.6ms (rAF=1.4ms, longTasks=0/0ms)
+  [18] [17:38:19.566] button ("Load parent album and jump in-place to play full video / album timeline") @ player => paint=68.2ms (rAF=53.7ms, longTasks=1/54ms)
+       -> +66ms [LONGTASK] Main-thread LongTask (unknown:main) [54ms]
+  [19] [17:38:19.499] button ("Load parent album and jump in-place to play full video / album timeline") @ player => paint=8.7ms (rAF=2.5ms, longTasks=0/0ms)
+  [20] [17:38:11.465] button ("Load parent album and jump in-place to play full video / album timeline") @ player => paint=98.6ms (rAF=61.1ms, longTasks=1/60ms)
+       -> +36ms [JUMP] [JUMP-RESOLVED] Jumped to video "20250720_144656.mp4" at 2:50:55 PM
+       -> +97ms [LONGTASK] Main-thread LongTask (unknown:main) [60ms]
+
+### RECENT MAIN-THREAD LONG TASKS (>=20ms, latest 37):
+  [1] [17:38:34.075] 170ms (unknown:main)
+  [2] [17:38:21.657] 51ms (unknown:main)
+  [3] [17:38:21.354] 83ms (unknown:main)
+  [4] [17:38:21.354] 354ms (unknown:main)
+  [5] [17:38:19.632] 54ms (unknown:main)
+  [6] [17:38:11.561] 60ms (unknown:main)
+  [7] [17:38:10.080] 61ms (unknown:main)
+  [8] [17:38:09.432] 53ms (unknown:main)
+  [9] [17:38:09.032] 143ms (unknown:main)
+  [10] [17:38:08.187] 131ms (unknown:main)
+  [11] [17:38:06.772] 194ms (unknown:main)
+  [12] [17:38:06.772] 531ms (unknown:main)
+  [13] [17:37:51.617] 163ms (unknown:main)
+  [14] [17:37:51.297] 81ms (unknown:main)
+  [15] [17:37:51.202] 76ms (unknown:main)
+  [16] [17:37:51.202] 89ms (unknown:main)
+  [17] [17:37:51.202] 76ms (unknown:main)
+  [18] [17:37:51.201] 85ms (unknown:main)
+  [19] [17:37:50.846] 114ms (unknown:main)
+  [20] [17:37:50.845] 88ms (unknown:main)
+
+--------------------------------------------------------------------------------
+ 2. CHRONOLOGICAL HIGH-RESOLUTION EVENT LOG (287 events)
+--------------------------------------------------------------------------------
+[00001] [17:37:04.872] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [settings] took 20.9ms (rAF=17.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 17.1,
+           "paintComplete": 20.9,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1207,
+           "nodesAfter": 1189,
+           "diff": -18,
+           "videosAfter": 0,
+           "imgsAfter": 0,
+           "heapUsedMB": 51.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 0
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00002] [17:37:05.792] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [settings] took 11.9ms (rAF=4.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 4.9,
+           "paintComplete": 11.9,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1191,
+           "nodesAfter": 1191,
+           "diff": 0,
+           "videosAfter": 0,
+           "imgsAfter": 0,
+           "heapUsedMB": 52.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 0
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00003] [17:37:05.863] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [settings] took 13.8ms (rAF=10ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 10,
+           "paintComplete": 13.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1199,
+           "nodesAfter": 1060,
+           "diff": -139,
+           "videosAfter": 0,
+           "imgsAfter": 0,
+           "heapUsedMB": 52.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 0
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00004] [17:37:12.890] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [settings] took 11.5ms (rAF=4.5ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 4.5,
+           "paintComplete": 11.5,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1060,
+           "nodesAfter": 1060,
+           "diff": 0,
+           "videosAfter": 0,
+           "imgsAfter": 0,
+           "heapUsedMB": 51.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 0
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00005] [17:37:13.158] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 160ms (unknown:main)
+       DATA: {
+         "durationMs": 160,
+         "startTime": 3283828,
+         "attribution": "unknown:main"
+       }
+[00006] [17:37:13.166] [WARN   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [settings -> player] took 199.4ms (rAF=162.8ms, inBetween=1, longTasks=1/160ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "settings -> player",
+         "timingsMs": {
+           "microtask": 1,
+           "nextFrame": 162.8,
+           "paintComplete": 199.4,
+           "longTasksTotal": 160
+         },
+         "domDelta": {
+           "nodesBefore": 1060,
+           "nodesAfter": 1379,
+           "diff": 319,
+           "videosAfter": 0,
+           "imgsAfter": 0,
+           "heapUsedMB": 54.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 0
+         },
+         "processesInBetween": [
+           "+192ms [LONGTASK] Main-thread LongTask (unknown:main) [160ms]"
+         ],
+         "longTasksInWindow": [
+           "160ms (unknown:main)"
+         ]
+       }
+[00007] [17:37:14.151] [SUCCESS] [JUMP      ] [JUMP-RESOLVED] Jumped to video "VIDEO0266 Gundam.mp4" at 3:06:24 AM
+       DATA: {
+         "source": "jumpToTime-prop",
+         "targetTime": 1415099184755.993,
+         "videoId": "VIDEO0266 Gundam.mp4-389458014-1415099161000"
+       }
+[00008] [17:37:14.152] [INFO   ] [SEEK      ] [JUMP-EXECUTE] Source: "jumpToTime-prop". Target Time: 3:06:24 AM (1415099184755.993ms), Video: "VIDEO0266 Gundam.mp4" (ID: VIDEO0266 Gundam.mp4-389458014-1415099161000), OffsetSec: 23.76s, FileSeek: 23.76s, AutoPlay: true.
+[00009] [17:37:14.154] [INFO   ] [BUFFER    ] [PINGPONG-LOAD-ACTIVE] Loading source directly on active videoRef1 for item "VIDEO0203.mp4" (VIDEO0203.mp4-150204262-1414497920000).
+[00010] [17:37:14.253] [INFO   ] [BUFFER    ] [PINGPONG-LOAD-ACTIVE] Loading source directly on active videoRef1 for item "MVI_4331.MOV" (MVI_4331.MOV-80307452-1415549068000).
+[00011] [17:37:14.301] [INFO   ] [TRANSITION] [HANDOFF-ITEM-CHANGED] Media item switched: "none" -> "MVI_4331.MOV-80307452-1415549068000" (MVI_4331.MOV, type=VIDEO, duration=20.478791666666666s, start=8:04:29 AM). Playhead: 7:07:05 PM
+[00012] [17:37:14.302] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 7:07:05 PM (1415761625755.993ms). Active: "MVI_4331.MOV" (MVI_4331.MOV-80307452-1415549068000, isPhoto=false, dur=20.478791666666666s). Video1: [id=MVI_4331.MOV-80307452-1415549068000, time=0.00s, paused=true, state=0, net=3, buf=0.00s, q=0/0]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false
+[00013] [17:37:14.314] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 400ms (unknown:main)
+       DATA: {
+         "durationMs": 400,
+         "startTime": 3284514,
+         "attribution": "unknown:main"
+       }
+[00014] [17:37:14.314] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 221ms (unknown:main)
+       DATA: {
+         "durationMs": 221,
+         "startTime": 3284927,
+         "attribution": "unknown:main"
+       }
+[00015] [17:37:14.349] [WARN   ] [CACHE     ] flushMetadataCache (125232 items) (692ms)
+       DATA: {
+         "durationMs": 692
+       }
+[00016] [17:37:14.451] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=MVI_4331.MOV-80307452-1415549068000): t=0.00s, paused=false, ready=1, net=2, bufAhead=0.26s, ranges=0.0-0.3s, frames=0/0, vis=visible, focus=true, controlsHidden=false, cursorHidden=false
+[00017] [17:37:14.481] [WARN   ] [JUMP      ] [PLAYBACK-REVERT-DETECTED] Playhead jumped backward by 212556756ms! From 7:07:05 PM -> 8:04:29 AM. Active item: "MVI_4331.MOV" (MVI_4331.MOV-80307452-1415549068000). Video1 time: 0.00s, Video2 time: 0.00s, ActiveIndex: 1
+[00018] [17:37:14.778] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "MVI_4331.MOV" resumed advancing after 292ms (0 recovery step(s)) at 0.05s (ready=3).
+[00019] [17:37:14.786] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 100ms (unknown:main)
+       DATA: {
+         "durationMs": 100,
+         "startTime": 3285536,
+         "attribution": "unknown:main"
+       }
+[00020] [17:37:15.283] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 8:04:29 AM (1415549069493.094ms). Active: "MVI_4331.MOV" (MVI_4331.MOV-80307452-1415549068000, isPhoto=false, dur=20.478791666666666s). Video1: [id=MVI_4331.MOV-80307452-1415549068000, time=0.56s, paused=false, state=4, net=2, buf=2.32s, q=17/0]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00021] [17:37:16.282] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 8:04:30 AM (1415549070546.448ms). Active: "MVI_4331.MOV" (MVI_4331.MOV-80307452-1415549068000, isPhoto=false, dur=20.478791666666666s). Video1: [id=MVI_4331.MOV-80307452-1415549068000, time=1.55s, paused=false, state=4, net=2, buf=5.23s, q=41/0]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00022] [17:37:16.434] [INFO   ] [PLAYER    ] Recorded watch history for "MVI_4331.MOV" after 2s playback at 8:04:29 AM
+[00023] [17:37:17.281] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 8:04:31 AM (1415549071544.467ms). Active: "MVI_4331.MOV" (MVI_4331.MOV-80307452-1415549068000, isPhoto=false, dur=20.478791666666666s). Video1: [id=MVI_4331.MOV-80307452-1415549068000, time=2.55s, paused=false, state=4, net=2, buf=7.89s, q=65/0]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00024] [17:37:18.290] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 8:04:32 AM (1415549072548.929ms). Active: "MVI_4331.MOV" (MVI_4331.MOV-80307452-1415549068000, isPhoto=false, dur=20.478791666666666s). Video1: [id=MVI_4331.MOV-80307452-1415549068000, time=3.56s, paused=false, state=4, net=2, buf=10.28s, q=90/2]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00025] [17:37:18.650] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [player] took 8.3ms (rAF=2.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 1.1,
+           "nextFrame": 2.1,
+           "paintComplete": 8.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1411,
+           "nodesAfter": 1411,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 59.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 271
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00026] [17:37:18.733] [SUCCESS] [JUMP      ] [JUMP-RESOLVED] Jumped to video "VIDEO0266 Gundam.mp4" at 3:06:24 AM
+       DATA: {
+         "source": "jumpToTime-prop",
+         "targetTime": 1415099184756,
+         "videoId": "VIDEO0266 Gundam.mp4-389458014-1415099161000"
+       }
+[00027] [17:37:18.733] [INFO   ] [SEEK      ] [JUMP-EXECUTE] Source: "jumpToTime-prop". Target Time: 3:06:24 AM (1415099184756ms), Video: "VIDEO0266 Gundam.mp4" (ID: VIDEO0266 Gundam.mp4-389458014-1415099161000), OffsetSec: 23.76s, FileSeek: 23.76s, AutoPlay: true.
+[00028] [17:37:18.760] [INFO   ] [BUFFER    ] [PINGPONG-LOAD-INACTIVE] Loading source on videoRef2 for active item "MVI_6860.MOV" (MVI_6860.MOV-136038192-1414676774000). ActiveIndex is videoRef1.
+[00029] [17:37:18.787] [INFO   ] [TRANSITION] [HANDOFF-ITEM-CHANGED] Media item switched: "MVI_4331.MOV-80307452-1415549068000" -> "MVI_6860.MOV-136038192-1414676774000" (MVI_6860.MOV, type=VIDEO, duration=30.78075s, start=10:46:15 PM). Playhead: 11:07:56 PM
+[00030] [17:37:18.788] [WARN   ] [JUMP      ] [PLAYBACK-REVERT-DETECTED] Playhead jumped backward by 899796203ms! From 8:04:32 AM -> 11:07:56 PM. Active item: "MVI_6860.MOV" (MVI_6860.MOV-136038192-1414676774000). Video1 time: 4.03s, Video2 time: 0.00s, ActiveIndex: 1
+[00031] [17:37:18.788] [INFO   ] [BUFFER    ] [PINGPONG-SWAP] Swapped active video player index -> videoRef2 for item "MVI_6860.MOV" (MVI_6860.MOV-136038192-1414676774000).
+[00032] [17:37:18.806] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 72ms (unknown:main)
+       DATA: {
+         "durationMs": 72,
+         "startTime": 3289574,
+         "attribution": "unknown:main"
+       }
+[00033] [17:37:18.807] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef2 (ACTIVE, id=MVI_6860.MOV-136038192-1414676774000): t=0.00s, paused=false, ready=0, net=2, bufAhead=0.00s, ranges=empty, frames=0/0, vis=visible, focus=true, controlsHidden=false, cursorHidden=false
+[00034] [17:37:18.808] [WARN   ] [JUMP      ] [PLAYBACK-REVERT-DETECTED] Playhead jumped backward by 1301756ms! From 11:07:56 PM -> 10:46:15 PM. Active item: "MVI_6860.MOV" (MVI_6860.MOV-136038192-1414676774000). Video1 time: 4.03s, Video2 time: 0.00s, ActiveIndex: 2
+[00035] [17:37:18.809] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [player] took 96.3ms (rAF=76.3ms, inBetween=2, longTasks=1/72ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 76.3,
+           "paintComplete": 96.3,
+           "longTasksTotal": 72
+         },
+         "domDelta": {
+           "nodesBefore": 1411,
+           "nodesAfter": 1408,
+           "diff": -3,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 59.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 271
+         },
+         "processesInBetween": [
+           "+21ms [JUMP] [JUMP-RESOLVED] Jumped to video \"VIDEO0266 Gundam.mp4\" at 3:06:24 AM",
+           "+94ms [LONGTASK] Main-thread LongTask (unknown:main) [72ms]"
+         ],
+         "longTasksInWindow": [
+           "72ms (unknown:main)"
+         ]
+       }
+[00036] [17:37:19.045] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "MVI_6860.MOV" resumed advancing after 299ms (0 recovery step(s)) at 0.01s (ready=3).
+[00037] [17:37:19.107] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "MVI_6860.MOV" resumed advancing after 56ms (0 recovery step(s)) at 0.02s (ready=3).
+[00038] [17:37:19.287] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:46:15 PM (1414647975195.149ms). Active: "MVI_6860.MOV" (MVI_6860.MOV-136038192-1414676774000, isPhoto=false, dur=30.78075s). Video1: [id=MVI_4331.MOV-80307452-1415549068000, time=4.03s, paused=true, state=4, net=1, buf=12.68s, q=101/2]. Video2: [id=MVI_6860.MOV-136038192-1414676774000, time=0.20s, paused=false, state=4, net=2, buf=1.19s, q=10/0]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00039] [17:37:20.288] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:46:16 PM (1414647976193.156ms). Active: "MVI_6860.MOV" (MVI_6860.MOV-136038192-1414676774000, isPhoto=false, dur=30.78075s). Video1: [id=MVI_4331.MOV-80307452-1415549068000, time=4.03s, paused=true, state=4, net=1, buf=12.68s, q=101/2]. Video2: [id=MVI_6860.MOV-136038192-1414676774000, time=1.20s, paused=false, state=4, net=2, buf=4.13s, q=34/0]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00040] [17:37:20.743] [INFO   ] [PLAYER    ] Recorded watch history for "MVI_6860.MOV" after 2s playback at 10:46:15 PM
+[00041] [17:37:21.288] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:46:17 PM (1414647977194.727ms). Active: "MVI_6860.MOV" (MVI_6860.MOV-136038192-1414676774000, isPhoto=false, dur=30.78075s). Video1: [id=MVI_4331.MOV-80307452-1415549068000, time=4.03s, paused=true, state=4, net=1, buf=12.68s, q=101/2]. Video2: [id=MVI_6860.MOV-136038192-1414676774000, time=2.20s, paused=false, state=4, net=2, buf=7.30s, q=57/0]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00042] [17:37:22.292] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:46:18 PM (1414647978196.378ms). Active: "MVI_6860.MOV" (MVI_6860.MOV-136038192-1414676774000, isPhoto=false, dur=30.78075s). Video1: [id=MVI_4331.MOV-80307452-1415549068000, time=4.03s, paused=true, state=4, net=1, buf=12.68s, q=101/2]. Video2: [id=MVI_6860.MOV-136038192-1414676774000, time=3.20s, paused=false, state=4, net=2, buf=10.46s, q=81/0]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00043] [17:37:23.244] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef2 (ACTIVE, id=MVI_6860.MOV-136038192-1414676774000): t=4.16s, paused=false, ready=4, net=1, bufAhead=13.45s, ranges=0.0-17.6s, frames=104/0, vis=visible, focus=true, controlsHidden=true, cursorHidden=false
+[00044] [17:37:23.288] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:46:19 PM (1414647979186.99ms). Active: "MVI_6860.MOV" (MVI_6860.MOV-136038192-1414676774000, isPhoto=false, dur=30.78075s). Video1: [id=MVI_4331.MOV-80307452-1415549068000, time=4.03s, paused=true, state=4, net=1, buf=12.68s, q=101/2]. Video2: [id=MVI_6860.MOV-136038192-1414676774000, time=4.20s, paused=false, state=4, net=2, buf=13.41s, q=105/0]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00045] [17:37:23.288] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [player] took 9.6ms (rAF=2.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 2.1,
+           "paintComplete": 9.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1408,
+           "nodesAfter": 1408,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 66
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 271
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00046] [17:37:23.357] [SUCCESS] [JUMP      ] [JUMP-RESOLVED] Jumped to video "VIDEO0266 Gundam.mp4" at 3:06:24 AM
+       DATA: {
+         "source": "jumpToTime-prop",
+         "targetTime": 1415099184756,
+         "videoId": "VIDEO0266 Gundam.mp4-389458014-1415099161000"
+       }
+[00047] [17:37:23.358] [INFO   ] [SEEK      ] [JUMP-EXECUTE] Source: "jumpToTime-prop". Target Time: 3:06:24 AM (1415099184756ms), Video: "VIDEO0266 Gundam.mp4" (ID: VIDEO0266 Gundam.mp4-389458014-1415099161000), OffsetSec: 23.76s, FileSeek: 23.76s, AutoPlay: true.
+[00048] [17:37:23.368] [INFO   ] [BUFFER    ] [PINGPONG-LOAD-INACTIVE] Loading source on videoRef1 for active item "VIDEO0266 Gundam.mp4" (VIDEO0266 Gundam.mp4-389458014-1415099161000). ActiveIndex is videoRef2.
+[00049] [17:37:23.372] [INFO   ] [TRANSITION] [HANDOFF-ITEM-CHANGED] Media item switched: "MVI_6860.MOV-136038192-1414676774000" -> "VIDEO0266 Gundam.mp4-389458014-1415099161000" (VIDEO0266 Gundam.mp4, type=VIDEO, duration=323.72s, start=3:06:01 AM). Playhead: 3:06:24 AM
+[00050] [17:37:23.373] [INFO   ] [BUFFER    ] [PINGPONG-SWAP] Swapped active video player index -> videoRef1 for item "VIDEO0266 Gundam.mp4" (VIDEO0266 Gundam.mp4-389458014-1415099161000).
+[00051] [17:37:23.394] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=VIDEO0266 Gundam.mp4-389458014-1415099161000): t=0.00s, paused=false, ready=0, net=2, bufAhead=0.00s, ranges=empty, frames=0/0, vis=visible, focus=true, controlsHidden=true, cursorHidden=false
+[00052] [17:37:23.395] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [player] took 46.7ms (rAF=24.8ms, inBetween=1, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 24.8,
+           "paintComplete": 46.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1408,
+           "nodesAfter": 1411,
+           "diff": 3,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 60.6
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 271
+         },
+         "processesInBetween": [
+           "+9ms [JUMP] [JUMP-RESOLVED] Jumped to video \"VIDEO0266 Gundam.mp4\" at 3:06:24 AM"
+         ],
+         "longTasksInWindow": []
+       }
+[00053] [17:37:23.892] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "VIDEO0266 Gundam.mp4" resumed advancing after 42ms (0 recovery step(s)) at 23.77s (ready=4).
+[00054] [17:37:23.927] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "VIDEO0266 Gundam.mp4" resumed advancing after 35ms (0 recovery step(s)) at 23.78s (ready=4).
+[00055] [17:37:24.297] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:25 AM (1415099185135.192ms). Active: "VIDEO0266 Gundam.mp4" (VIDEO0266 Gundam.mp4-389458014-1415099161000, isPhoto=false, dur=323.72s). Video1: [id=VIDEO0266 Gundam.mp4-389458014-1415099161000, time=24.15s, paused=false, state=4, net=2, buf=5.56s, q=33/0]. Video2: [id=MVI_6860.MOV-136038192-1414676774000, time=4.28s, paused=true, state=4, net=1, buf=14.02s, q=107/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00056] [17:37:24.808] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef1 (ACTIVE, id=VIDEO0266 Gundam.mp4-389458014-1415099161000): t=24.66s, paused=false, ready=4, net=1, bufAhead=12.71s, ranges=0.0-3.4s,20.3-37.4s, frames=39/0, vis=visible, focus=true, controlsHidden=false, cursorHidden=false
+[00057] [17:37:25.300] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:26 AM (1415099186133.13ms). Active: "VIDEO0266 Gundam.mp4" (VIDEO0266 Gundam.mp4-389458014-1415099161000, isPhoto=false, dur=323.72s). Video1: [id=VIDEO0266 Gundam.mp4-389458014-1415099161000, time=25.15s, paused=false, state=4, net=1, buf=12.22s, q=45/0]. Video2: [id=MVI_6860.MOV-136038192-1414676774000, time=4.28s, paused=true, state=4, net=1, buf=14.02s, q=107/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00058] [17:37:25.853] [INFO   ] [PLAYER    ] Recorded watch history for "VIDEO0266 Gundam.mp4" after 2s playback at 3:06:24 AM
+[00059] [17:37:26.304] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:27 AM (1415099187142.951ms). Active: "VIDEO0266 Gundam.mp4" (VIDEO0266 Gundam.mp4-389458014-1415099161000, isPhoto=false, dur=323.72s). Video1: [id=VIDEO0266 Gundam.mp4-389458014-1415099161000, time=26.15s, paused=false, state=4, net=1, buf=11.22s, q=58/0]. Video2: [id=MVI_6860.MOV-136038192-1414676774000, time=4.28s, paused=true, state=4, net=1, buf=14.02s, q=107/0]. ActiveIndex=1 | vis=visible, focus=false, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00060] [17:37:27.304] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:28 AM (1415099188145.243ms). Active: "VIDEO0266 Gundam.mp4" (VIDEO0266 Gundam.mp4-389458014-1415099161000, isPhoto=false, dur=323.72s). Video1: [id=VIDEO0266 Gundam.mp4-389458014-1415099161000, time=27.15s, paused=false, state=4, net=1, buf=11.92s, q=70/0]. Video2: [id=MVI_6860.MOV-136038192-1414676774000, time=4.28s, paused=true, state=4, net=1, buf=14.02s, q=107/0]. ActiveIndex=1 | vis=visible, focus=false, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00061] [17:37:28.303] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:29 AM (1415099189144.85ms). Active: "VIDEO0266 Gundam.mp4" (VIDEO0266 Gundam.mp4-389458014-1415099161000, isPhoto=false, dur=323.72s). Video1: [id=VIDEO0266 Gundam.mp4-389458014-1415099161000, time=28.15s, paused=false, state=4, net=2, buf=11.77s, q=82/0]. Video2: [id=MVI_6860.MOV-136038192-1414676774000, time=4.28s, paused=true, state=4, net=1, buf=14.02s, q=107/0]. ActiveIndex=1 | vis=visible, focus=false, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00062] [17:37:29.304] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:30 AM (1415099190145.501ms). Active: "VIDEO0266 Gundam.mp4" (VIDEO0266 Gundam.mp4-389458014-1415099161000, isPhoto=false, dur=323.72s). Video1: [id=VIDEO0266 Gundam.mp4-389458014-1415099161000, time=29.15s, paused=false, state=4, net=2, buf=11.62s, q=94/0]. Video2: [id=MVI_6860.MOV-136038192-1414676774000, time=4.28s, paused=true, state=4, net=1, buf=14.02s, q=107/0]. ActiveIndex=1 | vis=visible, focus=false, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00063] [17:37:29.367] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef1 (ACTIVE, id=VIDEO0266 Gundam.mp4-389458014-1415099161000): t=29.22s, paused=false, ready=4, net=1, bufAhead=13.26s, ranges=0.0-3.4s,20.3-42.5s, frames=95/0, vis=visible, focus=false, controlsHidden=false, cursorHidden=false
+[00064] [17:37:30.303] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:31 AM (1415099191145.678ms). Active: "VIDEO0266 Gundam.mp4" (VIDEO0266 Gundam.mp4-389458014-1415099161000, isPhoto=false, dur=323.72s). Video1: [id=VIDEO0266 Gundam.mp4-389458014-1415099161000, time=30.15s, paused=false, state=4, net=1, buf=12.32s, q=105/0]. Video2: [id=MVI_6860.MOV-136038192-1414676774000, time=4.28s, paused=true, state=4, net=1, buf=14.02s, q=107/0]. ActiveIndex=1 | vis=visible, focus=false, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00065] [17:37:31.303] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:32 AM (1415099192144.994ms). Active: "VIDEO0266 Gundam.mp4" (VIDEO0266 Gundam.mp4-389458014-1415099161000, isPhoto=false, dur=323.72s). Video1: [id=VIDEO0266 Gundam.mp4-389458014-1415099161000, time=31.15s, paused=false, state=4, net=2, buf=11.32s, q=116/0]. Video2: [id=MVI_6860.MOV-136038192-1414676774000, time=4.28s, paused=true, state=4, net=1, buf=14.02s, q=107/0]. ActiveIndex=1 | vis=visible, focus=false, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00066] [17:37:32.303] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:33 AM (1415099193145.17ms). Active: "VIDEO0266 Gundam.mp4" (VIDEO0266 Gundam.mp4-389458014-1415099161000, isPhoto=false, dur=323.72s). Video1: [id=VIDEO0266 Gundam.mp4-389458014-1415099161000, time=32.15s, paused=false, state=4, net=1, buf=12.03s, q=129/0]. Video2: [id=MVI_6860.MOV-136038192-1414676774000, time=4.28s, paused=true, state=4, net=1, buf=14.02s, q=107/0]. ActiveIndex=1 | vis=visible, focus=false, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00067] [17:37:33.303] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:33 AM (1415099193655.992ms). Active: "VIDEO0266 Gundam.mp4" (VIDEO0266 Gundam.mp4-389458014-1415099161000, isPhoto=false, dur=323.72s). Video1: [id=VIDEO0266 Gundam.mp4-389458014-1415099161000, time=32.66s, paused=false, state=4, net=2, buf=11.52s, q=141/0]. Video2: [id=MVI_6860.MOV-136038192-1414676774000, time=4.28s, paused=true, state=4, net=1, buf=14.02s, q=107/0]. ActiveIndex=1 | vis=visible, focus=false, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00068] [17:37:33.385] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef1 (ACTIVE, id=VIDEO0266 Gundam.mp4-389458014-1415099161000): t=32.66s, paused=false, ready=4, net=1, bufAhead=13.22s, ranges=0.0-3.4s,20.3-45.9s, frames=142/0, vis=visible, focus=false, controlsHidden=true, cursorHidden=false
+[00069] [17:37:33.387] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "VIDEO0266 Gundam.mp4" resumed advancing after 577ms (0 recovery step(s)) at 32.66s (ready=4).
+[00070] [17:37:33.449] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "VIDEO0266 Gundam.mp4" resumed advancing after 42ms (0 recovery step(s)) at 32.69s (ready=4).
+[00071] [17:37:34.312] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:34 AM (1415099194538.94ms). Active: "VIDEO0266 Gundam.mp4" (VIDEO0266 Gundam.mp4-389458014-1415099161000, isPhoto=false, dur=323.72s). Video1: [id=VIDEO0266 Gundam.mp4-389458014-1415099161000, time=33.55s, paused=false, state=4, net=1, buf=12.33s, q=146/0]. Video2: [id=MVI_6860.MOV-136038192-1414676774000, time=4.28s, paused=true, state=4, net=1, buf=14.02s, q=107/0]. ActiveIndex=1 | vis=visible, focus=false, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00072] [17:37:35.312] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:35 AM (1415099195540.118ms). Active: "VIDEO0266 Gundam.mp4" (VIDEO0266 Gundam.mp4-389458014-1415099161000, isPhoto=false, dur=323.72s). Video1: [id=VIDEO0266 Gundam.mp4-389458014-1415099161000, time=34.55s, paused=false, state=4, net=1, buf=11.33s, q=159/0]. Video2: [id=MVI_6860.MOV-136038192-1414676774000, time=4.28s, paused=true, state=4, net=1, buf=14.02s, q=107/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00073] [17:37:36.312] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:36 AM (1415099196541.837ms). Active: "VIDEO0266 Gundam.mp4" (VIDEO0266 Gundam.mp4-389458014-1415099161000, isPhoto=false, dur=323.72s). Video1: [id=VIDEO0266 Gundam.mp4-389458014-1415099161000, time=35.55s, paused=false, state=4, net=1, buf=12.03s, q=173/0]. Video2: [id=MVI_6860.MOV-136038192-1414676774000, time=4.28s, paused=true, state=4, net=1, buf=14.02s, q=107/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00074] [17:37:37.312] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 3:06:37 AM (1415099197541.822ms). Active: "VIDEO0266 Gundam.mp4" (VIDEO0266 Gundam.mp4-389458014-1415099161000, isPhoto=false, dur=323.72s). Video1: [id=VIDEO0266 Gundam.mp4-389458014-1415099161000, time=36.55s, paused=false, state=4, net=1, buf=11.03s, q=187/0]. Video2: [id=MVI_6860.MOV-136038192-1414676774000, time=4.28s, paused=true, state=4, net=1, buf=14.02s, q=107/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00075] [17:37:37.568] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef1 (ACTIVE, id=VIDEO0266 Gundam.mp4-389458014-1415099161000): t=36.80s, paused=false, ready=4, net=1, bufAhead=12.48s, ranges=0.0-3.4s,20.3-49.3s, frames=191/0, vis=visible, focus=true, controlsHidden=false, cursorHidden=false
+[00076] [17:37:38.003] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [player] took 16.7ms (rAF=8.5ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 8.5,
+           "paintComplete": 16.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1411,
+           "nodesAfter": 1411,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 67.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 271
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00077] [17:37:38.071] [SUCCESS] [JUMP      ] [JUMP-RESOLVED] Jumped to video "MVI_3484.MOV" at 4:53:29 PM
+       DATA: {
+         "source": "jumpToTime-prop",
+         "targetTime": 1415148809647,
+         "videoId": "MVI_3484.MOV-381711908-1415148838000"
+       }
+[00078] [17:37:38.071] [INFO   ] [SEEK      ] [JUMP-EXECUTE] Source: "jumpToTime-prop". Target Time: 4:53:29 PM (1415148809647ms), Video: "MVI_3484.MOV" (ID: MVI_3484.MOV-381711908-1415148838000), OffsetSec: 2.65s, FileSeek: 2.65s, AutoPlay: true.
+[00079] [17:37:38.082] [INFO   ] [BUFFER    ] [PINGPONG-LOAD-INACTIVE] Loading source on videoRef2 for active item "MVI_3484.MOV" (MVI_3484.MOV-381711908-1415148838000). ActiveIndex is videoRef1.
+[00080] [17:37:38.084] [INFO   ] [TRANSITION] [HANDOFF-ITEM-CHANGED] Media item switched: "VIDEO0266 Gundam.mp4-389458014-1415099161000" -> "MVI_3484.MOV-381711908-1415148838000" (MVI_3484.MOV, type=VIDEO, duration=93.676917s, start=4:53:27 PM). Playhead: 4:53:29 PM
+[00081] [17:37:38.084] [INFO   ] [BUFFER    ] [PINGPONG-SWAP] Swapped active video player index -> videoRef2 for item "MVI_3484.MOV" (MVI_3484.MOV-381711908-1415148838000).
+[00082] [17:37:38.090] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [player] took 29.8ms (rAF=24.8ms, inBetween=1, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 24.8,
+           "paintComplete": 29.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1411,
+           "nodesAfter": 1411,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 68.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 271
+         },
+         "processesInBetween": [
+           "+11ms [JUMP] [JUMP-RESOLVED] Jumped to video \"MVI_3484.MOV\" at 4:53:29 PM"
+         ],
+         "longTasksInWindow": []
+       }
+[00083] [17:37:38.110] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef2 (ACTIVE, id=MVI_3484.MOV-381711908-1415148838000): t=0.00s, paused=false, ready=0, net=2, bufAhead=0.00s, ranges=empty, frames=0/0, vis=visible, focus=true, controlsHidden=false, cursorHidden=false
+[00084] [17:37:38.316] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 4:53:29 PM (1415148809647ms). Active: "MVI_3484.MOV" (MVI_3484.MOV-381711908-1415148838000, isPhoto=false, dur=93.676917s). Video1: [id=VIDEO0266 Gundam.mp4-389458014-1415099161000, time=37.32s, paused=true, state=4, net=1, buf=11.97s, q=199/0]. Video2: [id=MVI_3484.MOV-381711908-1415148838000, time=2.65s, paused=false, state=1, net=2, buf=0.06s, q=0/0]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00085] [17:37:38.427] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "MVI_3484.MOV" resumed advancing after 42ms (0 recovery step(s)) at 2.67s (ready=4).
+[00086] [17:37:38.464] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "MVI_3484.MOV" resumed advancing after 42ms (0 recovery step(s)) at 2.67s (ready=4).
+[00087] [17:37:39.312] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 4:53:30 PM (1415148810512.917ms). Active: "MVI_3484.MOV" (MVI_3484.MOV-381711908-1415148838000, isPhoto=false, dur=93.676917s). Video1: [id=VIDEO0266 Gundam.mp4-389458014-1415099161000, time=37.32s, paused=true, state=4, net=1, buf=11.97s, q=199/0]. Video2: [id=MVI_3484.MOV-381711908-1415148838000, time=3.52s, paused=false, state=4, net=2, buf=3.59s, q=30/0]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00088] [17:37:40.315] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 4:53:31 PM (1415148811497.903ms). Active: "MVI_3484.MOV" (MVI_3484.MOV-381711908-1415148838000, isPhoto=false, dur=93.676917s). Video1: [id=VIDEO0266 Gundam.mp4-389458014-1415099161000, time=37.32s, paused=true, state=4, net=1, buf=11.97s, q=199/0]. Video2: [id=MVI_3484.MOV-381711908-1415148838000, time=4.52s, paused=false, state=4, net=2, buf=6.86s, q=54/0]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00089] [17:37:40.381] [INFO   ] [PLAYER    ] Recorded watch history for "MVI_3484.MOV" after 2s playback at 4:53:29 PM
+[00090] [17:37:41.312] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 4:53:32 PM (1415148812512.34ms). Active: "MVI_3484.MOV" (MVI_3484.MOV-381711908-1415148838000, isPhoto=false, dur=93.676917s). Video1: [id=VIDEO0266 Gundam.mp4-389458014-1415099161000, time=37.32s, paused=true, state=4, net=1, buf=11.97s, q=199/0]. Video2: [id=MVI_3484.MOV-381711908-1415148838000, time=5.52s, paused=false, state=4, net=2, buf=10.13s, q=77/0]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00091] [17:37:42.141] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef2 (ACTIVE, id=MVI_3484.MOV-381711908-1415148838000): t=6.35s, paused=false, ready=4, net=1, bufAhead=13.07s, ranges=2.3-19.4s, frames=96/0, vis=visible, focus=true, controlsHidden=true, cursorHidden=false
+[00092] [17:37:42.315] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 4:53:33 PM (1415148813516.356ms). Active: "MVI_3484.MOV" (MVI_3484.MOV-381711908-1415148838000, isPhoto=false, dur=93.676917s). Video1: [id=VIDEO0266 Gundam.mp4-389458014-1415099161000, time=37.32s, paused=true, state=4, net=1, buf=11.97s, q=199/0]. Video2: [id=MVI_3484.MOV-381711908-1415148838000, time=6.52s, paused=false, state=4, net=1, buf=12.90s, q=101/0]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00093] [17:37:43.315] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 4:53:34 PM (1415148814515.391ms). Active: "MVI_3484.MOV" (MVI_3484.MOV-381711908-1415148838000, isPhoto=false, dur=93.676917s). Video1: [id=VIDEO0266 Gundam.mp4-389458014-1415099161000, time=37.32s, paused=true, state=4, net=1, buf=11.97s, q=199/0]. Video2: [id=MVI_3484.MOV-381711908-1415148838000, time=7.52s, paused=false, state=4, net=1, buf=13.15s, q=125/0]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00094] [17:37:44.314] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 4:53:35 PM (1415148815512.843ms). Active: "MVI_3484.MOV" (MVI_3484.MOV-381711908-1415148838000, isPhoto=false, dur=93.676917s). Video1: [id=VIDEO0266 Gundam.mp4-389458014-1415099161000, time=37.32s, paused=true, state=4, net=1, buf=11.97s, q=199/0]. Video2: [id=MVI_3484.MOV-381711908-1415148838000, time=8.52s, paused=false, state=4, net=1, buf=13.16s, q=149/0]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00095] [17:37:45.313] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 4:53:36 PM (1415148816512.981ms). Active: "MVI_3484.MOV" (MVI_3484.MOV-381711908-1415148838000, isPhoto=false, dur=93.676917s). Video1: [id=VIDEO0266 Gundam.mp4-389458014-1415099161000, time=37.32s, paused=true, state=4, net=1, buf=11.97s, q=199/0]. Video2: [id=MVI_3484.MOV-381711908-1415148838000, time=9.52s, paused=false, state=4, net=1, buf=13.17s, q=173/0]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00096] [17:37:45.758] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [player] took 9.1ms (rAF=2.6ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 2.6,
+           "paintComplete": 9.1,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1411,
+           "nodesAfter": 1411,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 67.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 271
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00097] [17:37:45.863] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [player] took 48.1ms (rAF=30.2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 30.2,
+           "paintComplete": 48.1,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1411,
+           "nodesAfter": 1428,
+           "diff": 17,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 68.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 271
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00098] [17:37:46.042] [INFO   ] [CACHE     ] Cleared background queues & media caches
+[00099] [17:37:47.191] [SUCCESS] [JUMP      ] [JUMP-RESOLVED] Jumped to video "P1180478 - Feeding Monkeys in Japan.MP4" at 7:01:14 AM
+       DATA: {
+         "source": "jumpToTime-prop",
+         "targetTime": 1517583674954.693,
+         "videoId": "P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000"
+       }
+[00100] [17:37:47.191] [INFO   ] [SEEK      ] [JUMP-EXECUTE] Source: "jumpToTime-prop". Target Time: 7:01:14 AM (1517583674954.693ms), Video: "P1180478 - Feeding Monkeys in Japan.MP4" (ID: P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000), OffsetSec: 1.95s, FileSeek: 1.95s, AutoPlay: true.
+[00101] [17:37:47.192] [INFO   ] [PHOTO     ] [PHOTO-ACTIVE] Active item is photo "IMG_1353.JPG" (IMG_1353.JPG-637206-1517008865000). Paused videoRef1 and videoRef2 elements.
+[00102] [17:37:47.240] [INFO   ] [PHOTO     ] [PHOTO-ACTIVE] Active item is photo "P1180555.JPG" (P1180555.JPG-9736192-1518012451000). Paused videoRef1 and videoRef2 elements.
+[00103] [17:37:47.277] [INFO   ] [TRANSITION] [HANDOFF-ITEM-CHANGED] Media item switched: "MVI_3484.MOV-381711908-1415148838000" -> "P1180555.JPG-9736192-1518012451000" (P1180555.JPG, type=PHOTO, duration=0.75s, start=6:07:31 AM). Playhead: 10:41:23 PM
+[00104] [17:37:47.277] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:41:23 PM (1518158483704.693ms). Active: "P1180555.JPG" (P1180555.JPG-9736192-1518012451000, isPhoto=true, dur=0.75s). Video1: [id=undefined, time=undefineds, paused=undefined, state=undefined, net=undefined, buf=undefineds, q=undefined/undefined]. Video2: [id=undefined, time=undefineds, paused=undefined, state=undefined, net=undefined, buf=undefineds, q=undefined/undefined]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00105] [17:37:47.288] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 485ms (unknown:main)
+       DATA: {
+         "durationMs": 485,
+         "startTime": 3317480,
+         "attribution": "unknown:main"
+       }
+[00106] [17:37:47.288] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 157ms (unknown:main)
+       DATA: {
+         "durationMs": 157,
+         "startTime": 3317973,
+         "attribution": "unknown:main"
+       }
+[00107] [17:37:47.382] [WARN   ] [CACHE     ] flushMetadataCache (125232 items) (679ms)
+       DATA: {
+         "durationMs": 679
+       }
+[00108] [17:37:47.843] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 201ms (unknown:main)
+       DATA: {
+         "durationMs": 201,
+         "startTime": 3318413,
+         "attribution": "unknown:main"
+       }
+[00109] [17:37:48.970] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 1004ms (unknown:main)
+       DATA: {
+         "durationMs": 1004,
+         "startTime": 3318706,
+         "attribution": "unknown:main"
+       }
+[00110] [17:37:49.240] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:41:23 PM (1518158483704.693ms). Active: "P1180555.JPG" (P1180555.JPG-9736192-1518012451000, isPhoto=true, dur=0.75s). Video1: [id=undefined, time=undefineds, paused=undefined, state=undefined, net=undefined, buf=undefineds, q=undefined/undefined]. Video2: [id=undefined, time=undefineds, paused=undefined, state=undefined, net=undefined, buf=undefineds, q=undefined/undefined]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00111] [17:37:49.502] [WARN   ] [JUMP      ] [PLAYBACK-REVERT-DETECTED] Playhead jumped backward by 146032005ms! From 10:41:23 PM -> 6:07:31 AM. Active item: "P1180555.JPG" (P1180555.JPG-9736192-1518012451000). Video1 time: undefineds, Video2 time: undefineds, ActiveIndex: 2
+[00112] [17:37:49.768] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 218ms (unknown:main)
+       DATA: {
+         "durationMs": 218,
+         "startTime": 3319883,
+         "attribution": "unknown:main"
+       }
+[00113] [17:37:49.768] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 220ms (unknown:main)
+       DATA: {
+         "durationMs": 220,
+         "startTime": 3320108,
+         "attribution": "unknown:main"
+       }
+[00114] [17:37:49.768] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 213ms (unknown:main)
+       DATA: {
+         "durationMs": 213,
+         "startTime": 3320400,
+         "attribution": "unknown:main"
+       }
+[00115] [17:37:50.282] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 6:07:31 AM (1518012451700ms). Active: "P1180555.JPG" (P1180555.JPG-9736192-1518012451000, isPhoto=true, dur=0.75s). Video1: [id=undefined, time=undefineds, paused=undefined, state=undefined, net=undefined, buf=undefineds, q=undefined/undefined]. Video2: [id=undefined, time=undefineds, paused=undefined, state=undefined, net=undefined, buf=undefineds, q=undefined/undefined]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00116] [17:37:50.434] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 246ms (unknown:main)
+       DATA: {
+         "durationMs": 246,
+         "startTime": 3320631,
+         "attribution": "unknown:main"
+       }
+[00117] [17:37:50.434] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 234ms (unknown:main)
+       DATA: {
+         "durationMs": 234,
+         "startTime": 3320902,
+         "attribution": "unknown:main"
+       }
+[00118] [17:37:50.434] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 100ms (unknown:main)
+       DATA: {
+         "durationMs": 100,
+         "startTime": 3321146,
+         "attribution": "unknown:main"
+       }
+[00119] [17:37:50.770] [SUCCESS] [JUMP      ] [JUMP-RESOLVED] Jumped to video "P1180478 - Feeding Monkeys in Japan.MP4" at 7:01:14 AM
+       DATA: {
+         "source": "jumpToTime-prop",
+         "targetTime": 1517583674955,
+         "videoId": "P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000"
+       }
+[00120] [17:37:50.770] [INFO   ] [SEEK      ] [JUMP-EXECUTE] Source: "jumpToTime-prop". Target Time: 7:01:14 AM (1517583674955ms), Video: "P1180478 - Feeding Monkeys in Japan.MP4" (ID: P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000), OffsetSec: 1.95s, FileSeek: 1.95s, AutoPlay: true.
+[00121] [17:37:50.798] [INFO   ] [BUFFER    ] [PINGPONG-LOAD-ACTIVE] Loading source directly on active videoRef2 for item "P1170462 - LED Lights and Ferris Wheel.MP4" (P1170462 - LED Lights and Ferris Wheel.MP4-26149115-1517183909000).
+[00122] [17:37:50.827] [WARN   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [player] took 207.1ms (rAF=1.9ms, inBetween=1, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 1.1,
+           "nextFrame": 1.9,
+           "paintComplete": 207.1,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1413,
+           "nodesAfter": 1412,
+           "diff": -1,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 65.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 2553
+         },
+         "processesInBetween": [
+           "+151ms [JUMP] [JUMP-RESOLVED] Jumped to video \"P1180478 - Feeding Monkeys in Japan.MP4\" at 7:01:14 AM"
+         ],
+         "longTasksInWindow": []
+       }
+[00123] [17:37:50.827] [INFO   ] [TRANSITION] [HANDOFF-ITEM-CHANGED] Media item switched: "P1180555.JPG-9736192-1518012451000" -> "P1170462 - LED Lights and Ferris Wheel.MP4-26149115-1517183909000" (P1170462 - LED Lights and Ferris Wheel.MP4, type=VIDEO, duration=7.5075s, start=7:58:29 AM). Playhead: 7:54:56 AM
+[00124] [17:37:50.827] [WARN   ] [JUMP      ] [PLAYBACK-REVERT-DETECTED] Playhead jumped backward by 857554745ms! From 6:07:31 AM -> 7:54:56 AM. Active item: "P1170462 - LED Lights and Ferris Wheel.MP4" (P1170462 - LED Lights and Ferris Wheel.MP4-26149115-1517183909000). Video1 time: 0.00s, Video2 time: 0.00s, ActiveIndex: 2
+[00125] [17:37:50.845] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 90ms (unknown:main)
+       DATA: {
+         "durationMs": 90,
+         "startTime": 3321297,
+         "attribution": "unknown:main"
+       }
+[00126] [17:37:50.845] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 81ms (unknown:main)
+       DATA: {
+         "durationMs": 81,
+         "startTime": 3321400,
+         "attribution": "unknown:main"
+       }
+[00127] [17:37:50.846] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 88ms (unknown:main)
+       DATA: {
+         "durationMs": 88,
+         "startTime": 3321491,
+         "attribution": "unknown:main"
+       }
+[00128] [17:37:50.846] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 114ms (unknown:main)
+       DATA: {
+         "durationMs": 114,
+         "startTime": 3321580,
+         "attribution": "unknown:main"
+       }
+[00129] [17:37:50.936] [WARN   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [player] took 217.9ms (rAF=108.9ms, inBetween=5, longTasks=1/114ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 108.9,
+           "paintComplete": 217.9,
+           "longTasksTotal": 114
+         },
+         "domDelta": {
+           "nodesBefore": 1413,
+           "nodesAfter": 1412,
+           "diff": -1,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 65.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 2553
+         },
+         "processesInBetween": [
+           "+52ms [JUMP] [JUMP-RESOLVED] Jumped to video \"P1180478 - Feeding Monkeys in Japan.MP4\" at 7:01:14 AM",
+           "+127ms [LONGTASK] Main-thread LongTask (unknown:main) [90ms]",
+           "+127ms [LONGTASK] Main-thread LongTask (unknown:main) [81ms]",
+           "+127ms [LONGTASK] Main-thread LongTask (unknown:main) [88ms]",
+           "+128ms [LONGTASK] Main-thread LongTask (unknown:main) [114ms]"
+         ],
+         "longTasksInWindow": [
+           "114ms (unknown:main)"
+         ]
+       }
+[00130] [17:37:51.202] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 85ms (unknown:main)
+       DATA: {
+         "durationMs": 85,
+         "startTime": 3321712,
+         "attribution": "unknown:main"
+       }
+[00131] [17:37:51.202] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 76ms (unknown:main)
+       DATA: {
+         "durationMs": 76,
+         "startTime": 3321801,
+         "attribution": "unknown:main"
+       }
+[00132] [17:37:51.202] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 89ms (unknown:main)
+       DATA: {
+         "durationMs": 89,
+         "startTime": 3321888,
+         "attribution": "unknown:main"
+       }
+[00133] [17:37:51.203] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 76ms (unknown:main)
+       DATA: {
+         "durationMs": 76,
+         "startTime": 3321987,
+         "attribution": "unknown:main"
+       }
+[00134] [17:37:51.291] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 7:54:56 AM (1517154896955ms). Active: "P1170462 - LED Lights and Ferris Wheel.MP4" (P1170462 - LED Lights and Ferris Wheel.MP4-26149115-1517183909000, isPhoto=false, dur=7.5075s). Video1: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. Video2: [id=P1170462 - LED Lights and Ferris Wheel.MP4-26149115-1517183909000, time=0.00s, paused=true, state=0, net=2, buf=0.00s, q=0/0]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00135] [17:37:51.298] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 81ms (unknown:main)
+       DATA: {
+         "durationMs": 81,
+         "startTime": 3322067,
+         "attribution": "unknown:main"
+       }
+[00136] [17:37:51.331] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef2 (ACTIVE, id=P1170462 - LED Lights and Ferris Wheel.MP4-26149115-1517183909000): t=0.00s, paused=false, ready=1, net=2, bufAhead=0.59s, ranges=0.0-0.6s, frames=0/0, vis=visible, focus=true, controlsHidden=true, cursorHidden=false
+[00137] [17:37:51.609] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "P1170462 - LED Lights and Ferris Wheel.MP4" resumed advancing after 125ms (0 recovery step(s)) at 0.10s (ready=3).
+[00138] [17:37:51.617] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 163ms (unknown:main)
+       DATA: {
+         "durationMs": 163,
+         "startTime": 3322305,
+         "attribution": "unknown:main"
+       }
+[00139] [17:37:52.119] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 7:58:29 AM (1517155109602.222ms). Active: "P1170462 - LED Lights and Ferris Wheel.MP4" (P1170462 - LED Lights and Ferris Wheel.MP4-26149115-1517183909000, isPhoto=false, dur=7.5075s). Video1: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. Video2: [id=P1170462 - LED Lights and Ferris Wheel.MP4-26149115-1517183909000, time=0.61s, paused=false, state=4, net=2, buf=2.62s, q=40/2]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00140] [17:37:53.027] [INFO   ] [BUFFER    ] [PREBUFFER-START] Pre-loading next clip "P1170463.MP4" (P1170463.MP4-77131929-1517184170000) onto videoRef1 (buffer=auto).
+[00141] [17:37:53.120] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 7:58:30 AM (1517155110604.265ms). Active: "P1170462 - LED Lights and Ferris Wheel.MP4" (P1170462 - LED Lights and Ferris Wheel.MP4-26149115-1517183909000, isPhoto=false, dur=7.5075s). Video1: [id=P1170463.MP4-77131929-1517184170000, time=0.00s, paused=true, state=0, net=2, buf=0.00s, q=0/0]. Video2: [id=P1170462 - LED Lights and Ferris Wheel.MP4-26149115-1517183909000, time=1.61s, paused=false, state=4, net=2, buf=5.74s, q=100/5]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00142] [17:37:53.133] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef2 (ACTIVE, id=P1170462 - LED Lights and Ferris Wheel.MP4-26149115-1517183909000): t=1.62s, paused=false, ready=4, net=1, bufAhead=5.88s, ranges=0.0-7.5s, frames=101/5, vis=visible, focus=true, controlsHidden=true, cursorHidden=false
+[00143] [17:37:53.336] [INFO   ] [PLAYER    ] Recorded watch history for "P1170462 - LED Lights and Ferris Wheel.MP4" after 2s playback at 7:58:29 AM
+[00144] [17:37:53.600] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [player] took 10.2ms (rAF=2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 2,
+           "paintComplete": 10.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1408,
+           "nodesAfter": 1408,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 69.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 2553
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00145] [17:37:53.672] [SUCCESS] [JUMP      ] [JUMP-RESOLVED] Jumped to video "P1180478 - Feeding Monkeys in Japan.MP4" at 7:01:14 AM
+       DATA: {
+         "source": "jumpToTime-prop",
+         "targetTime": 1517583674955,
+         "videoId": "P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000"
+       }
+[00146] [17:37:53.673] [INFO   ] [SEEK      ] [JUMP-EXECUTE] Source: "jumpToTime-prop". Target Time: 7:01:14 AM (1517583674955ms), Video: "P1180478 - Feeding Monkeys in Japan.MP4" (ID: P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000), OffsetSec: 1.95s, FileSeek: 1.95s, AutoPlay: true.
+[00147] [17:37:53.683] [INFO   ] [BUFFER    ] [PINGPONG-LOAD-INACTIVE] Loading source on videoRef1 for active item "P1180478 - Feeding Monkeys in Japan.MP4" (P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000). ActiveIndex is videoRef2.
+[00148] [17:37:53.686] [INFO   ] [TRANSITION] [HANDOFF-ITEM-CHANGED] Media item switched: "P1170462 - LED Lights and Ferris Wheel.MP4-26149115-1517183909000" -> "P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000" (P1180478 - Feeding Monkeys in Japan.MP4, type=VIDEO, duration=49.5495s, start=7:01:13 AM). Playhead: 7:01:14 AM
+[00149] [17:37:53.686] [INFO   ] [BUFFER    ] [PINGPONG-SWAP] Swapped active video player index -> videoRef1 for item "P1180478 - Feeding Monkeys in Japan.MP4" (P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000).
+[00150] [17:37:53.693] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [player] took 39.4ms (rAF=33.2ms, inBetween=1, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 33.2,
+           "paintComplete": 39.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1408,
+           "nodesAfter": 1411,
+           "diff": 3,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 70.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 2553
+         },
+         "processesInBetween": [
+           "+20ms [JUMP] [JUMP-RESOLVED] Jumped to video \"P1180478 - Feeding Monkeys in Japan.MP4\" at 7:01:14 AM"
+         ],
+         "longTasksInWindow": []
+       }
+[00151] [17:37:53.730] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000): t=0.00s, paused=false, ready=0, net=2, bufAhead=0.00s, ranges=empty, frames=0/0, vis=visible, focus=true, controlsHidden=true, cursorHidden=false
+[00152] [17:37:54.119] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 7:01:14 AM (1517583674955ms). Active: "P1180478 - Feeding Monkeys in Japan.MP4" (P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000, isPhoto=false, dur=49.5495s). Video1: [id=P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000, time=0.00s, paused=false, state=0, net=2, buf=0.00s, q=0/0]. Video2: [id=P1170462 - LED Lights and Ferris Wheel.MP4-26149115-1517183909000, time=2.17s, paused=true, state=4, net=1, buf=5.33s, q=134/6]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00153] [17:37:54.974] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "P1180478 - Feeding Monkeys in Japan.MP4" resumed advancing after 56ms (0 recovery step(s)) at 1.98s (ready=4).
+[00154] [17:37:55.120] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 7:01:15 AM (1517583675118.56ms). Active: "P1180478 - Feeding Monkeys in Japan.MP4" (P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000, isPhoto=false, dur=49.5495s). Video1: [id=P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000, time=2.12s, paused=false, state=4, net=2, buf=0.88s, q=23/0]. Video2: [id=P1170462 - LED Lights and Ferris Wheel.MP4-26149115-1517183909000, time=2.17s, paused=true, state=4, net=1, buf=5.33s, q=134/6]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00155] [17:37:56.120] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 7:01:16 AM (1517583676118.288ms). Active: "P1180478 - Feeding Monkeys in Japan.MP4" (P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000, isPhoto=false, dur=49.5495s). Video1: [id=P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000, time=3.12s, paused=false, state=4, net=2, buf=1.34s, q=53/0]. Video2: [id=P1170462 - LED Lights and Ferris Wheel.MP4-26149115-1517183909000, time=2.17s, paused=true, state=4, net=1, buf=5.33s, q=134/6]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00156] [17:37:56.888] [INFO   ] [PLAYER    ] Recorded watch history for "P1180478 - Feeding Monkeys in Japan.MP4" after 2s playback at 7:01:14 AM
+[00157] [17:37:57.120] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 7:01:17 AM (1517583677118.531ms). Active: "P1180478 - Feeding Monkeys in Japan.MP4" (P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000, isPhoto=false, dur=49.5495s). Video1: [id=P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000, time=4.13s, paused=false, state=4, net=2, buf=1.79s, q=83/0]. Video2: [id=P1170462 - LED Lights and Ferris Wheel.MP4-26149115-1517183909000, time=2.17s, paused=true, state=4, net=1, buf=5.33s, q=134/6]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00158] [17:37:58.122] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 7:01:18 AM (1517583678118.679ms). Active: "P1180478 - Feeding Monkeys in Japan.MP4" (P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000, isPhoto=false, dur=49.5495s). Video1: [id=P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000, time=5.13s, paused=false, state=4, net=2, buf=2.33s, q=113/0]. Video2: [id=P1170462 - LED Lights and Ferris Wheel.MP4-26149115-1517183909000, time=2.17s, paused=true, state=4, net=1, buf=5.33s, q=134/6]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00159] [17:37:59.121] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 7:01:19 AM (1517583679119.381ms). Active: "P1180478 - Feeding Monkeys in Japan.MP4" (P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000, isPhoto=false, dur=49.5495s). Video1: [id=P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000, time=6.12s, paused=false, state=4, net=2, buf=2.78s, q=143/0]. Video2: [id=P1170462 - LED Lights and Ferris Wheel.MP4-26149115-1517183909000, time=2.17s, paused=true, state=4, net=1, buf=5.33s, q=134/6]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00160] [17:38:00.131] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 7:01:20 AM (1517583680123.221ms). Active: "P1180478 - Feeding Monkeys in Japan.MP4" (P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000, isPhoto=false, dur=49.5495s). Video1: [id=P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000, time=7.14s, paused=false, state=4, net=2, buf=3.22s, q=173/0]. Video2: [id=P1170462 - LED Lights and Ferris Wheel.MP4-26149115-1517183909000, time=2.17s, paused=true, state=4, net=1, buf=5.33s, q=134/6]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00161] [17:38:01.131] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 7:01:21 AM (1517583681129.082ms). Active: "P1180478 - Feeding Monkeys in Japan.MP4" (P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000, isPhoto=false, dur=49.5495s). Video1: [id=P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000, time=8.14s, paused=false, state=4, net=2, buf=3.76s, q=203/0]. Video2: [id=P1170462 - LED Lights and Ferris Wheel.MP4-26149115-1517183909000, time=2.17s, paused=true, state=4, net=1, buf=5.33s, q=134/6]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00162] [17:38:02.129] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 7:01:22 AM (1517583682126.668ms). Active: "P1180478 - Feeding Monkeys in Japan.MP4" (P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000, isPhoto=false, dur=49.5495s). Video1: [id=P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000, time=9.13s, paused=false, state=4, net=2, buf=4.22s, q=233/0]. Video2: [id=P1170462 - LED Lights and Ferris Wheel.MP4-26149115-1517183909000, time=2.17s, paused=true, state=4, net=1, buf=5.33s, q=134/6]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00163] [17:38:02.901] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [player] took 13.2ms (rAF=4.4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 4.4,
+           "paintComplete": 13.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1411,
+           "nodesAfter": 1411,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 76.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 2553
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00164] [17:38:02.968] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [player] took 36ms (rAF=24.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 24.9,
+           "paintComplete": 36,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1411,
+           "nodesAfter": 1428,
+           "diff": 17,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 83.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 2553
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00165] [17:38:03.092] [INFO   ] [CACHE     ] Cleared background queues & media caches
+[00166] [17:38:06.656] [SUCCESS] [JUMP      ] [JUMP-RESOLVED] Jumped to video "20250720_144656.mp4" at 2:50:55 PM
+       DATA: {
+         "source": "jumpToTime-prop",
+         "targetTime": 1753048255456.504,
+         "videoId": "20250720_144656.mp4-563777151-1753048176000"
+       }
+[00167] [17:38:06.657] [INFO   ] [SEEK      ] [JUMP-EXECUTE] Source: "jumpToTime-prop". Target Time: 2:50:55 PM (1753048255456.504ms), Video: "20250720_144656.mp4" (ID: 20250720_144656.mp4-563777151-1753048176000), OffsetSec: 79.46s, FileSeek: 79.46s, AutoPlay: true.
+[00168] [17:38:06.658] [INFO   ] [BUFFER    ] [PINGPONG-LOAD-ACTIVE] Loading source directly on active videoRef1 for item "VID_20191206_102725.mp4" (VID_20191206_102725.mp4-152248698-1727548033000).
+[00169] [17:38:06.722] [INFO   ] [BUFFER    ] [PINGPONG-LOAD-ACTIVE] Loading source directly on active videoRef1 for item "20251113_185517.mp4" (20251113_185517.mp4-155220459-1763089086000).
+[00170] [17:38:06.762] [INFO   ] [TRANSITION] [HANDOFF-ITEM-CHANGED] Media item switched: "P1180478 - Feeding Monkeys in Japan.MP4-593445239-1517612472000" -> "20251113_185517.mp4-155220459-1763089086000" (20251113_185517.mp4, type=VIDEO, duration=43.701s, start=6:56:06 PM). Playhead: 10:12:36 AM
+[00171] [17:38:06.762] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:12:36 AM (1930497156456.504ms). Active: "20251113_185517.mp4" (20251113_185517.mp4-155220459-1763089086000, isPhoto=false, dur=43.701s). Video1: [id=20251113_185517.mp4-155220459-1763089086000, time=0.00s, paused=true, state=0, net=3, buf=0.00s, q=0/0]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00172] [17:38:06.772] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 531ms (unknown:main)
+       DATA: {
+         "durationMs": 531,
+         "startTime": 3336885,
+         "attribution": "unknown:main"
+       }
+[00173] [17:38:06.772] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 194ms (unknown:main)
+       DATA: {
+         "durationMs": 194,
+         "startTime": 3337423,
+         "attribution": "unknown:main"
+       }
+[00174] [17:38:06.825] [WARN   ] [CACHE     ] flushMetadataCache (125232 items) (732ms)
+       DATA: {
+         "durationMs": 732
+       }
+[00175] [17:38:06.937] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef1 (ACTIVE, id=20251113_185517.mp4-155220459-1763089086000): t=0.00s, paused=true, ready=0, net=1, bufAhead=0.00s, ranges=empty, frames=0/0, vis=visible, focus=true, controlsHidden=true, cursorHidden=false
+[00176] [17:38:06.946] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=20251113_185517.mp4-155220459-1763089086000): t=0.00s, paused=false, ready=1, net=1, bufAhead=0.00s, ranges=empty, frames=0/0, vis=visible, focus=true, controlsHidden=true, cursorHidden=false
+[00177] [17:38:07.018] [WARN   ] [JUMP      ] [PLAYBACK-REVERT-DETECTED] Playhead jumped backward by 167408190457ms! From 10:12:36 AM -> 6:56:06 PM. Active item: "20251113_185517.mp4" (20251113_185517.mp4-155220459-1763089086000). Video1 time: 0.00s, Video2 time: 0.00s, ActiveIndex: 1
+[00178] [17:38:07.343] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "20251113_185517.mp4" resumed advancing after 347ms (0 recovery step(s)) at 0.01s (ready=4).
+[00179] [17:38:07.754] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 6:56:06 PM (1763088966397.211ms). Active: "20251113_185517.mp4" (20251113_185517.mp4-155220459-1763089086000, isPhoto=false, dur=43.701s). Video1: [id=20251113_185517.mp4-155220459-1763089086000, time=0.40s, paused=false, state=4, net=2, buf=2.19s, q=16/0]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00180] [17:38:08.187] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 131ms (unknown:main)
+       DATA: {
+         "durationMs": 131,
+         "startTime": 3338909,
+         "attribution": "unknown:main"
+       }
+[00181] [17:38:08.754] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 6:56:07 PM (1763088967397.287ms). Active: "20251113_185517.mp4" (20251113_185517.mp4-155220459-1763089086000, isPhoto=false, dur=43.701s). Video1: [id=20251113_185517.mp4-155220459-1763089086000, time=1.40s, paused=false, state=4, net=2, buf=4.65s, q=46/5]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00182] [17:38:08.776] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [player] took 5.8ms (rAF=3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.9,
+           "nextFrame": 3,
+           "paintComplete": 5.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1422,
+           "nodesAfter": 1422,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 94.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 4641
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00183] [17:38:08.911] [SUCCESS] [JUMP      ] [JUMP-RESOLVED] Jumped to video "20250720_144656.mp4" at 2:50:55 PM
+       DATA: {
+         "source": "jumpToTime-prop",
+         "targetTime": 1753048255457,
+         "videoId": "20250720_144656.mp4-563777151-1753048176000"
+       }
+[00184] [17:38:08.911] [INFO   ] [SEEK      ] [JUMP-EXECUTE] Source: "jumpToTime-prop". Target Time: 2:50:55 PM (1753048255457ms), Video: "20250720_144656.mp4" (ID: 20250720_144656.mp4-563777151-1753048176000), OffsetSec: 79.46s, FileSeek: 79.46s, AutoPlay: true.
+[00185] [17:38:08.953] [INFO   ] [BUFFER    ] [PINGPONG-LOAD-INACTIVE] Loading source on videoRef2 for active item "1743357240183.mp4" (1743357240183.mp4-1330392-1743357240000). ActiveIndex is videoRef1.
+[00186] [17:38:08.987] [INFO   ] [TRANSITION] [HANDOFF-ITEM-CHANGED] Media item switched: "20251113_185517.mp4-155220459-1763089086000" -> "1743357240183.mp4-1330392-1743357240000" (1743357240183.mp4, type=VIDEO, duration=7.886666666666667s, start=10:53:53 AM). Playhead: 9:44:25 AM
+[00187] [17:38:08.987] [WARN   ] [JUMP      ] [PLAYBACK-REVERT-DETECTED] Playhead jumped backward by 20081502024ms! From 6:56:07 PM -> 9:44:25 AM. Active item: "1743357240183.mp4" (1743357240183.mp4-1330392-1743357240000). Video1 time: 1.60s, Video2 time: 0.00s, ActiveIndex: 1
+[00188] [17:38:08.988] [INFO   ] [BUFFER    ] [PINGPONG-SWAP] Swapped active video player index -> videoRef2 for item "1743357240183.mp4" (1743357240183.mp4-1330392-1743357240000).
+[00189] [17:38:09.033] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 143ms (unknown:main)
+       DATA: {
+         "durationMs": 143,
+         "startTime": 3339705,
+         "attribution": "unknown:main"
+       }
+[00190] [17:38:09.033] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef2 (ACTIVE, id=1743357240183.mp4-1330392-1743357240000): t=0.00s, paused=false, ready=0, net=2, bufAhead=0.00s, ranges=empty, frames=0/0, vis=visible, focus=true, controlsHidden=true, cursorHidden=false
+[00191] [17:38:09.034] [WARN   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [player] took 190.9ms (rAF=145ms, inBetween=2, longTasks=1/143ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 145,
+           "paintComplete": 190.9,
+           "longTasksTotal": 143
+         },
+         "domDelta": {
+           "nodesBefore": 1422,
+           "nodesAfter": 1419,
+           "diff": -3,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 101.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 4641
+         },
+         "processesInBetween": [
+           "+68ms [JUMP] [JUMP-RESOLVED] Jumped to video \"20250720_144656.mp4\" at 2:50:55 PM",
+           "+190ms [LONGTASK] Main-thread LongTask (unknown:main) [143ms]"
+         ],
+         "longTasksInWindow": [
+           "143ms (unknown:main)"
+         ]
+       }
+[00192] [17:38:09.162] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef2 (ACTIVE, id=1743357240183.mp4-1330392-1743357240000): t=0.00s, paused=false, ready=0, net=1, bufAhead=0.00s, ranges=empty, frames=0/0, vis=visible, focus=true, controlsHidden=true, cursorHidden=false
+[00193] [17:38:09.288] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef2 (ACTIVE, id=1743357240183.mp4-1330392-1743357240000): t=0.00s, paused=false, ready=1, net=1, bufAhead=6.07s, ranges=0.0-6.1s,7.8-7.9s, frames=0/0, vis=visible, focus=true, controlsHidden=true, cursorHidden=false
+[00194] [17:38:09.337] [INFO   ] [BUFFER    ] [MEDIA-EVENT:PAUSE] videoRef2 (ACTIVE, id=1743357240183.mp4-1330392-1743357240000): t=0.00s, paused=true, ready=1, net=1, bufAhead=6.07s, ranges=0.0-6.1s,7.8-7.9s, frames=0/0, vis=visible, focus=true, controlsHidden=true, cursorHidden=false
+[00195] [17:38:09.348] [WARN   ] [PLAYER    ] [CODEC-UNSUPPORTED] Video "1743357240183.mp4" cannot be decoded. Auto-skipping to "1743357326777_1.mp4" to prevent player lockup.
+[00196] [17:38:09.364] [INFO   ] [BUFFER    ] [PINGPONG-LOAD-INACTIVE] Loading source on videoRef1 for active item "1743357326777_1.mp4" (1743357326777_1.mp4-8675540-1743357326000). ActiveIndex is videoRef2.
+[00197] [17:38:09.433] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 53ms (unknown:main)
+       DATA: {
+         "durationMs": 53,
+         "startTime": 3340229,
+         "attribution": "unknown:main"
+       }
+[00198] [17:38:09.451] [INFO   ] [BUFFER    ] [PINGPONG-SWAP] Swapped active video player index -> videoRef1 for item "1743357326777_1.mp4" (1743357326777_1.mp4-8675540-1743357326000).
+[00199] [17:38:10.075] [WARN   ] [ENGINE    ] videoThumb(visible, s1) 1743357326777_1.mp4 (234ms)
+       DATA: {
+         "durationMs": 234
+       }
+[00200] [17:38:10.081] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 61ms (unknown:main)
+       DATA: {
+         "durationMs": 61,
+         "startTime": 3340877,
+         "attribution": "unknown:main"
+       }
+[00201] [17:38:10.181] [WARN   ] [ENGINE    ] videoThumb(visible, s1) Cardio Week 3-BTS.mp4 (339ms)
+       DATA: {
+         "durationMs": 339
+       }
+[00202] [17:38:10.550] [WARN   ] [ENGINE    ] videoThumb(visible, s1) Screen_Recording_20251023_124724_Chrome.mp4 (360ms)
+       DATA: {
+         "durationMs": 360
+       }
+[00203] [17:38:10.602] [WARN   ] [ENGINE    ] videoThumb(visible, s1) 20251004_232056.mp4 (517ms)
+       DATA: {
+         "durationMs": 517
+       }
+[00204] [17:38:10.748] [WARN   ] [ENGINE    ] videoThumb(background, s1) Cardio Week 6-BTS.mp4 (136ms)
+       DATA: {
+         "durationMs": 136
+       }
+[00205] [17:38:11.407] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [player] took 11.4ms (rAF=4.4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 1.1,
+           "nextFrame": 4.4,
+           "paintComplete": 11.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1426,
+           "nodesAfter": 1426,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 75.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 14,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "5 -> 5",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 4641
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00206] [17:38:11.501] [SUCCESS] [JUMP      ] [JUMP-RESOLVED] Jumped to video "20250720_144656.mp4" at 2:50:55 PM
+       DATA: {
+         "source": "jumpToTime-prop",
+         "targetTime": 1753048255457,
+         "videoId": "20250720_144656.mp4-563777151-1753048176000"
+       }
+[00207] [17:38:11.501] [INFO   ] [SEEK      ] [JUMP-EXECUTE] Source: "jumpToTime-prop". Target Time: 2:50:55 PM (1753048255457ms), Video: "20250720_144656.mp4" (ID: 20250720_144656.mp4-563777151-1753048176000), OffsetSec: 79.46s, FileSeek: 79.46s, AutoPlay: true.
+[00208] [17:38:11.523] [INFO   ] [BUFFER    ] [PINGPONG-LOAD-INACTIVE] Loading source on videoRef2 for active item "20250720_144656.mp4" (20250720_144656.mp4-563777151-1753048176000). ActiveIndex is videoRef1.
+[00209] [17:38:11.526] [INFO   ] [TRANSITION] [HANDOFF-ITEM-CHANGED] Media item switched: "1743357240183.mp4-1330392-1743357240000" -> "20250720_144656.mp4-563777151-1753048176000" (20250720_144656.mp4, type=VIDEO, duration=159.4853s, start=2:49:36 PM). Playhead: 2:50:55 PM
+[00210] [17:38:11.526] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 2:50:55 PM (1753048255457ms). Active: "20250720_144656.mp4" (20250720_144656.mp4-563777151-1753048176000, isPhoto=false, dur=159.4853s). Video1: [id=1743357326777_1.mp4-8675540-1743357326000, time=0.00s, paused=true, state=4, net=1, buf=18.71s, q=4/0]. Video2: [id=20250720_144656.mp4-563777151-1753048176000, time=0.00s, paused=true, state=0, net=3, buf=0.00s, q=0/0]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00211] [17:38:11.526] [INFO   ] [BUFFER    ] [PINGPONG-SWAP] Swapped active video player index -> videoRef2 for item "20250720_144656.mp4" (20250720_144656.mp4-563777151-1753048176000).
+[00212] [17:38:11.561] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 60ms (unknown:main)
+       DATA: {
+         "durationMs": 60,
+         "startTime": 3342326,
+         "attribution": "unknown:main"
+       }
+[00213] [17:38:11.562] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef2 (ACTIVE, id=20250720_144656.mp4-563777151-1753048176000): t=0.00s, paused=false, ready=0, net=2, bufAhead=0.00s, ranges=empty, frames=0/0, vis=visible, focus=true, controlsHidden=true, cursorHidden=false
+[00214] [17:38:11.563] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [player] took 98.6ms (rAF=61.1ms, inBetween=2, longTasks=1/60ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 61.1,
+           "paintComplete": 98.6,
+           "longTasksTotal": 60
+         },
+         "domDelta": {
+           "nodesBefore": 1426,
+           "nodesAfter": 1432,
+           "diff": 6,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 80.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 14,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "5 -> 5",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 4641
+         },
+         "processesInBetween": [
+           "+36ms [JUMP] [JUMP-RESOLVED] Jumped to video \"20250720_144656.mp4\" at 2:50:55 PM",
+           "+97ms [LONGTASK] Main-thread LongTask (unknown:main) [60ms]"
+         ],
+         "longTasksInWindow": [
+           "60ms (unknown:main)"
+         ]
+       }
+[00215] [17:38:12.096] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "20250720_144656.mp4" resumed advancing after 56ms (0 recovery step(s)) at 79.48s (ready=4).
+[00216] [17:38:12.519] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 2:50:55 PM (1753048255898.693ms). Active: "20250720_144656.mp4" (20250720_144656.mp4-563777151-1753048176000, isPhoto=false, dur=159.4853s). Video1: [id=1743357326777_1.mp4-8675540-1743357326000, time=0.00s, paused=true, state=4, net=1, buf=18.71s, q=4/0]. Video2: [id=20250720_144656.mp4-563777151-1753048176000, time=79.91s, paused=false, state=4, net=2, buf=2.16s, q=32/0]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00217] [17:38:13.522] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 2:50:56 PM (1753048256901.741ms). Active: "20250720_144656.mp4" (20250720_144656.mp4-563777151-1753048176000, isPhoto=false, dur=159.4853s). Video1: [id=1743357326777_1.mp4-8675540-1743357326000, time=0.00s, paused=true, state=4, net=1, buf=18.71s, q=4/0]. Video2: [id=20250720_144656.mp4-563777151-1753048176000, time=80.91s, paused=false, state=4, net=2, buf=6.09s, q=62/0]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00218] [17:38:14.006] [INFO   ] [PLAYER    ] Recorded watch history for "20250720_144656.mp4" after 2s playback at 2:50:55 PM
+[00219] [17:38:14.524] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 2:50:57 PM (1753048257899.178ms). Active: "20250720_144656.mp4" (20250720_144656.mp4-563777151-1753048176000, isPhoto=false, dur=159.4853s). Video1: [id=1743357326777_1.mp4-8675540-1743357326000, time=0.00s, paused=true, state=4, net=1, buf=18.71s, q=4/0]. Video2: [id=20250720_144656.mp4-563777151-1753048176000, time=81.91s, paused=false, state=4, net=2, buf=9.72s, q=92/0]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00220] [17:38:15.370] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef2 (ACTIVE, id=20250720_144656.mp4-563777151-1753048176000): t=82.76s, paused=false, ready=4, net=1, bufAhead=13.22s, ranges=78.0-96.0s, frames=118/0, vis=visible, focus=true, controlsHidden=true, cursorHidden=false
+[00221] [17:38:15.520] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 2:50:58 PM (1753048258899.033ms). Active: "20250720_144656.mp4" (20250720_144656.mp4-563777151-1753048176000, isPhoto=false, dur=159.4853s). Video1: [id=1743357326777_1.mp4-8675540-1743357326000, time=0.00s, paused=true, state=4, net=1, buf=18.71s, q=4/0]. Video2: [id=20250720_144656.mp4-563777151-1753048176000, time=82.91s, paused=false, state=4, net=1, buf=13.07s, q=122/0]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00222] [17:38:16.520] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 2:50:59 PM (1753048259899.355ms). Active: "20250720_144656.mp4" (20250720_144656.mp4-563777151-1753048176000, isPhoto=false, dur=159.4853s). Video1: [id=1743357326777_1.mp4-8675540-1743357326000, time=0.00s, paused=true, state=4, net=1, buf=18.71s, q=4/0]. Video2: [id=20250720_144656.mp4-563777151-1753048176000, time=83.91s, paused=false, state=4, net=1, buf=13.22s, q=152/0]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00223] [17:38:17.520] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 2:51:00 PM (1753048260899.027ms). Active: "20250720_144656.mp4" (20250720_144656.mp4-563777151-1753048176000, isPhoto=false, dur=159.4853s). Video1: [id=1743357326777_1.mp4-8675540-1743357326000, time=0.00s, paused=true, state=4, net=1, buf=18.71s, q=4/0]. Video2: [id=20250720_144656.mp4-563777151-1753048176000, time=84.91s, paused=false, state=4, net=1, buf=13.38s, q=182/0]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00224] [17:38:18.522] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 2:51:01 PM (1753048261897.052ms). Active: "20250720_144656.mp4" (20250720_144656.mp4-563777151-1753048176000, isPhoto=false, dur=159.4853s). Video1: [id=1743357326777_1.mp4-8675540-1743357326000, time=0.00s, paused=true, state=4, net=1, buf=18.71s, q=4/0]. Video2: [id=20250720_144656.mp4-563777151-1753048176000, time=85.91s, paused=false, state=4, net=2, buf=13.25s, q=212/0]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00225] [17:38:19.508] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [player] took 8.7ms (rAF=2.5ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 1.1,
+           "nextFrame": 2.5,
+           "paintComplete": 8.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1428,
+           "nodesAfter": 1428,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 77.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 14,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "5 -> 5",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 4641
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00226] [17:38:19.520] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 2:51:02 PM (1753048262899.665ms). Active: "20250720_144656.mp4" (20250720_144656.mp4-563777151-1753048176000, isPhoto=false, dur=159.4853s). Video1: [id=1743357326777_1.mp4-8675540-1743357326000, time=0.00s, paused=true, state=4, net=1, buf=18.71s, q=4/0]. Video2: [id=20250720_144656.mp4-563777151-1753048176000, time=86.91s, paused=false, state=4, net=1, buf=13.12s, q=242/0]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00227] [17:38:19.632] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 54ms (unknown:main)
+       DATA: {
+         "durationMs": 54,
+         "startTime": 3350427,
+         "attribution": "unknown:main"
+       }
+[00228] [17:38:19.634] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [player] took 68.2ms (rAF=53.7ms, inBetween=1, longTasks=1/54ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 53.7,
+           "paintComplete": 68.2,
+           "longTasksTotal": 54
+         },
+         "domDelta": {
+           "nodesBefore": 1428,
+           "nodesAfter": 1445,
+           "diff": 17,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 67.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 14,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "5 -> 5",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 4641
+         },
+         "processesInBetween": [
+           "+66ms [LONGTASK] Main-thread LongTask (unknown:main) [54ms]"
+         ],
+         "longTasksInWindow": [
+           "54ms (unknown:main)"
+         ]
+       }
+[00229] [17:38:19.773] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef2 (ACTIVE, id=20250720_144656.mp4-563777151-1753048176000): t=87.16s, paused=false, ready=4, net=1, bufAhead=13.45s, ranges=78.0-100.6s, frames=250/0, vis=visible, focus=true, controlsHidden=true, cursorHidden=false
+[00230] [17:38:19.984] [INFO   ] [CACHE     ] Cleared background queues & media caches
+[00231] [17:38:21.302] [SUCCESS] [JUMP      ] [JUMP-RESOLVED] Jumped to video "Resident.Alien.S04E07.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" at 11:02:29 PM
+       DATA: {
+         "source": "jumpToTime-prop",
+         "targetTime": 1797400949840.3774,
+         "videoId": "Resident.Alien.S04E07.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2113892126-1797401218668"
+       }
+[00232] [17:38:21.303] [INFO   ] [SEEK      ] [JUMP-EXECUTE] Source: "jumpToTime-prop". Target Time: 11:02:29 PM (1797400949840.3774ms), Video: "Resident.Alien.S04E07.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (ID: Resident.Alien.S04E07.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2113892126-1797401218668), OffsetSec: 435.80s, FileSeek: 435.80s, AutoPlay: true.
+[00233] [17:38:21.303] [INFO   ] [PHOTO     ] [PHOTO-ACTIVE] Active item is photo "1.jpg" (1.jpg-49888-1729897905217). Paused videoRef1 and videoRef2 elements.
+[00234] [17:38:21.335] [INFO   ] [BUFFER    ] [PINGPONG-LOAD-ACTIVE] Loading source directly on active videoRef2 for item "Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-307225843-1797400755674).
+[00235] [17:38:21.354] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 354ms (unknown:main)
+       DATA: {
+         "durationMs": 354,
+         "startTime": 3351775,
+         "attribution": "unknown:main"
+       }
+[00236] [17:38:21.355] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 83ms (unknown:main)
+       DATA: {
+         "durationMs": 83,
+         "startTime": 3352132,
+         "attribution": "unknown:main"
+       }
+[00237] [17:38:21.360] [INFO   ] [TRANSITION] [HANDOFF-ITEM-CHANGED] Media item switched: "20250720_144656.mp4-563777151-1753048176000" -> "Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-307225843-1797400755674" (Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv, type=VIDEO, duration=2629.098s, start=10:57:33 PM). Playhead: 5:45:59 AM
+[00238] [17:38:21.360] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 5:45:59 AM (1864903559410.6687ms). Active: "Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-307225843-1797400755674, isPhoto=false, dur=2629.098s). Video1: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. Video2: [id=Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-307225843-1797400755674, time=0.00s, paused=true, state=0, net=3, buf=0.00s, q=0/0]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00239] [17:38:21.428] [WARN   ] [CACHE     ] flushMetadataCache (125232 items) (513ms)
+       DATA: {
+         "durationMs": 513
+       }
+[00240] [17:38:21.547] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef2 (ACTIVE, id=Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-307225843-1797400755674): t=0.00s, paused=false, ready=1, net=2, bufAhead=0.00s, ranges=empty, frames=0/0, vis=visible, focus=true, controlsHidden=true, cursorHidden=false
+[00241] [17:38:21.549] [WARN   ] [JUMP      ] [PLAYBACK-REVERT-DETECTED] Playhead jumped backward by 67502906145ms! From 5:45:59 AM -> 10:57:33 PM. Active item: "Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-307225843-1797400755674). Video1 time: 0.00s, Video2 time: 0.00s, ActiveIndex: 2
+[00242] [17:38:21.658] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 51ms (unknown:main)
+       DATA: {
+         "durationMs": 51,
+         "startTime": 3352443,
+         "attribution": "unknown:main"
+       }
+[00243] [17:38:21.689] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 132ms (0 recovery step(s)) at 0.02s (ready=3).
+[00244] [17:38:21.722] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" resumed advancing after 69ms (0 recovery step(s)) at 0.02s (ready=3).
+[00245] [17:38:22.349] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:57:33 PM (1797400653900.6208ms). Active: "Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv" (Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-307225843-1797400755674, isPhoto=false, dur=2629.098s). Video1: [id=undefined, time=0.00s, paused=true, state=0, net=0, buf=0.00s, q=0/0]. Video2: [id=Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-307225843-1797400755674, time=0.65s, paused=false, state=4, net=1, buf=34.40s, q=20/2]. ActiveIndex=2 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00246] [17:38:22.590] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [player] took 6.6ms (rAF=1.4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 1.4,
+           "paintComplete": 6.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1411,
+           "nodesAfter": 1411,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 69.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 4400
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00247] [17:38:22.678] [SUCCESS] [JUMP      ] [JUMP-RESOLVED] Jumped to video "Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv" at 11:02:29 PM
+       DATA: {
+         "source": "jumpToTime-prop",
+         "targetTime": 1797400949839.9666,
+         "videoId": "Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758"
+       }
+[00248] [17:38:22.679] [INFO   ] [SEEK      ] [JUMP-EXECUTE] Source: "jumpToTime-prop". Target Time: 11:02:29 PM (1797400949839.9666ms), Video: "Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv" (ID: Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758), OffsetSec: 1440.95s, FileSeek: 1440.95s, AutoPlay: true.
+[00249] [17:38:22.694] [INFO   ] [BUFFER    ] [PINGPONG-LOAD-INACTIVE] Loading source on videoRef1 for active item "Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv" (Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758). ActiveIndex is videoRef2.
+[00250] [17:38:22.705] [INFO   ] [TRANSITION] [HANDOFF-ITEM-CHANGED] Media item switched: "Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-307225843-1797400755674" -> "Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758" (Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv, type=VIDEO, duration=2629.098s, start=10:38:28 PM). Playhead: 10:43:25 PM
+[00251] [17:38:22.705] [WARN   ] [JUMP      ] [PLAYBACK-REVERT-DETECTED] Playhead jumped backward by 848764ms! From 10:57:34 PM -> 10:43:25 PM. Active item: "Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv" (Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758). Video1 time: 0.00s, Video2 time: 0.99s, ActiveIndex: 2
+[00252] [17:38:22.705] [INFO   ] [BUFFER    ] [PINGPONG-SWAP] Swapped active video player index -> videoRef1 for item "Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv" (Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758).
+[00253] [17:38:22.715] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758): t=0.00s, paused=false, ready=0, net=2, bufAhead=0.00s, ranges=empty, frames=0/0, vis=visible, focus=true, controlsHidden=true, cursorHidden=false
+[00254] [17:38:22.717] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [player] took 47.2ms (rAF=35.9ms, inBetween=1, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 35.9,
+           "paintComplete": 47.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1411,
+           "nodesAfter": 1411,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 70.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 4400
+         },
+         "processesInBetween": [
+           "+9ms [JUMP] [JUMP-RESOLVED] Jumped to video \"Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv\" at 11:02:29 PM"
+         ],
+         "longTasksInWindow": []
+       }
+[00255] [17:38:22.780] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef1 (ACTIVE, id=Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758): t=0.00s, paused=false, ready=0, net=1, bufAhead=0.00s, ranges=empty, frames=0/0, vis=visible, focus=true, controlsHidden=true, cursorHidden=false
+[00256] [17:38:23.319] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv" resumed advancing after 56ms (0 recovery step(s)) at 1440.97s (ready=4).
+[00257] [17:38:23.348] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:02:29 PM (1797400949882.2776ms). Active: "Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv" (Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758, isPhoto=false, dur=2629.098s). Video1: [id=Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758, time=1441.00s, paused=false, state=4, net=2, buf=2.65s, q=145/0]. Video2: [id=Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-307225843-1797400755674, time=0.99s, paused=true, state=4, net=1, buf=34.06s, q=28/2]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00258] [17:38:24.348] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:02:30 PM (1797400950880.8645ms). Active: "Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv" (Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758, isPhoto=false, dur=2629.098s). Video1: [id=Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758, time=1442.00s, paused=false, state=4, net=1, buf=2.65s, q=169/0]. Video2: [id=Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-307225843-1797400755674, time=0.99s, paused=true, state=4, net=1, buf=34.06s, q=28/2]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00259] [17:38:25.240] [INFO   ] [PLAYER    ] Recorded watch history for "Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv" after 2s playback at 11:02:29 PM
+[00260] [17:38:25.246] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [player] took 14.3ms (rAF=9ms, inBetween=1, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 9,
+           "paintComplete": 14.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1411,
+           "nodesAfter": 1411,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 71.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 4400
+         },
+         "processesInBetween": [
+           "+9ms [PLAYER] Recorded watch history for \"Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv\" after 2s playback at 11:02:29 PM"
+         ],
+         "longTasksInWindow": []
+       }
+[00261] [17:38:25.319] [SUCCESS] [JUMP      ] [JUMP-RESOLVED] Jumped to video "Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv" at 11:02:29 PM
+       DATA: {
+         "source": "jumpToTime-prop",
+         "targetTime": 1797400949839.9666,
+         "videoId": "Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758"
+       }
+[00262] [17:38:25.320] [INFO   ] [SEEK      ] [JUMP-EXECUTE] Source: "jumpToTime-prop". Target Time: 11:02:29 PM (1797400949839.9666ms), Video: "Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv" (ID: Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758), OffsetSec: 1440.95s, FileSeek: 1440.95s, AutoPlay: true.
+[00263] [17:38:25.326] [WARN   ] [JUMP      ] [PLAYBACK-REVERT-DETECTED] Playhead jumped backward by 2001ms! From 11:02:31 PM -> 11:02:29 PM. Active item: "Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv" (Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758). Video1 time: 1440.95s, Video2 time: 0.99s, ActiveIndex: 1
+[00264] [17:38:25.333] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758): t=1440.95s, paused=false, ready=1, net=1, bufAhead=4.68s, ranges=1435.2-1445.6s,1562.4-1584.5s, frames=192/0, vis=visible, focus=true, controlsHidden=true, cursorHidden=false
+[00265] [17:38:25.334] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Load parent album and jump in-place to play full video / album timeline") in [player] took 22.2ms (rAF=14.6ms, inBetween=1, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Load parent album and jump in-place to play full video / album timeline\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.9,
+           "nextFrame": 14.6,
+           "paintComplete": 22.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1411,
+           "nodesAfter": 1411,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 74.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 4400
+         },
+         "processesInBetween": [
+           "+8ms [JUMP] [JUMP-RESOLVED] Jumped to video \"Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv\" at 11:02:29 PM"
+         ],
+         "longTasksInWindow": []
+       }
+[00266] [17:38:25.347] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:02:29 PM (1797400949839.9666ms). Active: "Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv" (Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758, isPhoto=false, dur=2629.098s). Video1: [id=Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758, time=1440.95s, paused=false, state=1, net=2, buf=4.68s, q=192/0]. Video2: [id=Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-307225843-1797400755674, time=0.99s, paused=true, state=4, net=1, buf=34.06s, q=28/2]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=true, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00267] [17:38:25.667] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv" resumed advancing after 28ms (0 recovery step(s)) at 1440.97s (ready=4).
+[00268] [17:38:25.712] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv" resumed advancing after 42ms (0 recovery step(s)) at 1440.99s (ready=4).
+[00269] [17:38:26.348] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:02:30 PM (1797400950502.5854ms). Active: "Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv" (Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758, isPhoto=false, dur=2629.098s). Video1: [id=Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758, time=1441.62s, paused=false, state=4, net=1, buf=4.01s, q=351/0]. Video2: [id=Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-307225843-1797400755674, time=0.99s, paused=true, state=4, net=1, buf=34.06s, q=28/2]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00270] [17:38:27.348] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:02:31 PM (1797400951502.4265ms). Active: "Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv" (Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758, isPhoto=false, dur=2629.098s). Video1: [id=Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758, time=1442.62s, paused=false, state=4, net=2, buf=3.01s, q=375/0]. Video2: [id=Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-307225843-1797400755674, time=0.99s, paused=true, state=4, net=1, buf=34.06s, q=28/2]. ActiveIndex=1 | vis=visible, focus=true, fsPrio=true, controlsHidden=false, cursorHidden=false, winPrio=HIGH_PRIORITY_CLASS/ecoOff=true
+[00271] [17:38:27.393] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef1 (ACTIVE, id=Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758): t=1442.67s, paused=false, ready=4, net=1, bufAhead=2.96s, ranges=1435.2-1445.6s,1562.4-1586.9s, frames=376/0, vis=visible, focus=true, controlsHidden=false, cursorHidden=false
+[00272] [17:38:27.584] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [player] took 8ms (rAF=3.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 3.1,
+           "paintComplete": 8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1411,
+           "nodesAfter": 1411,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 74.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 4400
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00273] [17:38:27.623] [INFO   ] [PLAYER    ] Recorded watch history for "Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv" after 2s playback at 11:02:29 PM
+[00274] [17:38:27.656] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [player] took 9ms (rAF=5.6ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 5.6,
+           "paintComplete": 9,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1411,
+           "nodesAfter": 1409,
+           "diff": -2,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 76.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 4400
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00275] [17:38:27.657] [INFO   ] [BUFFER    ] [MEDIA-EVENT:PAUSE] videoRef1 (ACTIVE, id=Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv-2192616100-1797400239758): t=1442.92s, paused=true, ready=4, net=1, bufAhead=2.71s, ranges=1435.2-1445.6s,1562.4-1586.9s, frames=382/0, vis=visible, focus=true, controlsHidden=false, cursorHidden=false
+[00276] [17:38:29.543] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Settings") in [player] took 8.7ms (rAF=2.2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Settings\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 2.2,
+           "paintComplete": 8.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1409,
+           "nodesAfter": 1409,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 79.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 1,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 4400
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00277] [17:38:29.668] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Settings") in [player -> settings] took 56.6ms (rAF=47.7ms, inBetween=1, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Settings\")",
+         "view": "player -> settings",
+         "timingsMs": {
+           "microtask": 0.9,
+           "nextFrame": 47.7,
+           "paintComplete": 56.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1409,
+           "nodesAfter": 1544,
+           "diff": 135,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 80.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 1,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 4400
+         },
+         "processesInBetween": [
+           "+1ms [UI] Switched view -> settings (from player)"
+         ],
+         "longTasksInWindow": []
+       }
+[00278] [17:38:30.807] [INFO   ] [UI        ] [CLICK -> PAINT] button ("About") in [settings] took 8.6ms (rAF=2.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"About\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 2.3,
+           "paintComplete": 8.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1544,
+           "nodesAfter": 1544,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 82.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 4400
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00279] [17:38:30.908] [INFO   ] [UI        ] [CLICK -> PAINT] button ("About") in [settings] took 34.8ms (rAF=29.4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"About\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 29.4,
+           "paintComplete": 34.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1544,
+           "nodesAfter": 1654,
+           "diff": 110,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 82.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 4400
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00280] [17:38:32.422] [INFO   ] [UI        ] [CLICK -> PAINT] button ("System Terminal") in [settings] took 7.9ms (rAF=2.2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"System Terminal\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 2.2,
+           "paintComplete": 7.9,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1654,
+           "nodesAfter": 1654,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 83.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 4400
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00281] [17:38:32.493] [INFO   ] [UI        ] [CLICK -> PAINT] button ("System Terminal") in [settings] took 20.7ms (rAF=9.8ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"System Terminal\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 9.8,
+           "paintComplete": 20.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1654,
+           "nodesAfter": 1544,
+           "diff": -110,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 83.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 4400
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00282] [17:38:33.835] [INFO   ] [UI        ] [CLICK -> PAINT] button ("System Diagnostics & Error Logs") in [settings] took 10.1ms (rAF=3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"System Diagnostics & Error Logs\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 3,
+           "paintComplete": 10.1,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1544,
+           "nodesAfter": 1544,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 83.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 4400
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00283] [17:38:34.075] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 170ms (unknown:main)
+       DATA: {
+         "durationMs": 170,
+         "startTime": 3364756,
+         "attribution": "unknown:main"
+       }
+[00284] [17:38:34.077] [WARN   ] [UI        ] [CLICK -> PAINT] button ("System Diagnostics & Error Logs") in [settings] took 183.2ms (rAF=171.1ms, inBetween=1, longTasks=1/170ms)
+       DATA: {
+         "target": "button (\"System Diagnostics & Error Logs\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 171.1,
+           "paintComplete": 183.2,
+           "longTasksTotal": 170
+         },
+         "domDelta": {
+           "nodesBefore": 1544,
+           "nodesAfter": 3737,
+           "diff": 2193,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 85.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 4400
+         },
+         "processesInBetween": [
+           "+181ms [LONGTASK] Main-thread LongTask (unknown:main) [170ms]"
+         ],
+         "longTasksInWindow": [
+           "170ms (unknown:main)"
+         ]
+       }
+[00285] [17:38:35.613] [INFO   ] [UI        ] [CLICK -> PAINT] div ("Stitch DVR Diagnostic Engine • Max limit auto-st") in [settings] took 11.2ms (rAF=4.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div (\"Stitch DVR Diagnostic Engine • Max limit auto-st\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 4.3,
+           "paintComplete": 11.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 3753,
+           "nodesAfter": 3753,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 87.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 4400
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00286] [17:38:35.683] [INFO   ] [UI        ] [CLICK -> PAINT] div ("Stitch DVR Diagnostic Engine • Max limit auto-st") in [settings] took 9.4ms (rAF=2.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div (\"Stitch DVR Diagnostic Engine • Max limit auto-st\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 2.1,
+           "paintComplete": 9.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 3761,
+           "nodesAfter": 3761,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 88.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 4400
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00287] [17:38:36.043] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Save TXT File") in [settings] took 10.2ms (rAF=3.2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Save TXT File\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 3.2,
+           "paintComplete": 10.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 3769,
+           "nodesAfter": 3769,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 88.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 4400
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+
+================================================================================
+ END OF ADVANCED DIAGNOSTIC TRACE
+================================================================================

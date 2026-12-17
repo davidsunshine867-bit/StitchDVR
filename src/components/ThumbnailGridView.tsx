@@ -200,7 +200,7 @@ if (typeof window !== 'undefined') {
 }
 
 let priorityCounter = 1;
-function requestQueuedThumbnail(id: string, file: File): Promise<string> {
+export function requestQueuedThumbnail(id: string, file: File): Promise<string> {
   const existing = thumbnailCache.get(id);
   if (existing && existing !== 'error') {
     return Promise.resolve(existing);
@@ -544,6 +544,7 @@ const ThumbnailCard: React.FC<ThumbnailCardProps> = React.memo(
       >
         {/* Media Thumbnail Frame */}
         <div
+          data-thumb-zoom-target="true"
           onMouseMove={handleMouseMove}
           className={`relative w-full ${aspectClass} bg-zinc-900 overflow-hidden shrink-0`}
         >
@@ -753,6 +754,23 @@ export default function ThumbnailGridView({
     return saved || '16/9';
   });
   const [showExcluded, setShowExcluded] = useState<boolean>(false);
+  const gridContentContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = gridContentContainerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target || !target.closest('[data-thumb-zoom-target="true"]')) return;
+      if (e.deltaY === 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const step = e.deltaY < 0 ? 16 : -16;
+      setTileWidth((prev) => Math.max(130, Math.min(420, prev + step)));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
   const [respectTimeRange, setRespectTimeRange] = useState<boolean>(true);
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
@@ -1702,7 +1720,7 @@ export default function ThumbnailGridView({
       </div>
 
       {/* Main Content Area */}
-      <div className="flex-1 min-h-0 relative overflow-hidden">
+      <div ref={gridContentContainerRef} className="flex-1 min-h-0 relative overflow-hidden">
         {videos.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center p-8 gap-3 text-zinc-500">
             <Grid className="w-10 h-10 text-zinc-700" />

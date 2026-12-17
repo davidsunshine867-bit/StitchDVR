@@ -295,6 +295,27 @@ export const LeftDriveExplorer: React.FC<LeftDriveExplorerProps> = ({
     safeLocalStorage.setItem(LS_SORT_DIR, sortDir);
   }, [sortDir]);
 
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target || !target.closest('[data-thumb-zoom-target="true"]')) return;
+      if (e.deltaY === 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (viewMode === "thumbnails") {
+        const step = e.deltaY < 0 ? 16 : -16;
+        setGridThumbSize((prev) => Math.max(84, Math.min(340, prev + step)));
+      } else {
+        const step = e.deltaY < 0 ? 6 : -6;
+        setListThumbSize((prev) => Math.max(24, Math.min(96, prev + step)));
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [viewMode]);
+
   const navigateToPath = useCallback(
     (rawTarget: string, pushToHistory: boolean = true) => {
       const target = normalizeDriveRoot(rawTarget);
@@ -1989,7 +2010,10 @@ export const LeftDriveExplorer: React.FC<LeftDriveExplorerProps> = ({
                     }
                   >
                     {/* Thumbnail Visual */}
-                    <div className="relative aspect-video w-full bg-zinc-950 flex items-center justify-center overflow-hidden border-b border-zinc-800/80">
+                    <div
+                      data-thumb-zoom-target="true"
+                      className="relative aspect-video w-full bg-zinc-950 flex items-center justify-center overflow-hidden border-b border-zinc-800/80"
+                    >
                       {entry.isDir ? (
                         <div className="flex flex-col items-center justify-center gap-1 text-amber-400">
                           <Folder className="w-10 h-10 fill-amber-400/20 group-hover:scale-105 transition-transform" />
@@ -2129,6 +2153,7 @@ export const LeftDriveExplorer: React.FC<LeftDriveExplorerProps> = ({
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       {showListThumbs ? (
                         <div
+                          data-thumb-zoom-target="true"
                           style={{
                             width: `${listThumbW}px`,
                             height: `${listThumbH}px`,
