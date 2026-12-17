@@ -184,6 +184,7 @@ jobs:
         run: npm install
 
       - name: Build Tauri app and create GitHub Release
+        id: tauri_build
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -196,3 +197,24 @@ jobs:
           releaseDraft: false
           prerelease: false
           uploadUpdaterJson: true
+
+      - name: Upload unversioned StitchDVR-Setup.exe copy for ReleaseLink
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $version = (Get-Content -Path "package.json" -Raw | ConvertFrom-Json).version
+          $tag = "v$version"
+
+          $exe = Get-ChildItem -Path "src-tauri/target/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
+          if ($null -eq $exe) {
+            throw "Could not find NSIS installer (*-setup.exe) in src-tauri/target/release/bundle/nsis"
+          }
+
+          $copyPath = Join-Path $env:TEMP "StitchDVR-Setup.exe"
+          Copy-Item -Path $exe.FullName -Destination $copyPath -Force
+
+          Write-Host "Uploading StitchDVR-Setup.exe ($([math]::Round((Get-Item $copyPath).Length / 1MB, 1)) MB) to release tag $tag..."
+          gh release upload "$tag" "$copyPath" --clobber
