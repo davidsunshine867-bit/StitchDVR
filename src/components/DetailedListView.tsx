@@ -1217,7 +1217,6 @@ export default function DetailedListView({
         setSelectedIds(new Set(allItemIds));
       } else if (e.key === 'Escape') {
         setSelectedIds(new Set());
-        setContextMenu(null);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
