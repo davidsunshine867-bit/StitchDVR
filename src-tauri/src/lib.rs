@@ -3396,6 +3396,133 @@ async fn scan_path_media_summary(
   .map_err(|e| format!("Path media scan worker failed: {e}"))?
 }
 
+fn validate_lat_lng(lat: f64, lng: f64) -> Option<(f64, f64)> {
+  if !lat.is_finite() || !lng.is_finite() {
+    return None;
+  }
+  if lat < -90.0 || lat > 90.0 || lng < -180.0 || lng > 180.0 {
+    return None;
+  }
+  if lat.abs() < 0.00001 && lng.abs() < 0.00001 {
+    return None;
+  }
+  Some((lat, lng))
+}
+
+fn parse_iso6709_or_coords(raw: &str) -> Option<(f64, f64)> {
+  let clean = raw.trim().trim_end_matches('/').trim();
+  if clean.is_empty() {
+    return None;
+  }
+
+  // Case 1: ISO 6709 concatenated string, e.g. "+49.2855-123.1116+023.816"
+  if clean.starts_with('+') || clean.starts_with('-') {
+    let bytes = clean.as_bytes();
+    let mut splits: Vec<usize> = Vec::new();
+    for (idx, &b) in bytes.iter().enumerate() {
+      if (b == b'+' || b == b'-') && (idx == 0 || (bytes[idx - 1] != b'e' && bytes[idx - 1] != b'E')) {
+        splits.push(idx);
+      }
+    }
+    if splits.len() >= 2 {
+      let lat_str = &clean[splits[0]..splits[1]];
+      let lng_end = if splits.len() >= 3 { splits[2] } else { clean.len() };
+      let lng_str = &clean[splits[1]..lng_end];
+      if let (Ok(lat), Ok(lng)) = (lat_str.parse::<f64>(), lng_str.parse::<f64>()) {
+        return validate_lat_lng(lat, lng);
+      }
+    }
+  }
+
+  // Case 2: Comma or whitespace separated signed decimals (e.g. "49.2855, -123.1116")
+  let normalized = clean.replace(',', " ");
+  let nums: Vec<f64> = normalized
+    .split_whitespace()
+    .filter_map(|tok| tok.trim_end_matches('°').parse::<f64>().ok())
+    .collect();
+  if nums.len() >= 2 {
+    return validate_lat_lng(nums[0], nums[1]);
+  }
+
+  None
+}
+
+fn scan_slice_for_iso6709_gps(buf: &[u8]) -> Option<(f64, f64)> {
+  // 1. Scan QuickTime ©xyz atom ([0xA9, 'x', 'y', 'z'] + 2-byte str len + 2-byte lang + string)
+  if buf.len() >= 16 {
+    for i in 0..buf.len().saturating_sub(14) {
+      if buf[i] == 0xA9 && buf[i + 1] == b'x' && buf[i + 2] == b'y' && buf[i + 3] == b'z' {
+        let slen = u16::from_be_bytes([buf[i + 4], buf[i + 5]]) as usize;
+        if slen >= 10 && slen <= 96 && i + 8 + slen <= buf.len() {
+          let s = String::from_utf8_lossy(&buf[i + 8..i + 8 + slen]);
+          if let Some(coords) = parse_iso6709_or_coords(&s) {
+            return Some(coords);
+          }
+        }
+      }
+    }
+  }
+
+  // 2. Scan for explicit ISO 6709 patterns "+DD.DDD...-DDD.DDD.../"
+  for i in 0..buf.len().saturating_sub(12) {
+    if buf[i] == b'+' || buf[i] == b'-' {
+      if i + 1 < buf.len() && buf[i + 1].is_ascii_digit() {
+        let max_end = (i + 64).min(buf.len());
+        let mut end = i + 1;
+        while end < max_end {
+          let c = buf[end];
+          if c.is_ascii_digit() || c == b'.' || c == b'+' || c == b'-' || c == b'/' {
+            end += 1;
+            if c == b'/' {
+              break;
+            }
+          } else {
+            break;
+          }
+        }
+        if end - i >= 12 {
+          if let Ok(candidate) = std::str::from_utf8(&buf[i..end]) {
+            if candidate.ends_with('/') && candidate.matches('.').count() >= 2 {
+              if let Some(coords) = parse_iso6709_or_coords(candidate) {
+                return Some(coords);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  None
+}
+
+fn scan_video_atoms_for_gps(path: &Path) -> Option<String> {
+  let mut f = fs::File::open(path).ok()?;
+  let total_len = f.metadata().ok()?.len();
+  let head_len = total_len.min(512 * 1024) as usize;
+  let mut head_buf = vec![0u8; head_len];
+  if head_len > 0 && f.read_exact(&mut head_buf).is_ok() {
+    if let Some((lat, lng)) = scan_slice_for_iso6709_gps(&head_buf) {
+      return Some(format!("{lat:.6}, {lng:.6}"));
+    }
+  }
+
+  if total_len > head_len as u64 {
+    let tail_start = total_len.saturating_sub(1024 * 1024);
+    let tail_len = (total_len - tail_start) as usize;
+    if tail_len > 0 && f.seek(SeekFrom::Start(tail_start)).is_ok() {
+      let mut tail_buf = vec![0u8; tail_len];
+      if f.read_exact(&mut tail_buf).is_ok() {
+        if let Some((lat, lng)) = scan_slice_for_iso6709_gps(&tail_buf) {
+          return Some(format!("{lat:.6}, {lng:.6}"));
+        }
+      }
+    }
+  }
+
+  None
+}
+
 #[tauri::command]
 async fn get_media_file_details(path: String) -> Result<MediaFileDetailsInfo, String> {
   let clean = normalize_win_cli_str(path.trim());
@@ -3523,13 +3650,21 @@ async fn get_media_file_details(path: String) -> Result<MediaFileDetailsInfo, St
             }
           }
 
-          if gps_coordinates.is_none()
-            && (lower.starts_with("location") || lower.starts_with("com.apple.quicktime.location") || lower.contains("gps"))
-          {
-            if let Some((_, val)) = trimmed.split_once(':') {
-              let clean_val = val.trim();
-              if !clean_val.is_empty() && clean_val.chars().any(|c| c.is_ascii_digit()) {
-                gps_coordinates = Some(clean_val.to_string());
+          if gps_coordinates.is_none() {
+            if let Some((k, val)) = trimmed.split_once(':') {
+              let k_lower = k.trim().to_ascii_lowercase();
+              if k_lower == "location"
+                || k_lower == "location-eng"
+                || k_lower.starts_with("com.apple.quicktime.location")
+                || k_lower == "xyz"
+                || k_lower == "©xyz"
+                || k_lower == "gpscoordinates"
+                || k_lower == "gps_coordinates"
+                || k_lower.contains("gps")
+              {
+                if let Some((lat, lng)) = parse_iso6709_or_coords(val.trim()) {
+                  gps_coordinates = Some(format!("{lat:.6}, {lng:.6}"));
+                }
               }
             }
           }
@@ -3549,6 +3684,10 @@ async fn get_media_file_details(path: String) -> Result<MediaFileDetailsInfo, St
           }
         }
       }
+    }
+
+    if !is_photo_file && gps_coordinates.is_none() {
+      gps_coordinates = scan_video_atoms_for_gps(p);
     }
 
     Ok(MediaFileDetailsInfo {

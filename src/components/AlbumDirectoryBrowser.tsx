@@ -727,20 +727,10 @@ const ThumbnailGridCard: React.FC<{
               <span>{isCurrentlyPlaying ? "Playing / Selected" : "Selected"}</span>
             </span>
           )}
-          {gpsText && (
-            <span
-              className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/80 border border-emerald-500/50 text-[9px] font-mono text-emerald-300 flex items-center gap-0.5 pointer-events-none"
-              title={`GPS: ${gpsText}`}
-            >
-              <MapPin className="w-2.5 h-2.5 shrink-0" />
-              <span>GPS</span>
-            </span>
-          )}
           <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-mono text-zinc-200 tabular-nums pointer-events-none">
             {isPic ? "PHOTO" : formatDuration(video.duration || 0)}
           </span>
         </div>
-
         <div className="px-2.5 py-2 min-w-0 flex-1 flex flex-col justify-between gap-1.5">
           <div className="text-xs font-medium text-zinc-100 group-hover:text-white whitespace-normal break-words [overflow-wrap:anywhere] leading-snug">
             {video.name}
@@ -749,20 +739,6 @@ const ThumbnailGridCard: React.FC<{
             <span>{formatDateTakenDisplay(dateTakenMs)}</span>
             <span className="text-zinc-300">{formatBytes(video.size || 0)}</span>
           </div>
-          {(res || gpsText) && (
-            <div className="text-[10px] font-mono text-zinc-500 flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
-              {res && (
-                <span>
-                  {res.width}×{res.height}
-                </span>
-              )}
-              {gpsText && (
-                <span className="text-emerald-400/90 whitespace-normal break-words [overflow-wrap:anywhere]">
-                  {gpsText}
-                </span>
-              )}
-            </div>
-          )}
         </div>
       </button>
     );
@@ -885,12 +861,10 @@ const DetailedMediaRow: React.FC<{
             </div>
             <div className="text-[10px] font-mono text-zinc-500 flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
               <span>{formatDateTakenDisplay(dateTakenMs)}</span>
-              {gpsText && (
-                <span className="text-emerald-400 inline-flex items-center gap-0.5">
-                  <MapPin className="w-2.5 h-2.5 shrink-0" />
-                  <span>{gpsText}</span>
-                </span>
-              )}
+              <span className={`inline-flex items-center gap-0.5 ${gpsText ? "text-emerald-400" : "text-zinc-500"}`}>
+                <MapPin className="w-2.5 h-2.5 shrink-0" />
+                <span>{gpsText || "N/A"}</span>
+              </span>
               {camera && <span className="text-zinc-400">{camera}</span>}
             </div>
             {folderPath && (
@@ -987,7 +961,7 @@ const DetailedMediaRow: React.FC<{
               <span>{gpsText}</span>
             </span>
           ) : (
-            <span className="text-zinc-600">--</span>
+            <span className="text-zinc-500">N/A</span>
           )}
         </div>
 
@@ -1083,12 +1057,10 @@ const FilmstripMediaRow: React.FC<{
                 </span>
               )}
               {fps && <span>{fps.toFixed(fps % 1 === 0 ? 0 : 2)} fps</span>}
-              {gpsText && (
-                <span className="text-emerald-300 inline-flex items-center gap-0.5">
-                  <MapPin className="w-2.5 h-2.5 shrink-0" />
-                  <span>{gpsText}</span>
-                </span>
-              )}
+              <span className={`inline-flex items-center gap-0.5 ${gpsText ? "text-emerald-300" : "text-zinc-500"}`}>
+                <MapPin className="w-2.5 h-2.5 shrink-0" />
+                <span>{gpsText || "N/A"}</span>
+              </span>
               {folderPath && (
                 <span className="text-zinc-500 whitespace-normal break-words [overflow-wrap:anywhere]">
                   {folderPath}

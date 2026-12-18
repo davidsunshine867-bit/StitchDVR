@@ -22,6 +22,7 @@ import {
   THUMB_IDLE_CONFIG_EVENT,
   isBackgroundProcessingPaused,
 } from '../utils';
+import { getEffectiveLocationText } from '../mediaDetailsCache';
 import {
   Search,
   Play,
@@ -43,6 +44,7 @@ import {
   ArrowUp,
   X,
   Eye,
+  MapPin,
   Image as ImageIcon,
   Check,
   CheckSquare,
@@ -2248,6 +2250,20 @@ export default function DetailedListView({
                       {video.size ? (
                         <span className="text-zinc-500 shrink-0">{formatInfoSize(video.size)}</span>
                       ) : null}
+                      {(() => {
+                        const loc = getEffectiveLocationText(video);
+                        return (
+                          <span
+                            className={`inline-flex items-center gap-0.5 text-[10px] shrink-0 max-w-[180px] truncate ${
+                              loc ? 'text-emerald-400' : 'text-zinc-600'
+                            }`}
+                            title={loc || 'GPS: N/A'}
+                          >
+                            <MapPin className="w-2.5 h-2.5 shrink-0" />
+                            <span className="truncate">{loc || 'N/A'}</span>
+                          </span>
+                        );
+                      })()}
                       {isSearching && subfolder ? (
                         <span className="text-zinc-500 truncate">• \{subfolder.replace(/\//g, '\\')}</span>
                       ) : null}

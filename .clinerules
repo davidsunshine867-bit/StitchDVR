@@ -1,0 +1,9 @@
+# StitchDVR Build & Version Rules (.clinerules)
+
+1. **Automatic Version Revving**:
+   - For any code change, feature addition, bug fix, UI restyling, formatting change, refactoring, name change, title change, or anything other than a pure question requiring no code modification, the patch version (3rd number) in `package.json` must automatically increment (e.g., `v1.0.38` -> `v1.0.39`).
+   - If the user explicitly requests a major or minor version bump (e.g., `v1.1.0`), follow the user's explicit instruction.
+
+2. **Code Quality & Verification**:
+   - Always verify builds with `compile_applet` and typechecks with `lint_applet` before completing code changes.
+   - Preserve existing working code and avoid regressions.

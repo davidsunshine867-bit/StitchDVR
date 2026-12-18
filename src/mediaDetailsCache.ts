@@ -10,6 +10,14 @@ import {
   isBackgroundProcessingPaused,
   isPhoto,
 } from "./utils";
+import {
+  GpsCoordinates,
+  extractRealMediaGps,
+  formatGpsCoordinates,
+  normalizeGpsInput,
+  parseGpsString,
+  reverseGeocodeCoords,
+} from "./gpsUtils";
 
 const detailsCache = new Map<string, MediaFileDetailsInfo>();
 const inFlightPromises = new Map<string, Promise<MediaFileDetailsInfo | null>>();
@@ -46,35 +54,47 @@ export function getCachedMediaDetails(v: VideoFile): MediaFileDetailsInfo | null
 export function formatGpsValue(
   gps?: { lat: number; lng: number } | string | null,
 ): string | null {
-  if (!gps) return null;
-  if (typeof gps === "string") {
-    const trimmed = gps.trim();
-    return trimmed || null;
-  }
-  if (typeof gps.lat === "number" && typeof gps.lng === "number" && isFinite(gps.lat) && isFinite(gps.lng)) {
-    return `${gps.lat.toFixed(6)}, ${gps.lng.toFixed(6)}`;
-  }
-  return null;
+  const normalized = normalizeGpsInput(gps);
+  return formatGpsCoordinates(normalized);
 }
 
 export function parseGpsLatLng(
   locText: string | null | undefined,
-): { lat: number; lng: number } | null {
-  if (!locText) return null;
-  const m = locText.match(/(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/);
-  if (!m) return null;
-  const lat = parseFloat(m[1]);
-  const lng = parseFloat(m[2]);
-  if (!isFinite(lat) || !isFinite(lng)) return null;
-  return { lat, lng };
+): GpsCoordinates | null {
+  return parseGpsString(locText);
+}
+
+export function getEffectiveGpsCoords(
+  v: VideoFile,
+  details?: MediaFileDetailsInfo | null,
+): GpsCoordinates | null {
+  const det = details ?? getCachedMediaDetails(v);
+  if (det?.gpsCoordinates) {
+    const parsed = parseGpsString(det.gpsCoordinates);
+    if (parsed) return parsed;
+  }
+  return normalizeGpsInput(v.gps);
+}
+
+export function getEffectiveLocationLabel(
+  v: VideoFile,
+  details?: MediaFileDetailsInfo | null,
+): string | null {
+  const coords = getEffectiveGpsCoords(v, details);
+  if (!coords) return null;
+  if (v.locationName && v.locationName.trim()) return v.locationName.trim();
+  return reverseGeocodeCoords(coords).label;
 }
 
 export function getEffectiveLocationText(
   v: VideoFile,
   details?: MediaFileDetailsInfo | null,
 ): string {
-  const det = details ?? getCachedMediaDetails(v);
-  return det?.gpsCoordinates?.trim() || formatGpsValue(v.gps) || "";
+  const coords = getEffectiveGpsCoords(v, details);
+  if (!coords) return "";
+  const coordStr = formatGpsCoordinates(coords) || "";
+  const label = getEffectiveLocationLabel(v, details);
+  return label ? `${label} (${coordStr})` : coordStr;
 }
 
 export function parseFlexibleTimestampMs(raw?: string | null): number | null {
@@ -210,43 +230,12 @@ function readExifValueString(
   return readAsciiString(view, abs, count);
 }
 
-function readRational(
-  view: DataView,
-  offset: number,
-  littleEndian: boolean,
-): number | null {
-  if (offset < 0 || offset + 8 > view.byteLength) return null;
-  const num = view.getUint32(offset, littleEndian);
-  const den = view.getUint32(offset + 4, littleEndian);
-  if (!den) return null;
-  return num / den;
-}
-
-function parseDmsCoordinate(
-  view: DataView,
-  valOffset: number,
-  littleEndian: boolean,
-  ref: string,
-): number | null {
-  const d = readRational(view, valOffset, littleEndian);
-  const m = readRational(view, valOffset + 8, littleEndian);
-  const s = readRational(view, valOffset + 16, littleEndian);
-  if (d === null || m === null || s === null) return null;
-  let deg = d + m / 60 + s / 3600;
-  if (ref === "S" || ref === "W") deg = -deg;
-  return isFinite(deg) ? deg : null;
-}
-
-async function extractJpegExifDetails(file: File): Promise<{
-  gpsCoordinates: string | null;
-  cameraModel: string | null;
+async function extractJpegExifDimensionsAndTime(file: File): Promise<{
   creationTimeTag: string | null;
   width: number | null;
   height: number | null;
 }> {
   const res = {
-    gpsCoordinates: null as string | null,
-    cameraModel: null as string | null,
     creationTimeTag: null as string | null,
     width: null as number | null,
     height: null as number | null,
@@ -266,7 +255,6 @@ async function extractJpegExifDetails(file: File): Promise<{
       const segLen = view.getUint16(offset);
       if (segLen < 2) break;
 
-      // Capture SOF0 / SOF2 image dimensions
       if (
         (marker === 0xffc0 || marker === 0xffc2) &&
         offset + 7 <= view.byteLength
@@ -295,9 +283,6 @@ async function extractJpegExifDetails(file: File): Promise<{
               const le = byteOrder === 0x4949;
               const ifd0 = tiffOffset + view.getUint32(tiffOffset + 4, le);
               let exifIfd: number | null = null;
-              let gpsIfd: number | null = null;
-              let make = "";
-              let model = "";
 
               if (ifd0 >= 0 && ifd0 + 2 <= view.byteLength) {
                 const count = view.getUint16(ifd0, le);
@@ -307,23 +292,12 @@ async function extractJpegExifDetails(file: File): Promise<{
                   i++, p += 12
                 ) {
                   const tag = view.getUint16(p, le);
-                  if (tag === 0x010f) make = readExifValueString(view, tiffOffset, p, le);
-                  else if (tag === 0x0110) model = readExifValueString(view, tiffOffset, p, le);
-                  else if (tag === 0x0132 && !res.creationTimeTag) {
-                    res.creationTimeTag = readExifValueString(view, tiffOffset, p, le) || null;
+                  if (tag === 0x0132 && !res.creationTimeTag) {
+                    res.creationTimeTag =
+                      readExifValueString(view, tiffOffset, p, le) || null;
                   } else if (tag === 0x8769) {
                     exifIfd = tiffOffset + view.getUint32(p + 8, le);
-                  } else if (tag === 0x8825) {
-                    gpsIfd = tiffOffset + view.getUint32(p + 8, le);
                   }
-                }
-              }
-
-              if (model || make) {
-                if (model && make && !model.toLowerCase().startsWith(make.toLowerCase())) {
-                  res.cameraModel = `${make} ${model}`.trim();
-                } else {
-                  res.cameraModel = (model || make).trim();
                 }
               }
 
@@ -353,43 +327,6 @@ async function extractJpegExifDetails(file: File): Promise<{
                   }
                 }
               }
-
-              if (gpsIfd !== null && gpsIfd + 2 <= view.byteLength) {
-                const count = view.getUint16(gpsIfd, le);
-                let latRef = "N";
-                let lngRef = "E";
-                let latOff: number | null = null;
-                let lngOff: number | null = null;
-                for (
-                  let i = 0, p = gpsIfd + 2;
-                  i < count && p + 12 <= view.byteLength;
-                  i++, p += 12
-                ) {
-                  const tag = view.getUint16(p, le);
-                  if (tag === 0x0001) {
-                    latRef = readExifValueString(view, tiffOffset, p, le).toUpperCase() || "N";
-                  } else if (tag === 0x0002) {
-                    latOff = tiffOffset + view.getUint32(p + 8, le);
-                  } else if (tag === 0x0003) {
-                    lngRef = readExifValueString(view, tiffOffset, p, le).toUpperCase() || "E";
-                  } else if (tag === 0x0004) {
-                    lngOff = tiffOffset + view.getUint32(p + 8, le);
-                  }
-                }
-                if (latOff !== null && lngOff !== null) {
-                  const lat = parseDmsCoordinate(view, latOff, le, latRef);
-                  const lng = parseDmsCoordinate(view, lngOff, le, lngRef);
-                  if (
-                    lat !== null &&
-                    lng !== null &&
-                    Math.abs(lat) <= 90 &&
-                    Math.abs(lng) <= 180 &&
-                    !(lat === 0 && lng === 0)
-                  ) {
-                    res.gpsCoordinates = `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
-                  }
-                }
-              }
             }
           }
         }
@@ -397,7 +334,7 @@ async function extractJpegExifDetails(file: File): Promise<{
       offset += segLen;
     }
   } catch {
-    // Ignore EXIF probe errors
+    // Ignore EXIF dimension/date probe errors
   }
   return res;
 }
@@ -423,7 +360,11 @@ async function probeBrowserVideoDimensions(file: File): Promise<{
       vid.removeAttribute("src");
       vid.load();
     };
-    const done = (width: number | null, height: number | null, durationSec: number | null) => {
+    const done = (
+      width: number | null,
+      height: number | null,
+      durationSec: number | null,
+    ) => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
@@ -533,18 +474,35 @@ async function probeSingleMediaDetails(
     };
   }
 
-  // Enrich photo with EXIF GPS/Camera/Dimensions if FFmpeg or browser mode left them blank
+  // Validate any GPS string returned from backend; reject invalid/Null Island
+  const parsedBackendGps = info.gpsCoordinates
+    ? parseGpsString(info.gpsCoordinates)
+    : null;
+  let validatedGpsStr = parsedBackendGps
+    ? formatGpsCoordinates(parsedBackendGps)
+    : formatGpsValue(v.gps);
+
+  // Extract real embedded GPS & camera metadata across all photo/video containers if missing
+  if ((!validatedGpsStr || !info.cameraModel) && v.file) {
+    const realGpsRes = await extractRealMediaGps(v.file, absPath);
+    if (!validatedGpsStr && realGpsRes.gps) {
+      validatedGpsStr = formatGpsCoordinates(realGpsRes.gps);
+    }
+    if (!info.cameraModel && realGpsRes.cameraModel) {
+      info = { ...info, cameraModel: realGpsRes.cameraModel };
+    }
+  }
+
+  // Enrich photo with EXIF Dimensions / CreationTime if needed
   if (
     isPic &&
     v.file &&
     (/\.(jpe?g)$/i.test(v.name) || v.file.type === "image/jpeg") &&
-    (!info.gpsCoordinates || !info.cameraModel || !info.width || !info.creationTimeTag)
+    (!info.width || !info.creationTimeTag)
   ) {
-    const exif = await extractJpegExifDetails(v.file);
+    const exif = await extractJpegExifDimensionsAndTime(v.file);
     info = {
       ...info,
-      gpsCoordinates: info.gpsCoordinates || exif.gpsCoordinates,
-      cameraModel: info.cameraModel || exif.cameraModel,
       creationTimeTag: info.creationTimeTag || exif.creationTimeTag,
       width: info.width || exif.width,
       height: info.height || exif.height,
@@ -556,7 +514,12 @@ async function probeSingleMediaDetails(
     if (dims.width && dims.height) {
       info = { ...info, width: dims.width, height: dims.height };
     }
-  } else if (!isPic && (!info.width || !info.height) && v.file && !isTauriDesktop()) {
+  } else if (
+    !isPic &&
+    (!info.width || !info.height) &&
+    v.file &&
+    !isTauriDesktop()
+  ) {
     const dims = await probeBrowserVideoDimensions(v.file);
     if (dims.width && dims.height) {
       info = {
@@ -568,11 +531,10 @@ async function probeSingleMediaDetails(
     }
   }
 
-  // Merge existing VideoFile GPS / FPS / Camera fallbacks cleanly
   info = {
     ...info,
     fps: info.fps || v.fps || null,
-    gpsCoordinates: info.gpsCoordinates || formatGpsValue(v.gps),
+    gpsCoordinates: validatedGpsStr || null,
     cameraModel: info.cameraModel || v.cameraModel || null,
   };
 
@@ -598,7 +560,8 @@ function processProbeQueue() {
   const next = probeQueue[0];
   if (
     !next.priority &&
-    (ThumbnailPrioritization.isPlaying || ThumbnailPrioritization.isFullscreenPriorityActive)
+    (ThumbnailPrioritization.isPlaying ||
+      ThumbnailPrioritization.isFullscreenPriorityActive)
   ) {
     scheduleQueueDrain(750);
     return;

@@ -72,6 +72,12 @@ import React, {
 import { getFrameWithinSecond } from "../clockUtils";
 import NewFlagModal from "./NewFlagModal";
 import {
+  MEDIA_DETAILS_UPDATED_EVENT,
+  getCachedMediaDetails,
+  getEffectiveLocationText,
+  requestMediaFileDetails,
+} from "../mediaDetailsCache";
+import {
   formatDuration,
   formatInfoDuration,
   formatInfoSize,
@@ -2978,31 +2984,25 @@ export default function UnifiedPlayer({
     return "/";
   };
 
-  const getDeterministicGPS = (name: string) => {
-    let hash = 0;
-    for (let i = 0; i < name.length; i++) {
-      hash = (hash << 5) - hash + name.charCodeAt(i);
-      hash |= 0;
-    }
-    const absHash = Math.abs(hash);
-    const cities = [
-      { name: "San Francisco, CA", lat: 37.7749, lng: -122.4194 },
-      { name: "Los Angeles, CA", lat: 34.0522, lng: -118.2437 },
-      { name: "New York, NY", lat: 40.7128, lng: -74.006 },
-      { name: "Seattle, WA", lat: 47.6062, lng: -122.3321 },
-      { name: "Chicago, IL", lat: 41.8781, lng: -87.6298 },
-      { name: "Austin, TX", lat: 30.2672, lng: -97.7431 },
-      { name: "Denver, CO", lat: 39.7392, lng: -104.9903 },
-      { name: "Miami, FL", lat: 25.7617, lng: -80.1918 },
-    ];
-    const city = cities[absHash % cities.length];
-    const latOffset = (absHash % 100) / 1000 - 0.05;
-    const lngOffset = ((absHash >> 2) % 100) / 1000 - 0.05;
-    return {
-      city: city.name,
-      coords: `${(city.lat + latOffset).toFixed(4)}, ${(city.lng + lngOffset).toFixed(4)}`,
+  const [activeVideoGpsProbeTick, setActiveVideoGpsProbeTick] = useState(0);
+  useEffect(() => {
+    const onDetails = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (!detail || !activeVideo?.id || detail.videoId === activeVideo.id) {
+        setActiveVideoGpsProbeTick((n) => n + 1);
+      }
     };
-  };
+    window.addEventListener(MEDIA_DETAILS_UPDATED_EVENT, onDetails);
+    return () =>
+      window.removeEventListener(MEDIA_DETAILS_UPDATED_EVENT, onDetails);
+  }, [activeVideo?.id]);
+
+  const activeVideoGpsDisplay = useMemo(() => {
+    if (!activeVideo) return "N/A";
+    const det = getCachedMediaDetails(activeVideo);
+    const text = getEffectiveLocationText(activeVideo, det);
+    return text || "N/A";
+  }, [activeVideo, activeVideoGpsProbeTick]);
 
   const [scrubState, setScrubState] = useState<{
     barType: "active" | "continuous" | "global";
@@ -3666,6 +3666,12 @@ export default function UnifiedPlayer({
     safeLocalStorage.setItem("stitch_dvr_scrub_bar_pinned", String(isScrubBarPinned));
   }, [isScrubBarPinned]);
   const [infoViewMode, setInfoViewMode] = useState<"basic" | "full">("basic");
+  useEffect(() => {
+    if (!isInfoPanelOpen || infoViewMode !== "full" || !activeVideo) return;
+    if (activeVideo.gps === undefined && !getCachedMediaDetails(activeVideo)) {
+      void requestMediaFileDetails(activeVideo, true);
+    }
+  }, [isInfoPanelOpen, infoViewMode, activeVideo]);
   const mouseMoveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
   const lastGlobalPointerPosRef = useRef<{ x: number; y: number } | null>(null);
@@ -13402,13 +13408,12 @@ export default function UnifiedPlayer({
                         GPS Coordinates / City
                       </span>
                       <span
-                        className="text-zinc-200 block"
+                        className={`block ${activeVideoGpsDisplay === "N/A" ? "text-zinc-500" : "text-emerald-300"}`}
                         style={{
                           fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
                         }}
                       >
-                        {getDeterministicGPS(activeVideo.name).city} (
-                        {getDeterministicGPS(activeVideo.name).coords})
+                        {activeVideoGpsDisplay}
                       </span>
                     </div>
                     <div className="col-span-2">

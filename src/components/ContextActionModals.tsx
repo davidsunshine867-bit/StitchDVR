@@ -34,6 +34,15 @@ import {
   renameFsEntry,
   scanPathMediaSummary,
 } from "../platformFs";
+import {
+  formatGpsCoordinates,
+  reverseGeocodeCoords,
+} from "../gpsUtils";
+import {
+  getEffectiveGpsCoords,
+  getEffectiveLocationLabel,
+  requestMediaFileDetails,
+} from "../mediaDetailsCache";
 import { formatDuration, formatSize, isPhoto } from "../utils";
 import { showAppToast } from "../toastUtils";
 import {
@@ -464,7 +473,10 @@ const MediaInfoModal: React.FC<{
     const load = async () => {
       setLoading(true);
       try {
-        if (isTauriDesktop() && target.path) {
+        if (v) {
+          const info = await requestMediaFileDetails(v, true);
+          if (!cancelled && info) setDetails(info);
+        } else if (isTauriDesktop() && target.path) {
           const info = await getMediaFileDetails(target.path);
           if (!cancelled && info) setDetails(info);
         }
@@ -478,18 +490,33 @@ const MediaInfoModal: React.FC<{
     return () => {
       cancelled = true;
     };
-  }, [target.path]);
+  }, [target.path, v]);
 
   const sizeBytes = details?.sizeBytes ?? v?.size ?? 0;
   const durationSec = details?.durationSec ?? v?.duration ?? null;
   const fpsVal = details?.fps ?? v?.fps ?? null;
-  const gpsStr =
-    details?.gpsCoordinates ??
-    (v?.gps
-      ? typeof v.gps === "string"
-        ? v.gps
-        : `${v.gps.lat.toFixed(5)}, ${v.gps.lng.toFixed(5)}`
-      : null);
+  const validGpsCoords = v
+    ? getEffectiveGpsCoords(v, details)
+    : details?.gpsCoordinates
+      ? getEffectiveGpsCoords(
+          {
+            id: target.path,
+            file: null as any,
+            name: target.name,
+            size: 0,
+            lastModified: 0,
+            startTime: 0,
+            duration: 0,
+          },
+          details,
+        )
+      : null;
+  const gpsStr = formatGpsCoordinates(validGpsCoords, 6);
+  const cityLabel = v
+    ? getEffectiveLocationLabel(v, details)
+    : validGpsCoords
+      ? reverseGeocodeCoords(validGpsCoords).label
+      : null;
   const cameraModel = details?.cameraModel ?? v?.cameraModel ?? null;
   const modifiedMs = details?.modifiedMs ?? v?.lastModified ?? 0;
   const createdMs = details?.createdMs ?? v?.startTime ?? modifiedMs;
@@ -584,15 +611,24 @@ const MediaInfoModal: React.FC<{
             <span className="text-zinc-200 text-right truncate">{cameraModel}</span>
           </div>
         )}
-        {gpsStr && (
-          <div className="flex justify-between gap-3 items-center">
-            <span className="text-zinc-500 flex items-center gap-1">
-              <MapPin className="w-3 h-3 text-emerald-400" />
-              <span>GPS Metadata</span>
-            </span>
-            <span className="text-emerald-300 text-right truncate">{gpsStr}</span>
-          </div>
-        )}
+        <div className="flex justify-between gap-3 items-center">
+          <span className="text-zinc-500 flex items-center gap-1">
+            <MapPin className="w-3 h-3 text-emerald-400" />
+            <span>Location / City</span>
+          </span>
+          <span className={`text-right truncate ${cityLabel ? "text-zinc-200" : "text-zinc-500"}`}>
+            {cityLabel || "N/A"}
+          </span>
+        </div>
+        <div className="flex justify-between gap-3 items-center">
+          <span className="text-zinc-500 flex items-center gap-1">
+            <MapPin className="w-3 h-3 text-emerald-400" />
+            <span>GPS Metadata</span>
+          </span>
+          <span className={`text-right truncate ${gpsStr ? "text-emerald-300" : "text-zinc-500"}`}>
+            {gpsStr || "N/A"}
+          </span>
+        </div>
       </div>
 
       <div className="flex justify-end pt-1">

@@ -1,0 +1,1050 @@
+import { getMediaFileDetails, isTauriDesktop, readNativeFileSlice } from "./platformFs";
+import { isPhoto } from "./utils";
+
+export interface GpsCoordinates {
+  lat: number;
+  lng: number;
+}
+
+export interface ReverseGeocodeResult {
+  city: string | null;
+  country: string | null;
+  label: string | null;
+}
+
+export interface ExtractedGpsResult {
+  gps: GpsCoordinates | null;
+  locationName: string | null;
+  cameraModel: string | null;
+  exposureTime: string | null;
+}
+
+export const CURRENT_GPS_SCHEMA_VERSION = 2;
+
+export function validateGpsCoords(
+  lat: number | null | undefined,
+  lng: number | null | undefined,
+): GpsCoordinates | null {
+  if (
+    typeof lat !== "number" ||
+    typeof lng !== "number" ||
+    !isFinite(lat) ||
+    !isFinite(lng)
+  ) {
+    return null;
+  }
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    return null;
+  }
+  // Reject "Null Island" (0, 0)
+  if (Math.abs(lat) < 0.00001 && Math.abs(lng) < 0.00001) {
+    return null;
+  }
+  return { lat, lng };
+}
+
+export function formatGpsCoordinates(
+  coords: GpsCoordinates | null | undefined,
+  decimals: number = 6,
+): string | null {
+  if (!coords) return null;
+  const valid = validateGpsCoords(coords.lat, coords.lng);
+  if (!valid) return null;
+  return `${valid.lat.toFixed(decimals)}, ${valid.lng.toFixed(decimals)}`;
+}
+
+// ISO 6709 concatenated lat/lng/alt parser, e.g.:
+// +49.2855-123.1116+023.816/ , +34.0522-118.2437/ , -33.8688+151.2093
+const ISO6709_DECIMAL_RE =
+  /^([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)?\/?$/;
+
+function parseCompactIso6709Component(raw: string, isLon: boolean): number | null {
+  const sign = raw.startsWith("-") ? -1 : 1;
+  const unsigned = raw.slice(1);
+  const dotIdx = unsigned.indexOf(".");
+  const intPart = dotIdx >= 0 ? unsigned.slice(0, dotIdx) : unsigned;
+  const fracPart = dotIdx >= 0 ? unsigned.slice(dotIdx) : "";
+  const degLen = isLon ? 3 : 2;
+  if (intPart.length <= degLen) {
+    const val = parseFloat(raw);
+    return isFinite(val) ? val : null;
+  }
+  if (intPart.length === degLen + 2) {
+    // DDMM.MMMM or DDDMM.MMMM
+    const deg = parseInt(intPart.slice(0, degLen), 10);
+    const min = parseFloat(intPart.slice(degLen) + fracPart);
+    return sign * (deg + min / 60);
+  }
+  if (intPart.length === degLen + 4) {
+    // DDMMSS.SS or DDDMMSS.SS
+    const deg = parseInt(intPart.slice(0, degLen), 10);
+    const min = parseInt(intPart.slice(degLen, degLen + 2), 10);
+    const sec = parseFloat(intPart.slice(degLen + 2) + fracPart);
+    return sign * (deg + min / 60 + sec / 3600);
+  }
+  const val = parseFloat(raw);
+  return isFinite(val) ? val : null;
+}
+
+function parseDmsToken(token: string): number | null {
+  const clean = token.trim();
+  if (!clean) return null;
+  const refMatch = clean.match(/[NSEW]$/i);
+  const ref = refMatch ? refMatch[0].toUpperCase() : "";
+  const body = clean.replace(/[NSEW°'"\s]+$/i, "").trim();
+
+  // XMP "49,17.13N" or "49,17,7.80N"
+  if (/^-?\d+(?:,\d+(?:\.\d+)?){1,2}$/.test(body)) {
+    const parts = body.split(",").map(Number);
+    if (parts.some((n) => !isFinite(n))) return null;
+    const sign = parts[0] < 0 || ref === "S" || ref === "W" ? -1 : 1;
+    const d = Math.abs(parts[0]);
+    const m = parts[1] || 0;
+    const s = parts[2] || 0;
+    return sign * (d + m / 60 + s / 3600);
+  }
+
+  // ExifTool/FFmpeg DMS e.g. `49 deg 17' 7.80" N`
+  const dmsMatch = clean.match(
+    /(-?\d+(?:\.\d+)?)\s*(?:deg|°)\s*(\d+(?:\.\d+)?)\s*['′]\s*(\d+(?:\.\d+)?)?\s*["″]?\s*([NSEW])?/i,
+  );
+  if (dmsMatch) {
+    const d = Math.abs(parseFloat(dmsMatch[1]));
+    const m = parseFloat(dmsMatch[2]) || 0;
+    const s = dmsMatch[3] ? parseFloat(dmsMatch[3]) : 0;
+    const dir = (dmsMatch[4] || ref || "").toUpperCase();
+    const sign =
+      parseFloat(dmsMatch[1]) < 0 || dir === "S" || dir === "W" ? -1 : 1;
+    return sign * (d + m / 60 + s / 3600);
+  }
+
+  // Plain decimal with optional N/S/E/W
+  const decMatch = clean.match(/^(-?\d+(?:\.\d+)?)\s*°?\s*([NSEW])?$/i);
+  if (decMatch) {
+    let val = parseFloat(decMatch[1]);
+    if (!isFinite(val)) return null;
+    const dir = (decMatch[2] || "").toUpperCase();
+    if (dir === "S" || dir === "W") val = -Math.abs(val);
+    else if (dir === "N" || dir === "E") val = Math.abs(val);
+    return val;
+  }
+
+  return null;
+}
+
+export function parseGpsString(
+  raw: string | null | undefined,
+): GpsCoordinates | null {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim().replace(/\u0000/g, "");
+  if (!trimmed) return null;
+
+  // 1. ISO 6709 concatenated coordinates e.g. +49.2855-123.1116+023.816/
+  const isoMatch = trimmed.match(ISO6709_DECIMAL_RE);
+  if (isoMatch) {
+    const rawLat = isoMatch[1];
+    const rawLng = isoMatch[2];
+    const latIntDigits = rawLat.slice(1).split(".")[0].length;
+    const lngIntDigits = rawLng.slice(1).split(".")[0].length;
+    const lat =
+      latIntDigits > 2
+        ? parseCompactIso6709Component(rawLat, false)
+        : parseFloat(rawLat);
+    const lng =
+      lngIntDigits > 3
+        ? parseCompactIso6709Component(rawLng, true)
+        : parseFloat(rawLng);
+    return validateGpsCoords(lat, lng);
+  }
+
+  // 2. Comma/semicolon/slash-separated coordinate pair
+  // Avoid breaking XMP "49,17.13N, 123,6.42W" by checking N/S/E/W delimiters first
+  const dmsPair = trimmed.match(
+    /(.+?[NS])\s*[,;\s]\s*(.+?[EW])/i,
+  );
+  if (dmsPair) {
+    const lat = parseDmsToken(dmsPair[1]);
+    const lng = parseDmsToken(dmsPair[2]);
+    return validateGpsCoords(lat, lng);
+  }
+
+  // Standard "lat, lng" or "lat lng"
+  const parts = trimmed.includes(",")
+    ? trimmed.split(",").map((p) => p.trim()).filter(Boolean)
+    : trimmed.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    const lat = parseDmsToken(parts[0]);
+    const lng = parseDmsToken(parts[1]);
+    return validateGpsCoords(lat, lng);
+  }
+
+  return null;
+}
+
+export function normalizeGpsInput(
+  gps?: { lat: number; lng: number } | string | null,
+): GpsCoordinates | null {
+  if (!gps) return null;
+  if (typeof gps === "string") return parseGpsString(gps);
+  return validateGpsCoords(gps.lat, gps.lng);
+}
+
+// ============================================================================
+// Offline City & Region/Country Bounds Reverse-Geocoder
+// ============================================================================
+
+interface CityEntry {
+  city: string;
+  country: string;
+  lat: number;
+  lng: number;
+  radiusKm: number;
+}
+
+// Accurate verified coordinates and metro radii for global cities & hubs
+const WORLD_CITIES: CityEntry[] = [
+  // United States
+  { city: "Los Angeles, CA", country: "United States", lat: 34.0522, lng: -118.2437, radiusKm: 55 },
+  { city: "San Francisco, CA", country: "United States", lat: 37.7749, lng: -122.4194, radiusKm: 35 },
+  { city: "San Jose, CA", country: "United States", lat: 37.3382, lng: -121.8863, radiusKm: 38 },
+  { city: "Oakland, CA", country: "United States", lat: 37.8044, lng: -122.2712, radiusKm: 25 },
+  { city: "Sacramento, CA", country: "United States", lat: 38.5816, lng: -121.4944, radiusKm: 40 },
+  { city: "San Diego, CA", country: "United States", lat: 32.7157, lng: -117.1611, radiusKm: 45 },
+  { city: "Santa Barbara, CA", country: "United States", lat: 34.4208, lng: -119.6982, radiusKm: 35 },
+  { city: "Monterey, CA", country: "United States", lat: 36.6002, lng: -121.8947, radiusKm: 35 },
+  { city: "Yosemite Valley, CA", country: "United States", lat: 37.7456, lng: -119.5936, radiusKm: 45 },
+  { city: "Fresno, CA", country: "United States", lat: 36.7378, lng: -119.7871, radiusKm: 40 },
+  { city: "Bakersfield, CA", country: "United States", lat: 35.3733, lng: -119.0187, radiusKm: 40 },
+  { city: "Palm Springs, CA", country: "United States", lat: 33.8303, lng: -116.5453, radiusKm: 40 },
+  { city: "Seattle, WA", country: "United States", lat: 47.6062, lng: -122.3321, radiusKm: 45 },
+  { city: "Tacoma, WA", country: "United States", lat: 47.2529, lng: -122.4443, radiusKm: 30 },
+  { city: "Spokane, WA", country: "United States", lat: 47.6588, lng: -117.426, radiusKm: 40 },
+  { city: "Portland, OR", country: "United States", lat: 45.5152, lng: -122.6784, radiusKm: 45 },
+  { city: "Eugene, OR", country: "United States", lat: 44.0521, lng: -123.0868, radiusKm: 35 },
+  { city: "Las Vegas, NV", country: "United States", lat: 36.1699, lng: -115.1398, radiusKm: 45 },
+  { city: "Reno, NV", country: "United States", lat: 39.5296, lng: -119.8138, radiusKm: 40 },
+  { city: "Lake Tahoe, CA/NV", country: "United States", lat: 39.0968, lng: -120.0324, radiusKm: 35 },
+  { city: "Phoenix, AZ", country: "United States", lat: 33.4484, lng: -112.074, radiusKm: 55 },
+  { city: "Tucson, AZ", country: "United States", lat: 32.2226, lng: -110.9747, radiusKm: 45 },
+  { city: "Grand Canyon, AZ", country: "United States", lat: 36.0544, lng: -112.1401, radiusKm: 55 },
+  { city: "Flagstaff, AZ", country: "United States", lat: 35.1983, lng: -111.6513, radiusKm: 35 },
+  { city: "Salt Lake City, UT", country: "United States", lat: 40.7608, lng: -111.891, radiusKm: 45 },
+  { city: "Denver, CO", country: "United States", lat: 39.7392, lng: -104.9903, radiusKm: 50 },
+  { city: "Colorado Springs, CO", country: "United States", lat: 38.8339, lng: -104.8214, radiusKm: 35 },
+  { city: "Boulder, CO", country: "United States", lat: 40.015, lng: -105.2705, radiusKm: 25 },
+  { city: "Albuquerque, NM", country: "United States", lat: 35.0844, lng: -106.6504, radiusKm: 45 },
+  { city: "Santa Fe, NM", country: "United States", lat: 35.687, lng: -105.9378, radiusKm: 35 },
+  { city: "Boise, ID", country: "United States", lat: 43.615, lng: -116.2023, radiusKm: 40 },
+  { city: "Jackson Hole, WY", country: "United States", lat: 43.4799, lng: -110.7624, radiusKm: 45 },
+  { city: "Yellowstone, WY", country: "United States", lat: 44.428, lng: -110.5885, radiusKm: 65 },
+  { city: "Anchorage, AK", country: "United States", lat: 61.2181, lng: -149.9003, radiusKm: 55 },
+  { city: "Honolulu, HI", country: "United States", lat: 21.3069, lng: -157.8583, radiusKm: 45 },
+  { city: "Maui, HI", country: "United States", lat: 20.7984, lng: -156.3319, radiusKm: 45 },
+  { city: "Dallas, TX", country: "United States", lat: 32.7767, lng: -96.797, radiusKm: 55 },
+  { city: "Fort Worth, TX", country: "United States", lat: 32.7555, lng: -97.3308, radiusKm: 38 },
+  { city: "Houston, TX", country: "United States", lat: 29.7604, lng: -95.3698, radiusKm: 60 },
+  { city: "Austin, TX", country: "United States", lat: 30.2672, lng: -97.7431, radiusKm: 45 },
+  { city: "San Antonio, TX", country: "United States", lat: 29.4241, lng: -98.4936, radiusKm: 45 },
+  { city: "El Paso, TX", country: "United States", lat: 31.7619, lng: -106.485, radiusKm: 40 },
+  { city: "Oklahoma City, OK", country: "United States", lat: 35.4676, lng: -97.5164, radiusKm: 45 },
+  { city: "Kansas City, MO", country: "United States", lat: 39.0997, lng: -94.5786, radiusKm: 45 },
+  { city: "St. Louis, MO", country: "United States", lat: 38.627, lng: -90.1994, radiusKm: 45 },
+  { city: "Minneapolis, MN", country: "United States", lat: 44.9778, lng: -93.265, radiusKm: 45 },
+  { city: "Milwaukee, WI", country: "United States", lat: 43.0389, lng: -87.9065, radiusKm: 40 },
+  { city: "Chicago, IL", country: "United States", lat: 41.8781, lng: -87.6298, radiusKm: 55 },
+  { city: "Detroit, MI", country: "United States", lat: 42.3314, lng: -83.0458, radiusKm: 45 },
+  { city: "Indianapolis, IN", country: "United States", lat: 39.7684, lng: -86.1581, radiusKm: 45 },
+  { city: "Columbus, OH", country: "United States", lat: 39.9612, lng: -82.9988, radiusKm: 40 },
+  { city: "Cleveland, OH", country: "United States", lat: 41.4993, lng: -81.6944, radiusKm: 40 },
+  { city: "Cincinnati, OH", country: "United States", lat: 39.1031, lng: -84.512, radiusKm: 40 },
+  { city: "Nashville, TN", country: "United States", lat: 36.1627, lng: -86.7816, radiusKm: 45 },
+  { city: "Memphis, TN", country: "United States", lat: 35.1495, lng: -90.049, radiusKm: 40 },
+  { city: "New Orleans, LA", country: "United States", lat: 29.9511, lng: -90.0715, radiusKm: 45 },
+  { city: "Atlanta, GA", country: "United States", lat: 33.749, lng: -84.388, radiusKm: 55 },
+  { city: "Charlotte, NC", country: "United States", lat: 35.2271, lng: -80.8431, radiusKm: 45 },
+  { city: "Raleigh, NC", country: "United States", lat: 35.7796, lng: -78.6382, radiusKm: 40 },
+  { city: "Miami, FL", country: "United States", lat: 25.7617, lng: -80.1918, radiusKm: 50 },
+  { city: "Orlando, FL", country: "United States", lat: 28.5383, lng: -81.3792, radiusKm: 45 },
+  { city: "Tampa, FL", country: "United States", lat: 27.9506, lng: -82.4572, radiusKm: 45 },
+  { city: "Jacksonville, FL", country: "United States", lat: 30.3322, lng: -81.6557, radiusKm: 45 },
+  { city: "Washington, DC", country: "United States", lat: 38.9072, lng: -77.0369, radiusKm: 45 },
+  { city: "Baltimore, MD", country: "United States", lat: 39.2904, lng: -76.6122, radiusKm: 35 },
+  { city: "Philadelphia, PA", country: "United States", lat: 39.9526, lng: -75.1652, radiusKm: 45 },
+  { city: "Pittsburgh, PA", country: "United States", lat: 40.4406, lng: -79.9959, radiusKm: 40 },
+  { city: "New York, NY", country: "United States", lat: 40.7128, lng: -74.006, radiusKm: 55 },
+  { city: "Boston, MA", country: "United States", lat: 42.3601, lng: -71.0589, radiusKm: 45 },
+
+  // Canada
+  { city: "Vancouver, BC", country: "Canada", lat: 49.2827, lng: -123.1207, radiusKm: 45 },
+  { city: "Victoria, BC", country: "Canada", lat: 48.4284, lng: -123.3656, radiusKm: 35 },
+  { city: "Whistler, BC", country: "Canada", lat: 50.1163, lng: -122.9574, radiusKm: 35 },
+  { city: "Kelowna, BC", country: "Canada", lat: 49.888, lng: -119.496, radiusKm: 35 },
+  { city: "Calgary, AB", country: "Canada", lat: 51.0447, lng: -114.0719, radiusKm: 50 },
+  { city: "Banff, AB", country: "Canada", lat: 51.1784, lng: -115.5708, radiusKm: 45 },
+  { city: "Edmonton, AB", country: "Canada", lat: 53.5461, lng: -113.4938, radiusKm: 50 },
+  { city: "Winnipeg, MB", country: "Canada", lat: 49.8951, lng: -97.1384, radiusKm: 45 },
+  { city: "Toronto, ON", country: "Canada", lat: 43.6532, lng: -79.3832, radiusKm: 55 },
+  { city: "Ottawa, ON", country: "Canada", lat: 45.4215, lng: -75.6972, radiusKm: 45 },
+  { city: "Montreal, QC", country: "Canada", lat: 45.5017, lng: -73.5673, radiusKm: 50 },
+  { city: "Quebec City, QC", country: "Canada", lat: 46.8139, lng: -71.208, radiusKm: 45 },
+  { city: "Halifax, NS", country: "Canada", lat: 44.6488, lng: -63.5752, radiusKm: 40 },
+
+  // Mexico & Caribbean
+  { city: "Tijuana", country: "Mexico", lat: 32.5149, lng: -117.0382, radiusKm: 35 },
+  { city: "Mexico City", country: "Mexico", lat: 19.4326, lng: -99.1332, radiusKm: 55 },
+  { city: "Guadalajara", country: "Mexico", lat: 20.6597, lng: -103.3496, radiusKm: 45 },
+  { city: "Monterrey", country: "Mexico", lat: 25.6866, lng: -100.3161, radiusKm: 45 },
+  { city: "Cancun", country: "Mexico", lat: 21.1619, lng: -86.8515, radiusKm: 45 },
+  { city: "Cabo San Lucas", country: "Mexico", lat: 22.8905, lng: -109.9167, radiusKm: 40 },
+  { city: "Puerto Vallarta", country: "Mexico", lat: 20.6534, lng: -105.2253, radiusKm: 35 },
+  { city: "Havana", country: "Cuba", lat: 23.1136, lng: -82.3666, radiusKm: 40 },
+  { city: "Nassau", country: "Bahamas", lat: 25.0443, lng: -77.3504, radiusKm: 35 },
+  { city: "San Juan", country: "Puerto Rico", lat: 18.4655, lng: -66.1057, radiusKm: 40 },
+
+  // South America
+  { city: "Bogota", country: "Colombia", lat: 4.711, lng: -74.0721, radiusKm: 45 },
+  { city: "Medellin", country: "Colombia", lat: 6.2442, lng: -75.5812, radiusKm: 40 },
+  { city: "Lima", country: "Peru", lat: -12.0464, lng: -77.0428, radiusKm: 45 },
+  { city: "Cusco", country: "Peru", lat: -13.5319, lng: -71.9675, radiusKm: 45 },
+  { city: "Santiago", country: "Chile", lat: -33.4489, lng: -70.6693, radiusKm: 50 },
+  { city: "Buenos Aires", country: "Argentina", lat: -34.6037, lng: -58.3816, radiusKm: 55 },
+  { city: "Sao Paulo", country: "Brazil", lat: -23.5505, lng: -46.6333, radiusKm: 55 },
+  { city: "Rio de Janeiro", country: "Brazil", lat: -22.9068, lng: -43.1729, radiusKm: 50 },
+
+  // Europe
+  { city: "London", country: "United Kingdom", lat: 51.5074, lng: -0.1278, radiusKm: 55 },
+  { city: "Manchester", country: "United Kingdom", lat: 53.4808, lng: -2.2426, radiusKm: 40 },
+  { city: "Birmingham", country: "United Kingdom", lat: 52.4862, lng: -1.8904, radiusKm: 35 },
+  { city: "Edinburgh", country: "United Kingdom", lat: 55.9533, lng: -3.1883, radiusKm: 40 },
+  { city: "Glasgow", country: "United Kingdom", lat: 55.8642, lng: -4.2518, radiusKm: 35 },
+  { city: "Dublin", country: "Ireland", lat: 53.3498, lng: -6.2603, radiusKm: 45 },
+  { city: "Reykjavik", country: "Iceland", lat: 64.1466, lng: -21.9426, radiusKm: 55 },
+  { city: "Paris", country: "France", lat: 48.8566, lng: 2.3522, radiusKm: 50 },
+  { city: "Nice", country: "France", lat: 43.7102, lng: 7.262, radiusKm: 35 },
+  { city: "Lyon", country: "France", lat: 45.764, lng: 4.8357, radiusKm: 40 },
+  { city: "Marseille", country: "France", lat: 43.2965, lng: 5.3698, radiusKm: 40 },
+  { city: "Brussels", country: "Belgium", lat: 50.8503, lng: 4.3517, radiusKm: 35 },
+  { city: "Amsterdam", country: "Netherlands", lat: 52.3676, lng: 4.9041, radiusKm: 40 },
+  { city: "Rotterdam", country: "Netherlands", lat: 51.9244, lng: 4.4777, radiusKm: 30 },
+  { city: "Berlin", country: "Germany", lat: 52.52, lng: 13.405, radiusKm: 50 },
+  { city: "Munich", country: "Germany", lat: 48.1351, lng: 11.582, radiusKm: 45 },
+  { city: "Frankfurt", country: "Germany", lat: 50.1109, lng: 8.6821, radiusKm: 40 },
+  { city: "Hamburg", country: "Germany", lat: 53.5511, lng: 9.9937, radiusKm: 40 },
+  { city: "Zurich", country: "Switzerland", lat: 47.3769, lng: 8.5417, radiusKm: 40 },
+  { city: "Geneva", country: "Switzerland", lat: 46.2044, lng: 6.1432, radiusKm: 35 },
+  { city: "Vienna", country: "Austria", lat: 48.2082, lng: 16.3738, radiusKm: 45 },
+  { city: "Madrid", country: "Spain", lat: 40.4168, lng: -3.7038, radiusKm: 50 },
+  { city: "Barcelona", country: "Spain", lat: 41.3874, lng: 2.1686, radiusKm: 45 },
+  { city: "Seville", country: "Spain", lat: 37.3891, lng: -5.9845, radiusKm: 40 },
+  { city: "Lisbon", country: "Portugal", lat: 38.7223, lng: -9.1393, radiusKm: 40 },
+  { city: "Porto", country: "Portugal", lat: 41.1579, lng: -8.6291, radiusKm: 35 },
+  { city: "Rome", country: "Italy", lat: 41.9028, lng: 12.4964, radiusKm: 50 },
+  { city: "Milan", country: "Italy", lat: 45.4642, lng: 9.19, radiusKm: 45 },
+  { city: "Venice", country: "Italy", lat: 45.4408, lng: 12.3155, radiusKm: 35 },
+  { city: "Florence", country: "Italy", lat: 43.7696, lng: 11.2558, radiusKm: 35 },
+  { city: "Naples", country: "Italy", lat: 40.8518, lng: 14.2681, radiusKm: 40 },
+  { city: "Athens", country: "Greece", lat: 37.9838, lng: 23.7275, radiusKm: 45 },
+  { city: "Santorini", country: "Greece", lat: 36.3932, lng: 25.4615, radiusKm: 25 },
+  { city: "Prague", country: "Czechia", lat: 50.0755, lng: 14.4378, radiusKm: 40 },
+  { city: "Budapest", country: "Hungary", lat: 47.4979, lng: 19.0402, radiusKm: 45 },
+  { city: "Warsaw", country: "Poland", lat: 52.2297, lng: 21.0122, radiusKm: 45 },
+  { city: "Krakow", country: "Poland", lat: 50.0647, lng: 19.945, radiusKm: 35 },
+  { city: "Copenhagen", country: "Denmark", lat: 55.6761, lng: 12.5683, radiusKm: 40 },
+  { city: "Oslo", country: "Norway", lat: 59.9139, lng: 10.7522, radiusKm: 45 },
+  { city: "Stockholm", country: "Sweden", lat: 59.3293, lng: 18.0686, radiusKm: 45 },
+  { city: "Helsinki", country: "Finland", lat: 60.1699, lng: 24.9384, radiusKm: 40 },
+  { city: "Istanbul", country: "Turkey", lat: 41.0082, lng: 28.9784, radiusKm: 55 },
+  { city: "Moscow", country: "Russia", lat: 55.7558, lng: 37.6173, radiusKm: 60 },
+
+  // Middle East & Africa
+  { city: "Dubai", country: "UAE", lat: 25.2048, lng: 55.2708, radiusKm: 50 },
+  { city: "Abu Dhabi", country: "UAE", lat: 24.4539, lng: 54.3773, radiusKm: 45 },
+  { city: "Doha", country: "Qatar", lat: 25.2854, lng: 51.531, radiusKm: 40 },
+  { city: "Tel Aviv", country: "Israel", lat: 32.0853, lng: 34.7818, radiusKm: 35 },
+  { city: "Jerusalem", country: "Israel", lat: 31.7683, lng: 35.2137, radiusKm: 30 },
+  { city: "Cairo", country: "Egypt", lat: 30.0444, lng: 31.2357, radiusKm: 50 },
+  { city: "Marrakech", country: "Morocco", lat: 31.6295, lng: -7.9811, radiusKm: 40 },
+  { city: "Nairobi", country: "Kenya", lat: -1.2921, lng: 36.8219, radiusKm: 45 },
+  { city: "Cape Town", country: "South Africa", lat: -33.9249, lng: 18.4241, radiusKm: 50 },
+  { city: "Johannesburg", country: "South Africa", lat: -26.2041, lng: 28.0473, radiusKm: 50 },
+
+  // Asia & Oceania
+  { city: "Tokyo", country: "Japan", lat: 35.6762, lng: 139.6503, radiusKm: 55 },
+  { city: "Yokohama", country: "Japan", lat: 35.4437, lng: 139.638, radiusKm: 30 },
+  { city: "Osaka", country: "Japan", lat: 34.6937, lng: 135.5023, radiusKm: 40 },
+  { city: "Kyoto", country: "Japan", lat: 35.0116, lng: 135.7681, radiusKm: 35 },
+  { city: "Sapporo", country: "Japan", lat: 43.0618, lng: 141.3545, radiusKm: 45 },
+  { city: "Seoul", country: "South Korea", lat: 37.5665, lng: 126.978, radiusKm: 50 },
+  { city: "Busan", country: "South Korea", lat: 35.1796, lng: 129.0756, radiusKm: 40 },
+  { city: "Beijing", country: "China", lat: 39.9042, lng: 116.4074, radiusKm: 60 },
+  { city: "Shanghai", country: "China", lat: 31.2304, lng: 121.4737, radiusKm: 55 },
+  { city: "Shenzhen", country: "China", lat: 22.5431, lng: 114.0579, radiusKm: 38 },
+  { city: "Guangzhou", country: "China", lat: 23.1291, lng: 113.2644, radiusKm: 45 },
+  { city: "Hong Kong", country: "Hong Kong", lat: 22.3193, lng: 114.1694, radiusKm: 32 },
+  { city: "Taipei", country: "Taiwan", lat: 25.033, lng: 121.5654, radiusKm: 45 },
+  { city: "Bangkok", country: "Thailand", lat: 13.7563, lng: 100.5018, radiusKm: 50 },
+  { city: "Phuket", country: "Thailand", lat: 7.8804, lng: 98.3923, radiusKm: 40 },
+  { city: "Ho Chi Minh City", country: "Vietnam", lat: 10.8231, lng: 106.6297, radiusKm: 45 },
+  { city: "Hanoi", country: "Vietnam", lat: 21.0278, lng: 105.8342, radiusKm: 45 },
+  { city: "Singapore", country: "Singapore", lat: 1.3521, lng: 103.8198, radiusKm: 35 },
+  { city: "Kuala Lumpur", country: "Malaysia", lat: 3.139, lng: 101.6869, radiusKm: 45 },
+  { city: "Bali / Denpasar", country: "Indonesia", lat: -8.6705, lng: 115.2126, radiusKm: 50 },
+  { city: "Jakarta", country: "Indonesia", lat: -6.2088, lng: 106.8456, radiusKm: 50 },
+  { city: "Manila", country: "Philippines", lat: 14.5995, lng: 120.9842, radiusKm: 45 },
+  { city: "Mumbai", country: "India", lat: 19.076, lng: 72.8777, radiusKm: 50 },
+  { city: "New Delhi", country: "India", lat: 28.6139, lng: 77.209, radiusKm: 55 },
+  { city: "Bengaluru", country: "India", lat: 12.9716, lng: 77.5946, radiusKm: 45 },
+  { city: "Sydney", country: "Australia", lat: -33.8688, lng: 151.2093, radiusKm: 55 },
+  { city: "Melbourne", country: "Australia", lat: -37.8136, lng: 144.9631, radiusKm: 55 },
+  { city: "Brisbane", country: "Australia", lat: -27.4698, lng: 153.0251, radiusKm: 45 },
+  { city: "Perth", country: "Australia", lat: -31.9505, lng: 115.8605, radiusKm: 45 },
+  { city: "Auckland", country: "New Zealand", lat: -36.8485, lng: 174.7633, radiusKm: 45 },
+  { city: "Queenstown", country: "New Zealand", lat: -45.0312, lng: 168.6626, radiusKm: 40 },
+];
+
+interface CountryBound {
+  country: string;
+  region?: string;
+  minLat: number;
+  maxLat: number;
+  minLng: number;
+  maxLng: number;
+}
+
+// Ordered from smallest / island / enclave regions to broader country regions
+const COUNTRY_BOUNDS: CountryBound[] = [
+  { country: "Singapore", minLat: 1.15, maxLat: 1.48, minLng: 103.6, maxLng: 104.1 },
+  { country: "Hong Kong", minLat: 22.15, maxLat: 22.58, minLng: 113.82, maxLng: 114.45 },
+  { country: "Taiwan", minLat: 21.85, maxLat: 25.35, minLng: 119.95, maxLng: 122.05 },
+  { country: "United States", region: "Hawaii", minLat: 18.8, maxLat: 22.35, minLng: -160.3, maxLng: -154.7 },
+  { country: "Puerto Rico", minLat: 17.85, maxLat: 18.55, minLng: -67.35, maxLng: -65.2 },
+  { country: "Iceland", minLat: 63.2, maxLat: 66.6, minLng: -24.6, maxLng: -13.4 },
+  { country: "Ireland", minLat: 51.35, maxLat: 55.45, minLng: -10.7, maxLng: -5.9 },
+  { country: "Switzerland", minLat: 45.8, maxLat: 47.82, minLng: 5.95, maxLng: 10.5 },
+  { country: "Netherlands", minLat: 50.75, maxLat: 53.6, minLng: 3.3, maxLng: 7.25 },
+  { country: "Belgium", minLat: 49.49, maxLat: 51.51, minLng: 2.52, maxLng: 6.41 },
+  { country: "Denmark", minLat: 54.5, maxLat: 57.8, minLng: 8.0, maxLng: 15.2 },
+  { country: "Austria", minLat: 46.37, maxLat: 49.03, minLng: 9.53, maxLng: 17.17 },
+  { country: "Portugal", minLat: 36.9, maxLat: 42.16, minLng: -9.55, maxLng: -6.18 },
+  { country: "United Kingdom", minLat: 49.85, maxLat: 60.9, minLng: -8.65, maxLng: 1.8 },
+  { country: "South Korea", minLat: 33.1, maxLat: 38.62, minLng: 124.6, maxLng: 131.0 },
+  { country: "Japan", minLat: 24.0, maxLat: 45.6, minLng: 122.9, maxLng: 145.9 },
+  { country: "Italy", minLat: 36.6, maxLat: 47.1, minLng: 6.6, maxLng: 18.6 },
+  { country: "Spain", minLat: 35.9, maxLat: 43.8, minLng: -9.35, maxLng: 4.35 },
+  { country: "France", minLat: 41.3, maxLat: 51.1, minLng: -5.2, maxLng: 9.6 },
+  { country: "Germany", minLat: 47.27, maxLat: 55.1, minLng: 5.85, maxLng: 15.05 },
+  { country: "Greece", minLat: 34.8, maxLat: 41.75, minLng: 19.35, maxLng: 29.65 },
+  { country: "Poland", minLat: 49.0, maxLat: 54.85, minLng: 14.1, maxLng: 24.15 },
+  { country: "Norway", minLat: 57.9, maxLat: 71.2, minLng: 4.5, maxLng: 31.2 },
+  { country: "Sweden", minLat: 55.3, maxLat: 69.1, minLng: 10.9, maxLng: 24.2 },
+  { country: "Finland", minLat: 59.7, maxLat: 70.1, minLng: 19.5, maxLng: 31.6 },
+  { country: "UAE", minLat: 22.6, maxLat: 26.1, minLng: 51.5, maxLng: 56.4 },
+  { country: "Israel", minLat: 29.45, maxLat: 33.35, minLng: 34.2, maxLng: 35.9 },
+  { country: "Turkey", minLat: 35.8, maxLat: 42.15, minLng: 25.6, maxLng: 44.85 },
+  { country: "Thailand", minLat: 5.6, maxLat: 20.5, minLng: 97.3, maxLng: 105.65 },
+  { country: "Vietnam", minLat: 8.4, maxLat: 23.4, minLng: 102.1, maxLng: 109.5 },
+  { country: "Philippines", minLat: 4.5, maxLat: 21.2, minLng: 116.8, maxLng: 126.7 },
+  { country: "Malaysia", minLat: 0.85, maxLat: 7.4, minLng: 99.6, maxLng: 119.3 },
+  { country: "Indonesia", minLat: -11.1, maxLat: 6.1, minLng: 95.0, maxLng: 141.0 },
+  { country: "New Zealand", minLat: -47.4, maxLat: -34.0, minLng: 166.2, maxLng: 178.7 },
+  { country: "United States", region: "California", minLat: 32.5, maxLat: 42.0, minLng: -124.5, maxLng: -114.1 },
+  { country: "United States", region: "Pacific Northwest", minLat: 42.0, maxLat: 49.0, minLng: -124.8, maxLng: -116.4 },
+  { country: "United States", region: "Alaska", minLat: 51.2, maxLat: 71.5, minLng: -179.2, maxLng: -129.9 },
+  { country: "Canada", region: "British Columbia", minLat: 48.3, maxLat: 60.0, minLng: -139.1, maxLng: -114.05 },
+  { country: "United States", minLat: 24.4, maxLat: 49.4, minLng: -125.0, maxLng: -66.9 },
+  { country: "Canada", minLat: 41.6, maxLat: 83.2, minLng: -141.0, maxLng: -52.6 },
+  { country: "Mexico", minLat: 14.5, maxLat: 32.72, minLng: -117.15, maxLng: -86.7 },
+  { country: "Colombia", minLat: -4.25, maxLat: 12.6, minLng: -79.1, maxLng: -66.8 },
+  { country: "Peru", minLat: -18.35, maxLat: -0.02, minLng: -81.4, maxLng: -68.6 },
+  { country: "Chile", minLat: -56.0, maxLat: -17.5, minLng: -75.7, maxLng: -66.4 },
+  { country: "Argentina", minLat: -55.2, maxLat: -21.7, minLng: -73.6, maxLng: -53.6 },
+  { country: "Brazil", minLat: -33.8, maxLat: 5.3, minLng: -74.0, maxLng: -34.7 },
+  { country: "Egypt", minLat: 22.0, maxLat: 31.7, minLng: 24.7, maxLng: 36.9 },
+  { country: "South Africa", minLat: -34.9, maxLat: -22.1, minLng: 16.4, maxLng: 32.9 },
+  { country: "India", minLat: 6.7, maxLat: 35.6, minLng: 68.1, maxLng: 97.4 },
+  { country: "China", minLat: 18.1, maxLat: 53.6, minLng: 73.5, maxLng: 134.8 },
+  { country: "Australia", minLat: -43.7, maxLat: -10.6, minLng: 113.3, maxLng: 153.7 },
+];
+
+function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) *
+      Math.cos(toRad(lat2)) *
+      Math.sin(dLng / 2) *
+      Math.sin(dLng / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export function reverseGeocodeCoords(
+  coords: GpsCoordinates | null | undefined,
+): ReverseGeocodeResult {
+  const valid = coords ? validateGpsCoords(coords.lat, coords.lng) : null;
+  if (!valid) {
+    return { city: null, country: null, label: null };
+  }
+
+  let bestCity: CityEntry | null = null;
+  let bestDistKm = Infinity;
+
+  for (const entry of WORLD_CITIES) {
+    const dist = haversineKm(valid.lat, valid.lng, entry.lat, entry.lng);
+    if (dist <= entry.radiusKm && dist < bestDistKm) {
+      bestDistKm = dist;
+      bestCity = entry;
+    }
+  }
+
+  if (bestCity) {
+    const label = `${bestCity.city}, ${bestCity.country}`;
+    return { city: bestCity.city, country: bestCity.country, label };
+  }
+
+  for (const b of COUNTRY_BOUNDS) {
+    if (
+      valid.lat >= b.minLat &&
+      valid.lat <= b.maxLat &&
+      valid.lng >= b.minLng &&
+      valid.lng <= b.maxLng
+    ) {
+      const label = b.region ? `${b.region}, ${b.country}` : b.country;
+      return { city: b.region || null, country: b.country, label };
+    }
+  }
+
+  return { city: null, country: null, label: null };
+}
+
+// ============================================================================
+// Binary Container & EXIF/XMP Real GPS Extractors
+// ============================================================================
+
+async function readFileSliceFast(
+  file: File,
+  start: number,
+  end: number,
+  timeoutMs: number = 1500,
+): Promise<ArrayBuffer> {
+  const fileSize = file.size || 0;
+  const safeStart = Math.max(0, start);
+  const safeEnd = fileSize > 0 ? Math.min(fileSize, Math.max(safeStart, end)) : Math.max(safeStart, end);
+  if (safeEnd <= safeStart) return new ArrayBuffer(0);
+  const tauriPath = (file as any)?.__tauriPath || (file as any)?.absolutePath;
+  const p = tauriPath
+    ? readNativeFileSlice(tauriPath, safeStart, safeEnd)
+    : file.slice(safeStart, safeEnd).arrayBuffer();
+  return await Promise.race([
+    p,
+    new Promise<ArrayBuffer>((_, rej) =>
+      setTimeout(() => rej(new Error("GPS slice read timeout")), timeoutMs),
+    ),
+  ]);
+}
+
+function readAscii(view: DataView, offset: number, maxBytes: number): string {
+  let out = "";
+  const limit = Math.min(view.byteLength, offset + maxBytes);
+  for (let i = offset; i < limit; i++) {
+    const c = view.getUint8(i);
+    if (c === 0) break;
+    if (c >= 32 && c < 127) out += String.fromCharCode(c);
+  }
+  return out.trim();
+}
+
+function readExifString(
+  view: DataView,
+  tiffOffset: number,
+  entryOffset: number,
+  littleEndian: boolean,
+): string {
+  const count = view.getUint32(entryOffset + 4, littleEndian);
+  if (count === 0 || count > 256) return "";
+  if (count <= 4) {
+    return readAscii(view, entryOffset + 8, count);
+  }
+  const rel = view.getUint32(entryOffset + 8, littleEndian);
+  const abs = tiffOffset + rel;
+  if (abs < 0 || abs >= view.byteLength) return "";
+  return readAscii(view, abs, count);
+}
+
+function readRational(
+  view: DataView,
+  offset: number,
+  littleEndian: boolean,
+  isSigned: boolean = false,
+): number | null {
+  if (offset < 0 || offset + 8 > view.byteLength) return null;
+  const num = isSigned
+    ? view.getInt32(offset, littleEndian)
+    : view.getUint32(offset, littleEndian);
+  const den = isSigned
+    ? view.getInt32(offset + 4, littleEndian)
+    : view.getUint32(offset + 4, littleEndian);
+  if (!den) return null;
+  return num / den;
+}
+
+function parseExifCoordValue(
+  view: DataView,
+  tiffOffset: number,
+  entryOffset: number,
+  littleEndian: boolean,
+  ref: string,
+): number | null {
+  const tagType = view.getUint16(entryOffset + 2, littleEndian);
+  const count = view.getUint32(entryOffset + 4, littleEndian);
+
+  // ASCII string coordinate (tagType === 2)
+  if (tagType === 2) {
+    const str = readExifString(view, tiffOffset, entryOffset, littleEndian);
+    const val = parseDmsToken(str);
+    if (val === null) return null;
+    if ((ref === "S" || ref === "W") && val > 0) return -val;
+    return val;
+  }
+
+  // Float (11) or Double (12)
+  if (tagType === 11 && count >= 1) {
+    const val = view.getFloat32(entryOffset + 8, littleEndian);
+    if (!isFinite(val)) return null;
+    if ((ref === "S" || ref === "W") && val > 0) return -val;
+    return val;
+  }
+
+  const valOffset = tiffOffset + view.getUint32(entryOffset + 8, littleEndian);
+  if (tagType === 12 && count >= 1 && valOffset >= 0 && valOffset + 8 <= view.byteLength) {
+    const val = view.getFloat64(valOffset, littleEndian);
+    if (!isFinite(val)) return null;
+    if ((ref === "S" || ref === "W") && val > 0) return -val;
+    return val;
+  }
+
+  // Rational (5) or SRational (10)
+  if (tagType === 5 || tagType === 10) {
+    const signed = tagType === 10;
+    if (count === 1) {
+      const val = readRational(view, valOffset, littleEndian, signed);
+      if (val === null) return null;
+      if ((ref === "S" || ref === "W") && val > 0) return -val;
+      return val;
+    }
+    if (count >= 3) {
+      const d = readRational(view, valOffset, littleEndian, signed);
+      const m = readRational(view, valOffset + 8, littleEndian, signed);
+      const s = readRational(view, valOffset + 16, littleEndian, signed);
+      if (d === null || m === null || s === null) return null;
+      let deg = Math.abs(d) + Math.abs(m) / 60 + Math.abs(s) / 3600;
+      if (d < 0 || ref === "S" || ref === "W") deg = -deg;
+      return isFinite(deg) ? deg : null;
+    }
+  }
+
+  return null;
+}
+
+function parseTiffBlockForExif(
+  view: DataView,
+  tiffOffset: number,
+): {
+  gps: GpsCoordinates | null;
+  cameraModel: string | null;
+  exposureTime: string | null;
+} {
+  const out = {
+    gps: null as GpsCoordinates | null,
+    cameraModel: null as string | null,
+    exposureTime: null as string | null,
+  };
+  if (tiffOffset < 0 || tiffOffset + 8 > view.byteLength) return out;
+  const byteOrder = view.getUint16(tiffOffset);
+  if (byteOrder !== 0x4949 && byteOrder !== 0x4d4d) return out;
+  const le = byteOrder === 0x4949;
+  const ifd0Rel = view.getUint32(tiffOffset + 4, le);
+  const ifd0 = tiffOffset + ifd0Rel;
+  if (ifd0 < tiffOffset || ifd0 + 2 > view.byteLength) return out;
+
+  let make = "";
+  let model = "";
+  let exifIfd: number | null = null;
+  let gpsIfd: number | null = null;
+
+  const num0 = view.getUint16(ifd0, le);
+  for (let i = 0, p = ifd0 + 2; i < num0 && p + 12 <= view.byteLength; i++, p += 12) {
+    const tag = view.getUint16(p, le);
+    if (tag === 0x010f) make = readExifString(view, tiffOffset, p, le);
+    else if (tag === 0x0110) model = readExifString(view, tiffOffset, p, le);
+    else if (tag === 0x8769) exifIfd = tiffOffset + view.getUint32(p + 8, le);
+    else if (tag === 0x8825) gpsIfd = tiffOffset + view.getUint32(p + 8, le);
+  }
+
+  if (model || make) {
+    out.cameraModel =
+      model && make && !model.toLowerCase().startsWith(make.toLowerCase())
+        ? `${make} ${model}`.trim()
+        : (model || make).trim();
+  }
+
+  if (exifIfd !== null && exifIfd >= tiffOffset && exifIfd + 2 <= view.byteLength) {
+    const numE = view.getUint16(exifIfd, le);
+    for (let i = 0, p = exifIfd + 2; i < numE && p + 12 <= view.byteLength; i++, p += 12) {
+      const tag = view.getUint16(p, le);
+      if (tag === 0x829a) {
+        const expOffset = tiffOffset + view.getUint32(p + 8, le);
+        const val = readRational(view, expOffset, le);
+        if (val && val > 0) {
+          out.exposureTime =
+            val < 1 ? `1/${Math.round(1 / val)}s` : `${val.toFixed(1)}s`;
+        }
+      }
+    }
+  }
+
+  if (gpsIfd !== null && gpsIfd >= tiffOffset && gpsIfd + 2 <= view.byteLength) {
+    const numG = view.getUint16(gpsIfd, le);
+    let latRef = "";
+    let lngRef = "";
+    let latEntry: number | null = null;
+    let lngEntry: number | null = null;
+
+    for (let i = 0, p = gpsIfd + 2; i < numG && p + 12 <= view.byteLength; i++, p += 12) {
+      const tag = view.getUint16(p, le);
+      if (tag === 0x0001) {
+        latRef = readExifString(view, tiffOffset, p, le).toUpperCase().slice(0, 1);
+      } else if (tag === 0x0002) {
+        latEntry = p;
+      } else if (tag === 0x0003) {
+        lngRef = readExifString(view, tiffOffset, p, le).toUpperCase().slice(0, 1);
+      } else if (tag === 0x0004) {
+        lngEntry = p;
+      }
+    }
+
+    if (latEntry !== null && lngEntry !== null) {
+      const lat = parseExifCoordValue(view, tiffOffset, latEntry, le, latRef);
+      const lng = parseExifCoordValue(view, tiffOffset, lngEntry, le, lngRef);
+      out.gps = validateGpsCoords(lat, lng);
+    }
+  }
+
+  return out;
+}
+
+function parseXmpStringForGps(xmpText: string): {
+  gps: GpsCoordinates | null;
+  cameraModel: string | null;
+} {
+  let gps: GpsCoordinates | null = null;
+  let cameraModel: string | null = null;
+
+  const latMatch = xmpText.match(
+    /(?:exif:GPSLatitude\s*=\s*["']([^"']+)["']|<exif:GPSLatitude>([^<]+)<\/exif:GPSLatitude>)/i,
+  );
+  const lngMatch = xmpText.match(
+    /(?:exif:GPSLongitude\s*=\s*["']([^"']+)["']|<exif:GPSLongitude>([^<]+)<\/exif:GPSLongitude>)/i,
+  );
+  const latRefMatch = xmpText.match(
+    /(?:exif:GPSLatitudeRef\s*=\s*["']([^"']+)["']|<exif:GPSLatitudeRef>([^<]+)<\/exif:GPSLatitudeRef>)/i,
+  );
+  const lngRefMatch = xmpText.match(
+    /(?:exif:GPSLongitudeRef\s*=\s*["']([^"']+)["']|<exif:GPSLongitudeRef>([^<]+)<\/exif:GPSLongitudeRef>)/i,
+  );
+
+  const rawLat = (latMatch?.[1] || latMatch?.[2] || "").trim();
+  const rawLng = (lngMatch?.[1] || lngMatch?.[2] || "").trim();
+  if (rawLat && rawLng) {
+    const latRef = (latRefMatch?.[1] || latRefMatch?.[2] || "").trim().toUpperCase();
+    const lngRef = (lngRefMatch?.[1] || lngRefMatch?.[2] || "").trim().toUpperCase();
+    let lat = parseDmsToken(rawLat);
+    let lng = parseDmsToken(rawLng);
+    if (lat !== null && latRef === "S") lat = -Math.abs(lat);
+    if (lng !== null && lngRef === "W") lng = -Math.abs(lng);
+    gps = validateGpsCoords(lat, lng);
+  }
+
+  if (!gps) {
+    // Also check ISO 6709 or GPSCoordinates in XMP
+    const isoTag = xmpText.match(
+      /([+-]\d{1,3}\.\d+[+-]\d{1,3}\.\d+(?:[+-]\d+(?:\.\d+)?)?\/?)/,
+    );
+    if (isoTag) {
+      gps = parseGpsString(isoTag[1]);
+    }
+  }
+
+  const modelMatch = xmpText.match(
+    /(?:tiff:Model\s*=\s*["']([^"']+)["']|<tiff:Model>([^<]+)<\/tiff:Model>)/i,
+  );
+  if (modelMatch) {
+    cameraModel = (modelMatch[1] || modelMatch[2] || "").trim() || null;
+  }
+
+  return { gps, cameraModel };
+}
+
+function scanBufferForExifAndXmp(buffer: ArrayBuffer): {
+  gps: GpsCoordinates | null;
+  cameraModel: string | null;
+  exposureTime: string | null;
+} {
+  const bytes = new Uint8Array(buffer);
+  const view = new DataView(buffer);
+  let gps: GpsCoordinates | null = null;
+  let cameraModel: string | null = null;
+  let exposureTime: string | null = null;
+
+  // 1. Direct TIFF / RAW start (II* or MM*)
+  if (
+    view.byteLength >= 16 &&
+    ((view.getUint16(0) === 0x4949 && view.getUint16(2, true) === 42) ||
+      (view.getUint16(0) === 0x4d4d && view.getUint16(2, false) === 42))
+  ) {
+    const tiffRes = parseTiffBlockForExif(view, 0);
+    if (tiffRes.gps) gps = tiffRes.gps;
+    if (tiffRes.cameraModel) cameraModel = tiffRes.cameraModel;
+    if (tiffRes.exposureTime) exposureTime = tiffRes.exposureTime;
+  }
+
+  // 2. Scan for "Exif\0\0" header (covers JPEG APP1, HEIC Exif block, PNG eXIf, WebP EXIF)
+  if (!gps) {
+    for (let i = 0; i + 16 < bytes.length; i++) {
+      if (
+        bytes[i] === 0x45 && // E
+        bytes[i + 1] === 0x78 && // x
+        bytes[i + 2] === 0x69 && // i
+        bytes[i + 3] === 0x66 && // f
+        bytes[i + 4] === 0x00 &&
+        bytes[i + 5] === 0x00
+      ) {
+        const res = parseTiffBlockForExif(view, i + 6);
+        if (res.gps) gps = res.gps;
+        if (!cameraModel && res.cameraModel) cameraModel = res.cameraModel;
+        if (!exposureTime && res.exposureTime) exposureTime = res.exposureTime;
+        if (gps) break;
+      }
+    }
+  }
+
+  // 3. PNG eXIf chunk (chunk type 'eXIf' directly followed by II* or MM* without Exif\0\0)
+  if (!gps && bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50) {
+    for (let i = 8; i + 16 < bytes.length; i++) {
+      if (
+        bytes[i] === 0x65 && // e
+        bytes[i + 1] === 0x58 && // X
+        bytes[i + 2] === 0x49 && // I
+        bytes[i + 3] === 0x66 // f
+      ) {
+        const res = parseTiffBlockForExif(view, i + 4);
+        if (res.gps) gps = res.gps;
+        if (!cameraModel && res.cameraModel) cameraModel = res.cameraModel;
+        if (gps) break;
+      }
+    }
+  }
+
+  // 4. WebP RIFF EXIF chunk ('EXIF' + 4-byte size + optional Exif\0\0 + TIFF)
+  if (!gps && bytes.length > 12 && bytes[0] === 0x52 && bytes[1] === 0x49) {
+    for (let i = 12; i + 16 < bytes.length; i++) {
+      if (
+        bytes[i] === 0x45 && // E
+        bytes[i + 1] === 0x58 && // X
+        bytes[i + 2] === 0x49 && // I
+        bytes[i + 3] === 0x46 // F
+      ) {
+        const tiffStart =
+          bytes[i + 8] === 0x45 && bytes[i + 9] === 0x78 ? i + 14 : i + 8;
+        const res = parseTiffBlockForExif(view, tiffStart);
+        if (res.gps) gps = res.gps;
+        if (!cameraModel && res.cameraModel) cameraModel = res.cameraModel;
+        if (gps) break;
+      }
+    }
+  }
+
+  // 5. Embedded XMP packet (<x:xmpmeta or exif:GPSLatitude)
+  if (!gps) {
+    const latin1 = new TextDecoder("latin1").decode(bytes);
+    if (latin1.includes("exif:GPSLatitude") || latin1.includes("x:xmpmeta")) {
+      const xmpRes = parseXmpStringForGps(latin1);
+      if (xmpRes.gps) gps = xmpRes.gps;
+      if (!cameraModel && xmpRes.cameraModel) cameraModel = xmpRes.cameraModel;
+    }
+  }
+
+  return { gps, cameraModel, exposureTime };
+}
+
+function scanVideoBufferForGps(buffer: ArrayBuffer): {
+  gps: GpsCoordinates | null;
+  cameraModel: string | null;
+} {
+  const bytes = new Uint8Array(buffer);
+  const text = new TextDecoder("latin1").decode(bytes);
+  let gps: GpsCoordinates | null = null;
+  let cameraModel: string | null = null;
+
+  // 1. Check QuickTime ©xyz atom: literal 0xA9 'x' 'y' 'z' followed by 2-byte str len + 2-byte lang + ISO 6709 string
+  for (let i = 0; i + 14 < bytes.length; i++) {
+    if (
+      bytes[i] === 0xa9 &&
+      bytes[i + 1] === 0x78 && // x
+      bytes[i + 2] === 0x79 && // y
+      bytes[i + 3] === 0x7a // z
+    ) {
+      const strLen = (bytes[i + 4] << 8) | bytes[i + 5];
+      if (strLen >= 10 && strLen <= 96 && i + 8 + strLen <= bytes.length) {
+        const val = new TextDecoder("utf-8", { fatal: false }).decode(
+          bytes.subarray(i + 8, i + 8 + strLen),
+        );
+        const parsed = parseGpsString(val);
+        if (parsed) {
+          gps = parsed;
+          break;
+        }
+      }
+    }
+  }
+
+  // 2. Check ISO BMFF keys/ilst e.g. com.apple.quicktime.location.ISO6709, GPSCoordinates, location, ©xyz
+  if (!gps) {
+    const markerRe =
+      /(?:com\.apple\.quicktime\.location\.ISO6709|com\.apple\.quicktime\.location|GPSCoordinates|location-eng|location|\xa9xyz)[\s\S]{0,160}?([+-]\d{1,3}\.\d{3,}[+-]\d{1,3}\.\d{3,}(?:[+-]\d+(?:\.\d+)?)?\/?)/gi;
+    let m: RegExpExecArray | null;
+    while ((m = markerRe.exec(text)) !== null) {
+      const parsed = parseGpsString(m[1]);
+      if (parsed) {
+        gps = parsed;
+        break;
+      }
+    }
+  }
+
+  // 3. Broad ISO 6709 scan near any QuickTime/Android/Matroska metadata header (restricted to +/- valid coordinate digits + slash/null)
+  if (!gps) {
+    const isoRe =
+      /([+-](?:[0-8]?\d|90)\.\d{3,}([+-](?:1[0-7]\d|0?\d{1,2}|180)\.\d{3,})(?:[+-]\d+(?:\.\d+)?)?\/)/g;
+    let m: RegExpExecArray | null;
+    while ((m = isoRe.exec(text)) !== null) {
+      const parsed = parseGpsString(m[1]);
+      if (parsed) {
+        gps = parsed;
+        break;
+      }
+    }
+  }
+
+  // 4. XMP GPS inside MP4/MOV uuid/XMP box
+  if (!gps && text.includes("exif:GPSLatitude")) {
+    const xmpRes = parseXmpStringForGps(text);
+    if (xmpRes.gps) gps = xmpRes.gps;
+    if (xmpRes.cameraModel) cameraModel = xmpRes.cameraModel;
+  }
+
+  return { gps, cameraModel };
+}
+
+export async function extractRealMediaGps(
+  file?: File | null,
+  absPathOverride?: string,
+): Promise<ExtractedGpsResult> {
+  const empty: ExtractedGpsResult = {
+    gps: null,
+    locationName: null,
+    cameraModel: null,
+    exposureTime: null,
+  };
+  if (!file && !absPathOverride) return empty;
+
+  const absPath =
+    absPathOverride ||
+    (file as any)?.__tauriPath ||
+    (file as any)?.absolutePath ||
+    "";
+  const fileName = file?.name || absPath;
+  const isPic = isPhoto(file as any) || isPhoto(fileName);
+
+  let gps: GpsCoordinates | null = null;
+  let cameraModel: string | null = null;
+  let exposureTime: string | null = null;
+
+  // 1. In Tauri desktop, ask backend first (runs FFmpeg + native atom/EXIF parser)
+  if (isTauriDesktop() && absPath) {
+    try {
+      const details = await getMediaFileDetails(absPath);
+      if (details) {
+        if (details.gpsCoordinates) {
+          gps = parseGpsString(details.gpsCoordinates);
+        }
+        if (details.cameraModel) {
+          cameraModel = details.cameraModel.trim() || null;
+        }
+      }
+    } catch {
+      // Continue with direct file header/tail parser fallback
+    }
+  }
+
+  // 2. Direct binary slice fallback (works in both Browser & Tauri for Photos/RAW/HEIC/MOV/MP4/MKV)
+  if (!gps && file) {
+    try {
+      const fSize = file.size || 0;
+      if (isPic) {
+        const headLimit = fSize > 0 ? Math.min(fSize, 262144) : 262144;
+        const headBuf = await readFileSliceFast(file, 0, headLimit, 1500);
+        const headRes = scanBufferForExifAndXmp(headBuf);
+        if (headRes.gps) gps = headRes.gps;
+        if (!cameraModel && headRes.cameraModel) cameraModel = headRes.cameraModel;
+        if (!exposureTime && headRes.exposureTime) exposureTime = headRes.exposureTime;
+
+        // Some HEIC/RAW store EXIF/XMP near end of file
+        if (!gps && fSize > headLimit) {
+          const tailStart = Math.max(0, fSize - 262144);
+          const tailBuf = await readFileSliceFast(file, tailStart, fSize, 1500);
+          const tailRes = scanBufferForExifAndXmp(tailBuf);
+          if (tailRes.gps) gps = tailRes.gps;
+          if (!cameraModel && tailRes.cameraModel) cameraModel = tailRes.cameraModel;
+          if (!exposureTime && tailRes.exposureTime) exposureTime = tailRes.exposureTime;
+        }
+      } else {
+        // Video container: metadata (`moov`) is either in head or tail of file
+        const headLimit = fSize > 0 ? Math.min(fSize, 524288) : 524288;
+        const headBuf = await readFileSliceFast(file, 0, headLimit, 1500);
+        const headRes = scanVideoBufferForGps(headBuf);
+        if (headRes.gps) gps = headRes.gps;
+        if (!cameraModel && headRes.cameraModel) cameraModel = headRes.cameraModel;
+
+        if (!gps && fSize > headLimit) {
+          const tailStart = Math.max(0, fSize - 1048576);
+          const tailBuf = await readFileSliceFast(file, tailStart, fSize, 1800);
+          const tailRes = scanVideoBufferForGps(tailBuf);
+          if (tailRes.gps) gps = tailRes.gps;
+          if (!cameraModel && tailRes.cameraModel) cameraModel = tailRes.cameraModel;
+        }
+      }
+    } catch {
+      // Treat unreadable/corrupt GPS slice cleanly as missing GPS
+    }
+  }
+
+  if (!gps) {
+    return {
+      gps: null,
+      locationName: null,
+      cameraModel,
+      exposureTime,
+    };
+  }
+
+  const geo = reverseGeocodeCoords(gps);
+  return {
+    gps,
+    locationName: geo.label,
+    cameraModel,
+    exposureTime,
+  };
+}
