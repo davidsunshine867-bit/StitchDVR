@@ -301,6 +301,7 @@ interface UnifiedPlayerProps {
   activeAlbum?: Album | null;
   onSetAlbumThumbnail?: (albumId: string, thumbDataUrl: string) => void;
   onOpenFlags?: () => void;
+  onConsumeQueuedNext?: (finishedVideo: VideoFile) => VideoFile | null;
   activeFlagPlayback?: {
     flags: any[];
     currentIndex: number;
@@ -333,7 +334,7 @@ interface UnifiedPlayerProps {
     playerUi: PlayerUiStateSnapshot;
   }) => void;
   isNonStitchedMode?: boolean;
-  onSelectNonStitchedMedia?: (video: VideoFile) => void;
+  onSelectNonStitchedMedia?: (video: VideoFile, offsetSec?: number) => void;
   nonStitchedBrowserOpen?: boolean;
   onSetNonStitchedBrowserOpen?: (open: boolean) => void;
 }
@@ -533,6 +534,7 @@ export default function UnifiedPlayer({
   activeAlbum,
   onSetAlbumThumbnail,
   onOpenFlags,
+  onConsumeQueuedNext,
   activeFlagPlayback,
   flagPlaybackProgress,
   flagPlaybackElapsedSec,
@@ -9474,6 +9476,9 @@ export default function UnifiedPlayer({
     reportAdvancedDiagnostic("INFO", "TRANSITION", `[SEAMLESS-ADVANCE] (${reason}) Advancing to "${nextVid.name}".`);
   }, [playbackRate, volume, swapToActiveIndex, onActiveVideoChange, setLastManualScrubTime]);
 
+  const onConsumeQueuedNextRef = useRef(onConsumeQueuedNext);
+  onConsumeQueuedNextRef.current = onConsumeQueuedNext;
+
   const transitionToNextItemOrGap = useCallback(
     (finishedVid: VideoFile | null, reason: string, finishedEl?: HTMLVideoElement | null): boolean => {
       if (searchPlaybackRef.current?.active) {
@@ -9532,7 +9537,13 @@ export default function UnifiedPlayer({
         return true;
       }
 
-      if (isNonStitchedModeRef.current) {
+      const curSorted = sortedVideosRef.current;
+      const queuedVidRaw = onConsumeQueuedNextRef.current?.(finishedVid) ?? null;
+      const queuedVid = queuedVidRaw
+        ? curSorted.find((v) => v.id === queuedVidRaw.id) || queuedVidRaw
+        : null;
+
+      if (!queuedVid && isNonStitchedModeRef.current) {
         gapHoldRef.current = null;
         isPlayingRef.current = false;
         setIsPlaying(false);
@@ -9542,17 +9553,20 @@ export default function UnifiedPlayer({
         return true;
       }
 
-      const curSorted = sortedVideosRef.current;
-      const curIdx = curSorted.findIndex((v) => v.id === finishedVid.id);
       let nextVid: VideoFile | undefined;
-      if (curIdx !== -1 && curIdx + 1 < curSorted.length) {
-        nextVid = curSorted[curIdx + 1];
-      } else if (curSorted.length > 0) {
-        nextVid = curSorted.find((v) => v.startTime > finishedVid.startTime);
-      }
+      if (queuedVid) {
+        nextVid = queuedVid;
+      } else {
+        const curIdx = curSorted.findIndex((v) => v.id === finishedVid.id);
+        if (curIdx !== -1 && curIdx + 1 < curSorted.length) {
+          nextVid = curSorted[curIdx + 1];
+        } else if (curSorted.length > 0) {
+          nextVid = curSorted.find((v) => v.startTime > finishedVid.startTime);
+        }
 
-      if (nextVid && timeRangeEnd > 0 && nextVid.startTime >= timeRangeEnd) {
-        nextVid = undefined;
+        if (nextVid && timeRangeEnd > 0 && nextVid.startTime >= timeRangeEnd) {
+          nextVid = undefined;
+        }
       }
 
       if (!nextVid) {
@@ -11893,25 +11907,35 @@ export default function UnifiedPlayer({
           }
         }}
       >
-        {isNonStitchedMode && showNonStitchedBrowser && (
+        {isNonStitchedMode && (
           <div
-            className="absolute inset-0 z-[125] bg-zinc-950 overflow-hidden"
+            className={
+              showNonStitchedBrowser
+                ? "absolute inset-0 z-[125] bg-zinc-950 overflow-hidden"
+                : "hidden pointer-events-none"
+            }
+            aria-hidden={!showNonStitchedBrowser}
             onClick={(e) => e.stopPropagation()}
           >
             <AlbumDirectoryBrowser
               album={activeAlbum || null}
               videos={allVideos && allVideos.length > 0 ? allVideos : videos}
               activePlayingVideo={activeVideo || null}
-              onSelectMedia={(selectedVid) => {
+              isVisible={showNonStitchedBrowser}
+              onSelectMedia={(selectedVid, offsetSec = 0) => {
                 setShowNonStitchedBrowser(false);
                 if (onSelectNonStitchedMedia) {
-                  onSelectNonStitchedMedia(selectedVid);
+                  onSelectNonStitchedMedia(selectedVid, offsetSec);
                 } else {
+                  const safeOffset =
+                    offsetSec && offsetSec > 0
+                      ? Math.min(Math.max(0, (selectedVid.duration || 0) - 0.1), offsetSec)
+                      : 0;
                   pendingJumpRef.current = {
-                    timestamp: selectedVid.startTime,
+                    timestamp: selectedVid.startTime + safeOffset * 1000,
                     videoId: selectedVid.id,
                     videoName: selectedVid.name,
-                    offsetSec: 0,
+                    offsetSec: safeOffset,
                     reqId: Date.now() + Math.random(),
                     requestedAt: Date.now(),
                     autoPlay: true,

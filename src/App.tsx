@@ -135,6 +135,7 @@ import {
   Flag,
   HardDrive,
   ListChecks,
+  Bookmark,
 } from "lucide-react";
 import {
   isWheelFontZoomEnabled,
@@ -186,6 +187,23 @@ import {
   isSnoozed,
   isTauriRuntime,
 } from "./services/updaterService";
+import { ContextMenuProvider } from "./context/ContextMenuContext";
+import { BookmarkManager } from "./components/BookmarkManager";
+import { GlobalToast } from "./components/GlobalToast";
+import RifeExportModal from "./components/RifeExportModal";
+import { showAppToast } from "./toastUtils";
+import {
+  ContextMenuHandlers,
+  ContextMenuTarget,
+  getVideoAbsoluteOrRelativePath,
+  normalizeContextPathForDisplay,
+  normalizeContextPathKey,
+} from "./contextMenuTypes";
+import {
+  BookmarkItem,
+  findBookmarkByPath,
+  removeBookmark,
+} from "./bookmarksUtils";
 
 export default function App() {
   const { displayVersion: appDisplayVersion } = useAppVersion();
@@ -200,8 +218,14 @@ export default function App() {
       anyEnabled,
     };
   });
+  const standaloneMediaPath = useMemo(() => {
+    if (typeof window === "undefined") return null;
+    const raw = new URLSearchParams(window.location.search).get("standaloneMedia");
+    return raw && raw.trim() ? raw.trim() : null;
+  }, []);
   const isRestoringLastStateRef = useRef<boolean>(
-    Boolean(startupLastState.cfg.reloadLastAlbum && startupLastState.snap?.albumId)
+    !standaloneMediaPath &&
+      Boolean(startupLastState.cfg.reloadLastAlbum && startupLastState.snap?.albumId)
   );
   const [liveLiquidFlowStatus, setLiveLiquidFlowStatus] = useState<{
     job: { percent: number; stage: string; targetFps: number; message?: string } | null;
@@ -440,6 +464,11 @@ export default function App() {
   const [isFlagsOpen, setIsFlagsOpen] = useState<boolean>(() =>
     Boolean(startupLastState.cfg.restoreFullWorkspaceState && startupLastState.snap?.isFlagsOpen)
   );
+  const [isBookmarksOpen, setIsBookmarksOpen] = useState<boolean>(() =>
+    Boolean(startupLastState.cfg.restoreFullWorkspaceState && startupLastState.snap?.isBookmarksOpen)
+  );
+  const [contextRifeVideo, setContextRifeVideo] = useState<VideoFile | null>(null);
+  const playbackQueueRef = useRef<VideoFile[]>([]);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   // V22.4e: Persistent right panel pin state (dock side-by-side and resize center windows)
@@ -4178,7 +4207,23 @@ export default function App() {
         fileObj = await media.browserFileHandle.getFile();
         (fileObj as any).absolutePath = media.path;
       } else {
-        return;
+        const cleanPath = normalizeContextPathForDisplay(media.path);
+        const lastSlash = Math.max(cleanPath.lastIndexOf("/"), cleanPath.lastIndexOf("\\"));
+        const parentDir = lastSlash > 0 ? cleanPath.slice(0, lastSlash) : "";
+        const fileName = lastSlash >= 0 ? cleanPath.slice(lastSlash + 1) : media.name;
+        if (!parentDir || !fileName) {
+          showAppToast({
+            variant: "warning",
+            title: "File Unavailable",
+            message: `Authorize the folder containing "${media.name}" to play it in browser mode.`,
+          });
+          return;
+        }
+        const dirHandle = await resolveAbsoluteFolderHandle(parentDir, { promptIfNeeded: true });
+        if (!dirHandle) return;
+        const fHandle = await dirHandle.getFileHandle(fileName);
+        fileObj = await fHandle.getFile();
+        (fileObj as any).absolutePath = cleanPath;
       }
 
       if (media.mediaType === "photo") {
@@ -4224,6 +4269,11 @@ export default function App() {
       setViewMode("player");
     } catch (err: any) {
       logTerminal(`[ERROR] Single media playback failed: ${err?.message || String(err)}`);
+      showAppToast({
+        variant: "error",
+        title: "Playback Error",
+        message: err?.message || `Unable to play "${media.name}".`,
+      });
     }
   }, [pictureDuration]);
 
@@ -5558,6 +5608,7 @@ export default function App() {
       viewMode,
       isFlagsOpen,
       isSessionsOpen,
+      isBookmarksOpen,
       albumId: activeAlbum?.id || null,
       albumName: activeAlbum?.name || null,
       timeRange: timeRange ? { ...timeRange } : null,
@@ -5580,6 +5631,7 @@ export default function App() {
     viewMode,
     isFlagsOpen,
     isSessionsOpen,
+    isBookmarksOpen,
     activeAlbum,
     timeRange,
     activePlayingVideo,
@@ -5612,6 +5664,20 @@ export default function App() {
   useEffect(() => {
     if (didAttemptStartupRestoreRef.current) return;
     didAttemptStartupRestoreRef.current = true;
+
+    if (standaloneMediaPath) {
+      isRestoringLastStateRef.current = false;
+      const baseName =
+        standaloneMediaPath.split(/[/\\]/).filter(Boolean).pop() || standaloneMediaPath;
+      void handlePlaySingleMedia({
+        path: standaloneMediaPath,
+        name: baseName,
+        mediaType: isPhoto(baseName) ? "photo" : "video",
+        size: 0,
+        modifiedMs: Date.now(),
+      });
+      return;
+    }
 
     const { cfg, snap } = startupLastState;
     if (!isAnyLastStateOptionEnabled(cfg) || !snap) {
@@ -5726,6 +5792,7 @@ export default function App() {
           setViewMode(snap.viewMode || "player");
           setIsFlagsOpen(Boolean(snap.isFlagsOpen));
           setIsSessionsOpen(Boolean(snap.isSessionsOpen));
+          setIsBookmarksOpen(Boolean(snap.isBookmarksOpen));
           if (snap.folderFilterContext !== undefined) {
             setFolderFilterContext(snap.folderFilterContext);
           }
@@ -5746,10 +5813,15 @@ export default function App() {
   }, []);
 
   const handleSelectNonStitchedMedia = useCallback(
-    (v: VideoFile) => {
+    (v: VideoFile, offsetSec?: number) => {
       setNonStitchedBrowserOpen(false);
       setViewMode("player");
       setFolderFilterContext(null);
+      const safeOffset =
+        offsetSec && offsetSec > 0
+          ? Math.min(Math.max(0, (v.duration || 0) - 0.1), offsetSec)
+          : 0;
+      const targetTs = v.startTime + safeOffset * 1000;
       setTimeRange((prevRange) => {
         const vEnd = v.startTime + getMediaDurationMs(v, pictureDuration);
         if (!prevRange || v.startTime < prevRange.start || vEnd > prevRange.end) {
@@ -5764,12 +5836,12 @@ export default function App() {
       setLastViewedVideoId(v.id);
       setLastPlayedVideoName(v.name);
       setStartPaused(false);
-      setGlobalFocusTime(v.startTime);
+      setGlobalFocusTime(targetTs);
       setJumpToTime({
-        timestamp: v.startTime,
+        timestamp: targetTs,
         videoId: v.id,
         videoName: v.name,
-        offsetSec: 0,
+        offsetSec: safeOffset,
         reqId: Date.now() + Math.random(),
         autoPlay: true,
         fromSearch: false,
@@ -6971,7 +7043,685 @@ export default function App() {
     handleOpenAlbum,
   ]);
 
+  // Suppress native browser / WebView2 context menu in Tauri desktop builds outside text inputs
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
+    const onGlobalContextMenu = (e: MouseEvent) => {
+      if (e.defaultPrevented) return;
+      const el = e.target as HTMLElement | null;
+      const tag = el?.tagName?.toLowerCase();
+      if (
+        tag === "input" ||
+        tag === "textarea" ||
+        tag === "select" ||
+        el?.isContentEditable ||
+        Boolean(el?.closest?.('input, textarea, [contenteditable="true"]'))
+      ) {
+        return;
+      }
+      e.preventDefault();
+    };
+    window.addEventListener("contextmenu", onGlobalContextMenu);
+    return () => window.removeEventListener("contextmenu", onGlobalContextMenu);
+  }, []);
+
+  const jumpToVideoImmediately = useCallback(
+    (vid: VideoFile) => {
+      if (isTimelineFiltered) {
+        setIsTimelineFiltered(false);
+      }
+      if (vid.excluded) {
+        handleToggleExclude(vid);
+      }
+      const durMs = getMediaDurationMs(vid, pictureDuration);
+      const targetTs = vid.startTime;
+      setTimeRange((prevRange) => {
+        if (!prevRange || targetTs < prevRange.start || targetTs + durMs > prevRange.end) {
+          const nextRange = {
+            start: Math.min(prevRange?.start ?? getStartOfDay(targetTs), getStartOfDay(targetTs)),
+            end: Math.max(prevRange?.end ?? getEndOfDay(targetTs + durMs), getEndOfDay(targetTs + durMs)),
+          };
+          timeRangeRef.current = nextRange;
+          return nextRange;
+        }
+        return prevRange;
+      });
+      setFolderFilterContext(null);
+      setActivePlayingVideo(vid);
+      setLastViewedVideoId(vid.id);
+      setLastPlayedVideoName(vid.name);
+      setGlobalFocusTime(targetTs);
+      setStartPaused(false);
+      setJumpToTime({
+        timestamp: targetTs,
+        videoId: vid.id,
+        videoName: vid.name,
+        offsetSec: 0,
+        reqId: Date.now() + Math.random(),
+        autoPlay: true,
+        fromSearch: false,
+      });
+      setViewMode("player");
+    },
+    [isTimelineFiltered, pictureDuration],
+  );
+
+  const resolveVideosForContextTarget = useCallback((target: ContextMenuTarget): VideoFile[] => {
+    if (target.selectedVideos && target.selectedVideos.length > 0) {
+      return target.selectedVideos;
+    }
+    if (target.videosInScope && target.videosInScope.length > 0) {
+      return target.videosInScope;
+    }
+    if (target.video) {
+      return [target.video];
+    }
+    const targetKey = normalizeContextPathKey(target.path);
+    if (!targetKey) return [];
+
+    const poolMap = new Map<string, VideoFile>();
+    for (const v of videosRef.current) {
+      poolMap.set(v.id, v);
+    }
+    for (const cachedList of Object.values(albumVideosCacheRef.current || {})) {
+      if (Array.isArray(cachedList)) {
+        for (const v of cachedList) {
+          if (!poolMap.has(v.id)) poolMap.set(v.id, v);
+        }
+      }
+    }
+
+    const prefix = targetKey.endsWith("/") ? targetKey : `${targetKey}/`;
+    const matched: VideoFile[] = [];
+    for (const v of poolMap.values()) {
+      const vp = normalizeContextPathKey(getVideoAbsoluteOrRelativePath(v));
+      if (!vp) continue;
+      if (target.type === "file") {
+        if (vp === targetKey) matched.push(v);
+      } else if (vp === targetKey || vp.startsWith(prefix)) {
+        matched.push(v);
+      }
+    }
+    return matched;
+  }, []);
+
+  const ensureVideosInPlayerScope = useCallback(
+    (items: VideoFile[]) => {
+      if (!items || items.length === 0) return;
+      const existingById = new Map<string, VideoFile>();
+      for (const v of videosRef.current) {
+        existingById.set(v.id, v);
+      }
+      const nextList = [...videosRef.current];
+      let changed = false;
+      let minStart = Infinity;
+      let maxEnd = -Infinity;
+
+      for (const item of items) {
+        const durMs = getMediaDurationMs(item, pictureDuration);
+        minStart = Math.min(minStart, item.startTime);
+        maxEnd = Math.max(maxEnd, item.startTime + durMs);
+        const existing = existingById.get(item.id);
+        if (!existing) {
+          const cleanItem = item.excluded ? { ...item, excluded: false } : item;
+          nextList.push(cleanItem);
+          existingById.set(cleanItem.id, cleanItem);
+          changed = true;
+        } else if (existing.excluded) {
+          const idx = nextList.findIndex((x) => x.id === existing.id);
+          if (idx >= 0) {
+            nextList[idx] = { ...existing, excluded: false };
+            changed = true;
+          }
+        }
+      }
+
+      if (changed) {
+        nextList.sort((a, b) => a.startTime - b.startTime);
+        setVideos(nextList);
+        videosRef.current = nextList;
+        setLiveScannedMedia(nextList);
+      }
+
+      if (Number.isFinite(minStart) && Number.isFinite(maxEnd)) {
+        setTimeRange((prev) => {
+          if (!prev) {
+            const r = { start: getStartOfDay(minStart), end: getEndOfDay(maxEnd) };
+            timeRangeRef.current = r;
+            return r;
+          }
+          if (minStart < prev.start || maxEnd > prev.end) {
+            const r = {
+              start: Math.min(prev.start, getStartOfDay(minStart)),
+              end: Math.max(prev.end, getEndOfDay(maxEnd)),
+            };
+            timeRangeRef.current = r;
+            return r;
+          }
+          return prev;
+        });
+      }
+    },
+    [pictureDuration],
+  );
+
+  const loadFilesForTargetAsync = useCallback(
+    async (target: ContextMenuTarget): Promise<VideoFile[]> => {
+      const existing = resolveVideosForContextTarget(target);
+      if (target.type === "file" && existing.length > 0) {
+        return existing;
+      }
+
+      if (target.type === "file") {
+        let fileObj: File | null = null;
+        if (isTauriDesktop()) {
+          fileObj = createNativeFileProxy({
+            path: target.path,
+            relativePath: target.path,
+            name: target.name,
+            size: 0,
+            modifiedMs: Date.now(),
+          });
+        } else if (target.browserFileHandle) {
+          fileObj = await target.browserFileHandle.getFile();
+          (fileObj as any).absolutePath = target.path;
+        } else {
+          const cleanPath = normalizeContextPathForDisplay(target.path);
+          const lastSlash = Math.max(cleanPath.lastIndexOf("/"), cleanPath.lastIndexOf("\\"));
+          const parentDir = lastSlash > 0 ? cleanPath.slice(0, lastSlash) : "";
+          const fileName = lastSlash >= 0 ? cleanPath.slice(lastSlash + 1) : target.name;
+          if (parentDir && fileName) {
+            const dirHandle = await resolveAbsoluteFolderHandle(parentDir, { promptIfNeeded: true });
+            if (dirHandle) {
+              const fh = await dirHandle.getFileHandle(fileName);
+              fileObj = await fh.getFile();
+              (fileObj as any).absolutePath = cleanPath;
+            }
+          }
+        }
+        if (!fileObj) return existing;
+        const scanned = await scanFiles(
+          [fileObj],
+          () => {},
+          true,
+          "Queue",
+          pictureDuration,
+          true,
+          undefined,
+          false,
+        );
+        return scanned;
+      }
+
+      // Drive or Folder
+      if (isTauriDesktop()) {
+        const nativeEntries = await scanNativePaths([target.path], true, true, true);
+        if (nativeEntries.length === 0) return existing;
+        const files = nativeEntries.map(createNativeFileProxy);
+        return await scanFiles(files, () => {}, true, target.name || "Folder", pictureDuration, true, undefined, false);
+      }
+
+      const dirHandle =
+        target.browserFolderHandle ||
+        (await resolveAbsoluteFolderHandle(target.path, { promptIfNeeded: true }).catch(() => null));
+      if (dirHandle) {
+        const foundFiles = await scanDirHandle(dirHandle, undefined, true, true, undefined, target.path);
+        if (foundFiles.length > 0) {
+          return await scanFiles(
+            foundFiles,
+            () => {},
+            true,
+            target.name || "Folder",
+            pictureDuration,
+            true,
+            undefined,
+            false,
+          );
+        }
+      }
+      return existing;
+    },
+    [pictureDuration, resolveVideosForContextTarget],
+  );
+
+  const handleConsumeQueuedNext = useCallback((finishedVid: VideoFile): VideoFile | null => {
+    const q = playbackQueueRef.current;
+    if (!q || q.length === 0) return null;
+    while (q.length > 0) {
+      const next = q.shift()!;
+      if (next && next.id !== finishedVid.id) {
+        return videosRef.current.find((v) => v.id === next.id) || next;
+      }
+    }
+    return null;
+  }, []);
+
+  const contextMenuHandlers = useMemo<ContextMenuHandlers>(
+    () => ({
+      onOpenDriveOrFolder: (target) => {
+        const cleanPath = normalizeContextPathForDisplay(target.path) || target.path;
+        if (!isMobileView) {
+          window.dispatchEvent(
+            new CustomEvent("stitch-open-drive-explorer", {
+              detail: { path: cleanPath, drive: cleanPath },
+            }),
+          );
+          if (!isRightPanelPinned) {
+            setIsBookmarksOpen(false);
+          }
+        } else if (target.albumId) {
+          void handleOpenAlbumById(target.albumId);
+        } else {
+          showAppToast({
+            variant: "info",
+            title: "Drive Explorer",
+            message: "Switch to Desktop View to browse folders in the left Drive Explorer.",
+          });
+        }
+      },
+      onPlayFolderAll: async (target) => {
+        try {
+          resetBackgroundProcessingPaused();
+          setIsBackgroundPaused(false);
+          const mediaItems = await loadFilesForTargetAsync(target);
+          if (!mediaItems || mediaItems.length === 0) {
+            showAppToast({
+              variant: "warning",
+              title: "No Media Found",
+              message: `No playable videos or photos found inside "${target.name}".`,
+            });
+            return;
+          }
+          const sorted = [...mediaItems].sort((a, b) => a.startTime - b.startTime);
+          const first = sorted[0];
+          const last = sorted[sorted.length - 1];
+          const nextRange = {
+            start: first.startTime,
+            end: last.startTime + getMediaDurationMs(last, pictureDuration),
+          };
+          setIncludePhotos(true);
+          setIncludeVideos(true);
+          setActiveAlbum(null);
+          activeAlbumIdRef.current = null;
+          setFolderFilterContext(null);
+          setVideos(sorted);
+          videosRef.current = sorted;
+          setLiveScannedMedia(sorted);
+          playbackQueueRef.current = [];
+          setTimeRange(nextRange);
+          timeRangeRef.current = nextRange;
+          setActivePlayingVideo(first);
+          setLastViewedVideoId(first.id);
+          setLastPlayedVideoName(first.name);
+          setGlobalFocusTime(first.startTime);
+          setForceContinuousPlay(true);
+          setStartPaused(false);
+          setJumpToTime({
+            timestamp: first.startTime,
+            videoId: first.id,
+            videoName: first.name,
+            reqId: Date.now() + Math.random(),
+            autoPlay: true,
+            fromSearch: false,
+          });
+          setViewMode("player");
+          refinerRef.current.isCancelled = true;
+          startBackgroundRefiner(sorted);
+          showAppToast({
+            variant: "success",
+            title: "Playing Folder",
+            message: `Queued ${sorted.length} media file${sorted.length === 1 ? "" : "s"} from "${target.name}".`,
+          });
+        } catch (err: any) {
+          showAppToast({
+            variant: "error",
+            title: "Folder Playback Failed",
+            message: err?.message || `Unable to play "${target.name}".`,
+          });
+        }
+      },
+      onPlayFile: async (target) => {
+        const key = normalizeContextPathKey(target.path);
+        const alreadyLoaded =
+          (target.video && videosRef.current.find((v) => v.id === target.video!.id)) ||
+          videosRef.current.find(
+            (v) => normalizeContextPathKey(getVideoAbsoluteOrRelativePath(v)) === key,
+          );
+        if (alreadyLoaded) {
+          jumpToVideoImmediately(alreadyLoaded);
+          return;
+        }
+        await handlePlaySingleMedia({
+          path: target.path,
+          name: target.name,
+          mediaType: target.mediaType || (isPhoto(target.name) ? "photo" : "video"),
+          size: target.video?.size || 0,
+          modifiedMs: target.video?.lastModified || Date.now(),
+          browserFileHandle: target.browserFileHandle,
+        });
+      },
+      onPlayNext: (target) => {
+        void (async () => {
+          try {
+            const resolved = await loadFilesForTargetAsync(target);
+            if (!resolved || resolved.length === 0) {
+              showAppToast({
+                variant: "warning",
+                title: "Play Next",
+                message: `Could not resolve playable media for "${target.name}".`,
+              });
+              return;
+            }
+            const hadVideos = videosRef.current.length > 0;
+            ensureVideosInPlayerScope(resolved);
+            if (!hadVideos) {
+              playbackQueueRef.current.push(...resolved.slice(1));
+              jumpToVideoImmediately(resolved[0]);
+            } else {
+              const filteredIds = new Set(resolved.map((v) => v.id));
+              playbackQueueRef.current = [
+                ...resolved,
+                ...playbackQueueRef.current.filter((q) => !filteredIds.has(q.id)),
+              ];
+            }
+            showAppToast({
+              variant: "success",
+              title: "Playing Next",
+              message:
+                resolved.length === 1
+                  ? `"${resolved[0].name}" will play next.`
+                  : `${resolved.length} items inserted at front of playback queue.`,
+            });
+          } catch (err: any) {
+            showAppToast({
+              variant: "error",
+              title: "Play Next Failed",
+              message: err?.message || `Unable to queue "${target.name}".`,
+            });
+          }
+        })();
+      },
+      onAddToQueue: (target) => {
+        void (async () => {
+          try {
+            const resolved = await loadFilesForTargetAsync(target);
+            if (!resolved || resolved.length === 0) {
+              showAppToast({
+                variant: "warning",
+                title: "Add to Queue",
+                message: `Could not resolve playable media for "${target.name}".`,
+              });
+              return;
+            }
+            const hadVideos = videosRef.current.length > 0;
+            ensureVideosInPlayerScope(resolved);
+            if (!hadVideos) {
+              playbackQueueRef.current.push(...resolved.slice(1));
+              jumpToVideoImmediately(resolved[0]);
+            } else {
+              const existingQueuedIds = new Set(playbackQueueRef.current.map((q) => q.id));
+              for (const item of resolved) {
+                if (!existingQueuedIds.has(item.id)) {
+                  playbackQueueRef.current.push(item);
+                  existingQueuedIds.add(item.id);
+                }
+              }
+            }
+            showAppToast({
+              variant: "success",
+              title: "Added to Queue",
+              message:
+                resolved.length === 1
+                  ? `"${resolved[0].name}" added to playback queue.`
+                  : `${resolved.length} items added to playback queue.`,
+            });
+          } catch (err: any) {
+            showAppToast({
+              variant: "error",
+              title: "Queue Failed",
+              message: err?.message || `Unable to add "${target.name}" to queue.`,
+            });
+          }
+        })();
+      },
+      onOpenRifeExport: (video) => {
+        setContextRifeVideo(video);
+      },
+      onRescanDriveOrFolder: async (target) => {
+        try {
+          if (target.type === "drive") {
+            await handleRescanSystemDrives(false);
+          }
+          if (activeAlbum) {
+            const targetKey = normalizeContextPathKey(target.path);
+            const overlapsActiveAlbum = (activeAlbum.directories || []).some((dir) => {
+              const dirKey = normalizeContextPathKey(dir);
+              return (
+                dirKey === targetKey ||
+                dirKey.startsWith(targetKey.endsWith("/") ? targetKey : `${targetKey}/`) ||
+                targetKey.startsWith(dirKey.endsWith("/") ? dirKey : `${dirKey}/`)
+              );
+            });
+            if (overlapsActiveAlbum) {
+              delete albumVideosCacheRef.current[activeAlbum.id];
+              void handleOpenAlbum(activeAlbum, getGlobalFocusTime() || null);
+            }
+          }
+          showAppToast({
+            variant: "success",
+            title: "Scan / Refresh",
+            message: `Refreshed "${target.name}".`,
+          });
+        } catch (err: any) {
+          showAppToast({
+            variant: "error",
+            title: "Refresh Failed",
+            message: err?.message || `Unable to refresh "${target.name}".`,
+          });
+        }
+      },
+      onAddTargetToAlbum: async (target, destination) => {
+        const cleanPath = normalizeContextPathForDisplay(target.path) || target.path;
+        if (!cleanPath) return;
+
+        if (destination.mode === "new") {
+          const newAlbum: Album = {
+            id: `album_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+            name: destination.name.trim() || target.name || "New Album",
+            directories: [cleanPath],
+            includeSubfolders: destination.includeSubfolders,
+            includePhotos: true,
+            includeVideos: true,
+          };
+          setAlbums((prev) => [...prev, newAlbum]);
+          showAppToast({
+            variant: "success",
+            title: "Album Created",
+            message: `Added "${target.name}" to new album "${newAlbum.name}".`,
+          });
+          return;
+        }
+
+        handleAddPathToAlbum(destination.albumId, cleanPath);
+        delete albumVideosCacheRef.current[destination.albumId];
+        const destAlbum = albums.find((a) => a.id === destination.albumId);
+        showAppToast({
+          variant: "success",
+          title: "Added to Album",
+          message: `Added "${target.name}" to "${destAlbum?.name || "Album"}".`,
+        });
+      },
+      onRenameSuccess: (target, oldPath, newPath, newName) => {
+        const oldKey = normalizeContextPathKey(oldPath);
+        const oldPrefix = oldKey.endsWith("/") ? oldKey : `${oldKey}/`;
+        const sep = newPath.includes("\\") ? "\\" : "/";
+
+        const rewriteVideo = (v: VideoFile): VideoFile => {
+          const vRaw = getVideoAbsoluteOrRelativePath(v);
+          const vKey = normalizeContextPathKey(vRaw);
+          if (!vKey) return v;
+          if (vKey === oldKey) {
+            const updatedFile = v.file;
+            try {
+              (updatedFile as any).__tauriPath = newPath;
+              (updatedFile as any).absolutePath = newPath;
+            } catch {
+              // ignore readonly File props
+            }
+            return {
+              ...v,
+              name: target.type === "file" ? newName : v.name,
+              absolutePath: newPath,
+              file: updatedFile,
+            };
+          }
+          if (vKey.startsWith(oldPrefix)) {
+            const relSuffix = vRaw.slice(oldPath.length).replace(/^[\\/]+/, "");
+            const nextAbs = `${newPath.replace(/[\\/]+$/, "")}${sep}${relSuffix}`;
+            try {
+              (v.file as any).__tauriPath = nextAbs;
+              (v.file as any).absolutePath = nextAbs;
+            } catch {
+              // ignore
+            }
+            return {
+              ...v,
+              absolutePath: nextAbs,
+            };
+          }
+          return v;
+        };
+
+        setVideos((prev) => {
+          const next = prev.map(rewriteVideo);
+          videosRef.current = next;
+          return next;
+        });
+        setLiveScannedMedia((prev) => prev.map(rewriteVideo));
+        setActivePlayingVideo((prev) => (prev ? rewriteVideo(prev) : prev));
+        Object.keys(albumVideosCacheRef.current).forEach((aid) => {
+          albumVideosCacheRef.current[aid] = albumVideosCacheRef.current[aid].map(rewriteVideo);
+        });
+
+        setAlbums((prev) =>
+          prev.map((alb) => ({
+            ...alb,
+            directories: (alb.directories || []).map((dir) => {
+              const dk = normalizeContextPathKey(dir);
+              if (dk === oldKey) return newPath;
+              if (dk.startsWith(oldPrefix)) {
+                const relSuffix = dir.slice(oldPath.length).replace(/^[\\/]+/, "");
+                return `${newPath.replace(/[\\/]+$/, "")}${sep}${relSuffix}`;
+              }
+              return dir;
+            }),
+          })),
+        );
+      },
+      onDeleteSuccess: (target, deletedPath) => {
+        const delKey = normalizeContextPathKey(deletedPath);
+        const delPrefix = delKey.endsWith("/") ? delKey : `${delKey}/`;
+        const matchesDeleted = (rawPath: string) => {
+          const k = normalizeContextPathKey(rawPath);
+          if (!k) return false;
+          if (target.type === "file") return k === delKey;
+          return k === delKey || k.startsWith(delPrefix);
+        };
+
+        setVideos((prev) => {
+          const next = prev.filter((v) => !matchesDeleted(getVideoAbsoluteOrRelativePath(v)));
+          videosRef.current = next;
+          return next;
+        });
+        setLiveScannedMedia((prev) =>
+          prev.filter((v) => !matchesDeleted(getVideoAbsoluteOrRelativePath(v))),
+        );
+        playbackQueueRef.current = playbackQueueRef.current.filter(
+          (v) => !matchesDeleted(getVideoAbsoluteOrRelativePath(v)),
+        );
+        Object.keys(albumVideosCacheRef.current).forEach((aid) => {
+          albumVideosCacheRef.current[aid] = albumVideosCacheRef.current[aid].filter(
+            (v) => !matchesDeleted(getVideoAbsoluteOrRelativePath(v)),
+          );
+        });
+
+        const existingBm = findBookmarkByPath(deletedPath, target.type);
+        if (existingBm) {
+          removeBookmark(existingBm.id);
+        }
+      },
+      resolveVideosForTarget: resolveVideosForContextTarget,
+    }),
+    [
+      albums,
+      activeAlbum,
+      isMobileView,
+      isRightPanelPinned,
+      pictureDuration,
+      handleOpenAlbumById,
+      handleOpenAlbum,
+      handleAddPathToAlbum,
+      handlePlaySingleMedia,
+      handleRescanSystemDrives,
+      jumpToVideoImmediately,
+      loadFilesForTargetAsync,
+      ensureVideosInPlayerScope,
+      resolveVideosForContextTarget,
+    ],
+  );
+
+  const handleOpenDriveOrFolderBookmark = useCallback(
+    (bookmark: BookmarkItem) => {
+      const cleanPath = normalizeContextPathForDisplay(bookmark.path) || bookmark.path;
+      if (!isMobileView) {
+        window.dispatchEvent(
+          new CustomEvent("stitch-open-drive-explorer", {
+            detail: { path: cleanPath, drive: cleanPath },
+          }),
+        );
+        if (!isRightPanelPinned) {
+          setIsBookmarksOpen(false);
+        }
+      } else if (bookmark.albumId) {
+        void handleOpenAlbumById(bookmark.albumId);
+        setIsBookmarksOpen(false);
+      } else {
+        showAppToast({
+          variant: "info",
+          title: "Open Folder",
+          message: `Switch to Desktop View to browse "${bookmark.label || bookmark.name}".`,
+        });
+      }
+    },
+    [isMobileView, isRightPanelPinned, handleOpenAlbumById],
+  );
+
+  const handlePlayFileBookmark = useCallback(
+    (bookmark: BookmarkItem) => {
+      const key = normalizeContextPathKey(bookmark.path);
+      const alreadyLoaded = videosRef.current.find(
+        (v) => normalizeContextPathKey(getVideoAbsoluteOrRelativePath(v)) === key,
+      );
+      if (alreadyLoaded) {
+        jumpToVideoImmediately(alreadyLoaded);
+      } else {
+        void handlePlaySingleMedia({
+          path: bookmark.path,
+          name: bookmark.name,
+          mediaType: bookmark.mediaKind === "photo" ? "photo" : "video",
+          size: 0,
+          modifiedMs: bookmark.updatedAt || Date.now(),
+        });
+      }
+      if (!isRightPanelPinned) {
+        setIsBookmarksOpen(false);
+      }
+    },
+    [jumpToVideoImmediately, handlePlaySingleMedia, isRightPanelPinned],
+  );
+
   return (
+    <ContextMenuProvider albums={albums} handlers={contextMenuHandlers}>
     <div
       className="flex h-screen bg-zinc-950 overflow-hidden font-sans text-zinc-50 relative"
     >
@@ -7155,6 +7905,7 @@ export default function App() {
                   } else {
                     setIsSessionsOpen(true);
                     setIsFlagsOpen(false);
+                    setIsBookmarksOpen(false);
                   }
                   if (isMobileView) setIsMobileMenuOpen(false);
                 }}
@@ -7175,6 +7926,7 @@ export default function App() {
                   } else {
                     setIsFlagsOpen(true);
                     setIsSessionsOpen(false);
+                    setIsBookmarksOpen(false);
                   }
                   if (isMobileView) setIsMobileMenuOpen(false);
                 }}
@@ -7187,6 +7939,27 @@ export default function App() {
               >
                 <Flag className="w-3.5 h-3.5 shrink-0 fill-current" />
                 <span>Flags</span>
+              </button>
+              <button
+                onClick={() => {
+                  if (isBookmarksOpen) {
+                    setIsBookmarksOpen(false);
+                  } else {
+                    setIsBookmarksOpen(true);
+                    setIsSessionsOpen(false);
+                    setIsFlagsOpen(false);
+                  }
+                  if (isMobileView) setIsMobileMenuOpen(false);
+                }}
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  isBookmarksOpen
+                    ? "bg-cyan-500 text-black font-bold shadow-[0_0_12px_rgba(6,182,212,0.4)] border border-cyan-400"
+                    : "text-zinc-400 hover:text-white"
+                }`}
+                title="Open Bookmarks (Saved drives, folders, videos & photos)"
+              >
+                <Bookmark className="w-3.5 h-3.5 shrink-0 fill-current" />
+                <span>Bookmarks</span>
               </button>
               <button
                 onClick={() => {
@@ -7574,7 +8347,12 @@ export default function App() {
                   );
                   safeLocalStorage.setItem(`stitch_album_thumb_${albumId}`, thumbDataUrl);
                 }}
-                onOpenFlags={() => setIsFlagsOpen(true)}
+                onOpenFlags={() => {
+                  setIsFlagsOpen(true);
+                  setIsSessionsOpen(false);
+                  setIsBookmarksOpen(false);
+                }}
+                onConsumeQueuedNext={handleConsumeQueuedNext}
                 onDrillDown={(v) => {
                   setTimeRange({
                     start: getStartOfDay(v.startTime),
@@ -7932,7 +8710,7 @@ export default function App() {
       </main>
 
       {/* V22.4e: Pinned Permanent Panel (Docked side-by-side with main, forcing automatic resizing of center window) */}
-      {!isMobileView && isRightPanelPinned && (isSessionsOpen || isFlagsOpen) && (
+      {!isMobileView && isRightPanelPinned && (isSessionsOpen || isFlagsOpen || isBookmarksOpen) && (
         <div className="h-full shrink-0 w-[420px] md:w-[480px] lg:w-[540px] xl:w-[600px] border-l border-zinc-800 bg-zinc-950 flex flex-col shadow-2xl relative z-20 animate-in slide-in-from-right duration-150">
           {isSessionsOpen && (
             <SessionManager
@@ -7993,6 +8771,19 @@ export default function App() {
               activePlayingFlagId={realtimeFlagState?.activeFlagId || activeFlagPlayback?.activeFlag.id || null}
               flagPlaybackProgress={realtimeFlagState?.flagProgress ?? activeFlagProgress}
               flagPlaybackElapsedSec={realtimeFlagState?.flagElapsedSec ?? activeFlagElapsedSec}
+            />
+          )}
+          {isBookmarksOpen && (
+            <BookmarkManager
+              isOpen={isBookmarksOpen}
+              onClose={() => setIsBookmarksOpen(false)}
+              videos={unfilteredActiveVideos.length > 0 ? unfilteredActiveVideos : videos}
+              allAlbums={albums}
+              authorizedDrives={effectiveAuthorizedDrives}
+              isPinned={isRightPanelPinned}
+              onTogglePin={handleToggleRightPanelPinned}
+              onOpenDriveOrFolderBookmark={handleOpenDriveOrFolderBookmark}
+              onPlayFileBookmark={handlePlayFileBookmark}
             />
           )}
         </div>
@@ -8802,6 +9593,23 @@ export default function App() {
         </div>
       )}
 
+      {/* Bookmarks Manager Drawer (Floating Unpinned Mode) */}
+      {(!isRightPanelPinned || isMobileView) && isBookmarksOpen && (
+        <div className="fixed inset-y-0 right-0 z-50 w-full sm:w-[480px] md:w-[540px] lg:w-[600px] shadow-2xl bg-zinc-950 border-l border-zinc-800 animate-fade-in flex flex-col">
+          <BookmarkManager
+            isOpen={isBookmarksOpen}
+            onClose={() => setIsBookmarksOpen(false)}
+            videos={unfilteredActiveVideos.length > 0 ? unfilteredActiveVideos : videos}
+            allAlbums={albums}
+            authorizedDrives={effectiveAuthorizedDrives}
+            isPinned={isRightPanelPinned}
+            onTogglePin={handleToggleRightPanelPinned}
+            onOpenDriveOrFolderBookmark={handleOpenDriveOrFolderBookmark}
+            onPlayFileBookmark={handlePlayFileBookmark}
+          />
+        </div>
+      )}
+
       {isDiagnosticsOpen && (
         <DiagnosticsModal
           isOpen={isDiagnosticsOpen}
@@ -8864,8 +9672,17 @@ export default function App() {
         onClose={() => setAvailableUpdate(null)}
       />
 
+      <RifeExportModal
+        isOpen={Boolean(contextRifeVideo)}
+        onClose={() => setContextRifeVideo(null)}
+        initialVideo={contextRifeVideo}
+        availableVideos={unfilteredActiveVideos.length > 0 ? unfilteredActiveVideos : videos}
+      />
+
       <LiquidFlowAdvisorToast />
       <LiquidFlowExportQueueModal />
+      <GlobalToast />
     </div>
+    </ContextMenuProvider>
   );
 }
