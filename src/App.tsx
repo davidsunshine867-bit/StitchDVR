@@ -17,6 +17,7 @@ import {
   createNativeFileProxy,
 } from "./platformFs";
 import { VideoFile, Album, AlbumScanStats, PlayerUiStateSnapshot } from "./types";
+import { extractRealMediaGps, CURRENT_GPS_SCHEMA_VERSION } from "./gpsUtils";
 import { SavedFlag, verifyFlagInCurrentAlbum, buildStitchedPlaylistForFlags, resolveFlagParentAlbum } from "./flagsUtils";
 import { isVideoMatchingSearch, getSearchEngineConfig, SearchScope, WatchHistoryItem, resolveHistoryItemAlbum } from "./searchUtils";
 import {
@@ -2893,65 +2894,34 @@ export default function App() {
           }
           return { type: "noop" };
         } else if (task.type === "gps") {
-          const pathStr = task.v.absolutePath || task.v.file.webkitRelativePath || "";
-          const lowerPath = pathStr.toLowerCase();
+          const extracted = await extractRealMediaGps(
+            task.v.file,
+            task.v.absolutePath,
+          );
 
-          let lat = 37.7749;
-          let lng = -122.4194;
-          let cityFound = false;
-          const cityMap = [
-            { keys: ["san francisco", "sf"], lat: 37.7749, lng: -122.4194 },
-            { keys: ["paris", "france"], lat: 48.8566, lng: 2.3522 },
-            { keys: ["london", "uk", "england"], lat: 51.5074, lng: -0.1278 },
-            { keys: ["tokyo", "japan"], lat: 35.6762, lng: 139.6503 },
-            { keys: ["new york", "nyc", "manhattan"], lat: 40.7128, lng: -74.006 },
-            { keys: ["rome", "italy"], lat: 41.9028, lng: 12.4964 },
-            { keys: ["sydney", "australia"], lat: -33.8688, lng: 151.2093 },
-            { keys: ["hawaii", "honolulu"], lat: 21.3069, lng: -157.8583 },
-            { keys: ["grand canyon"], lat: 36.0544, lng: -112.1401 },
-            { keys: ["yosemite"], lat: 37.8651, lng: -119.5383 },
-            { keys: ["iceland", "reykjavik"], lat: 64.9631, lng: -19.0208 },
-          ];
-
-          for (const city of cityMap) {
-            if (city.keys.some((k) => lowerPath.includes(k))) {
-              lat = city.lat;
-              lng = city.lng;
-              cityFound = true;
-              break;
-            }
-          }
-
-          if (!cityFound) {
-            const parts = pathStr.replace(/\\/g, "/").split("/");
-            const folderName = parts.length > 1 ? parts[parts.length - 2] : "Collection";
-            let hash = 0;
-            for (let idx = 0; idx < folderName.length; idx++) {
-              hash = (hash << 5) - hash + folderName.charCodeAt(idx);
-              hash |= 0;
-            }
-            lat = 37.7749 + (((Math.abs(hash) % 100) / 100) * 1.5 - 0.75);
-            lng = -122.4194 + ((((Math.abs(hash) >> 8) % 100) / 100) * 1.5 - 0.75);
-          }
-
-          const cameraModel = cityFound ? "Stitch DVR Pro" : "Mobile Camera";
-          const exposureTime = "1/120s";
-
-          const updatedVid = {
+          const updatedVid: VideoFile = {
             ...task.v,
             gpsRefined: true,
-            gps: { lat, lng },
-            cameraModel,
-            exposureTime,
+            gpsExtractionVersion: CURRENT_GPS_SCHEMA_VERSION,
+            gps: extracted.gps,
+            locationName: extracted.locationName,
+            cameraModel: extracted.cameraModel || task.v.cameraModel,
+            exposureTime: extracted.exposureTime || task.v.exposureTime,
           };
 
           shouldFlushMetadataCache = true;
-          updateCachedMetadata(task.v.id, {
-            gpsRefined: true,
-            gps: { lat, lng },
-            cameraModel,
-            exposureTime,
-          }, true);
+          updateCachedMetadata(
+            task.v.id,
+            {
+              gpsRefined: true,
+              gpsExtractionVersion: CURRENT_GPS_SCHEMA_VERSION,
+              gps: extracted.gps,
+              locationName: extracted.locationName,
+              cameraModel: extracted.cameraModel || undefined,
+              exposureTime: extracted.exposureTime || undefined,
+            },
+            true,
+          );
           return { index: task.index, updatedVid };
         }
         return { type: "noop" };

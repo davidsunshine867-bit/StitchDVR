@@ -142,7 +142,9 @@ export interface PersistedMetadata {
   lastModified?: number;
   refined?: boolean;
   gpsRefined?: boolean;
-  gps?: { lat: number, lng: number };
+  gps?: { lat: number; lng: number } | null;
+  locationName?: string | null;
+  gpsExtractionVersion?: number;
   cameraModel?: string;
   exposureTime?: string;
   rotation?: number;
@@ -182,7 +184,47 @@ export const loadMetadataCache = async () => {
   try {
     const cached = await idbGet<Record<string, PersistedMetadata>>('stitch_dvr_metadata_cache');
     if (cached) {
-      memoryMetadataCache = new Map(Object.entries(cached));
+      let didPurgeLegacyGps = false;
+      const sanitizedEntries: [string, PersistedMetadata][] = Object.entries(cached).map(([id, meta]) => {
+        if (!meta) return [id, meta];
+        const hasValidVersion = meta.gpsExtractionVersion === 2;
+        const rawGps: any = meta.gps;
+        const hasValidGpsObj =
+          rawGps &&
+          typeof rawGps === 'object' &&
+          typeof rawGps.lat === 'number' &&
+          typeof rawGps.lng === 'number' &&
+          isFinite(rawGps.lat) &&
+          isFinite(rawGps.lng) &&
+          rawGps.lat >= -90 &&
+          rawGps.lat <= 90 &&
+          rawGps.lng >= -180 &&
+          rawGps.lng <= 180 &&
+          !(Math.abs(rawGps.lat) < 0.00001 && Math.abs(rawGps.lng) < 0.00001);
+
+        if (!hasValidVersion || (rawGps !== undefined && rawGps !== null && !hasValidGpsObj)) {
+          if (meta.gpsRefined || meta.gps !== undefined || meta.locationName !== undefined) {
+            didPurgeLegacyGps = true;
+          }
+          const cleaned: PersistedMetadata = {
+            ...meta,
+            gpsRefined: false,
+            gps: undefined,
+            locationName: undefined,
+            gpsExtractionVersion: undefined,
+          };
+          if (cleaned.cameraModel === 'Stitch DVR Pro' || cleaned.cameraModel === 'Mobile Camera') {
+            delete cleaned.cameraModel;
+          }
+          if (cleaned.exposureTime === '1/120s') {
+            delete cleaned.exposureTime;
+          }
+          return [id, cleaned];
+        }
+        return [id, meta];
+      });
+
+      memoryMetadataCache = new Map(sanitizedEntries);
       checksumMetadataCache.clear();
       for (const [id, meta] of memoryMetadataCache.entries()) {
         const name = meta.name || id.split('-')[0];
@@ -190,6 +232,10 @@ export const loadMetadataCache = async () => {
         if (name && typeof size === 'number') {
           checksumMetadataCache.set(buildChecksumKey(name, size), meta);
         }
+      }
+      if (didPurgeLegacyGps) {
+        cacheSaveDirty = true;
+        saveMetadataCache(false);
       }
     }
     metadataCacheLoaded = true;
@@ -2949,8 +2995,10 @@ export const scanFiles = async (
       duration,
       fps: cachedMeta?.fps !== undefined ? cachedMeta.fps : fps,
       refined: cachedMeta?.refined !== undefined ? cachedMeta.refined : (isRefined || !!isPic),
-      gpsRefined: cachedMeta?.gpsRefined || false,
-      gps: cachedMeta?.gps,
+      gpsRefined: cachedMeta?.gpsExtractionVersion === 2 ? Boolean(cachedMeta?.gpsRefined) : false,
+      gps: cachedMeta?.gpsExtractionVersion === 2 ? cachedMeta?.gps : undefined,
+      locationName: cachedMeta?.gpsExtractionVersion === 2 ? cachedMeta?.locationName : undefined,
+      gpsExtractionVersion: cachedMeta?.gpsExtractionVersion === 2 ? 2 : undefined,
       cameraModel: cachedMeta?.cameraModel,
       exposureTime: cachedMeta?.exposureTime,
       rotation: itemRotation,

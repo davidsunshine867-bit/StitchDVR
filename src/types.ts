@@ -13,7 +13,9 @@ export interface VideoFile {
   relativePath?: string;
   excluded?: boolean;
   gpsRefined?: boolean;
-  gps?: { lat: number; lng: number } | string;
+  gps?: { lat: number; lng: number } | string | null;
+  locationName?: string | null;
+  gpsExtractionVersion?: number;
   cameraModel?: string;
   exposureTime?: string;
   rotation?: number;
