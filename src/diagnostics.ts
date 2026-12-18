@@ -94,7 +94,47 @@ export interface PlayerPlaybackDiagnosticsSnapshot {
   dropBurstCountSession?: number;
   lastAnomalySummary?: string | null;
   compositorKeepaliveActive?: boolean;
-  viewportSize?: { w: number; h: number; dpr: number } | null;
+  compositorKeepaliveType?: string | null;
+  compositorKeepaliveFlips?: number;
+  earlyDroopWakeups?: number;
+  hardReloadsSuppressed?: number;
+  hardReloadsExecuted?: number;
+  controlsHiddenForMs?: number;
+  cursorHiddenForMs?: number;
+  lastMouseMoveAgoMs?: number;
+  lastTransitionSummary?: string | null;
+  expectedVideoFps?: number | null;
+  viewportSize?: { w: number; h: number; dpr: number; outerW?: number; outerH?: number } | null;
+  displayEnv?: {
+    screenW: number;
+    screenH: number;
+    colorDepth: number;
+    isExtended: boolean | null;
+    hdrDynamicRangeHigh: boolean;
+    colorGamutP3: boolean;
+    prefersReducedMotion: boolean;
+  } | null;
+  webglPresenter?: {
+    active: boolean;
+    passthroughOnly: boolean;
+    surfaceBypassed: boolean;
+    bypassReason: string | null;
+    texUploads: number;
+    vfcCallbacks: number;
+    rafDraws: number;
+    contextLostCount: number;
+    lastUploadAgoMs: number | null;
+  } | null;
+  vfcFrameStats?: {
+    sampleCount: number;
+    avgProcMs: number | null;
+    maxProcMs: number | null;
+    avgPresentDeltaMs: number | null;
+    maxPresentDeltaMs: number | null;
+    avgIntervalMs: number | null;
+    maxIntervalMs: number | null;
+    recentSamples: string[];
+  } | null;
   liveMetrics?: {
     rafFps: number;
     rafMaxGapMs: number;
@@ -115,7 +155,14 @@ export interface PlayerPlaybackDiagnosticsSnapshot {
     bufferedRanges: string | null;
     totalFrames: number | null;
     droppedFrames: number | null;
+    corruptedFrames?: number | null;
     playbackRate: number | null;
+    videoWidth?: number | null;
+    videoHeight?: number | null;
+    muted?: boolean | null;
+    volume?: number | null;
+    srcProtocol?: string | null;
+    mediaErrorCode?: number | null;
   } | null;
   video2: {
     videoId: string | null;
@@ -128,7 +175,14 @@ export interface PlayerPlaybackDiagnosticsSnapshot {
     bufferedRanges: string | null;
     totalFrames: number | null;
     droppedFrames: number | null;
+    corruptedFrames?: number | null;
     playbackRate: number | null;
+    videoWidth?: number | null;
+    videoHeight?: number | null;
+    muted?: boolean | null;
+    volume?: number | null;
+    srcProtocol?: string | null;
+    mediaErrorCode?: number | null;
   } | null;
 }
 
@@ -801,17 +855,41 @@ function formatRuntimeSnapshotSection(appContext?: AppInspectorContext): string 
   if (playerSnap) {
     const fmtEl = (label: string, s: PlayerPlaybackDiagnosticsSnapshot["video1"]) => {
       if (!s) return `${label}=unmounted`;
-      return `${label}[id=${s.videoId || "none"}, t=${s.currentTime?.toFixed(2) ?? "?"}/${s.duration?.toFixed(2) ?? "?"}s, paused=${s.paused}, ready=${s.readyState}, net=${s.networkState}, bufAhead=${s.bufferedAheadSec?.toFixed(2) ?? "?"}s, ranges=${s.bufferedRanges || "none"}, frames=${s.totalFrames ?? "?"}/drop=${s.droppedFrames ?? "?"}, rate=${s.playbackRate ?? "?"}]`;
+      const dim = s.videoWidth && s.videoHeight ? `${s.videoWidth}x${s.videoHeight}` : "?x?";
+      const proto = s.srcProtocol || "?";
+      const corr = s.corruptedFrames ?? 0;
+      const err = s.mediaErrorCode ? `, err=${s.mediaErrorCode}` : "";
+      const aud = s.muted !== undefined ? `, muted=${s.muted}, vol=${s.volume !== null && s.volume !== undefined ? s.volume.toFixed(2) : "?"}` : "";
+      return `${label}[id=${s.videoId || "none"}, ${dim}, src=${proto}, t=${s.currentTime?.toFixed(2) ?? "?"}/${s.duration?.toFixed(2) ?? "?"}s, paused=${s.paused}, ready=${s.readyState}, net=${s.networkState}${err}, bufAhead=${s.bufferedAheadSec?.toFixed(2) ?? "?"}s, ranges=${s.bufferedRanges || "none"}, frames=${s.totalFrames ?? "?"}/drop=${s.droppedFrames ?? "?"}/corrupt=${corr}, rate=${s.playbackRate ?? "?"}${aud}]`;
     };
     const vpStr = playerSnap.viewportSize
-      ? `${Math.round(playerSnap.viewportSize.w)}x${Math.round(playerSnap.viewportSize.h)}@${playerSnap.viewportSize.dpr.toFixed(2)}`
+      ? `${Math.round(playerSnap.viewportSize.w)}x${Math.round(playerSnap.viewportSize.h)}@${playerSnap.viewportSize.dpr.toFixed(2)}${playerSnap.viewportSize.outerW && playerSnap.viewportSize.outerH ? ` (outer=${Math.round(playerSnap.viewportSize.outerW)}x${Math.round(playerSnap.viewportSize.outerH)})` : ""}`
       : "?";
     const lm = playerSnap.liveMetrics;
     const lmStr = lm
-      ? `raf=${lm.rafFps}Hz(maxGap=${Math.round(lm.rafMaxGapMs)}ms), vfc=${lm.vfcFps ?? "?"}fps(maxGap=${lm.vfcMaxGapMs !== null ? Math.round(lm.vfcMaxGapMs) : "?"}ms), decFps=${lm.decodedFps ?? "?"}, drop/s=${lm.droppedPerSec ?? "?"}, speedRatio=${lm.playbackSpeedRatio?.toFixed(2) ?? "?"}x`
+      ? `raf=${lm.rafFps}Hz(maxGap=${Math.round(lm.rafMaxGapMs)}ms), vfc=${lm.vfcFps ?? "?"}fps(maxGap=${lm.vfcMaxGapMs !== null ? Math.round(lm.vfcMaxGapMs) : "?"}ms), decFps=${lm.decodedFps ?? "?"}, drop/s=${lm.droppedPerSec ?? "?"}, speedRatio=${lm.playbackSpeedRatio?.toFixed(2) ?? "?"}x, expectedFps=${playerSnap.expectedVideoFps ?? "?"}`
       : "n/a";
-    out += `- Live Media Engine: activeIdx=${playerSnap.activeVideoIndex}, clip="${playerSnap.activeClipName || "None"}", isPlaying=${playerSnap.isPlaying}, anyFS=${playerSnap.isAnyFullscreen}, fsPrio=${playerSnap.isFullscreenPriorityActive}, controlsHidden=${playerSnap.shouldAutoHideControls}, cursorHidden=${playerSnap.shouldHideCursor}, keepalive=${Boolean(playerSnap.compositorKeepaliveActive)}, viewport=${vpStr}, screenWakeLock=${playerSnap.wakeLockActive}, stalls=${playerSnap.stallCountSession}, recoveries=${playerSnap.stallRecoveryCountSession}, slowdowns=${playerSnap.slowdownCountSession ?? 0}, dropBursts=${playerSnap.dropBurstCountSession ?? 0}\n`;
+    out += `- Live Media Engine: activeIdx=${playerSnap.activeVideoIndex}, clip="${playerSnap.activeClipName || "None"}", isPlaying=${playerSnap.isPlaying}, anyFS=${playerSnap.isAnyFullscreen}, fsPrio=${playerSnap.isFullscreenPriorityActive}, controlsHidden=${playerSnap.shouldAutoHideControls}(${playerSnap.controlsHiddenForMs ?? 0}ms), cursorHidden=${playerSnap.shouldHideCursor}(${playerSnap.cursorHiddenForMs ?? 0}ms), lastMouseAgo=${playerSnap.lastMouseMoveAgoMs ?? -1}ms, keepalive=${playerSnap.compositorKeepaliveType || (playerSnap.compositorKeepaliveActive ? "active" : "none")}(flips=${playerSnap.compositorKeepaliveFlips ?? 0}), viewport=${vpStr}, screenWakeLock=${playerSnap.wakeLockActive}\n`;
+    out += `  -> Watchdog Counters: stalls=${playerSnap.stallCountSession}, recoveries=${playerSnap.stallRecoveryCountSession}, slowdowns=${playerSnap.slowdownCountSession ?? 0}, dropBursts=${playerSnap.dropBurstCountSession ?? 0}, earlyDroopWakeups=${playerSnap.earlyDroopWakeups ?? 0}, hardReloadsSuppressed=${playerSnap.hardReloadsSuppressed ?? 0}, hardReloadsExecuted=${playerSnap.hardReloadsExecuted ?? 0}\n`;
+    if (playerSnap.displayEnv) {
+      const de = playerSnap.displayEnv;
+      out += `  -> Display / Color / Monitor: screen=${de.screenW}x${de.screenH}@${de.colorDepth}bit, multiMonitor=${de.isExtended === null ? "unknown" : de.isExtended}, hdrHigh=${de.hdrDynamicRangeHigh}, gamutP3=${de.colorGamutP3}, reducedMotion=${de.prefersReducedMotion}\n`;
+    }
+    if (playerSnap.webglPresenter) {
+      const wp = playerSnap.webglPresenter;
+      out += `  -> WebGL2 Presenter Guard: active=${wp.active}, passthroughOnly=${wp.passthroughOnly}, surfaceBypassed=${wp.surfaceBypassed}${wp.bypassReason ? `("${wp.bypassReason}")` : ""}, texUploads=${wp.texUploads}, vfcCallbacks=${wp.vfcCallbacks}, rafDraws=${wp.rafDraws}, contextLost=${wp.contextLostCount}, lastUploadAgo=${wp.lastUploadAgoMs ?? "?"}ms\n`;
+    }
     out += `  -> Live Frame Pacing: ${lmStr}\n`;
+    if (playerSnap.vfcFrameStats && playerSnap.vfcFrameStats.sampleCount > 0) {
+      const vs = playerSnap.vfcFrameStats;
+      out += `  -> rVFC Timing (last ${vs.sampleCount}): interval avg=${vs.avgIntervalMs ?? "?"}ms max=${vs.maxIntervalMs ?? "?"}ms | decode/proc avg=${vs.avgProcMs ?? "?"}ms max=${vs.maxProcMs ?? "?"}ms | presentDelta avg=${vs.avgPresentDeltaMs ?? "?"}ms max=${vs.maxPresentDeltaMs ?? "?"}ms\n`;
+      if (vs.recentSamples.length > 0) {
+        out += `  -> rVFC Samples (t|dt|proc|disp): ${vs.recentSamples.slice(-15).join(" ; ")}\n`;
+      }
+    }
+    if (playerSnap.lastTransitionSummary) {
+      out += `  -> Last State Transition: ${playerSnap.lastTransitionSummary}\n`;
+    }
     out += `  -> ${fmtEl("Video1", playerSnap.video1)} | ${fmtEl("Video2", playerSnap.video2)}\n`;
     if (playerSnap.lastStallSummary) {
       out += `  -> Last Stall Event: ${playerSnap.lastStallSummary}\n`;

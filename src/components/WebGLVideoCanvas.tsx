@@ -14,6 +14,18 @@ export interface FastFlowRuntimeStats {
   error?: string | null;
 }
 
+export interface WebGLPresenterStats {
+  active: boolean;
+  passthroughOnly: boolean;
+  surfaceBypassed: boolean;
+  bypassReason: string | null;
+  texUploads: number;
+  vfcCallbacks: number;
+  rafDraws: number;
+  contextLostCount: number;
+  lastUploadPerfMs: number;
+}
+
 interface WebGLVideoCanvasProps {
   sourceElement: HTMLVideoElement | HTMLImageElement | null;
   isPhoto: boolean;
@@ -34,6 +46,8 @@ interface WebGLVideoCanvasProps {
   hwAcceleration?: boolean;
   lowLatencyWebGL?: boolean;
   isFullscreenMode?: boolean;
+  fullscreenKeepalivePresent?: boolean;
+  onPresenterStats?: (stats: WebGLPresenterStats) => void;
   fastFlowEnabled?: boolean;
   fastFlowTargetFps?: number | null;
   onFastFlowStats?: (stats: FastFlowRuntimeStats) => void;
@@ -492,6 +506,8 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
   hwAcceleration = true,
   lowLatencyWebGL = true,
   isFullscreenMode = false,
+  fullscreenKeepalivePresent = false,
+  onPresenterStats,
   fastFlowEnabled = false,
   fastFlowTargetFps = null,
   onFastFlowStats,
@@ -553,7 +569,30 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
   const lastBlackProbeAtRef = useRef<number>(0);
   const probe2dCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [sourceDims, setSourceDims] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const [hasUploadedFrameOnce, setHasUploadedFrameOnce] = useState<boolean>(false);
   const [isDraggingSplit, setIsDraggingSplit] = useState<boolean>(false);
+  const onPresenterStatsRef = useRef(onPresenterStats);
+  onPresenterStatsRef.current = onPresenterStats;
+  const presenterStatsRef = useRef<WebGLPresenterStats>({
+    active: false,
+    passthroughOnly: false,
+    surfaceBypassed: false,
+    bypassReason: null,
+    texUploads: 0,
+    vfcCallbacks: 0,
+    rafDraws: 0,
+    contextLostCount: 0,
+    lastUploadPerfMs: 0,
+  });
+  const lastPresenterEmitMsRef = useRef<number>(0);
+  const emitPresenterStats = (force = false) => {
+    const cb = onPresenterStatsRef.current;
+    if (!cb) return;
+    const now = performance.now();
+    if (!force && now - lastPresenterEmitMsRef.current < 250) return;
+    lastPresenterEmitMsRef.current = now;
+    cb({ ...presenterStatsRef.current });
+  };
 
   const probeSource2D = (src: HTMLVideoElement): { ok: boolean; maxRgb: number } => {
     try {
@@ -585,6 +624,10 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     if (!surfaceBlockedRef.current) {
       surfaceBlockedRef.current = true;
       setSurfaceBlocked(true);
+      presenterStatsRef.current.surfaceBypassed = true;
+      presenterStatsRef.current.bypassReason = reason;
+      presenterStatsRef.current.active = false;
+      emitPresenterStats(true);
       onSurfaceBypassRef.current?.(true, reason);
       onFastFlowStatsRef.current?.({
         active: false,
@@ -597,6 +640,9 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
 
   const isNeutral = areSettingsNeutral(settings);
   const fastFlowRequestedNow = Boolean(fastFlowEnabled && !isPhoto && isPlaying);
+  const passthroughGuardRequestedNow = Boolean(
+    fullscreenKeepalivePresent && !isPhoto && isPlaying && isNeutral && !splitScreen.enabled && !fastFlowRequestedNow,
+  );
   const shouldRenderCanvas =
     hwAcceleration &&
     webglReady &&
@@ -604,7 +650,17 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     Boolean(sourceElement) &&
     sourceDims.w > 0 &&
     sourceDims.h > 0 &&
-    (!isNeutral || splitScreen.enabled || fastFlowRequestedNow);
+    (!isNeutral || splitScreen.enabled || fastFlowRequestedNow || passthroughGuardRequestedNow);
+
+  useEffect(() => {
+    presenterStatsRef.current.active = shouldRenderCanvas;
+    presenterStatsRef.current.passthroughOnly = passthroughGuardRequestedNow;
+    presenterStatsRef.current.surfaceBypassed = surfaceBlocked;
+    if (!surfaceBlocked) {
+      presenterStatsRef.current.bypassReason = null;
+    }
+    emitPresenterStats(true);
+  }, [shouldRenderCanvas, passthroughGuardRequestedNow, surfaceBlocked]);
 
   // Initialize WebGL context, shaders, vertex buffer, and texture once
   useEffect(() => {
@@ -806,10 +862,15 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     const handleLost = (e: Event) => {
       e.preventDefault();
       hasUploadedTextureRef.current = false;
+      setHasUploadedFrameOnce(false);
       hasCheckedInitialUploadErrRef.current = false;
+      presenterStatsRef.current.contextLostCount += 1;
+      presenterStatsRef.current.active = false;
+      emitPresenterStats(true);
     };
     const handleRestored = () => {
       initGL();
+      emitPresenterStats(true);
     };
 
     canvas.addEventListener("webglcontextlost", handleLost);
@@ -985,7 +1046,13 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
         if (!isSameMediaFrame || lastFrameUploadPerfRef.current === 0) {
           lastFrameUploadPerfRef.current = nowPerf;
         }
+        if (!hasUploadedTextureRef.current) {
+          setHasUploadedFrameOnce(true);
+        }
         hasUploadedTextureRef.current = true;
+        presenterStatsRef.current.texUploads += 1;
+        presenterStatsRef.current.lastUploadPerfMs = nowPerf;
+        emitPresenterStats(false);
         if (src instanceof HTMLVideoElement) {
           lastVideoTimeRef.current = src.currentTime;
         }
@@ -1038,7 +1105,9 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       set1f("u_time", nowPerf * 0.001);
     }
     set1f("u_rotation", ((rotationRef.current % 360) + 360) % 360);
-    set1f("u_bypass", bypassRef.current ? 1.0 : 0.0);
+    const isPurePassthrough =
+      bypassRef.current || (isNeutral && !split.enabled && !flowWanted);
+    set1f("u_bypass", isPurePassthrough ? 1.0 : 0.0);
     set1f("u_splitEnabled", split.enabled ? 1.0 : 0.0);
     set1f("u_splitAxis", split.orientation === "horizontal" ? 1.0 : 0.0);
     set1f("u_splitPos", split.pos);
@@ -1163,6 +1232,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     if (lastMediaKeyRef.current !== mediaKey) {
       lastMediaKeyRef.current = mediaKey;
       hasUploadedTextureRef.current = false;
+      setHasUploadedFrameOnce(false);
       hasPrevFrameRef.current = false;
       lastFrameUploadPerfRef.current = 0;
       flowSampleTimesRef.current = [];
@@ -1177,6 +1247,9 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       if (surfaceBlockedRef.current) {
         surfaceBlockedRef.current = false;
         setSurfaceBlocked(false);
+        presenterStatsRef.current.surfaceBypassed = false;
+        presenterStatsRef.current.bypassReason = null;
+        emitPresenterStats(true);
         onSurfaceBypassRef.current?.(false);
       }
     }
@@ -1299,11 +1372,12 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     }
   }, [shouldRenderCanvas, fastFlowEnabled, isPhoto, isPlaying, surfaceBlocked]);
 
-  // Frame upload via requestVideoFrameCallback + high-refresh optical-flow rAF synthesis loop
+  // Frame upload via requestVideoFrameCallback + high-refresh optical-flow / fullscreen keepalive rAF loop
   useEffect(() => {
     if (!shouldRenderCanvas) return;
     const animatedZebra = Boolean(settings.zebraEnabled && settings.zebraAnimated);
     const fastFlowActive = Boolean(fastFlowEnabled && !isPhoto && isPlaying);
+    const keepalivePresent = Boolean(fullscreenKeepalivePresent && !isPhoto && isPlaying);
     const needsAnimationLoop = isPlaying || animatedZebra;
     if (!needsAnimationLoop) return;
 
@@ -1311,6 +1385,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     let vfcId: number | null = null;
     let cancelled = false;
     let nextDrawDueTs = 0;
+    let lastHeartbeatDrawTs = 0;
     const videoEl = sourceElement instanceof HTMLVideoElement ? sourceElement : null;
     const supportsVfc = Boolean(videoEl && "requestVideoFrameCallback" in videoEl);
     vfcActiveRef.current = false;
@@ -1347,9 +1422,24 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       if (rafId !== 0 || cancelled) return;
       const tick = (now: number) => {
         if (cancelled) return;
-        // Stop rAF when rVFC handles decoded frames and neither animated zebra nor Fast Optical Flow needs vsync draws
-        if (!animatedZebra && !fastFlowActive && vfcActiveRef.current) {
+        // Stop rAF only when rVFC handles decoded frames and neither animated zebra, Fast Optical Flow, nor fullscreen keepalive needs vsync draws
+        if (!animatedZebra && !fastFlowActive && !keepalivePresent && vfcActiveRef.current) {
           rafId = 0;
+          return;
+        }
+        if (keepalivePresent && !fastFlowActive && !animatedZebra) {
+          // Keep the WebGL2 swapchain actively committing in fullscreen without flooding GPU at 144Hz:
+          // upload immediately if video.currentTime moved (catches rVFC starvation), otherwise heartbeat draw every ~90ms
+          const timeMoved =
+            videoEl !== null &&
+            Math.abs(videoEl.currentTime - lastVideoTimeRef.current) > 0.0005;
+          if (timeMoved || now - lastHeartbeatDrawTs >= 90) {
+            lastHeartbeatDrawTs = now;
+            drawFrame.current(timeMoved);
+            presenterStatsRef.current.rafDraws += 1;
+            emitPresenterStats(false);
+          }
+          rafId = requestAnimationFrame(tick);
           return;
         }
         const targetHz = fastFlowTargetFpsRef.current;
@@ -1365,13 +1455,15 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
               : now + stepMs;
         }
         drawFrame.current(false);
+        presenterStatsRef.current.rafDraws += 1;
         recordFlowFrameAndEmit(now);
+        emitPresenterStats(false);
         rafId = requestAnimationFrame(tick);
       };
       rafId = requestAnimationFrame(tick);
     };
 
-    if (!supportsVfc || animatedZebra || fastFlowActive || !vfcActiveRef.current) {
+    if (!supportsVfc || animatedZebra || fastFlowActive || keepalivePresent || !vfcActiveRef.current) {
       startRaf();
     }
 
@@ -1379,8 +1471,10 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       const onVfc = (_now: number, metadata?: { presentedFrames?: number }) => {
         if (cancelled) return;
         vfcActiveRef.current = true;
+        presenterStatsRef.current.vfcCallbacks += 1;
         const pf = metadata?.presentedFrames;
         drawFrame.current(true, pf);
+        emitPresenterStats(false);
         if ("requestVideoFrameCallback" in videoEl) {
           vfcId = (videoEl as any).requestVideoFrameCallback(onVfc);
         }
@@ -1401,6 +1495,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     isPhoto,
     fastFlowEnabled,
     fastFlowTargetFps,
+    fullscreenKeepalivePresent,
     settings.zebraEnabled,
     settings.zebraAnimated,
     sourceElement,
@@ -1487,7 +1582,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
           backfaceVisibility: "hidden",
           transition: "none",
           zIndex: 15,
-          opacity: shouldRenderCanvas ? 1 : 0,
+          opacity: shouldRenderCanvas && hasUploadedFrameOnce ? 1 : 0,
         }}
       />
 

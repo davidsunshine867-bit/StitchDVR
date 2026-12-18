@@ -1498,12 +1498,12 @@ fn apply_windows_webview2_gpu_flags() {
       return;
     }
     let mode = read_persisted_gpu_mode().unwrap_or_else(|| "auto".to_string());
-    let anti_throttle = "--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess,DirectCompositionPreferOverlays";
+    let anti_throttle = "--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess,DirectCompositionPreferOverlays,DCompPresenter";
     let args = if mode == "software" {
       format!("--disable-gpu --disable-gpu-compositing {anti_throttle}")
     } else {
-      // Disable DirectComposition Video Overlays & zero-copy scanout so fullscreen hidden-HUD video stays
-      // on Chromium's stable standard D3D11 compositor swapchain instead of stalling in MPO overlay promotion.
+      // Disable DirectComposition Video Overlays & DCompPresenter so fullscreen hidden-HUD video stays
+      // on Chromium's stable standard D3D11 compositor swapchain instead of stalling on RTX/144Hz idle transitions.
       format!("--ignore-gpu-blocklist --use-angle=d3d11 --enable-gpu-rasterization --disable-direct-composition-video-overlays --enable-features=D3D11VideoDecoder,PlatformHEVCDecoderSupport,CanvasOopRasterization {anti_throttle}")
     };
     unsafe {
