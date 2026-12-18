@@ -1061,6 +1061,433 @@ fn get_playback_power_priority_status() -> PlaybackPowerPriorityStatus {
   }
 }
 
+#[cfg(target_os = "windows")]
+mod win_kiosk_lock {
+  use std::ffi::c_void;
+  use std::sync::OnceLock;
+  use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+  use std::time::Duration;
+  use tauri::Manager;
+
+  pub static LOCK_GUARD_ACTIVE: AtomicBool = AtomicBool::new(false);
+  pub static MAINTAIN_FULLSCREEN_ACTIVE: AtomicBool = AtomicBool::new(false);
+  static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
+  static HOOK_THREAD_STARTED: OnceLock<()> = OnceLock::new();
+  static RECOVERY_THREAD_RUNNING: AtomicBool = AtomicBool::new(false);
+  static OUR_MAIN_HWND: AtomicUsize = AtomicUsize::new(0);
+
+  const WH_KEYBOARD_LL: i32 = 13;
+  const WM_KEYDOWN: usize = 0x0100;
+  const WM_KEYUP: usize = 0x0101;
+  const WM_SYSKEYDOWN: usize = 0x0104;
+  const WM_SYSKEYUP: usize = 0x0105;
+  const WM_APP_SYNC_HOOK: u32 = 0x8001;
+
+  const VK_TAB: u32 = 0x09;
+  const VK_CONTROL: i32 = 0x11;
+  const VK_LCONTROL: i32 = 0xA2;
+  const VK_RCONTROL: i32 = 0xA3;
+  const VK_ESCAPE: u32 = 0x1B;
+  const VK_LWIN: u32 = 0x5B;
+  const VK_RWIN: u32 = 0x5C;
+  const VK_APPS: u32 = 0x5D;
+  const VK_F4: u32 = 0x73;
+  const VK_F11: u32 = 0x7A;
+  const LLKHF_ALTDOWN: u32 = 0x20;
+  const LLKHF_INJECTED: u32 = 0x10;
+  const KEYEVENTF_KEYUP: u32 = 0x0002;
+  const DESKTOP_READOBJECTS: u32 = 0x0001;
+  const STITCH_INJECTED_ESC_MAGIC: usize = 0x5354_4954_4348_4553;
+
+  type HookProc = unsafe extern "system" fn(code: i32, w_param: usize, l_param: isize) -> isize;
+
+  #[repr(C)]
+  struct KbdLlHookStruct {
+    vk_code: u32,
+    _scan_code: u32,
+    flags: u32,
+    _time: u32,
+    dw_extra_info: usize,
+  }
+
+  #[repr(C)]
+  struct Point {
+    _x: i32,
+    _y: i32,
+  }
+
+  #[repr(C)]
+  struct Msg {
+    _hwnd: *mut c_void,
+    message: u32,
+    _w_param: usize,
+    _l_param: isize,
+    _time: u32,
+    _pt: Point,
+  }
+
+  #[link(name = "kernel32")]
+  unsafe extern "system" {
+    fn GetCurrentThreadId() -> u32;
+    fn GetCurrentProcessId() -> u32;
+    fn GetModuleHandleW(lp_module_name: *const u16) -> *mut c_void;
+  }
+
+  #[link(name = "user32")]
+  unsafe extern "system" {
+    fn SetWindowsHookExW(
+      id_hook: i32,
+      lpfn: Option<HookProc>,
+      hmod: *mut c_void,
+      dw_thread_id: u32,
+    ) -> *mut c_void;
+    fn UnhookWindowsHookEx(hhk: *mut c_void) -> i32;
+    fn CallNextHookEx(
+      hhk: *mut c_void,
+      n_code: i32,
+      w_param: usize,
+      l_param: isize,
+    ) -> isize;
+    fn GetAsyncKeyState(v_key: i32) -> i16;
+    fn PeekMessageW(
+      lp_msg: *mut Msg,
+      h_wnd: *mut c_void,
+      w_msg_filter_min: u32,
+      w_msg_filter_max: u32,
+      w_remove_msg: u32,
+    ) -> i32;
+    fn GetMessageW(
+      lp_msg: *mut Msg,
+      h_wnd: *mut c_void,
+      w_msg_filter_min: u32,
+      w_msg_filter_max: u32,
+    ) -> i32;
+    fn TranslateMessage(lp_msg: *const Msg) -> i32;
+    fn DispatchMessageW(lp_msg: *const Msg) -> isize;
+    fn PostThreadMessageW(
+      id_thread: u32,
+      msg: u32,
+      w_param: usize,
+      l_param: isize,
+    ) -> i32;
+    fn GetForegroundWindow() -> *mut c_void;
+    fn GetWindowThreadProcessId(
+      h_wnd: *mut c_void,
+      lpdw_process_id: *mut u32,
+    ) -> u32;
+    fn GetClassNameW(
+      h_wnd: *mut c_void,
+      lp_class_name: *mut u16,
+      n_max_count: i32,
+    ) -> i32;
+    fn AttachThreadInput(
+      id_attach: u32,
+      id_attach_to: u32,
+      f_attach: i32,
+    ) -> i32;
+    fn SetForegroundWindow(h_wnd: *mut c_void) -> i32;
+    fn BringWindowToTop(h_wnd: *mut c_void) -> i32;
+    fn OpenInputDesktop(dw_flags: u32, f_inherit: i32, dw_desired_access: u32) -> *mut c_void;
+    fn CloseDesktop(h_desktop: *mut c_void) -> i32;
+    fn keybd_event(b_vk: u8, b_scan: u8, dw_flags: u32, dw_extra_info: usize);
+  }
+
+  unsafe extern "system" fn low_level_keyboard_proc(
+    code: i32,
+    w_param: usize,
+    l_param: isize,
+  ) -> isize {
+    if code < 0 || !LOCK_GUARD_ACTIVE.load(Ordering::SeqCst) {
+      return unsafe { CallNextHookEx(std::ptr::null_mut(), code, w_param, l_param) };
+    }
+
+    let is_key_msg =
+      w_param == WM_KEYDOWN || w_param == WM_KEYUP || w_param == WM_SYSKEYDOWN || w_param == WM_SYSKEYUP;
+    if !is_key_msg || l_param == 0 {
+      return unsafe { CallNextHookEx(std::ptr::null_mut(), code, w_param, l_param) };
+    }
+
+    let kb = unsafe { &*(l_param as *const KbdLlHookStruct) };
+
+    if (kb.flags & LLKHF_INJECTED) != 0
+      && kb.vk_code == VK_ESCAPE
+      && kb.dw_extra_info == STITCH_INJECTED_ESC_MAGIC
+    {
+      return unsafe { CallNextHookEx(std::ptr::null_mut(), code, w_param, l_param) };
+    }
+
+    let alt_down = (kb.flags & LLKHF_ALTDOWN) != 0;
+    let ctrl_down = unsafe {
+      GetAsyncKeyState(VK_CONTROL) < 0
+        || GetAsyncKeyState(VK_LCONTROL) < 0
+        || GetAsyncKeyState(VK_RCONTROL) < 0
+    };
+
+    let should_block = matches!(kb.vk_code, VK_LWIN | VK_RWIN | VK_APPS | VK_ESCAPE | VK_F11)
+      || (alt_down && matches!(kb.vk_code, VK_TAB | VK_F4))
+      || (ctrl_down && kb.vk_code == VK_ESCAPE);
+
+    if should_block {
+      return 1;
+    }
+
+    unsafe { CallNextHookEx(std::ptr::null_mut(), code, w_param, l_param) }
+  }
+
+  fn ensure_hook_thread_started() {
+    HOOK_THREAD_STARTED.get_or_init(|| {
+      let _ = std::thread::Builder::new()
+        .name("stitch-win-lock-hook".to_string())
+        .spawn(|| unsafe {
+          let mut msg = std::mem::zeroed::<Msg>();
+          // Ensure message queue is initialized before publishing thread ID
+          let _ = PeekMessageW(&mut msg as *mut Msg, std::ptr::null_mut(), 0, 0, 0);
+          let tid = GetCurrentThreadId();
+          HOOK_THREAD_ID.store(tid, Ordering::SeqCst);
+
+          let mut hhook: *mut c_void = std::ptr::null_mut();
+          if LOCK_GUARD_ACTIVE.load(Ordering::SeqCst) {
+            let hmod = GetModuleHandleW(std::ptr::null());
+            hhook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(low_level_keyboard_proc), hmod, 0);
+          }
+
+          while GetMessageW(&mut msg as *mut Msg, std::ptr::null_mut(), 0, 0) > 0 {
+            if msg.message == WM_APP_SYNC_HOOK {
+              let should_lock = LOCK_GUARD_ACTIVE.load(Ordering::SeqCst);
+              if should_lock && hhook.is_null() {
+                let hmod = GetModuleHandleW(std::ptr::null());
+                hhook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(low_level_keyboard_proc), hmod, 0);
+              } else if !should_lock && !hhook.is_null() {
+                let _ = UnhookWindowsHookEx(hhook);
+                hhook = std::ptr::null_mut();
+              }
+              continue;
+            }
+            let _ = TranslateMessage(&msg as *const Msg);
+            let _ = DispatchMessageW(&msg as *const Msg);
+          }
+
+          if !hhook.is_null() {
+            let _ = UnhookWindowsHookEx(hhook);
+          }
+        });
+    });
+  }
+
+  fn sync_hook_state() {
+    ensure_hook_thread_started();
+    let tid = HOOK_THREAD_ID.load(Ordering::SeqCst);
+    if tid != 0 {
+      unsafe {
+        let _ = PostThreadMessageW(tid, WM_APP_SYNC_HOOK, 0, 0);
+      }
+    }
+  }
+
+  pub fn capture_main_hwnd_if_foreground() {
+    unsafe {
+      let fg = GetForegroundWindow();
+      if fg.is_null() {
+        return;
+      }
+      let mut fg_pid: u32 = 0;
+      let _ = GetWindowThreadProcessId(fg, &mut fg_pid as *mut u32);
+      if fg_pid == GetCurrentProcessId() {
+        OUR_MAIN_HWND.store(fg as usize, Ordering::SeqCst);
+      }
+    }
+  }
+
+  fn foreground_class_name(hwnd: *mut c_void) -> String {
+    if hwnd.is_null() {
+      return String::new();
+    }
+    let mut buf = [0u16; 128];
+    let len = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+    if len > 0 {
+      String::from_utf16_lossy(&buf[..len as usize])
+    } else {
+      String::new()
+    }
+  }
+
+  fn is_shell_popup_class(class_name: &str) -> bool {
+    matches!(
+      class_name,
+      "Windows.UI.Core.CoreWindow"
+        | "Shell_TrayWnd"
+        | "NotifyIconOverflowWindow"
+        | "TaskListThumbnailWnd"
+        | "XamlExplorerHostWindow"
+        | "TopLevelWindowForOverflowXamlIsland"
+        | "StartMenuSizingFrame"
+    )
+  }
+
+  fn is_secure_desktop_active() -> bool {
+    unsafe {
+      let h_desk = OpenInputDesktop(0, 0, DESKTOP_READOBJECTS);
+      if h_desk.is_null() {
+        return true;
+      }
+      let _ = CloseDesktop(h_desk);
+      false
+    }
+  }
+
+  fn spawn_recovery_loop(app: tauri::AppHandle) {
+    if !LOCK_GUARD_ACTIVE.load(Ordering::SeqCst) || !MAINTAIN_FULLSCREEN_ACTIVE.load(Ordering::SeqCst) {
+      return;
+    }
+    if RECOVERY_THREAD_RUNNING
+      .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+      .is_err()
+    {
+      return;
+    }
+
+    let _ = std::thread::Builder::new()
+      .name("stitch-kiosk-focus-recovery".to_string())
+      .spawn(move || {
+        loop {
+          if !LOCK_GUARD_ACTIVE.load(Ordering::SeqCst)
+            || !MAINTAIN_FULLSCREEN_ACTIVE.load(Ordering::SeqCst)
+          {
+            break;
+          }
+
+          let Some(win) = app.get_webview_window("main") else {
+            break;
+          };
+
+          let is_focused = win.is_focused().unwrap_or(false);
+          let is_fs = win.is_fullscreen().unwrap_or(false);
+          let our_pid = unsafe { GetCurrentProcessId() };
+          let mut fg_pid: u32 = 0;
+          let fg_hwnd = unsafe {
+            let hwnd = GetForegroundWindow();
+            if !hwnd.is_null() {
+              let _ = GetWindowThreadProcessId(hwnd, &mut fg_pid as *mut u32);
+            }
+            hwnd
+          };
+
+          if is_focused && is_fs && fg_pid == our_pid {
+            break;
+          }
+
+          if is_secure_desktop_active() {
+            std::thread::sleep(Duration::from_millis(25));
+            continue;
+          }
+
+          let _ = win.set_always_on_top(true);
+          if !is_fs {
+            let _ = win.set_fullscreen(true);
+          }
+
+          if fg_hwnd.is_null() || fg_pid != our_pid {
+            let cls = foreground_class_name(fg_hwnd);
+            if is_shell_popup_class(&cls) {
+              unsafe {
+                keybd_event(VK_ESCAPE as u8, 0, 0, STITCH_INJECTED_ESC_MAGIC);
+                keybd_event(VK_ESCAPE as u8, 0, KEYEVENTF_KEYUP, STITCH_INJECTED_ESC_MAGIC);
+              }
+            }
+
+            let our_hwnd = OUR_MAIN_HWND.load(Ordering::SeqCst) as *mut c_void;
+            if !our_hwnd.is_null() {
+              unsafe {
+                let our_tid = GetCurrentThreadId();
+                let mut attached = false;
+                let mut fg_tid: u32 = 0;
+                if !fg_hwnd.is_null() {
+                  fg_tid = GetWindowThreadProcessId(fg_hwnd, std::ptr::null_mut());
+                  if fg_tid != 0 && fg_tid != our_tid {
+                    attached = AttachThreadInput(our_tid, fg_tid, 1) != 0;
+                  }
+                }
+                let _ = BringWindowToTop(our_hwnd);
+                let _ = SetForegroundWindow(our_hwnd);
+                if attached {
+                  let _ = AttachThreadInput(our_tid, fg_tid, 0);
+                }
+              }
+            }
+          }
+
+          let _ = win.set_focus();
+          std::thread::sleep(Duration::from_millis(25));
+        }
+        RECOVERY_THREAD_RUNNING.store(false, Ordering::SeqCst);
+      });
+  }
+
+  pub fn apply_guard(app: &tauri::AppHandle, locked: bool, maintain_fullscreen: bool) {
+    if locked {
+      capture_main_hwnd_if_foreground();
+    }
+    LOCK_GUARD_ACTIVE.store(locked, Ordering::SeqCst);
+    MAINTAIN_FULLSCREEN_ACTIVE.store(locked && maintain_fullscreen, Ordering::SeqCst);
+    sync_hook_state();
+
+    if let Some(win) = app.get_webview_window("main") {
+      if locked && maintain_fullscreen {
+        let _ = win.set_always_on_top(true);
+        if !win.is_fullscreen().unwrap_or(true) {
+          let _ = win.set_fullscreen(true);
+        }
+        spawn_recovery_loop(app.clone());
+      } else {
+        let _ = win.set_always_on_top(false);
+      }
+    }
+  }
+
+  pub fn on_main_window_focus_lost(app: &tauri::AppHandle) {
+    if LOCK_GUARD_ACTIVE.load(Ordering::SeqCst) && MAINTAIN_FULLSCREEN_ACTIVE.load(Ordering::SeqCst) {
+      spawn_recovery_loop(app.clone());
+    }
+  }
+
+  pub fn force_release_guard() {
+    LOCK_GUARD_ACTIVE.store(false, Ordering::SeqCst);
+    MAINTAIN_FULLSCREEN_ACTIVE.store(false, Ordering::SeqCst);
+    sync_hook_state();
+  }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod win_kiosk_lock {
+  use tauri::Manager;
+
+  pub fn capture_main_hwnd_if_foreground() {}
+
+  pub fn apply_guard(app: &tauri::AppHandle, locked: bool, maintain_fullscreen: bool) {
+    if let Some(win) = app.get_webview_window("main") {
+      if locked && maintain_fullscreen {
+        let _ = win.set_always_on_top(true);
+        if !win.is_fullscreen().unwrap_or(true) {
+          let _ = win.set_fullscreen(true);
+        }
+      } else {
+        let _ = win.set_always_on_top(false);
+      }
+    }
+  }
+
+  pub fn on_main_window_focus_lost(app: &tauri::AppHandle) {
+    let _ = app;
+  }
+
+  pub fn force_release_guard() {}
+}
+
+#[tauri::command]
+fn set_pin_lock_kiosk_guard(app: tauri::AppHandle, locked: bool, maintain_fullscreen: bool) {
+  win_kiosk_lock::apply_guard(&app, locked, maintain_fullscreen);
+}
+
 fn apply_windows_webview2_gpu_flags() {
   #[cfg(target_os = "windows")]
   {
@@ -3940,6 +4367,7 @@ pub fn run() {
       get_desktop_gpu_capabilities,
       set_playback_power_priority,
       get_playback_power_priority_status,
+      set_pin_lock_kiosk_guard,
       interpolate_clip_fps,
       cancel_liquidflow_job,
       verify_rife_video_files,
@@ -3984,7 +4412,19 @@ pub fn run() {
       Ok(())
     })
     .on_window_event(|window, event| {
+      if window.label() == "main" {
+        match event {
+          tauri::WindowEvent::Focused(true) => {
+            win_kiosk_lock::capture_main_hwnd_if_foreground();
+          }
+          tauri::WindowEvent::Focused(false) => {
+            win_kiosk_lock::on_main_window_focus_lost(window.app_handle());
+          }
+          _ => {}
+        }
+      }
       if let tauri::WindowEvent::CloseRequested { .. } = event {
+        win_kiosk_lock::force_release_guard();
         ACTIVE_LIQUIDFLOW_JOB_GEN.fetch_add(1, Ordering::SeqCst);
         ACTIVE_RIFE_EXPORT_GEN.fetch_add(1, Ordering::SeqCst);
         if has_any_active_cache_job() {
@@ -3997,6 +4437,7 @@ pub fn run() {
     .expect("error while building tauri application")
     .run(|app_handle, event| {
       if let tauri::RunEvent::Exit = event {
+        win_kiosk_lock::force_release_guard();
         let _ = apply_native_playback_power_state(false, false);
         ACTIVE_LIQUIDFLOW_JOB_GEN.fetch_add(1, Ordering::SeqCst);
         ACTIVE_RIFE_EXPORT_GEN.fetch_add(1, Ordering::SeqCst);

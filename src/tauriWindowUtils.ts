@@ -68,6 +68,26 @@ export const isStitchPlayerLocked = (): boolean => {
   return Boolean((window as any).__STITCH_PLAYER_LOCKED__);
 };
 
+/**
+ * Engages or releases the native desktop kiosk lock guard (OS Windows-key/Alt-Tab/Esc
+ * hook + 25ms focus/fullscreen recovery when locked in fullscreen mode).
+ */
+export const syncPinLockKioskGuard = async (
+  locked: boolean,
+  maintainFullscreen: boolean
+): Promise<void> => {
+  if (!isTauriEnvironment()) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("set_pin_lock_kiosk_guard", {
+      locked,
+      maintainFullscreen,
+    });
+  } catch (err) {
+    console.warn("syncPinLockKioskGuard failed:", err);
+  }
+};
+
 export const enterFullscreenNative = async (): Promise<boolean> => {
   const appWindow = await getTauriAppWindow();
   if (appWindow) {
