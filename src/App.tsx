@@ -146,6 +146,7 @@ import {
   toggleFullscreenNative,
   exitFullscreenNative,
   isFullscreenActive,
+  isStitchPlayerLocked,
 } from "./tauriWindowUtils";
 import { motion, AnimatePresence } from "motion/react";
 import { get, set, keys, del } from "idb-keyval";
@@ -471,12 +472,20 @@ export default function App() {
   }, []);
 
   const handleToggleFullscreen = useCallback(async () => {
+    if (isStitchPlayerLocked()) {
+      return;
+    }
     const nextState = await toggleFullscreenNative();
     setIsAppFullscreen(nextState);
   }, []);
 
   useEffect(() => {
     const handleKey = async (e: KeyboardEvent) => {
+      if (isStitchPlayerLocked()) {
+        // Locked player owns all keyboard input (only 'U' or PIN digits inside keypad allowed).
+        return;
+      }
+
       // V22.4e: Ignore all hotkeys while typing into any text input or editable element across the entire app!
       const target = e.target as HTMLElement | null;
       const tagName = target?.tagName?.toLowerCase();
