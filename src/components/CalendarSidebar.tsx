@@ -76,7 +76,7 @@ interface CalendarSidebarProps {
   activeAlbumId?: string | null;
   activeAlbum?: Album | null;
   isNonStitchedMode?: boolean;
-  onSelectNonStitchedMedia?: (video: VideoFile) => void;
+  onSelectNonStitchedMedia?: (video: VideoFile, offsetSec?: number) => void;
   includePhotos?: boolean;
   onTogglePhotos?: () => void;
   onPlayHistoryItem?: (item: WatchHistoryItem) => void | Promise<void>;
@@ -128,7 +128,7 @@ export default function CalendarSidebar({
   const [explorerDrive, setExplorerDrive] = useState<string | null>(null);
   useEffect(() => {
     const handleOpenExplorer = (e: any) => {
-      const drv = e?.detail?.drive;
+      const drv = e?.detail?.path || e?.detail?.drive;
       if (typeof drv === 'string' && drv.trim()) {
         setExplorerDrive(drv.trim());
       } else if (isDesktopMode && systemDrives.length > 0) {
@@ -1798,14 +1798,18 @@ export default function CalendarSidebar({
               album={activeAlbum}
               videos={videos}
               activePlayingVideo={activePlayingVideo}
-              onSelectMedia={(selectedVid) => {
+              onSelectMedia={(selectedVid, offsetSec = 0) => {
                 if (onSelectNonStitchedMedia) {
-                  onSelectNonStitchedMedia(selectedVid);
+                  onSelectNonStitchedMedia(selectedVid, offsetSec);
                 } else if (onJumpToVideo) {
-                  onJumpToVideo(selectedVid.startTime, selectedVid, {
+                  const safeOffset =
+                    offsetSec && offsetSec > 0
+                      ? Math.min(Math.max(0, (selectedVid.duration || 0) - 0.1), offsetSec)
+                      : 0;
+                  onJumpToVideo(selectedVid.startTime + safeOffset * 1000, selectedVid, {
                     autoPlay: true,
                     fromSearch: false,
-                    offsetSec: 0,
+                    offsetSec: safeOffset,
                   });
                 }
               }}

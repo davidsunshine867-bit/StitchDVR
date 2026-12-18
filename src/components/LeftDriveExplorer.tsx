@@ -364,6 +364,18 @@ export const LeftDriveExplorer: React.FC<LeftDriveExplorerProps> = ({
     }
   }, [initialDrive]);
 
+  useEffect(() => {
+    const onNavigateRequest = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      const rawTarget = detail?.path || detail?.drive;
+      if (typeof rawTarget === "string" && rawTarget.trim()) {
+        navigateToPath(rawTarget.trim(), true);
+      }
+    };
+    window.addEventListener("stitch-open-drive-explorer", onNavigateRequest);
+    return () => window.removeEventListener("stitch-open-drive-explorer", onNavigateRequest);
+  }, [navigateToPath]);
+
   const showTempNotice = useCallback((msg: string) => {
     setFeedbackNotice(msg);
     if (feedbackTimerRef.current) window.clearTimeout(feedbackTimerRef.current);
