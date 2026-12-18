@@ -60,12 +60,71 @@ export const isDomFullscreenSupported = (): boolean => {
   );
 };
 
-export const toggleFullscreenNative = async (): Promise<boolean> => {
+/**
+ * Returns true while the player control lock is engaged.
+ */
+export const isStitchPlayerLocked = (): boolean => {
+  if (typeof window === "undefined") return false;
+  return Boolean((window as any).__STITCH_PLAYER_LOCKED__);
+};
+
+export const enterFullscreenNative = async (): Promise<boolean> => {
+  const appWindow = await getTauriAppWindow();
+  if (appWindow) {
+    try {
+      const isCurrentlyFullscreen = await appWindow.isFullscreen();
+      if (!isCurrentlyFullscreen) {
+        await appWindow.setFullscreen(true);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent("stitch-fullscreen-change", { detail: { isFullscreen: true } })
+          );
+        }
+      }
+      return true;
+    } catch (err) {
+      console.warn("Tauri enterFullscreen failed, attempting browser fallback:", err);
+    }
+  }
+
+  try {
+    if (typeof document === "undefined") return false;
+    const isCurrentlyFullscreen = Boolean(
+      document.fullscreenElement ||
+      (document as any).webkitFullscreenElement ||
+      (document as any).msFullscreenElement
+    );
+    if (isCurrentlyFullscreen) return true;
+    if (!isDomFullscreenSupported()) return false;
+    const el = document.documentElement;
+    if (el.requestFullscreen) {
+      await el.requestFullscreen();
+    } else if ((el as any).webkitRequestFullscreen) {
+      await (el as any).webkitRequestFullscreen();
+    } else if ((el as any).msRequestFullscreen) {
+      await (el as any).msRequestFullscreen();
+    }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("stitch-fullscreen-change", { detail: { isFullscreen: true } })
+      );
+    }
+    return true;
+  } catch (err) {
+    console.warn("Browser enterFullscreen failed:", err);
+    return false;
+  }
+};
+
+export const toggleFullscreenNative = async (force = false): Promise<boolean> => {
   // 1. Tauri v2 Native Window Management
   const appWindow = await getTauriAppWindow();
   if (appWindow) {
     try {
       const isCurrentlyFullscreen = await appWindow.isFullscreen();
+      if (isCurrentlyFullscreen && !force && isStitchPlayerLocked()) {
+        return true;
+      }
       const nextState = !isCurrentlyFullscreen;
       await appWindow.setFullscreen(nextState);
       if (typeof window !== "undefined") {
@@ -108,6 +167,9 @@ export const toggleFullscreenNative = async (): Promise<boolean> => {
       }
       return true;
     } else {
+      if (!force && isStitchPlayerLocked()) {
+        return true;
+      }
       if (document.exitFullscreen) {
         await document.exitFullscreen();
       } else if ((document as any).webkitExitFullscreen) {
@@ -131,7 +193,11 @@ export const toggleFullscreenNative = async (): Promise<boolean> => {
 /**
  * Exits fullscreen mode if active in Tauri v2 or browser DOM.
  */
-export const exitFullscreenNative = async (): Promise<boolean> => {
+export const exitFullscreenNative = async (force = false): Promise<boolean> => {
+  if (!force && isStitchPlayerLocked()) {
+    return false;
+  }
+
   let didExit = false;
 
   // 1. Tauri v2 Native Window Management

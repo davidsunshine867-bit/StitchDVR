@@ -152,6 +152,7 @@ import {
 } from "../diagnostics";
 import {
   toggleFullscreenNative,
+  enterFullscreenNative,
   exitFullscreenNative,
   isFullscreenActive,
   isDomFullscreenSupported,
@@ -3683,6 +3684,10 @@ export default function UnifiedPlayer({
   const [lockBannerMessage, setLockBannerMessage] = useState<{ title: string; subtitle?: string } | null>(null);
   const lockBannerTimerRef = useRef<NodeJS.Timeout | null>(null);
   const lastUKeyTimeRef = useRef<number>(0);
+  const isPlayerLockedRef = useRef<boolean>(false);
+  isPlayerLockedRef.current = isPlayerLocked;
+  const showUnlockPinModalRef = useRef<boolean>(false);
+  showUnlockPinModalRef.current = showUnlockPinModal;
 
   const showLockNoticeBanner = useCallback((title: string, subtitle?: string, durationMs = 3000) => {
     if (lockBannerTimerRef.current) clearTimeout(lockBannerTimerRef.current);
@@ -3694,6 +3699,7 @@ export default function UnifiedPlayer({
 
   const handleEngageLock = useCallback((enteredPin: string) => {
     setLockPin(enteredPin);
+    isPlayerLockedRef.current = true;
     setIsPlayerLocked(true);
     setIsClockMenuOpen(false);
     setIsAgeClockMenuOpen(false);
@@ -3716,19 +3722,74 @@ export default function UnifiedPlayer({
 
   const triggerUnlockRequest = useCallback(() => {
     if (!lockPin || lockPin.length === 0) {
+      isPlayerLockedRef.current = false;
       setIsPlayerLocked(false);
       showLockNoticeBanner("Player Unlocked", "Controls restored", 2000);
     } else {
+      showUnlockPinModalRef.current = true;
       setShowUnlockPinModal(true);
     }
   }, [lockPin, showLockNoticeBanner]);
 
+  const triggerUnlockRequestRef = useRef(triggerUnlockRequest);
+  triggerUnlockRequestRef.current = triggerUnlockRequest;
+
   const handleUnlockSuccess = useCallback(() => {
+    isPlayerLockedRef.current = false;
+    showUnlockPinModalRef.current = false;
     setIsPlayerLocked(false);
     setLockPin("");
     setShowUnlockPinModal(false);
     showLockNoticeBanner("Player Unlocked", "Controls restored", 2000);
   }, [showLockNoticeBanner]);
+
+  // Synchronize global lock state, clear element focus, and acquire Chromium Keyboard Lock when fullscreen+locked
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const lockedNow = Boolean(isActive && isPlayerLocked);
+    (window as any).__STITCH_PLAYER_LOCKED__ = lockedNow;
+    window.dispatchEvent(new CustomEvent("stitch-player-lock-change", { detail: { isLocked: lockedNow } }));
+
+    if (lockedNow) {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl && typeof activeEl.blur === "function") {
+        activeEl.blur();
+      }
+      if (isFullscreen || isFullWindow || isFullViewport) {
+        try {
+          const kb = (navigator as any).keyboard;
+          if (kb && typeof kb.lock === "function") {
+            kb.lock(["Escape", "F11", "Tab"]).catch(() => {});
+          }
+        } catch {
+          // Keyboard Lock API unavailable in this environment
+        }
+      }
+    } else {
+      try {
+        const kb = (navigator as any).keyboard;
+        if (kb && typeof kb.unlock === "function") {
+          kb.unlock();
+        }
+      } catch {
+        // Ignore
+      }
+    }
+  }, [isActive, isPlayerLocked, isFullscreen, isFullWindow, isFullViewport]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== "undefined") {
+        (window as any).__STITCH_PLAYER_LOCKED__ = false;
+        window.dispatchEvent(new CustomEvent("stitch-player-lock-change", { detail: { isLocked: false } }));
+      }
+      try {
+        (navigator as any)?.keyboard?.unlock?.();
+      } catch {
+        // Ignore
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (startFullscreen && playerContainerRef.current) {
@@ -6681,6 +6742,9 @@ export default function UnifiedPlayer({
   ]);
 
   const exitCompleteFullscreen = useCallback(async () => {
+    if (isPlayerLockedRef.current) {
+      return;
+    }
     suppressNextActivityRevealUntilRef.current = 0;
     suppressMoveOriginRef.current = null;
     fullscreenBlockedRef.current = false;
@@ -6704,6 +6768,10 @@ export default function UnifiedPlayer({
       isFullWindow &&
       isFullViewport &&
       (nativeFs || fullscreenBlockedRef.current);
+
+    if (isPlayerLockedRef.current && isCompletelyFullscreen) {
+      return;
+    }
 
     if (!isCompletelyFullscreen) {
       if (!preFullscreenStateRef.current?.active) {
@@ -6740,16 +6808,64 @@ export default function UnifiedPlayer({
 
   useEffect(() => {
     if (!isActive) return;
+
+    const isAllowedPinPadKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.altKey || e.metaKey) return false;
+      if (e.key >= "0" && e.key <= "9") return true;
+      if (/^(Digit|Numpad)[0-9]$/.test(e.code)) return true;
+      if (
+        e.key === "Backspace" ||
+        e.code === "Backspace" ||
+        e.key === "Enter" ||
+        e.code === "Enter" ||
+        e.code === "NumpadEnter"
+      ) {
+        return true;
+      }
+      return false;
+    };
+
+    const handleLockedSecondaryKeyEvent = (e: KeyboardEvent) => {
+      if (!isPlayerLockedRef.current) return;
+      if (showUnlockPinModalRef.current && isAllowedPinPadKey(e)) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (isPlayerLocked) {
-        if (e.key === "u" || e.key === "U") {
+      if (isPlayerLockedRef.current) {
+        if (showUnlockPinModalRef.current) {
+          // While unlock PIN keypad is open, allow ONLY digits / Backspace / Enter to reach LockPinModal.
+          // Everything else (including Escape, U, F11, Space, Tab, shortcuts) is strictly suppressed.
+          if (isAllowedPinPadKey(e)) {
+            return;
+          }
           e.preventDefault();
           e.stopPropagation();
-          triggerUnlockRequest();
+          e.stopImmediatePropagation();
+          return;
+        }
+
+        // Player locked & keypad hidden: ONLY plain 'U' opens unlock; every other key is suppressed.
+        if (
+          !e.ctrlKey &&
+          !e.altKey &&
+          !e.metaKey &&
+          (e.key === "u" || e.key === "U" || e.code === "KeyU")
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          if (!e.repeat) {
+            triggerUnlockRequestRef.current();
+          }
         } else {
-          // Strictly lock all other keyboard input
           e.preventDefault();
           e.stopPropagation();
+          e.stopImmediatePropagation();
         }
         return;
       }
@@ -6821,9 +6937,16 @@ export default function UnifiedPlayer({
         toggleFullscreen();
       }
     };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isActive, forceContinuousPlay, toggleFullscreen, exitCompleteFullscreen, isFullWindow, isFullViewport, isAdvancedZoomOpen, isAdvancedStudioOpen, isPicturePopoverOpen, isPlaying, handlePlayPauseToggle, stepFrame, handleSkip, isPlayerLocked, triggerUnlockRequest]);
+
+    window.addEventListener("keydown", handleKeyDown, true);
+    window.addEventListener("keyup", handleLockedSecondaryKeyEvent, true);
+    window.addEventListener("keypress", handleLockedSecondaryKeyEvent, true);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("keyup", handleLockedSecondaryKeyEvent, true);
+      window.removeEventListener("keypress", handleLockedSecondaryKeyEvent, true);
+    };
+  }, [isActive, forceContinuousPlay, toggleFullscreen, exitCompleteFullscreen, isFullWindow, isFullViewport, isAdvancedZoomOpen, isAdvancedStudioOpen, isPicturePopoverOpen, isPlaying, handlePlayPauseToggle, stepFrame, handleSkip, isPlayerLocked]);
 
   const hasActivePlayerMenu =
     isPicturePopoverOpen ||
@@ -7004,6 +7127,13 @@ export default function UnifiedPlayer({
     const onFullscreenChange = async () => {
       const active = await isFullscreenActive();
       setIsFullscreen(active);
+      if (!active && isPlayerLockedRef.current) {
+        // Keep full-window / full-viewport lock active so menus never appear while PIN-locked.
+        if (preFullscreenStateRef.current?.active && !fullscreenBlockedRef.current) {
+          void enterFullscreenNative();
+        }
+        return;
+      }
       if (!active && preFullscreenStateRef.current?.active && !fullscreenBlockedRef.current) {
         const saved = preFullscreenStateRef.current;
         preFullscreenStateRef.current = null;
@@ -16827,7 +16957,12 @@ export default function UnifiedPlayer({
         isOpen={showUnlockPinModal}
         mode="unlock"
         expectedPin={lockPin}
-        onClose={() => setShowUnlockPinModal(false)}
+        autoHideIdleMs={1000}
+        allowEscapeClose={false}
+        onClose={() => {
+          showUnlockPinModalRef.current = false;
+          setShowUnlockPinModal(false);
+        }}
         onUnlockSuccess={handleUnlockSuccess}
       />
     </div>

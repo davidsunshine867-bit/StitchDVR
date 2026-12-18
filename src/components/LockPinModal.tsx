@@ -1,19 +1,30 @@
-import React, { useState, useEffect, useCallback } from "react";
-import { Lock, LockOpen, Eye, EyeOff, Delete, X, ShieldAlert, KeyRound, Check } from "lucide-react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
+import { Lock, LockOpen, Eye, EyeOff, Delete, X, ShieldAlert, KeyRound } from "lucide-react";
 
 interface LockPinModalProps {
   isOpen: boolean;
   mode: "lock" | "unlock";
   expectedPin?: string;
+  autoHideIdleMs?: number;
+  allowEscapeClose?: boolean;
   onClose: () => void;
   onLockConfirm?: (pin: string) => void;
   onUnlockSuccess?: () => void;
 }
 
+const extractDigitFromKeyEvent = (e: KeyboardEvent): string | null => {
+  if (e.key >= "0" && e.key <= "9") return e.key;
+  if (/^Digit[0-9]$/.test(e.code)) return e.code.slice(5);
+  if (/^Numpad[0-9]$/.test(e.code)) return e.code.slice(6);
+  return null;
+};
+
 export const LockPinModal: React.FC<LockPinModalProps> = ({
   isOpen,
   mode,
   expectedPin = "",
+  autoHideIdleMs,
+  allowEscapeClose,
   onClose,
   onLockConfirm,
   onUnlockSuccess,
@@ -22,6 +33,25 @@ export const LockPinModal: React.FC<LockPinModalProps> = ({
   const [showPin, setShowPin] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isShaking, setIsShaking] = useState(false);
+  const inactivityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastMousePosRef = useRef<{ x: number; y: number } | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const canEscapeClose = allowEscapeClose ?? mode === "lock";
+
+  const resetAutoHideTimer = useCallback(() => {
+    if (inactivityTimerRef.current) {
+      clearTimeout(inactivityTimerRef.current);
+      inactivityTimerRef.current = null;
+    }
+    if (!isOpen || mode !== "unlock" || !autoHideIdleMs || autoHideIdleMs <= 0) {
+      return;
+    }
+    inactivityTimerRef.current = setTimeout(() => {
+      onCloseRef.current();
+    }, autoHideIdleMs);
+  }, [isOpen, mode, autoHideIdleMs]);
 
   useEffect(() => {
     if (isOpen) {
@@ -29,24 +59,66 @@ export const LockPinModal: React.FC<LockPinModalProps> = ({
       setShowPin(false);
       setErrorMsg(null);
       setIsShaking(false);
+      lastMousePosRef.current = null;
     }
   }, [isOpen, mode]);
 
-  const handleDigitClick = (digit: string) => {
-    if (pin.length >= 10) return;
-    setErrorMsg(null);
-    setPin((prev) => prev + digit);
-  };
+  useEffect(() => {
+    if (!isOpen || mode !== "unlock" || !autoHideIdleMs || autoHideIdleMs <= 0) {
+      if (inactivityTimerRef.current) {
+        clearTimeout(inactivityTimerRef.current);
+        inactivityTimerRef.current = null;
+      }
+      return;
+    }
 
-  const handleBackspace = () => {
+    resetAutoHideTimer();
+
+    const handleMouseActivity = (e: MouseEvent) => {
+      const prev = lastMousePosRef.current;
+      if (prev && prev.x === e.clientX && prev.y === e.clientY) {
+        return;
+      }
+      lastMousePosRef.current = { x: e.clientX, y: e.clientY };
+      resetAutoHideTimer();
+    };
+
+    const handlePointerDown = () => {
+      resetAutoHideTimer();
+    };
+
+    window.addEventListener("mousemove", handleMouseActivity, true);
+    window.addEventListener("pointermove", handleMouseActivity, true);
+    window.addEventListener("mousedown", handlePointerDown, true);
+
+    return () => {
+      window.removeEventListener("mousemove", handleMouseActivity, true);
+      window.removeEventListener("pointermove", handleMouseActivity, true);
+      window.removeEventListener("mousedown", handlePointerDown, true);
+      if (inactivityTimerRef.current) {
+        clearTimeout(inactivityTimerRef.current);
+        inactivityTimerRef.current = null;
+      }
+    };
+  }, [isOpen, mode, autoHideIdleMs, resetAutoHideTimer]);
+
+  const handleDigitClick = useCallback((digit: string) => {
+    resetAutoHideTimer();
+    setErrorMsg(null);
+    setPin((prev) => (prev.length >= 10 ? prev : prev + digit));
+  }, [resetAutoHideTimer]);
+
+  const handleBackspace = useCallback(() => {
+    resetAutoHideTimer();
     setErrorMsg(null);
     setPin((prev) => prev.slice(0, -1));
-  };
+  }, [resetAutoHideTimer]);
 
-  const handleClear = () => {
+  const handleClear = useCallback(() => {
+    resetAutoHideTimer();
     setErrorMsg(null);
     setPin("");
-  };
+  }, [resetAutoHideTimer]);
 
   const handleSubmit = useCallback(() => {
     if (mode === "lock") {
@@ -55,6 +127,7 @@ export const LockPinModal: React.FC<LockPinModalProps> = ({
       }
       onClose();
     } else {
+      resetAutoHideTimer();
       // Unlock mode
       if (pin === expectedPin) {
         if (onUnlockSuccess) {
@@ -68,34 +141,54 @@ export const LockPinModal: React.FC<LockPinModalProps> = ({
         setPin("");
       }
     }
-  }, [mode, pin, expectedPin, onLockConfirm, onUnlockSuccess, onClose]);
+  }, [mode, pin, expectedPin, onLockConfirm, onUnlockSuccess, onClose, resetAutoHideTimer]);
 
   useEffect(() => {
     if (!isOpen) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key >= "0" && e.key <= "9") {
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        if (mode === "unlock") {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+        }
+        return;
+      }
+
+      const digit = extractDigitFromKeyEvent(e);
+      if (digit !== null) {
         e.preventDefault();
         e.stopPropagation();
-        handleDigitClick(e.key);
-      } else if (e.key === "Backspace") {
+        e.stopImmediatePropagation();
+        handleDigitClick(digit);
+      } else if (e.key === "Backspace" || e.code === "Backspace") {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         handleBackspace();
-      } else if (e.key === "Escape") {
+      } else if (e.key === "Escape" || e.code === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        onClose();
-      } else if (e.key === "Enter") {
+        e.stopImmediatePropagation();
+        if (canEscapeClose) {
+          onClose();
+        }
+      } else if (e.key === "Enter" || e.code === "Enter" || e.code === "NumpadEnter") {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         handleSubmit();
+      } else if (mode === "unlock") {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
       }
     };
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, handleSubmit, pin]);
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [isOpen, mode, canEscapeClose, handleDigitClick, handleBackspace, handleSubmit, onClose]);
 
   if (!isOpen) return null;
 
@@ -166,10 +259,10 @@ export const LockPinModal: React.FC<LockPinModalProps> = ({
             <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 flex flex-col gap-1 text-xs text-amber-200/90">
               <div className="flex items-center gap-1.5 font-semibold text-amber-400">
                 <ShieldAlert className="w-4 h-4 shrink-0" />
-                <span>Note: Double-Click to Unlock</span>
+                <span>Player Lock Behavior</span>
               </div>
               <p className="text-[11px] text-zinc-300 leading-normal">
-                Double-click the Unlock button or double-press <kbd className="px-1 py-0.5 bg-black/50 border border-amber-500/40 rounded text-amber-300 font-mono text-[10px]">U</kbd> to unlock. No PIN is required if left blank.
+                Press <kbd className="px-1 py-0.5 bg-black/50 border border-amber-500/40 rounded text-amber-300 font-mono text-[10px]">U</kbd> (or hover the top-right corner) to unlock. Escape and all other keys stay disabled until unlocked. No PIN is required if left blank.
               </p>
             </div>
           )}
