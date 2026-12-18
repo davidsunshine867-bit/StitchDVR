@@ -195,7 +195,7 @@ import {
   loadSplitScreenState,
   saveSplitScreenState,
 } from "../videoAdjustments";
-import { WebGLVideoCanvas } from "./WebGLVideoCanvas";
+import { WebGLVideoCanvas, type WebGLPresenterStats } from "./WebGLVideoCanvas";
 import { PictureModePopover, AdvancedVideoStudio } from "./PictureModeControls";
 import {
   AdvancedZoomModal,
@@ -3274,6 +3274,63 @@ export default function UnifiedPlayer({
     lastSummary: null as string | null,
     lastWarnWallMs: 0,
   });
+  const isAnyFullscreenRef = useRef(false);
+  const webglPresenterStatsRef = useRef<WebGLPresenterStats | null>(null);
+  const watchdogCountersRef = useRef({
+    earlyDroopWakeups: 0,
+    hardReloadsSuppressed: 0,
+    hardReloadsExecuted: 0,
+    lastEarlyDroopWakeupMs: 0,
+    lastEarlyDroopWarnMs: 0,
+  });
+  const reloadGuardRef = useRef<{ activeUntilMs: number; targetTimeSec: number }>({
+    activeUntilMs: 0,
+    targetTimeSec: 0,
+  });
+  const transitionDiagRef = useRef<{
+    controlsHiddenSinceMs: number;
+    cursorHiddenSinceMs: number;
+    lastControlsHidden: boolean;
+    lastCursorHidden: boolean;
+    lastScrubMode: string;
+    lastAnyFs: boolean;
+    lastVis: string;
+    lastFocus: boolean;
+    lastPresenterActive: boolean;
+    lastMouseMoveWallMs: number;
+    lastSummary: string | null;
+  }>({
+    controlsHiddenSinceMs: 0,
+    cursorHiddenSinceMs: 0,
+    lastControlsHidden: false,
+    lastCursorHidden: false,
+    lastScrubMode: "",
+    lastAnyFs: false,
+    lastVis: typeof document !== "undefined" ? document.visibilityState : "unknown",
+    lastFocus:
+      typeof document !== "undefined" && typeof document.hasFocus === "function"
+        ? document.hasFocus()
+        : true,
+    lastPresenterActive: false,
+    lastMouseMoveWallMs: typeof performance !== "undefined" ? performance.now() : 0,
+    lastSummary: null,
+  });
+  const vfcRingRef = useRef<{
+    lastPresentedFrames: number | null;
+    lastMediaTime: number | null;
+    lastCallbackWallMs: number;
+    samples: Array<{
+      mediaTime: number;
+      intervalMs: number | null;
+      procMs: number | null;
+      presentDeltaMs: number | null;
+    }>;
+  }>({
+    lastPresentedFrames: null,
+    lastMediaTime: null,
+    lastCallbackWallMs: 0,
+    samples: [],
+  });
   const vfcMetricsRef = useRef<{
     supported: boolean;
     count: number;
@@ -3389,6 +3446,100 @@ export default function UnifiedPlayer({
     };
   }, [isPlaying, isActive]);
 
+  const getDisplayEnvSnapshot = useCallback(() => {
+    if (typeof window === "undefined") return null;
+    const scr = window.screen as any;
+    const mq = (query: string) => {
+      try {
+        return Boolean(window.matchMedia && window.matchMedia(query).matches);
+      } catch {
+        return false;
+      }
+    };
+    return {
+      screenW: Number(scr?.width) || 0,
+      screenH: Number(scr?.height) || 0,
+      colorDepth: Number(scr?.colorDepth) || 0,
+      isExtended: typeof scr?.isExtended === "boolean" ? scr.isExtended : null,
+      hdrDynamicRangeHigh: mq("(dynamic-range: high)"),
+      colorGamutP3: mq("(color-gamut: p3)"),
+      prefersReducedMotion: mq("(prefers-reduced-motion: reduce)"),
+    };
+  }, []);
+
+  const getVfcFrameStatsSnapshot = useCallback(() => {
+    const samples = vfcRingRef.current.samples;
+    if (!samples.length) return null;
+    const avg = (vals: number[]) =>
+      vals.length ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 100) / 100 : null;
+    const max = (vals: number[]) =>
+      vals.length ? Math.round(Math.max(...vals) * 100) / 100 : null;
+    const procVals = samples.map((s) => s.procMs).filter((v): v is number => v !== null && Number.isFinite(v));
+    const deltaVals = samples
+      .map((s) => s.presentDeltaMs)
+      .filter((v): v is number => v !== null && Number.isFinite(v));
+    const intVals = samples
+      .map((s) => s.intervalMs)
+      .filter((v): v is number => v !== null && Number.isFinite(v));
+    const recentSamples = samples
+      .slice(-8)
+      .map(
+        (s) =>
+          `t=${s.mediaTime.toFixed(2)}s dt=${s.intervalMs !== null ? s.intervalMs.toFixed(1) : "?"}ms proc=${s.procMs !== null ? s.procMs.toFixed(2) : "?"}ms pd=${s.presentDeltaMs !== null ? s.presentDeltaMs.toFixed(1) : "?"}ms`,
+      );
+    return {
+      sampleCount: samples.length,
+      avgProcMs: avg(procVals),
+      maxProcMs: max(procVals),
+      avgPresentDeltaMs: avg(deltaVals),
+      maxPresentDeltaMs: max(deltaVals),
+      avgIntervalMs: avg(intVals),
+      maxIntervalMs: max(intVals),
+      recentSamples,
+    };
+  }, []);
+
+  const getExpectedVideoFps = useCallback((video: VideoFile | null, el: HTMLVideoElement | null): number | null => {
+    if (video && typeof video.fps === "number" && Number.isFinite(video.fps) && video.fps > 1) {
+      return video.fps;
+    }
+    if (video) {
+      const det = getCachedMediaDetails(video);
+      if (det && typeof det.fps === "number" && Number.isFinite(det.fps) && det.fps > 1) {
+        return det.fps;
+      }
+    }
+    if (el) {
+      const detected = detectFpsFromVideoElement(el);
+      if (typeof detected === "number" && Number.isFinite(detected) && detected > 1) {
+        return detected;
+      }
+    }
+    return null;
+  }, []);
+
+  const pulseCompositorKeepalive = useCallback((_reason?: string) => {
+    const canvas = compositorKeepaliveRef.current;
+    if (!canvas) return;
+    const tickState = compositorTickRef.current;
+    tickState.flip = !tickState.flip;
+    tickState.flips += 1;
+    tickState.lastMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+    try {
+      const ctx = canvas.getContext("2d", { alpha: false });
+      if (ctx) {
+        // Alternate genuinely distinct 8-bit RGB values so Chromium/Viz commits a real GPU damage rect
+        ctx.fillStyle = tickState.flip ? "rgb(1,1,1)" : "rgb(3,3,3)";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+    } catch {
+      // ignore canvas context errors
+    }
+    canvas.style.transform = tickState.flip
+      ? "translate3d(1px, 1px, 0px)"
+      : "translate3d(0px, 0px, 0px)";
+  }, []);
+
   // Attach requestVideoFrameCallback tracer on the active video element to verify actual presented compositor frames
   useEffect(() => {
     const isPhotoItem = activeVideo ? isPhoto(activeVideo.file as unknown as File) : true;
@@ -3401,18 +3552,51 @@ export default function UnifiedPlayer({
     }
     vfcMetricsRef.current.supported = true;
     vfcMetricsRef.current.lastFrameWallMs = performance.now();
+    vfcRingRef.current.lastPresentedFrames = null;
+    vfcRingRef.current.lastMediaTime = null;
+    vfcRingRef.current.lastCallbackWallMs = performance.now();
+    vfcRingRef.current.samples = [];
     let cancelled = false;
     let handle = 0;
-    const onFrame = (nowTs: number) => {
+    const onFrame = (nowTs: number, metadata?: any) => {
       if (cancelled) return;
       const m = vfcMetricsRef.current;
       const now = nowTs || performance.now();
-      if (m.lastFrameWallMs > 0) {
-        const gap = now - m.lastFrameWallMs;
-        if (gap > m.maxGapMs) m.maxGapMs = gap;
-      }
+      const gap = m.lastFrameWallMs > 0 ? now - m.lastFrameWallMs : null;
+      if (gap !== null && gap > m.maxGapMs) m.maxGapMs = gap;
       m.lastFrameWallMs = now;
       m.count += 1;
+
+      const ring = vfcRingRef.current;
+      const mediaTime =
+        metadata && typeof metadata.mediaTime === "number" && Number.isFinite(metadata.mediaTime)
+          ? metadata.mediaTime
+          : Number.isFinite(el.currentTime)
+            ? el.currentTime
+            : 0;
+      const procMs =
+        metadata && typeof metadata.processingDuration === "number" && Number.isFinite(metadata.processingDuration)
+          ? metadata.processingDuration * 1000
+          : null;
+      const presentDeltaMs =
+        metadata &&
+        typeof metadata.expectedDisplayTime === "number" &&
+        typeof metadata.presentationTime === "number" &&
+        Number.isFinite(metadata.expectedDisplayTime) &&
+        Number.isFinite(metadata.presentationTime)
+          ? metadata.expectedDisplayTime - metadata.presentationTime
+          : null;
+      const intervalMs = ring.lastCallbackWallMs > 0 ? now - ring.lastCallbackWallMs : null;
+      ring.lastCallbackWallMs = now;
+      ring.lastMediaTime = mediaTime;
+      if (metadata && typeof metadata.presentedFrames === "number") {
+        ring.lastPresentedFrames = metadata.presentedFrames;
+      }
+      ring.samples.push({ mediaTime, intervalMs, procMs, presentDeltaMs });
+      if (ring.samples.length > 25) {
+        ring.samples.splice(0, ring.samples.length - 25);
+      }
+
       try {
         handle = anyEl.requestVideoFrameCallback(onFrame);
       } catch {
@@ -3439,7 +3623,6 @@ export default function UnifiedPlayer({
   // Anti-Throttle & Anti-Stall Keepalive Guard for Video Pipeline during Fullscreen / Minimal / Hidden Controls
   useEffect(() => {
     if (!isPlaying || !isActive) return;
-    let tick = false;
     const interval = setInterval(() => {
       const activeEl = activeVideoIndex === 1 ? videoRef1.current : videoRef2.current;
       if (!activeEl || !isPlayingRef.current) return;
@@ -3460,18 +3643,12 @@ export default function UnifiedPlayer({
         if (activeEl.playbackRate !== playbackRateRef.current) {
           activeEl.playbackRate = playbackRateRef.current;
         }
-        // Keep Chromium/WebView2 Viz/D3D11 swapchain presentation alive when controls & cursor are hidden
-        if (compositorKeepaliveRef.current) {
-          tick = !tick;
-          compositorKeepaliveRef.current.style.transform = tick
-            ? "translate3d(1px, 0px, 0px)"
-            : "translate3d(0px, 0px, 0px)";
-          compositorKeepaliveRef.current.style.opacity = tick ? "0.96" : "0.92";
-        }
+        // Keep Chromium/WebView2 Viz/D3D11 swapchain committing a genuine damage rect when controls & cursor are hidden
+        pulseCompositorKeepalive("interval-guard");
       }
     }, 350);
     return () => clearInterval(interval);
-  }, [isPlaying, isActive, activeVideoIndex]);
+  }, [isPlaying, isActive, activeVideoIndex, pulseCompositorKeepalive]);
 
   useEffect(() => {
     safeLocalStorage.setItem("stitch_dvr_full_viewport", String(isFullViewport));
@@ -7111,13 +7288,81 @@ export default function UnifiedPlayer({
 
   shouldAutoHideControlsRef.current = shouldAutoHideControls;
   shouldHideCursorRef.current = shouldHideCursor;
+  isAnyFullscreenRef.current = isAnyFullscreen;
 
   useEffect(() => {
     if (typeof document === "undefined") return;
     document.documentElement.classList.remove("stitch-fullscreen-cursor-none");
   }, []);
 
+  useEffect(() => {
+    const logTransition = (trigger: string) => {
+      const now = performance.now();
+      const td = transitionDiagRef.current;
+      const curVis = typeof document !== "undefined" ? document.visibilityState : "unknown";
+      const curFocus =
+        typeof document !== "undefined" && typeof document.hasFocus === "function"
+          ? document.hasFocus()
+          : true;
+      const curPresenterActive = Boolean(webglPresenterStatsRef.current?.active);
+      const changes: string[] = [];
+
+      if (shouldAutoHideControls !== td.lastControlsHidden) {
+        changes.push(`controlsHidden:${td.lastControlsHidden}->${shouldAutoHideControls}`);
+        td.controlsHiddenSinceMs = shouldAutoHideControls ? now : 0;
+        td.lastControlsHidden = shouldAutoHideControls;
+      }
+      if (shouldHideCursor !== td.lastCursorHidden) {
+        changes.push(`cursorHidden:${td.lastCursorHidden}->${shouldHideCursor}`);
+        td.cursorHiddenSinceMs = shouldHideCursor ? now : 0;
+        td.lastCursorHidden = shouldHideCursor;
+      }
+      if (scrubBarMode !== td.lastScrubMode) {
+        changes.push(`scrubMode:${td.lastScrubMode || "init"}->${scrubBarMode}`);
+        td.lastScrubMode = scrubBarMode;
+      }
+      if (isAnyFullscreen !== td.lastAnyFs) {
+        changes.push(`anyFS:${td.lastAnyFs}->${isAnyFullscreen}`);
+        td.lastAnyFs = isAnyFullscreen;
+      }
+      if (curVis !== td.lastVis) {
+        changes.push(`vis:${td.lastVis}->${curVis}`);
+        td.lastVis = curVis;
+      }
+      if (curFocus !== td.lastFocus) {
+        changes.push(`focus:${td.lastFocus}->${curFocus}`);
+        td.lastFocus = curFocus;
+      }
+      if (curPresenterActive !== td.lastPresenterActive) {
+        changes.push(`wglPresenter:${td.lastPresenterActive}->${curPresenterActive}`);
+        td.lastPresenterActive = curPresenterActive;
+      }
+
+      if (changes.length > 0) {
+        const lastMouseAgo =
+          td.lastMouseMoveWallMs > 0 ? Math.round(now - td.lastMouseMoveWallMs) : -1;
+        const summary = `[STATE-TRANSITION:${trigger}] ${changes.join(", ")} | lastMouseAgo=${lastMouseAgo}ms, isPlaying=${isPlayingRef.current}, keepaliveFlips=${compositorTickRef.current.flips}`;
+        td.lastSummary = summary;
+        reportAdvancedDiagnostic("INFO", "PLAYER", summary);
+      }
+    };
+
+    logTransition("effect");
+    const onVis = () => logTransition("visibilitychange");
+    const onFocus = () => logTransition("focus");
+    const onBlur = () => logTransition("blur");
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [shouldAutoHideControls, shouldHideCursor, scrubBarMode, isAnyFullscreen]);
+
   const registerPlayerActivity = useCallback(() => {
+    transitionDiagRef.current.lastMouseMoveWallMs = performance.now();
     if (isPlayerLocked) {
       setIsMouseMovingFullscreen(true);
       return;
@@ -7212,6 +7457,7 @@ export default function UnifiedPlayer({
           return;
         }
         lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
+        transitionDiagRef.current.lastMouseMoveWallMs = performance.now();
 
         if (performance.now() < suppressNextActivityRevealUntilRef.current) {
           const origin = suppressMoveOriginRef.current;
@@ -8688,14 +8934,26 @@ export default function UnifiedPlayer({
     }
     let totalFrames: number | null = null;
     let droppedFrames: number | null = null;
+    let corruptedFrames: number | null = null;
     try {
       if (typeof el.getVideoPlaybackQuality === "function") {
         const q = el.getVideoPlaybackQuality();
         totalFrames = q?.totalVideoFrames ?? null;
         droppedFrames = q?.droppedVideoFrames ?? null;
+        corruptedFrames = (q as any)?.corruptedVideoFrames ?? null;
       }
     } catch {
       // ignore
+    }
+    let srcProtocol: string | null = null;
+    try {
+      const rawSrc = el.currentSrc || el.src || "";
+      if (rawSrc) {
+        const match = /^([a-zA-Z0-9+.-]+):/.exec(rawSrc);
+        srcProtocol = match ? `${match[1]}:` : "relative";
+      }
+    } catch {
+      srcProtocol = null;
     }
     return {
       videoId: el.dataset.videoId || null,
@@ -8708,13 +8966,25 @@ export default function UnifiedPlayer({
       bufferedRanges: rangeParts.length > 0 ? rangeParts.join(",") : "empty",
       totalFrames,
       droppedFrames,
+      corruptedFrames,
       playbackRate: el.playbackRate,
+      videoWidth: el.videoWidth || null,
+      videoHeight: el.videoHeight || null,
+      muted: el.muted,
+      volume: Number.isFinite(el.volume) ? Math.round(el.volume * 100) / 100 : null,
+      srcProtocol,
+      mediaErrorCode: el.error ? el.error.code : null,
     };
   }, []);
 
   useEffect(() => {
     registerPlayerPlaybackDiagnosticsProvider((): PlayerPlaybackDiagnosticsSnapshot => {
+      const now = performance.now();
       const curActive = activeVideoRef.current;
+      const activeEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
+      const td = transitionDiagRef.current;
+      const wp = webglPresenterStatsRef.current;
+      const wc = watchdogCountersRef.current;
       return {
         activeVideoIndex: activeVideoIndexRef.current,
         activeClipName: curActive?.name || null,
@@ -8733,18 +9003,59 @@ export default function UnifiedPlayer({
         dropBurstCountSession: playbackAnomalyStatsRef.current.dropBursts,
         lastAnomalySummary: playbackAnomalyStatsRef.current.lastSummary,
         compositorKeepaliveActive: Boolean(compositorKeepaliveRef.current),
+        compositorKeepaliveType: compositorKeepaliveRef.current ? "canvas4x4-rgb-flip" : "none",
+        compositorKeepaliveFlips: compositorTickRef.current.flips,
+        earlyDroopWakeups: wc.earlyDroopWakeups,
+        hardReloadsSuppressed: wc.hardReloadsSuppressed,
+        hardReloadsExecuted: wc.hardReloadsExecuted,
+        controlsHiddenForMs:
+          shouldAutoHideControlsRef.current && td.controlsHiddenSinceMs > 0
+            ? Math.round(now - td.controlsHiddenSinceMs)
+            : 0,
+        cursorHiddenForMs:
+          shouldHideCursorRef.current && td.cursorHiddenSinceMs > 0
+            ? Math.round(now - td.cursorHiddenSinceMs)
+            : 0,
+        lastMouseMoveAgoMs:
+          td.lastMouseMoveWallMs > 0 ? Math.round(now - td.lastMouseMoveWallMs) : -1,
+        lastTransitionSummary: td.lastSummary,
+        expectedVideoFps: getExpectedVideoFps(curActive, activeEl),
         viewportSize: {
           w: typeof window !== "undefined" ? window.innerWidth : 0,
           h: typeof window !== "undefined" ? window.innerHeight : 0,
-          dpr: typeof window !== "undefined" ? (window.devicePixelRatio || 1) : 1,
+          dpr: typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1,
+          outerW: typeof window !== "undefined" ? window.outerWidth : 0,
+          outerH: typeof window !== "undefined" ? window.outerHeight : 0,
         },
+        displayEnv: getDisplayEnvSnapshot(),
+        webglPresenter: wp
+          ? {
+              active: wp.active,
+              passthroughOnly: wp.passthroughOnly,
+              surfaceBypassed: wp.surfaceBypassed,
+              bypassReason: wp.bypassReason,
+              texUploads: wp.texUploads,
+              vfcCallbacks: wp.vfcCallbacks,
+              rafDraws: wp.rafDraws,
+              contextLostCount: wp.contextLostCount,
+              lastUploadAgoMs:
+                wp.lastUploadPerfMs > 0 ? Math.round(now - wp.lastUploadPerfMs) : null,
+            }
+          : null,
+        vfcFrameStats: getVfcFrameStatsSnapshot(),
         liveMetrics: playbackTelemetryRef.current.lastLiveMetrics,
         video1: describeVideoElementMetrics(videoRef1.current),
         video2: describeVideoElementMetrics(videoRef2.current),
       };
     });
     return () => registerPlayerPlaybackDiagnosticsProvider(null);
-  }, [describeVideoElementMetrics, isAnyFullscreen]);
+  }, [
+    describeVideoElementMetrics,
+    getDisplayEnvSnapshot,
+    getExpectedVideoFps,
+    getVfcFrameStatsSnapshot,
+    isAnyFullscreen,
+  ]);
 
   const lastSuspendLogAtRef = useRef<{ 1: number; 2: number }>({ 1: 0, 2: 0 });
   const handleMediaLifecycleEvent = useCallback(
@@ -8766,6 +9077,16 @@ export default function UnifiedPlayer({
       const m = describeVideoElementMetrics(el);
       const vis = typeof document !== "undefined" ? document.visibilityState : "unknown";
       const focused = typeof document !== "undefined" && typeof document.hasFocus === "function" ? document.hasFocus() : true;
+      const td = transitionDiagRef.current;
+      const wp = webglPresenterStatsRef.current;
+      const controlsHiddenFor =
+        shouldAutoHideControlsRef.current && td.controlsHiddenSinceMs > 0
+          ? Math.round(now - td.controlsHiddenSinceMs)
+          : 0;
+      const cursorHiddenFor =
+        shouldHideCursorRef.current && td.cursorHiddenSinceMs > 0
+          ? Math.round(now - td.cursorHiddenSinceMs)
+          : 0;
       const level = (eventName === "stalled" || eventName === "waiting") && isElActive && isPlayingRef.current
         ? "WARN"
         : "INFO";
@@ -8774,7 +9095,7 @@ export default function UnifiedPlayer({
         reportAdvancedDiagnostic(
           level,
           "BUFFER",
-          `[MEDIA-EVENT:${eventName.toUpperCase()}] videoRef${index} (${isElActive ? "ACTIVE" : "inactive"}, id=${m?.videoId}): t=${m?.currentTime?.toFixed(2)}s, paused=${m?.paused}, ready=${m?.readyState}, net=${m?.networkState}, bufAhead=${m?.bufferedAheadSec?.toFixed(2)}s, ranges=${m?.bufferedRanges}, frames=${m?.totalFrames}/${m?.droppedFrames}, vis=${vis}, focus=${focused}, controlsHidden=${shouldAutoHideControlsRef.current}, cursorHidden=${shouldHideCursorRef.current}`,
+          `[MEDIA-EVENT:${eventName.toUpperCase()}] videoRef${index} (${isElActive ? "ACTIVE" : "inactive"}, id=${m?.videoId}): t=${m?.currentTime?.toFixed(2)}s, paused=${m?.paused}, ready=${m?.readyState}, net=${m?.networkState}, err=${m?.mediaErrorCode ?? "none"}, bufAhead=${m?.bufferedAheadSec?.toFixed(2)}s, ranges=${m?.bufferedRanges}, frames=${m?.totalFrames}/${m?.droppedFrames}/corrupt=${m?.corruptedFrames ?? "?"}, src=${m?.srcProtocol ?? "?"}, vis=${vis}, focus=${focused}, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), wgl=${wp ? `${wp.active ? "on" : "off"}${wp.passthroughOnly ? ":pass" : ""}${wp.surfaceBypassed ? ":bypass" : ""}` : "n/a"}, keepaliveFlips=${compositorTickRef.current.flips}`,
         );
       }
 
@@ -9237,8 +9558,8 @@ export default function UnifiedPlayer({
   const lastDiagActiveIdRef = useRef<string | null>(null);
   const lastDiagTimestampRef = useRef<number>(0);
   const lastPlayRetryTimeRef = useRef<number>(0);
-  const compositorKeepaliveRef = useRef<HTMLDivElement | null>(null);
-  const compositorTickRef = useRef<{ lastMs: number; flip: boolean }>({ lastMs: 0, flip: false });
+  const compositorKeepaliveRef = useRef<HTMLCanvasElement | null>(null);
+  const compositorTickRef = useRef<{ lastMs: number; flip: boolean; flips: number }>({ lastMs: 0, flip: false, flips: 0 });
   const watchdogBypassPauseUntilRef = useRef<number>(0);
   const playbackWatchdogRef = useRef<{
     videoId: string | null;
@@ -9698,8 +10019,14 @@ export default function UnifiedPlayer({
           lastDiagActiveIdRef.current = curActiveVideo.id;
         }
 
-        // 2. Detect unexpected backward jump or revert in playhead
-        if (lastDiagTimestampRef.current > 0 && curTs < lastDiagTimestampRef.current - 500 && lastManualScrubTimeRef.current === null && scrubStateRef.current === null) {
+        // 2. Detect unexpected backward jump or revert in playhead (ignore genuine hard-reload recovery guard window)
+        if (
+          lastDiagTimestampRef.current > 0 &&
+          curTs < lastDiagTimestampRef.current - 500 &&
+          lastManualScrubTimeRef.current === null &&
+          scrubStateRef.current === null &&
+          now >= reloadGuardRef.current.activeUntilMs
+        ) {
           reportAdvancedDiagnostic("WARN", "JUMP", `[PLAYBACK-REVERT-DETECTED] Playhead jumped backward by ${Math.round(lastDiagTimestampRef.current - curTs)}ms! From ${new Date(lastDiagTimestampRef.current).toLocaleTimeString()} -> ${new Date(curTs).toLocaleTimeString()}. Active item: "${curActiveVideo?.name}" (${curActiveVideo?.id}). Video1 time: ${videoRef1.current?.currentTime?.toFixed(2)}s, Video2 time: ${videoRef2.current?.currentTime?.toFixed(2)}s, ActiveIndex: ${curActiveVideoIndex}`);
         }
         lastDiagTimestampRef.current = curTs;
@@ -9786,6 +10113,52 @@ export default function UnifiedPlayer({
           };
 
           const settledPlayback = tm.playbackStartedWallMs > 0 && now - tm.playbackStartedWallMs >= 1500;
+          const expectedFpsNow = getExpectedVideoFps(curActiveVideo ?? null, activeRawEl ?? null);
+          const wc = watchdogCountersRef.current;
+          const td = transitionDiagRef.current;
+          const wp = webglPresenterStatsRef.current;
+          const controlsHiddenFor =
+            shouldAutoHideControlsRef.current && td.controlsHiddenSinceMs > 0
+              ? Math.round(now - td.controlsHiddenSinceMs)
+              : 0;
+          const cursorHiddenFor =
+            shouldHideCursorRef.current && td.cursorHiddenSinceMs > 0
+              ? Math.round(now - td.cursorHiddenSinceMs)
+              : 0;
+          const lastMouseAgo =
+            td.lastMouseMoveWallMs > 0 ? Math.round(now - td.lastMouseMoveWallMs) : -1;
+
+          // Early Frame-Delivery Droop Guard: catch D3D11/DComp cadence decay BEFORE readyState collapses to 2
+          if (
+            isVideoPlayingNow &&
+            settledPlayback &&
+            activeRawEl &&
+            activeMetrics &&
+            !activeRawEl.seeking &&
+            !pendingJumpRef.current &&
+            (activeMetrics.bufferedAheadSec ?? 0) > 2.0 &&
+            (speedRatio === null || speedRatio >= 0.85)
+          ) {
+            const fpsDroop =
+              expectedFpsNow !== null &&
+              decodedFps !== null &&
+              decodedFps < expectedFpsNow * 0.72;
+            const vfcGapDroop = vfcMaxGapMs !== null && vfcMaxGapMs >= 180;
+            if ((fpsDroop || vfcGapDroop) && now - wc.lastEarlyDroopWakeupMs >= 900) {
+              wc.lastEarlyDroopWakeupMs = now;
+              wc.earlyDroopWakeups += 1;
+              pulseCompositorKeepalive("early-droop");
+              if (now - wc.lastEarlyDroopWarnMs >= 3000) {
+                wc.lastEarlyDroopWarnMs = now;
+                reportAdvancedDiagnostic(
+                  "WARN",
+                  "PERF",
+                  `[EARLY-DROOP-GUARD] "${curActiveVideo?.name}" t=${activeMetrics.currentTime?.toFixed(2)}s | decFps=${decodedFps ?? "?"} (expected=${expectedFpsNow ?? "?"}), vfcGap=${vfcMaxGapMs ?? "?"}ms, buf=${activeMetrics.bufferedAheadSec?.toFixed(2)}s, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), wgl=${wp ? `${wp.active ? "on" : "off"}${wp.passthroughOnly ? ":pass" : ""}` : "n/a"}, wakeups=${wc.earlyDroopWakeups}`,
+                );
+              }
+            }
+          }
+
           const anom = playbackAnomalyStatsRef.current;
           if (
             isVideoPlayingNow &&
@@ -9817,7 +10190,8 @@ export default function UnifiedPlayer({
               const vis = typeof document !== "undefined" ? document.visibilityState : "?";
               const focus = typeof document !== "undefined" && typeof document.hasFocus === "function" ? document.hasFocus() : true;
               const winDim = typeof window !== "undefined" ? `${window.innerWidth}x${window.innerHeight}@${(window.devicePixelRatio || 1).toFixed(2)}` : "?";
-              const detailStr = `[PLAYBACK-ANOMALY:${kinds}] "${curActiveVideo?.name}" t=${activeMetrics?.currentTime?.toFixed(2)}s | ratio=${speedRatio?.toFixed(2) ?? "?"}x, decFps=${decodedFps ?? "?"}, drop+=${droppedPerSec ?? "?"}, vfc=${vfcFps ?? "?"}fps(gap=${vfcMaxGapMs ?? "?"}ms), raf=${rafFps}Hz(gap=${rafMaxGapMs}ms) | ready=${activeRawEl.readyState}, net=${activeRawEl.networkState}, buf=${activeMetrics?.bufferedAheadSec?.toFixed(2)}s(d=${bufDeltaSec ?? "?"}s) | queues(vid=${resSnap.videoThumbQueueLen}/act=${resSnap.activeVideoThumbDecoders}, pho=${resSnap.photoThumbQueueLen}/act=${resSnap.activePhotoThumbDecoders}, fs=${resSnap.filmstripQueueLen}/act=${resSnap.activeFilmstripWorkers}) | fsPrio=${isFullscreenPriorityRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}, cursorHidden=${shouldHideCursorRef.current}, keepalive=${compositorKeepaliveRef.current ? "z19" : "none"}, vis=${vis}, focus=${focus}, win=${winDim}`;
+              const vfcStatsNow = getVfcFrameStatsSnapshot();
+              const detailStr = `[PLAYBACK-ANOMALY:${kinds}] "${curActiveVideo?.name}" t=${activeMetrics?.currentTime?.toFixed(2)}s | ratio=${speedRatio?.toFixed(2) ?? "?"}x, decFps=${decodedFps ?? "?"}(exp=${expectedFpsNow ?? "?"}), drop+=${droppedPerSec ?? "?"}, vfc=${vfcFps ?? "?"}fps(gap=${vfcMaxGapMs ?? "?"}ms,procAvg=${vfcStatsNow?.avgProcMs ?? "?"}ms), raf=${rafFps}Hz(gap=${rafMaxGapMs}ms) | ready=${activeRawEl.readyState}, net=${activeRawEl.networkState}, buf=${activeMetrics?.bufferedAheadSec?.toFixed(2)}s(d=${bufDeltaSec ?? "?"}s) | queues(vid=${resSnap.videoThumbQueueLen}/act=${resSnap.activeVideoThumbDecoders}, pho=${resSnap.photoThumbQueueLen}/act=${resSnap.activePhotoThumbDecoders}, fs=${resSnap.filmstripQueueLen}/act=${resSnap.activeFilmstripWorkers}) | fsPrio=${isFullscreenPriorityRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), lastMouseAgo=${lastMouseAgo}ms, keepalive=${compositorKeepaliveRef.current ? `canvas4x4(flips=${compositorTickRef.current.flips})` : "none"}, wgl=${wp ? `${wp.active ? "on" : "off"}${wp.passthroughOnly ? ":pass" : ""}${wp.surfaceBypassed ? `:bypass(${wp.bypassReason || "?"})` : ""}:up=${wp.texUploads}/lost=${wp.contextLostCount}` : "n/a"}, droopWakeups=${wc.earlyDroopWakeups}, reloadsSup=${wc.hardReloadsSuppressed}/Exec=${wc.hardReloadsExecuted}, vis=${vis}, focus=${focus}, win=${winDim}`;
               anom.lastSummary = detailStr;
               reportDiagnostic("WARN", "PERF", detailStr);
             }
@@ -9834,10 +10208,11 @@ export default function UnifiedPlayer({
             const vis = typeof document !== "undefined" ? document.visibilityState : "?";
             const focus = typeof document !== "undefined" && typeof document.hasFocus === "function" ? document.hasFocus() : true;
             const pwr = getCachedPlaybackPowerPriorityStatus();
+            const vfcStatsNow = getVfcFrameStatsSnapshot();
             reportAdvancedDiagnostic(
               "INFO",
               "PLAYER",
-              `[PLAYBACK-TICK] Playhead: ${new Date(curTs).toLocaleTimeString()} (${curTs}ms). Active: "${curActiveVideo?.name}" (${curActiveVideo?.id}, isPhoto=${curActiveVideo ? isPhoto(curActiveVideo.file as any) : false}, dur=${curActiveVideo?.duration}s). Video1: [id=${el1?.dataset.videoId}, time=${el1?.currentTime?.toFixed(2)}s, paused=${el1?.paused}, state=${el1?.readyState}, net=${el1?.networkState}, buf=${m1?.bufferedAheadSec?.toFixed(2)}s, q=${m1?.totalFrames}/${m1?.droppedFrames}]. Video2: [id=${el2?.dataset.videoId}, time=${el2?.currentTime?.toFixed(2)}s, paused=${el2?.paused}, state=${el2?.readyState}, net=${el2?.networkState}, buf=${m2?.bufferedAheadSec?.toFixed(2)}s, q=${m2?.totalFrames}/${m2?.droppedFrames}]. ActiveIndex=${curActiveVideoIndex} | raf=${rafFps}Hz(gap=${rafMaxGapMs}ms), vfc=${vfcFps ?? "?"}fps, dec=${decodedFps ?? "?"}fps, drop+=${droppedPerSec ?? "?"}, ratio=${speedRatio?.toFixed(2) ?? "?"}x | vis=${vis}, focus=${focus}, fsPrio=${isFullscreenPriorityRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}, cursorHidden=${shouldHideCursorRef.current}, keepalive=${compositorKeepaliveRef.current ? "z19" : "none"}${pwr ? `, winPrio=${pwr.priorityClass}/ecoOff=${pwr.ecoQosDisabled}` : ""}`,
+              `[PLAYBACK-TICK] Playhead: ${new Date(curTs).toLocaleTimeString()} (${curTs}ms). Active: "${curActiveVideo?.name}" (${curActiveVideo?.id}, isPhoto=${curActiveVideo ? isPhoto(curActiveVideo.file as any) : false}, dur=${curActiveVideo?.duration}s). Video1: [id=${el1?.dataset.videoId}, time=${el1?.currentTime?.toFixed(2)}s, paused=${el1?.paused}, state=${el1?.readyState}, net=${el1?.networkState}, buf=${m1?.bufferedAheadSec?.toFixed(2)}s, q=${m1?.totalFrames}/${m1?.droppedFrames}]. Video2: [id=${el2?.dataset.videoId}, time=${el2?.currentTime?.toFixed(2)}s, paused=${el2?.paused}, state=${el2?.readyState}, net=${el2?.networkState}, buf=${m2?.bufferedAheadSec?.toFixed(2)}s, q=${m2?.totalFrames}/${m2?.droppedFrames}]. ActiveIndex=${curActiveVideoIndex} | raf=${rafFps}Hz(gap=${rafMaxGapMs}ms), vfc=${vfcFps ?? "?"}fps(procAvg=${vfcStatsNow?.avgProcMs ?? "?"}ms), dec=${decodedFps ?? "?"}fps(exp=${expectedFpsNow ?? "?"}), drop+=${droppedPerSec ?? "?"}, ratio=${speedRatio?.toFixed(2) ?? "?"}x | vis=${vis}, focus=${focus}, fsPrio=${isFullscreenPriorityRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), lastMouseAgo=${lastMouseAgo}ms, keepalive=${compositorKeepaliveRef.current ? `canvas4x4(flips=${compositorTickRef.current.flips})` : "none"}, wgl=${wp ? `${wp.active ? "on" : "off"}${wp.passthroughOnly ? ":pass" : ""}${wp.surfaceBypassed ? ":bypass" : ""}:up=${wp.texUploads}` : "n/a"}, droopWakeups=${wc.earlyDroopWakeups}, reloadsSup=${wc.hardReloadsSuppressed}/Exec=${wc.hardReloadsExecuted}${pwr ? `, winPrio=${pwr.priorityClass}/ecoOff=${pwr.ecoQosDisabled}` : ""}`,
             );
           }
       }
@@ -9945,7 +10320,7 @@ export default function UnifiedPlayer({
           }
         }
 
-        // Maintain subtle GPU compositor liveness in RAF when fullscreen or controls/cursor are hidden
+        // Maintain genuine GPU compositor damage rect in rAF when fullscreen or controls/cursor are hidden
         if (
           !isPhotoMode &&
           curActiveVideo &&
@@ -9955,12 +10330,7 @@ export default function UnifiedPlayer({
           compositorKeepaliveRef.current &&
           now - compositorTickRef.current.lastMs >= 120
         ) {
-          compositorTickRef.current.lastMs = now;
-          compositorTickRef.current.flip = !compositorTickRef.current.flip;
-          compositorKeepaliveRef.current.style.transform = compositorTickRef.current.flip
-            ? "translate3d(1px, 0px, 0px)"
-            : "translate3d(0px, 0px, 0px)";
-          compositorKeepaliveRef.current.style.opacity = compositorTickRef.current.flip ? "0.96" : "0.92";
+          pulseCompositorKeepalive("raf");
         }
 
         if (
@@ -10095,14 +10465,8 @@ export default function UnifiedPlayer({
                   activeEl.playbackRate = playbackRateRef.current;
 
                   if (attempt === 1 && !activeEl.seeking) {
-                    // Non-destructive wakeup: keep decoded buffer queue intact (NO pause() flush) & poke compositor layer
-                    if (compositorKeepaliveRef.current) {
-                      compositorTickRef.current.flip = !compositorTickRef.current.flip;
-                      compositorKeepaliveRef.current.style.transform = compositorTickRef.current.flip
-                        ? "translate3d(1px, 0px, 0px)"
-                        : "translate3d(0px, 0px, 0px)";
-                      compositorKeepaliveRef.current.style.opacity = compositorTickRef.current.flip ? "0.96" : "0.92";
-                    }
+                    // Non-destructive wakeup: keep decoded buffer queue intact (NO pause() flush) & commit real compositor damage rect
+                    pulseCompositorKeepalive("stall-attempt-1");
                     activeEl.play().catch(() => {});
                   } else if (attempt === 2 && stallDurationMs < 5500) {
                     // Keyframe/GOP-tolerant nudge forward; track target so next tick does not reset attempt counter
@@ -10118,40 +10482,70 @@ export default function UnifiedPlayer({
                     }
                     activeEl.play().catch(() => {});
                   } else if (stallDurationMs >= 5500 || attempt >= 3) {
-                    // Hard stream re-open at exact timestamp when byte-range pipeline or seeking is wedged
-                    const reloadUrl = activeEl.currentSrc || activeEl.src;
-                    if (reloadUrl) {
-                      pendingVideoSeekRef.current = {
-                        videoId: curActiveVideo.id,
-                        targetTime: mediaT,
-                        reqId: Date.now() + Math.random(),
-                        autoPlay: true,
-                        applied: false,
-                      };
-                      lastJumpTimeRef.current = now;
-                      const targetVidId = curActiveVideo.id;
-                      activeEl.addEventListener(
-                        "loadedmetadata",
-                        () => {
-                          if (activeEl.dataset.videoId !== targetVidId) return;
-                          if (mediaT > 0.05 && Number.isFinite(activeEl.duration) && mediaT < activeEl.duration) {
-                            activeEl.currentTime = mediaT;
-                          }
-                          activeEl.playbackRate = playbackRateRef.current;
-                          if (isPlayingRef.current) {
-                            activeEl.play().catch(() => {});
-                          }
-                        },
-                        { once: true },
+                    // Only execute a destructive src reload when the buffer/network is truly dead or wedged >=12s
+                    const bufAheadNow = m?.bufferedAheadSec ?? 0;
+                    const trulyWedged =
+                      bufAheadNow < 0.5 ||
+                      activeEl.networkState === 3 ||
+                      Boolean(activeEl.error) ||
+                      stallDurationMs >= 12000;
+                    if (!trulyWedged) {
+                      watchdogCountersRef.current.hardReloadsSuppressed += 1;
+                      pulseCompositorKeepalive("reload-suppressed");
+                      reportAdvancedDiagnostic(
+                        "WARN",
+                        "BUFFER",
+                        `[STALL-HARD-RELOAD-SUPPRESSED] "${curActiveVideo.name}" kept ${bufAheadNow.toFixed(2)}s buffer intact at ${mediaT.toFixed(2)}s (stalledFor=${Math.round(stallDurationMs)}ms, net=${activeEl.networkState}, suppressed=${watchdogCountersRef.current.hardReloadsSuppressed}).`,
                       );
-                      activeEl.src = reloadUrl;
-                      activeEl.load();
-                      wd.stallStartWallMs = 0;
-                      wd.lastProgressWallMs = now;
-                      wd.seekingStartWallMs = 0;
-                      wd.recoveryAttempts = 0;
-                      wd.pendingRecoverySeekTarget = null;
-                      wd.recoverySeekIssuedWallMs = 0;
+                      if (!activeEl.seeking && activeEl.readyState >= 1) {
+                        try {
+                          const nudgeTarget = Math.min(activeEl.duration - 0.05, Math.max(0, mediaT + 0.15));
+                          wd.pendingRecoverySeekTarget = nudgeTarget;
+                          wd.recoverySeekIssuedWallMs = now;
+                          activeEl.currentTime = nudgeTarget;
+                        } catch {
+                          // ignore seek errors
+                        }
+                      }
+                      activeEl.play().catch(() => {});
+                    } else {
+                      // Hard stream re-open at exact timestamp when byte-range pipeline or seeking is genuinely dead
+                      const reloadUrl = activeEl.currentSrc || activeEl.src;
+                      if (reloadUrl) {
+                        watchdogCountersRef.current.hardReloadsExecuted += 1;
+                        reloadGuardRef.current = { activeUntilMs: now + 3000, targetTimeSec: mediaT };
+                        pendingVideoSeekRef.current = {
+                          videoId: curActiveVideo.id,
+                          targetTime: mediaT,
+                          reqId: Date.now() + Math.random(),
+                          autoPlay: true,
+                          applied: false,
+                        };
+                        lastJumpTimeRef.current = now;
+                        const targetVidId = curActiveVideo.id;
+                        activeEl.addEventListener(
+                          "loadedmetadata",
+                          () => {
+                            if (activeEl.dataset.videoId !== targetVidId) return;
+                            if (mediaT > 0.05 && Number.isFinite(activeEl.duration) && mediaT < activeEl.duration) {
+                              activeEl.currentTime = mediaT;
+                            }
+                            activeEl.playbackRate = playbackRateRef.current;
+                            if (isPlayingRef.current) {
+                              activeEl.play().catch(() => {});
+                            }
+                          },
+                          { once: true },
+                        );
+                        activeEl.src = reloadUrl;
+                        activeEl.load();
+                        wd.stallStartWallMs = 0;
+                        wd.lastProgressWallMs = now;
+                        wd.seekingStartWallMs = 0;
+                        wd.recoveryAttempts = 0;
+                        wd.pendingRecoverySeekTarget = null;
+                        wd.recoverySeekIssuedWallMs = 0;
+                      }
                     }
                   }
                 }
@@ -12147,10 +12541,10 @@ export default function UnifiedPlayer({
                   ref={assignVideoRef1}
                   className={`absolute inset-0 w-full h-full object-contain select-none ${hasAnyZoomModification ? "cursor-move" : "cursor-grab active:cursor-grabbing"} ${codecWarning ? "opacity-0" : ""}`}
                   style={{
-                    transform: mediaTransform,
+                    transform: mediaTransform || "translateZ(0)",
                     clipPath: activeClipPath,
-                    willChange: hasVideoVisualTransform && isPlaying ? "transform" : undefined,
-                    backfaceVisibility: hasVideoVisualTransform ? "hidden" : undefined,
+                    willChange: isPlaying ? "transform" : undefined,
+                    backfaceVisibility: "hidden",
                     userSelect: "none",
                     WebkitUserSelect: "none",
                     filter: cssFilterFallbackActive
@@ -12189,10 +12583,10 @@ export default function UnifiedPlayer({
                   ref={assignVideoRef2}
                   className={`absolute inset-0 w-full h-full object-contain select-none ${hasAnyZoomModification ? "cursor-move" : "cursor-grab active:cursor-grabbing"} ${codecWarning || missingFileError ? "opacity-0" : ""}`}
                   style={{
-                    transform: mediaTransform,
+                    transform: mediaTransform || "translateZ(0)",
                     clipPath: activeClipPath,
-                    willChange: hasVideoVisualTransform && isPlaying ? "transform" : undefined,
-                    backfaceVisibility: hasVideoVisualTransform ? "hidden" : undefined,
+                    willChange: isPlaying ? "transform" : undefined,
+                    backfaceVisibility: "hidden",
                     userSelect: "none",
                     WebkitUserSelect: "none",
                     filter: cssFilterFallbackActive
@@ -12230,19 +12624,19 @@ export default function UnifiedPlayer({
               </div>
             )}
 
-            {/* Non-occluded 2x2 Compositor Keepalive Layer above video/canvas (zIndex: 19) to prevent DirectComposition MPO overlay stalls when controls/cursor auto-hide */}
-            <div
+            {/* Real 4x4 2D Canvas Compositor Keepalive Layer (zIndex: 19) emitting distinct RGB pixel flips so Chromium/Viz commits real GPU damage rects */}
+            <canvas
               ref={compositorKeepaliveRef}
+              width={4}
+              height={4}
               aria-hidden="true"
               style={{
                 position: "absolute",
                 top: 0,
                 left: 0,
-                width: "2px",
-                height: "2px",
-                backgroundColor: "rgba(255,255,255,0.015)",
-                opacity: 0.96,
-                willChange: "transform, opacity",
+                width: "4px",
+                height: "4px",
+                willChange: "transform",
                 pointerEvents: "none",
                 zIndex: 19,
               }}
@@ -12302,6 +12696,15 @@ export default function UnifiedPlayer({
                 hwAcceleration={effectiveHwAccel}
                 lowLatencyWebGL={perfSettings.lowLatencyWebGL}
                 isFullscreenMode={isAnyFullscreen}
+                fullscreenKeepalivePresent={Boolean(
+                  !isActivePhoto &&
+                  isPlaying &&
+                  isFullscreenPriorityMode &&
+                  effectiveHwAccel,
+                )}
+                onPresenterStats={(stats) => {
+                  webglPresenterStatsRef.current = stats;
+                }}
                 fastFlowEnabled={
                   perfSettings.liquidFlowEnabled &&
                   perfSettings.liquidFlowMethod === "fast" &&
