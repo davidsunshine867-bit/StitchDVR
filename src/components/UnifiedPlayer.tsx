@@ -6810,7 +6810,8 @@ export default function UnifiedPlayer({
     if (!isActive) return;
 
     const isAllowedPinPadKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.altKey || e.metaKey) return false;
+      if (e.metaKey || e.key === "Meta" || e.code.includes("Meta") || e.code.includes("OS")) return false;
+      if (e.ctrlKey || e.altKey) return false;
       if (e.key >= "0" && e.key <= "9") return true;
       if (/^(Digit|Numpad)[0-9]$/.test(e.code)) return true;
       if (
@@ -6827,6 +6828,12 @@ export default function UnifiedPlayer({
 
     const handleLockedSecondaryKeyEvent = (e: KeyboardEvent) => {
       if (!isPlayerLockedRef.current) return;
+      if (e.metaKey || e.key === "Meta" || e.code.includes("Meta") || e.code.includes("OS")) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        return;
+      }
       if (showUnlockPinModalRef.current && isAllowedPinPadKey(e)) {
         return;
       }
@@ -6837,9 +6844,16 @@ export default function UnifiedPlayer({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (isPlayerLockedRef.current) {
+        if (e.metaKey || e.key === "Meta" || e.code.includes("Meta") || e.code.includes("OS")) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          return;
+        }
+
         if (showUnlockPinModalRef.current) {
           // While unlock PIN keypad is open, allow ONLY digits / Backspace / Enter to reach LockPinModal.
-          // Everything else (including Escape, U, F11, Space, Tab, shortcuts) is strictly suppressed.
+          // Everything else (including Escape, U, F11, Space, Tab, Meta, shortcuts) is strictly suppressed.
           if (isAllowedPinPadKey(e)) {
             return;
           }
