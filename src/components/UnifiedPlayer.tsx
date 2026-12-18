@@ -157,6 +157,7 @@ import {
   isFullscreenActive,
   isDomFullscreenSupported,
   isTauriEnvironment,
+  syncPinLockKioskGuard,
 } from "../tauriWindowUtils";
 import {
   PlayheadConfig,
@@ -3743,19 +3744,22 @@ export default function UnifiedPlayer({
     showLockNoticeBanner("Player Unlocked", "Controls restored", 2000);
   }, [showLockNoticeBanner]);
 
-  // Synchronize global lock state, clear element focus, and acquire Chromium Keyboard Lock when fullscreen+locked
+  // Synchronize global lock state, native Windows kiosk lock guard, element focus, and Chromium Keyboard Lock
   useEffect(() => {
     if (typeof window === "undefined") return;
     const lockedNow = Boolean(isActive && isPlayerLocked);
+    const maintainFs = Boolean(lockedNow && (isFullscreen || isFullWindow || isFullViewport));
     (window as any).__STITCH_PLAYER_LOCKED__ = lockedNow;
     window.dispatchEvent(new CustomEvent("stitch-player-lock-change", { detail: { isLocked: lockedNow } }));
+
+    void syncPinLockKioskGuard(lockedNow, maintainFs);
 
     if (lockedNow) {
       const activeEl = document.activeElement as HTMLElement | null;
       if (activeEl && typeof activeEl.blur === "function") {
         activeEl.blur();
       }
-      if (isFullscreen || isFullWindow || isFullViewport) {
+      if (maintainFs) {
         try {
           const kb = (navigator as any).keyboard;
           if (kb && typeof kb.lock === "function") {
@@ -3775,10 +3779,32 @@ export default function UnifiedPlayer({
         // Ignore
       }
     }
+
+    if (!maintainFs || isTauriEnvironment()) {
+      return;
+    }
+
+    // Browser fallback: if locked fullscreen loses window focus, attempt immediate focus recovery
+    const handleLockedBlur = () => {
+      if (!isPlayerLockedRef.current) return;
+      setTimeout(() => {
+        if (!isPlayerLockedRef.current) return;
+        try {
+          window.focus();
+        } catch {
+          // Ignore
+        }
+      }, 25);
+    };
+    window.addEventListener("blur", handleLockedBlur);
+    return () => {
+      window.removeEventListener("blur", handleLockedBlur);
+    };
   }, [isActive, isPlayerLocked, isFullscreen, isFullWindow, isFullViewport]);
 
   useEffect(() => {
     return () => {
+      void syncPinLockKioskGuard(false, false);
       if (typeof window !== "undefined") {
         (window as any).__STITCH_PLAYER_LOCKED__ = false;
         window.dispatchEvent(new CustomEvent("stitch-player-lock-change", { detail: { isLocked: false } }));
