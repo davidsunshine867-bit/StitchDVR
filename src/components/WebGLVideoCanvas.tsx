@@ -22,8 +22,16 @@ export interface WebGLPresenterStats {
   texUploads: number;
   vfcCallbacks: number;
   rafDraws: number;
+  passthroughDraws: number;
+  heartbeatDraws: number;
+  skippedNeutralReturns: number;
+  texSubImageUsed: boolean;
+  canvasW: number;
+  canvasH: number;
   contextLostCount: number;
   lastUploadPerfMs: number;
+  lastDrawPerfMs: number;
+  lastDrawSource: string;
 }
 
 interface WebGLVideoCanvasProps {
@@ -557,6 +565,10 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
   fastFlowEnabledRef.current = Boolean(fastFlowEnabled && !isPhoto);
   const fastFlowTargetFpsRef = useRef<number | null>(fastFlowTargetFps ?? null);
   fastFlowTargetFpsRef.current = fastFlowTargetFps ?? null;
+  const passthroughGuardRef = useRef<boolean>(Boolean(fullscreenKeepalivePresent && !isPhoto));
+  passthroughGuardRef.current = Boolean(fullscreenKeepalivePresent && !isPhoto);
+  const texAllocatedSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
+  const prevTexAllocatedSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const onFastFlowStatsRef = useRef(onFastFlowStats);
   onFastFlowStatsRef.current = onFastFlowStats;
 
@@ -581,8 +593,16 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     texUploads: 0,
     vfcCallbacks: 0,
     rafDraws: 0,
+    passthroughDraws: 0,
+    heartbeatDraws: 0,
+    skippedNeutralReturns: 0,
+    texSubImageUsed: false,
+    canvasW: 0,
+    canvasH: 0,
     contextLostCount: 0,
     lastUploadPerfMs: 0,
+    lastDrawPerfMs: 0,
+    lastDrawSource: "init",
   });
   const lastPresenterEmitMsRef = useRef<number>(0);
   const emitPresenterStats = (force = false) => {
@@ -849,6 +869,8 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       maxTexSizeRef.current = (gl.getParameter(gl.MAX_TEXTURE_SIZE) as number) || 4096;
       hasUploadedTextureRef.current = false;
       hasCheckedInitialUploadErrRef.current = false;
+      texAllocatedSizeRef.current = { w: 0, h: 0 };
+      prevTexAllocatedSizeRef.current = { w: 0, h: 0 };
       lastViewportDimsRef.current = { w: 0, h: 0 };
       if (locMap.u_texture) gl.uniform1i(locMap.u_texture, 0);
       if (locMap.u_prevTexture) gl.uniform1i(locMap.u_prevTexture, 1);
@@ -864,6 +886,8 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       hasUploadedTextureRef.current = false;
       setHasUploadedFrameOnce(false);
       hasCheckedInitialUploadErrRef.current = false;
+      texAllocatedSizeRef.current = { w: 0, h: 0 };
+      prevTexAllocatedSizeRef.current = { w: 0, h: 0 };
       presenterStatsRef.current.contextLostCount += 1;
       presenterStatsRef.current.active = false;
       emitPresenterStats(true);
@@ -882,8 +906,8 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
   }, [onWebGLStatusChange]);
 
   // Draw helper
-  const drawFrame = useRef<(forceUpload?: boolean, presentedFrames?: number) => void>(() => {});
-  drawFrame.current = (forceUpload: boolean = false, presentedFrames?: number) => {
+  const drawFrame = useRef<(forceUpload?: boolean, presentedFrames?: number, drawSource?: string) => void>(() => {});
+  drawFrame.current = (forceUpload: boolean = false, presentedFrames?: number, drawSource: string = "raf") => {
     const gl = glRef.current;
     const canvas = canvasRef.current;
     const program = programRef.current;
@@ -902,7 +926,21 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
         !(src as HTMLVideoElement).paused &&
         !(src as HTMLVideoElement).ended,
     );
-    if (areSettingsNeutral(s) && !split.enabled && !flowWanted) return;
+    const isNeutral = areSettingsNeutral(s);
+    const passthroughWanted = Boolean(
+      passthroughGuardRef.current &&
+        isVideoSrc &&
+        !(src as HTMLVideoElement).paused &&
+        !(src as HTMLVideoElement).ended &&
+        isNeutral &&
+        !split.enabled &&
+        !flowWanted,
+    );
+    if (isNeutral && !split.enabled && !flowWanted && !passthroughWanted) {
+      presenterStatsRef.current.skippedNeutralReturns += 1;
+      emitPresenterStats(false);
+      return;
+    }
 
     if (surfaceBlockedRef.current) return;
 
@@ -933,7 +971,11 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       canvas.height = naturalH;
       hasCheckedInitialUploadErrRef.current = false;
       hasPrevFrameRef.current = false;
+      texAllocatedSizeRef.current = { w: 0, h: 0 };
+      prevTexAllocatedSizeRef.current = { w: 0, h: 0 };
     }
+    presenterStatsRef.current.canvasW = canvas.width;
+    presenterStatsRef.current.canvasH = canvas.height;
 
     if (gl.drawingBufferWidth === 0 || gl.drawingBufferHeight === 0) {
       triggerSurfaceBypass(
@@ -996,7 +1038,8 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
           prevTex &&
           isVideoSrc &&
           !isSameMediaFrame &&
-          !useBeforeCompare
+          !useBeforeCompare &&
+          !passthroughWanted
         ) {
           // Zero-copy handle swap: previous currTex becomes prevTex (unit 1)
           const oldCurr = currTex;
@@ -1004,22 +1047,42 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
           prevTex = oldCurr;
           textureRef.current = currTex;
           prevTextureRef.current = prevTex;
+          const oldSize = texAllocatedSizeRef.current;
+          texAllocatedSizeRef.current = prevTexAllocatedSizeRef.current;
+          prevTexAllocatedSizeRef.current = oldSize;
           hasPrevFrameRef.current = true;
         }
 
-        if (prevTex) {
+        if (prevTex && !passthroughWanted) {
           gl.activeTexture(gl.TEXTURE1);
           gl.bindTexture(gl.TEXTURE_2D, prevTex);
         }
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, currTex);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
 
-        if (!hasPrevFrameRef.current && prevTex && !useBeforeCompare) {
+        const canSubUpload =
+          isVideoSrc &&
+          texAllocatedSizeRef.current.w === naturalW &&
+          texAllocatedSizeRef.current.h === naturalH;
+        if (canSubUpload) {
+          try {
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, src);
+            presenterStatsRef.current.texSubImageUsed = true;
+          } catch {
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+            texAllocatedSizeRef.current = { w: naturalW, h: naturalH };
+          }
+        } else {
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+          texAllocatedSizeRef.current = { w: naturalW, h: naturalH };
+        }
+
+        if (!hasPrevFrameRef.current && prevTex && !useBeforeCompare && !passthroughWanted) {
           // Initialize prevTex with identical dimensions/content on first upload
           gl.activeTexture(gl.TEXTURE1);
           gl.bindTexture(gl.TEXTURE_2D, prevTex);
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+          prevTexAllocatedSizeRef.current = { w: naturalW, h: naturalH };
           gl.activeTexture(gl.TEXTURE0);
           gl.bindTexture(gl.TEXTURE_2D, currTex);
         }
@@ -1161,6 +1224,15 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     set1f("u_chromaticAberration", s.chromaticAberration);
 
     gl.drawArrays(gl.TRIANGLES, 0, 6);
+    presenterStatsRef.current.lastDrawPerfMs = nowPerf;
+    presenterStatsRef.current.lastDrawSource = drawSource;
+    if (passthroughWanted) {
+      presenterStatsRef.current.passthroughDraws += 1;
+    }
+    if (drawSource === "heartbeat") {
+      presenterStatsRef.current.heartbeatDraws += 1;
+    }
+    emitPresenterStats(false);
 
     // Lightweight surface readback verification during initial active video playback:
     // detects Windows D3D11 / Dolby Vision / 10-bit HDR hardware overlays where WebGL texImage2D
@@ -1435,7 +1507,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
             Math.abs(videoEl.currentTime - lastVideoTimeRef.current) > 0.0005;
           if (timeMoved || now - lastHeartbeatDrawTs >= 90) {
             lastHeartbeatDrawTs = now;
-            drawFrame.current(timeMoved);
+            drawFrame.current(timeMoved, undefined, timeMoved ? "raf-moved" : "heartbeat");
             presenterStatsRef.current.rafDraws += 1;
             emitPresenterStats(false);
           }
@@ -1454,7 +1526,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
               ? Math.max(now - stepMs, nextDrawDueTs + stepMs)
               : now + stepMs;
         }
-        drawFrame.current(false);
+        drawFrame.current(false, undefined, "raf");
         presenterStatsRef.current.rafDraws += 1;
         recordFlowFrameAndEmit(now);
         emitPresenterStats(false);
@@ -1473,7 +1545,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
         vfcActiveRef.current = true;
         presenterStatsRef.current.vfcCallbacks += 1;
         const pf = metadata?.presentedFrames;
-        drawFrame.current(true, pf);
+        drawFrame.current(true, pf, "vfc");
         emitPresenterStats(false);
         if ("requestVideoFrameCallback" in videoEl) {
           vfcId = (videoEl as any).requestVideoFrameCallback(onVfc);
