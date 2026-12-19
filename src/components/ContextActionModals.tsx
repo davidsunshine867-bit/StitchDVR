@@ -3,7 +3,9 @@ import {
   AlertTriangle,
   Bookmark,
   Check,
+  Copy,
   Database,
+  ExternalLink,
   FileVideo,
   Folder,
   FolderPlus,
@@ -15,6 +17,7 @@ import {
   Pencil,
   Plus,
   Trash2,
+  Waves,
   X,
 } from "lucide-react";
 import { Album, VideoFile } from "../types";
@@ -35,7 +38,14 @@ import {
   scanPathMediaSummary,
 } from "../platformFs";
 import {
+  computeCalculatedGpsForItem,
   formatGpsCoordinates,
+  formatGpsForGoogleMaps,
+  formatTimeDeltaShort,
+  getActiveAlbumVideosForCalculatedGps,
+  getCalculatedGpsSettings,
+  getGoogleMapsSearchUrl,
+  requestOpenLocationOnMap,
   reverseGeocodeCoords,
 } from "../gpsUtils";
 import {
@@ -465,6 +475,7 @@ const MediaInfoModal: React.FC<{
 }> = ({ target, onClose }) => {
   const [details, setDetails] = useState<MediaFileDetailsInfo | null>(null);
   const [loading, setLoading] = useState(true);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const v: VideoFile | undefined = target.video;
 
@@ -512,11 +523,38 @@ const MediaInfoModal: React.FC<{
         )
       : null;
   const gpsStr = formatGpsCoordinates(validGpsCoords, 6);
-  const cityLabel = v
-    ? getEffectiveLocationLabel(v, details)
-    : validGpsCoords
-      ? reverseGeocodeCoords(validGpsCoords).label
-      : null;
+  const geoInfo = useMemo(
+    () => (validGpsCoords ? reverseGeocodeCoords(validGpsCoords) : null),
+    [validGpsCoords?.lat, validGpsCoords?.lng],
+  );
+  const cityLabel = geoInfo?.isOcean
+    ? geoInfo.label
+    : v
+      ? getEffectiveLocationLabel(v, details)
+      : validGpsCoords
+        ? geoInfo?.label || null
+        : null;
+  const googleMapsUrl = useMemo(
+    () => getGoogleMapsSearchUrl(validGpsCoords),
+    [validGpsCoords?.lat, validGpsCoords?.lng],
+  );
+  const calculatedGps = useMemo(() => {
+    if (!v || validGpsCoords) return null;
+    const settings = getCalculatedGpsSettings();
+    if (!settings.enabled) return null;
+    const pool = getActiveAlbumVideosForCalculatedGps();
+    if (!pool || pool.length === 0) return null;
+    return computeCalculatedGpsForItem(v, pool, settings, (item) =>
+      getEffectiveGpsCoords(item as VideoFile),
+    );
+  }, [v, validGpsCoords]);
+  const copyCoords = (coords: { lat: number; lng: number }, key: string) => {
+    const str = formatGpsForGoogleMaps(coords);
+    if (!str) return;
+    navigator.clipboard?.writeText(str).catch(() => {});
+    setCopiedKey(key);
+    window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1800);
+  };
   const cameraModel = details?.cameraModel ?? v?.cameraModel ?? null;
   const modifiedMs = details?.modifiedMs ?? v?.lastModified ?? 0;
   const createdMs = details?.createdMs ?? v?.startTime ?? modifiedMs;
@@ -611,12 +649,24 @@ const MediaInfoModal: React.FC<{
             <span className="text-zinc-200 text-right truncate">{cameraModel}</span>
           </div>
         )}
-        <div className="flex justify-between gap-3 items-center">
-          <span className="text-zinc-500 flex items-center gap-1">
-            <MapPin className="w-3 h-3 text-emerald-400" />
-            <span>Location / City</span>
+        <div className="flex justify-between gap-3 items-start">
+          <span className="text-zinc-500 flex items-center gap-1 shrink-0">
+            {geoInfo?.isOcean ? (
+              <Waves className="w-3 h-3 text-cyan-400" />
+            ) : (
+              <MapPin className="w-3 h-3 text-emerald-400" />
+            )}
+            <span>{geoInfo?.isOcean ? "Ocean / Nearest City" : "Location / City"}</span>
           </span>
-          <span className={`text-right truncate ${cityLabel ? "text-zinc-200" : "text-zinc-500"}`}>
+          <span
+            className={`text-right break-words ${
+              cityLabel
+                ? geoInfo?.isOcean
+                  ? "text-cyan-300"
+                  : "text-zinc-200"
+                : "text-zinc-500"
+            }`}
+          >
             {cityLabel || "N/A"}
           </span>
         </div>
@@ -629,6 +679,122 @@ const MediaInfoModal: React.FC<{
             {gpsStr || "N/A"}
           </span>
         </div>
+        {validGpsCoords && (
+          <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
+            <button
+              type="button"
+              onClick={() => copyCoords(validGpsCoords, "real")}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 text-[11px] font-mono cursor-pointer"
+              title="Copy coordinates for Google Maps"
+            >
+              {copiedKey === "real" ? (
+                <>
+                  <Check className="w-3 h-3 text-emerald-400" />
+                  <span>Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3 h-3" />
+                  <span>Copy GPS</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                requestOpenLocationOnMap(v?.id || null, validGpsCoords);
+                onClose();
+              }}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-950/70 hover:bg-emerald-900/80 border border-emerald-700/60 text-emerald-200 text-[11px] font-mono cursor-pointer"
+            >
+              <MapPin className="w-3 h-3" />
+              <span>Open Map</span>
+            </button>
+            {googleMapsUrl && (
+              <a
+                href={googleMapsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 text-[11px] font-mono"
+                title="Open in Google Maps"
+              >
+                <ExternalLink className="w-3 h-3" />
+                <span>Google Maps</span>
+              </a>
+            )}
+          </div>
+        )}
+        {!validGpsCoords && calculatedGps && (
+          <div className="mt-1.5 p-2.5 rounded-lg bg-amber-950/35 border border-amber-700/45 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] uppercase font-bold text-amber-400">
+                Calculated GPS Location
+              </span>
+              <span className="text-[10px] text-amber-300/80">
+                {calculatedGps.folderSteps} step{calculatedGps.folderSteps === 1 ? "" : "s"} ·{" "}
+                {formatTimeDeltaShort(calculatedGps.timeDiffMs)}
+              </span>
+            </div>
+            <div className="text-amber-100 break-words flex items-start gap-1">
+              {calculatedGps.geo.isOcean && (
+                <Waves className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
+              )}
+              <span>{calculatedGps.locationLabel}</span>
+            </div>
+            <div className="text-amber-300 text-[11px]">
+              {formatGpsForGoogleMaps(calculatedGps.coords)}
+            </div>
+            <div className="text-[10px] text-amber-300/80 break-words">
+              Source: {calculatedGps.sourceVideoName}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <button
+                type="button"
+                onClick={() => copyCoords(calculatedGps.coords, "calc")}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 text-[11px] font-mono cursor-pointer"
+              >
+                {copiedKey === "calc" ? (
+                  <>
+                    <Check className="w-3 h-3 text-emerald-400" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3 h-3" />
+                    <span>Copy GPS</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  requestOpenLocationOnMap(v?.id || null, calculatedGps.coords);
+                  onClose();
+                }}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-amber-900/60 hover:bg-amber-800/70 border border-amber-600/60 text-amber-100 text-[11px] font-mono cursor-pointer"
+              >
+                <MapPin className="w-3 h-3" />
+                <span>Open Map</span>
+              </button>
+              {(() => {
+                const calcUrl = getGoogleMapsSearchUrl(calculatedGps.coords);
+                if (!calcUrl) return null;
+                return (
+                  <a
+                    href={calcUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 text-[11px] font-mono"
+                    title="Open in Google Maps"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    <span>Google Maps</span>
+                  </a>
+                );
+              })()}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="flex justify-end pt-1">

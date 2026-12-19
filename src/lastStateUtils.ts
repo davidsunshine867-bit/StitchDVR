@@ -26,7 +26,7 @@ export const DEFAULT_LAST_STATE_CONFIG: LastStateConfig = {
 export interface LastStateSnapshot {
   version: number;
   savedAt: number;
-  viewMode: "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions";
+  viewMode: "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions" | "map";
   isFlagsOpen: boolean;
   isSessionsOpen: boolean;
   isBookmarksOpen?: boolean;

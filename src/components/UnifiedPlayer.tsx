@@ -55,6 +55,10 @@ import {
   ArrowLeftRight,
   SplitSquareHorizontal,
   SplitSquareVertical,
+  MapPin,
+  Waves,
+  Check,
+  ExternalLink,
 } from "lucide-react";
 import {
   VideoFile,
@@ -74,9 +78,23 @@ import NewFlagModal from "./NewFlagModal";
 import {
   MEDIA_DETAILS_UPDATED_EVENT,
   getCachedMediaDetails,
+  getEffectiveGpsCoords,
   getEffectiveLocationText,
   requestMediaFileDetails,
 } from "../mediaDetailsCache";
+import {
+  CALCULATED_GPS_SETTINGS_EVENT,
+  CalculatedGpsSettings,
+  GpsCoordinates,
+  computeCalculatedGpsForItem,
+  formatGpsForGoogleMaps,
+  formatTimeDeltaShort,
+  getActiveAlbumVideosForCalculatedGps,
+  getCalculatedGpsSettings,
+  getGoogleMapsSearchUrl,
+  requestOpenLocationOnMap,
+  reverseGeocodeCoords,
+} from "../gpsUtils";
 import {
   formatDuration,
   formatInfoDuration,
@@ -343,6 +361,7 @@ interface UnifiedPlayerProps {
   onSelectNonStitchedMedia?: (video: VideoFile, offsetSec?: number) => void;
   nonStitchedBrowserOpen?: boolean;
   onSetNonStitchedBrowserOpen?: (open: boolean) => void;
+  onOpenOnMap?: (videoId: string, coords?: GpsCoordinates | null) => void;
 }
 
 function EditableText({
@@ -555,6 +574,7 @@ export default function UnifiedPlayer({
   onSelectNonStitchedMedia,
   nonStitchedBrowserOpen,
   onSetNonStitchedBrowserOpen,
+  onOpenOnMap,
 }: UnifiedPlayerProps) {
   const activeAlbumRef = useRef<Album | null>(activeAlbum || null);
   activeAlbumRef.current = activeAlbum || null;
@@ -2998,12 +3018,84 @@ export default function UnifiedPlayer({
       window.removeEventListener(MEDIA_DETAILS_UPDATED_EVENT, onDetails);
   }, [activeVideo?.id]);
 
-  const activeVideoGpsDisplay = useMemo(() => {
-    if (!activeVideo) return "N/A";
+  const [calcGpsSettings, setCalcGpsSettings] = useState<CalculatedGpsSettings>(() =>
+    getCalculatedGpsSettings(),
+  );
+  const [gpsCopiedKey, setGpsCopiedKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onCalcChange = (e: Event) => {
+      const detail = (e as CustomEvent<CalculatedGpsSettings>).detail;
+      setCalcGpsSettings(detail || getCalculatedGpsSettings());
+    };
+    window.addEventListener(CALCULATED_GPS_SETTINGS_EVENT, onCalcChange);
+    return () =>
+      window.removeEventListener(CALCULATED_GPS_SETTINGS_EVENT, onCalcChange);
+  }, []);
+
+  const activeVideoGpsInfo = useMemo(() => {
+    if (!activeVideo) {
+      return {
+        coords: null as GpsCoordinates | null,
+        coordStr: null as string | null,
+        mapsUrl: null as string | null,
+        displayText: "N/A",
+        geo: null as ReturnType<typeof reverseGeocodeCoords> | null,
+      };
+    }
     const det = getCachedMediaDetails(activeVideo);
-    const text = getEffectiveLocationText(activeVideo, det);
-    return text || "N/A";
+    const coords = getEffectiveGpsCoords(activeVideo, det);
+    if (!coords) {
+      return {
+        coords: null,
+        coordStr: null,
+        mapsUrl: null,
+        displayText: "N/A",
+        geo: null,
+      };
+    }
+    const geo = reverseGeocodeCoords(coords);
+    const coordStr = formatGpsForGoogleMaps(coords);
+    const mapsUrl = getGoogleMapsSearchUrl(coords);
+    const text = geo.isOcean
+      ? `${geo.label} (${coordStr})`
+      : getEffectiveLocationText(activeVideo, det) || coordStr || "N/A";
+    return {
+      coords,
+      coordStr,
+      mapsUrl,
+      displayText: text,
+      geo,
+    };
   }, [activeVideo, activeVideoGpsProbeTick]);
+
+  const activeVideoGpsDisplay = activeVideoGpsInfo.displayText;
+
+  const activeVideoCalculatedGps = useMemo(() => {
+    if (!activeVideo || activeVideoGpsInfo.coords || !calcGpsSettings.enabled) {
+      return null;
+    }
+    const pool = allVideos && allVideos.length > 0
+      ? allVideos
+      : getActiveAlbumVideosForCalculatedGps();
+    if (!pool || pool.length === 0) return null;
+    return computeCalculatedGpsForItem(
+      activeVideo,
+      pool,
+      calcGpsSettings,
+      (item) => getEffectiveGpsCoords(item as VideoFile),
+    );
+  }, [activeVideo, activeVideoGpsInfo.coords, calcGpsSettings, allVideos, activeVideoGpsProbeTick]);
+
+  const handleCopyGpsForMaps = useCallback((coords: GpsCoordinates, key: string) => {
+    const str = formatGpsForGoogleMaps(coords);
+    if (!str) return;
+    navigator.clipboard?.writeText(str).catch(() => {});
+    setGpsCopiedKey(key);
+    window.setTimeout(() => {
+      setGpsCopiedKey((cur) => (cur === key ? null : cur));
+    }, 1800);
+  }, []);
 
   const [scrubState, setScrubState] = useState<{
     barType: "active" | "continuous" | "global";
@@ -13972,7 +14064,7 @@ export default function UnifiedPlayer({
                           : `${Math.round((activeFps || 30) * 100) / 100} fps`}
                       </span>
                     </div>
-                    <div className="col-span-2">
+                    <div className="col-span-2 space-y-1">
                       <span
                         className="text-zinc-500 uppercase font-semibold block"
                         style={{
@@ -13982,13 +14074,163 @@ export default function UnifiedPlayer({
                         GPS Coordinates / City
                       </span>
                       <span
-                        className={`block ${activeVideoGpsDisplay === "N/A" ? "text-zinc-500" : "text-emerald-300"}`}
+                        className={`flex items-start gap-1 ${
+                          activeVideoGpsDisplay === "N/A"
+                            ? "text-zinc-500"
+                            : activeVideoGpsInfo.geo?.isOcean
+                              ? "text-cyan-300"
+                              : "text-emerald-300"
+                        }`}
                         style={{
                           fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
                         }}
                       >
-                        {activeVideoGpsDisplay}
+                        {activeVideoGpsInfo.geo?.isOcean && (
+                          <Waves className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
+                        )}
+                        <span className="break-words">{activeVideoGpsDisplay}</span>
                       </span>
+
+                      {activeVideoGpsInfo.coords && (
+                        <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleCopyGpsForMaps(activeVideoGpsInfo.coords!, "real")
+                            }
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 text-[10px] font-mono cursor-pointer transition-colors"
+                            title={`Copy Google Maps coordinates: ${activeVideoGpsInfo.coordStr}`}
+                          >
+                            {gpsCopiedKey === "real" ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-400" />
+                                <span>Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                <span>Copy GPS</span>
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (onOpenOnMap) {
+                                onOpenOnMap(activeVideo.id, activeVideoGpsInfo.coords);
+                              } else {
+                                requestOpenLocationOnMap(activeVideo.id, activeVideoGpsInfo.coords);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-950/70 hover:bg-emerald-900/80 border border-emerald-700/60 text-emerald-200 text-[10px] font-mono cursor-pointer transition-colors"
+                            title="Open this location on the built-in World Map"
+                          >
+                            <MapPin className="w-3 h-3" />
+                            <span>Open Map</span>
+                          </button>
+                          {activeVideoGpsInfo.mapsUrl && (
+                            <a
+                              href={activeVideoGpsInfo.mapsUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 text-[10px] font-mono transition-colors"
+                              title="Open in Google Maps"
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                        </div>
+                      )}
+
+                      {!activeVideoGpsInfo.coords && activeVideoCalculatedGps && (
+                        <div className="mt-1.5 p-1.5 rounded-lg bg-amber-950/35 border border-amber-700/45 space-y-1">
+                          <span
+                            className="text-amber-400 uppercase font-semibold block"
+                            style={{
+                              fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${8.5 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                            }}
+                          >
+                            Calculated GPS Location
+                          </span>
+                          <span
+                            className="flex items-start gap-1 text-amber-200"
+                            style={{
+                              fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9.5 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                            }}
+                          >
+                            {activeVideoCalculatedGps.geo.isOcean && (
+                              <Waves className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
+                            )}
+                            <span className="break-words">
+                              {activeVideoCalculatedGps.locationLabel} (
+                              {formatGpsForGoogleMaps(activeVideoCalculatedGps.coords)})
+                            </span>
+                          </span>
+                          <span className="block text-[9.5px] font-mono text-amber-300/80 break-words">
+                            From {activeVideoCalculatedGps.sourceVideoName} ·{" "}
+                            {activeVideoCalculatedGps.folderSteps} step
+                            {activeVideoCalculatedGps.folderSteps === 1 ? "" : "s"} ·{" "}
+                            {formatTimeDeltaShort(activeVideoCalculatedGps.timeDiffMs)} apart
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCopyGpsForMaps(activeVideoCalculatedGps.coords, "calc")
+                              }
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 text-[10px] font-mono cursor-pointer transition-colors"
+                              title="Copy calculated coordinates for Google Maps"
+                            >
+                              {gpsCopiedKey === "calc" ? (
+                                <>
+                                  <Check className="w-3 h-3 text-emerald-400" />
+                                  <span>Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3 h-3" />
+                                  <span>Copy GPS</span>
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (onOpenOnMap) {
+                                  onOpenOnMap(activeVideo.id, activeVideoCalculatedGps.coords);
+                                } else {
+                                  requestOpenLocationOnMap(
+                                    activeVideo.id,
+                                    activeVideoCalculatedGps.coords,
+                                  );
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-900/60 hover:bg-amber-800/70 border border-amber-600/60 text-amber-100 text-[10px] font-mono cursor-pointer transition-colors"
+                              title="Open calculated location on the built-in World Map"
+                            >
+                              <MapPin className="w-3 h-3" />
+                              <span>Open Map</span>
+                            </button>
+                            {(() => {
+                              const calcUrl = getGoogleMapsSearchUrl(
+                                activeVideoCalculatedGps.coords,
+                              );
+                              if (!calcUrl) return null;
+                              return (
+                                <a
+                                  href={calcUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 text-[10px] font-mono transition-colors"
+                                  title="Open in Google Maps"
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                              );
+                            })()}
+                          </div>
+                        </div>
+                      )}
                     </div>
                     <div className="col-span-2">
                       <span
