@@ -1285,6 +1285,7 @@ export default function UnifiedPlayer({
     probe: VideoStreamProbeResult | null;
   } | null>(null);
   const [webglSurfaceBypassed, setWebglSurfaceBypassed] = useState<boolean>(false);
+  const [passthroughBackoffVideoId, setPassthroughBackoffVideoId] = useState<string | null>(null);
   const streamRetryAttemptRef = useRef<{ videoId: string; attempt: number }>({ videoId: "", attempt: 0 });
   const hasVerifiedVideoFramesRef = useRef<boolean>(false);
   const zeroFrameCheckStartRef = useRef<{ videoId: string; mediaTime: number; wallTime: number }>({
@@ -3276,6 +3277,22 @@ export default function UnifiedPlayer({
   });
   const isAnyFullscreenRef = useRef(false);
   const webglPresenterStatsRef = useRef<WebGLPresenterStats | null>(null);
+  const passthroughBackoffRef = useRef<{
+    videoId: string | null;
+    highProcTicks: number;
+    highDropTicks: number;
+  }>({
+    videoId: null,
+    highProcTicks: 0,
+    highDropTicks: 0,
+  });
+  const wglUploadRateRef = useRef<{
+    lastTexUploads: number;
+    lastUploadFps: number | null;
+  }>({
+    lastTexUploads: 0,
+    lastUploadFps: null,
+  });
   const watchdogCountersRef = useRef({
     earlyDroopWakeups: 0,
     hardReloadsSuppressed: 0,
@@ -9051,12 +9068,18 @@ export default function UnifiedPlayer({
               surfaceBypassed: wp.surfaceBypassed,
               bypassReason: wp.bypassReason,
               texUploads: wp.texUploads,
+              vfcUploads: wp.vfcUploads,
+              rafFallbackUploads: wp.rafFallbackUploads,
+              uploadFps: wglUploadRateRef.current.lastUploadFps,
               vfcCallbacks: wp.vfcCallbacks,
               rafDraws: wp.rafDraws,
               passthroughDraws: wp.passthroughDraws,
               heartbeatDraws: wp.heartbeatDraws,
               skippedNeutralReturns: wp.skippedNeutralReturns,
               texSubImageUsed: wp.texSubImageUsed,
+              unpackFlipY: wp.unpackFlipY,
+              passthroughBackoff:
+                Boolean(curActive && passthroughBackoffRef.current.videoId === curActive.id),
               canvasW: wp.canvasW,
               canvasH: wp.canvasH,
               contextLostCount: wp.contextLostCount,
@@ -10214,9 +10237,67 @@ export default function UnifiedPlayer({
             : zoomPlaybackModeRef.current === "loop" && zoomSliderRef.current > 0
               ? "zoom"
               : "off";
+          const ur = wglUploadRateRef.current;
+          const pbr = passthroughBackoffRef.current;
+          if (curActiveVideo?.id && pbr.videoId && pbr.videoId !== curActiveVideo.id) {
+            pbr.videoId = null;
+            pbr.highProcTicks = 0;
+            pbr.highDropTicks = 0;
+            setPassthroughBackoffVideoId(null);
+          }
+          let uploadFps: number | null = null;
+          if (wp) {
+            if (wp.texUploads < ur.lastTexUploads) {
+              ur.lastTexUploads = wp.texUploads;
+            }
+            uploadFps = Math.round(((wp.texUploads - ur.lastTexUploads) / winSec) * 10) / 10;
+            ur.lastTexUploads = wp.texUploads;
+            ur.lastUploadFps = uploadFps;
+          } else {
+            ur.lastUploadFps = null;
+          }
+          const isPassthroughBackedOff = Boolean(
+            curActiveVideo?.id && pbr.videoId === curActiveVideo.id,
+          );
           const wglFmt = wp
-            ? `${wp.active ? "on" : "off"}${wp.passthroughOnly ? ":pass" : ""}${wp.surfaceBypassed ? `:bypass(${wp.bypassReason || "?"})` : ""}:up=${wp.texUploads}/hb=${wp.heartbeatDraws}/skip=${wp.skippedNeutralReturns}/sub=${wp.texSubImageUsed ? 1 : 0}/lost=${wp.contextLostCount}`
+            ? `${wp.active ? "on" : "off"}${wp.passthroughOnly ? ":pass" : ""}${isPassthroughBackedOff ? ":backoff" : ""}${wp.surfaceBypassed ? `:bypass(${wp.bypassReason || "?"})` : ""}:up=${wp.texUploads}(vfc=${wp.vfcUploads}/fb=${wp.rafFallbackUploads}/upS=${uploadFps ?? "?"})/hb=${wp.heartbeatDraws}/skip=${wp.skippedNeutralReturns}/sub=${wp.texSubImageUsed ? 1 : 0}/flipY=${wp.unpackFlipY ? 1 : 0}/lost=${wp.contextLostCount}`
             : "n/a";
+
+          // Adaptive WebGL2 passthrough backoff: if neutral-only passthrough still stalls D3D11 decoder queue on a specific
+          // clip/driver combo, drop cleanly back to native <video> rendering (with DirectComposition disabled + 4x4 keepalive).
+          if (
+            isVideoPlayingNow &&
+            settledPlayback &&
+            curActiveVideo?.id &&
+            activeRawEl &&
+            activeMetrics &&
+            !activeRawEl.seeking &&
+            !pendingJumpRef.current &&
+            (activeMetrics.bufferedAheadSec ?? 0) > 2.0 &&
+            wp &&
+            wp.active &&
+            wp.passthroughOnly &&
+            !wp.surfaceBypassed &&
+            !isPassthroughBackedOff
+          ) {
+            const avgProc = vfcStatsForGuards?.avgProcMs ?? 0;
+            const highProc = avgProc >= 300;
+            const highDropLowReady = (droppedPerSec ?? 0) >= 5 && activeRawEl.readyState <= 2;
+            pbr.highProcTicks = highProc ? pbr.highProcTicks + 1 : 0;
+            pbr.highDropTicks = highDropLowReady ? pbr.highDropTicks + 1 : 0;
+            if (pbr.highProcTicks >= 3 || pbr.highDropTicks >= 2) {
+              pbr.videoId = curActiveVideo.id;
+              setPassthroughBackoffVideoId(curActiveVideo.id);
+              reportAdvancedDiagnostic(
+                "WARN",
+                "WEBGL",
+                `[WEBGL-PASSTHROUGH-BACKOFF] "${curActiveVideo.name}" t=${activeMetrics.currentTime?.toFixed(2)}s | switching neutral fullscreen playback to native <video> (procAvg=${avgProc.toFixed(1)}ms, drop+=${droppedPerSec ?? 0}, ready=${activeRawEl.readyState}, buf=${activeMetrics.bufferedAheadSec?.toFixed(2)}s, upS=${uploadFps ?? "?"}, vfc=${vfcFps ?? "?"}fps).`,
+              );
+            }
+          } else {
+            pbr.highProcTicks = 0;
+            pbr.highDropTicks = 0;
+          }
 
           // WebGL2 Presenter Stall Detector: catch dead passthrough/upload loops immediately
           if (
@@ -10238,6 +10319,7 @@ export default function UnifiedPlayer({
           }
 
           // Early Frame-Delivery Droop Guard: catch D3D11/DComp cadence & processingDuration spikes BEFORE readyState collapses to 2
+          // (Avoid false positives on variable-framerate low-light clips playing smoothly at 1.00x with 0 drops.)
           if (
             isVideoPlayingNow &&
             settledPlayback &&
@@ -10248,16 +10330,16 @@ export default function UnifiedPlayer({
             (activeMetrics.bufferedAheadSec ?? 0) > 2.0 &&
             (speedRatio === null || speedRatio >= 0.85)
           ) {
+            const avgProcGuard = vfcStatsForGuards?.avgProcMs ?? 0;
+            const dropsActive = (droppedPerSec ?? 0) > 0;
             const fpsDroop =
               expectedFpsNow !== null &&
               decodedFps !== null &&
-              decodedFps < expectedFpsNow * 0.72;
-            const vfcGapDroop = vfcMaxGapMs !== null && vfcMaxGapMs >= 180;
-            const procSpike =
-              vfcStatsForGuards?.avgProcMs !== null &&
-              vfcStatsForGuards?.avgProcMs !== undefined &&
-              vfcStatsForGuards.avgProcMs >= 120;
-            if ((fpsDroop || vfcGapDroop || procSpike) && now - wc.lastEarlyDroopWakeupMs >= 900) {
+              decodedFps < expectedFpsNow * 0.65 &&
+              (dropsActive || avgProcGuard >= 140);
+            const vfcGapDroop = vfcMaxGapMs !== null && vfcMaxGapMs >= 240;
+            const procSpike = avgProcGuard >= 180;
+            if ((fpsDroop || vfcGapDroop || procSpike || dropsActive) && now - wc.lastEarlyDroopWakeupMs >= 900) {
               wc.lastEarlyDroopWakeupMs = now;
               wc.earlyDroopWakeups += 1;
               pulseCompositorKeepalive("early-droop");
@@ -10266,7 +10348,7 @@ export default function UnifiedPlayer({
                 reportAdvancedDiagnostic(
                   "WARN",
                   "PERF",
-                  `[EARLY-DROOP-GUARD] "${curActiveVideo?.name}" t=${activeMetrics.currentTime?.toFixed(2)}s | decFps=${decodedFps ?? "?"} (expected=${expectedFpsNow ?? "?"}), vfcGap=${vfcMaxGapMs ?? "?"}ms, procAvg=${vfcStatsForGuards?.avgProcMs ?? "?"}ms, buf=${activeMetrics.bufferedAheadSec?.toFixed(2)}s, loop=${loopModeTag}, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), wgl=${wglFmt}, wakeups=${wc.earlyDroopWakeups}`,
+                  `[EARLY-DROOP-GUARD] "${curActiveVideo?.name}" t=${activeMetrics.currentTime?.toFixed(2)}s | decFps=${decodedFps ?? "?"} (expected=${expectedFpsNow ?? "?"}), drop+=${droppedPerSec ?? 0}, vfcGap=${vfcMaxGapMs ?? "?"}ms, procAvg=${vfcStatsForGuards?.avgProcMs ?? "?"}ms, buf=${activeMetrics.bufferedAheadSec?.toFixed(2)}s, loop=${loopModeTag}, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), wgl=${wglFmt}, wakeups=${wc.earlyDroopWakeups}`,
                 );
               }
             }
@@ -10580,13 +10662,12 @@ export default function UnifiedPlayer({
                     pulseCompositorKeepalive("stall-attempt-1");
                     activeEl.play().catch(() => {});
                   } else if (attempt === 2 && stallDurationMs < 5500) {
-                    // Avoid dropping readyState 2 -> 1 with a seek when the stream is already buffered and decoding slowly
+                    // Never drop readyState 2 -> 1 with a destructive +0.25s seek when the stream is already buffered and healthy
                     const bufAheadAttempt2 = m?.bufferedAheadSec ?? 0;
                     const skipSeekForBufferedDecode =
                       bufAheadAttempt2 > 2.0 &&
                       activeEl.networkState === 1 &&
-                      !activeEl.error &&
-                      (activeEl.seeking || framesStillDecoding);
+                      !activeEl.error;
                     if (!skipSeekForBufferedDecode && activeEl.readyState >= 1 && !activeEl.seeking) {
                       try {
                         const seekTarget = Math.min(activeEl.duration - 0.05, Math.max(0, mediaT + 0.25));
@@ -10616,7 +10697,8 @@ export default function UnifiedPlayer({
                         "BUFFER",
                         `[STALL-HARD-RELOAD-SUPPRESSED] "${curActiveVideo.name}" kept ${bufAheadNow.toFixed(2)}s buffer intact at ${mediaT.toFixed(2)}s (stalledFor=${Math.round(stallDurationMs)}ms, net=${activeEl.networkState}, decoding=${framesStillDecoding}, seeking=${activeEl.seeking}, suppressed=${watchdogCountersRef.current.hardReloadsSuppressed}).`,
                       );
-                      if (!activeEl.seeking && !framesStillDecoding && activeEl.readyState >= 1) {
+                      const allowBufferedNudge = bufAheadNow <= 2.0 || stallDurationMs >= 9000;
+                      if (allowBufferedNudge && !activeEl.seeking && !framesStillDecoding && activeEl.readyState >= 1) {
                         try {
                           const nudgeTarget = Math.min(activeEl.duration - 0.05, Math.max(0, mediaT + 0.15));
                           wd.pendingRecoverySeekTarget = nudgeTarget;
@@ -12323,43 +12405,7 @@ export default function UnifiedPlayer({
         </div>
       )}
 
-      {/* Active Single-Video / Single-Clip Loop Banner */}
-      {isRepeatingActiveVideo && activeVideo && (
-        <div
-          className={`select-none transition-all duration-300 z-[178] ${
-            isExpandedMode
-              ? `absolute ${activeFlagPlayback && flagLoopStats ? "top-16" : "top-3"} left-1/2 -translate-x-1/2 max-w-2xl w-[90%] bg-amber-950/95 border-2 border-amber-500 px-4 py-1.5 rounded-xl shadow-[0_12px_32px_rgba(0,0,0,0.85)] backdrop-blur-md flex items-center justify-between gap-3 text-white ${
-                  shouldAutoHideControls
-                    ? "opacity-0 pointer-events-none -translate-y-2"
-                    : "opacity-100 pointer-events-auto translate-y-0"
-                }`
-              : "shrink-0 w-full bg-amber-950/95 border-b border-amber-500/80 px-4 py-1.5 flex items-center justify-between gap-3 text-white shadow-[0_4px_14px_rgba(245,158,11,0.3)]"
-          }`}
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="flex items-center gap-2 min-w-0 flex-1">
-            <Repeat className="w-4 h-4 text-amber-400 animate-spin shrink-0" style={{ animationDuration: "4s" }} />
-            <span className="text-xs font-bold text-amber-100 truncate">
-              Looping Clip: <span className="text-white font-extrabold">{activeVideo.name}</span>
-            </span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                handleCancelRepeatActiveVideo();
-              }}
-              className="px-3 py-1 rounded-md bg-amber-600 hover:bg-amber-500 active:scale-95 text-black font-bold text-xs uppercase tracking-wider shadow-md transition-all cursor-pointer border border-amber-300/60"
-              title="Stop looping current clip and resume normal timeline playback"
-            >
-              Cancel Loop
-            </button>
-          </div>
-        </div>
-      )}
+
 
       {/* Video Viewport - Default browser context menu preserved for Chromecast / native features */}
       <div
@@ -12821,6 +12867,7 @@ export default function UnifiedPlayer({
                   !isActivePhoto &&
                   isPlaying &&
                   effectiveHwAccel &&
+                  passthroughBackoffVideoId !== activeVideo.id &&
                   (isFullscreenPriorityMode ||
                     isAnyFullscreen ||
                     shouldAutoHideControls ||
