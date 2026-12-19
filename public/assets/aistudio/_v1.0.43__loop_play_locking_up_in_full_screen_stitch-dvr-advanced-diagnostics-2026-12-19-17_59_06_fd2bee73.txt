@@ -1,0 +1,727 @@
+================================================================================
+ STITCH DVR - ADVANCED PERFORMANCE, CLICK LATENCY & PLAYBACK TRACE
+ Generated At : 2026-12-19T00:59:06.585Z (12/18/2026, 5:59:06 PM)
+ App Version  : V1.0.42
+ Log Buffer   : 99 Events captured (61.6 KB / 1.00 MB max)
+ Auto-Stopped : NO (Actively recording)
+ User Agent   : Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0
+================================================================================
+
+--------------------------------------------------------------------------------
+ 1. ACTIVE PLAYER CONTEXT, MEMORY & CACHE TELEMETRY
+--------------------------------------------------------------------------------
+Active Album Name        : Hawaii 2025
+Total Media Items        : 1134
+Active Time Range        : 4/23/2025, 12:00:00 AM -> 4/23/2025, 11:59:59 PM (24.00 hours total)
+Current Playhead Time    : 4/23/2025, 10:20:55 AM (1745428855082.984)
+Active Playing Video ID  : 20250423_102028.mp4-50343152-1745428843000
+Active Search Query      : ""
+
+### LIVE RUNTIME, MEMORY, DOM & CACHE SNAPSHOT:
+- Current View Mode: settings
+- Active Album: Hawaii 2025
+- Loaded Videos (in active state): 1134 (All Album Scope: 1134)
+- Retained Album LRU Cache: 1 album(s), 1134 retained VideoFile objects
+- Background Engine Paused: NO | Scanning Dirs: NO | Refiner Running: YES
+- Background Status Banner: Step 2: Thumbnail Creation for Apr 2025 - 34.3% complete - Time Remaining: 2m 45s
+- Input / Activity State: isPlaying=false, isScrubbing=false, isUiBusy=true, isMouseMoving=true (idleWait=383ms)
+- Window / Visibility State: visibilityState=visible, hidden=false, hasFocus=true, domFullscreen=true, appFullscreen=true, fullscreenPriorityActive=false, scrubBarMode=minimal
+- OS Power / Priority Guard: supported=true, active=false, fullscreen=true, priorityClass=ABOVE_NORMAL_PRIORITY_CLASS, ecoQosDisabled=true, displayWakeLock=false
+- Live Media Engine: activeIdx=1, clip="20250423_102028.mp4", isPlaying=false, anyFS=true, fsPrio=false, controlsHidden=true(4137ms), cursorHidden=false(0ms), lastMouseAgo=6639ms, keepalive=canvas4x4-rgb-flip(flips=51042), viewport=1920x1080@1.00 (outer=1920x1080), screenWakeLock=false
+  -> Watchdog Counters: stalls=4, recoveries=5, slowdowns=34, dropBursts=16, earlyDroopWakeups=82, hardReloadsSuppressed=3, hardReloadsExecuted=0
+  -> Display / Color / Monitor: screen=1920x1080@24bit, multiMonitor=true, hdrHigh=false, gamutP3=false, reducedMotion=true
+  -> WebGL2 Presenter Guard: active=false, passthroughOnly=false, surfaceBypassed=false, texUploads=134867, vfcCallbacks=173143, rafDraws=675138, contextLost=0, lastUploadAgo=4329136ms
+  -> Live Frame Pacing: raf=75Hz(maxGap=14ms), vfc=30fps(maxGap=42ms), decFps=30, drop/s=0, speedRatio=1.00x, expectedFps=30
+  -> rVFC Timing (last 25): interval avg=33.62ms max=41.8ms | decode/proc avg=55.99ms max=104.3ms | presentDelta avg=5.13ms max=7ms
+  -> rVFC Samples (t|dt|proc|disp): t=11.83s dt=41.7ms proc=93.30ms pd=6.8ms ; t=11.87s dt=27.8ms proc=27.50ms pd=7.0ms ; t=11.90s dt=27.8ms proc=39.90ms pd=5.8ms ; t=11.93s dt=41.7ms proc=57.10ms pd=6.8ms ; t=11.97s dt=27.7ms proc=93.10ms pd=6.4ms ; t=12.00s dt=34.8ms proc=19.90ms pd=3.2ms ; t=12.03s dt=27.8ms proc=35.40ms pd=4.4ms ; t=12.07s dt=41.6ms proc=73.10ms pd=6.8ms
+  -> Last State Transition: [STATE-TRANSITION:effect] controlsHidden:false->true, wglPresenter:true->false | lastMouseAgo=2502ms, isPlaying=false, keepaliveFlips=51042
+  -> Video1[id=20250423_102028.mp4-50343152-1745428843000, 3840x2160, src=http:, t=12.13/14.17s, paused=true, ready=4, net=1, bufAhead=2.04s, ranges=0.0-14.2s, frames=2246/drop=198/corrupt=0, rate=1, muted=true, vol=0.00] | Video2[id=20250423_115329.mp4-97008874-1745434437000, 3840x2160, src=http:, t=0.02/27.30s, paused=true, ready=4, net=1, bufAhead=27.27s, ranges=0.0-27.3s, frames=443/drop=0/corrupt=0, rate=1, muted=true, vol=0.00]
+  -> Last Stall Event: attempt=#4 stalledFor=9217ms seekingFor=4793ms at 6.84s (ready=1, seeking=true, net=1, bufAhead=7.33s, ranges=0.0-14.2s, frames=2079/198, decoding=true, vis=visible, focus=true, cursorHidden=true)
+  -> Last Playback Anomaly: [PLAYBACK-ANOMALY:SLOWDOWN+DROP-BURST+VFC-FREEZE] "20250423_102028.mp4" t=6.59s | ratio=0.00x, decFps=5(exp=30), drop+=5, vfc=0fps(gap=0ms,procAvg=769.34ms), raf=75Hz(gap=14ms) | ready=2, net=1, buf=7.58s(d=0s) | queues(vid=93/act=0, pho=1/act=0, fs=0/act=0) | fsPrio=true, controlsHidden=true(27196ms), cursorHidden=true(27186ms), lastMouseAgo=27129ms, keepalive=canvas4x4(flips=50935), wgl=on:pass:up=134867/lost=0, droopWakeups=82, reloadsSup=1/Exec=0, vis=visible, focus=true, win=1920x1080@1.00
+- Caches: thumbnailCache=66 (valid=66), filmstripCache=3 (valid=3), stageMap=61, metadataCache=129056
+- Queues & Workers: videoThumbQueue=93 (active=0), photoThumbQueue=1 (active=0), filmstripQueue=0 (active=0)
+- Prioritization Tracking: visibleVideos=0, userPriorityIds=0, activeVideoId=20250423_102028.mp4-50343152-1745428843000
+- DOM Footprint: 1853 total nodes | <video>=2 | <img>=0 | <canvas>=2
+- JS Heap Memory: 71.4 MB used / 83.4 MB allocated (limit 4192 MB)
+
+### LIQUIDFLOW MOTION ENGINE & RIFE EXPORT STATE:
+- Environment: Windows Desktop (.exe / WebView2) | HW Accel: HARDWARE (Hardware Accelerated (WebGL2 · NVIDIA GeForce / RTX))
+- WebView2 GPU Flags: --ignore-gpu-blocklist --use-angle=d3d11 --enable-gpu-rasterization --disable-direct-composition-video-overlays --enable-features=D3D11VideoDecoder,PlatformHEVCDecoderSupport,CanvasOopRasterization --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess,DirectCompositionPreferOverlays,DCompPresenter
+- GPU Adapter: NVIDIA GeForce RTX 3090 (ANGLE (NVIDIA, NVIDIA GeForce RTX 3090 (0x00002204) Direct3D11 vs_5_0 ps_5_0, D3D11))
+- LiquidFlow Enabled: NO | Method: Fast Optical Flow | Target: 60 FPS (60 Hz) | Display Hz: 75 Hz | GPU Index: 0
+- Playback Synthesis: Disabled (Native Playback) | Clip="20250423_102028.mp4"
+- RIFE Video Export Status: None
+- Real FPS Telemetry Overlay: Hidden
+
+### BOOKMARKS SYSTEM STATE:
+- Total Bookmarks: 2 (Drives=0, Folders=2, Videos=0, Photos=0)
+- Categories Defined: 7 | Cached Offline/Unavailable Paths: 0
+- Distribution by Category: General=1, Resident Alien=1
+
+### RECENT INTERACTION LATENCY BENCHMARKS (Click -> Paint, latest 16):
+  [1] [17:59:06.482] button ("Save TXT File") @ settings => paint=14.7ms (rAF=1.6ms, longTasks=0/0ms)
+  [2] [17:59:04.143] button ("System Diagnostics & Error Logs") @ settings => paint=100.3ms (rAF=82.7ms, longTasks=1/79ms)
+       -> +100ms [LONGTASK] Main-thread LongTask (unknown:main) [79ms]
+  [3] [17:59:04.066] button ("System Diagnostics & Error Logs") @ settings => paint=16.6ms (rAF=3.1ms, longTasks=0/0ms)
+  [4] [17:59:01.118] button ("Settings") @ player -> settings => paint=127.7ms (rAF=116.9ms, longTasks=1/116ms)
+       -> +1ms [UI] Switched view -> settings (from player)
+       -> +125ms [LONGTASK] Main-thread LongTask (unknown:main) [116ms]
+  [5] [17:59:01.051] button ("Settings") @ player => paint=17.5ms (rAF=3.4ms, longTasks=0/0ms)
+  [6] [17:58:59.945] window/non-element @ player => paint=19ms (rAF=6ms, longTasks=0/0ms)
+  [7] [17:58:59.860] window/non-element @ player => paint=20.9ms (rAF=6.8ms, longTasks=0/0ms)
+  [8] [17:58:59.036] button ("Stop looping current clip and resume normal timeline playback") @ player => paint=17.7ms (rAF=5.4ms, longTasks=0/0ms)
+  [9] [17:58:58.941] button ("Stop looping current clip and resume normal timeline playback") @ player => paint=8.5ms (rAF=3ms, longTasks=0/0ms)
+  [10] [17:58:21.503] window/non-element @ player => paint=18.6ms (rAF=3.9ms, longTasks=0/0ms)
+  [11] [17:58:21.415] window/non-element @ player => paint=25.6ms (rAF=12.6ms, longTasks=0/0ms)
+  [12] [17:58:18.688] button ("Player") @ settings -> player => paint=31.2ms (rAF=17.5ms, longTasks=0/0ms)
+       -> +1ms [UI] Switched view -> player (from settings)
+       -> +18ms [PERF] [PLAYBACK-ANOMALY:SLOWDOWN+RAF-STALL] "20250423_102028.mp4" t=5.31s | ratio=0.04x, decFps=2.6(exp=30), drop+=0, vfc=1.2fps(gap=42ms,procAvg=?ms), raf=3Hz(gap=9102ms) | ready=4, net=1, buf=8.85s(d=-0.38s) | queues(vid=93/act=0, pho=1/act=0, fs=0/act=0) | fsPrio=true, controlsHidden=true(7903ms), cursorHidden=false(0ms), lastMouseAgo=10405ms, keepalive=canvas4x4(flips=50670), wgl=on:pass:up=134867/lost=0, droopWakeups=77, reloadsSup=0/Exec=0, vis=visible, focus=true, win=1920x1080@1.00
+  [13] [17:58:18.617] button ("Player") @ settings => paint=21.3ms (rAF=7.9ms, longTasks=0/0ms)
+  [14] [17:58:17.347] button @ settings => paint=24.8ms (rAF=11.8ms, longTasks=0/0ms)
+  [15] [17:58:17.265] button @ settings => paint=12.7ms (rAF=1.5ms, longTasks=0/0ms)
+  [16] [17:58:16.080] button ("Clear all logged events") @ settings => paint=24.8ms (rAF=12.8ms, longTasks=0/0ms)
+
+### RECENT MAIN-THREAD LONG TASKS (>=20ms, latest 2):
+  [1] [17:59:04.242] 79ms (unknown:main)
+  [2] [17:59:01.243] 116ms (unknown:main)
+
+--------------------------------------------------------------------------------
+ 2. CHRONOLOGICAL HIGH-RESOLUTION EVENT LOG (99 events)
+--------------------------------------------------------------------------------
+[00001] [17:58:16.104] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Clear all logged events") in [settings] took 24.8ms (rAF=12.8ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Clear all logged events\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.9,
+           "nextFrame": 12.8,
+           "paintComplete": 24.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1177,
+           "nodesAfter": 1159,
+           "diff": -18,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 70.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 93,
+           "photoThumbQueue": 1,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "66 -> 66",
+           "filmstrips": "3 -> 3",
+           "albumCacheItems": 1134
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00002] [17:58:17.278] [INFO   ] [UI        ] [CLICK -> PAINT] button in [settings] took 12.7ms (rAF=1.5ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 1.5,
+           "paintComplete": 12.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1161,
+           "nodesAfter": 1161,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 71.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 93,
+           "photoThumbQueue": 1,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "66 -> 66",
+           "filmstrips": "3 -> 3",
+           "albumCacheItems": 1134
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00003] [17:58:17.371] [INFO   ] [UI        ] [CLICK -> PAINT] button in [settings] took 24.8ms (rAF=11.8ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 11.8,
+           "paintComplete": 24.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1169,
+           "nodesAfter": 1030,
+           "diff": -139,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 71.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 93,
+           "photoThumbQueue": 1,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "66 -> 66",
+           "filmstrips": "3 -> 3",
+           "albumCacheItems": 1134
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00004] [17:58:18.638] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Player") in [settings] took 21.3ms (rAF=7.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Player\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 7.9,
+           "paintComplete": 21.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1030,
+           "nodesAfter": 1030,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 73
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 93,
+           "photoThumbQueue": 1,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "66 -> 66",
+           "filmstrips": "3 -> 3",
+           "albumCacheItems": 1134
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00005] [17:58:18.706] [INFO   ] [TRANSITION] [HANDOFF-ITEM-CHANGED] Media item switched: "none" -> "20250423_102028.mp4-50343152-1745428843000" (20250423_102028.mp4, type=VIDEO, duration=14.1658s, start=10:20:43 AM). Playhead: 10:20:48 AM
+[00006] [17:58:18.706] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:SLOWDOWN+RAF-STALL] "20250423_102028.mp4" t=5.31s | ratio=0.04x, decFps=2.6(exp=30), drop+=0, vfc=1.2fps(gap=42ms,procAvg=?ms), raf=3Hz(gap=9102ms) | ready=4, net=1, buf=8.85s(d=-0.38s) | queues(vid=93/act=0, pho=1/act=0, fs=0/act=0) | fsPrio=true, controlsHidden=true(7903ms), cursorHidden=false(0ms), lastMouseAgo=10405ms, keepalive=canvas4x4(flips=50670), wgl=on:pass:up=134867/lost=0, droopWakeups=77, reloadsSup=0/Exec=0, vis=visible, focus=true, win=1920x1080@1.00
+[00007] [17:58:18.706] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:48 AM (1745428848292.725ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=5.31s, paused=false, state=4, net=1, buf=8.85s, q=1658/96]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=3Hz(gap=9102ms), vfc=1.2fps(procAvg=?ms), dec=2.6fps(exp=30), drop+=0, ratio=0.04x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(7903ms), cursorHidden=false(0ms), lastMouseAgo=10405ms, keepalive=canvas4x4(flips=50670), wgl=on:pass:up=134867, droopWakeups=77, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00008] [17:58:18.719] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Player") in [settings -> player] took 31.2ms (rAF=17.5ms, inBetween=2, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Player\")",
+         "view": "settings -> player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 17.5,
+           "paintComplete": 31.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1030,
+           "nodesAfter": 901,
+           "diff": -129,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 73.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 93,
+           "photoThumbQueue": 1,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "66 -> 66",
+           "filmstrips": "3 -> 3",
+           "albumCacheItems": 1134
+         },
+         "processesInBetween": [
+           "+1ms [UI] Switched view -> player (from settings)",
+           "+18ms [PERF] [PLAYBACK-ANOMALY:SLOWDOWN+RAF-STALL] \"20250423_102028.mp4\" t=5.31s | ratio=0.04x, decFps=2.6(exp=30), drop+=0, vfc=1.2fps(gap=42ms,procAvg=?ms), raf=3Hz(gap=9102ms) | ready=4, net=1, buf=8.85s(d=-0.38s) | queues(vid=93/act=0, pho=1/act=0, fs=0/act=0) | fsPrio=true, controlsHidden=true(7903ms), cursorHidden=false(0ms), lastMouseAgo=10405ms, keepalive=canvas4x4(flips=50670), wgl=on:pass:up=134867/lost=0, droopWakeups=77, reloadsSup=0/Exec=0, vis=visible, focus=true, win=1920x1080@1.00"
+         ],
+         "longTasksInWindow": []
+       }
+[00009] [17:58:19.139] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] controlsHidden:true->false, wglPresenter:false->true | lastMouseAgo=5ms, isPlaying=true, keepaliveFlips=50674
+[00010] [17:58:19.706] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:49 AM (1745428849237.895ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=6.25s, paused=false, state=4, net=1, buf=7.92s, q=1686/96]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=70Hz(gap=28ms), vfc=27.7fps(procAvg=400.36ms), dec=27.7fps(exp=30), drop+=0, ratio=0.93x | vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=-2ms, keepalive=canvas4x4(flips=50679), wgl=on:pass:up=134867, droopWakeups=77, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00011] [17:58:20.707] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:50 AM (1745428850237.606ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=7.25s, paused=false, state=4, net=1, buf=6.91s, q=1716/96]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=74Hz(gap=21ms), vfc=30fps(procAvg=55.66ms), dec=30fps(exp=30), drop+=0, ratio=1.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=-3ms, keepalive=canvas4x4(flips=50687), wgl=on:pass:up=134867, droopWakeups=77, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00012] [17:58:21.441] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [player] took 25.6ms (rAF=12.6ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 12.6,
+           "paintComplete": 25.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 897,
+           "nodesAfter": 897,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 73.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 93,
+           "photoThumbQueue": 1,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "66 -> 66",
+           "filmstrips": "3 -> 3",
+           "albumCacheItems": 1134
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00013] [17:58:21.519] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] controlsHidden:false->true | lastMouseAgo=13ms, isPlaying=true, keepaliveFlips=50695
+[00014] [17:58:21.521] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [player] took 18.6ms (rAF=3.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 3.9,
+           "paintComplete": 18.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 897,
+           "nodesAfter": 897,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 74.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 93,
+           "photoThumbQueue": 1,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "66 -> 66",
+           "filmstrips": "3 -> 3",
+           "albumCacheItems": 1134
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00015] [17:58:21.529] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] cursorHidden:false->true | lastMouseAgo=8ms, isPlaying=true, keepaliveFlips=50695
+[00016] [17:58:21.706] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:51 AM (1745428851237.305ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=8.25s, paused=false, state=4, net=1, buf=5.91s, q=1746/96]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=30fps(procAvg=58.32ms), dec=30fps(exp=30), drop+=0, ratio=1.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(184ms), cursorHidden=true(175ms), lastMouseAgo=118ms, keepalive=canvas4x4(flips=50696), wgl=on:pass:up=134867, droopWakeups=77, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00017] [17:58:22.706] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:52 AM (1745428852238.088ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=9.25s, paused=false, state=4, net=1, buf=4.91s, q=1776/96]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=30fps(procAvg=140.5ms), dec=30fps(exp=30), drop+=0, ratio=1.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(1185ms), cursorHidden=true(1175ms), lastMouseAgo=1118ms, keepalive=canvas4x4(flips=50705), wgl=on:pass:up=134867, droopWakeups=77, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00018] [17:58:23.707] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:53 AM (1745428853237.998ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=10.25s, paused=false, state=4, net=1, buf=3.91s, q=1803/96]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=30fps(procAvg=183.11ms), dec=27fps(exp=30), drop+=0, ratio=1.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(2185ms), cursorHidden=true(2175ms), lastMouseAgo=2118ms, keepalive=canvas4x4(flips=50713), wgl=on:pass:up=134867, droopWakeups=77, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00019] [17:58:24.708] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:54 AM (1745428854238.768ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=11.25s, paused=false, state=4, net=1, buf=2.91s, q=1825/96]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=21fps(procAvg=208.63ms), dec=22fps(exp=30), drop+=0, ratio=1.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(3185ms), cursorHidden=true(3175ms), lastMouseAgo=3118ms, keepalive=canvas4x4(flips=50722), wgl=on:pass:up=134867, droopWakeups=77, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00020] [17:58:25.708] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:55 AM (1745428855238.741ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=12.25s, paused=false, state=4, net=1, buf=1.91s, q=1843/96]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=19fps(procAvg=255.08ms), dec=18fps(exp=30), drop+=0, ratio=1.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(4185ms), cursorHidden=true(4175ms), lastMouseAgo=4118ms, keepalive=canvas4x4(flips=50731), wgl=on:pass:up=134867, droopWakeups=77, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00021] [17:58:26.560] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=20250423_102028.mp4-50343152-1745428843000): t=13.11s, paused=false, ready=2, net=1, err=none, bufAhead=1.06s, ranges=0.0-14.2s, frames=1859/96/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=true(5041ms), cursorHidden=true(5032ms), wgl=on:pass, keepaliveFlips=50738
+[00022] [17:58:26.708] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:56 AM (1745428856105.055ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=13.11s, paused=false, state=2, net=1, buf=1.06s, q=1861/99]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=16fps(procAvg=266.81ms), dec=18fps(exp=30), drop+=3, ratio=0.85x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(5185ms), cursorHidden=true(5176ms), lastMouseAgo=5119ms, keepalive=canvas4x4(flips=50739), wgl=on:pass:up=134867, droopWakeups=77, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00023] [17:58:27.708] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:SLOWDOWN+DROP-BURST+VFC-FREEZE] "20250423_102028.mp4" t=13.11s | ratio=0.00x, decFps=18(exp=30), drop+=18, vfc=0fps(gap=0ms,procAvg=266.81ms), raf=75Hz(gap=14ms) | ready=2, net=1, buf=1.06s(d=0s) | queues(vid=93/act=0, pho=1/act=0, fs=0/act=0) | fsPrio=true, controlsHidden=true(6185ms), cursorHidden=true(6176ms), lastMouseAgo=6119ms, keepalive=canvas4x4(flips=50747), wgl=on:pass:up=134867/lost=0, droopWakeups=77, reloadsSup=0/Exec=0, vis=visible, focus=true, win=1920x1080@1.00
+[00024] [17:58:27.709] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:56 AM (1745428856105.055ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=13.11s, paused=false, state=2, net=1, buf=1.06s, q=1879/117]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=0fps(procAvg=266.81ms), dec=18fps(exp=30), drop+=18, ratio=0.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(6185ms), cursorHidden=true(6176ms), lastMouseAgo=6119ms, keepalive=canvas4x4(flips=50747), wgl=on:pass:up=134867, droopWakeups=77, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00025] [17:58:28.562] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "20250423_102028.mp4": attempt=#1 stalledFor=2000ms seekingFor=0ms at 13.11s (ready=2, seeking=false, net=1, bufAhead=1.06s, ranges=0.0-14.2s, frames=1892/129, decoding=false, vis=visible, focus=true, cursorHidden=true). Triggering auto-recovery.
+[00026] [17:58:28.709] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:56 AM (1745428856105.055ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=13.11s, paused=false, state=2, net=1, buf=1.06s, q=1895/129]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=1fps(procAvg=271.04ms), dec=16fps(exp=30), drop+=12, ratio=0.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(7186ms), cursorHidden=true(7176ms), lastMouseAgo=7119ms, keepalive=canvas4x4(flips=50757), wgl=on:pass:up=134867, droopWakeups=77, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00027] [17:58:28.762] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "20250423_102028.mp4" resumed advancing after 2202ms (1 recovery step(s)) at 13.17s (ready=4).
+[00028] [17:58:29.709] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:57 AM (1745428857040.533ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=14.05s, paused=false, state=4, net=1, buf=0.11s, q=1907/129]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=15fps(procAvg=361.87ms), dec=12fps(exp=30), drop+=0, ratio=0.95x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(8186ms), cursorHidden=true(8176ms), lastMouseAgo=8119ms, keepalive=canvas4x4(flips=50766), wgl=on:pass:up=134867, droopWakeups=77, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00029] [17:58:30.709] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:SLOWDOWN] "20250423_102028.mp4" t=14.17s | ratio=0.11x, decFps=12(exp=30), drop+=0, vfc=12fps(gap=361ms,procAvg=381.32ms), raf=75Hz(gap=14ms) | ready=4, net=1, buf=0.00s(d=-0.11s) | queues(vid=93/act=0, pho=1/act=0, fs=0/act=0) | fsPrio=true, controlsHidden=true(9186ms), cursorHidden=true(9176ms), lastMouseAgo=9119ms, keepalive=canvas4x4(flips=50774), wgl=on:pass:up=134867/lost=0, droopWakeups=77, reloadsSup=0/Exec=0, vis=visible, focus=true, win=1920x1080@1.00
+[00030] [17:58:30.710] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:57 AM (1745428857165.811ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=14.17s, paused=false, state=4, net=1, buf=0.00s, q=1919/129]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=12fps(procAvg=381.32ms), dec=12fps(exp=30), drop+=0, ratio=0.11x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(9186ms), cursorHidden=true(9176ms), lastMouseAgo=9119ms, keepalive=canvas4x4(flips=50774), wgl=on:pass:up=134867, droopWakeups=77, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00031] [17:58:30.911] [INFO   ] [BUFFER    ] [MEDIA-EVENT:PAUSE] videoRef1 (ACTIVE, id=20250423_102028.mp4-50343152-1745428843000): t=14.17s, paused=true, ready=4, net=1, err=none, bufAhead=0.00s, ranges=0.0-14.2s, frames=1920/129/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=true(9392ms), cursorHidden=true(9382ms), wgl=on:pass, keepaliveFlips=50776
+[00032] [17:58:30.912] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=20250423_102028.mp4-50343152-1745428843000): t=0.00s, paused=false, ready=1, net=1, err=none, bufAhead=14.17s, ranges=0.0-14.2s, frames=1920/129/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=true(9393ms), cursorHidden=true(9384ms), wgl=on:pass, keepaliveFlips=50776
+[00033] [17:58:30.923] [WARN   ] [JUMP      ] [PLAYBACK-REVERT-DETECTED] Playhead jumped backward by 14166ms! From 10:20:57 AM -> 10:20:43 AM. Active item: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000). Video1 time: 0.00s, Video2 time: 0.02s, ActiveIndex: 1
+[00034] [17:58:31.710] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "20250423_102028.mp4" t=0.51s | decFps=10 (expected=30), vfcGap=466ms, buf=13.66s, controlsHidden=true(10186ms), cursorHidden=true(10176ms), wgl=on:pass, wakeups=78
+[00035] [17:58:31.710] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:43 AM (1745428843493.749ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=0.51s, paused=false, state=4, net=1, buf=13.66s, q=1929/129]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=9fps(procAvg=304.91ms), dec=10fps(exp=30), drop+=0, ratio=?x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(10186ms), cursorHidden=true(10176ms), lastMouseAgo=10119ms, keepalive=canvas4x4(flips=50784), wgl=on:pass:up=134867, droopWakeups=78, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00036] [17:58:32.711] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:44 AM (1745428844493.504ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=1.51s, paused=false, state=4, net=1, buf=12.66s, q=1939/129]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=10fps(procAvg=341.08ms), dec=10fps(exp=30), drop+=0, ratio=1.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(11186ms), cursorHidden=true(11177ms), lastMouseAgo=11120ms, keepalive=canvas4x4(flips=50794), wgl=on:pass:up=134867, droopWakeups=79, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00037] [17:58:33.711] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:45 AM (1745428845493.909ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=2.51s, paused=false, state=4, net=1, buf=11.66s, q=1951/129]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=11fps(procAvg=451.97ms), dec=12fps(exp=30), drop+=0, ratio=1.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(12186ms), cursorHidden=true(12177ms), lastMouseAgo=12120ms, keepalive=canvas4x4(flips=50803), wgl=on:pass:up=134867, droopWakeups=80, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00038] [17:58:34.449] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=20250423_102028.mp4-50343152-1745428843000): t=3.25s, paused=false, ready=2, net=1, err=none, bufAhead=10.92s, ranges=0.0-14.2s, frames=1957/129/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=true(12930ms), cursorHidden=true(12920ms), wgl=on:pass, keepaliveFlips=50809
+[00039] [17:58:34.711] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:SLOWDOWN+DROP-BURST] "20250423_102028.mp4" t=3.25s | ratio=0.74x, decFps=11(exp=30), drop+=6, vfc=7fps(gap=257ms,procAvg=444.32ms), raf=75Hz(gap=14ms) | ready=2, net=1, buf=10.92s(d=-0.74s) | queues(vid=93/act=0, pho=1/act=0, fs=0/act=0) | fsPrio=true, controlsHidden=true(13187ms), cursorHidden=true(13177ms), lastMouseAgo=13120ms, keepalive=canvas4x4(flips=50811), wgl=on:pass:up=134867/lost=0, droopWakeups=80, reloadsSup=0/Exec=0, vis=visible, focus=true, win=1920x1080@1.00
+[00040] [17:58:34.711] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:46 AM (1745428846246.09ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=3.25s, paused=false, state=2, net=1, buf=10.92s, q=1962/135]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=7fps(procAvg=444.32ms), dec=11fps(exp=30), drop+=6, ratio=0.74x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(13187ms), cursorHidden=true(13177ms), lastMouseAgo=13120ms, keepalive=canvas4x4(flips=50811), wgl=on:pass:up=134867, droopWakeups=80, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00041] [17:58:35.711] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:46 AM (1745428846246.09ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=3.25s, paused=false, state=2, net=1, buf=10.92s, q=1973/146]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=0fps(procAvg=444.32ms), dec=11fps(exp=30), drop+=11, ratio=0.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(14187ms), cursorHidden=true(14177ms), lastMouseAgo=14120ms, keepalive=canvas4x4(flips=50820), wgl=on:pass:up=134867, droopWakeups=80, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00042] [17:58:36.458] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "20250423_102028.mp4": attempt=#1 stalledFor=2000ms seekingFor=0ms at 3.25s (ready=2, seeking=false, net=1, bufAhead=10.92s, ranges=0.0-14.2s, frames=1978/151, decoding=false, vis=visible, focus=true, cursorHidden=true). Triggering auto-recovery.
+[00043] [17:58:36.711] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:46 AM (1745428846246.09ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=3.25s, paused=false, state=2, net=1, buf=10.92s, q=1982/155]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=0fps(procAvg=444.32ms), dec=9fps(exp=30), drop+=9, ratio=0.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(15187ms), cursorHidden=true(15177ms), lastMouseAgo=15120ms, keepalive=canvas4x4(flips=50830), wgl=on:pass:up=134867, droopWakeups=80, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00044] [17:58:37.712] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:SLOWDOWN+DROP-BURST+VFC-FREEZE] "20250423_102028.mp4" t=3.25s | ratio=0.00x, decFps=8(exp=30), drop+=8, vfc=0fps(gap=0ms,procAvg=444.32ms), raf=75Hz(gap=14ms) | ready=2, net=1, buf=10.92s(d=0s) | queues(vid=93/act=0, pho=1/act=0, fs=0/act=0) | fsPrio=true, controlsHidden=true(16187ms), cursorHidden=true(16177ms), lastMouseAgo=16120ms, keepalive=canvas4x4(flips=50838), wgl=on:pass:up=134867/lost=0, droopWakeups=80, reloadsSup=0/Exec=0, vis=visible, focus=true, win=1920x1080@1.00
+[00045] [17:58:37.712] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:46 AM (1745428846246.09ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=3.25s, paused=false, state=2, net=1, buf=10.92s, q=1990/163]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=0fps(procAvg=444.32ms), dec=8fps(exp=30), drop+=8, ratio=0.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(16187ms), cursorHidden=true(16177ms), lastMouseAgo=16120ms, keepalive=canvas4x4(flips=50838), wgl=on:pass:up=134867, droopWakeups=80, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00046] [17:58:38.712] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:46 AM (1745428846246.09ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=3.25s, paused=false, state=2, net=1, buf=10.92s, q=1997/170]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=0fps(procAvg=444.32ms), dec=7fps(exp=30), drop+=7, ratio=0.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(17187ms), cursorHidden=true(17178ms), lastMouseAgo=17121ms, keepalive=canvas4x4(flips=50847), wgl=on:pass:up=134867, droopWakeups=80, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00047] [17:58:38.859] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "20250423_102028.mp4": attempt=#2 stalledFor=4404ms seekingFor=0ms at 3.25s (ready=2, seeking=false, net=1, bufAhead=10.92s, ranges=0.0-14.2s, frames=1999/172, decoding=false, vis=visible, focus=true, cursorHidden=true). Triggering auto-recovery.
+[00048] [17:58:38.862] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=20250423_102028.mp4-50343152-1745428843000): t=3.50s, paused=false, ready=1, net=1, err=none, bufAhead=10.67s, ranges=0.0-14.2s, frames=1999/172/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=true(17343ms), cursorHidden=true(17333ms), wgl=on:pass, keepaliveFlips=50848
+[00049] [17:58:39.713] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:46 AM (1745428846496.09ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=3.50s, paused=false, state=1, net=1, buf=10.67s, q=2004/172]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=0fps(procAvg=444.32ms), dec=7fps(exp=30), drop+=2, ratio=0.25x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(18187ms), cursorHidden=true(18178ms), lastMouseAgo=18121ms, keepalive=canvas4x4(flips=50856), wgl=on:pass:up=134867, droopWakeups=80, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00050] [17:58:40.713] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:46 AM (1745428846496.09ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=3.50s, paused=false, state=1, net=1, buf=10.67s, q=2010/172]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=0fps(procAvg=444.32ms), dec=6fps(exp=30), drop+=0, ratio=0.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(19188ms), cursorHidden=true(19178ms), lastMouseAgo=19121ms, keepalive=canvas4x4(flips=50864), wgl=on:pass:up=134867, droopWakeups=80, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00051] [17:58:41.273] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "20250423_102028.mp4": attempt=#3 stalledFor=6814ms seekingFor=2403ms at 3.50s (ready=1, seeking=true, net=1, bufAhead=10.67s, ranges=0.0-14.2s, frames=2013/172, decoding=true, vis=visible, focus=true, cursorHidden=true). Triggering auto-recovery.
+[00052] [17:58:41.273] [WARN   ] [BUFFER    ] [STALL-HARD-RELOAD-SUPPRESSED] "20250423_102028.mp4" kept 10.67s buffer intact at 3.50s (stalledFor=6814ms, net=1, suppressed=1).
+[00053] [17:58:41.714] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:46 AM (1745428846496.09ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=3.50s, paused=false, state=1, net=1, buf=10.67s, q=2016/172]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=74Hz(gap=21ms), vfc=1fps(procAvg=445.91ms), dec=6fps(exp=30), drop+=0, ratio=0.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(20195ms), cursorHidden=true(20185ms), lastMouseAgo=20128ms, keepalive=canvas4x4(flips=50874), wgl=on:pass:up=134867, droopWakeups=80, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00054] [17:58:42.074] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "20250423_102028.mp4" resumed advancing after 7612ms (3 recovery step(s)) at 3.65s (ready=4).
+[00055] [17:58:42.715] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:47 AM (1745428847273.866ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=4.29s, paused=false, state=4, net=1, buf=9.88s, q=2021/172]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=7fps(procAvg=585.3ms), dec=5fps(exp=30), drop+=0, ratio=0.79x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(21195ms), cursorHidden=true(21185ms), lastMouseAgo=21128ms, keepalive=canvas4x4(flips=50882), wgl=on:pass:up=134867, droopWakeups=80, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00056] [17:58:43.715] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "20250423_102028.mp4" t=5.29s | decFps=6 (expected=30), vfcGap=632ms, buf=8.88s, controlsHidden=true(22195ms), cursorHidden=true(22185ms), wgl=on:pass, wakeups=81
+[00057] [17:58:43.716] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:48 AM (1745428848273.817ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=5.29s, paused=false, state=4, net=1, buf=8.88s, q=2027/172]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=5fps(procAvg=669.6ms), dec=6fps(exp=30), drop+=0, ratio=1.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(22195ms), cursorHidden=true(22185ms), lastMouseAgo=22128ms, keepalive=canvas4x4(flips=50892), wgl=on:pass:up=134867, droopWakeups=81, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00058] [17:58:44.715] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:49 AM (1745428849274.836ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=6.29s, paused=false, state=4, net=1, buf=7.88s, q=2032/172]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=5fps(procAvg=729.8ms), dec=5fps(exp=30), drop+=0, ratio=1.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(23195ms), cursorHidden=true(23186ms), lastMouseAgo=23129ms, keepalive=canvas4x4(flips=50901), wgl=on:pass:up=134867, droopWakeups=82, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00059] [17:58:45.013] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=20250423_102028.mp4-50343152-1745428843000): t=6.59s, paused=false, ready=2, net=1, err=none, bufAhead=7.58s, ranges=0.0-14.2s, frames=2034/172/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=true(23494ms), cursorHidden=true(23485ms), wgl=on:pass, keepaliveFlips=50903
+[00060] [17:58:45.715] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:SLOWDOWN+DROP-BURST] "20250423_102028.mp4" t=6.59s | ratio=0.30x, decFps=7(exp=30), drop+=6, vfc=2fps(gap=639ms,procAvg=769.34ms), raf=75Hz(gap=14ms) | ready=2, net=1, buf=7.58s(d=-0.3s) | queues(vid=93/act=0, pho=1/act=0, fs=0/act=0) | fsPrio=true, controlsHidden=true(24195ms), cursorHidden=true(24186ms), lastMouseAgo=24129ms, keepalive=canvas4x4(flips=50909), wgl=on:pass:up=134867/lost=0, droopWakeups=82, reloadsSup=1/Exec=0, vis=visible, focus=true, win=1920x1080@1.00
+[00061] [17:58:45.716] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:49 AM (1745428849586.23ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=6.59s, paused=false, state=2, net=1, buf=7.58s, q=2039/178]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=2fps(procAvg=769.34ms), dec=7fps(exp=30), drop+=6, ratio=0.30x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(24195ms), cursorHidden=true(24186ms), lastMouseAgo=24129ms, keepalive=canvas4x4(flips=50909), wgl=on:pass:up=134867, droopWakeups=82, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00062] [17:58:46.718] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:49 AM (1745428849586.23ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=6.59s, paused=false, state=2, net=1, buf=7.58s, q=2045/184]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=0fps(procAvg=769.34ms), dec=6fps(exp=30), drop+=6, ratio=0.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(25196ms), cursorHidden=true(25186ms), lastMouseAgo=25129ms, keepalive=canvas4x4(flips=50918), wgl=on:pass:up=134867, droopWakeups=82, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00063] [17:58:47.022] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "20250423_102028.mp4": attempt=#1 stalledFor=2000ms seekingFor=0ms at 6.59s (ready=2, seeking=false, net=1, bufAhead=7.58s, ranges=0.0-14.2s, frames=2046/185, decoding=false, vis=visible, focus=true, cursorHidden=true). Triggering auto-recovery.
+[00064] [17:58:47.716] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:49 AM (1745428849586.23ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=6.59s, paused=false, state=2, net=1, buf=7.58s, q=2050/189]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=0fps(procAvg=769.34ms), dec=5fps(exp=30), drop+=5, ratio=0.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(26196ms), cursorHidden=true(26186ms), lastMouseAgo=26129ms, keepalive=canvas4x4(flips=50927), wgl=on:pass:up=134867, droopWakeups=82, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00065] [17:58:48.716] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:SLOWDOWN+DROP-BURST+VFC-FREEZE] "20250423_102028.mp4" t=6.59s | ratio=0.00x, decFps=5(exp=30), drop+=5, vfc=0fps(gap=0ms,procAvg=769.34ms), raf=75Hz(gap=14ms) | ready=2, net=1, buf=7.58s(d=0s) | queues(vid=93/act=0, pho=1/act=0, fs=0/act=0) | fsPrio=true, controlsHidden=true(27196ms), cursorHidden=true(27186ms), lastMouseAgo=27129ms, keepalive=canvas4x4(flips=50935), wgl=on:pass:up=134867/lost=0, droopWakeups=82, reloadsSup=1/Exec=0, vis=visible, focus=true, win=1920x1080@1.00
+[00066] [17:58:48.717] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:49 AM (1745428849586.23ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=6.59s, paused=false, state=2, net=1, buf=7.58s, q=2055/194]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=0fps(procAvg=769.34ms), dec=5fps(exp=30), drop+=5, ratio=0.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(27196ms), cursorHidden=true(27186ms), lastMouseAgo=27129ms, keepalive=canvas4x4(flips=50935), wgl=on:pass:up=134867, droopWakeups=82, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00067] [17:58:49.436] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "20250423_102028.mp4": attempt=#2 stalledFor=4411ms seekingFor=0ms at 6.59s (ready=2, seeking=false, net=1, bufAhead=7.58s, ranges=0.0-14.2s, frames=2059/198, decoding=false, vis=visible, focus=true, cursorHidden=true). Triggering auto-recovery.
+[00068] [17:58:49.437] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=20250423_102028.mp4-50343152-1745428843000): t=6.84s, paused=false, ready=1, net=1, err=none, bufAhead=7.33s, ranges=0.0-14.2s, frames=2059/198/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=true(27918ms), cursorHidden=true(27909ms), wgl=on:pass, keepaliveFlips=50942
+[00069] [17:58:49.716] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:49 AM (1745428849836.23ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=6.84s, paused=false, state=1, net=1, buf=7.33s, q=2059/198]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=0fps(procAvg=769.34ms), dec=4fps(exp=30), drop+=4, ratio=0.25x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(28196ms), cursorHidden=true(28186ms), lastMouseAgo=28129ms, keepalive=canvas4x4(flips=50944), wgl=on:pass:up=134867, droopWakeups=82, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00070] [17:58:50.717] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:49 AM (1745428849836.23ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=6.84s, paused=false, state=1, net=1, buf=7.33s, q=2064/198]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=0fps(procAvg=769.34ms), dec=5fps(exp=30), drop+=0, ratio=0.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(29196ms), cursorHidden=true(29187ms), lastMouseAgo=29130ms, keepalive=canvas4x4(flips=50953), wgl=on:pass:up=134867, droopWakeups=82, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00071] [17:58:51.718] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:49 AM (1745428849836.23ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=6.84s, paused=false, state=1, net=1, buf=7.33s, q=2068/198]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=0fps(procAvg=769.34ms), dec=4fps(exp=30), drop+=0, ratio=0.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(30197ms), cursorHidden=true(30187ms), lastMouseAgo=30130ms, keepalive=canvas4x4(flips=50961), wgl=on:pass:up=134867, droopWakeups=82, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00072] [17:58:51.837] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "20250423_102028.mp4": attempt=#3 stalledFor=6814ms seekingFor=2389ms at 6.84s (ready=1, seeking=true, net=1, bufAhead=7.33s, ranges=0.0-14.2s, frames=2068/198, decoding=true, vis=visible, focus=true, cursorHidden=true). Triggering auto-recovery.
+[00073] [17:58:51.837] [WARN   ] [BUFFER    ] [STALL-HARD-RELOAD-SUPPRESSED] "20250423_102028.mp4" kept 7.33s buffer intact at 6.84s (stalledFor=6814ms, net=1, suppressed=2).
+[00074] [17:58:52.717] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:49 AM (1745428849836.23ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=6.84s, paused=false, state=1, net=1, buf=7.33s, q=2073/198]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=0fps(procAvg=769.34ms), dec=5fps(exp=30), drop+=0, ratio=0.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(31197ms), cursorHidden=true(31187ms), lastMouseAgo=31130ms, keepalive=canvas4x4(flips=50970), wgl=on:pass:up=134867, droopWakeups=82, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00075] [17:58:53.717] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:49 AM (1745428849836.23ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=6.84s, paused=false, state=1, net=1, buf=7.33s, q=2076/198]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=0fps(procAvg=769.34ms), dec=3fps(exp=30), drop+=0, ratio=0.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(32197ms), cursorHidden=true(32187ms), lastMouseAgo=32130ms, keepalive=canvas4x4(flips=50979), wgl=on:pass:up=134867, droopWakeups=82, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00076] [17:58:54.238] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "20250423_102028.mp4": attempt=#4 stalledFor=9217ms seekingFor=4793ms at 6.84s (ready=1, seeking=true, net=1, bufAhead=7.33s, ranges=0.0-14.2s, frames=2079/198, decoding=true, vis=visible, focus=true, cursorHidden=true). Triggering auto-recovery.
+[00077] [17:58:54.238] [WARN   ] [BUFFER    ] [STALL-HARD-RELOAD-SUPPRESSED] "20250423_102028.mp4" kept 7.33s buffer intact at 6.84s (stalledFor=9217ms, net=1, suppressed=3).
+[00078] [17:58:54.718] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:49 AM (1745428849836.23ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=6.84s, paused=false, state=1, net=1, buf=7.33s, q=2081/198]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=0fps(procAvg=769.34ms), dec=5fps(exp=30), drop+=0, ratio=0.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=true(33197ms), cursorHidden=true(33187ms), lastMouseAgo=33130ms, keepalive=canvas4x4(flips=50988), wgl=on:pass:up=134867, droopWakeups=82, reloadsSup=3/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00079] [17:58:55.495] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] controlsHidden:true->false, cursorHidden:true->false | lastMouseAgo=3ms, isPlaying=true, keepaliveFlips=50995
+[00080] [17:58:55.789] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:49 AM (1745428849836.23ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=6.84s, paused=false, state=1, net=1, buf=7.33s, q=2086/198]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=58Hz(gap=257ms), vfc=0.9fps(procAvg=807.36ms), dec=4.7fps(exp=30), drop+=0, ratio=0.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=-3ms, keepalive=canvas4x4(flips=50995), wgl=on:pass:up=134867, droopWakeups=82, reloadsSup=3/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00081] [17:58:56.000] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "20250423_102028.mp4" resumed advancing after 10974ms (4 recovery step(s)) at 6.99s (ready=4).
+[00082] [17:58:56.788] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:50 AM (1745428850763.992ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=7.78s, paused=false, state=4, net=1, buf=6.39s, q=2117/198]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=76Hz(gap=14ms), vfc=28fps(procAvg=82.16ms), dec=31fps(exp=30), drop+=0, ratio=0.94x | vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=80ms, keepalive=canvas4x4(flips=51005), wgl=on:pass:up=134867, droopWakeups=82, reloadsSup=3/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00083] [17:58:57.788] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:51 AM (1745428851764.551ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=8.78s, paused=false, state=4, net=1, buf=5.39s, q=2147/198]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=30fps(procAvg=56.25ms), dec=30fps(exp=30), drop+=0, ratio=1.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=-2ms, keepalive=canvas4x4(flips=51013), wgl=on:pass:up=134867, droopWakeups=82, reloadsSup=3/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00084] [17:58:58.787] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:52 AM (1745428852769.185ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=9.78s, paused=false, state=4, net=1, buf=4.39s, q=2176/198]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=94Hz(gap=35ms), vfc=30fps(procAvg=54.1ms), dec=29fps(exp=30), drop+=0, ratio=1.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=786ms, keepalive=canvas4x4(flips=51022), wgl=on:pass:up=134867, droopWakeups=82, reloadsSup=3/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00085] [17:58:58.949] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Stop looping current clip and resume normal timeline playback") in [player] took 8.5ms (rAF=3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Stop looping current clip and resume normal timeline playback\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 1.1,
+           "nextFrame": 3,
+           "paintComplete": 8.5,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 888,
+           "nodesAfter": 888,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 69.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 93,
+           "photoThumbQueue": 1,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "66 -> 66",
+           "filmstrips": "3 -> 3",
+           "albumCacheItems": 1134
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00086] [17:58:59.054] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Stop looping current clip and resume normal timeline playback") in [player] took 17.7ms (rAF=5.4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Stop looping current clip and resume normal timeline playback\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 5.4,
+           "paintComplete": 17.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 888,
+           "nodesAfter": 877,
+           "diff": -11,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 67.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 93,
+           "photoThumbQueue": 1,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "66 -> 66",
+           "filmstrips": "3 -> 3",
+           "albumCacheItems": 1134
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00087] [17:58:59.790] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:53 AM (1745428853763.36ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=10.78s, paused=false, state=4, net=1, buf=3.39s, q=2206/198]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=86Hz(gap=28ms), vfc=29fps(procAvg=54.78ms), dec=30fps(exp=30), drop+=0, ratio=1.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=-3ms, keepalive=canvas4x4(flips=51030), wgl=on:pass:up=134867, droopWakeups=82, reloadsSup=3/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00088] [17:58:59.881] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [player] took 20.9ms (rAF=6.8ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 6.8,
+           "paintComplete": 20.9,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 877,
+           "nodesAfter": 877,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 69.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 93,
+           "photoThumbQueue": 1,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "66 -> 66",
+           "filmstrips": "3 -> 3",
+           "albumCacheItems": 1134
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00089] [17:58:59.964] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [player] took 19ms (rAF=6ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 6,
+           "paintComplete": 19,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 877,
+           "nodesAfter": 886,
+           "diff": 9,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 67.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 93,
+           "photoThumbQueue": 1,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "66 -> 66",
+           "filmstrips": "3 -> 3",
+           "albumCacheItems": 1134
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00090] [17:59:00.789] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:20:54 AM (1745428854764.516ms). Active: "20250423_102028.mp4" (20250423_102028.mp4-50343152-1745428843000, isPhoto=false, dur=14.1658s). Video1: [id=20250423_102028.mp4-50343152-1745428843000, time=11.78s, paused=false, state=4, net=1, buf=2.39s, q=2236/198]. Video2: [id=20250423_115329.mp4-97008874-1745434437000, time=0.02s, paused=true, state=4, net=1, buf=27.27s, q=443/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=30fps(procAvg=53.91ms), dec=30fps(exp=30), drop+=0, ratio=1.00x | vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=839ms, keepalive=canvas4x4(flips=51039), wgl=on:pass:up=134867, droopWakeups=82, reloadsSup=3/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00091] [17:59:01.068] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Settings") in [player] took 17.5ms (rAF=3.4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Settings\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 3.4,
+           "paintComplete": 17.5,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 886,
+           "nodesAfter": 886,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 70.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 93,
+           "photoThumbQueue": 1,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "66 -> 66",
+           "filmstrips": "3 -> 3",
+           "albumCacheItems": 1134
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00092] [17:59:01.239] [INFO   ] [BUFFER    ] [MEDIA-EVENT:PAUSE] videoRef1 (ACTIVE, id=20250423_102028.mp4-50343152-1745428843000): t=12.13s, paused=true, ready=4, net=1, err=none, bufAhead=2.04s, ranges=0.0-14.2s, frames=2246/198/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=off, keepaliveFlips=51042
+[00093] [17:59:01.243] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 116ms (unknown:main)
+       DATA: {
+         "durationMs": 116,
+         "startTime": 6127324,
+         "attribution": "unknown:main"
+       }
+[00094] [17:59:01.246] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Settings") in [player -> settings] took 127.7ms (rAF=116.9ms, inBetween=2, longTasks=1/116ms)
+       DATA: {
+         "target": "button (\"Settings\")",
+         "view": "player -> settings",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 116.9,
+           "paintComplete": 127.7,
+           "longTasksTotal": 116
+         },
+         "domDelta": {
+           "nodesBefore": 886,
+           "nodesAfter": 1024,
+           "diff": 138,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 72.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 93,
+           "photoThumbQueue": 1,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "66 -> 66",
+           "filmstrips": "3 -> 3",
+           "albumCacheItems": 1134
+         },
+         "processesInBetween": [
+           "+1ms [UI] Switched view -> settings (from player)",
+           "+125ms [LONGTASK] Main-thread LongTask (unknown:main) [116ms]"
+         ],
+         "longTasksInWindow": [
+           "116ms (unknown:main)"
+         ]
+       }
+[00095] [17:59:02.449] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] controlsHidden:false->true, wglPresenter:true->false | lastMouseAgo=2502ms, isPlaying=false, keepaliveFlips=51042
+[00096] [17:59:04.082] [INFO   ] [UI        ] [CLICK -> PAINT] button ("System Diagnostics & Error Logs") in [settings] took 16.6ms (rAF=3.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"System Diagnostics & Error Logs\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.9,
+           "nextFrame": 3.1,
+           "paintComplete": 16.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1019,
+           "nodesAfter": 1019,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 68.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 93,
+           "photoThumbQueue": 1,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "66 -> 66",
+           "filmstrips": "3 -> 3",
+           "albumCacheItems": 1134
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00097] [17:59:04.243] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 79ms (unknown:main)
+       DATA: {
+         "durationMs": 79,
+         "startTime": 6130349,
+         "attribution": "unknown:main"
+       }
+[00098] [17:59:04.243] [INFO   ] [UI        ] [CLICK -> PAINT] button ("System Diagnostics & Error Logs") in [settings] took 100.3ms (rAF=82.7ms, inBetween=1, longTasks=1/79ms)
+       DATA: {
+         "target": "button (\"System Diagnostics & Error Logs\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 82.7,
+           "paintComplete": 100.3,
+           "longTasksTotal": 79
+         },
+         "domDelta": {
+           "nodesBefore": 1019,
+           "nodesAfter": 1829,
+           "diff": 810,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 69.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 93,
+           "photoThumbQueue": 1,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "66 -> 66",
+           "filmstrips": "3 -> 3",
+           "albumCacheItems": 1134
+         },
+         "processesInBetween": [
+           "+100ms [LONGTASK] Main-thread LongTask (unknown:main) [79ms]"
+         ],
+         "longTasksInWindow": [
+           "79ms (unknown:main)"
+         ]
+       }
+[00099] [17:59:06.496] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Save TXT File") in [settings] took 14.7ms (rAF=1.6ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Save TXT File\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 1.6,
+           "paintComplete": 14.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1845,
+           "nodesAfter": 1845,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 71.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 93,
+           "photoThumbQueue": 1,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "66 -> 66",
+           "filmstrips": "3 -> 3",
+           "albumCacheItems": 1134
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+
+================================================================================
+ END OF ADVANCED DIAGNOSTIC TRACE
+================================================================================

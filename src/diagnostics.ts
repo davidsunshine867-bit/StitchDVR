@@ -114,6 +114,15 @@ export interface PlayerPlaybackDiagnosticsSnapshot {
     colorGamutP3: boolean;
     prefersReducedMotion: boolean;
   } | null;
+  loopContext?: {
+    isRepeatingActiveVideo: boolean;
+    nativeLoopActive: boolean;
+    zoomPlaybackMode: string;
+    forceContinuousPlay: boolean;
+    hasFlagTrim: boolean;
+    isNonStitchedMode: boolean;
+    autoplayDelaySec: number;
+  } | null;
   webglPresenter?: {
     active: boolean;
     passthroughOnly: boolean;
@@ -122,8 +131,16 @@ export interface PlayerPlaybackDiagnosticsSnapshot {
     texUploads: number;
     vfcCallbacks: number;
     rafDraws: number;
+    passthroughDraws?: number;
+    heartbeatDraws?: number;
+    skippedNeutralReturns?: number;
+    texSubImageUsed?: boolean;
+    canvasW?: number;
+    canvasH?: number;
     contextLostCount: number;
     lastUploadAgoMs: number | null;
+    lastDrawAgoMs?: number | null;
+    lastDrawSource?: string | null;
   } | null;
   vfcFrameStats?: {
     sampleCount: number;
@@ -163,6 +180,9 @@ export interface PlayerPlaybackDiagnosticsSnapshot {
     volume?: number | null;
     srcProtocol?: string | null;
     mediaErrorCode?: number | null;
+    loop?: boolean | null;
+    seeking?: boolean | null;
+    ended?: boolean | null;
   } | null;
   video2: {
     videoId: string | null;
@@ -183,6 +203,9 @@ export interface PlayerPlaybackDiagnosticsSnapshot {
     volume?: number | null;
     srcProtocol?: string | null;
     mediaErrorCode?: number | null;
+    loop?: boolean | null;
+    seeking?: boolean | null;
+    ended?: boolean | null;
   } | null;
 }
 
@@ -860,7 +883,15 @@ function formatRuntimeSnapshotSection(appContext?: AppInspectorContext): string 
       const corr = s.corruptedFrames ?? 0;
       const err = s.mediaErrorCode ? `, err=${s.mediaErrorCode}` : "";
       const aud = s.muted !== undefined ? `, muted=${s.muted}, vol=${s.volume !== null && s.volume !== undefined ? s.volume.toFixed(2) : "?"}` : "";
-      return `${label}[id=${s.videoId || "none"}, ${dim}, src=${proto}, t=${s.currentTime?.toFixed(2) ?? "?"}/${s.duration?.toFixed(2) ?? "?"}s, paused=${s.paused}, ready=${s.readyState}, net=${s.networkState}${err}, bufAhead=${s.bufferedAheadSec?.toFixed(2) ?? "?"}s, ranges=${s.bufferedRanges || "none"}, frames=${s.totalFrames ?? "?"}/drop=${s.droppedFrames ?? "?"}/corrupt=${corr}, rate=${s.playbackRate ?? "?"}${aud}]`;
+      const flags = [
+        s.loop ? "loop" : null,
+        s.seeking ? "seeking" : null,
+        s.ended ? "ended" : null,
+      ]
+        .filter(Boolean)
+        .join(",");
+      const flagStr = flags ? `, flags=[${flags}]` : "";
+      return `${label}[id=${s.videoId || "none"}, ${dim}, src=${proto}, t=${s.currentTime?.toFixed(2) ?? "?"}/${s.duration?.toFixed(2) ?? "?"}s, paused=${s.paused}, ready=${s.readyState}, net=${s.networkState}${err}${flagStr}, bufAhead=${s.bufferedAheadSec?.toFixed(2) ?? "?"}s, ranges=${s.bufferedRanges || "none"}, frames=${s.totalFrames ?? "?"}/drop=${s.droppedFrames ?? "?"}/corrupt=${corr}, rate=${s.playbackRate ?? "?"}${aud}]`;
     };
     const vpStr = playerSnap.viewportSize
       ? `${Math.round(playerSnap.viewportSize.w)}x${Math.round(playerSnap.viewportSize.h)}@${playerSnap.viewportSize.dpr.toFixed(2)}${playerSnap.viewportSize.outerW && playerSnap.viewportSize.outerH ? ` (outer=${Math.round(playerSnap.viewportSize.outerW)}x${Math.round(playerSnap.viewportSize.outerH)})` : ""}`
@@ -870,6 +901,10 @@ function formatRuntimeSnapshotSection(appContext?: AppInspectorContext): string 
       ? `raf=${lm.rafFps}Hz(maxGap=${Math.round(lm.rafMaxGapMs)}ms), vfc=${lm.vfcFps ?? "?"}fps(maxGap=${lm.vfcMaxGapMs !== null ? Math.round(lm.vfcMaxGapMs) : "?"}ms), decFps=${lm.decodedFps ?? "?"}, drop/s=${lm.droppedPerSec ?? "?"}, speedRatio=${lm.playbackSpeedRatio?.toFixed(2) ?? "?"}x, expectedFps=${playerSnap.expectedVideoFps ?? "?"}`
       : "n/a";
     out += `- Live Media Engine: activeIdx=${playerSnap.activeVideoIndex}, clip="${playerSnap.activeClipName || "None"}", isPlaying=${playerSnap.isPlaying}, anyFS=${playerSnap.isAnyFullscreen}, fsPrio=${playerSnap.isFullscreenPriorityActive}, controlsHidden=${playerSnap.shouldAutoHideControls}(${playerSnap.controlsHiddenForMs ?? 0}ms), cursorHidden=${playerSnap.shouldHideCursor}(${playerSnap.cursorHiddenForMs ?? 0}ms), lastMouseAgo=${playerSnap.lastMouseMoveAgoMs ?? -1}ms, keepalive=${playerSnap.compositorKeepaliveType || (playerSnap.compositorKeepaliveActive ? "active" : "none")}(flips=${playerSnap.compositorKeepaliveFlips ?? 0}), viewport=${vpStr}, screenWakeLock=${playerSnap.wakeLockActive}\n`;
+    if (playerSnap.loopContext) {
+      const lc = playerSnap.loopContext;
+      out += `  -> Loop / Playback Mode: repeatActive=${lc.isRepeatingActiveVideo}, nativeLoop=${lc.nativeLoopActive}, zoomPlaybackMode=${lc.zoomPlaybackMode}, forceContinuousPlay=${lc.forceContinuousPlay}, hasFlagTrim=${lc.hasFlagTrim}, nonStitched=${lc.isNonStitchedMode}, autoplayDelaySec=${lc.autoplayDelaySec}\n`;
+    }
     out += `  -> Watchdog Counters: stalls=${playerSnap.stallCountSession}, recoveries=${playerSnap.stallRecoveryCountSession}, slowdowns=${playerSnap.slowdownCountSession ?? 0}, dropBursts=${playerSnap.dropBurstCountSession ?? 0}, earlyDroopWakeups=${playerSnap.earlyDroopWakeups ?? 0}, hardReloadsSuppressed=${playerSnap.hardReloadsSuppressed ?? 0}, hardReloadsExecuted=${playerSnap.hardReloadsExecuted ?? 0}\n`;
     if (playerSnap.displayEnv) {
       const de = playerSnap.displayEnv;
@@ -877,7 +912,7 @@ function formatRuntimeSnapshotSection(appContext?: AppInspectorContext): string 
     }
     if (playerSnap.webglPresenter) {
       const wp = playerSnap.webglPresenter;
-      out += `  -> WebGL2 Presenter Guard: active=${wp.active}, passthroughOnly=${wp.passthroughOnly}, surfaceBypassed=${wp.surfaceBypassed}${wp.bypassReason ? `("${wp.bypassReason}")` : ""}, texUploads=${wp.texUploads}, vfcCallbacks=${wp.vfcCallbacks}, rafDraws=${wp.rafDraws}, contextLost=${wp.contextLostCount}, lastUploadAgo=${wp.lastUploadAgoMs ?? "?"}ms\n`;
+      out += `  -> WebGL2 Presenter Guard: active=${wp.active}, passthroughOnly=${wp.passthroughOnly}, surfaceBypassed=${wp.surfaceBypassed}${wp.bypassReason ? `("${wp.bypassReason}")` : ""}, canvas=${wp.canvasW ?? 0}x${wp.canvasH ?? 0}, texUploads=${wp.texUploads}(subImage=${wp.texSubImageUsed ?? false}), passthroughDraws=${wp.passthroughDraws ?? 0}, heartbeatDraws=${wp.heartbeatDraws ?? 0}, skippedNeutral=${wp.skippedNeutralReturns ?? 0}, vfcCallbacks=${wp.vfcCallbacks}, rafDraws=${wp.rafDraws}, contextLost=${wp.contextLostCount}, lastUploadAgo=${wp.lastUploadAgoMs ?? "?"}ms, lastDrawAgo=${wp.lastDrawAgoMs ?? "?"}ms(${wp.lastDrawSource ?? "?"})\n`;
     }
     out += `  -> Live Frame Pacing: ${lmStr}\n`;
     if (playerSnap.vfcFrameStats && playerSnap.vfcFrameStats.sampleCount > 0) {

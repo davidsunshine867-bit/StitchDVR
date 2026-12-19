@@ -1498,7 +1498,7 @@ fn apply_windows_webview2_gpu_flags() {
       return;
     }
     let mode = read_persisted_gpu_mode().unwrap_or_else(|| "auto".to_string());
-    let anti_throttle = "--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess,DirectCompositionPreferOverlays,DCompPresenter";
+    let anti_throttle = "--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess,DirectCompositionPreferOverlays,DCompPresenter,DirectCompositionLetterboxVideoOptimization";
     let args = if mode == "software" {
       format!("--disable-gpu --disable-gpu-compositing {anti_throttle}")
     } else {

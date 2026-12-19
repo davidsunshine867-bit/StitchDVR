@@ -8974,6 +8974,9 @@ export default function UnifiedPlayer({
       volume: Number.isFinite(el.volume) ? Math.round(el.volume * 100) / 100 : null,
       srcProtocol,
       mediaErrorCode: el.error ? el.error.code : null,
+      loop: Boolean(el.loop),
+      seeking: Boolean(el.seeking),
+      ended: Boolean(el.ended),
     };
   }, []);
 
@@ -9017,7 +9020,7 @@ export default function UnifiedPlayer({
             ? Math.round(now - td.cursorHiddenSinceMs)
             : 0,
         lastMouseMoveAgoMs:
-          td.lastMouseMoveWallMs > 0 ? Math.round(now - td.lastMouseMoveWallMs) : -1,
+          td.lastMouseMoveWallMs > 0 ? Math.max(0, Math.round(now - td.lastMouseMoveWallMs)) : -1,
         lastTransitionSummary: td.lastSummary,
         expectedVideoFps: getExpectedVideoFps(curActive, activeEl),
         viewportSize: {
@@ -9028,6 +9031,19 @@ export default function UnifiedPlayer({
           outerH: typeof window !== "undefined" ? window.outerHeight : 0,
         },
         displayEnv: getDisplayEnvSnapshot(),
+        loopContext: {
+          isRepeatingActiveVideo: Boolean(isRepeatingActiveVideoRef.current),
+          nativeLoopActive: Boolean(activeEl?.loop),
+          zoomPlaybackMode: zoomPlaybackModeRef.current,
+          forceContinuousPlay: Boolean(forceContinuousPlay),
+          hasFlagTrim: Boolean(
+            curActive &&
+              ((curActive as any).flagStartOffsetSec > 0 ||
+                (curActive as any).flagEndOffsetSec !== undefined),
+          ),
+          isNonStitchedMode: Boolean(isNonStitchedModeRef.current),
+          autoplayDelaySec: autoplayDelayRef.current,
+        },
         webglPresenter: wp
           ? {
               active: wp.active,
@@ -9037,9 +9053,18 @@ export default function UnifiedPlayer({
               texUploads: wp.texUploads,
               vfcCallbacks: wp.vfcCallbacks,
               rafDraws: wp.rafDraws,
+              passthroughDraws: wp.passthroughDraws,
+              heartbeatDraws: wp.heartbeatDraws,
+              skippedNeutralReturns: wp.skippedNeutralReturns,
+              texSubImageUsed: wp.texSubImageUsed,
+              canvasW: wp.canvasW,
+              canvasH: wp.canvasH,
               contextLostCount: wp.contextLostCount,
               lastUploadAgoMs:
-                wp.lastUploadPerfMs > 0 ? Math.round(now - wp.lastUploadPerfMs) : null,
+                wp.lastUploadPerfMs > 0 ? Math.max(0, Math.round(now - wp.lastUploadPerfMs)) : null,
+              lastDrawAgoMs:
+                wp.lastDrawPerfMs > 0 ? Math.max(0, Math.round(now - wp.lastDrawPerfMs)) : null,
+              lastDrawSource: wp.lastDrawSource || null,
             }
           : null,
         vfcFrameStats: getVfcFrameStatsSnapshot(),
@@ -9051,6 +9076,7 @@ export default function UnifiedPlayer({
     return () => registerPlayerPlaybackDiagnosticsProvider(null);
   }, [
     describeVideoElementMetrics,
+    forceContinuousPlay,
     getDisplayEnvSnapshot,
     getExpectedVideoFps,
     getVfcFrameStatsSnapshot,
@@ -9595,6 +9621,39 @@ export default function UnifiedPlayer({
   findContigBlockBinarySearchRef.current = findContigBlockBinarySearch;
   const isRepeatingActiveVideoRef = useRef(isRepeatingActiveVideo);
   isRepeatingActiveVideoRef.current = isRepeatingActiveVideo;
+
+  // Use native HTML5 loop for untrimmed single-video looping to eliminate ended -> pause -> ready=1 decoder flushes
+  useEffect(() => {
+    const el1 = videoRef1.current;
+    const el2 = videoRef2.current;
+    const activeEl = activeVideoIndex === 1 ? el1 : el2;
+    const inactiveEl = activeVideoIndex === 1 ? el2 : el1;
+    if (inactiveEl) {
+      inactiveEl.loop = false;
+    }
+    if (!activeEl) return;
+    const hasFlagTrim = Boolean(
+      activeVideo &&
+        ((activeVideo as any).flagStartOffsetSec > 0 ||
+          (activeVideo as any).flagEndOffsetSec !== undefined),
+    );
+    const clipsIntoTimeRange = Boolean(
+      activeVideo &&
+        timeRangeEnd > 0 &&
+        activeVideo.startTime + activeVideo.duration * 1000 > timeRangeEnd + 50,
+    );
+    const shouldNativeLoop = Boolean(
+      isRepeatingActiveVideo &&
+        !searchPlaybackRef.current?.active &&
+        activeVideo &&
+        !isPhoto(activeVideo.file as unknown as File) &&
+        !hasFlagTrim &&
+        !clipsIntoTimeRange,
+    );
+    if (activeEl.loop !== shouldNativeLoop) {
+      activeEl.loop = shouldNativeLoop;
+    }
+  }, [isRepeatingActiveVideo, activeVideo, activeVideoIndex, timeRangeEnd]);
   const codecWarningRef = useRef(codecWarning);
   codecWarningRef.current = codecWarning;
   const executeJumpRef = useRef(executeJump);
@@ -9836,7 +9895,14 @@ export default function UnifiedPlayer({
             : null;
         if (matchingEl && matchingEl.readyState >= 1) {
           const reqId = Date.now() + Math.random();
-          lastJumpTimeRef.current = performance.now();
+          const nowPerf = performance.now();
+          lastJumpTimeRef.current = nowPerf;
+          reloadGuardRef.current = { activeUntilMs: nowPerf + 2500, targetTimeSec: baseOffset };
+          reportAdvancedDiagnostic(
+            "INFO",
+            "TRANSITION",
+            `[LOOP-WRAP:MANUAL] "${finishedVid.name}" looping back to ${baseOffset.toFixed(2)}s (reason=${reason}, ready=${matchingEl.readyState}, paused=${matchingEl.paused}, nativeLoop=${matchingEl.loop}).`,
+          );
           pendingVideoSeekRef.current = {
             videoId: finishedVid.id,
             targetTime: baseOffset,
@@ -9845,7 +9911,7 @@ export default function UnifiedPlayer({
             applied: true,
           };
           matchingEl.currentTime = baseOffset;
-          if (isPlayingRef.current) {
+          if (isPlayingRef.current && matchingEl.paused) {
             matchingEl.play().catch(() => {});
           }
         } else {
@@ -10019,7 +10085,7 @@ export default function UnifiedPlayer({
           lastDiagActiveIdRef.current = curActiveVideo.id;
         }
 
-        // 2. Detect unexpected backward jump or revert in playhead (ignore genuine hard-reload recovery guard window)
+        // 2. Detect unexpected backward jump or revert in playhead (ignore genuine hard-reload & single-video loop wraps)
         if (
           lastDiagTimestampRef.current > 0 &&
           curTs < lastDiagTimestampRef.current - 500 &&
@@ -10027,7 +10093,20 @@ export default function UnifiedPlayer({
           scrubStateRef.current === null &&
           now >= reloadGuardRef.current.activeUntilMs
         ) {
-          reportAdvancedDiagnostic("WARN", "JUMP", `[PLAYBACK-REVERT-DETECTED] Playhead jumped backward by ${Math.round(lastDiagTimestampRef.current - curTs)}ms! From ${new Date(lastDiagTimestampRef.current).toLocaleTimeString()} -> ${new Date(curTs).toLocaleTimeString()}. Active item: "${curActiveVideo?.name}" (${curActiveVideo?.id}). Video1 time: ${videoRef1.current?.currentTime?.toFixed(2)}s, Video2 time: ${videoRef2.current?.currentTime?.toFixed(2)}s, ActiveIndex: ${curActiveVideoIndex}`);
+          const isSingleLoopWrap =
+            Boolean(isRepeatingActiveVideoRef.current) &&
+            Boolean(curActiveVideo) &&
+            lastDiagActiveIdRef.current === curActiveVideo!.id &&
+            curTs <= curActiveVideo!.startTime + 2500;
+          if (isSingleLoopWrap) {
+            reportAdvancedDiagnostic(
+              "INFO",
+              "TRANSITION",
+              `[LOOP-WRAP:NATIVE] "${curActiveVideo?.name}" wrapped cleanly to ${new Date(curTs).toLocaleTimeString()} (from ${new Date(lastDiagTimestampRef.current).toLocaleTimeString()}). Video1[t=${videoRef1.current?.currentTime?.toFixed(2)}s,loop=${videoRef1.current?.loop}] Video2[t=${videoRef2.current?.currentTime?.toFixed(2)}s,loop=${videoRef2.current?.loop}]`,
+            );
+          } else {
+            reportAdvancedDiagnostic("WARN", "JUMP", `[PLAYBACK-REVERT-DETECTED] Playhead jumped backward by ${Math.round(lastDiagTimestampRef.current - curTs)}ms! From ${new Date(lastDiagTimestampRef.current).toLocaleTimeString()} -> ${new Date(curTs).toLocaleTimeString()}. Active item: "${curActiveVideo?.name}" (${curActiveVideo?.id}). Video1 time: ${videoRef1.current?.currentTime?.toFixed(2)}s, Video2 time: ${videoRef2.current?.currentTime?.toFixed(2)}s, ActiveIndex: ${curActiveVideoIndex}`);
+          }
         }
         lastDiagTimestampRef.current = curTs;
       }
@@ -10126,9 +10205,39 @@ export default function UnifiedPlayer({
               ? Math.round(now - td.cursorHiddenSinceMs)
               : 0;
           const lastMouseAgo =
-            td.lastMouseMoveWallMs > 0 ? Math.round(now - td.lastMouseMoveWallMs) : -1;
+            td.lastMouseMoveWallMs > 0 ? Math.max(0, Math.round(now - td.lastMouseMoveWallMs)) : -1;
+          const vfcStatsForGuards = getVfcFrameStatsSnapshot();
+          const loopModeTag = isRepeatingActiveVideoRef.current
+            ? activeRawEl?.loop
+              ? "native"
+              : "manual"
+            : zoomPlaybackModeRef.current === "loop" && zoomSliderRef.current > 0
+              ? "zoom"
+              : "off";
+          const wglFmt = wp
+            ? `${wp.active ? "on" : "off"}${wp.passthroughOnly ? ":pass" : ""}${wp.surfaceBypassed ? `:bypass(${wp.bypassReason || "?"})` : ""}:up=${wp.texUploads}/hb=${wp.heartbeatDraws}/skip=${wp.skippedNeutralReturns}/sub=${wp.texSubImageUsed ? 1 : 0}/lost=${wp.contextLostCount}`
+            : "n/a";
 
-          // Early Frame-Delivery Droop Guard: catch D3D11/DComp cadence decay BEFORE readyState collapses to 2
+          // WebGL2 Presenter Stall Detector: catch dead passthrough/upload loops immediately
+          if (
+            isVideoPlayingNow &&
+            settledPlayback &&
+            wp &&
+            wp.active &&
+            !wp.surfaceBypassed &&
+            wp.lastUploadPerfMs > 0 &&
+            now - wp.lastUploadPerfMs >= 2200 &&
+            now - wc.lastEarlyDroopWarnMs >= 3000
+          ) {
+            wc.lastEarlyDroopWarnMs = now;
+            reportAdvancedDiagnostic(
+              "WARN",
+              "WEBGL",
+              `[WEBGL-PRESENTER-STALL] "${curActiveVideo?.name}" WebGL2 presenter active but last texture upload was ${Math.round(now - wp.lastUploadPerfMs)}ms ago! wgl=${wglFmt}, src=${wp.lastDrawSource}, canvas=${wp.canvasW}x${wp.canvasH}, loop=${loopModeTag}`,
+            );
+          }
+
+          // Early Frame-Delivery Droop Guard: catch D3D11/DComp cadence & processingDuration spikes BEFORE readyState collapses to 2
           if (
             isVideoPlayingNow &&
             settledPlayback &&
@@ -10144,7 +10253,11 @@ export default function UnifiedPlayer({
               decodedFps !== null &&
               decodedFps < expectedFpsNow * 0.72;
             const vfcGapDroop = vfcMaxGapMs !== null && vfcMaxGapMs >= 180;
-            if ((fpsDroop || vfcGapDroop) && now - wc.lastEarlyDroopWakeupMs >= 900) {
+            const procSpike =
+              vfcStatsForGuards?.avgProcMs !== null &&
+              vfcStatsForGuards?.avgProcMs !== undefined &&
+              vfcStatsForGuards.avgProcMs >= 120;
+            if ((fpsDroop || vfcGapDroop || procSpike) && now - wc.lastEarlyDroopWakeupMs >= 900) {
               wc.lastEarlyDroopWakeupMs = now;
               wc.earlyDroopWakeups += 1;
               pulseCompositorKeepalive("early-droop");
@@ -10153,7 +10266,7 @@ export default function UnifiedPlayer({
                 reportAdvancedDiagnostic(
                   "WARN",
                   "PERF",
-                  `[EARLY-DROOP-GUARD] "${curActiveVideo?.name}" t=${activeMetrics.currentTime?.toFixed(2)}s | decFps=${decodedFps ?? "?"} (expected=${expectedFpsNow ?? "?"}), vfcGap=${vfcMaxGapMs ?? "?"}ms, buf=${activeMetrics.bufferedAheadSec?.toFixed(2)}s, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), wgl=${wp ? `${wp.active ? "on" : "off"}${wp.passthroughOnly ? ":pass" : ""}` : "n/a"}, wakeups=${wc.earlyDroopWakeups}`,
+                  `[EARLY-DROOP-GUARD] "${curActiveVideo?.name}" t=${activeMetrics.currentTime?.toFixed(2)}s | decFps=${decodedFps ?? "?"} (expected=${expectedFpsNow ?? "?"}), vfcGap=${vfcMaxGapMs ?? "?"}ms, procAvg=${vfcStatsForGuards?.avgProcMs ?? "?"}ms, buf=${activeMetrics.bufferedAheadSec?.toFixed(2)}s, loop=${loopModeTag}, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), wgl=${wglFmt}, wakeups=${wc.earlyDroopWakeups}`,
                 );
               }
             }
@@ -10190,8 +10303,7 @@ export default function UnifiedPlayer({
               const vis = typeof document !== "undefined" ? document.visibilityState : "?";
               const focus = typeof document !== "undefined" && typeof document.hasFocus === "function" ? document.hasFocus() : true;
               const winDim = typeof window !== "undefined" ? `${window.innerWidth}x${window.innerHeight}@${(window.devicePixelRatio || 1).toFixed(2)}` : "?";
-              const vfcStatsNow = getVfcFrameStatsSnapshot();
-              const detailStr = `[PLAYBACK-ANOMALY:${kinds}] "${curActiveVideo?.name}" t=${activeMetrics?.currentTime?.toFixed(2)}s | ratio=${speedRatio?.toFixed(2) ?? "?"}x, decFps=${decodedFps ?? "?"}(exp=${expectedFpsNow ?? "?"}), drop+=${droppedPerSec ?? "?"}, vfc=${vfcFps ?? "?"}fps(gap=${vfcMaxGapMs ?? "?"}ms,procAvg=${vfcStatsNow?.avgProcMs ?? "?"}ms), raf=${rafFps}Hz(gap=${rafMaxGapMs}ms) | ready=${activeRawEl.readyState}, net=${activeRawEl.networkState}, buf=${activeMetrics?.bufferedAheadSec?.toFixed(2)}s(d=${bufDeltaSec ?? "?"}s) | queues(vid=${resSnap.videoThumbQueueLen}/act=${resSnap.activeVideoThumbDecoders}, pho=${resSnap.photoThumbQueueLen}/act=${resSnap.activePhotoThumbDecoders}, fs=${resSnap.filmstripQueueLen}/act=${resSnap.activeFilmstripWorkers}) | fsPrio=${isFullscreenPriorityRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), lastMouseAgo=${lastMouseAgo}ms, keepalive=${compositorKeepaliveRef.current ? `canvas4x4(flips=${compositorTickRef.current.flips})` : "none"}, wgl=${wp ? `${wp.active ? "on" : "off"}${wp.passthroughOnly ? ":pass" : ""}${wp.surfaceBypassed ? `:bypass(${wp.bypassReason || "?"})` : ""}:up=${wp.texUploads}/lost=${wp.contextLostCount}` : "n/a"}, droopWakeups=${wc.earlyDroopWakeups}, reloadsSup=${wc.hardReloadsSuppressed}/Exec=${wc.hardReloadsExecuted}, vis=${vis}, focus=${focus}, win=${winDim}`;
+              const detailStr = `[PLAYBACK-ANOMALY:${kinds}] "${curActiveVideo?.name}" t=${activeMetrics?.currentTime?.toFixed(2)}s | ratio=${speedRatio?.toFixed(2) ?? "?"}x, decFps=${decodedFps ?? "?"}(exp=${expectedFpsNow ?? "?"}), drop+=${droppedPerSec ?? "?"}, vfc=${vfcFps ?? "?"}fps(gap=${vfcMaxGapMs ?? "?"}ms,procAvg=${vfcStatsForGuards?.avgProcMs ?? "?"}ms), raf=${rafFps}Hz(gap=${rafMaxGapMs}ms) | ready=${activeRawEl.readyState}, net=${activeRawEl.networkState}, loop=${loopModeTag}, seek=${activeRawEl.seeking}, buf=${activeMetrics?.bufferedAheadSec?.toFixed(2)}s(d=${bufDeltaSec ?? "?"}s) | queues(vid=${resSnap.videoThumbQueueLen}/act=${resSnap.activeVideoThumbDecoders}, pho=${resSnap.photoThumbQueueLen}/act=${resSnap.activePhotoThumbDecoders}, fs=${resSnap.filmstripQueueLen}/act=${resSnap.activeFilmstripWorkers}) | fsPrio=${isFullscreenPriorityRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), lastMouseAgo=${lastMouseAgo}ms, keepalive=${compositorKeepaliveRef.current ? `canvas4x4(flips=${compositorTickRef.current.flips})` : "none"}, wgl=${wglFmt}, droopWakeups=${wc.earlyDroopWakeups}, reloadsSup=${wc.hardReloadsSuppressed}/Exec=${wc.hardReloadsExecuted}, vis=${vis}, focus=${focus}, win=${winDim}`;
               anom.lastSummary = detailStr;
               reportDiagnostic("WARN", "PERF", detailStr);
             }
@@ -10208,11 +10320,10 @@ export default function UnifiedPlayer({
             const vis = typeof document !== "undefined" ? document.visibilityState : "?";
             const focus = typeof document !== "undefined" && typeof document.hasFocus === "function" ? document.hasFocus() : true;
             const pwr = getCachedPlaybackPowerPriorityStatus();
-            const vfcStatsNow = getVfcFrameStatsSnapshot();
             reportAdvancedDiagnostic(
               "INFO",
               "PLAYER",
-              `[PLAYBACK-TICK] Playhead: ${new Date(curTs).toLocaleTimeString()} (${curTs}ms). Active: "${curActiveVideo?.name}" (${curActiveVideo?.id}, isPhoto=${curActiveVideo ? isPhoto(curActiveVideo.file as any) : false}, dur=${curActiveVideo?.duration}s). Video1: [id=${el1?.dataset.videoId}, time=${el1?.currentTime?.toFixed(2)}s, paused=${el1?.paused}, state=${el1?.readyState}, net=${el1?.networkState}, buf=${m1?.bufferedAheadSec?.toFixed(2)}s, q=${m1?.totalFrames}/${m1?.droppedFrames}]. Video2: [id=${el2?.dataset.videoId}, time=${el2?.currentTime?.toFixed(2)}s, paused=${el2?.paused}, state=${el2?.readyState}, net=${el2?.networkState}, buf=${m2?.bufferedAheadSec?.toFixed(2)}s, q=${m2?.totalFrames}/${m2?.droppedFrames}]. ActiveIndex=${curActiveVideoIndex} | raf=${rafFps}Hz(gap=${rafMaxGapMs}ms), vfc=${vfcFps ?? "?"}fps(procAvg=${vfcStatsNow?.avgProcMs ?? "?"}ms), dec=${decodedFps ?? "?"}fps(exp=${expectedFpsNow ?? "?"}), drop+=${droppedPerSec ?? "?"}, ratio=${speedRatio?.toFixed(2) ?? "?"}x | vis=${vis}, focus=${focus}, fsPrio=${isFullscreenPriorityRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), lastMouseAgo=${lastMouseAgo}ms, keepalive=${compositorKeepaliveRef.current ? `canvas4x4(flips=${compositorTickRef.current.flips})` : "none"}, wgl=${wp ? `${wp.active ? "on" : "off"}${wp.passthroughOnly ? ":pass" : ""}${wp.surfaceBypassed ? ":bypass" : ""}:up=${wp.texUploads}` : "n/a"}, droopWakeups=${wc.earlyDroopWakeups}, reloadsSup=${wc.hardReloadsSuppressed}/Exec=${wc.hardReloadsExecuted}${pwr ? `, winPrio=${pwr.priorityClass}/ecoOff=${pwr.ecoQosDisabled}` : ""}`,
+              `[PLAYBACK-TICK] Playhead: ${new Date(curTs).toLocaleTimeString()} (${curTs}ms). Active: "${curActiveVideo?.name}" (${curActiveVideo?.id}, isPhoto=${curActiveVideo ? isPhoto(curActiveVideo.file as any) : false}, dur=${curActiveVideo?.duration}s). Video1: [id=${el1?.dataset.videoId}, time=${el1?.currentTime?.toFixed(2)}s, paused=${el1?.paused}, state=${el1?.readyState}, net=${el1?.networkState}, loop=${el1?.loop ?? false}, seek=${el1?.seeking ?? false}, buf=${m1?.bufferedAheadSec?.toFixed(2)}s, q=${m1?.totalFrames}/${m1?.droppedFrames}]. Video2: [id=${el2?.dataset.videoId}, time=${el2?.currentTime?.toFixed(2)}s, paused=${el2?.paused}, state=${el2?.readyState}, net=${el2?.networkState}, loop=${el2?.loop ?? false}, seek=${el2?.seeking ?? false}, buf=${m2?.bufferedAheadSec?.toFixed(2)}s, q=${m2?.totalFrames}/${m2?.droppedFrames}]. ActiveIndex=${curActiveVideoIndex} | raf=${rafFps}Hz(gap=${rafMaxGapMs}ms), vfc=${vfcFps ?? "?"}fps(procAvg=${vfcStatsForGuards?.avgProcMs ?? "?"}ms), dec=${decodedFps ?? "?"}fps(exp=${expectedFpsNow ?? "?"}), drop+=${droppedPerSec ?? "?"}, ratio=${speedRatio?.toFixed(2) ?? "?"}x | loop=${loopModeTag}, vis=${vis}, focus=${focus}, fsPrio=${isFullscreenPriorityRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), lastMouseAgo=${lastMouseAgo}ms, keepalive=${compositorKeepaliveRef.current ? `canvas4x4(flips=${compositorTickRef.current.flips})` : "none"}, wgl=${wglFmt}, droopWakeups=${wc.earlyDroopWakeups}, reloadsSup=${wc.hardReloadsSuppressed}/Exec=${wc.hardReloadsExecuted}${pwr ? `, winPrio=${pwr.priorityClass}/ecoOff=${pwr.ecoQosDisabled}` : ""}`,
             );
           }
       }
@@ -10469,8 +10580,14 @@ export default function UnifiedPlayer({
                     pulseCompositorKeepalive("stall-attempt-1");
                     activeEl.play().catch(() => {});
                   } else if (attempt === 2 && stallDurationMs < 5500) {
-                    // Keyframe/GOP-tolerant nudge forward; track target so next tick does not reset attempt counter
-                    if (activeEl.readyState >= 1) {
+                    // Avoid dropping readyState 2 -> 1 with a seek when the stream is already buffered and decoding slowly
+                    const bufAheadAttempt2 = m?.bufferedAheadSec ?? 0;
+                    const skipSeekForBufferedDecode =
+                      bufAheadAttempt2 > 2.0 &&
+                      activeEl.networkState === 1 &&
+                      !activeEl.error &&
+                      (activeEl.seeking || framesStillDecoding);
+                    if (!skipSeekForBufferedDecode && activeEl.readyState >= 1 && !activeEl.seeking) {
                       try {
                         const seekTarget = Math.min(activeEl.duration - 0.05, Math.max(0, mediaT + 0.25));
                         wd.pendingRecoverySeekTarget = seekTarget;
@@ -10479,6 +10596,8 @@ export default function UnifiedPlayer({
                       } catch {
                         // ignore seek errors
                       }
+                    } else {
+                      pulseCompositorKeepalive("stall-attempt-2-keepbuf");
                     }
                     activeEl.play().catch(() => {});
                   } else if (stallDurationMs >= 5500 || attempt >= 3) {
@@ -10495,9 +10614,9 @@ export default function UnifiedPlayer({
                       reportAdvancedDiagnostic(
                         "WARN",
                         "BUFFER",
-                        `[STALL-HARD-RELOAD-SUPPRESSED] "${curActiveVideo.name}" kept ${bufAheadNow.toFixed(2)}s buffer intact at ${mediaT.toFixed(2)}s (stalledFor=${Math.round(stallDurationMs)}ms, net=${activeEl.networkState}, suppressed=${watchdogCountersRef.current.hardReloadsSuppressed}).`,
+                        `[STALL-HARD-RELOAD-SUPPRESSED] "${curActiveVideo.name}" kept ${bufAheadNow.toFixed(2)}s buffer intact at ${mediaT.toFixed(2)}s (stalledFor=${Math.round(stallDurationMs)}ms, net=${activeEl.networkState}, decoding=${framesStillDecoding}, seeking=${activeEl.seeking}, suppressed=${watchdogCountersRef.current.hardReloadsSuppressed}).`,
                       );
-                      if (!activeEl.seeking && activeEl.readyState >= 1) {
+                      if (!activeEl.seeking && !framesStillDecoding && activeEl.readyState >= 1) {
                         try {
                           const nudgeTarget = Math.min(activeEl.duration - 0.05, Math.max(0, mediaT + 0.15));
                           wd.pendingRecoverySeekTarget = nudgeTarget;
@@ -10644,6 +10763,7 @@ export default function UnifiedPlayer({
                       executeJumpRef.current("zoom-loop");
                     }
                   }
+                  animationFrameId = requestAnimationFrame(loop);
                   return;
                 }
               }
@@ -10703,6 +10823,7 @@ export default function UnifiedPlayer({
                   executeJumpRef.current("range-loop");
                 }
               }
+              animationFrameId = requestAnimationFrame(loop);
               return;
             } else {
               setIsPlaying(false);
@@ -12699,8 +12820,11 @@ export default function UnifiedPlayer({
                 fullscreenKeepalivePresent={Boolean(
                   !isActivePhoto &&
                   isPlaying &&
-                  isFullscreenPriorityMode &&
-                  effectiveHwAccel,
+                  effectiveHwAccel &&
+                  (isFullscreenPriorityMode ||
+                    isAnyFullscreen ||
+                    shouldAutoHideControls ||
+                    shouldHideCursor),
                 )}
                 onPresenterStats={(stats) => {
                   webglPresenterStatsRef.current = stats;
