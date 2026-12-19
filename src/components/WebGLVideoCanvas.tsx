@@ -20,12 +20,15 @@ export interface WebGLPresenterStats {
   surfaceBypassed: boolean;
   bypassReason: string | null;
   texUploads: number;
+  vfcUploads: number;
+  rafFallbackUploads: number;
   vfcCallbacks: number;
   rafDraws: number;
   passthroughDraws: number;
   heartbeatDraws: number;
   skippedNeutralReturns: number;
   texSubImageUsed: boolean;
+  unpackFlipY: boolean;
   canvasW: number;
   canvasH: number;
   contextLostCount: number;
@@ -166,39 +169,44 @@ const FRAGMENT_SHADER_SOURCE = `
     return vec3(0.98, 0.12, 0.12);                     // Clipping: red
   }
 
+  // Shader-side Y-flip allows UNPACK_FLIP_Y_WEBGL = 0 for zero-copy hardware video texture uploads on D3D11/ANGLE
+  vec4 sampleTex(sampler2D tex, vec2 uvCoord) {
+    return texture2D(tex, vec2(uvCoord.x, 1.0 - uvCoord.y));
+  }
+
   vec3 sampleBlurred(vec2 uv, vec2 texel, float radius) {
     vec2 stepUv = texel * radius;
-    vec3 sum = texture2D(u_texture, uv).rgb * 0.227027;
-    sum += texture2D(u_texture, clamp(uv + vec2(-stepUv.x, -stepUv.y), 0.0, 1.0)).rgb * 0.07027;
-    sum += texture2D(u_texture, clamp(uv + vec2( stepUv.x, -stepUv.y), 0.0, 1.0)).rgb * 0.07027;
-    sum += texture2D(u_texture, clamp(uv + vec2(-stepUv.x,  stepUv.y), 0.0, 1.0)).rgb * 0.07027;
-    sum += texture2D(u_texture, clamp(uv + vec2( stepUv.x,  stepUv.y), 0.0, 1.0)).rgb * 0.07027;
-    sum += texture2D(u_texture, clamp(uv + vec2(-stepUv.x, 0.0), 0.0, 1.0)).rgb * 0.12302;
-    sum += texture2D(u_texture, clamp(uv + vec2( stepUv.x, 0.0), 0.0, 1.0)).rgb * 0.12302;
-    sum += texture2D(u_texture, clamp(uv + vec2(0.0, -stepUv.y), 0.0, 1.0)).rgb * 0.12302;
-    sum += texture2D(u_texture, clamp(uv + vec2(0.0,  stepUv.y), 0.0, 1.0)).rgb * 0.12302;
+    vec3 sum = sampleTex(u_texture, uv).rgb * 0.227027;
+    sum += sampleTex(u_texture, clamp(uv + vec2(-stepUv.x, -stepUv.y), 0.0, 1.0)).rgb * 0.07027;
+    sum += sampleTex(u_texture, clamp(uv + vec2( stepUv.x, -stepUv.y), 0.0, 1.0)).rgb * 0.07027;
+    sum += sampleTex(u_texture, clamp(uv + vec2(-stepUv.x,  stepUv.y), 0.0, 1.0)).rgb * 0.07027;
+    sum += sampleTex(u_texture, clamp(uv + vec2( stepUv.x,  stepUv.y), 0.0, 1.0)).rgb * 0.07027;
+    sum += sampleTex(u_texture, clamp(uv + vec2(-stepUv.x, 0.0), 0.0, 1.0)).rgb * 0.12302;
+    sum += sampleTex(u_texture, clamp(uv + vec2( stepUv.x, 0.0), 0.0, 1.0)).rgb * 0.12302;
+    sum += sampleTex(u_texture, clamp(uv + vec2(0.0, -stepUv.y), 0.0, 1.0)).rgb * 0.12302;
+    sum += sampleTex(u_texture, clamp(uv + vec2(0.0,  stepUv.y), 0.0, 1.0)).rgb * 0.12302;
     return sum;
   }
 
   vec3 sampleFlowFrame(vec2 uv, vec2 texel) {
-    vec3 currC = texture2D(u_texture, uv).rgb;
+    vec3 currC = sampleTex(u_texture, uv).rgb;
     if (u_flowEnabled < 0.5) {
       return currC;
     }
 
-    vec3 prevC = texture2D(u_prevTexture, uv).rgb;
+    vec3 prevC = sampleTex(u_prevTexture, uv).rgb;
     float alpha = clamp(u_flowAlpha, 0.0, 1.0);
     vec2 stepUv = texel * 2.5;
 
-    float cL = getLum(texture2D(u_texture, clamp(uv - vec2(stepUv.x, 0.0), 0.0, 1.0)).rgb);
-    float cR = getLum(texture2D(u_texture, clamp(uv + vec2(stepUv.x, 0.0), 0.0, 1.0)).rgb);
-    float cD = getLum(texture2D(u_texture, clamp(uv - vec2(0.0, stepUv.y), 0.0, 1.0)).rgb);
-    float cU = getLum(texture2D(u_texture, clamp(uv + vec2(0.0, stepUv.y), 0.0, 1.0)).rgb);
+    float cL = getLum(sampleTex(u_texture, clamp(uv - vec2(stepUv.x, 0.0), 0.0, 1.0)).rgb);
+    float cR = getLum(sampleTex(u_texture, clamp(uv + vec2(stepUv.x, 0.0), 0.0, 1.0)).rgb);
+    float cD = getLum(sampleTex(u_texture, clamp(uv - vec2(0.0, stepUv.y), 0.0, 1.0)).rgb);
+    float cU = getLum(sampleTex(u_texture, clamp(uv + vec2(0.0, stepUv.y), 0.0, 1.0)).rgb);
 
-    float pL = getLum(texture2D(u_prevTexture, clamp(uv - vec2(stepUv.x, 0.0), 0.0, 1.0)).rgb);
-    float pR = getLum(texture2D(u_prevTexture, clamp(uv + vec2(stepUv.x, 0.0), 0.0, 1.0)).rgb);
-    float pD = getLum(texture2D(u_prevTexture, clamp(uv - vec2(0.0, stepUv.y), 0.0, 1.0)).rgb);
-    float pU = getLum(texture2D(u_prevTexture, clamp(uv + vec2(0.0, stepUv.y), 0.0, 1.0)).rgb);
+    float pL = getLum(sampleTex(u_prevTexture, clamp(uv - vec2(stepUv.x, 0.0), 0.0, 1.0)).rgb);
+    float pR = getLum(sampleTex(u_prevTexture, clamp(uv + vec2(stepUv.x, 0.0), 0.0, 1.0)).rgb);
+    float pD = getLum(sampleTex(u_prevTexture, clamp(uv - vec2(0.0, stepUv.y), 0.0, 1.0)).rgb);
+    float pU = getLum(sampleTex(u_prevTexture, clamp(uv + vec2(0.0, stepUv.y), 0.0, 1.0)).rgb);
 
     float ix = ((cR - cL) + (pR - pL)) * 0.25;
     float iy = ((cU - cD) + (pU - pD)) * 0.25;
@@ -213,8 +221,8 @@ const FRAGMENT_SHADER_SOURCE = `
     vec2 velPx = clamp((-it * vec2(ix, iy)) / denom, vec2(-5.5), vec2(5.5));
     vec2 velUv = velPx * stepUv;
 
-    vec3 warpedPrev = texture2D(u_prevTexture, clamp(uv - velUv * alpha, 0.0, 1.0)).rgb;
-    vec3 warpedCurr = texture2D(u_texture, clamp(uv + velUv * (1.0 - alpha), 0.0, 1.0)).rgb;
+    vec3 warpedPrev = sampleTex(u_prevTexture, clamp(uv - velUv * alpha, 0.0, 1.0)).rgb;
+    vec3 warpedCurr = sampleTex(u_texture, clamp(uv + velUv * (1.0 - alpha), 0.0, 1.0)).rgb;
 
     float diff = length(warpedCurr - warpedPrev);
     vec3 blended = mix(warpedPrev, warpedCurr, alpha);
@@ -266,8 +274,8 @@ const FRAGMENT_SHADER_SOURCE = `
     vec3 color;
     if (onBeforeSide && u_splitCompareMode >= 0.5) {
       color = (u_hasBeforeTex > 0.5)
-        ? texture2D(u_prevTexture, uv).rgb
-        : texture2D(u_texture, uv).rgb;
+        ? sampleTex(u_prevTexture, uv).rgb
+        : sampleTex(u_texture, uv).rgb;
     } else if (u_blur > 0.05) {
       color = sampleBlurred(uv, texel, u_blur);
     } else if (u_flowEnabled > 0.5 && u_pixelateSize <= 1.5) {
@@ -275,7 +283,7 @@ const FRAGMENT_SHADER_SOURCE = `
     } else if (u_flowEnabled > 0.5) {
       color = sampleFlowFrame(uv, texel);
     } else {
-      color = texture2D(u_texture, uv).rgb;
+      color = sampleTex(u_texture, uv).rgb;
     }
 
     if (u_chromaticAberration > 0.05) {
@@ -285,19 +293,19 @@ const FRAGMENT_SHADER_SOURCE = `
       vec2 offset = radial * u_chromaticAberration * texel * (0.4 + dist * 1.4);
       float rCh = (u_blur > 0.05)
         ? sampleBlurred(clamp(uv + offset, 0.0, 1.0), texel, u_blur).r
-        : texture2D(u_texture, clamp(uv + offset, 0.0, 1.0)).r;
+        : sampleTex(u_texture, clamp(uv + offset, 0.0, 1.0)).r;
       float bCh = (u_blur > 0.05)
         ? sampleBlurred(clamp(uv - offset, 0.0, 1.0), texel, u_blur).b
-        : texture2D(u_texture, clamp(uv - offset, 0.0, 1.0)).b;
+        : sampleTex(u_texture, clamp(uv - offset, 0.0, 1.0)).b;
       color = vec3(rCh, color.g, bCh);
     }
 
     // 3. Unsharp Mask / Sharpen
     if (u_sharpen > 0.01) {
-      vec3 n0 = texture2D(u_texture, clamp(uv + vec2(-texel.x, 0.0), 0.0, 1.0)).rgb;
-      vec3 n1 = texture2D(u_texture, clamp(uv + vec2( texel.x, 0.0), 0.0, 1.0)).rgb;
-      vec3 n2 = texture2D(u_texture, clamp(uv + vec2(0.0, -texel.y), 0.0, 1.0)).rgb;
-      vec3 n3 = texture2D(u_texture, clamp(uv + vec2(0.0,  texel.y), 0.0, 1.0)).rgb;
+      vec3 n0 = sampleTex(u_texture, clamp(uv + vec2(-texel.x, 0.0), 0.0, 1.0)).rgb;
+      vec3 n1 = sampleTex(u_texture, clamp(uv + vec2( texel.x, 0.0), 0.0, 1.0)).rgb;
+      vec3 n2 = sampleTex(u_texture, clamp(uv + vec2(0.0, -texel.y), 0.0, 1.0)).rgb;
+      vec3 n3 = sampleTex(u_texture, clamp(uv + vec2(0.0,  texel.y), 0.0, 1.0)).rgb;
       vec3 blurAvg = (n0 + n1 + n2 + n3) * 0.25;
       color = clamp(color + (color - blurAvg) * (u_sharpen * 1.65), 0.0, 1.0);
     }
@@ -439,14 +447,14 @@ const FRAGMENT_SHADER_SOURCE = `
     }
 
     if (u_focusPeakingEnabled > 0.5) {
-      float tl = getLum(texture2D(u_texture, clamp(uv + vec2(-texel.x,  texel.y), 0.0, 1.0)).rgb);
-      float tc = getLum(texture2D(u_texture, clamp(uv + vec2(     0.0,  texel.y), 0.0, 1.0)).rgb);
-      float tr = getLum(texture2D(u_texture, clamp(uv + vec2( texel.x,  texel.y), 0.0, 1.0)).rgb);
-      float ml = getLum(texture2D(u_texture, clamp(uv + vec2(-texel.x,      0.0), 0.0, 1.0)).rgb);
-      float mr = getLum(texture2D(u_texture, clamp(uv + vec2( texel.x,      0.0), 0.0, 1.0)).rgb);
-      float bl = getLum(texture2D(u_texture, clamp(uv + vec2(-texel.x, -texel.y), 0.0, 1.0)).rgb);
-      float bc = getLum(texture2D(u_texture, clamp(uv + vec2(     0.0, -texel.y), 0.0, 1.0)).rgb);
-      float br = getLum(texture2D(u_texture, clamp(uv + vec2( texel.x, -texel.y), 0.0, 1.0)).rgb);
+      float tl = getLum(sampleTex(u_texture, clamp(uv + vec2(-texel.x,  texel.y), 0.0, 1.0)).rgb);
+      float tc = getLum(sampleTex(u_texture, clamp(uv + vec2(     0.0,  texel.y), 0.0, 1.0)).rgb);
+      float tr = getLum(sampleTex(u_texture, clamp(uv + vec2( texel.x,  texel.y), 0.0, 1.0)).rgb);
+      float ml = getLum(sampleTex(u_texture, clamp(uv + vec2(-texel.x,      0.0), 0.0, 1.0)).rgb);
+      float mr = getLum(sampleTex(u_texture, clamp(uv + vec2( texel.x,      0.0), 0.0, 1.0)).rgb);
+      float bl = getLum(sampleTex(u_texture, clamp(uv + vec2(-texel.x, -texel.y), 0.0, 1.0)).rgb);
+      float bc = getLum(sampleTex(u_texture, clamp(uv + vec2(     0.0, -texel.y), 0.0, 1.0)).rgb);
+      float br = getLum(sampleTex(u_texture, clamp(uv + vec2( texel.x, -texel.y), 0.0, 1.0)).rgb);
 
       float gx = -tl - 2.0 * ml - bl + tr + 2.0 * mr + br;
       float gy = -tl - 2.0 * tc - tr + bl + 2.0 * bc + br;
@@ -542,6 +550,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
   const lastVideoTimeRef = useRef<number>(-1);
   const lastPresentedFramesRef = useRef<number>(-1);
   const vfcActiveRef = useRef<boolean>(false);
+  const lastVfcPerfMsRef = useRef<number>(0);
   const lastViewportDimsRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
 
   const settingsRef = useRef(settings);
@@ -591,12 +600,15 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     surfaceBypassed: false,
     bypassReason: null,
     texUploads: 0,
+    vfcUploads: 0,
+    rafFallbackUploads: 0,
     vfcCallbacks: 0,
     rafDraws: 0,
     passthroughDraws: 0,
     heartbeatDraws: 0,
     skippedNeutralReturns: 0,
     texSubImageUsed: false,
+    unpackFlipY: false,
     canvasW: 0,
     canvasH: 0,
     contextLostCount: 0,
@@ -788,7 +800,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       const configureTexture = (unit: number, texObj: WebGLTexture | null) => {
         gl.activeTexture(unit);
         gl.bindTexture(gl.TEXTURE_2D, texObj);
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -1114,6 +1126,11 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
         }
         hasUploadedTextureRef.current = true;
         presenterStatsRef.current.texUploads += 1;
+        if (drawSource === "vfc") {
+          presenterStatsRef.current.vfcUploads += 1;
+        } else if (drawSource === "raf-fallback") {
+          presenterStatsRef.current.rafFallbackUploads += 1;
+        }
         presenterStatsRef.current.lastUploadPerfMs = nowPerf;
         emitPresenterStats(false);
         if (src instanceof HTMLVideoElement) {
@@ -1312,6 +1329,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       lastVideoTimeRef.current = -1;
       lastPresentedFramesRef.current = -1;
       vfcActiveRef.current = false;
+      lastVfcPerfMsRef.current = 0;
       hasVerifiedNonBlackRef.current = false;
       blackCheckCountRef.current = 0;
       blackCheckStartMediaTimeRef.current = -1;
@@ -1457,10 +1475,11 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     let vfcId: number | null = null;
     let cancelled = false;
     let nextDrawDueTs = 0;
-    let lastHeartbeatDrawTs = 0;
+    let lastFallbackUploadTs = 0;
     const videoEl = sourceElement instanceof HTMLVideoElement ? sourceElement : null;
     const supportsVfc = Boolean(videoEl && "requestVideoFrameCallback" in videoEl);
     vfcActiveRef.current = false;
+    lastVfcPerfMsRef.current = 0;
 
     const recordFlowFrameAndEmit = (now: number) => {
       if (!fastFlowActive) return;
@@ -1500,14 +1519,23 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
           return;
         }
         if (keepalivePresent && !fastFlowActive && !animatedZebra) {
-          // Keep the WebGL2 swapchain actively committing in fullscreen without flooding GPU at 144Hz:
-          // upload immediately if video.currentTime moved (catches rVFC starvation), otherwise heartbeat draw every ~90ms
+          // NEVER upload textures on audio-clock currentTime ticks while rVFC is active (prevents 144Hz D3D11/ANGLE copy flood!).
+          // Only fall back to a rate-limited texture upload if rVFC genuinely starves (>250ms), otherwise emit a lightweight
+          // quad-only heartbeat redraw (forceUpload=false, zero texture copy) if no frame was drawn in the last >=160ms.
+          const vfcStalled =
+            !vfcActiveRef.current ||
+            lastVfcPerfMsRef.current === 0 ||
+            now - lastVfcPerfMsRef.current >= 250;
           const timeMoved =
             videoEl !== null &&
             Math.abs(videoEl.currentTime - lastVideoTimeRef.current) > 0.0005;
-          if (timeMoved || now - lastHeartbeatDrawTs >= 90) {
-            lastHeartbeatDrawTs = now;
-            drawFrame.current(timeMoved, undefined, timeMoved ? "raf-moved" : "heartbeat");
+          if (vfcStalled && timeMoved && now - lastFallbackUploadTs >= 100) {
+            lastFallbackUploadTs = now;
+            drawFrame.current(true, undefined, "raf-fallback");
+            presenterStatsRef.current.rafDraws += 1;
+            emitPresenterStats(false);
+          } else if (now - presenterStatsRef.current.lastDrawPerfMs >= 160) {
+            drawFrame.current(false, undefined, "heartbeat");
             presenterStatsRef.current.rafDraws += 1;
             emitPresenterStats(false);
           }
@@ -1540,12 +1568,14 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     }
 
     if (videoEl && supportsVfc && isPlaying) {
-      const onVfc = (_now: number, metadata?: { presentedFrames?: number }) => {
+      const onVfc = (now: number, metadata?: { presentedFrames?: number }) => {
         if (cancelled) return;
         vfcActiveRef.current = true;
+        lastVfcPerfMsRef.current = now || performance.now();
         presenterStatsRef.current.vfcCallbacks += 1;
         const pf = metadata?.presentedFrames;
-        drawFrame.current(true, pf, "vfc");
+        // Pass forceUpload=false so presentedFrames deduplication guarantees at most 1 GPU upload per unique decoded video frame
+        drawFrame.current(false, pf, "vfc");
         emitPresenterStats(false);
         if ("requestVideoFrameCallback" in videoEl) {
           vfcId = (videoEl as any).requestVideoFrameCallback(onVfc);

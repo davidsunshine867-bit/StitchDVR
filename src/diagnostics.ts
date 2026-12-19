@@ -129,12 +129,17 @@ export interface PlayerPlaybackDiagnosticsSnapshot {
     surfaceBypassed: boolean;
     bypassReason: string | null;
     texUploads: number;
+    vfcUploads?: number;
+    rafFallbackUploads?: number;
+    uploadFps?: number | null;
     vfcCallbacks: number;
     rafDraws: number;
     passthroughDraws?: number;
     heartbeatDraws?: number;
     skippedNeutralReturns?: number;
     texSubImageUsed?: boolean;
+    unpackFlipY?: boolean;
+    passthroughBackoff?: boolean;
     canvasW?: number;
     canvasH?: number;
     contextLostCount: number;
@@ -912,7 +917,7 @@ function formatRuntimeSnapshotSection(appContext?: AppInspectorContext): string 
     }
     if (playerSnap.webglPresenter) {
       const wp = playerSnap.webglPresenter;
-      out += `  -> WebGL2 Presenter Guard: active=${wp.active}, passthroughOnly=${wp.passthroughOnly}, surfaceBypassed=${wp.surfaceBypassed}${wp.bypassReason ? `("${wp.bypassReason}")` : ""}, canvas=${wp.canvasW ?? 0}x${wp.canvasH ?? 0}, texUploads=${wp.texUploads}(subImage=${wp.texSubImageUsed ?? false}), passthroughDraws=${wp.passthroughDraws ?? 0}, heartbeatDraws=${wp.heartbeatDraws ?? 0}, skippedNeutral=${wp.skippedNeutralReturns ?? 0}, vfcCallbacks=${wp.vfcCallbacks}, rafDraws=${wp.rafDraws}, contextLost=${wp.contextLostCount}, lastUploadAgo=${wp.lastUploadAgoMs ?? "?"}ms, lastDrawAgo=${wp.lastDrawAgoMs ?? "?"}ms(${wp.lastDrawSource ?? "?"})\n`;
+      out += `  -> WebGL2 Presenter Guard: active=${wp.active}, passthroughOnly=${wp.passthroughOnly}, backoff=${wp.passthroughBackoff ?? false}, surfaceBypassed=${wp.surfaceBypassed}${wp.bypassReason ? `("${wp.bypassReason}")` : ""}, canvas=${wp.canvasW ?? 0}x${wp.canvasH ?? 0}, texUploads=${wp.texUploads}(vfc=${wp.vfcUploads ?? 0}/fb=${wp.rafFallbackUploads ?? 0}/upS=${wp.uploadFps ?? "?"}/sub=${wp.texSubImageUsed ?? false}/flipY=${wp.unpackFlipY ?? false}), passthroughDraws=${wp.passthroughDraws ?? 0}, heartbeatDraws=${wp.heartbeatDraws ?? 0}, skippedNeutral=${wp.skippedNeutralReturns ?? 0}, vfcCallbacks=${wp.vfcCallbacks}, rafDraws=${wp.rafDraws}, contextLost=${wp.contextLostCount}, lastUploadAgo=${wp.lastUploadAgoMs ?? "?"}ms, lastDrawAgo=${wp.lastDrawAgoMs ?? "?"}ms(${wp.lastDrawSource ?? "?"})\n`;
     }
     out += `  -> Live Frame Pacing: ${lmStr}\n`;
     if (playerSnap.vfcFrameStats && playerSnap.vfcFrameStats.sampleCount > 0) {
