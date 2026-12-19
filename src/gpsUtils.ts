@@ -10,6 +10,12 @@ export interface ReverseGeocodeResult {
   city: string | null;
   country: string | null;
   label: string | null;
+  isOcean?: boolean;
+  oceanName?: string | null;
+  nearestCity?: string | null;
+  nearestCityCountry?: string | null;
+  nearestCityDistanceKm?: number | null;
+  nearestCityBearing?: string | null;
 }
 
 export interface ExtractedGpsResult {
@@ -51,6 +57,22 @@ export function formatGpsCoordinates(
   const valid = validateGpsCoords(coords.lat, coords.lng);
   if (!valid) return null;
   return `${valid.lat.toFixed(decimals)}, ${valid.lng.toFixed(decimals)}`;
+}
+
+/** Formats coordinates cleanly for pasting straight into Google Maps search. */
+export function formatGpsForGoogleMaps(
+  coords: GpsCoordinates | null | undefined,
+): string | null {
+  return formatGpsCoordinates(coords, 6);
+}
+
+/** Builds a direct Google Maps search URL for a coordinate pair. */
+export function getGoogleMapsSearchUrl(
+  coords: GpsCoordinates | null | undefined,
+): string | null {
+  const formatted = formatGpsForGoogleMaps(coords);
+  if (!formatted) return null;
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(formatted.replace(/\s+/g, ""))}`;
 }
 
 // ISO 6709 concatenated lat/lng/alt parser, e.g.:
@@ -480,6 +502,150 @@ function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): nu
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+interface OceanBox {
+  name: string;
+  minLat: number;
+  maxLat: number;
+  minLng: number;
+  maxLng: number;
+  /** Optional priority override: checked before coarse COUNTRY_BOUNDS rectangles */
+  overrideCountryBox?: boolean;
+}
+
+// Well-known open-water cruise seas & gulfs that can sit inside coarse country bounding boxes
+const OPEN_WATER_BOXES: OceanBox[] = [
+  // Gulf of Mexico (open water east of Texas/Mexico, south of LA/MS/AL, west of FL)
+  { name: "Gulf of Mexico", minLat: 19.5, maxLat: 28.9, minLng: -96.2, maxLng: -82.8, overrideCountryBox: true },
+  // Caribbean Sea
+  { name: "Caribbean Sea", minLat: 10.2, maxLat: 19.2, minLng: -85.5, maxLng: -61.2, overrideCountryBox: true },
+  { name: "Caribbean Sea", minLat: 19.2, maxLat: 21.8, minLng: -84.0, maxLng: -75.0, overrideCountryBox: true },
+  // Atlantic off SE US & Bahamas corridor
+  { name: "North Atlantic Ocean", minLat: 24.0, maxLat: 35.0, minLng: -75.0, maxLng: -60.0, overrideCountryBox: true },
+  { name: "North Atlantic Ocean", minLat: 35.0, maxLat: 40.5, minLng: -73.0, maxLng: -60.0, overrideCountryBox: true },
+  // Open Pacific off California / Baja California
+  { name: "North Pacific Ocean", minLat: 23.0, maxLat: 32.3, minLng: -128.0, maxLng: -117.5, overrideCountryBox: true },
+  { name: "North Pacific Ocean", minLat: 32.3, maxLat: 40.0, minLng: -128.0, maxLng: -124.2, overrideCountryBox: true },
+  // Gulf of Alaska (south of Anchorage/mainland AK)
+  { name: "Gulf of Alaska", minLat: 54.0, maxLat: 59.5, minLng: -152.0, maxLng: -136.5, overrideCountryBox: true },
+  // Mediterranean Sea
+  { name: "Mediterranean Sea", minLat: 32.0, maxLat: 41.2, minLng: -4.8, maxLng: 10.5, overrideCountryBox: true },
+  { name: "Mediterranean Sea", minLat: 31.5, maxLat: 39.2, minLng: 11.2, maxLng: 20.5, overrideCountryBox: true },
+  { name: "Mediterranean Sea", minLat: 31.6, maxLat: 36.2, minLng: 21.5, maxLng: 34.0, overrideCountryBox: true },
+  // Aegean / Ionian / Adriatic
+  { name: "Aegean Sea", minLat: 35.5, maxLat: 40.2, minLng: 23.9, maxLng: 26.8, overrideCountryBox: true },
+  { name: "Adriatic Sea", minLat: 40.4, maxLat: 45.2, minLng: 13.0, maxLng: 18.8, overrideCountryBox: true },
+  // Red Sea & Arabian Sea & Persian Gulf
+  { name: "Red Sea", minLat: 13.0, maxLat: 28.0, minLng: 33.5, maxLng: 42.5, overrideCountryBox: true },
+  { name: "Arabian Sea", minLat: 5.0, maxLat: 24.0, minLng: 55.0, maxLng: 72.5, overrideCountryBox: true },
+  { name: "Bay of Bengal", minLat: 5.0, maxLat: 21.5, minLng: 81.5, maxLng: 96.5, overrideCountryBox: true },
+  // Sea of Japan & Philippine Sea & South China Sea
+  { name: "Sea of Japan", minLat: 36.0, maxLat: 44.0, minLng: 129.8, maxLng: 136.0, overrideCountryBox: true },
+  { name: "Philippine Sea", minLat: 10.0, maxLat: 32.0, minLng: 127.0, maxLng: 145.0, overrideCountryBox: true },
+  { name: "South China Sea", minLat: 5.0, maxLat: 21.2, minLng: 109.5, maxLng: 118.8, overrideCountryBox: true },
+  // Bering Sea
+  { name: "Bering Sea", minLat: 52.0, maxLat: 65.5, minLng: -179.9, maxLng: -162.0, overrideCountryBox: true },
+  // Tasman Sea & Coral Sea
+  { name: "Tasman Sea", minLat: -46.0, maxLat: -31.0, minLng: 152.5, maxLng: 171.0, overrideCountryBox: true },
+  { name: "Coral Sea", minLat: -26.0, maxLat: -11.0, minLng: 147.0, maxLng: 166.0, overrideCountryBox: true },
+];
+
+function detectOceanName(lat: number, lng: number): string {
+  // Check specific seas/gulfs first
+  for (const box of OPEN_WATER_BOXES) {
+    if (lat >= box.minLat && lat <= box.maxLat && lng >= box.minLng && lng <= box.maxLng) {
+      return box.name;
+    }
+  }
+  if (lat >= 66.5) return "Arctic Ocean";
+  if (lat <= -60.0) return "Southern Ocean";
+
+  // Regional sub-seas
+  if (lat >= 41.0 && lat <= 46.8 && lng >= 27.5 && lng <= 41.8) return "Black Sea";
+  if (lat >= 51.0 && lat <= 61.0 && lng >= -2.5 && lng <= 8.5) return "North Sea";
+  if (lat >= 54.0 && lat <= 65.8 && lng >= 10.5 && lng <= 30.0) return "Baltic Sea";
+  if (lat >= 23.8 && lat <= 30.0 && lng >= 48.0 && lng <= 56.3) return "Persian Gulf";
+  if (lat >= 22.0 && lat <= 31.8 && lng >= -114.5 && lng <= -107.0) return "Gulf of California";
+  if (lat >= 24.0 && lat <= 42.0 && lng >= 118.0 && lng <= 127.0) return "East China Sea";
+  if (lat >= -10.0 && lat <= 4.0 && lng >= 105.0 && lng <= 120.0) return "Java Sea";
+  if (lat >= 58.0 && lat <= 68.0 && lng >= -95.0 && lng <= -76.0) return "Hudson Bay";
+  if (lat >= 53.0 && lat <= 66.0 && lng >= -63.0 && lng <= -45.0) return "Labrador Sea";
+  if (lat >= 48.0 && lat <= 70.0 && lng >= -25.0 && lng <= 10.0) return "Norwegian / North Atlantic Ocean";
+
+  // Major ocean basins
+  // Indian Ocean: roughly 20°E to 147°E south of Asia
+  if (lat < 30.0 && lng >= 20.0 && lng <= 115.0) return "Indian Ocean";
+  if (lat < -10.0 && lng > 115.0 && lng <= 147.0) return "Indian Ocean";
+
+  // Atlantic Ocean: Americas east coast (~-100 to -60 depending on lat) to Europe/Africa (~20°E)
+  const westAtlanticEdge = lat > 18 ? -98 : -70;
+  if (lng >= westAtlanticEdge && lng <= 20.0) {
+    return lat >= 0 ? "North Atlantic Ocean" : "South Atlantic Ocean";
+  }
+
+  // Everything else is Pacific Ocean
+  return lat >= 0 ? "North Pacific Ocean" : "South Pacific Ocean";
+}
+
+const COMPASS_16 = [
+  "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
+  "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW",
+];
+
+/** Returns compass bearing from (lat1, lng1) -> (lat2, lng2) as N/NE/E/... */
+function computeCompassBearing(lat1: number, lng1: number, lat2: number, lng2: number): string {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const toDeg = (r: number) => (r * 180) / Math.PI;
+  const phi1 = toRad(lat1);
+  const phi2 = toRad(lat2);
+  const dLambda = toRad(lng2 - lng1);
+  const y = Math.sin(dLambda) * Math.cos(phi2);
+  const x =
+    Math.cos(phi1) * Math.sin(phi2) -
+    Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLambda);
+  const deg = (toDeg(Math.atan2(y, x)) + 360) % 360;
+  return COMPASS_16[Math.round(deg / 22.5) % 16];
+}
+
+function findNearestCity(
+  lat: number,
+  lng: number,
+): { city: CityEntry; distanceKm: number; bearing: string } {
+  let nearest = WORLD_CITIES[0];
+  let bestDist = Infinity;
+  for (const entry of WORLD_CITIES) {
+    const dist = haversineKm(lat, lng, entry.lat, entry.lng);
+    if (dist < bestDist) {
+      bestDist = dist;
+      nearest = entry;
+    }
+  }
+  const bearing = computeCompassBearing(nearest.lat, nearest.lng, lat, lng);
+  return { city: nearest, distanceKm: bestDist, bearing };
+}
+
+function formatOceanResult(
+  oceanName: string,
+  lat: number,
+  lng: number,
+): ReverseGeocodeResult {
+  const nearest = findNearestCity(lat, lng);
+  const distKm = Math.round(nearest.distanceKm);
+  const distMi = Math.round(nearest.distanceKm * 0.621371);
+  const nearestCityLabel = `${nearest.city.city}, ${nearest.city.country}`;
+  const label = `${oceanName} · ~${distMi.toLocaleString()} mi (${distKm.toLocaleString()} km) ${nearest.bearing} of ${nearestCityLabel}`;
+  return {
+    city: null,
+    country: null,
+    label,
+    isOcean: true,
+    oceanName,
+    nearestCity: nearest.city.city,
+    nearestCityCountry: nearest.city.country,
+    nearestCityDistanceKm: distKm,
+    nearestCityBearing: nearest.bearing,
+  };
+}
+
 export function reverseGeocodeCoords(
   coords: GpsCoordinates | null | undefined,
 ): ReverseGeocodeResult {
@@ -501,7 +667,35 @@ export function reverseGeocodeCoords(
 
   if (bestCity) {
     const label = `${bestCity.city}, ${bestCity.country}`;
-    return { city: bestCity.city, country: bestCity.country, label };
+    return { city: bestCity.city, country: bestCity.country, label, isOcean: false };
+  }
+
+  // Check explicit open-water cruise seas/gulfs before coarse rectangular country bounds
+  for (const box of OPEN_WATER_BOXES) {
+    if (
+      box.overrideCountryBox &&
+      valid.lat >= box.minLat &&
+      valid.lat <= box.maxLat &&
+      valid.lng >= box.minLng &&
+      valid.lng <= box.maxLng
+    ) {
+      // Guard: ensure small island hubs (e.g. Bahamas, Puerto Rico, Singapore, Hawaii, Taiwan) stay land
+      const inSmallIsland = COUNTRY_BOUNDS.some(
+        (b) =>
+          (b.country === "Puerto Rico" ||
+            b.country === "Singapore" ||
+            b.country === "Hong Kong" ||
+            b.country === "Taiwan" ||
+            b.region === "Hawaii") &&
+          valid.lat >= b.minLat &&
+          valid.lat <= b.maxLat &&
+          valid.lng >= b.minLng &&
+          valid.lng <= b.maxLng,
+      );
+      if (!inSmallIsland) {
+        return formatOceanResult(box.name, valid.lat, valid.lng);
+      }
+    }
   }
 
   for (const b of COUNTRY_BOUNDS) {
@@ -512,11 +706,13 @@ export function reverseGeocodeCoords(
       valid.lng <= b.maxLng
     ) {
       const label = b.region ? `${b.region}, ${b.country}` : b.country;
-      return { city: b.region || null, country: b.country, label };
+      return { city: b.region || null, country: b.country, label, isOcean: false };
     }
   }
 
-  return { city: null, country: null, label: null };
+  // Outside all land regions -> Ocean location with nearest major city for cruises
+  const oceanName = detectOceanName(valid.lat, valid.lng);
+  return formatOceanResult(oceanName, valid.lat, valid.lng);
 }
 
 // ============================================================================
@@ -1046,5 +1242,361 @@ export async function extractRealMediaGps(
     locationName: geo.label,
     cameraModel,
     exposureTime,
+  };
+}
+
+// ============================================================================
+// Calculated GPS Location Settings, Folder-Step Distance & Matching Engine
+// ============================================================================
+
+export interface CalculatedGpsSettings {
+  enabled: boolean;
+  maxHours: number;
+  maxFolderSteps: number;
+}
+
+export const CALCULATED_GPS_SETTINGS_KEY = "stitch_dvr_calculated_gps_settings";
+export const CALCULATED_GPS_SETTINGS_EVENT = "stitch-dvr-calculated-gps-settings-changed";
+export const OPEN_MAP_EVENT = "stitch-dvr-open-map";
+
+export const DEFAULT_CALCULATED_GPS_SETTINGS: CalculatedGpsSettings = {
+  enabled: true,
+  maxHours: 6,
+  maxFolderSteps: 1,
+};
+
+export function getCalculatedGpsSettings(): CalculatedGpsSettings {
+  try {
+    const raw = window.localStorage.getItem(CALCULATED_GPS_SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_CALCULATED_GPS_SETTINGS };
+    const parsed = JSON.parse(raw);
+    const enabled =
+      typeof parsed?.enabled === "boolean"
+        ? parsed.enabled
+        : DEFAULT_CALCULATED_GPS_SETTINGS.enabled;
+    const rawHours = Number(parsed?.maxHours);
+    const maxHours =
+      isFinite(rawHours) && rawHours >= 0.25 && rawHours <= 168
+        ? rawHours
+        : DEFAULT_CALCULATED_GPS_SETTINGS.maxHours;
+    const rawSteps = Number(parsed?.maxFolderSteps);
+    const maxFolderSteps =
+      isFinite(rawSteps) && rawSteps >= 0 && rawSteps <= 10
+        ? Math.round(rawSteps)
+        : DEFAULT_CALCULATED_GPS_SETTINGS.maxFolderSteps;
+    return { enabled, maxHours, maxFolderSteps };
+  } catch {
+    return { ...DEFAULT_CALCULATED_GPS_SETTINGS };
+  }
+}
+
+export function saveCalculatedGpsSettings(next: CalculatedGpsSettings): void {
+  const sanitized: CalculatedGpsSettings = {
+    enabled: Boolean(next.enabled),
+    maxHours: Math.max(0.25, Math.min(168, Number(next.maxHours) || 6)),
+    maxFolderSteps: Math.max(0, Math.min(10, Math.round(Number(next.maxFolderSteps) || 0))),
+  };
+  try {
+    window.localStorage.setItem(CALCULATED_GPS_SETTINGS_KEY, JSON.stringify(sanitized));
+  } catch {
+    // ignore storage quota errors
+  }
+  window.dispatchEvent(
+    new CustomEvent(CALCULATED_GPS_SETTINGS_EVENT, { detail: sanitized }),
+  );
+}
+
+export function requestOpenLocationOnMap(
+  videoId?: string | null,
+  coords?: GpsCoordinates | null,
+): void {
+  window.dispatchEvent(
+    new CustomEvent(OPEN_MAP_EVENT, {
+      detail: { videoId: videoId || null, coords: coords || null },
+    }),
+  );
+}
+
+export interface GpsMediaItemLike {
+  id: string;
+  name: string;
+  gps?: { lat: number; lng: number } | string | null;
+  locationName?: string | null;
+  absolutePath?: string;
+  relativePath?: string;
+  startTime: number;
+  lastModified: number;
+  file?: File;
+}
+
+// Lightweight registry so modals rendered outside App tree (e.g. MediaInfoModal)
+// can compute Calculated GPS against the currently loaded album media.
+let activeAlbumMediaForCalcGps: GpsMediaItemLike[] = [];
+
+export function setActiveAlbumVideosForCalculatedGps(items: GpsMediaItemLike[]): void {
+  activeAlbumMediaForCalcGps = items;
+}
+
+export function getActiveAlbumVideosForCalculatedGps(): GpsMediaItemLike[] {
+  return activeAlbumMediaForCalcGps;
+}
+
+export function getItemFolderPath(item: GpsMediaItemLike): string {
+  const full =
+    item.absolutePath ||
+    (item.file as any)?.__tauriPath ||
+    (item.file as any)?.absolutePath ||
+    item.relativePath ||
+    (item.file as any)?.webkitRelativePath ||
+    "";
+  if (!full) return "";
+  const normalized = full.replace(/\\/g, "/").replace(/\/+$/, "");
+  const lastSlash = normalized.lastIndexOf("/");
+  if (lastSlash <= 0) return "";
+  return normalized.slice(0, lastSlash);
+}
+
+export function getFolderPathSegments(folderPath: string): string[] {
+  if (!folderPath) return [];
+  return folderPath
+    .replace(/\\/g, "/")
+    .split("/")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/**
+ * Exact directory-tree edge distance between two folders:
+ *  - 0: same folder (c:\Hawaii\iphone3gs <-> c:\Hawaii\iphone3gs)
+ *  - 1: parent <-> direct child (c:\Hawaii\iphone3gs <-> c:\Hawaii)
+ *  - 2: sibling / grandparent / grandchild (c:\Hawaii\iphone3gs <-> c:\Hawaii\iphone6s)
+ */
+export function getFolderStepDistance(folderA: string, folderB: string): number {
+  const segA = getFolderPathSegments(folderA);
+  const segB = getFolderPathSegments(folderB);
+  if (segA.length === 0 && segB.length === 0) return 0;
+  let common = 0;
+  const minLen = Math.min(segA.length, segB.length);
+  while (common < minLen && segA[common] === segB[common]) {
+    common += 1;
+  }
+  return segA.length - common + (segB.length - common);
+}
+
+export interface CalculatedGpsMatch {
+  coords: GpsCoordinates;
+  geo: ReverseGeocodeResult;
+  locationLabel: string;
+  sourceVideoId: string;
+  sourceVideoName: string;
+  sourceFolder: string;
+  folderSteps: number;
+  timeDiffMs: number;
+}
+
+export function formatTimeDeltaShort(ms: number): string {
+  const absSec = Math.max(0, Math.round(Math.abs(ms) / 1000));
+  if (absSec < 60) return `${absSec}s`;
+  const mins = Math.floor(absSec / 60);
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins > 0 ? `${hrs}h ${remMins}m` : `${hrs}h`;
+}
+
+function getItemTimestampMs(item: GpsMediaItemLike): number {
+  return item.startTime && item.startTime > 0 ? item.startTime : item.lastModified || 0;
+}
+
+interface IndexedGpsDonor {
+  item: GpsMediaItemLike;
+  coords: GpsCoordinates;
+  folder: string;
+  segments: string[];
+  timeMs: number;
+}
+
+function stepDistanceSegments(segA: string[], segB: string[]): number {
+  if (segA.length === 0 && segB.length === 0) return 0;
+  let common = 0;
+  const minLen = Math.min(segA.length, segB.length);
+  while (common < minLen && segA[common] === segB[common]) {
+    common += 1;
+  }
+  return segA.length - common + (segB.length - common);
+}
+
+function findBestDonorForItem(
+  target: GpsMediaItemLike,
+  donorsSorted: IndexedGpsDonor[],
+  maxTimeDiffMs: number,
+  maxSteps: number,
+): CalculatedGpsMatch | null {
+  if (donorsSorted.length === 0) return null;
+  const targetTime = getItemTimestampMs(target);
+  if (!targetTime || targetTime <= 0) return null;
+
+  const targetFolder = getItemFolderPath(target);
+  const targetSegs = getFolderPathSegments(targetFolder);
+
+  // Binary search lower bound for (targetTime - maxTimeDiffMs)
+  const minTime = targetTime - maxTimeDiffMs;
+  const maxTime = targetTime + maxTimeDiffMs;
+  let lo = 0;
+  let hi = donorsSorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (donorsSorted[mid].timeMs < minTime) lo = mid + 1;
+    else hi = mid;
+  }
+
+  let bestDonor: IndexedGpsDonor | null = null;
+  let bestSteps = Infinity;
+  let bestDt = Infinity;
+
+  for (let i = lo; i < donorsSorted.length; i++) {
+    const d = donorsSorted[i];
+    if (d.timeMs > maxTime) break;
+    if (d.item.id === target.id) continue;
+    const dt = Math.abs(d.timeMs - targetTime);
+    const steps = stepDistanceSegments(targetSegs, d.segments);
+    if (steps > maxSteps) continue;
+
+    // Prefer fewer folder steps first, then closest timestamp
+    if (steps < bestSteps || (steps === bestSteps && dt < bestDt)) {
+      bestDonor = d;
+      bestSteps = steps;
+      bestDt = dt;
+    }
+  }
+
+  if (!bestDonor) return null;
+  const geo = reverseGeocodeCoords(bestDonor.coords);
+  const locationLabel =
+    bestDonor.item.locationName?.trim() ||
+    geo.label ||
+    formatGpsForGoogleMaps(bestDonor.coords) ||
+    "";
+
+  return {
+    coords: bestDonor.coords,
+    geo,
+    locationLabel,
+    sourceVideoId: bestDonor.item.id,
+    sourceVideoName: bestDonor.item.name,
+    sourceFolder: bestDonor.folder,
+    folderSteps: bestSteps,
+    timeDiffMs: bestDt,
+  };
+}
+
+/**
+ * Computes Calculated GPS Location matches for all items lacking real GPS.
+ * Returns a Record keyed by item.id (never mutates original items).
+ */
+export function computeCalculatedGpsLookup(
+  items: GpsMediaItemLike[],
+  settings: CalculatedGpsSettings,
+  getRealGps?: (item: GpsMediaItemLike) => GpsCoordinates | null,
+): Record<string, CalculatedGpsMatch> {
+  const result: Record<string, CalculatedGpsMatch> = {};
+  if (!settings.enabled || items.length === 0) return result;
+
+  const maxTimeDiffMs = Math.max(0.25, settings.maxHours) * 3600 * 1000;
+  const maxSteps = Math.max(0, Math.round(settings.maxFolderSteps));
+  const resolveGps = getRealGps || ((item: GpsMediaItemLike) => normalizeGpsInput(item.gps));
+
+  const donors: IndexedGpsDonor[] = [];
+  const missing: GpsMediaItemLike[] = [];
+
+  for (const item of items) {
+    const real = resolveGps(item);
+    if (real) {
+      const timeMs = getItemTimestampMs(item);
+      if (timeMs > 0) {
+        const folder = getItemFolderPath(item);
+        donors.push({
+          item,
+          coords: real,
+          folder,
+          segments: getFolderPathSegments(folder),
+          timeMs,
+        });
+      }
+    } else {
+      missing.push(item);
+    }
+  }
+
+  if (donors.length === 0 || missing.length === 0) return result;
+  donors.sort((a, b) => a.timeMs - b.timeMs);
+
+  for (const item of missing) {
+    const match = findBestDonorForItem(item, donors, maxTimeDiffMs, maxSteps);
+    if (match) {
+      result[item.id] = match;
+    }
+  }
+
+  return result;
+}
+
+/** Computes Calculated GPS Location for a single item without building the full table. */
+export function computeCalculatedGpsForItem(
+  target: GpsMediaItemLike | null | undefined,
+  allItems: GpsMediaItemLike[],
+  settings: CalculatedGpsSettings,
+  getRealGps?: (item: GpsMediaItemLike) => GpsCoordinates | null,
+): CalculatedGpsMatch | null {
+  if (!target || !settings.enabled || allItems.length === 0) return null;
+  const resolveGps = getRealGps || ((item: GpsMediaItemLike) => normalizeGpsInput(item.gps));
+  if (resolveGps(target)) return null;
+
+  const targetTime = getItemTimestampMs(target);
+  if (!targetTime || targetTime <= 0) return null;
+
+  const maxTimeDiffMs = Math.max(0.25, settings.maxHours) * 3600 * 1000;
+  const maxSteps = Math.max(0, Math.round(settings.maxFolderSteps));
+  const targetFolder = getItemFolderPath(target);
+  const targetSegs = getFolderPathSegments(targetFolder);
+
+  let best: { item: GpsMediaItemLike; coords: GpsCoordinates; folder: string; steps: number; dt: number } | null = null;
+
+  for (const item of allItems) {
+    if (item.id === target.id) continue;
+    const t = getItemTimestampMs(item);
+    if (!t || t <= 0) continue;
+    const dt = Math.abs(t - targetTime);
+    if (dt > maxTimeDiffMs) continue;
+
+    const coords = resolveGps(item);
+    if (!coords) continue;
+
+    const folder = getItemFolderPath(item);
+    const steps = stepDistanceSegments(targetSegs, getFolderPathSegments(folder));
+    if (steps > maxSteps) continue;
+
+    if (!best || steps < best.steps || (steps === best.steps && dt < best.dt)) {
+      best = { item, coords, folder, steps, dt };
+    }
+  }
+
+  if (!best) return null;
+  const geo = reverseGeocodeCoords(best.coords);
+  const locationLabel =
+    best.item.locationName?.trim() ||
+    geo.label ||
+    formatGpsForGoogleMaps(best.coords) ||
+    "";
+
+  return {
+    coords: best.coords,
+    geo,
+    locationLabel,
+    sourceVideoId: best.item.id,
+    sourceVideoName: best.item.name,
+    sourceFolder: best.folder,
+    folderSteps: best.steps,
+    timeDiffMs: best.dt,
   };
 }

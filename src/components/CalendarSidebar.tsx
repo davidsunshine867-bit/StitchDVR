@@ -40,7 +40,7 @@ type SidebarTab = 'days' | 'folders' | 'search' | 'history';
 interface CalendarSidebarProps {
   videos: VideoFile[];
   onSelectRange: (start: number, end: number, viewModeTarget?: 'player' | 'list' | 'thumbnails') => void;
-  activeViewMode?: 'player' | 'list' | 'thumbnails' | 'albums' | 'settings' | 'sessions';
+  activeViewMode?: 'player' | 'list' | 'thumbnails' | 'albums' | 'settings' | 'sessions' | 'map';
   authorizedDrives?: string[];
   expiredDrives?: string[];
   onAuthorizeDrive?: (letter: string) => void | Promise<any>;

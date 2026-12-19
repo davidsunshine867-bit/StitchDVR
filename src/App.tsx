@@ -3,6 +3,7 @@ import UnifiedPlayer from "./components/UnifiedPlayer";
 import CalendarSidebar from "./components/CalendarSidebar";
 import DetailedListView from "./components/DetailedListView";
 import ThumbnailGridView from "./components/ThumbnailGridView";
+import WorldMapView from "./components/WorldMapView";
 import AlbumManager from "./components/AlbumManager";
 import { DriveAuthBar } from "./components/DriveAuthBar";
 import SettingsManager from "./components/SettingsManager";
@@ -17,7 +18,16 @@ import {
   createNativeFileProxy,
 } from "./platformFs";
 import { VideoFile, Album, AlbumScanStats, PlayerUiStateSnapshot } from "./types";
-import { extractRealMediaGps, CURRENT_GPS_SCHEMA_VERSION } from "./gpsUtils";
+import {
+  extractRealMediaGps,
+  CURRENT_GPS_SCHEMA_VERSION,
+  CALCULATED_GPS_SETTINGS_EVENT,
+  CalculatedGpsSettings,
+  GpsCoordinates,
+  OPEN_MAP_EVENT,
+  getCalculatedGpsSettings,
+  setActiveAlbumVideosForCalculatedGps,
+} from "./gpsUtils";
 import { SavedFlag, verifyFlagInCurrentAlbum, buildStitchedPlaylistForFlags, resolveFlagParentAlbum } from "./flagsUtils";
 import { isVideoMatchingSearch, getSearchEngineConfig, SearchScope, WatchHistoryItem, resolveHistoryItemAlbum } from "./searchUtils";
 import {
@@ -137,6 +147,7 @@ import {
   HardDrive,
   ListChecks,
   Bookmark,
+  MapPin,
 } from "lucide-react";
 import {
   isWheelFontZoomEnabled,
@@ -590,7 +601,7 @@ export default function App() {
   }, [isMobileView]);
 
   const [viewMode, setViewMode] = useState<
-    "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions"
+    "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions" | "map"
   >(() => {
     if (startupLastState.cfg.restoreFullWorkspaceState && startupLastState.snap?.viewMode) {
       const savedMode = startupLastState.snap.viewMode;
@@ -603,11 +614,59 @@ export default function App() {
     return "albums";
   });
 
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
+  const [calculatedGpsSettings, setCalculatedGpsSettings] = useState<CalculatedGpsSettings>(() =>
+    getCalculatedGpsSettings(),
+  );
+  const [mapFocusState, setMapFocusState] = useState<{
+    videoId: string | null;
+    coords: GpsCoordinates | null;
+    reqId: number;
+  }>({ videoId: null, coords: null, reqId: 0 });
+
+  const handleOpenLocationOnMap = useCallback(
+    (videoId?: string | null, coords?: GpsCoordinates | null) => {
+      recordSubsystemActivity("UI", `Switched view -> map (focus=${videoId || "coords"})`);
+      setMapFocusState({
+        videoId: videoId || null,
+        coords: coords || null,
+        reqId: Date.now() + Math.random(),
+      });
+      setViewMode("map");
+      if (isMobileView) setIsMobileMenuOpen(false);
+    },
+    [isMobileView],
+  );
+
+  useEffect(() => {
+    const onQuota = () => setGmpQuotaExceeded(true);
+    const onCalcSettings = (e: Event) => {
+      const detail = (e as CustomEvent<CalculatedGpsSettings>).detail;
+      setCalculatedGpsSettings(detail || getCalculatedGpsSettings());
+    };
+    const onOpenMap = (e: Event) => {
+      const detail = (e as CustomEvent<{ videoId?: string | null; coords?: GpsCoordinates | null }>).detail;
+      handleOpenLocationOnMap(detail?.videoId || null, detail?.coords || null);
+    };
+    window.addEventListener("gmp-quota-exceeded", onQuota);
+    window.addEventListener(CALCULATED_GPS_SETTINGS_EVENT, onCalcSettings);
+    window.addEventListener(OPEN_MAP_EVENT, onOpenMap);
+    return () => {
+      window.removeEventListener("gmp-quota-exceeded", onQuota);
+      window.removeEventListener(CALCULATED_GPS_SETTINGS_EVENT, onCalcSettings);
+      window.removeEventListener(OPEN_MAP_EVENT, onOpenMap);
+    };
+  }, [handleOpenLocationOnMap]);
+
   useEffect(() => {
     if (viewMode === "player") {
       setFolderFilterContext(null);
     }
   }, [viewMode]);
+
+  useEffect(() => {
+    setActiveAlbumVideosForCalculatedGps(videos);
+  }, [videos]);
   const [jumpToTime, setJumpToTime] = useState<{
     timestamp: number;
     videoId?: string;
@@ -5878,7 +5937,7 @@ export default function App() {
     activePlayingVideo: VideoFile | null;
     activeAlbum: Album | null;
     timeRange: { start: number; end: number } | null;
-    viewMode: "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions";
+    viewMode: "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions" | "map";
     forceContinuousPlay: boolean;
     resumeTimestampMs: number;
   } | null>(null);
@@ -7693,8 +7752,25 @@ export default function App() {
   return (
     <ContextMenuProvider albums={albums} handlers={contextMenuHandlers}>
     <div
-      className="flex h-screen bg-zinc-950 overflow-hidden font-sans text-zinc-50 relative"
+      className="flex flex-col h-screen bg-zinc-950 overflow-hidden font-sans text-zinc-50 relative"
     >
+      {gmpQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm shrink-0">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
+      <div className="flex flex-1 min-h-0 overflow-hidden relative">
 
       {!isMobileView && (
         <div className="font-group-ui font-group-hover-highlight h-full flex flex-col shrink-0 min-w-0">
@@ -7836,6 +7912,22 @@ export default function App() {
               >
                 <Clapperboard className="w-3.5 h-3.5" />
                 <span>Player</span>
+              </button>
+              <button
+                onClick={() => {
+                  recordSubsystemActivity("UI", `Switched view -> map (from ${viewMode})`);
+                  setViewMode("map");
+                  if (isMobileView) setIsMobileMenuOpen(false);
+                }}
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  viewMode === "map"
+                    ? "bg-zinc-850 text-white shadow-sm font-bold border border-zinc-700/60"
+                    : "text-zinc-400 hover:text-white"
+                }`}
+                title="Plot all album photos and videos on the interactive World Map"
+              >
+                <MapPin className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Map</span>
               </button>
               <button
                 onClick={() => {
@@ -8396,6 +8488,54 @@ export default function App() {
                     includeVideos={includeVideos}
                     onToggleVideos={toggleVideos}
                     onSaveCombinedVideo={handleSaveCombinedVideo}
+                    onOpenOnMap={handleOpenLocationOnMap}
+                  />
+                </Profiler>
+              </div>
+            )}
+            {viewMode === "map" && (
+              <div className="flex flex-col flex-1 h-full min-h-0 overflow-hidden font-group-ui font-group-hover-highlight">
+                <Profiler id="WorldMapView" onRender={onReactProfileRender}>
+                  <WorldMapView
+                    videos={activeAlbum ? allAlbumVideos : videos}
+                    calculatedGpsSettings={calculatedGpsSettings}
+                    focusedVideoId={mapFocusState.videoId}
+                    focusedCoords={mapFocusState.coords}
+                    focusRequestId={mapFocusState.reqId}
+                    activeAlbumName={activeAlbum?.name || null}
+                    onOpenInPlayer={(v) => {
+                      const targetTime = v.startTime;
+                      if (isTimelineFiltered) {
+                        setIsTimelineFiltered(false);
+                      }
+                      setTimeRange((prevRange) => {
+                        if (!prevRange || targetTime < prevRange.start || targetTime > prevRange.end) {
+                          return {
+                            start: getStartOfDay(targetTime),
+                            end: getEndOfDay(targetTime),
+                          };
+                        }
+                        return prevRange;
+                      });
+                      setGlobalFocusTime(targetTime);
+                      setActivePlayingVideo(v);
+                      setLastViewedVideoId(v.id);
+                      setFolderFilterContext(null);
+                      setJumpToTime({
+                        timestamp: targetTime,
+                        videoId: v.id,
+                        autoPlay: true,
+                        fromSearch: false,
+                        reqId: Date.now() + Math.random(),
+                      });
+                      setViewMode("player");
+                    }}
+                    onOpenCalculatedGpsSettings={() => {
+                      try {
+                        sessionStorage.setItem("stitch_dvr_settings_active_tab", "engine_options");
+                      } catch {}
+                      setViewMode("settings");
+                    }}
                   />
                 </Profiler>
               </div>
@@ -9652,6 +9792,7 @@ export default function App() {
       <LiquidFlowAdvisorToast />
       <LiquidFlowExportQueueModal />
       <GlobalToast />
+      </div>
     </div>
     </ContextMenuProvider>
   );
