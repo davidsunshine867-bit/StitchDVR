@@ -1,0 +1,2111 @@
+================================================================================
+ STITCH DVR - ADVANCED PERFORMANCE, CLICK LATENCY & PLAYBACK TRACE
+ Generated At : 2026-12-19T06:28:12.998Z (12/18/2026, 11:28:12 PM)
+ App Version  : V1.0.46
+ Log Buffer   : 193 Events captured (141.3 KB / 1.00 MB max)
+ Auto-Stopped : NO (Actively recording)
+ User Agent   : Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0
+================================================================================
+
+--------------------------------------------------------------------------------
+ 1. ACTIVE PLAYER CONTEXT, MEMORY & CACHE TELEMETRY
+--------------------------------------------------------------------------------
+Active Album Name        : Resident Alien
+Total Media Items        : 10
+Active Time Range        : 12/11/2026, 10:48:48 PM -> 12/17/2026, 12:10:43 AM (121.37 hours total)
+Current Playhead Time    : 12/16/2026, 11:36:34 PM (1797489394234.573)
+Active Playing Video ID  : Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812
+Active Search Query      : ""
+
+### LIVE RUNTIME, MEMORY, DOM & CACHE SNAPSHOT:
+- Current View Mode: settings
+- Active Album: Resident Alien
+- Loaded Videos (in active state): 10 (All Album Scope: 10)
+- Retained Album LRU Cache: 1 album(s), 10 retained VideoFile objects
+- Background Engine Paused: NO | Scanning Dirs: NO | Refiner Running: YES
+- Background Status Banner: Step 3: Background Filmstrip Creation (Low Priority) - 51.7% complete - Time Remaining: 6m 30s
+- Input / Activity State: isPlaying=false, isScrubbing=false, isUiBusy=true, isMouseMoving=true (idleWait=414ms)
+- Window / Visibility State: visibilityState=visible, hidden=false, hasFocus=true, domFullscreen=false, appFullscreen=false, fullscreenPriorityActive=false, scrubBarMode=compact
+- OS Power / Priority Guard: supported=true, active=false, fullscreen=false, priorityClass=ABOVE_NORMAL_PRIORITY_CLASS, ecoQosDisabled=true, displayWakeLock=false
+- Live Media Engine: activeIdx=1, clip="Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv", isPlaying=false, anyFS=false, fsPrio=false, controlsHidden=true(5211ms), cursorHidden=false(0ms), lastMouseAgo=7728ms, keepalive=canvas4x4-rgb-flip(flips=2278), viewport=1920x1080@1.00 (outer=1920x1080), screenWakeLock=false
+  -> Loop / Playback Mode: repeatActive=false, nativeLoop=false, zoomPlaybackMode=continuous, forceContinuousPlay=false, hasFlagTrim=false, nonStitched=true, autoplayDelaySec=0
+  -> Watchdog Counters: stalls=5, recoveries=5, slowdowns=19, dropBursts=11, earlyDroopWakeups=216, hardReloadsSuppressed=4, hardReloadsExecuted=0
+  -> Display / Color / Monitor: screen=1920x1080@24bit, multiMonitor=true, hdrHigh=false, gamutP3=false, reducedMotion=true
+  -> WebGL2 Presenter Guard: active=true, passthroughOnly=false, backoff=false, surfaceBypassed=false, canvas=1920x1080, texUploads=7525(vfc=7302/fb=145/upS=20/sub=true/flipY=false), passthroughDraws=0, heartbeatDraws=209, skippedNeutral=0, vfcCallbacks=7317, rafDraws=488, contextLost=0, lastUploadAgo=3767ms, lastDrawAgo=3807ms(vfc)
+  -> Live Frame Pacing: raf=75Hz(maxGap=14ms), vfc=24fps(maxGap=56ms), decFps=24, drop/s=0, speedRatio=1.00x, expectedFps=30
+  -> rVFC Timing (last 25): interval avg=41.68ms max=55.7ms | decode/proc avg=190.47ms max=342.7ms | presentDelta avg=5.21ms max=7ms
+  -> rVFC Samples (t|dt|proc|disp): t=896.56s dt=41.8ms proc=173.60ms pd=6.1ms ; t=896.60s dt=41.5ms proc=301.00ms pd=6.8ms ; t=896.65s dt=48.8ms proc=104.20ms pd=6.8ms ; t=896.69s dt=41.6ms proc=214.20ms pd=6.7ms ; t=896.73s dt=41.7ms proc=171.10ms pd=6.8ms ; t=896.77s dt=41.6ms proc=293.80ms pd=1.3ms ; t=896.81s dt=34.9ms proc=80.50ms pd=2.8ms ; t=896.85s dt=41.6ms proc=207.70ms pd=4.5ms
+  -> Last State Transition: [STATE-TRANSITION:effect] controlsHidden:false->true | lastMouseAgo=2517ms, isPlaying=true, keepaliveFlips=2265
+  -> Video1[id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, 1920x1080, src=http:, t=896.90/2877.10s, paused=true, ready=4, net=1, bufAhead=2.70s, ranges=0.0-39.2s,63.9-66.4s,70.7-72.2s,73.5-107.5s,+2, frames=8383/drop=252/corrupt=0, rate=1, muted=false, vol=1.00] | Video2[id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, 1920x1080, src=http:, t=4.52/2681.07s, paused=true, ready=4, net=1, bufAhead=43.89s, ranges=0.0-48.4s, frames=113/drop=0/corrupt=0, rate=1, muted=true, vol=1.00]
+  -> Last Stall Event: attempt=#4 stalledFor=9217ms seekingFor=0ms at 888.70s (ready=2, seeking=false, net=1, bufAhead=2.27s, ranges=0.0-39.2s,63.9-66.4s,70.7-72.2s,73.5-107.5s,+2, frames=8101/247, decoding=false, vis=visible, focus=true, cursorHidden=false)
+  -> Last Playback Anomaly: [PLAYBACK-ANOMALY:RAF-STALL] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=892.04s | ratio=1.00x, decFps=23.7(exp=30), drop+=2, vfc=17.3fps(gap=292ms,procAvg=189.61ms), raf=49Hz(gap=264ms) | ready=4, net=1, loop=off, seek=false, buf=2.56s(d=-0.09s) | queues(vid=0/act=0, pho=0/act=0, fs=0/act=0) | fsPrio=true, controlsHidden=true(145ms), cursorHidden=true(145ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=2255), wgl=on:up=7408(vfc=7189/fb=144/upS=17.3)/hb=209/skip=0/sub=1/flipY=0/lost=0, droopWakeups=213, reloadsSup=4/Exec=0, vis=visible, focus=true, win=1920x1080@1.00
+- Caches: thumbnailCache=10 (valid=10), filmstripCache=1 (valid=1), stageMap=10, metadataCache=129294
+- Queues & Workers: videoThumbQueue=0 (active=0), photoThumbQueue=0 (active=0), filmstripQueue=0 (active=0)
+- Prioritization Tracking: visibleVideos=0, userPriorityIds=0, activeVideoId=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812
+- DOM Footprint: 2903 total nodes | <video>=2 | <img>=20 | <canvas>=2
+- JS Heap Memory: 78.8 MB used / 129.8 MB allocated (limit 4192 MB)
+
+### LIQUIDFLOW MOTION ENGINE & RIFE EXPORT STATE:
+- Environment: Windows Desktop (.exe / WebView2) | HW Accel: HARDWARE (Hardware Accelerated (WebGL2 · NVIDIA GeForce / RTX))
+- WebView2 GPU Flags: --ignore-gpu-blocklist --use-angle=d3d11 --enable-gpu-rasterization --disable-direct-composition-video-overlays --enable-features=D3D11VideoDecoder,PlatformHEVCDecoderSupport,CanvasOopRasterization --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess,DirectCompositionPreferOverlays,DCompPresenter,DirectCompositionLetterboxVideoOptimization
+- GPU Adapter: NVIDIA GeForce RTX 3090 (ANGLE (NVIDIA, NVIDIA GeForce RTX 3090 (0x00002204) Direct3D11 vs_5_0 ps_5_0, D3D11))
+- LiquidFlow Enabled: NO | Method: Fast Optical Flow | Target: 144 FPS (144 Hz) | Display Hz: 75 Hz | GPU Index: 0
+- Playback Synthesis: Disabled (Native Playback) | Clip="Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv"
+- RIFE Video Export Status: None
+- Real FPS Telemetry Overlay: Hidden
+
+### BOOKMARKS SYSTEM STATE:
+- Total Bookmarks: 2 (Drives=0, Folders=2, Videos=0, Photos=0)
+- Categories Defined: 7 | Cached Offline/Unavailable Paths: 0
+- Distribution by Category: General=1, Resident Alien=1
+
+### RECENT INTERACTION LATENCY BENCHMARKS (Click -> Paint, latest 30):
+  [1] [23:28:12.920] button ("Save TXT File") @ settings => paint=20.8ms (rAF=7.2ms, longTasks=0/0ms)
+  [2] [23:28:11.637] button ("System Diagnostics & Error Logs") @ settings => paint=96.8ms (rAF=10ms, longTasks=0/0ms)
+  [3] [23:28:11.581] button ("System Diagnostics & Error Logs") @ settings => paint=25.6ms (rAF=12.3ms, longTasks=0/0ms)
+  [4] [23:28:09.270] button ("Settings") @ player -> settings => paint=137.7ms (rAF=125.3ms, longTasks=1/125ms)
+       -> +1ms [UI] Switched view -> settings (from player)
+       -> +132ms [LONGTASK] Main-thread LongTask (unknown:main) [125ms]
+  [5] [23:28:09.184] button ("Settings") @ player => paint=21.5ms (rAF=9.1ms, longTasks=0/0ms)
+  [6] [23:28:08.655] window/non-element @ player => paint=18.1ms (rAF=11.7ms, longTasks=0/0ms)
+  [7] [23:28:08.571] window/non-element @ player => paint=21.7ms (rAF=8.1ms, longTasks=0/0ms)
+  [8] [23:28:06.808] button ("Open Session Manager (Favourite trips, category filters & session history)") @ player => paint=73.6ms (rAF=57.1ms, longTasks=1/54ms)
+       -> +71ms [LONGTASK] Main-thread LongTask (unknown:main) [54ms]
+  [9] [23:28:06.765] button ("Open Session Manager (Favourite trips, category filters & session history)") @ player => paint=14.2ms (rAF=2.6ms, longTasks=0/0ms)
+  [10] [23:28:05.243] video @ player => paint=16.3ms (rAF=1.9ms, longTasks=0/0ms)
+  [11] [23:28:05.158] video @ player => paint=21ms (rAF=6.7ms, longTasks=0/0ms)
+  [12] [23:28:05.092] video @ player => paint=20.7ms (rAF=5.4ms, longTasks=0/0ms)
+  [13] [23:28:05.012] video @ player => paint=19ms (rAF=5.9ms, longTasks=0/0ms)
+  [14] [23:28:04.252] video @ player => paint=25.6ms (rAF=4.9ms, longTasks=0/0ms)
+  [15] [23:28:04.173] video @ player => paint=18.7ms (rAF=4.6ms, longTasks=0/0ms)
+  [16] [23:28:04.105] video @ player => paint=21ms (rAF=7.7ms, longTasks=0/0ms)
+  [17] [23:28:04.043] video @ player => paint=15.3ms (rAF=2ms, longTasks=0/0ms)
+  [18] [23:28:02.087] button ("Unlock") @ player => paint=40.8ms (rAF=29.8ms, longTasks=0/0ms)
+  [19] [23:28:01.998] button ("Unlock") @ player => paint=18.5ms (rAF=5.5ms, longTasks=0/0ms)
+  [20] [23:28:01.738] div ("ENTER PIN 1/10 digits ● 1 2 ABC 3 DEF 4 GHI 5 JK") @ player => paint=26.3ms (rAF=11.8ms, longTasks=0/0ms)
+
+### RECENT MAIN-THREAD LONG TASKS (>=20ms, latest 3):
+  [1] [23:28:11.738] 76ms (unknown:main)
+  [2] [23:28:09.401] 125ms (unknown:main)
+  [3] [23:28:06.878] 54ms (unknown:main)
+
+--------------------------------------------------------------------------------
+ 2. CHRONOLOGICAL HIGH-RESOLUTION EVENT LOG (193 events)
+--------------------------------------------------------------------------------
+[00001] [23:26:55.622] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Clear all logged events") in [settings] took 11.2ms (rAF=5.7ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Clear all logged events\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.9,
+           "nextFrame": 5.7,
+           "paintComplete": 11.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1517,
+           "nodesAfter": 1499,
+           "diff": -18,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 75.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00002] [23:26:56.363] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [settings] took 9.1ms (rAF=2.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.2,
+           "nextFrame": 2.3,
+           "paintComplete": 9.1,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1501,
+           "nodesAfter": 1501,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 75.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00003] [23:26:56.454] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [settings] took 16.6ms (rAF=14.2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 14.2,
+           "paintComplete": 16.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1509,
+           "nodesAfter": 1370,
+           "diff": -139,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 75.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00004] [23:26:58.794] [WARN   ] [UI        ] [CLICK -> PAINT] button ("Player") in [settings -> player] took 197.4ms (rAF=132.1ms, inBetween=1, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Player\")",
+         "view": "settings -> player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 132.1,
+           "paintComplete": 197.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1370,
+           "nodesAfter": 1240,
+           "diff": -130,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 79.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [
+           "+79ms [UI] Switched view -> player (from settings)"
+         ],
+         "longTasksInWindow": []
+       }
+[00005] [23:26:58.795] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Player") in [settings -> player] took 120.5ms (rAF=54.4ms, inBetween=1, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Player\")",
+         "view": "settings -> player",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 54.4,
+           "paintComplete": 120.5,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1370,
+           "nodesAfter": 1240,
+           "diff": -130,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 79.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [
+           "+1ms [UI] Switched view -> player (from settings)"
+         ],
+         "longTasksInWindow": []
+       }
+[00006] [23:26:58.795] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:SLOWDOWN+RAF-STALL] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=845.52s | ratio=0.01x, decFps=3.8(exp=30), drop+=0, vfc=0.2fps(gap=45ms,procAvg=2.3ms), raf=1Hz(gap=29734ms) | ready=4, net=1, loop=off, seek=false, buf=2.79s(d=0.08s) | queues(vid=0/act=0, pho=0/act=0, fs=0/act=0) | fsPrio=false, controlsHidden=true(28024ms), cursorHidden=false(0ms), lastMouseAgo=30535ms, keepalive=canvas4x4(flips=1804), wgl=on:up=6613(vfc=6510/fb=33/upS=0.4)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=176, reloadsSup=1/Exec=0, vis=visible, focus=true, win=1920x1017@1.00
+[00007] [23:26:58.796] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:35:42 PM (1797489342851.821ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=845.52s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.79s, q=7390/145]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=1Hz(gap=29734ms), vfc=0.2fps(procAvg=2.3ms), dec=3.8fps(exp=30), drop+=0, ratio=0.01x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=true(28024ms), cursorHidden=false(0ms), lastMouseAgo=30535ms, keepalive=canvas4x4(flips=1804), wgl=on:up=6613(vfc=6510/fb=33/upS=0.4)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=176, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00008] [23:26:59.204] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] controlsHidden:true->false | lastMouseAgo=5ms, isPlaying=true, keepaliveFlips=1808
+[00009] [23:26:59.789] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=846.48s | decFps=22 (expected=30), drop+=0, vfcGap=167ms, procAvg=2813.58ms, buf=2.65s, loop=off, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on:up=6629(vfc=6526/fb=33/upS=16)/hb=90/skip=0/sub=1/flipY=0/lost=0, wakeups=177
+[00010] [23:26:59.789] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:35:43 PM (1797489343838.647ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=846.48s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.65s, q=7412/145]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=120Hz(gap=35ms), vfc=21fps(procAvg=2813.58ms), dec=22fps(exp=30), drop+=0, ratio=0.96x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=1809), wgl=on:up=6629(vfc=6526/fb=33/upS=16)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=177, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00011] [23:27:00.788] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:35:44 PM (1797489344838.52ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=847.48s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.75s, q=7436/145]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=143Hz(gap=14ms), vfc=24fps(procAvg=183.64ms), dec=24fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=131ms, keepalive=canvas4x4(flips=1810), wgl=on:up=6654(vfc=6551/fb=33/upS=25)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=178, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00012] [23:27:01.379] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef1 (ACTIVE, id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812): t=848.07s, paused=false, ready=4, net=1, err=none, bufAhead=2.66s, ranges=0.0-39.2s,63.9-66.4s,70.7-72.2s,73.5-107.5s,+2, frames=7450/145/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on, keepaliveFlips=1810
+[00013] [23:27:01.789] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:35:45 PM (1797489345837.997ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=848.48s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.58s, q=7460/145]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=138Hz(gap=14ms), vfc=24fps(procAvg=190.18ms), dec=24fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=13ms, keepalive=canvas4x4(flips=1811), wgl=on:up=6680(vfc=6577/fb=33/upS=26)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=179, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00014] [23:27:01.947] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [player] took 8.4ms (rAF=2.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 2.3,
+           "paintComplete": 8.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1236,
+           "nodesAfter": 1236,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 65.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00015] [23:27:02.038] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [player] took 24.7ms (rAF=15.2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 15.2,
+           "paintComplete": 24.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1236,
+           "nodesAfter": 1313,
+           "diff": 77,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 67.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00016] [23:27:02.789] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=849.48s | decFps=24 (expected=30), drop+=0, vfcGap=63ms, procAvg=183.3ms, buf=2.67s, loop=off, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on:up=6705(vfc=6602/fb=33/upS=25)/hb=90/skip=0/sub=1/flipY=0/lost=0, wakeups=180
+[00017] [23:27:02.789] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:35:46 PM (1797489346840.78ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=849.48s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.67s, q=7484/145]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=136Hz(gap=21ms), vfc=24fps(procAvg=183.3ms), dec=24fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=1812), wgl=on:up=6705(vfc=6602/fb=33/upS=25)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=180, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00018] [23:27:03.789] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:35:47 PM (1797489347832.39ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=850.48s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.66s, q=7508/145]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=143Hz(gap=14ms), vfc=24fps(procAvg=182.39ms), dec=24fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=1813), wgl=on:up=6726(vfc=6623/fb=33/upS=21)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=181, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00019] [23:27:03.868] [INFO   ] [UI        ] [CLICK -> PAINT] button ("9 WXYZ") in [player] took 12.7ms (rAF=4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"9 WXYZ\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.9,
+           "nextFrame": 4,
+           "paintComplete": 12.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1313,
+           "nodesAfter": 1313,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 83
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00020] [23:27:03.931] [INFO   ] [UI        ] [CLICK -> PAINT] button ("9 WXYZ") in [player] took 13.8ms (rAF=5.7ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"9 WXYZ\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 5.7,
+           "paintComplete": 13.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1313,
+           "nodesAfter": 1318,
+           "diff": 5,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 84.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00021] [23:27:04.407] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Lock with PIN") in [player] took 9.4ms (rAF=2.8ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Lock with PIN\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 1,
+           "nextFrame": 2.8,
+           "paintComplete": 9.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1318,
+           "nodesAfter": 1318,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 69.6
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00022] [23:27:04.513] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Lock with PIN") in [player] took 37.1ms (rAF=26.2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Lock with PIN\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 1.1,
+           "nextFrame": 26.2,
+           "paintComplete": 37.1,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1318,
+           "nodesAfter": 1255,
+           "diff": -63,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 71.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00023] [23:27:04.790] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:35:48 PM (1797489348838.455ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=851.48s, paused=false, state=4, net=2, loop=false, seek=false, buf=2.67s, q=7532/145]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=136Hz(gap=28ms), vfc=24fps(procAvg=182.62ms), dec=24fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=117ms, keepalive=canvas4x4(flips=1814), wgl=on:up=6752(vfc=6649/fb=33/upS=26)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=182, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00024] [23:27:05.789] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:35:49 PM (1797489349838.669ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=852.48s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.58s, q=7556/145]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=143Hz(gap=14ms), vfc=24fps(procAvg=175.8ms), dec=24fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=1117ms, keepalive=canvas4x4(flips=1814), wgl=on:up=6778(vfc=6675/fb=33/upS=26)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=182, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00025] [23:27:06.789] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:35:50 PM (1797489350838.8179ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=853.48s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.67s, q=7580/145]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=171.73ms), dec=24fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=2117ms, keepalive=canvas4x4(flips=1814), wgl=on:up=6802(vfc=6699/fb=33/upS=24)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=182, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00026] [23:27:07.790] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:35:51 PM (1797489351839.2449ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=854.48s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.59s, q=7604/145]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=143Hz(gap=14ms), vfc=24fps(procAvg=176.28ms), dec=24fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=300ms, keepalive=canvas4x4(flips=1814), wgl=on:up=6821(vfc=6718/fb=33/upS=19)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=182, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00027] [23:27:08.294] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef1 (ACTIVE, id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812): t=854.98s, paused=false, ready=4, net=1, err=none, bufAhead=2.67s, ranges=0.0-39.2s,63.9-66.4s,70.7-72.2s,73.5-107.5s,+2, frames=7616/145/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on, keepaliveFlips=1814
+[00028] [23:27:08.790] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:35:52 PM (1797489352839.7039ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=855.48s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.67s, q=7628/145]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=142Hz(gap=14ms), vfc=24fps(procAvg=169.06ms), dec=24fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=1814), wgl=on:up=6847(vfc=6744/fb=33/upS=26)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=182, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00029] [23:27:08.893] [INFO   ] [UI        ] [CLICK -> PAINT] div in [player] took 9.1ms (rAF=2.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 2.1,
+           "paintComplete": 9.1,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1246,
+           "nodesAfter": 1246,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 79.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00030] [23:27:08.976] [INFO   ] [UI        ] [CLICK -> PAINT] div in [player] took 8.9ms (rAF=1.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 1.9,
+           "paintComplete": 8.9,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1246,
+           "nodesAfter": 1246,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 81.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00031] [23:27:09.790] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=856.48s | decFps=24 (expected=30), drop+=0, vfcGap=42ms, procAvg=180.53ms, buf=2.66s, loop=off, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on:up=6872(vfc=6769/fb=33/upS=25)/hb=90/skip=0/sub=1/flipY=0/lost=0, wakeups=183
+[00032] [23:27:09.790] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:35:53 PM (1797489353840.036ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=856.48s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.66s, q=7652/145]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=143Hz(gap=14ms), vfc=24fps(procAvg=180.53ms), dec=24fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=1815), wgl=on:up=6872(vfc=6769/fb=33/upS=25)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=183, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00033] [23:27:10.636] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Click to Unlock (or press 'U')") in [player] took 11.4ms (rAF=7.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Click to Unlock (or press 'U')\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 7.1,
+           "paintComplete": 11.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1246,
+           "nodesAfter": 1246,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 89.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00034] [23:27:10.713] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Click to Unlock (or press 'U')") in [player] took 14.9ms (rAF=12.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Click to Unlock (or press 'U')\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 12.1,
+           "paintComplete": 14.9,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1246,
+           "nodesAfter": 1314,
+           "diff": 68,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 91.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00035] [23:27:10.790] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:35:54 PM (1797489354839.584ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=857.48s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.66s, q=7676/145]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=141Hz(gap=14ms), vfc=24fps(procAvg=175.32ms), dec=24fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=50ms, keepalive=canvas4x4(flips=1815), wgl=on:up=6899(vfc=6796/fb=33/upS=27)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=183, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00036] [23:27:11.795] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:35:55 PM (1797489355837.273ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=858.48s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.59s, q=7700/145]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=176.12ms), dec=24fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=1815), wgl=on:up=6918(vfc=6815/fb=33/upS=19)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=183, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00037] [23:27:11.897] [INFO   ] [UI        ] [CLICK -> PAINT] button ("9 WXYZ") in [player] took 5.7ms (rAF=3.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"9 WXYZ\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 3.1,
+           "paintComplete": 5.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1314,
+           "nodesAfter": 1314,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 65.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00038] [23:27:11.944] [INFO   ] [UI        ] [CLICK -> PAINT] button ("9 WXYZ") in [player] took 12.1ms (rAF=5.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"9 WXYZ\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 1,
+           "nextFrame": 5.1,
+           "paintComplete": 12.1,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1314,
+           "nodesAfter": 1319,
+           "diff": 5,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 66.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00039] [23:27:12.296] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Unlock") in [player] took 12.3ms (rAF=6.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Unlock\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 6.1,
+           "paintComplete": 12.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1319,
+           "nodesAfter": 1319,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 74.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00040] [23:27:12.577] [WARN   ] [UI        ] [CLICK -> PAINT] button ("Unlock") in [player] took 210ms (rAF=36ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Unlock\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 36,
+           "paintComplete": 210,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1319,
+           "nodesAfter": 1245,
+           "diff": -74,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 76.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00041] [23:27:12.942] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=859.63s | decFps=21.8 (expected=30), drop+=8, vfcGap=174ms, procAvg=211.46ms, buf=2.52s, loop=off, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on:up=6942(vfc=6839/fb=33/upS=20.9)/hb=90/skip=0/sub=1/flipY=0/lost=0, wakeups=184
+[00042] [23:27:12.943] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:DROP-BURST+RAF-STALL] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=859.63s | ratio=1.00x, decFps=21.8(exp=30), drop+=8, vfc=16.6fps(gap=174ms,procAvg=211.46ms), raf=82Hz(gap=174ms) | ready=4, net=1, loop=off, seek=false, buf=2.52s(d=-0.06s) | queues(vid=0/act=0, pho=0/act=0, fs=0/act=0) | fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=1816), wgl=on:up=6942(vfc=6839/fb=33/upS=20.9)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=184, reloadsSup=1/Exec=0, vis=visible, focus=true, win=1920x1017@1.00
+[00043] [23:27:12.944] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:35:56 PM (1797489356844.3289ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=859.63s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.52s, q=7725/153]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=82Hz(gap=174ms), vfc=16.6fps(procAvg=211.46ms), dec=21.8fps(exp=30), drop+=8, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=1816), wgl=on:up=6942(vfc=6839/fb=33/upS=20.9)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=184, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00044] [23:27:13.944] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:35:57 PM (1797489357984.053ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=860.63s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.81s, q=7751/153]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=122Hz(gap=21ms), vfc=23.8fps(procAvg=188.16ms), dec=25.8fps(exp=30), drop+=0, ratio=0.99x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=103ms, keepalive=canvas4x4(flips=1817), wgl=on:up=6962(vfc=6859/fb=33/upS=19.9)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=185, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00045] [23:27:14.793] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef1 (ACTIVE, id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812): t=861.48s, paused=false, ready=4, net=1, err=none, bufAhead=2.59s, ranges=0.0-39.2s,63.9-66.4s,70.7-72.2s,73.5-107.5s,+2, frames=7771/153/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on, keepaliveFlips=1817
+[00046] [23:27:14.943] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:35:58 PM (1797489358993.291ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=861.63s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.52s, q=7775/153]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=114Hz(gap=21ms), vfc=24fps(procAvg=190.87ms), dec=24fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=269ms, keepalive=canvas4x4(flips=1818), wgl=on:up=6986(vfc=6883/fb=33/upS=24)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=186, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00047] [23:27:15.424] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [player] took 17.3ms (rAF=4.2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 1.1,
+           "nextFrame": 4.2,
+           "paintComplete": 17.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1236,
+           "nodesAfter": 1236,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 83.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00048] [23:27:15.475] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] anyFS:false->true | lastMouseAgo=67ms, isPlaying=true, keepaliveFlips=1818
+[00049] [23:27:15.495] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [player] took 27.6ms (rAF=21.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 21.3,
+           "paintComplete": 27.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1236,
+           "nodesAfter": 1236,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 85.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00050] [23:27:15.944] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=862.63s | decFps=24 (expected=30), drop+=0, vfcGap=91ms, procAvg=198.8ms, buf=2.52s, loop=off, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on:up=7012(vfc=6908/fb=34/upS=26)/hb=90/skip=0/sub=1/flipY=0/lost=0, wakeups=187
+[00051] [23:27:15.945] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:35:59 PM (1797489359994.137ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=862.63s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.52s, q=7799/153]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=101Hz(gap=35ms), vfc=23fps(procAvg=198.8ms), dec=24fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=1824), wgl=on:up=7012(vfc=6908/fb=34/upS=26)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=187, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00052] [23:27:16.945] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:00 PM (1797489360993.984ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=863.63s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.56s, q=7823/153]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=189.57ms), dec=24fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=1834), wgl=on:up=7038(vfc=6934/fb=34/upS=26)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=188, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00053] [23:27:17.298] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [player] took 12.4ms (rAF=4.7ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 4.7,
+           "paintComplete": 12.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1233,
+           "nodesAfter": 1233,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 72.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00054] [23:27:17.354] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [player] took 14.1ms (rAF=10.7ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 10.7,
+           "paintComplete": 14.1,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1233,
+           "nodesAfter": 1315,
+           "diff": 82,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 73.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00055] [23:27:17.944] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:01 PM (1797489361995.061ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=864.63s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.53s, q=7847/153]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=138Hz(gap=14ms), vfc=24fps(procAvg=189.88ms), dec=24fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=1843), wgl=on:up=7058(vfc=6954/fb=34/upS=20)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=189, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00056] [23:27:18.159] [INFO   ] [UI        ] [CLICK -> PAINT] button ("9 WXYZ") in [player] took 9.2ms (rAF=2.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"9 WXYZ\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 1,
+           "nextFrame": 2.9,
+           "paintComplete": 9.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1310,
+           "nodesAfter": 1310,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 92.6
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00057] [23:27:18.233] [INFO   ] [UI        ] [CLICK -> PAINT] button ("9 WXYZ") in [player] took 12.9ms (rAF=3.2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"9 WXYZ\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 3.2,
+           "paintComplete": 12.9,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1310,
+           "nodesAfter": 1315,
+           "diff": 5,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 67
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00058] [23:27:18.944] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=865.63s | decFps=24 (expected=30), drop+=0, vfcGap=62ms, procAvg=183.04ms, buf=2.61s, loop=off, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on:up=7084(vfc=6980/fb=34/upS=26)/hb=90/skip=0/sub=1/flipY=0/lost=0, wakeups=190
+[00059] [23:27:18.944] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:02 PM (1797489362994.328ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=865.63s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.61s, q=7871/153]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=143Hz(gap=14ms), vfc=24fps(procAvg=183.04ms), dec=24fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=1852), wgl=on:up=7084(vfc=6980/fb=34/upS=26)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=190, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00060] [23:27:19.361] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Lock with PIN") in [player] took 4.6ms (rAF=2.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Lock with PIN\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 2.3,
+           "paintComplete": 4.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1315,
+           "nodesAfter": 1315,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 66.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00061] [23:27:19.453] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Lock with PIN") in [player] took 17.7ms (rAF=13.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Lock with PIN\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 13.9,
+           "paintComplete": 17.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1315,
+           "nodesAfter": 1252,
+           "diff": -63,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 68.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00062] [23:27:19.944] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:03 PM (1797489363994.365ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=866.63s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.53s, q=7895/153]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=141Hz(gap=14ms), vfc=24fps(procAvg=181.6ms), dec=24fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=1861), wgl=on:up=7109(vfc=7005/fb=34/upS=25)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=191, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00063] [23:27:20.220] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef1 (ACTIVE, id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812): t=866.91s, paused=false, ready=4, net=1, err=none, bufAhead=2.53s, ranges=0.0-39.2s,63.9-66.4s,70.7-72.2s,73.5-107.5s,+2, frames=7901/153/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on, keepaliveFlips=1864
+[00064] [23:27:20.949] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:04 PM (1797489364992.677ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=867.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.59s, q=7918/153]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=116Hz(gap=28ms), vfc=24fps(procAvg=199.31ms), dec=23fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=1871), wgl=on:up=7129(vfc=7025/fb=34/upS=20)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=192, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00065] [23:27:21.243] [INFO   ] [UI        ] [CLICK -> PAINT] div in [player] took 23.4ms (rAF=9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.2,
+           "nextFrame": 9,
+           "paintComplete": 23.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1252,
+           "nodesAfter": 1252,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 76.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00066] [23:27:21.309] [INFO   ] [UI        ] [CLICK -> PAINT] div in [player] took 14.3ms (rAF=0.6ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 0.6,
+           "paintComplete": 14.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1252,
+           "nodesAfter": 1252,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 77.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00067] [23:27:21.948] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=868.64s | decFps=14 (expected=30), drop+=0, vfcGap=132ms, procAvg=306.08ms, buf=2.15s, loop=off, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on:up=7149(vfc=7045/fb=34/upS=20)/hb=90/skip=0/sub=1/flipY=0/lost=0, wakeups=193
+[00068] [23:27:21.949] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:05 PM (1797489365992.431ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=868.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.15s, q=7932/153]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=17fps(procAvg=306.08ms), dec=14fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=224ms, keepalive=canvas4x4(flips=1880), wgl=on:up=7149(vfc=7045/fb=34/upS=20)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=193, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00069] [23:27:22.945] [INFO   ] [PLAYER    ] [STATE-TRANSITION:blur] focus:true->false | lastMouseAgo=1226ms, isPlaying=true, keepaliveFlips=1888
+[00070] [23:27:22.952] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:06 PM (1797489366992.976ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=869.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.19s, q=7943/153]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=74Hz(gap=21ms), vfc=10.9fps(procAvg=437.4ms), dec=10.9fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=false, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=1232ms, keepalive=canvas4x4(flips=1889), wgl=on:up=7161(vfc=7057/fb=34/upS=11.9)/hb=90/skip=0/sub=1/flipY=0/lost=0, droopWakeups=194, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00071] [23:27:22.984] [INFO   ] [PLAYER    ] [STATE-TRANSITION:focus] focus:false->true | lastMouseAgo=1265ms, isPlaying=true, keepaliveFlips=1889
+[00072] [23:27:23.963] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:08 PM (1797489368006.759ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=870.65s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.26s, q=7952/153]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=8.9fps(procAvg=562.74ms), dec=8.9fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=2239ms, keepalive=canvas4x4(flips=1899), wgl=on:up=7170(vfc=7066/fb=34/upS=8.9)/hb=91/skip=0/sub=1/flipY=0/lost=0, droopWakeups=195, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00073] [23:27:24.195] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812): t=870.88s, paused=false, ready=2, net=1, err=none, bufAhead=2.20s, ranges=0.0-39.2s,63.9-66.4s,70.7-72.2s,73.5-107.5s,+2, frames=7953/153/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on, keepaliveFlips=1900
+[00074] [23:27:24.963] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:SLOWDOWN+DROP-BURST] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=870.88s | ratio=0.23x, decFps=7(exp=30), drop+=7, vfc=1fps(gap=160ms,procAvg=570.74ms), raf=75Hz(gap=21ms) | ready=2, net=1, loop=off, seek=false, buf=2.20s(d=-0.06s) | queues(vid=0/act=0, pho=0/act=0, fs=0/act=0) | fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=3239ms, keepalive=canvas4x4(flips=1907), wgl=on:up=7173(vfc=7068/fb=35/upS=3)/hb=95/skip=0/sub=1/flipY=0/lost=0, droopWakeups=195, reloadsSup=1/Exec=0, vis=visible, focus=true, win=1920x1080@1.00
+[00075] [23:27:24.963] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:08 PM (1797489368252.077ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=870.88s, paused=false, state=2, net=1, loop=false, seek=false, buf=2.20s, q=7959/160]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=1fps(procAvg=570.74ms), dec=7fps(exp=30), drop+=7, ratio=0.23x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=3239ms, keepalive=canvas4x4(flips=1907), wgl=on:up=7173(vfc=7068/fb=35/upS=3)/hb=95/skip=0/sub=1/flipY=0/lost=0, droopWakeups=195, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00076] [23:27:25.963] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:08 PM (1797489368252.077ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=870.88s, paused=false, state=2, net=1, loop=false, seek=false, buf=2.20s, q=7964/165]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=50Hz(gap=236ms), vfc=0fps(procAvg=570.74ms), dec=5fps(exp=30), drop+=5, ratio=0.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=4239ms, keepalive=canvas4x4(flips=1914), wgl=on:up=7173(vfc=7068/fb=35/upS=0)/hb=99/skip=0/sub=1/flipY=0/lost=0, droopWakeups=195, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00077] [23:27:26.203] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv": attempt=#1 stalledFor=2000ms seekingFor=0ms at 870.88s (ready=2, seeking=false, net=1, bufAhead=2.20s, ranges=0.0-39.2s,63.9-66.4s,70.7-72.2s,73.5-107.5s,+2, frames=7965/166, decoding=false, vis=visible, focus=true, cursorHidden=false). Triggering auto-recovery.
+[00078] [23:27:26.964] [WARN   ] [WEBGL     ] [WEBGL-PRESENTER-STALL] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" WebGL2 presenter active but last texture upload was 2582ms ago! wgl=on:up=7173(vfc=7068/fb=35/upS=0)/hb=105/skip=0/sub=1/flipY=0/lost=0, src=heartbeat, canvas=1920x1080, loop=off
+[00079] [23:27:26.964] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:08 PM (1797489368252.077ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=870.88s, paused=false, state=2, net=1, loop=false, seek=false, buf=2.20s, q=7970/171]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=0fps(procAvg=570.74ms), dec=6fps(exp=30), drop+=6, ratio=0.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=5239ms, keepalive=canvas4x4(flips=1924), wgl=on:up=7173(vfc=7068/fb=35/upS=0)/hb=105/skip=0/sub=1/flipY=0/lost=0, droopWakeups=195, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00080] [23:27:27.964] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:SLOWDOWN+DROP-BURST+VFC-FREEZE] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=870.88s | ratio=0.00x, decFps=6(exp=30), drop+=6, vfc=0fps(gap=0ms,procAvg=570.74ms), raf=75Hz(gap=21ms) | ready=2, net=1, loop=off, seek=false, buf=2.20s(d=0s) | queues(vid=0/act=0, pho=0/act=0, fs=0/act=0) | fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=6239ms, keepalive=canvas4x4(flips=1933), wgl=on:up=7173(vfc=7068/fb=35/upS=0)/hb=111/skip=0/sub=1/flipY=0/lost=0, droopWakeups=195, reloadsSup=1/Exec=0, vis=visible, focus=true, win=1920x1080@1.00
+[00081] [23:27:27.964] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:08 PM (1797489368252.077ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=870.88s, paused=false, state=2, net=1, loop=false, seek=false, buf=2.20s, q=7976/177]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=0fps(procAvg=570.74ms), dec=6fps(exp=30), drop+=6, ratio=0.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=6239ms, keepalive=canvas4x4(flips=1933), wgl=on:up=7173(vfc=7068/fb=35/upS=0)/hb=111/skip=0/sub=1/flipY=0/lost=0, droopWakeups=195, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00082] [23:27:28.604] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv": attempt=#2 stalledFor=4404ms seekingFor=0ms at 870.88s (ready=2, seeking=false, net=1, bufAhead=2.20s, ranges=0.0-39.2s,63.9-66.4s,70.7-72.2s,73.5-107.5s,+2, frames=7980/181, decoding=false, vis=visible, focus=true, cursorHidden=false). Triggering auto-recovery.
+[00083] [23:27:28.964] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:08 PM (1797489368252.077ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=870.88s, paused=false, state=2, net=1, loop=false, seek=false, buf=2.20s, q=7982/183]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=0fps(procAvg=570.74ms), dec=6fps(exp=30), drop+=6, ratio=0.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=7239ms, keepalive=canvas4x4(flips=1941), wgl=on:up=7173(vfc=7068/fb=35/upS=0)/hb=117/skip=0/sub=1/flipY=0/lost=0, droopWakeups=195, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00084] [23:27:29.965] [WARN   ] [WEBGL     ] [WEBGL-PRESENTER-STALL] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" WebGL2 presenter active but last texture upload was 5583ms ago! wgl=on:up=7173(vfc=7068/fb=35/upS=0)/hb=123/skip=0/sub=1/flipY=0/lost=0, src=heartbeat, canvas=1920x1080, loop=off
+[00085] [23:27:29.965] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:08 PM (1797489368252.077ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=870.88s, paused=false, state=2, net=1, loop=false, seek=false, buf=2.20s, q=7987/188]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=0fps(procAvg=570.74ms), dec=5fps(exp=30), drop+=5, ratio=0.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=8240ms, keepalive=canvas4x4(flips=1950), wgl=on:up=7173(vfc=7068/fb=35/upS=0)/hb=123/skip=0/sub=1/flipY=0/lost=0, droopWakeups=195, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00086] [23:27:30.966] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:SLOWDOWN+DROP-BURST+VFC-FREEZE] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=870.88s | ratio=0.00x, decFps=6(exp=30), drop+=5, vfc=0fps(gap=0ms,procAvg=570.74ms), raf=74Hz(gap=21ms) | ready=2, net=1, loop=off, seek=false, buf=2.45s(d=0.25s) | queues(vid=0/act=0, pho=0/act=0, fs=0/act=0) | fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=9247ms, keepalive=canvas4x4(flips=1959), wgl=on:up=7173(vfc=7068/fb=35/upS=0)/hb=129/skip=0/sub=1/flipY=0/lost=0, droopWakeups=195, reloadsSup=1/Exec=0, vis=visible, focus=true, win=1920x1080@1.00
+[00087] [23:27:30.967] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:08 PM (1797489368252.077ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=870.88s, paused=false, state=2, net=1, loop=false, seek=false, buf=2.45s, q=7993/193]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=74Hz(gap=21ms), vfc=0fps(procAvg=570.74ms), dec=6fps(exp=30), drop+=5, ratio=0.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=9247ms, keepalive=canvas4x4(flips=1959), wgl=on:up=7173(vfc=7068/fb=35/upS=0)/hb=129/skip=0/sub=1/flipY=0/lost=0, droopWakeups=195, reloadsSup=1/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00088] [23:27:31.018] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv": attempt=#3 stalledFor=6814ms seekingFor=0ms at 870.88s (ready=2, seeking=false, net=1, bufAhead=2.45s, ranges=0.0-39.2s,63.9-66.4s,70.7-72.2s,73.5-107.5s,+2, frames=7993/193, decoding=false, vis=visible, focus=true, cursorHidden=false). Triggering auto-recovery.
+[00089] [23:27:31.018] [WARN   ] [BUFFER    ] [STALL-HARD-RELOAD-SUPPRESSED] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" kept 2.45s buffer intact at 870.88s (stalledFor=6814ms, net=1, decoding=false, seeking=false, suppressed=2).
+[00090] [23:27:31.966] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:08 PM (1797489368252.077ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=870.88s, paused=false, state=2, net=1, loop=false, seek=false, buf=2.57s, q=7997/196]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=1fps(procAvg=596.89ms), dec=4fps(exp=30), drop+=3, ratio=0.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=10247ms, keepalive=canvas4x4(flips=1968), wgl=on:up=7174(vfc=7069/fb=35/upS=1)/hb=134/skip=0/sub=1/flipY=0/lost=0, droopWakeups=195, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00091] [23:27:32.673] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" resumed advancing after 8467ms (3 recovery step(s)) at 870.96s (ready=4).
+[00092] [23:27:32.967] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:08 PM (1797489368550.47ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=871.20s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.43s, q=8001/196]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=1fps(procAvg=642.75ms), dec=4fps(exp=30), drop+=0, ratio=0.31x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=11247ms, keepalive=canvas4x4(flips=1976), wgl=on:up=7179(vfc=7069/fb=38/upS=5)/hb=138/skip=0/sub=1/flipY=0/lost=0, droopWakeups=195, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00093] [23:27:33.967] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=872.20s | decFps=2 (expected=30), drop+=0, vfcGap=188ms, procAvg=745.68ms, buf=2.26s, loop=off, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on:up=7187(vfc=7073/fb=42/upS=8)/hb=140/skip=0/sub=1/flipY=0/lost=0, wakeups=196
+[00094] [23:27:33.968] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:09 PM (1797489369550.446ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=872.20s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.26s, q=8003/196]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=3fps(procAvg=745.68ms), dec=2fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=12247ms, keepalive=canvas4x4(flips=1986), wgl=on:up=7187(vfc=7073/fb=42/upS=8)/hb=140/skip=0/sub=1/flipY=0/lost=0, droopWakeups=196, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00095] [23:27:34.981] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:10 PM (1797489370563.8489ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=873.21s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.25s, q=8010/197]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=5.9fps(procAvg=985.96ms), dec=6.9fps(exp=30), drop+=1, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=13261ms, keepalive=canvas4x4(flips=1995), wgl=on:up=7198(vfc=7078/fb=48/upS=10.8)/hb=141/skip=0/sub=1/flipY=0/lost=0, droopWakeups=197, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00096] [23:27:35.118] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef1 (ACTIVE, id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812): t=873.35s, paused=false, ready=4, net=1, err=none, bufAhead=2.11s, ranges=0.0-39.2s,63.9-66.4s,70.7-72.2s,73.5-107.5s,+2, frames=8010/197/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on, keepaliveFlips=1996
+[00097] [23:27:35.981] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:11 PM (1797489371564.573ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=874.21s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.12s, q=8010/197]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=0fps(procAvg=985.96ms), dec=0fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=14262ms, keepalive=canvas4x4(flips=2004), wgl=on:up=7206(vfc=7079/fb=55/upS=8)/hb=142/skip=0/sub=1/flipY=0/lost=0, droopWakeups=198, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00098] [23:27:36.981] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=875.21s | decFps=7 (expected=30), drop+=0, vfcGap=1299ms, procAvg=1230.79ms, buf=2.25s, loop=off, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on:up=7216(vfc=7086/fb=58/upS=10)/hb=144/skip=0/sub=1/flipY=0/lost=0, wakeups=199
+[00099] [23:27:36.981] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:12 PM (1797489372565.295ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=875.21s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.25s, q=8017/197]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=7fps(procAvg=1230.79ms), dec=7fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=15262ms, keepalive=canvas4x4(flips=2013), wgl=on:up=7216(vfc=7086/fb=58/upS=10)/hb=144/skip=0/sub=1/flipY=0/lost=0, droopWakeups=199, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00100] [23:27:37.981] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:13 PM (1797489373565.692ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=876.21s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.25s, q=8020/197]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=3fps(procAvg=1354.52ms), dec=3fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=16262ms, keepalive=canvas4x4(flips=2022), wgl=on:up=7229(vfc=7088/fb=69/upS=13)/hb=144/skip=0/sub=1/flipY=0/lost=0, droopWakeups=200, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00101] [23:27:38.982] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:RAF-STALL] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=877.21s | ratio=1.00x, decFps=4(exp=30), drop+=0, vfc=4fps(gap=389ms,procAvg=1482.58ms), raf=48Hz(gap=174ms) | ready=4, net=1, loop=off, seek=false, buf=2.21s(d=-0.04s) | queues(vid=0/act=0, pho=0/act=0, fs=0/act=0) | fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=17262ms, keepalive=canvas4x4(flips=2030), wgl=on:up=7236(vfc=7093/fb=71/upS=7)/hb=146/skip=0/sub=1/flipY=0/lost=0, droopWakeups=201, reloadsSup=2/Exec=0, vis=visible, focus=true, win=1920x1080@1.00
+[00102] [23:27:38.982] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:14 PM (1797489374565.814ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=877.21s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.21s, q=8024/197]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=48Hz(gap=174ms), vfc=4fps(procAvg=1482.58ms), dec=4fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=17262ms, keepalive=canvas4x4(flips=2030), wgl=on:up=7236(vfc=7093/fb=71/upS=7)/hb=146/skip=0/sub=1/flipY=0/lost=0, droopWakeups=201, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00103] [23:27:39.982] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=878.21s | decFps=0 (expected=30), drop+=0, vfcGap=0ms, procAvg=1482.58ms, buf=2.17s, loop=off, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on:up=7245(vfc=7093/fb=80/upS=9)/hb=146/skip=0/sub=1/flipY=0/lost=0, wakeups=202
+[00104] [23:27:39.982] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:15 PM (1797489375565.803ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=878.21s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.17s, q=8024/197]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=0fps(procAvg=1482.58ms), dec=0fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=18262ms, keepalive=canvas4x4(flips=2040), wgl=on:up=7245(vfc=7093/fb=80/upS=9)/hb=146/skip=0/sub=1/flipY=0/lost=0, droopWakeups=202, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00105] [23:27:40.982] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:16 PM (1797489376567.296ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=879.21s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.09s, q=8031/197]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=7fps(procAvg=1618.62ms), dec=7fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=19262ms, keepalive=canvas4x4(flips=2049), wgl=on:up=7255(vfc=7100/fb=83/upS=10)/hb=148/skip=0/sub=1/flipY=0/lost=0, droopWakeups=203, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00106] [23:27:41.429] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef1 (ACTIVE, id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812): t=879.66s, paused=false, ready=4, net=1, err=none, bufAhead=2.31s, ranges=0.0-39.2s,63.9-66.4s,70.7-72.2s,73.5-107.5s,+2, frames=8031/197/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on, keepaliveFlips=2052
+[00107] [23:27:41.983] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:17 PM (1797489377566.959ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=880.21s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.25s, q=8031/197]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=0fps(procAvg=1618.62ms), dec=0fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=20263ms, keepalive=canvas4x4(flips=2058), wgl=on:up=7262(vfc=7100/fb=90/upS=7)/hb=149/skip=0/sub=1/flipY=0/lost=0, droopWakeups=204, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00108] [23:27:42.983] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=881.21s | decFps=6 (expected=30), drop+=0, vfcGap=1605ms, procAvg=1733.88ms, buf=2.13s, loop=off, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on:up=7274(vfc=7106/fb=96/upS=12)/hb=150/skip=0/sub=1/flipY=0/lost=0, wakeups=205
+[00109] [23:27:42.983] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:18 PM (1797489378567.091ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=881.21s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.13s, q=8037/197]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=6fps(procAvg=1733.88ms), dec=6fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=21263ms, keepalive=canvas4x4(flips=2068), wgl=on:up=7274(vfc=7106/fb=96/upS=12)/hb=150/skip=0/sub=1/flipY=0/lost=0, droopWakeups=205, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00110] [23:27:43.983] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:19 PM (1797489379567.492ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=882.21s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.09s, q=8038/197]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=1fps(procAvg=1776.45ms), dec=1fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=22263ms, keepalive=canvas4x4(flips=2077), wgl=on:up=7280(vfc=7107/fb=101/upS=6)/hb=152/skip=0/sub=1/flipY=0/lost=0, droopWakeups=206, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00111] [23:27:44.984] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:20 PM (1797489380567.799ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=883.21s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.17s, q=8040/197]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=2fps(procAvg=1838.88ms), dec=2fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=23263ms, keepalive=canvas4x4(flips=2086), wgl=on:up=7289(vfc=7107/fb=110/upS=9)/hb=152/skip=0/sub=1/flipY=0/lost=0, droopWakeups=207, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00112] [23:27:45.984] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=884.21s | decFps=5 (expected=30), drop+=0, vfcGap=278ms, procAvg=1875.24ms, buf=2.09s, loop=off, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on:up=7297(vfc=7113/fb=112/upS=8)/hb=154/skip=0/sub=1/flipY=0/lost=0, wakeups=208
+[00113] [23:27:45.984] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:21 PM (1797489381567.996ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=884.21s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.09s, q=8045/197]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=5fps(procAvg=1875.24ms), dec=5fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=24263ms, keepalive=canvas4x4(flips=2095), wgl=on:up=7297(vfc=7113/fb=112/upS=8)/hb=154/skip=0/sub=1/flipY=0/lost=0, droopWakeups=208, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00114] [23:27:46.984] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:22 PM (1797489382568.236ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=885.21s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.09s, q=8045/197]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=0fps(procAvg=1875.24ms), dec=0fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=25263ms, keepalive=canvas4x4(flips=2105), wgl=on:up=7305(vfc=7114/fb=119/upS=8)/hb=155/skip=0/sub=1/flipY=0/lost=0, droopWakeups=209, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00115] [23:27:47.443] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef1 (ACTIVE, id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812): t=885.67s, paused=false, ready=4, net=1, err=none, bufAhead=2.13s, ranges=0.0-39.2s,63.9-66.4s,70.7-72.2s,73.5-107.5s,+2, frames=8045/197/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on, keepaliveFlips=2109
+[00116] [23:27:47.985] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:23 PM (1797489383568.66ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=886.21s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.09s, q=8050/197]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=5fps(procAvg=2111.53ms), dec=5fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=26264ms, keepalive=canvas4x4(flips=2114), wgl=on:up=7315(vfc=7117/fb=126/upS=10)/hb=155/skip=0/sub=1/flipY=0/lost=0, droopWakeups=210, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00117] [23:27:48.998] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=887.23s | decFps=3.9 (expected=30), drop+=2, vfcGap=285ms, procAvg=1984.62ms, buf=2.08s, loop=off, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on:up=7323(vfc=7121/fb=130/upS=7.9)/hb=158/skip=0/sub=1/flipY=0/lost=0, wakeups=211
+[00118] [23:27:48.998] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:24 PM (1797489384502.33ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=887.23s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.08s, q=8054/199]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=65Hz(gap=97ms), vfc=2fps(procAvg=1984.62ms), dec=3.9fps(exp=30), drop+=2, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=27278ms, keepalive=canvas4x4(flips=2122), wgl=on:up=7323(vfc=7121/fb=130/upS=7.9)/hb=158/skip=0/sub=1/flipY=0/lost=0, droopWakeups=211, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00119] [23:27:49.999] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:25 PM (1797489385583.154ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=888.23s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.25s, q=8054/199]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=62Hz(gap=104ms), vfc=0fps(procAvg=1984.62ms), dec=0fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=28278ms, keepalive=canvas4x4(flips=2132), wgl=on:up=7331(vfc=7121/fb=138/upS=8)/hb=158/skip=0/sub=1/flipY=0/lost=0, droopWakeups=212, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00120] [23:27:50.470] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812): t=888.70s, paused=false, ready=2, net=1, err=none, bufAhead=2.27s, ranges=0.0-39.2s,63.9-66.4s,70.7-72.2s,73.5-107.5s,+2, frames=8054/199/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on, keepaliveFlips=2136
+[00121] [23:27:50.999] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:SLOWDOWN+DROP-BURST] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=888.70s | ratio=0.47x, decFps=3(exp=30), drop+=4, vfc=0fps(gap=0ms,procAvg=1984.62ms), raf=75Hz(gap=14ms) | ready=2, net=1, loop=off, seek=false, buf=2.27s(d=0.03s) | queues(vid=0/act=0, pho=0/act=0, fs=0/act=0) | fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=29278ms, keepalive=canvas4x4(flips=2140), wgl=on:up=7337(vfc=7121/fb=144/upS=6)/hb=160/skip=0/sub=1/flipY=0/lost=0, droopWakeups=212, reloadsSup=2/Exec=0, vis=visible, focus=true, win=1920x1080@1.00
+[00122] [23:27:50.999] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:26 PM (1797489386067.315ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=888.70s, paused=false, state=2, net=1, loop=false, seek=false, buf=2.27s, q=8057/203]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=0fps(procAvg=1984.62ms), dec=3fps(exp=30), drop+=4, ratio=0.47x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=29278ms, keepalive=canvas4x4(flips=2140), wgl=on:up=7337(vfc=7121/fb=144/upS=6)/hb=160/skip=0/sub=1/flipY=0/lost=0, droopWakeups=212, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00123] [23:27:51.999] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:26 PM (1797489386067.315ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=888.70s, paused=false, state=2, net=1, loop=false, seek=false, buf=2.27s, q=8061/207]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=0fps(procAvg=1984.62ms), dec=4fps(exp=30), drop+=4, ratio=0.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=30278ms, keepalive=canvas4x4(flips=2149), wgl=on:up=7337(vfc=7121/fb=144/upS=0)/hb=166/skip=0/sub=1/flipY=0/lost=0, droopWakeups=212, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00124] [23:27:52.479] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv": attempt=#1 stalledFor=2000ms seekingFor=0ms at 888.70s (ready=2, seeking=false, net=1, bufAhead=2.27s, ranges=0.0-39.2s,63.9-66.4s,70.7-72.2s,73.5-107.5s,+2, frames=8061/207, decoding=false, vis=visible, focus=true, cursorHidden=false). Triggering auto-recovery.
+[00125] [23:27:53.000] [WARN   ] [WEBGL     ] [WEBGL-PRESENTER-STALL] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" WebGL2 presenter active but last texture upload was 2519ms ago! wgl=on:up=7337(vfc=7121/fb=144/upS=0)/hb=172/skip=0/sub=1/flipY=0/lost=0, src=heartbeat, canvas=1920x1080, loop=off
+[00126] [23:27:53.000] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:26 PM (1797489386067.315ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=888.70s, paused=false, state=2, net=1, loop=false, seek=false, buf=2.27s, q=8061/207]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=0fps(procAvg=1984.62ms), dec=0fps(exp=30), drop+=0, ratio=0.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=31278ms, keepalive=canvas4x4(flips=2159), wgl=on:up=7337(vfc=7121/fb=144/upS=0)/hb=172/skip=0/sub=1/flipY=0/lost=0, droopWakeups=212, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00127] [23:27:54.000] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:SLOWDOWN+VFC-FREEZE] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=888.70s | ratio=0.00x, decFps=3(exp=30), drop+=3, vfc=0fps(gap=0ms,procAvg=1984.62ms), raf=75Hz(gap=14ms) | ready=2, net=1, loop=off, seek=false, buf=2.27s(d=0s) | queues(vid=0/act=0, pho=0/act=0, fs=0/act=0) | fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=32279ms, keepalive=canvas4x4(flips=2167), wgl=on:up=7337(vfc=7121/fb=144/upS=0)/hb=178/skip=0/sub=1/flipY=0/lost=0, droopWakeups=212, reloadsSup=2/Exec=0, vis=visible, focus=true, win=1920x1080@1.00
+[00128] [23:27:54.000] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:26 PM (1797489386067.315ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=888.70s, paused=false, state=2, net=1, loop=false, seek=false, buf=2.27s, q=8064/210]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=0fps(procAvg=1984.62ms), dec=3fps(exp=30), drop+=3, ratio=0.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=32279ms, keepalive=canvas4x4(flips=2167), wgl=on:up=7337(vfc=7121/fb=144/upS=0)/hb=178/skip=0/sub=1/flipY=0/lost=0, droopWakeups=212, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00129] [23:27:54.880] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv": attempt=#2 stalledFor=4404ms seekingFor=0ms at 888.70s (ready=2, seeking=false, net=1, bufAhead=2.27s, ranges=0.0-39.2s,63.9-66.4s,70.7-72.2s,73.5-107.5s,+2, frames=8068/214, decoding=false, vis=visible, focus=true, cursorHidden=false). Triggering auto-recovery.
+[00130] [23:27:55.000] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:26 PM (1797489386067.315ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=888.70s, paused=false, state=2, net=1, loop=false, seek=false, buf=2.27s, q=8068/214]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=0fps(procAvg=1984.62ms), dec=4fps(exp=30), drop+=4, ratio=0.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=33279ms, keepalive=canvas4x4(flips=2176), wgl=on:up=7337(vfc=7121/fb=144/upS=0)/hb=184/skip=0/sub=1/flipY=0/lost=0, droopWakeups=212, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00131] [23:27:56.001] [WARN   ] [WEBGL     ] [WEBGL-PRESENTER-STALL] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" WebGL2 presenter active but last texture upload was 5519ms ago! wgl=on:up=7337(vfc=7121/fb=144/upS=0)/hb=188/skip=0/sub=1/flipY=0/lost=0, src=heartbeat, canvas=1920x1080, loop=off
+[00132] [23:27:56.001] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:26 PM (1797489386067.315ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=888.70s, paused=false, state=2, net=1, loop=false, seek=false, buf=2.27s, q=8068/214]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=0fps(procAvg=1984.62ms), dec=0fps(exp=30), drop+=0, ratio=0.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=34279ms, keepalive=canvas4x4(flips=2185), wgl=on:up=7337(vfc=7121/fb=144/upS=0)/hb=188/skip=0/sub=1/flipY=0/lost=0, droopWakeups=212, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00133] [23:27:57.001] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:SLOWDOWN+VFC-FREEZE] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=888.70s | ratio=0.00x, decFps=3(exp=30), drop+=3, vfc=0fps(gap=0ms,procAvg=1984.62ms), raf=75Hz(gap=21ms) | ready=2, net=1, loop=off, seek=false, buf=2.27s(d=0s) | queues(vid=0/act=0, pho=0/act=0, fs=0/act=0) | fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=35279ms, keepalive=canvas4x4(flips=2194), wgl=on:up=7337(vfc=7121/fb=144/upS=0)/hb=194/skip=0/sub=1/flipY=0/lost=0, droopWakeups=212, reloadsSup=2/Exec=0, vis=visible, focus=true, win=1920x1080@1.00
+[00134] [23:27:57.001] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:26 PM (1797489386067.315ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=888.70s, paused=false, state=2, net=1, loop=false, seek=false, buf=2.27s, q=8071/217]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=0fps(procAvg=1984.62ms), dec=3fps(exp=30), drop+=3, ratio=0.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=35279ms, keepalive=canvas4x4(flips=2194), wgl=on:up=7337(vfc=7121/fb=144/upS=0)/hb=194/skip=0/sub=1/flipY=0/lost=0, droopWakeups=212, reloadsSup=2/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00135] [23:27:57.294] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv": attempt=#3 stalledFor=6814ms seekingFor=0ms at 888.70s (ready=2, seeking=false, net=1, bufAhead=2.27s, ranges=0.0-39.2s,63.9-66.4s,70.7-72.2s,73.5-107.5s,+2, frames=8072/218, decoding=false, vis=visible, focus=true, cursorHidden=false). Triggering auto-recovery.
+[00136] [23:27:57.295] [WARN   ] [BUFFER    ] [STALL-HARD-RELOAD-SUPPRESSED] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" kept 2.27s buffer intact at 888.70s (stalledFor=6814ms, net=1, decoding=false, seeking=false, suppressed=3).
+[00137] [23:27:58.001] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:26 PM (1797489386067.315ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=888.70s, paused=false, state=2, net=1, loop=false, seek=false, buf=2.27s, q=8075/221]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=0fps(procAvg=1984.62ms), dec=4fps(exp=30), drop+=4, ratio=0.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=36279ms, keepalive=canvas4x4(flips=2202), wgl=on:up=7337(vfc=7121/fb=144/upS=0)/hb=200/skip=0/sub=1/flipY=0/lost=0, droopWakeups=212, reloadsSup=3/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00138] [23:27:59.327] [WARN   ] [WEBGL     ] [WEBGL-PRESENTER-STALL] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" WebGL2 presenter active but last texture upload was 8839ms ago! wgl=on:up=7337(vfc=7121/fb=144/upS=0)/hb=206/skip=0/sub=1/flipY=0/lost=0, src=heartbeat, canvas=1920x1080, loop=off
+[00139] [23:27:59.327] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:26 PM (1797489386067.315ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=888.70s, paused=false, state=2, net=1, loop=false, seek=false, buf=2.27s, q=8078/224]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=50Hz(gap=451ms), vfc=0fps(procAvg=1984.62ms), dec=2.3fps(exp=30), drop+=3, ratio=0.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=2212), wgl=on:up=7337(vfc=7121/fb=144/upS=0)/hb=206/skip=0/sub=1/flipY=0/lost=0, droopWakeups=212, reloadsSup=3/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00140] [23:27:59.509] [INFO   ] [UI        ] [CLICK -> PAINT] span ("or Press [U] key") in [player] took 20.9ms (rAF=7.4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "span (\"or Press [U] key\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 7.4,
+           "paintComplete": 20.9,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1243,
+           "nodesAfter": 1243,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 75.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00141] [23:27:59.576] [INFO   ] [UI        ] [CLICK -> PAINT] span ("or Press [U] key") in [player] took 16.1ms (rAF=2.2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "span (\"or Press [U] key\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 2.2,
+           "paintComplete": 16.1,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1243,
+           "nodesAfter": 1243,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 75.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00142] [23:27:59.695] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv": attempt=#4 stalledFor=9217ms seekingFor=0ms at 888.70s (ready=2, seeking=false, net=1, bufAhead=2.27s, ranges=0.0-39.2s,63.9-66.4s,70.7-72.2s,73.5-107.5s,+2, frames=8101/247, decoding=false, vis=visible, focus=true, cursorHidden=false). Triggering auto-recovery.
+[00143] [23:27:59.696] [WARN   ] [BUFFER    ] [STALL-HARD-RELOAD-SUPPRESSED] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" kept 2.27s buffer intact at 888.70s (stalledFor=9217ms, net=1, decoding=false, seeking=false, suppressed=4).
+[00144] [23:27:59.701] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812): t=888.85s, paused=false, ready=1, net=1, err=none, bufAhead=2.12s, ranges=0.0-39.2s,63.9-66.4s,70.7-72.2s,73.5-107.5s,+2, frames=8102/248/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on, keepaliveFlips=2216
+[00145] [23:28:00.056] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Click to Unlock (or press 'U')") in [player] took 18.5ms (rAF=5.4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Click to Unlock (or press 'U')\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.9,
+           "nextFrame": 5.4,
+           "paintComplete": 18.5,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1243,
+           "nodesAfter": 1243,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 77.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00146] [23:28:00.138] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Click to Unlock (or press 'U')") in [player] took 23.3ms (rAF=10.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Click to Unlock (or press 'U')\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 10.1,
+           "paintComplete": 23.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1243,
+           "nodesAfter": 1311,
+           "diff": 68,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 77.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00147] [23:28:00.323] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:26 PM (1797489386217.315ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=888.85s, paused=false, state=1, net=1, loop=false, seek=true, buf=2.12s, q=8140/248]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=49ms), vfc=0fps(procAvg=1984.62ms), dec=62fps(exp=30), drop+=24, ratio=0.15x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=2221), wgl=on:up=7337(vfc=7121/fb=144/upS=0)/hb=209/skip=0/sub=1/flipY=0/lost=0, droopWakeups=212, reloadsSup=4/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00148] [23:28:01.097] [INFO   ] [UI        ] [CLICK -> PAINT] button ("9 WXYZ") in [player] took 18ms (rAF=4.6ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"9 WXYZ\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.9,
+           "nextFrame": 4.6,
+           "paintComplete": 18,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1311,
+           "nodesAfter": 1311,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 78.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00149] [23:28:01.178] [INFO   ] [UI        ] [CLICK -> PAINT] button ("9 WXYZ") in [player] took 21.4ms (rAF=6.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"9 WXYZ\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.9,
+           "nextFrame": 6.9,
+           "paintComplete": 21.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1311,
+           "nodesAfter": 1316,
+           "diff": 5,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 78.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00150] [23:28:01.334] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:SLOWDOWN] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=888.95s | ratio=0.10x, decFps=52(exp=30), drop+=0, vfc=3fps(gap=12759ms,procAvg=1826.12ms), raf=75Hz(gap=42ms) | ready=4, net=2, loop=off, seek=false, buf=2.65s(d=0.52s) | queues(vid=0/act=0, pho=0/act=0, fs=0/act=0) | fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=2230), wgl=on:up=7341(vfc=7122/fb=144/upS=4)/hb=209/skip=0/sub=1/flipY=0/lost=0, droopWakeups=212, reloadsSup=4/Exec=0, vis=visible, focus=true, win=1920x1080@1.00
+[00151] [23:28:01.335] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:26 PM (1797489386289.145ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=888.95s, paused=false, state=4, net=2, loop=false, seek=false, buf=2.65s, q=8192/248]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=42ms), vfc=3fps(procAvg=1826.12ms), dec=52fps(exp=30), drop+=0, ratio=0.10x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=2230), wgl=on:up=7341(vfc=7122/fb=144/upS=4)/hb=209/skip=0/sub=1/flipY=0/lost=0, droopWakeups=212, reloadsSup=4/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00152] [23:28:01.393] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" resumed advancing after 10912ms (4 recovery step(s)) at 889.01s (ready=4).
+[00153] [23:28:01.426] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef1 (ACTIVE, id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812): t=889.05s, paused=false, ready=4, net=1, err=none, bufAhead=2.64s, ranges=0.0-39.2s,63.9-66.4s,70.7-72.2s,73.5-107.5s,+2, frames=8194/248/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on, keepaliveFlips=2231
+[00154] [23:28:01.670] [INFO   ] [UI        ] [CLICK -> PAINT] div ("ENTER PIN 1/10 digits ● 1 2 ABC 3 DEF 4 GHI 5 JK") in [player] took 16.4ms (rAF=3.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div (\"ENTER PIN 1/10 digits ● 1 2 ABC 3 DEF 4 GHI 5 JK\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 3.1,
+           "paintComplete": 16.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1316,
+           "nodesAfter": 1316,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 69.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00155] [23:28:01.764] [INFO   ] [UI        ] [CLICK -> PAINT] div ("ENTER PIN 1/10 digits ● 1 2 ABC 3 DEF 4 GHI 5 JK") in [player] took 26.3ms (rAF=11.8ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div (\"ENTER PIN 1/10 digits ● 1 2 ABC 3 DEF 4 GHI 5 JK\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 11.8,
+           "paintComplete": 26.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1316,
+           "nodesAfter": 1316,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 71.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00156] [23:28:02.016] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Unlock") in [player] took 18.5ms (rAF=5.5ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Unlock\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 5.5,
+           "paintComplete": 18.5,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1316,
+           "nodesAfter": 1316,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 76
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00157] [23:28:02.127] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Unlock") in [player] took 40.8ms (rAF=29.8ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Unlock\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 1.1,
+           "nextFrame": 29.8,
+           "paintComplete": 40.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1316,
+           "nodesAfter": 1242,
+           "diff": -74,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 64.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00158] [23:28:02.324] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:27 PM (1797489387299.899ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=889.94s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.66s, q=8215/248]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=71Hz(gap=42ms), vfc=23fps(procAvg=153.74ms), dec=23fps(exp=30), drop+=0, ratio=0.99x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=214ms, keepalive=canvas4x4(flips=2238), wgl=on:up=7365(vfc=7146/fb=144/upS=24)/hb=209/skip=0/sub=1/flipY=0/lost=0, droopWakeups=212, reloadsSup=4/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00159] [23:28:03.325] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:28 PM (1797489388300.596ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=890.94s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.66s, q=8239/248]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=24fps(procAvg=171.1ms), dec=24fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=2247), wgl=on:up=7389(vfc=7170/fb=144/upS=24)/hb=209/skip=0/sub=1/flipY=0/lost=0, droopWakeups=212, reloadsSup=4/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00160] [23:28:04.058] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 15.3ms (rAF=2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 2,
+           "paintComplete": 15.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1242,
+           "nodesAfter": 1242,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 70.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00161] [23:28:04.126] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 21ms (rAF=7.7ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 7.7,
+           "paintComplete": 21,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1233,
+           "nodesAfter": 1233,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 71.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00162] [23:28:04.191] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 18.7ms (rAF=4.6ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 4.6,
+           "paintComplete": 18.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1233,
+           "nodesAfter": 1233,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 72.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00163] [23:28:04.271] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] controlsHidden:false->true, cursorHidden:false->true | lastMouseAgo=98ms, isPlaying=true, keepaliveFlips=2254
+[00164] [23:28:04.278] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 25.6ms (rAF=4.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 4.9,
+           "paintComplete": 25.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1233,
+           "nodesAfter": 1232,
+           "diff": -1,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 73.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00165] [23:28:04.419] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=892.04s | decFps=23.7 (expected=30), drop+=2, vfcGap=292ms, procAvg=189.61ms, buf=2.56s, loop=off, controlsHidden=true(145ms), cursorHidden=true(145ms), wgl=on:up=7408(vfc=7189/fb=144/upS=17.3)/hb=209/skip=0/sub=1/flipY=0/lost=0, wakeups=213
+[00166] [23:28:04.420] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:RAF-STALL] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=892.04s | ratio=1.00x, decFps=23.7(exp=30), drop+=2, vfc=17.3fps(gap=292ms,procAvg=189.61ms), raf=49Hz(gap=264ms) | ready=4, net=1, loop=off, seek=false, buf=2.56s(d=-0.09s) | queues(vid=0/act=0, pho=0/act=0, fs=0/act=0) | fsPrio=true, controlsHidden=true(145ms), cursorHidden=true(145ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=2255), wgl=on:up=7408(vfc=7189/fb=144/upS=17.3)/hb=209/skip=0/sub=1/flipY=0/lost=0, droopWakeups=213, reloadsSup=4/Exec=0, vis=visible, focus=true, win=1920x1080@1.00
+[00167] [23:28:04.420] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:29 PM (1797489389302.072ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=892.04s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.56s, q=8265/250]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=49Hz(gap=264ms), vfc=17.3fps(procAvg=189.61ms), dec=23.7fps(exp=30), drop+=2, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=true, controlsHidden=true(145ms), cursorHidden=true(145ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=2255), wgl=on:up=7408(vfc=7189/fb=144/upS=17.3)/hb=209/skip=0/sub=1/flipY=0/lost=0, droopWakeups=213, reloadsSup=4/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00168] [23:28:04.445] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] controlsHidden:true->false, cursorHidden:true->false | lastMouseAgo=1ms, isPlaying=true, keepaliveFlips=2255
+[00169] [23:28:05.031] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 19ms (rAF=5.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 5.9,
+           "paintComplete": 19,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1232,
+           "nodesAfter": 1232,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 74.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00170] [23:28:05.113] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 20.7ms (rAF=5.4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 5.4,
+           "paintComplete": 20.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1232,
+           "nodesAfter": 1232,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 75.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00171] [23:28:05.179] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 21ms (rAF=6.7ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 6.7,
+           "paintComplete": 21,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1232,
+           "nodesAfter": 1232,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 76.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00172] [23:28:05.259] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 16.3ms (rAF=1.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 1.9,
+           "paintComplete": 16.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1232,
+           "nodesAfter": 1232,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 77.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00173] [23:28:05.270] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] anyFS:true->false | lastMouseAgo=112ms, isPlaying=true, keepaliveFlips=2262
+[00174] [23:28:05.421] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:30 PM (1797489390389.123ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=893.04s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.56s, q=8289/250]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=73Hz(gap=35ms), vfc=23fps(procAvg=175.64ms), dec=24fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=145ms, keepalive=canvas4x4(flips=2262), wgl=on:up=7426(vfc=7207/fb=144/upS=18)/hb=209/skip=0/sub=1/flipY=0/lost=0, droopWakeups=213, reloadsSup=4/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00175] [23:28:06.424] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:31 PM (1797489391396.651ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=894.04s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.73s, q=8315/252]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=21ms), vfc=24fps(procAvg=186.74ms), dec=26fps(exp=30), drop+=2, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=1146ms, keepalive=canvas4x4(flips=2263), wgl=on:up=7454(vfc=7232/fb=144/upS=28)/hb=209/skip=0/sub=1/flipY=0/lost=0, droopWakeups=214, reloadsSup=4/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00176] [23:28:06.779] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Open Session Manager (Favourite trips, category filters & session history)") in [player] took 14.2ms (rAF=2.6ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Open Session Manager (Favourite trips, category filters & session history)\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.9,
+           "nextFrame": 2.6,
+           "paintComplete": 14.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1236,
+           "nodesAfter": 1236,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 66.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00177] [23:28:06.879] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 54ms (unknown:main)
+       DATA: {
+         "durationMs": 54,
+         "startTime": 419054,
+         "attribution": "unknown:main"
+       }
+[00178] [23:28:06.882] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Open Session Manager (Favourite trips, category filters & session history)") in [player] took 73.6ms (rAF=57.1ms, inBetween=1, longTasks=1/54ms)
+       DATA: {
+         "target": "button (\"Open Session Manager (Favourite trips, category filters & session history)\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 57.1,
+           "paintComplete": 73.6,
+           "longTasksTotal": 54
+         },
+         "domDelta": {
+           "nodesBefore": 1236,
+           "nodesAfter": 1713,
+           "diff": 477,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 69
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [
+           "+71ms [LONGTASK] Main-thread LongTask (unknown:main) [54ms]"
+         ],
+         "longTasksInWindow": [
+           "54ms (unknown:main)"
+         ]
+       }
+[00179] [23:28:07.421] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" t=895.04s | decFps=23 (expected=30), drop+=0, vfcGap=70ms, procAvg=211.46ms, buf=2.56s, loop=off, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on:up=7480(vfc=7258/fb=144/upS=26)/hb=209/skip=0/sub=1/flipY=0/lost=0, wakeups=215
+[00180] [23:28:07.421] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:32 PM (1797489392394.682ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=895.04s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.56s, q=8338/252]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=70Hz(gap=63ms), vfc=22fps(procAvg=211.46ms), dec=23fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=2146ms, keepalive=canvas4x4(flips=2264), wgl=on:up=7480(vfc=7258/fb=144/upS=26)/hb=209/skip=0/sub=1/flipY=0/lost=0, droopWakeups=215, reloadsSup=4/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00181] [23:28:07.788] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] controlsHidden:false->true | lastMouseAgo=2517ms, isPlaying=true, keepaliveFlips=2265
+[00182] [23:28:08.250] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef1 (ACTIVE, id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812): t=895.87s, paused=false, ready=4, net=1, err=none, bufAhead=2.65s, ranges=0.0-39.2s,63.9-66.4s,70.7-72.2s,73.5-107.5s,+2, frames=8358/252/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=true(462ms), cursorHidden=false(0ms), wgl=on, keepaliveFlips=2268
+[00183] [23:28:08.421] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 11:36:33 PM (1797489393395.255ms). Active: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, isPhoto=false, dur=2877.098s). Video1: [id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812, time=896.04s, paused=false, state=4, net=1, loop=false, seek=false, buf=2.65s, q=8362/252]. Video2: [id=Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv-226846951-1797488838549, time=4.52s, paused=true, state=4, net=1, loop=false, seek=false, buf=43.89s, q=113/0]. ActiveIndex=1 | raf=75Hz(gap=14ms), vfc=24fps(procAvg=193.36ms), dec=24fps(exp=30), drop+=0, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=true(629ms), cursorHidden=false(0ms), lastMouseAgo=3146ms, keepalive=canvas4x4(flips=2271), wgl=on:up=7500(vfc=7277/fb=145/upS=20)/hb=209/skip=0/sub=1/flipY=0/lost=0, droopWakeups=216, reloadsSup=4/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00184] [23:28:08.592] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [player] took 21.7ms (rAF=8.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 8.1,
+           "paintComplete": 21.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1713,
+           "nodesAfter": 1713,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 85.6
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00185] [23:28:08.673] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [player] took 18.1ms (rAF=11.7ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 11.7,
+           "paintComplete": 18.1,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1713,
+           "nodesAfter": 1236,
+           "diff": -477,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 86.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00186] [23:28:09.205] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Settings") in [player] took 21.5ms (rAF=9.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Settings\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 9.1,
+           "paintComplete": 21.5,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1236,
+           "nodesAfter": 1236,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 69.6
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00187] [23:28:09.401] [INFO   ] [BUFFER    ] [MEDIA-EVENT:PAUSE] videoRef1 (ACTIVE, id=Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812): t=896.90s, paused=true, ready=4, net=1, err=none, bufAhead=2.70s, ranges=0.0-39.2s,63.9-66.4s,70.7-72.2s,73.5-107.5s,+2, frames=8383/252/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=true(1613ms), cursorHidden=false(0ms), wgl=on, keepaliveFlips=2278
+[00188] [23:28:09.402] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 125ms (unknown:main)
+       DATA: {
+         "durationMs": 125,
+         "startTime": 421517,
+         "attribution": "unknown:main"
+       }
+[00189] [23:28:09.407] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Settings") in [player -> settings] took 137.7ms (rAF=125.3ms, inBetween=2, longTasks=1/125ms)
+       DATA: {
+         "target": "button (\"Settings\")",
+         "view": "player -> settings",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 125.3,
+           "paintComplete": 137.7,
+           "longTasksTotal": 125
+         },
+         "domDelta": {
+           "nodesBefore": 1236,
+           "nodesAfter": 1375,
+           "diff": 139,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 72.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [
+           "+1ms [UI] Switched view -> settings (from player)",
+           "+132ms [LONGTASK] Main-thread LongTask (unknown:main) [125ms]"
+         ],
+         "longTasksInWindow": [
+           "125ms (unknown:main)"
+         ]
+       }
+[00190] [23:28:11.606] [INFO   ] [UI        ] [CLICK -> PAINT] button ("System Diagnostics & Error Logs") in [settings] took 25.6ms (rAF=12.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"System Diagnostics & Error Logs\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.9,
+           "nextFrame": 12.3,
+           "paintComplete": 25.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1370,
+           "nodesAfter": 1370,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 74.6
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00191] [23:28:11.734] [INFO   ] [UI        ] [CLICK -> PAINT] button ("System Diagnostics & Error Logs") in [settings] took 96.8ms (rAF=10ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"System Diagnostics & Error Logs\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 10,
+           "paintComplete": 96.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1370,
+           "nodesAfter": 2879,
+           "diff": 1509,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 76.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00192] [23:28:11.738] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 76ms (unknown:main)
+       DATA: {
+         "durationMs": 76,
+         "startTime": 423908,
+         "attribution": "unknown:main"
+       }
+[00193] [23:28:12.940] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Save TXT File") in [settings] took 20.8ms (rAF=7.2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Save TXT File\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 7.2,
+           "paintComplete": 20.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2895,
+           "nodesAfter": 2895,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 78.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+
+================================================================================
+ END OF ADVANCED DIAGNOSTIC TRACE
+================================================================================
