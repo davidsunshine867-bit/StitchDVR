@@ -655,12 +655,15 @@ export default function CalendarSidebar({
     const counts = new Array(24).fill(0);
     const sizes = new Array(24).fill(0);
     const durations = new Array(24).fill(0);
-    dateFilteredVideos.forEach(v => {
-      const h = new Date(v.startTime).getHours();
+    const reusableDate = new Date(0);
+    for (let i = 0; i < dateFilteredVideos.length; i++) {
+      const v = dateFilteredVideos[i];
+      reusableDate.setTime(v.startTime);
+      const h = reusableDate.getHours();
       counts[h] += 1;
       sizes[h] += v.size;
       durations[h] += v.duration || 0;
-    });
+    }
     const maxCount = Math.max(1, ...counts);
     return { counts, sizes, durations, maxCount };
   }, [dateFilteredVideos]);
@@ -759,15 +762,17 @@ export default function CalendarSidebar({
     ageClockSubjects,
   ]);
 
-  // Aggregate stats globally (or filtered)
-  const stats = filteredVideos.reduce(
-    (acc, v) => {
-      acc.size += v.size;
-      acc.duration += v.duration;
-      return acc;
-    },
-    { size: 0, duration: 0, count: filteredVideos.length }
-  );
+  // Aggregate stats globally (or filtered) — memoized so hover/scroll/playback ticks never rescan 100k+ items
+  const stats = useMemo(() => {
+    let size = 0;
+    let duration = 0;
+    for (let i = 0; i < filteredVideos.length; i++) {
+      const v = filteredVideos[i];
+      size += v.size;
+      duration += v.duration || 0;
+    }
+    return { size, duration, count: filteredVideos.length };
+  }, [filteredVideos]);
 
   const getSourceFolderKey = (v: VideoFile): string => {
     if (v.absolutePath) {
@@ -855,13 +860,24 @@ export default function CalendarSidebar({
     return key;
   };
 
-  // Group by currently selected grouping (memoized)
+  // Group by currently selected grouping (memoized with fast single-pass bucket caching for 100k+ items)
   const sortedGroups = useMemo(() => {
+    const total = filteredVideos.length;
+    if (total === 0) return [];
+
     if (grouping === 'session') {
-      // Continuous Recording Session / Trip Clustering (gap > 20 min creates new session)
-      const chronological = [...filteredVideos].sort((a, b) => a.startTime - b.startTime);
-      if (chronological.length === 0) return [];
-      
+      // Check if already sorted ascending to avoid cloning/sorting 100k+ items unnecessarily
+      let isSorted = true;
+      for (let i = 1; i < total; i++) {
+        if (filteredVideos[i].startTime < filteredVideos[i - 1].startTime) {
+          isSorted = false;
+          break;
+        }
+      }
+      const chronological = isSorted
+        ? filteredVideos
+        : [...filteredVideos].sort((a, b) => a.startTime - b.startTime);
+
       const sessionList: Array<{
         key: string;
         title: string;
@@ -874,46 +890,15 @@ export default function CalendarSidebar({
         videos: VideoFile[];
       }> = [];
 
-      let currentSessionVideos: VideoFile[] = [];
-      for (let i = 0; i < chronological.length; i++) {
-        const v = chronological[i];
-        if (currentSessionVideos.length === 0) {
-          currentSessionVideos.push(v);
-        } else {
-          const prev = currentSessionVideos[currentSessionVideos.length - 1];
-          const prevEnd = prev.startTime + (prev.duration ? prev.duration * 1000 : 2000);
-          if (v.startTime - prevEnd <= 20 * 60 * 1000) {
-            currentSessionVideos.push(v);
-          } else {
-            const startMs = currentSessionVideos[0].startTime;
-            const last = currentSessionVideos[currentSessionVideos.length - 1];
-            const endMs = Math.max(startMs + 1000, last.startTime + (last.duration ? last.duration * 1000 : 2000));
-            const size = currentSessionVideos.reduce((sum, item) => sum + item.size, 0);
-            const duration = currentSessionVideos.reduce((sum, item) => sum + item.duration, 0);
-            const num = sessionList.length + 1;
-            const sDate = new Date(startMs).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-            const sTime = new Date(startMs).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', hour12: true });
-            const eTime = new Date(endMs).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', hour12: true });
-            sessionList.push({
-              key: `session-${num}`,
-              title: `Session #${num}: ${sDate} (${sTime} - ${eTime})`,
-              startMs,
-              endMs,
-              size,
-              duration,
-              count: currentSessionVideos.length,
-              videos: currentSessionVideos,
-            });
-            currentSessionVideos = [v];
-          }
-        }
-      }
-      if (currentSessionVideos.length > 0) {
-        const startMs = currentSessionVideos[0].startTime;
-        const last = currentSessionVideos[currentSessionVideos.length - 1];
-        const endMs = Math.max(startMs + 1000, last.startTime + (last.duration ? last.duration * 1000 : 2000));
-        const size = currentSessionVideos.reduce((sum, item) => sum + item.size, 0);
-        const duration = currentSessionVideos.reduce((sum, item) => sum + item.duration, 0);
+      const GAP_MS = 20 * 60 * 1000;
+      let curStartMs = chronological[0].startTime;
+      let curEndMs = curStartMs + (chronological[0].duration ? chronological[0].duration * 1000 : 2000);
+      let curSize = chronological[0].size;
+      let curDuration = chronological[0].duration || 0;
+      let curCount = 1;
+
+      const pushSession = (startMs: number, endMsRaw: number, size: number, duration: number, count: number) => {
+        const endMs = Math.max(startMs + 1000, endMsRaw);
         const num = sessionList.length + 1;
         const sDate = new Date(startMs).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
         const sTime = new Date(startMs).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', hour12: true });
@@ -925,15 +910,34 @@ export default function CalendarSidebar({
           endMs,
           size,
           duration,
-          count: currentSessionVideos.length,
-          videos: currentSessionVideos,
+          count,
+          videos: [],
         });
+      };
+
+      for (let i = 1; i < total; i++) {
+        const v = chronological[i];
+        const vEnd = v.startTime + (v.duration ? v.duration * 1000 : 2000);
+        if (v.startTime - curEndMs <= GAP_MS) {
+          if (vEnd > curEndMs) curEndMs = vEnd;
+          curSize += v.size;
+          curDuration += v.duration || 0;
+          curCount += 1;
+        } else {
+          pushSession(curStartMs, curEndMs, curSize, curDuration, curCount);
+          curStartMs = v.startTime;
+          curEndMs = vEnd;
+          curSize = v.size;
+          curDuration = v.duration || 0;
+          curCount = 1;
+        }
       }
+      pushSession(curStartMs, curEndMs, curSize, curDuration, curCount);
       return sessionList.reverse(); // Newest session first
     }
 
     if (grouping === 'source') {
-      const sourceMap: Record<string, {
+      const sourceMap = new Map<string, {
         key: string;
         title: string;
         fullPath: string;
@@ -943,37 +947,40 @@ export default function CalendarSidebar({
         duration: number;
         count: number;
         videos: VideoFile[];
-      }> = {};
+      }>();
 
-      filteredVideos.forEach((v) => {
+      for (let i = 0; i < total; i++) {
+        const v = filteredVideos[i];
         const fKey = getSourceFolderKey(v);
-        if (!sourceMap[fKey]) {
-          sourceMap[fKey] = {
+        const vEnd = v.startTime + (v.duration ? v.duration * 1000 : 2000);
+        let grp = sourceMap.get(fKey);
+        if (!grp) {
+          grp = {
             key: fKey,
             title: formatFolderDisplay(fKey, 38),
             fullPath: formatWindowsPath(fKey),
             startMs: v.startTime,
-            endMs: v.startTime + (v.duration ? v.duration * 1000 : 2000),
+            endMs: vEnd,
             size: 0,
             duration: 0,
             count: 0,
             videos: [],
           };
+          sourceMap.set(fKey, grp);
         }
-        const grp = sourceMap[fKey];
         grp.size += v.size;
-        grp.duration += v.duration;
+        grp.duration += v.duration || 0;
         grp.count += 1;
-        grp.startMs = Math.min(grp.startMs, v.startTime);
-        grp.endMs = Math.max(grp.endMs, v.startTime + (v.duration ? v.duration * 1000 : 2000));
+        if (v.startTime < grp.startMs) grp.startMs = v.startTime;
+        if (vEnd > grp.endMs) grp.endMs = vEnd;
         grp.videos.push(v);
-      });
+      }
 
-      return Object.values(sourceMap).sort((a, b) => b.size - a.size); // Largest source first
+      return Array.from(sourceMap.values()).sort((a, b) => b.size - a.size); // Largest source first
     }
 
     if (grouping === 'hour') {
-      const hourMap: Record<string, {
+      const hourBuckets: Array<{
         key: string;
         title: string;
         startMs: number;
@@ -983,12 +990,16 @@ export default function CalendarSidebar({
         count: number;
         videos: VideoFile[];
         hourNum: number;
-      }> = {};
+      } | null> = new Array(24).fill(null);
 
-      filteredVideos.forEach((v) => {
-        const h = new Date(v.startTime).getHours();
-        const key = `hour-${String(h).padStart(2, '0')}`;
-        if (!hourMap[key]) {
+      const reusableDate = new Date(0);
+      for (let i = 0; i < total; i++) {
+        const v = filteredVideos[i];
+        reusableDate.setTime(v.startTime);
+        const h = reusableDate.getHours();
+        const vEnd = v.startTime + (v.duration ? v.duration * 1000 : 2000);
+        let grp = hourBuckets[h];
+        if (!grp) {
           const nextH = (h + 1) % 24;
           const ampm = h >= 12 ? 'PM' : 'AM';
           const h12 = h % 12 || 12;
@@ -997,45 +1008,53 @@ export default function CalendarSidebar({
           const titleStr = timeFormat === '24h'
             ? `${String(h).padStart(2, '0')}:00 - ${String(nextH).padStart(2, '0')}:00`
             : `${h12}:00 ${ampm} - ${nextH12}:00 ${nextAmpm}`;
-          hourMap[key] = {
-            key,
+          grp = {
+            key: `hour-${String(h).padStart(2, '0')}`,
             title: titleStr,
             startMs: v.startTime,
-            endMs: v.startTime + (v.duration ? v.duration * 1000 : 2000),
+            endMs: vEnd,
             size: 0,
             duration: 0,
             count: 0,
             videos: [],
             hourNum: h,
           };
+          hourBuckets[h] = grp;
         }
-        const grp = hourMap[key];
         grp.size += v.size;
-        grp.duration += v.duration;
+        grp.duration += v.duration || 0;
         grp.count += 1;
-        grp.startMs = Math.min(grp.startMs, v.startTime);
-        grp.endMs = Math.max(grp.endMs, v.startTime + (v.duration ? v.duration * 1000 : 2000));
-        grp.videos.push(v);
-      });
+        if (v.startTime < grp.startMs) grp.startMs = v.startTime;
+        if (vEnd > grp.endMs) grp.endMs = vEnd;
+      }
 
-      return Object.values(hourMap).sort((a, b) => a.hourNum - b.hourNum); // 00:00 to 23:00 order
+      return hourBuckets.filter((g): g is NonNullable<typeof g> => g !== null);
     }
 
     // Default Calendar groupings: 'day' | 'week' | 'month' | 'year'
-    const groupedData = filteredVideos.reduce((acc, v) => {
-      const key = getGroupKey(v.startTime, grouping, v);
-      const range = getGroupRange(v.startTime, grouping);
-      if (!acc[key]) {
-        acc[key] = { key, startMs: range.start, endMs: range.end, size: 0, duration: 0, count: 0, videos: [] };
+    // Cache last bucket range so sorted consecutive items skip Date allocations entirely
+    const groupedMap = new Map<string, any>();
+    let lastBucket: any = null;
+    for (let i = 0; i < total; i++) {
+      const v = filteredVideos[i];
+      const ts = v.startTime;
+      let bucket = lastBucket;
+      if (!bucket || ts < bucket.startMs || ts > bucket.endMs) {
+        const key = getGroupKey(ts, grouping, v);
+        bucket = groupedMap.get(key);
+        if (!bucket) {
+          const range = getGroupRange(ts, grouping);
+          bucket = { key, startMs: range.start, endMs: range.end, size: 0, duration: 0, count: 0, videos: [] };
+          groupedMap.set(key, bucket);
+        }
+        lastBucket = bucket;
       }
-      acc[key].size += v.size;
-      acc[key].duration += v.duration;
-      acc[key].count += 1;
-      acc[key].videos.push(v);
-      return acc;
-    }, {} as Record<string, any>);
+      bucket.size += v.size;
+      bucket.duration += v.duration || 0;
+      bucket.count += 1;
+    }
 
-    return Object.values(groupedData).sort((a: any, b: any) => b.startMs - a.startMs); // newest first
+    return Array.from(groupedMap.values()).sort((a: any, b: any) => b.startMs - a.startMs); // newest first
   }, [filteredVideos, grouping, timeFormat]);
 
   // Computed Days Thumb Height & 1:1 Mouse-Anchored Position
@@ -1155,13 +1174,16 @@ export default function CalendarSidebar({
   };
 
   const [activeGroupKey, setActiveGroupKey] = useState<string | null>(null);
+  const activeGroupKeyRef = useRef<string | null>(null);
+  activeGroupKeyRef.current = activeGroupKey;
 
   useEffect(() => {
     const handleFocusTimeChange = (e: CustomEvent<{ timestamp: number }>) => {
       const ts = e.detail.timestamp;
       const matchingGroup = sortedGroups.find(g => ts >= g.startMs && ts <= g.endMs);
       const nextKey = matchingGroup ? matchingGroup.key : null;
-      if (nextKey !== activeGroupKey) {
+      if (nextKey !== activeGroupKeyRef.current) {
+        activeGroupKeyRef.current = nextKey;
         setActiveGroupKey(nextKey);
       }
     };
@@ -1169,13 +1191,17 @@ export default function CalendarSidebar({
     // Update initially
     const initialTs = getGlobalFocusTime();
     const matchingGroup = sortedGroups.find(g => initialTs >= g.startMs && initialTs <= g.endMs);
-    setActiveGroupKey(matchingGroup ? matchingGroup.key : null);
+    const nextInitKey = matchingGroup ? matchingGroup.key : null;
+    if (nextInitKey !== activeGroupKeyRef.current) {
+      activeGroupKeyRef.current = nextInitKey;
+      setActiveGroupKey(nextInitKey);
+    }
 
     window.addEventListener('timeline-focus-time-change' as any, handleFocusTimeChange);
     return () => {
       window.removeEventListener('timeline-focus-time-change' as any, handleFocusTimeChange);
     };
-  }, [sortedGroups, activeGroupKey]);
+  }, [sortedGroups]);
 
   const handleDrillDown = (group: any, targetGrouping: Grouping) => {
     const label = formatGroupName(group.key, grouping, group.startMs);
@@ -1265,13 +1291,9 @@ export default function CalendarSidebar({
 
           <button 
             onClick={() => {
-              if (videos.length === 0) return;
-              const sorted = [...videos].sort((a, b) => a.startTime - b.startTime);
-              const minTime = sorted[0].startTime;
-              const maxTime = sorted[sorted.length - 1].startTime + sorted[sorted.length - 1].duration * 1000;
-
-              const targetStart = getStartOfDay(minTime);
-              const targetEnd = getEndOfDay(maxTime);
+              if (!albumSpan) return;
+              const targetStart = getStartOfDay(albumSpan.start);
+              const targetEnd = getEndOfDay(albumSpan.end);
 
               // Requirement 4: Resets/cancels ALL searches, 24 Hours/Sources/Sessions filters, and displays ENTIRE album
               setFilters([]);
