@@ -279,7 +279,34 @@ export const flushMetadataCache = async (force: boolean = false) => {
   cacheSaveDirty = false;
   const t0 = performance.now();
   try {
-    const obj = Object.fromEntries(memoryMetadataCache.entries());
+    const MAX_PERSISTED_CACHE = 35000;
+    const obj: Record<string, PersistedMetadata> = {};
+    if (memoryMetadataCache.size <= MAX_PERSISTED_CACHE) {
+      for (const [k, v] of memoryMetadataCache.entries()) {
+        obj[k] = v;
+      }
+    } else {
+      // For very large 100k+ libraries, persist high-value user/GPS entries first to avoid multi-second IDB stalls
+      let count = 0;
+      for (const [k, v] of memoryMetadataCache.entries()) {
+        if (!v) continue;
+        if (v.userCalibrated || v.excluded || v.gps || v.timeOffsetHours) {
+          obj[k] = v;
+          count++;
+          if (count >= MAX_PERSISTED_CACHE) break;
+        }
+      }
+      if (count < MAX_PERSISTED_CACHE) {
+        for (const [k, v] of memoryMetadataCache.entries()) {
+          if (obj[k] !== undefined || !v) continue;
+          if (v.refined && v.duration && v.duration > 0) {
+            obj[k] = v;
+            count++;
+            if (count >= MAX_PERSISTED_CACHE) break;
+          }
+        }
+      }
+    }
     await idbSet('stitch_dvr_metadata_cache', obj);
     const dt = Math.round(performance.now() - t0);
     if (dt >= 8) {

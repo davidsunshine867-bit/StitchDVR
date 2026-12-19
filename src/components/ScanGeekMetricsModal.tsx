@@ -178,6 +178,8 @@ export default function ScanGeekMetricsModal({
 }: ScanGeekMetricsModalProps) {
   const { displayVersion: appDisplayVersion } = useAppVersion();
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const baseChartCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastCanvasDimRef = useRef<{ w: number; h: number; dpr: number }>({ w: 0, h: 0, dpr: 0 });
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const [chartSize, setChartSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
   const [isFullScreen, setIsFullScreen] = useState(false);
@@ -515,7 +517,8 @@ export default function ScanGeekMetricsModal({
     pumpMicroThumbQueue();
   }, [pumpMicroThumbQueue, recordMicroThumb]);
 
-  // Build chronological mini-timeline slots from scanned media
+  // Build chronological mini-timeline slots from scanned media using bounded O(1) sampling
+  // (never scans 100k+ items synchronously on the main thread during scanning).
   const timelineData = useMemo(() => {
     if (!scannedMedia || scannedMedia.length === 0) {
       return {
@@ -533,10 +536,16 @@ export default function ScanGeekMetricsModal({
       };
     }
 
+    const totalLen = scannedMedia.length;
+    const MAX_SAMPLE = 600;
+    const stride = totalLen > MAX_SAMPLE ? totalLen / MAX_SAMPLE : 1;
+    const sampleCount = totalLen > MAX_SAMPLE ? MAX_SAMPLE : totalLen;
+
     let minTime = Infinity;
     let maxTime = -Infinity;
-    for (let i = 0; i < scannedMedia.length; i++) {
-      const t = scannedMedia[i].startTime;
+    for (let s = 0; s < sampleCount; s++) {
+      const idx = Math.min(totalLen - 1, Math.floor(s * stride));
+      const t = scannedMedia[idx].startTime;
       if (t < minTime) minTime = t;
       if (t > maxTime) maxTime = t;
     }
@@ -554,26 +563,29 @@ export default function ScanGeekMetricsModal({
       photoCount: number;
     })[] = Array.from({ length: MINI_TIMELINE_SLOTS }, () => null);
 
-    for (let i = 0; i < scannedMedia.length; i++) {
-      const item = scannedMedia[i];
+    const scaleWeight = totalLen / sampleCount;
+    for (let s = 0; s < sampleCount; s++) {
+      const idx = Math.min(totalLen - 1, Math.floor(s * stride));
+      const item = scannedMedia[idx];
       const isPic = isPhoto(item.file as any);
       const ratio = span > 0
         ? (item.startTime - minTime) / span
-        : (scannedMedia.length > 1 ? i / (scannedMedia.length - 1) : 0.5);
+        : (sampleCount > 1 ? s / (sampleCount - 1) : 0.5);
       const slotIdx = Math.max(0, Math.min(MINI_TIMELINE_SLOTS - 1, Math.floor(ratio * MINI_TIMELINE_SLOTS * 0.9999)));
       const existing = slots[slotIdx];
       if (!existing) {
         slots[slotIdx] = {
           slotIdx,
           rep: item,
-          count: 1,
-          videoCount: isPic ? 0 : 1,
-          photoCount: isPic ? 1 : 0,
+          count: Math.max(1, Math.round(scaleWeight)),
+          videoCount: isPic ? 0 : Math.max(1, Math.round(scaleWeight)),
+          photoCount: isPic ? Math.max(1, Math.round(scaleWeight)) : 0,
         };
       } else {
-        existing.count += 1;
-        if (isPic) existing.photoCount += 1;
-        else existing.videoCount += 1;
+        const w = Math.max(1, Math.round(scaleWeight));
+        existing.count += w;
+        if (isPic) existing.photoCount += w;
+        else existing.videoCount += w;
         const existingHasThumb = microThumbMapRef.current.has(existing.rep.id) || thumbnailCache.has(existing.rep.id);
         const currHasThumb = microThumbMapRef.current.has(item.id) || thumbnailCache.has(item.id);
         if (!existingHasThumb && currHasThumb) {
@@ -602,13 +614,23 @@ export default function ScanGeekMetricsModal({
 
   // Enqueue representative newly discovered videos & photos to fly from Videos/Photos cards onto the mini-timeline
   useEffect(() => {
-    if (!isOpen || !scannedMedia || scannedMedia.length === 0) return;
+    if (!isOpen || isComplete || !scannedMedia || scannedMedia.length === 0) return;
 
     const unseenVideos: VideoFile[] = [];
     const unseenPhotos: VideoFile[] = [];
 
-    for (let i = 0; i < scannedMedia.length; i++) {
-      const item = scannedMedia[i];
+    const totalLen = scannedMedia.length;
+    const MAX_INSPECT = 120;
+    const stride = totalLen > MAX_INSPECT ? totalLen / MAX_INSPECT : 1;
+    const inspectCount = totalLen > MAX_INSPECT ? MAX_INSPECT : totalLen;
+
+    if (seenMediaIdsRef.current.size > 1500) {
+      seenMediaIdsRef.current.clear();
+    }
+
+    for (let s = 0; s < inspectCount; s++) {
+      const idx = Math.min(totalLen - 1, Math.floor(s * stride));
+      const item = scannedMedia[idx];
       if (!seenMediaIdsRef.current.has(item.id)) {
         seenMediaIdsRef.current.add(item.id);
         if (isPhoto(item.file as any)) unseenPhotos.push(item);
@@ -644,7 +666,7 @@ export default function ScanGeekMetricsModal({
       flyQueueRef.current.push(item);
       enqueueMicroThumb(item, true);
     }
-  }, [isOpen, scannedMedia, enqueueMicroThumb]);
+  }, [isOpen, isComplete, scannedMedia, enqueueMicroThumb]);
 
   // Dispatcher: launches queued thumbnails smoothly from Videos / Photos cards down into timeline slots
   const timelineMetaRef = useRef({ minTime: 0, span: 0, count: 0 });
@@ -765,22 +787,42 @@ export default function ScanGeekMetricsModal({
     return Math.max(...timeSeriesData.map((d) => d.bytesRate), avgBytesPerSec);
   }, [timeSeriesData, avgBytesPerSec]);
 
-  // Dual-Y Axis Graph rendering on HTML5 Canvas
+  // Cached base chart geometry for instant hover redraws
+  const chartGeomRef = useRef<{
+    width: number;
+    height: number;
+    dpr: number;
+    padLeft: number;
+    padTop: number;
+    plotWidth: number;
+    plotHeight: number;
+    maxFiles: number;
+    maxBytes: number;
+  } | null>(null);
+
+  // Dual-Y Axis Base Graph rendering (only runs when data or size changes, NOT on hover)
   useEffect(() => {
     if (!isOpen) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const dpr = window.devicePixelRatio || 1;
     const rect = canvas.getBoundingClientRect();
-    const width = rect.width;
-    const height = rect.height;
+    const width = Math.max(1, Math.round(rect.width));
+    const height = Math.max(1, Math.round(rect.height));
+    const dpr = window.devicePixelRatio || 1;
 
-    canvas.width = width * dpr;
-    canvas.height = height * dpr;
-    ctx.scale(dpr, dpr);
+    if (!baseChartCanvasRef.current) {
+      baseChartCanvasRef.current = document.createElement('canvas');
+    }
+    const baseCanvas = baseChartCanvasRef.current;
+    const targetW = Math.round(width * dpr);
+    const targetH = Math.round(height * dpr);
+    if (baseCanvas.width !== targetW || baseCanvas.height !== targetH) {
+      baseCanvas.width = targetW;
+      baseCanvas.height = targetH;
+    }
+    const ctx = baseCanvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     // Padding for dual Y-axes
     const padLeft = 68;
@@ -975,42 +1017,84 @@ export default function ScanGeekMetricsModal({
       ctx.restore();
     }
 
-    // Hover vertical indicator line and highlight points
+    chartGeomRef.current = {
+      width,
+      height,
+      dpr,
+      padLeft,
+      padTop,
+      plotWidth,
+      plotHeight,
+      maxFiles: filesAxis.niceMax,
+      maxBytes: bytesAxis.niceMaxBytes,
+    };
+
+    // Blit cached base graph onto visible canvas immediately
+    const visCtx = canvas.getContext('2d');
+    if (visCtx) {
+      if (
+        lastCanvasDimRef.current.w !== targetW ||
+        lastCanvasDimRef.current.h !== targetH ||
+        lastCanvasDimRef.current.dpr !== dpr
+      ) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+        lastCanvasDimRef.current = { w: targetW, h: targetH, dpr };
+      }
+      visCtx.setTransform(1, 0, 0, 1, 0, 0);
+      visCtx.clearRect(0, 0, targetW, targetH);
+      visCtx.drawImage(baseCanvas, 0, 0);
+    }
+  }, [isOpen, timeSeriesData, activeElapsedSec, scannedFiles, scannedBytes, avgFilesPerSec, avgBytesPerSec, chartSize]);
+
+  // Lightweight hover overlay redraw (zero gradient/shadowBlur recomputation!)
+  useEffect(() => {
+    if (!isOpen) return;
+    const canvas = canvasRef.current;
+    const baseCanvas = baseChartCanvasRef.current;
+    const geom = chartGeomRef.current;
+    if (!canvas || !baseCanvas || !geom) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const targetW = Math.round(geom.width * geom.dpr);
+    const targetH = Math.round(geom.height * geom.dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+      lastCanvasDimRef.current = { w: targetW, h: targetH, dpr: geom.dpr };
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, targetW, targetH);
+    ctx.drawImage(baseCanvas, 0, 0);
+
     if (hoverData) {
+      ctx.setTransform(geom.dpr, 0, 0, geom.dpr, 0, 0);
       ctx.save();
       ctx.setLineDash([4, 4]);
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(hoverData.x, padTop);
-      ctx.lineTo(hoverData.x, padTop + plotHeight);
+      ctx.moveTo(hoverData.x, geom.padTop);
+      ctx.lineTo(hoverData.x, geom.padTop + geom.plotHeight);
       ctx.stroke();
       ctx.restore();
 
-      // Highlight point for files
-      const fY = getYFiles(hoverData.files);
-      ctx.save();
-      ctx.shadowColor = '#38bdf8';
-      ctx.shadowBlur = 8;
+      const fY = geom.padTop + geom.plotHeight - (geom.maxFiles > 0 ? (hoverData.files / geom.maxFiles) * geom.plotHeight : 0);
       ctx.fillStyle = '#38bdf8';
       ctx.beginPath();
-      ctx.arc(hoverData.x, fY, 4, 0, Math.PI * 2);
+      ctx.arc(hoverData.x, fY, 4.5, 0, Math.PI * 2);
       ctx.fill();
-      ctx.restore();
 
-      // Highlight point for bytes
-      const bY = getYBytes(hoverData.bytes);
-      ctx.save();
-      ctx.shadowColor = '#34d399';
-      ctx.shadowBlur = 8;
+      const bY = geom.padTop + geom.plotHeight - (geom.maxBytes > 0 ? (hoverData.bytes / geom.maxBytes) * geom.plotHeight : 0);
       ctx.fillStyle = '#34d399';
       ctx.beginPath();
-      ctx.arc(hoverData.x, bY, 4, 0, Math.PI * 2);
+      ctx.arc(hoverData.x, bY, 4.5, 0, Math.PI * 2);
       ctx.fill();
-      ctx.restore();
     }
-  }, [isOpen, timeSeriesData, activeElapsedSec, scannedFiles, scannedBytes, avgFilesPerSec, avgBytesPerSec, hoverData, chartSize]);
+  }, [isOpen, hoverData, timeSeriesData, activeElapsedSec, chartSize]);
 
+  const lastHoverXRef = useRef<number>(-999);
   const handleCanvasMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -1021,9 +1105,15 @@ export default function ScanGeekMetricsModal({
     const plotWidth = rect.width - padLeft - padRight;
 
     if (mouseX < padLeft || mouseX > padLeft + plotWidth) {
-      setHoverData(null);
+      if (lastHoverXRef.current !== -999) {
+        lastHoverXRef.current = -999;
+        setHoverData(null);
+      }
       return;
     }
+
+    if (Math.abs(mouseX - lastHoverXRef.current) < 2) return;
+    lastHoverXRef.current = mouseX;
 
     const maxTime = Math.max(10, activeElapsedSec);
     const timeAtX = ((mouseX - padLeft) / plotWidth) * maxTime;

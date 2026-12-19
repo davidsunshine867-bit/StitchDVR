@@ -115,6 +115,38 @@ const getMediaDurationMs = (v?: VideoFile | null, photoDurationSec: number = 1):
   if (v.duration && v.duration > 0) return v.duration * 1000;
   return 2000;
 };
+
+const sampleMediaForScanModal = (arr: VideoFile[], maxSamples: number = 600): VideoFile[] => {
+  const len = arr.length;
+  if (len <= maxSamples) return arr.slice();
+  const out = new Array<VideoFile>(maxSamples);
+  const stride = (len - 1) / (maxSamples - 1);
+  for (let i = 0; i < maxSamples; i++) {
+    out[i] = arr[Math.min(len - 1, Math.round(i * stride))];
+  }
+  return out;
+};
+
+const fastCompareVideos = (a: VideoFile, b: VideoFile): number => {
+  if (a.startTime !== b.startTime) return a.startTime - b.startTime;
+  const pathA = a.absolutePath || a.relativePath || a.name;
+  const pathB = b.absolutePath || b.relativePath || b.name;
+  if (pathA !== pathB) return pathA < pathB ? -1 : 1;
+  if (a.id !== b.id) return a.id < b.id ? -1 : 1;
+  return 0;
+};
+
+const getVideoDedupeKey = (v: VideoFile): string =>
+  v.absolutePath
+    ? `abs_${v.absolutePath.toLowerCase()}`
+    : v.relativePath
+      ? `rel_${v.relativePath.toLowerCase()}_${v.size}_${v.lastModified}`
+      : `id_${v.id}`;
+
+const FAST_PHOTO_EXT_RE = /\.(jpg|jpeg|png|heic|gif)$/i;
+
+const yieldToEventLoop = (): Promise<void> =>
+  new Promise((resolve) => window.setTimeout(resolve, 0));
 import {
   Loader2,
   Clapperboard,
@@ -1693,39 +1725,87 @@ export default function App() {
     }
   };
 
+  // Incremental O(1) dedupe index for fast 100k+ streaming scans (prevents O(N^2) Map rebuilds!)
+  const scanDedupeKeySetRef = useRef<Set<string> | null>(null);
+  const scanDedupeBaseLenRef = useRef<number>(-1);
+
   const appendScannedVideos = (newVids: VideoFile[], deferUiCommit: boolean = false) => {
-    const uniqueVideos = new Map<string, VideoFile>();
-    
-    // V22.4 Calibration: Multiple videos can have identical playback times (multi-cam angles, re-encoded files).
-    // Files are only deduped if they are the exact same file (matching non-empty path, or exact file reference/id).
-    const addVideo = (v: VideoFile) => {
-      const key = v.absolutePath
-        ? `abs_${v.absolutePath.toLowerCase()}`
-        : (v.relativePath ? `rel_${v.relativePath.toLowerCase()}_${v.size}_${v.lastModified}` : `id_${v.id}`);
-      if (!uniqueVideos.has(key)) {
-        uniqueVideos.set(key, v);
+    // Fast incremental path during deferred streaming scans: O(newVids.length) instead of O(N)!
+    if (deferUiCommit && newVids.length > 0) {
+      let keySet = scanDedupeKeySetRef.current;
+      const curList = videosRef.current;
+      if (!keySet || scanDedupeBaseLenRef.current !== curList.length) {
+        keySet = new Set<string>();
+        for (let i = 0; i < curList.length; i++) {
+          keySet.add(getVideoDedupeKey(curList[i]));
+        }
+        scanDedupeKeySetRef.current = keySet;
       }
-    };
-
-    videosRef.current.forEach(addVideo);
-    newVids.forEach(addVideo);
-
-    if (deferUiCommit) {
-      const merged = Array.from(uniqueVideos.values());
-      videosRef.current = merged;
-      return merged;
+      for (let i = 0; i < newVids.length; i++) {
+        const v = newVids[i];
+        const key = getVideoDedupeKey(v);
+        if (!keySet.has(key)) {
+          keySet.add(key);
+          curList.push(v);
+        }
+      }
+      scanDedupeBaseLenRef.current = curList.length;
+      return curList;
     }
-    
-    const combined = Array.from(uniqueVideos.values()).sort((a, b) => {
-      if (a.startTime !== b.startTime) return a.startTime - b.startTime;
-      const pathA = a.absolutePath || a.relativePath || a.name;
-      const pathB = b.absolutePath || b.relativePath || b.name;
-      if (pathA !== pathB) return pathA.localeCompare(pathB);
-      return a.id.localeCompare(b.id);
-    });
+
+    // Full finalize / commit path: dedupe once, fast-sort (no localeCompare), commit once
+    scanDedupeKeySetRef.current = null;
+    scanDedupeBaseLenRef.current = -1;
+
+    const curList = videosRef.current;
+    let combined: VideoFile[];
+    if (newVids.length === 0) {
+      // Deduplicate only if needed while keeping existing list compact
+      const seen = new Set<string>();
+      combined = [];
+      for (let i = 0; i < curList.length; i++) {
+        const v = curList[i];
+        const key = getVideoDedupeKey(v);
+        if (!seen.has(key)) {
+          seen.add(key);
+          combined.push(v);
+        }
+      }
+    } else {
+      const seen = new Set<string>();
+      combined = [];
+      for (let i = 0; i < curList.length; i++) {
+        const v = curList[i];
+        const key = getVideoDedupeKey(v);
+        if (!seen.has(key)) {
+          seen.add(key);
+          combined.push(v);
+        }
+      }
+      for (let i = 0; i < newVids.length; i++) {
+        const v = newVids[i];
+        const key = getVideoDedupeKey(v);
+        if (!seen.has(key)) {
+          seen.add(key);
+          combined.push(v);
+        }
+      }
+    }
+
+    // Only sort if not already sorted
+    let isSorted = true;
+    for (let i = 1; i < combined.length; i++) {
+      if (fastCompareVideos(combined[i - 1], combined[i]) > 0) {
+        isSorted = false;
+        break;
+      }
+    }
+    if (!isSorted) {
+      combined.sort(fastCompareVideos);
+    }
 
     checkTimeCalibrationNeeded(combined);
-    
+
     videosRef.current = combined;
     setVideos(combined);
     return combined;
@@ -3529,6 +3609,8 @@ export default function App() {
 
     // Clear previous videos ONLY IF switching to a completely different album
     if (!isSameAlbum) {
+      scanDedupeKeySetRef.current = null;
+      scanDedupeBaseLenRef.current = -1;
       setVideos([]);
       videosRef.current = [];
       setTimeRange(null);
@@ -3537,7 +3619,7 @@ export default function App() {
     // Check if we have this album cached
     const hasCache = albumVideosCacheRef.current[album.id] && albumVideosCacheRef.current[album.id].length > 0;
     const cached = hasCache ? albumVideosCacheRef.current[album.id] : [];
-    setLiveScannedMedia(hasCache ? [...cached] : []);
+    setLiveScannedMedia(hasCache ? sampleMediaForScanModal(cached, 600) : []);
 
     const hasPhotosInCache = cached.some((v) => v.file.name.match(/\.(jpg|jpeg|png|heic|gif)$/i));
     const hasVideosInCache = cached.some((v) => !v.file.name.match(/\.(jpg|jpeg|png|heic|gif)$/i));
@@ -3635,7 +3717,7 @@ export default function App() {
       setScanningStatusText("Looking up folder handles...");
     }
 
-    const newFilesFound: File[] = [];
+    let newFilesFoundCount = 0;
     const problems: string[] = [];
     const existingPaths = new Set(cached.map(v => (v.absolutePath || v.file.webkitRelativePath || v.file.name).toLowerCase()));
     isFastBackgroundScanRef.current = false;
@@ -3715,12 +3797,18 @@ export default function App() {
       if (indexed.length > 0) {
         // Defer full React array sorts/commits until either periodic background tick (2.4s) or scan completion
         const now = Date.now();
-        const shouldCommitLive = isFastBackgroundScanRef.current && !ThumbnailPrioritization.isPlaying && !isUiBusy() && (now - lastMinimizedVideoCommitTime >= 2400);
+        const isLargeAlbum = videosRef.current.length >= 6000;
+        const shouldCommitLive =
+          !isLargeAlbum &&
+          isFastBackgroundScanRef.current &&
+          !ThumbnailPrioritization.isPlaying &&
+          !isUiBusy() &&
+          now - lastMinimizedVideoCommitTime >= 2400;
         appendScannedVideos(indexed, !shouldCommitLive);
-        const liveUiIntervalMs = isFastBackgroundScanRef.current ? 1500 : 350;
+        const liveUiIntervalMs = isFastBackgroundScanRef.current ? 1500 : (isLargeAlbum ? 650 : 350);
         if (!ThumbnailPrioritization.isPlaying && (now - lastLiveTimelineUiTime >= liveUiIntervalMs || lastLiveTimelineUiTime === 0)) {
           lastLiveTimelineUiTime = now;
-          setLiveScannedMedia([...videosRef.current]);
+          setLiveScannedMedia(sampleMediaForScanModal(videosRef.current, 600));
         }
         if (shouldCommitLive && videosRef.current.length > 0) {
           lastMinimizedVideoCommitTime = now;
@@ -3768,34 +3856,48 @@ export default function App() {
         if (thisScanId !== currentAlbumScanIdRef.current) return false;
 
         const nativeFiles = nativeEntries.map(createNativeFileProxy);
-        newFilesFound.push(...nativeFiles);
+        newFilesFoundCount += nativeFiles.length;
 
-        const BATCH_SIZE = 200;
+        const BATCH_SIZE = 400;
+        let lastNativeUiFlush = 0;
+        let lastYieldAt = Date.now();
         for (let b = 0; b < nativeFiles.length; b += BATCH_SIZE) {
           if (cancelScanRef.current || thisScanId !== currentAlbumScanIdRef.current) break;
           const batch = nativeFiles.slice(b, b + BATCH_SIZE);
-          for (const f of batch) {
+          for (let fi = 0; fi < batch.length; fi++) {
+            const f = batch[fi];
             totalFilesAcc += 1;
             if (isPhoto(f)) totalPhotosAcc += 1;
             else totalVideosAcc += 1;
             totalBytesAcc += f.size || 0;
           }
-          setScannedFilesCount(totalFilesAcc);
-          setScannedVideosCount(totalVideosAcc);
-          setScannedPhotosCount(totalPhotosAcc);
-          setScannedBytesCount(totalBytesAcc);
-          updateProgress(batch[batch.length - 1]?.name);
 
-          const elapsed = Math.max(0.1, (Date.now() - scanStartTimestamp) / 1000);
-          pushTelemetrySample(
-            elapsed,
-            totalFilesAcc,
-            totalBytesAcc,
-            Math.round((totalFilesAcc / elapsed) * 10) / 10,
-            Math.round(totalBytesAcc / elapsed),
-          );
+          const nowFlush = Date.now();
+          if (nowFlush - lastNativeUiFlush >= 100 || b + BATCH_SIZE >= nativeFiles.length) {
+            lastNativeUiFlush = nowFlush;
+            setScannedFilesCount(totalFilesAcc);
+            setScannedVideosCount(totalVideosAcc);
+            setScannedPhotosCount(totalPhotosAcc);
+            setScannedBytesCount(totalBytesAcc);
+            updateProgress(batch[batch.length - 1]?.name);
+
+            const elapsed = Math.max(0.1, (nowFlush - scanStartTimestamp) / 1000);
+            pushTelemetrySample(
+              elapsed,
+              totalFilesAcc,
+              totalBytesAcc,
+              Math.round((totalFilesAcc / elapsed) * 10) / 10,
+              Math.round(totalBytesAcc / elapsed),
+            );
+          }
 
           await handleStreamBatch(batch);
+
+          // Always yield periodically so Auto Close, Cancel, and graph hover remain 100% instant
+          if (Date.now() - lastYieldAt >= 12) {
+            await yieldToEventLoop();
+            lastYieldAt = Date.now();
+          }
         }
         completedFoldersAcc = cleanedDirs.length;
         setScannedFoldersCount(completedFoldersAcc);
@@ -3951,16 +4053,17 @@ export default function App() {
             openAlbumWatchdogRef.current = null;
           }
         }
-        newFilesFound.push(...found);
+        newFilesFoundCount += found.length;
         completedFoldersAcc++;
         setScannedFoldersCount(completedFoldersAcc);
         updateProgress();
+        await yieldToEventLoop();
       }
     }
 
     if (thisScanId !== currentAlbumScanIdRef.current) return false;
 
-    if (!nativeDesktop && scanAccessErrors.length > 0 && newFilesFound.length === 0 && !hasCache) {
+    if (!nativeDesktop && scanAccessErrors.length > 0 && newFilesFoundCount === 0 && !hasCache) {
       const authFailureEntries = scanAccessErrors.filter(
         ({ err }) =>
           !err ||
@@ -4028,33 +4131,45 @@ export default function App() {
 
     if (thisScanId !== currentAlbumScanIdRef.current) return false;
 
+    // Yield to browser before heavy finalize so 100% COMPLETE paints immediately and clicks respond
+    await yieldToEventLoop();
+
     // Sort and commit all accumulated scanned videos once at completion and persist metadata cache
-    saveMetadataCache(true);
     if (videosRef.current.length > 0) {
       const finalized = appendScannedVideos([]);
-      setLiveScannedMedia(finalized);
+      setLiveScannedMedia(sampleMediaForScanModal(finalized, 600));
     } else {
       setLiveScannedMedia([]);
     }
 
-    // Recalculate matching videos for this Album and build full timeline covering all years
-    const albumVids = videosRef.current.filter((v) => {
-      const isPic = v.file.name.match(/\.(jpg|jpeg|png|heic|gif)$/i);
-      if (isPic && !albumIncludePhotos) return false;
-      if (!isPic && !albumIncludeVideos) return false;
+    // Defer metadata cache persistence off the critical finalize path so player opens instantly
+    window.setTimeout(() => {
+      try {
+        saveMetadataCache(false);
+      } catch {}
+    }, 800);
 
-      return album.directories.some((dir) => doesMediaMatchAlbumEntry(v, dir));
-    });
+    // Recalculate matching videos for this Album and build full timeline covering all years
+    // (videosRef.current is already sorted ascending by startTime from appendScannedVideos)
+    let minTime = Infinity;
+    let maxTime = -Infinity;
+    let matchedCount = 0;
+    const allCur = videosRef.current;
+    for (let i = 0; i < allCur.length; i++) {
+      const v = allCur[i];
+      const isPic = FAST_PHOTO_EXT_RE.test(v.file.name);
+      if (isPic && !albumIncludePhotos) continue;
+      if (!isPic && !albumIncludeVideos) continue;
+      if (!album.directories.some((dir) => doesMediaMatchAlbumEntry(v, dir))) continue;
+      matchedCount += 1;
+      if (v.startTime < minTime) minTime = v.startTime;
+      const endMs = v.startTime + getMediaDurationMs(v);
+      if (endMs > maxTime) maxTime = endMs;
+    }
 
     const userEnteredPlayerEarly = isFastBackgroundScanRef.current;
 
-    if (albumVids.length > 0) {
-      const sorted = [...albumVids].sort((a, b) => a.startTime - b.startTime);
-      const minTime = sorted[0].startTime;
-      const maxTime =
-        sorted[sorted.length - 1].startTime +
-        getMediaDurationMs(sorted[sorted.length - 1]);
-
+    if (matchedCount > 0 && isFinite(minTime) && isFinite(maxTime)) {
       let targetStart = minTime;
       let targetEnd = maxTime;
 
@@ -4079,8 +4194,8 @@ export default function App() {
       setTimeRange(null); // No videos currently loaded, player will show idle
     }
 
-    // Save to LRU cache (maintaining at least 3 albums loaded in background)
-    cacheAlbumLru(album.id, [...videosRef.current]);
+    // Save to LRU cache (reuse sorted reference instead of cloning 114k+ array!)
+    cacheAlbumLru(album.id, videosRef.current);
 
     // NOW open up the player view once all folders are scanned, indexed, and timelines built
     isScanningDirsRef.current = false;
@@ -5960,13 +6075,11 @@ export default function App() {
     loopProgress: number;
   } | null>(null);
 
-  // All videos in active album scope (including excluded ones so List View can show them and toggle exclude back on)
+  // All videos in active album scope (single-pass filter, zero redundant copies for 100k+ albums)
   const allAlbumVideos = useMemo(() => {
-    let list = videos;
-
     // When isolated Flag Playback is active, preserve all stitched flag segments (photos & videos) intact
     if (activeFlagPlayback) {
-      return list;
+      return videos;
     }
 
     const currentIncludePhotos = activeAlbum
@@ -5980,41 +6093,84 @@ export default function App() {
         : true
       : includeVideos;
 
-    list = list.filter((v) => {
-      const isPic = v.file.name.match(/\.(jpg|jpeg|png|heic|gif)$/i);
-      if (isPic) return currentIncludePhotos;
-      return currentIncludeVideos;
-    });
+    const dirs = activeAlbum?.directories || [];
+    const checkDir = Boolean(activeAlbum && !isMobileView && dirs.length > 0);
+    const checkMobile = Boolean(activeAlbum && isMobileView);
+    const targetAlbumId = activeAlbum?.id;
 
-    if (activeAlbum) {
-      if (isMobileView) {
-        list = list.filter((v) => (v as any).albumId === activeAlbum.id);
-      } else {
-        list = list.filter((v) =>
-          activeAlbum.directories.some((dir) => doesMediaMatchAlbumEntry(v, dir))
-        );
+    // Fast single pass: skip allocating a new array if every item matches
+    let out: VideoFile[] | null = null;
+    for (let i = 0; i < videos.length; i++) {
+      const v = videos[i];
+      const isPic = FAST_PHOTO_EXT_RE.test(v.file.name);
+      let keep = isPic ? currentIncludePhotos : currentIncludeVideos;
+      if (keep && checkMobile) {
+        keep = (v as any).albumId === targetAlbumId;
+      } else if (keep && checkDir) {
+        let matched = false;
+        for (let d = 0; d < dirs.length; d++) {
+          if (doesMediaMatchAlbumEntry(v, dirs[d])) {
+            matched = true;
+            break;
+          }
+        }
+        keep = matched;
+      }
+      if (!keep) {
+        if (out === null) {
+          out = videos.slice(0, i);
+        }
+      } else if (out !== null) {
+        out.push(v);
       }
     }
 
-    return list;
+    return out === null ? videos : out;
   }, [videos, activeAlbum, includePhotos, includeVideos, isMobileView, activeFlagPlayback]);
 
   // All loaded media (videos + any scanned photos) in active album scope for Thumbnail Grid browsing
   const allAlbumMediaForThumbnails = useMemo(() => {
     if (!activeAlbum) return videos;
-    if (isMobileView) {
-      return videos.filter((v) => (v as any).albumId === activeAlbum.id);
+    const dirs = activeAlbum.directories;
+    const targetAlbumId = activeAlbum.id;
+    let out: VideoFile[] | null = null;
+    for (let i = 0; i < videos.length; i++) {
+      const v = videos[i];
+      let keep = true;
+      if (isMobileView) {
+        keep = (v as any).albumId === targetAlbumId;
+      } else {
+        keep = false;
+        for (let d = 0; d < dirs.length; d++) {
+          if (doesMediaMatchAlbumEntry(v, dirs[d])) {
+            keep = true;
+            break;
+          }
+        }
+      }
+      if (!keep) {
+        if (out === null) out = videos.slice(0, i);
+      } else if (out !== null) {
+        out.push(v);
+      }
     }
-    return videos.filter((v) =>
-      activeAlbum.directories.some((dir) => doesMediaMatchAlbumEntry(v, dir))
-    );
+    return out === null ? videos : out;
   }, [videos, activeAlbum, isMobileView]);
 
   const isEntireAlbumRange = useMemo(() => {
     if (!timeRange || allAlbumMediaForThumbnails.length === 0) return true;
+    const arr = allAlbumMediaForThumbnails;
+    // Fast O(1) bounds check when sorted ascending by startTime (typical for 100k+ albums)
+    const first = arr[0];
+    const last = arr[arr.length - 1];
+    if (arr.length > 2000 && first.startTime <= last.startTime) {
+      const end = last.startTime + (last.duration ? last.duration * 1000 : 2000);
+      return timeRange.start <= first.startTime && timeRange.end >= end;
+    }
     let min = Infinity;
     let max = -Infinity;
-    for (const v of allAlbumMediaForThumbnails) {
+    for (let i = 0; i < arr.length; i++) {
+      const v = arr[i];
       if (v.excluded) continue;
       if (v.startTime < min) min = v.startTime;
       const end = v.startTime + (v.duration ? v.duration * 1000 : 2000);
@@ -6024,9 +6180,18 @@ export default function App() {
     return timeRange.start <= min && timeRange.end >= max;
   }, [timeRange, allAlbumMediaForThumbnails]);
 
-  // Player view videos (Footage Scrub): excludes videos where v.excluded === true
+  // Player view videos (Footage Scrub): excludes videos where v.excluded === true without copying when none excluded
   const unfilteredActiveVideos = useMemo(() => {
-    return allAlbumVideos.filter((v) => !v.excluded);
+    let out: VideoFile[] | null = null;
+    for (let i = 0; i < allAlbumVideos.length; i++) {
+      const v = allAlbumVideos[i];
+      if (v.excluded) {
+        if (out === null) out = allAlbumVideos.slice(0, i);
+      } else if (out !== null) {
+        out.push(v);
+      }
+    }
+    return out === null ? allAlbumVideos : out;
   }, [allAlbumVideos]);
 
   const perfInspectorSnapshotRef = useRef({

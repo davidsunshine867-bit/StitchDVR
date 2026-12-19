@@ -1547,6 +1547,7 @@ export function computeCalculatedGpsForItem(
   allItems: GpsMediaItemLike[],
   settings: CalculatedGpsSettings,
   getRealGps?: (item: GpsMediaItemLike) => GpsCoordinates | null,
+  alreadySorted: boolean = false,
 ): CalculatedGpsMatch | null {
   if (!target || !settings.enabled || allItems.length === 0) return null;
   const resolveGps = getRealGps || ((item: GpsMediaItemLike) => normalizeGpsInput(item.gps));
@@ -1560,9 +1561,36 @@ export function computeCalculatedGpsForItem(
   const targetFolder = getItemFolderPath(target);
   const targetSegs = getFolderPathSegments(targetFolder);
 
+  let startIdx = 0;
+  let endIdx = allItems.length;
+
+  // Binary search when list is sorted by timestamp (instant even for 100k+ items!)
+  if (alreadySorted && allItems.length > 256) {
+    const minT = targetTime - maxTimeDiffMs;
+    const maxT = targetTime + maxTimeDiffMs;
+    let lo = 0;
+    let hi = allItems.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (getItemTimestampMs(allItems[mid]) < minT) lo = mid + 1;
+      else hi = mid;
+    }
+    startIdx = lo;
+
+    lo = startIdx;
+    hi = allItems.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (getItemTimestampMs(allItems[mid]) <= maxT) lo = mid + 1;
+      else hi = mid;
+    }
+    endIdx = lo;
+  }
+
   let best: { item: GpsMediaItemLike; coords: GpsCoordinates; folder: string; steps: number; dt: number } | null = null;
 
-  for (const item of allItems) {
+  for (let i = startIdx; i < endIdx; i++) {
+    const item = allItems[i];
     if (item.id === target.id) continue;
     const t = getItemTimestampMs(item);
     if (!t || t <= 0) continue;

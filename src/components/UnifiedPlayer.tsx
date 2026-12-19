@@ -617,24 +617,51 @@ export default function UnifiedPlayer({
   }, [pictureDuration]);
 
   const sortedVideos = useMemo(() => {
-    const sorted = [...videos].sort((a, b) => {
-      if (a.startTime !== b.startTime) {
-        return a.startTime - b.startTime;
-      }
-      const pathA = a.absolutePath || a.relativePath || a.name;
-      const pathB = b.absolutePath || b.relativePath || b.name;
-      if (pathA !== pathB) return pathA.localeCompare(pathB);
-      return a.id.localeCompare(b.id);
-    });
+    const len = videos.length;
+    if (len === 0) return videos;
 
-    // V22.4d3 Calibration: Preserve true calibrated startTime for all videos without artificial mutation.
-    return sorted.map((v) => {
+    // Fast single-pass sorted check (App.tsx already sorts ascending by startTime)
+    let alreadySorted = true;
+    for (let i = 1; i < len; i++) {
+      const a = videos[i - 1];
+      const b = videos[i];
+      if (a.startTime > b.startTime) {
+        alreadySorted = false;
+        break;
+      }
+      if (a.startTime === b.startTime) {
+        const pathA = a.absolutePath || a.relativePath || a.name;
+        const pathB = b.absolutePath || b.relativePath || b.name;
+        if (pathA > pathB || (pathA === pathB && a.id > b.id)) {
+          alreadySorted = false;
+          break;
+        }
+      }
+    }
+
+    const base = alreadySorted
+      ? videos
+      : [...videos].sort((a, b) => {
+          if (a.startTime !== b.startTime) return a.startTime - b.startTime;
+          const pathA = a.absolutePath || a.relativePath || a.name;
+          const pathB = b.absolutePath || b.relativePath || b.name;
+          if (pathA !== pathB) return pathA < pathB ? -1 : 1;
+          return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+        });
+
+    // Only allocate a copied array/objects when at least one duration actually differs
+    let out: VideoFile[] | null = null;
+    for (let i = 0; i < base.length; i++) {
+      const v = base[i];
       const effDuration = getEffectiveDurationSec(v);
-      return {
-        ...v,
-        duration: effDuration
-      };
-    });
+      if (effDuration !== v.duration) {
+        if (out === null) out = base.slice(0, i);
+        out.push({ ...v, duration: effDuration });
+      } else if (out !== null) {
+        out.push(v);
+      }
+    }
+    return out === null ? base : out;
   }, [videos, getEffectiveDurationSec]);
 
   const sortedVideosById = useMemo(() => {
@@ -962,22 +989,36 @@ export default function UnifiedPlayer({
     }
   };
 
-  // Calculate continuous timeline map with O(1) id lookup
+  // Calculate continuous timeline map with lightweight entries & O(1) id lookup
+  // (avoids spreading all 25+ VideoFile fields 100k+ times!)
   const continuousMap = useMemo(() => {
     let accumulated = 0;
-    const blockById = new Map<string, (typeof sortedVideos)[number] & { contigStart: number; contigEnd: number }>();
-    const blocks = sortedVideos.map((v) => {
+    const len = sortedVideos.length;
+    const blocks = new Array<VideoFile & { contigStart: number; contigEnd: number; originalVideo?: VideoFile }>(len);
+    const blockById = new Map<string, VideoFile & { contigStart: number; contigEnd: number; originalVideo?: VideoFile }>();
+    for (let i = 0; i < len; i++) {
+      const v = sortedVideos[i];
       const start = accumulated;
       const durationMsLocal = v.duration * 1000;
       accumulated += durationMsLocal;
       const block = {
-        ...v,
+        id: v.id,
+        file: v.file,
+        name: v.name,
+        size: v.size,
+        lastModified: v.lastModified,
+        startTime: v.startTime,
+        duration: v.duration,
+        fps: v.fps,
+        excluded: v.excluded,
+        rotation: v.rotation,
         contigStart: start,
         contigEnd: accumulated,
-      };
+        originalVideo: v,
+      } as VideoFile & { contigStart: number; contigEnd: number; originalVideo?: VideoFile };
+      blocks[i] = block;
       if (v.id) blockById.set(v.id, block);
-      return block;
-    });
+    }
     return { blocks, blockById, totalContig: accumulated };
   }, [sortedVideos]);
 
@@ -2728,95 +2769,126 @@ export default function UnifiedPlayer({
   };
 
   const renderableGlobalBlocks = useMemo(() => {
-    if (!durationMs || durationMs === 0) return [];
+    if (!durationMs || durationMs === 0 || sortedVideos.length === 0) return [];
 
     const gw = Math.max(globalWidth || 600, 100);
-    const maxBlocks = thumbnailLimit;
+    // Cap total rendered scrub blocks for silky 60fps even on 100k+ item databases
+    const maxBlocks = Math.min(thumbnailLimit, 240);
     const baseMinPct = (minScrubThumbnailSize / gw) * 100;
     const adaptiveMinPct = Math.max(baseMinPct, (1 / maxBlocks) * 100);
 
+    const sorted = sortedVideos;
+    const len = sorted.length;
+
+    // Binary search lower bound for visible range [timeRangeStart, timeRangeEnd]
+    let startIdx = 0;
+    if (len > 256) {
+      let lo = 0;
+      let hi = len;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        const mv = sorted[mid];
+        if (mv.startTime + mv.duration * 1000 < timeRangeStart) lo = mid + 1;
+        else hi = mid;
+      }
+      startIdx = Math.max(0, lo - 1);
+    }
+
     const renderBlocks: any[] = [];
     let currentCluster: any = null;
+    const MAX_CLUSTER_SAMPLES = 8;
 
-    const sorted = sortedVideos;
+    const finalizeClusterMid = (cluster: any) => {
+      // O(1) midpoint pick using sampled representatives (never loops 10k+ items!)
+      const arr = cluster._midArr as VideoFile[];
+      if (arr && arr.length > 0) {
+        const rep = arr[Math.floor(arr.length / 2)];
+        cluster.id = rep.id;
+        cluster.file = rep.file;
+        cluster.originalId = rep.id;
+        cluster.originalVideo = rep;
+        // Keep only capped samples on clusterVideos for memory safety
+        if (cluster.clusterVideos.length > MAX_CLUSTER_SAMPLES) {
+          cluster.clusterVideos = cluster.clusterVideos.slice(0, MAX_CLUSTER_SAMPLES);
+        }
+        delete cluster._midArr;
+      }
+    };
 
-    for (let i = 0; i < sorted.length; i++) {
+    for (let i = startIdx; i < len; i++) {
       const v = sorted[i];
+      if (v.startTime > timeRangeEnd) break;
       const startPct = ((v.startTime - timeRangeStart) / durationMs) * 100;
       const widthPct = ((v.duration * 1000) / durationMs) * 100;
 
-      if (startPct > 100 || startPct + widthPct < 0) continue; // Out of bounds entirely
+      if (startPct > 100 || startPct + widthPct < 0) continue;
 
       if (widthPct < adaptiveMinPct) {
         if (!currentCluster) {
           currentCluster = {
-            ...v,
+            id: v.id,
+            originalId: v.id,
+            originalVideo: v,
+            file: v.file,
+            name: v.name,
+            startTime: v.startTime,
+            duration: v.duration,
             startPct,
             widthPct,
             clusterCount: 1,
             clusterVideos: [v],
+            _midArr: [v],
           };
           renderBlocks.push(currentCluster);
         } else {
-          // Extend cluster end
           const clusterEndPct = Math.max(
             currentCluster.startPct + currentCluster.widthPct,
             startPct + widthPct,
           );
           currentCluster.widthPct = clusterEndPct - currentCluster.startPct;
           currentCluster.clusterCount += 1;
-          currentCluster.clusterVideos.push(v);
+          if (currentCluster.clusterVideos.length < MAX_CLUSTER_SAMPLES) {
+            currentCluster.clusterVideos.push(v);
+          }
+          // Track midpoint cheaply via power-of-2 reservoir stride (max 9 samples kept)
+          const c = currentCluster.clusterCount;
+          if (c <= 9 || (c & (c - 1)) === 0) {
+            currentCluster._midArr.push(v);
+          }
 
           if (currentCluster.widthPct >= adaptiveMinPct) {
-            // midpoint in global percentages
-            const midpointPct =
-              currentCluster.startPct + currentCluster.widthPct / 2;
-            let closest = currentCluster.clusterVideos[0];
-            let minDiff = Infinity;
-            for (const cv of currentCluster.clusterVideos) {
-              const cvStartPct =
-                ((cv.startTime - timeRangeStart) / durationMs) * 100;
-              const cvWidthPct = ((cv.duration * 1000) / durationMs) * 100;
-              const cvMidPct = cvStartPct + cvWidthPct / 2;
-              const diff = Math.abs(cvMidPct - midpointPct);
-              if (diff < minDiff) {
-                minDiff = diff;
-                closest = cv;
-              }
-            }
-            currentCluster.id = closest.id;
-            currentCluster.file = closest.file;
+            finalizeClusterMid(currentCluster);
             currentCluster = null;
           }
         }
       } else {
-        currentCluster = null;
-        renderBlocks.push({ ...v, startPct, widthPct });
+        if (currentCluster) {
+          finalizeClusterMid(currentCluster);
+          currentCluster = null;
+        }
+        renderBlocks.push({
+          id: v.id,
+          originalId: v.id,
+          originalVideo: v,
+          file: v.file,
+          name: v.name,
+          startTime: v.startTime,
+          duration: v.duration,
+          startPct,
+          widthPct,
+        });
       }
     }
 
     if (currentCluster) {
-      const midpointPct = currentCluster.startPct + currentCluster.widthPct / 2;
-      let closest = currentCluster.clusterVideos[0];
-      let minDiff = Infinity;
-      for (const cv of currentCluster.clusterVideos) {
-        const cvStartPct = ((cv.startTime - timeRangeStart) / durationMs) * 100;
-        const cvWidthPct = ((cv.duration * 1000) / durationMs) * 100;
-        const cvMidPct = cvStartPct + cvWidthPct / 2;
-        const diff = Math.abs(cvMidPct - midpointPct);
-        if (diff < minDiff) {
-          minDiff = diff;
-          closest = cv;
-        }
-      }
-      currentCluster.id = closest.id;
-      currentCluster.file = closest.file;
+      finalizeClusterMid(currentCluster);
     }
 
     return renderBlocks;
   }, [
     sortedVideos,
     timeRangeStart,
+    timeRangeEnd,
     durationMs,
     minScrubThumbnailSize,
     globalWidth,
@@ -3075,8 +3147,9 @@ export default function UnifiedPlayer({
     if (!activeVideo || activeVideoGpsInfo.coords || !calcGpsSettings.enabled) {
       return null;
     }
-    const pool = allVideos && allVideos.length > 0
-      ? allVideos
+    const sortedPool = allVideosIndex.sorted;
+    const pool = sortedPool && sortedPool.length > 0
+      ? sortedPool
       : getActiveAlbumVideosForCalculatedGps();
     if (!pool || pool.length === 0) return null;
     return computeCalculatedGpsForItem(
@@ -3084,8 +3157,9 @@ export default function UnifiedPlayer({
       pool,
       calcGpsSettings,
       (item) => getEffectiveGpsCoords(item as VideoFile),
+      pool === sortedPool,
     );
-  }, [activeVideo, activeVideoGpsInfo.coords, calcGpsSettings, allVideos, activeVideoGpsProbeTick]);
+  }, [activeVideo, activeVideoGpsInfo.coords, calcGpsSettings, allVideosIndex.sorted, activeVideoGpsProbeTick]);
 
   const handleCopyGpsForMaps = useCallback((coords: GpsCoordinates, key: string) => {
     const str = formatGpsForGoogleMaps(coords);
@@ -4141,10 +4215,13 @@ export default function UnifiedPlayer({
   const speedSliderWrapperRef = useRef<HTMLDivElement>(null);
 
   const renderableContinuousBlocks = useMemo(() => {
-    // Determine the minPct based on minScrubThumbnailSize and globalWidth.
-    // Ensure we have a reasonable fallback if globalWidth is very small.
+    const allBlocks = continuousMap.blocks;
+    const totalLen = allBlocks.length;
+    if (totalLen === 0) return [];
+
     const gw = Math.max(globalWidth || 600, 100);
-    const maxBlocks = thumbnailLimit;
+    // Cap rendered scrub-bar DOM nodes so even 114k+ item albums scrub at a locked 60fps
+    const maxBlocks = Math.min(thumbnailLimit, 240);
     const baseMinPct = (minScrubThumbnailSize / gw) * 100;
     const adaptiveMinPct = Math.max(baseMinPct, (1 / maxBlocks) * 100);
 
@@ -4154,66 +4231,89 @@ export default function UnifiedPlayer({
     const viewContigEnd = viewContigStart + viewContigSpan;
     const rowSpan = Math.max(1, viewContigSpan / Math.max(1, footageScrubRows));
 
-    // Only process blocks that intersect the visible range
-    const visibleBlocks = continuousMap.blocks.filter(
-      (b) => b.contigEnd > viewContigStart && b.contigStart < viewContigEnd
-    );
+    // Binary search for visible range [startIdx, endIdx) instead of .filter() over 114k items!
+    let startIdx = 0;
+    if (isZoomed && totalLen > 128) {
+      let lo = 0;
+      let hi = totalLen;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (allBlocks[mid].contigEnd <= viewContigStart) lo = mid + 1;
+        else hi = mid;
+      }
+      startIdx = lo;
+    }
 
     const renderBlocks: any[] = [];
     let currentCluster: any = null;
+    const MAX_CLUSTER_SAMPLES = 8;
 
-    for (let i = 0; i < visibleBlocks.length; i++) {
-      const v = visibleBlocks[i];
-      const vVisStart = Math.max(v.contigStart, viewContigStart);
-      const vVisEnd = Math.min(v.contigEnd, viewContigEnd);
-      const vVisSpan = Math.max(0, vVisEnd - vVisStart);
+    const finalizeClusterMid = (cluster: any) => {
+      // Pick midpoint cheaply from bounded samples in O(1) time (never loops 10k+ items!)
+      const midIdx = Math.min(
+        cluster._endIdx,
+        Math.floor((cluster._startIdx + cluster._endIdx) / 2),
+      );
+      const closest = allBlocks[midIdx] || cluster.originalVideo;
+      if (closest) {
+        cluster.id = closest.id;
+        cluster.file = closest.file;
+        cluster.originalId = closest.id;
+        cluster.originalVideo = closest.originalVideo || closest;
+      }
+      delete cluster._startIdx;
+      delete cluster._endIdx;
+    };
+
+    for (let i = startIdx; i < totalLen; i++) {
+      const v = allBlocks[i];
+      if (v.contigStart >= viewContigEnd) break;
+      if (v.contigEnd <= viewContigStart) continue;
+
+      const vVisStart = v.contigStart > viewContigStart ? v.contigStart : viewContigStart;
+      const vVisEnd = v.contigEnd < viewContigEnd ? v.contigEnd : viewContigEnd;
+      const vVisSpan = vVisEnd > vVisStart ? vVisEnd - vVisStart : 0;
       const widthPct = (vVisSpan / rowSpan) * 100;
 
       if (widthPct < adaptiveMinPct) {
         if (!currentCluster) {
           currentCluster = {
-            ...v,
+            id: v.id,
+            file: v.file,
+            name: v.name,
+            startTime: v.startTime,
+            duration: v.duration,
+            contigStart: v.contigStart,
+            contigEnd: v.contigEnd,
             isCluster: true,
             clusterCount: 1,
             originalId: v.id,
-            clusterVideos: [v],
+            originalVideo: v.originalVideo || v,
+            clusterVideos: [v.originalVideo || v],
+            _startIdx: i,
+            _endIdx: i,
           };
           renderBlocks.push(currentCluster);
         } else {
           currentCluster.contigEnd = v.contigEnd;
           currentCluster.clusterCount += 1;
-          currentCluster.clusterVideos.push(v);
+          currentCluster._endIdx = i;
+          if (currentCluster.clusterVideos.length < MAX_CLUSTER_SAMPLES) {
+            currentCluster.clusterVideos.push(v.originalVideo || v);
+          }
 
-          // Ensure the width of the cluster eventually breaches adaptiveMinPct so it stops clustering
           const clusterWidthPct =
             ((currentCluster.contigEnd - currentCluster.contigStart) / rowSpan) * 100;
           if (clusterWidthPct >= adaptiveMinPct) {
-            // Calculate the midpoint of the cluster
-            const midpointContigTime =
-              currentCluster.contigStart +
-              (currentCluster.contigEnd - currentCluster.contigStart) / 2;
-            // Find the video that contains or is closest to this midpoint
-            let closest = currentCluster.clusterVideos[0];
-            let minDiff = Infinity;
-            for (const cv of currentCluster.clusterVideos) {
-              const mid = cv.contigStart + (cv.contigEnd - cv.contigStart) / 2;
-              const diff = Math.abs(mid - midpointContigTime);
-              if (diff < minDiff) {
-                minDiff = diff;
-                closest = cv;
-              }
-            }
-            // Override the cluster's representation to be the midpoint video
-            currentCluster.id = closest.id;
-            currentCluster.file = closest.file;
-            currentCluster.originalId = closest.id;
-            currentCluster.originalVideo = closest;
+            finalizeClusterMid(currentCluster);
             currentCluster = null;
           }
         }
       } else if (isZoomed && widthPct > 1.8 * adaptiveMinPct && v.file) {
-        // In Zoom mode: if a single video occupies multiple thumbnail slots in width, divide its visible portion into distinct thumbnail slices
-        currentCluster = null;
+        if (currentCluster) {
+          finalizeClusterMid(currentCluster);
+          currentCluster = null;
+        }
         const numSlices = Math.min(
           maxBlocks,
           Math.max(2, Math.floor(widthPct / adaptiveMinPct))
@@ -4227,10 +4327,11 @@ export default function UnifiedPlayer({
           const sliceId = `${v.id}_zoom_${Math.round(sliceStartContig)}_${Math.round(sliceEndContig)}`;
 
           renderBlocks.push({
-            ...v,
             id: sliceId,
+            file: v.file,
+            name: v.name,
             originalId: v.id,
-            originalVideo: v,
+            originalVideo: v.originalVideo || v,
             isSlice: true,
             sliceIndex: sIdx,
             totalSlices: numSlices,
@@ -4242,30 +4343,16 @@ export default function UnifiedPlayer({
           });
         }
       } else {
-        currentCluster = null;
+        if (currentCluster) {
+          finalizeClusterMid(currentCluster);
+          currentCluster = null;
+        }
         renderBlocks.push(v);
       }
     }
 
-    // In case the last cluster never breached adaptiveMinPct, assign its midpoint representation too
     if (currentCluster) {
-      const midpointContigTime =
-        currentCluster.contigStart +
-        (currentCluster.contigEnd - currentCluster.contigStart) / 2;
-      let closest = currentCluster.clusterVideos[0];
-      let minDiff = Infinity;
-      for (const cv of currentCluster.clusterVideos) {
-        const mid = cv.contigStart + (cv.contigEnd - cv.contigStart) / 2;
-        const diff = Math.abs(mid - midpointContigTime);
-        if (diff < minDiff) {
-          minDiff = diff;
-          closest = cv;
-        }
-      }
-      currentCluster.id = closest.id;
-      currentCluster.file = closest.file;
-      currentCluster.originalId = closest.id;
-      currentCluster.originalVideo = closest;
+      finalizeClusterMid(currentCluster);
     }
 
     return renderBlocks;
@@ -7715,16 +7802,16 @@ export default function UnifiedPlayer({
     };
   }, [activeVideo?.id, isActive, coreTimelineConstruction, isPlaying, isAnyFullscreen, perfSettings.prioritizeFullscreenPlayback, scrubBarMode, compactScrubSource, isPlayerLocked, resolveVideoFile]);
 
-  // Sync cached thumbnails/filmstrips only when the video list changes (never on clip boundary switches)
+  // Sync cached thumbnails/filmstrips by iterating the small caches directly
+  // (avoids scanning 114k+ video entries on every videos change!)
   useEffect(() => {
     const initialThumbs: Record<string, string> = {};
     const initialFilmstrips: Record<string, string> = {};
-    for (let i = 0; i < videos.length; i++) {
-      const v = videos[i];
-      const t = thumbnailCache.get(v.id);
-      if (t && t !== "error" && t.length > 20) initialThumbs[v.id] = t;
-      const f = filmstripCache.get(v.id);
-      if (f && f !== "error" && f.length > 20) initialFilmstrips[v.id] = f;
+    for (const [k, t] of thumbnailCache.entries()) {
+      if (t && t !== "error" && t.length > 20) initialThumbs[k] = t;
+    }
+    for (const [k, f] of filmstripCache.entries()) {
+      if (f && f !== "error" && f.length > 20) initialFilmstrips[k] = f;
     }
     const blocks = renderableContinuousBlocksRef.current || [];
     for (let i = 0; i < blocks.length; i++) {
@@ -7774,11 +7861,7 @@ export default function UnifiedPlayer({
         const blocks = renderableContinuousBlocksRef.current || [];
         for (let i = 0; i < blocks.length; i++) {
           const b = blocks[i];
-          if (
-            b.id === id ||
-            b.originalId === id ||
-            (b.clusterVideos && b.clusterVideos.some((cv: any) => cv.id === id))
-          ) {
+          if (b.id === id || b.originalId === id) {
             batch[b.id] = thumbVal;
           }
         }
@@ -7803,11 +7886,7 @@ export default function UnifiedPlayer({
           const blocks = renderableContinuousBlocksRef.current || [];
           for (let i = 0; i < blocks.length; i++) {
             const b = blocks[i];
-            if (
-              b.id === id ||
-              b.originalId === id ||
-              (b.clusterVideos && b.clusterVideos.some((cv: any) => cv.id === id))
-            ) {
+            if (b.id === id || b.originalId === id) {
               next[b.id] = u;
             }
           }
@@ -17700,10 +17779,9 @@ export default function UnifiedPlayer({
             const blocks = renderableContinuousBlocksRef.current || renderableContinuousBlocks;
             for (const b of blocks) {
               if (
-                b.id === id || 
-                b.originalId === id || 
-                (block && (b.id === block.id || b.originalId === block.originalId)) ||
-                (b.clusterVideos && b.clusterVideos.some((cv: any) => cv.id === id || (block && (cv.id === block.id || cv.id === block.originalId))))
+                b.id === id ||
+                b.originalId === id ||
+                (block && (b.id === block.id || b.originalId === block.originalId))
               ) {
                 next[b.id] = url;
                 thumbnailCache.set(b.id, url);
