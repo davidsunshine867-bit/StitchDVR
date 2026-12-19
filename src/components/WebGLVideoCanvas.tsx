@@ -1529,7 +1529,8 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
           const timeMoved =
             videoEl !== null &&
             Math.abs(videoEl.currentTime - lastVideoTimeRef.current) > 0.0005;
-          if (vfcStalled && timeMoved && now - lastFallbackUploadTs >= 100) {
+          const fallbackIntervalMs = videoEl !== null && videoEl.readyState <= 2 ? 400 : 100;
+          if (vfcStalled && timeMoved && now - lastFallbackUploadTs >= fallbackIntervalMs) {
             lastFallbackUploadTs = now;
             drawFrame.current(true, undefined, "raf-fallback");
             presenterStatsRef.current.rafDraws += 1;
