@@ -1,0 +1,2436 @@
+================================================================================
+ STITCH DVR - ADVANCED PERFORMANCE, CLICK LATENCY & PLAYBACK TRACE
+ Generated At : 2026-12-19T06:51:01.128Z (12/18/2026, 11:51:01 PM)
+ App Version  : V1.0.47
+ Log Buffer   : 283 Events captured (76.6 KB / 1.00 MB max)
+ Auto-Stopped : NO (Actively recording)
+ User Agent   : Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0
+================================================================================
+
+--------------------------------------------------------------------------------
+ 1. ACTIVE PLAYER CONTEXT, MEMORY & CACHE TELEMETRY
+--------------------------------------------------------------------------------
+Active Album Name        : David's All Camera
+Total Media Items        : 114486
+Active Time Range        : 12/31/1999, 4:02:49 PM -> 10/30/2026, 10:33:01 PM (235205.50 hours total)
+Current Playhead Time    : 12/31/1999, 4:03:40 PM (946685020925.451)
+Active Playing Video ID  : MVI_9184.MOV-615903176-946710276000
+Active Search Query      : ""
+
+### LIVE RUNTIME, MEMORY, DOM & CACHE SNAPSHOT:
+- Current View Mode: settings
+- Active Album: David's All Camera
+- Loaded Videos (in active state): 114486 (All Album Scope: 114487)
+- Retained Album LRU Cache: 2 album(s), 114497 retained VideoFile objects
+- Background Engine Paused: NO | Scanning Dirs: NO | Refiner Running: YES
+- Background Status Banner: Step 2: Thumbnail Creation for 1999-2026 - 16.8% complete - Time Remaining: 17m 11s
+- Input / Activity State: isPlaying=false, isScrubbing=false, isUiBusy=true, isMouseMoving=true (idleWait=295ms)
+- Window / Visibility State: visibilityState=visible, hidden=false, hasFocus=true, domFullscreen=false, appFullscreen=false, fullscreenPriorityActive=false, scrubBarMode=detailed
+- OS Power / Priority Guard: supported=true, active=false, fullscreen=false, priorityClass=ABOVE_NORMAL_PRIORITY_CLASS, ecoQosDisabled=true, displayWakeLock=false
+- Live Media Engine: activeIdx=1, clip="MVI_9184.MOV", isPlaying=false, anyFS=false, fsPrio=false, controlsHidden=true(71526ms), cursorHidden=false(0ms), lastMouseAgo=102425ms, keepalive=canvas4x4-rgb-flip(flips=3), viewport=3440x1377@1.00 (outer=3440x1377), screenWakeLock=false
+  -> Loop / Playback Mode: repeatActive=false, nativeLoop=false, zoomPlaybackMode=continuous, forceContinuousPlay=false, hasFlagTrim=false, nonStitched=false, autoplayDelaySec=0
+  -> Watchdog Counters: stalls=1, recoveries=1, slowdowns=0, dropBursts=1, earlyDroopWakeups=2, hardReloadsSuppressed=0, hardReloadsExecuted=0
+  -> Display / Color / Monitor: screen=3440x1440@24bit, multiMonitor=true, hdrHigh=false, gamutP3=false, reducedMotion=true
+  -> WebGL2 Presenter Guard: active=true, passthroughOnly=false, backoff=false, surfaceBypassed=false, canvas=1920x1088, texUploads=53(vfc=50/fb=0/upS=14.7/sub=true/flipY=false), passthroughDraws=0, heartbeatDraws=0, skippedNeutral=0, vfcCallbacks=51, rafDraws=6, contextLost=0, lastUploadAgo=102425ms, lastDrawAgo=71527ms(raf)
+  -> Live Frame Pacing: raf=28Hz(maxGap=153ms), vfc=16.7fps(maxGap=271ms), decFps=29.4, drop/s=12, speedRatio=1.00x, expectedFps=30
+  -> rVFC Timing (last 25): interval avg=53.9ms max=270.8ms | decode/proc avg=324.82ms max=898.1ms | presentDelta avg=4.23ms max=6.9ms
+  -> rVFC Samples (t|dt|proc|disp): t=51.58s dt=41.6ms proc=280.00ms pd=3.5ms ; t=51.62s dt=27.8ms proc=232.20ms pd=6.4ms ; t=51.68s dt=48.6ms proc=158.90ms pd=2.5ms ; t=51.72s dt=41.6ms proc=158.80ms pd=6.7ms ; t=51.75s dt=41.8ms proc=126.80ms pd=3.0ms ; t=51.82s dt=34.6ms proc=91.10ms pd=6.6ms ; t=51.85s dt=41.8ms proc=114.30ms pd=4.7ms ; t=51.89s dt=55.5ms proc=138.10ms pd=4.7ms
+  -> Last State Transition: [STATE-TRANSITION:effect] controlsHidden:false->true | lastMouseAgo=30899ms, isPlaying=false, keepaliveFlips=3
+  -> Video1[id=MVI_9184.MOV-615903176-946710276000, 1920x1088, src=http:, t=51.94/104.80s, paused=true, ready=4, net=2, bufAhead=13.28s, ranges=0.0-0.5s,48.5-65.2s, frames=171/drop=16/corrupt=0, rate=1, muted=false, vol=1.00] | Video2[id=none, ?x?, src=?, t=0.00/?s, paused=true, ready=0, net=0, bufAhead=0.00s, ranges=empty, frames=0/drop=0/corrupt=0, rate=1, muted=false, vol=1.00]
+  -> Last Stall Event: attempt=#1 stalledFor=11307ms seekingFor=0ms at 0.00s (ready=1, seeking=false, net=1, bufAhead=0.30s, ranges=0.0-0.3s, frames=0/0, decoding=false, vis=visible, focus=true, cursorHidden=false)
+  -> Last Playback Anomaly: [PLAYBACK-ANOMALY:DROP-BURST] "MVI_9184.MOV" t=51.93s | ratio=1.00x, decFps=29.4(exp=30), drop+=12, vfc=16.7fps(gap=271ms,procAvg=324.82ms), raf=28Hz(gap=153ms) | ready=4, net=2, loop=off, seek=false, buf=2.50s(d=0.39s) | queues(vid=0/act=0, pho=0/act=0, fs=0/act=1) | fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=3), wgl=on:up=48(vfc=45/fb=0/upS=14.7)/hb=0/skip=0/sub=1/flipY=0/lost=0, droopWakeups=2, reloadsSup=0/Exec=0, vis=visible, focus=true, win=3440x1377@1.00
+- Caches: thumbnailCache=4 (valid=4), filmstripCache=1 (valid=0), stageMap=5, metadataCache=129294
+- Queues & Workers: videoThumbQueue=0 (active=0), photoThumbQueue=0 (active=0), filmstripQueue=0 (active=0)
+- Prioritization Tracking: visibleVideos=0, userPriorityIds=0, activeVideoId=MVI_9184.MOV-615903176-946710276000
+- DOM Footprint: 4112 total nodes | <video>=2 | <img>=0 | <canvas>=2
+- JS Heap Memory: 160.3 MB used / 167.3 MB allocated (limit 4192 MB)
+
+### LIQUIDFLOW MOTION ENGINE & RIFE EXPORT STATE:
+- Environment: Windows Desktop (.exe / WebView2) | HW Accel: HARDWARE (Hardware Accelerated (WebGL2 · NVIDIA GeForce / RTX))
+- WebView2 GPU Flags: --ignore-gpu-blocklist --use-angle=d3d11 --enable-gpu-rasterization --disable-direct-composition-video-overlays --enable-features=D3D11VideoDecoder,PlatformHEVCDecoderSupport,CanvasOopRasterization --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess,DirectCompositionPreferOverlays,DCompPresenter,DirectCompositionLetterboxVideoOptimization
+- GPU Adapter: NVIDIA GeForce RTX 3090 (ANGLE (NVIDIA, NVIDIA GeForce RTX 3090 (0x00002204) Direct3D11 vs_5_0 ps_5_0, D3D11))
+- LiquidFlow Enabled: NO | Method: Fast Optical Flow | Target: 144 FPS (144 Hz) | Display Hz: 144 Hz | GPU Index: 0
+- Playback Synthesis: Disabled (Native Playback) | Clip="MVI_9184.MOV"
+- RIFE Video Export Status: None
+- Real FPS Telemetry Overlay: Hidden
+
+### BOOKMARKS SYSTEM STATE:
+- Total Bookmarks: 2 (Drives=0, Folders=2, Videos=0, Photos=0)
+- Categories Defined: 7 | Cached Offline/Unavailable Paths: 0
+- Distribution by Category: General=1, Resident Alien=1
+
+### RECENT INTERACTION LATENCY BENCHMARKS (Click -> Paint, latest 30):
+  [1] [23:51:01.040] button ("Save TXT File") @ settings => paint=12.1ms (rAF=5ms, longTasks=0/0ms)
+  [2] [23:50:57.579] div ("System Diagnostics & Playback Telemetry V1.0.47 ") @ settings => paint=30.6ms (rAF=16.2ms, longTasks=0/0ms)
+  [3] [23:50:57.577] div ("System Diagnostics & Playback Telemetry V1.0.47 ") @ settings => paint=32.7ms (rAF=18.8ms, longTasks=0/0ms)
+  [4] [23:50:57.571] div ("System Diagnostics & Playback Telemetry V1.0.47 ") @ settings => paint=39.2ms (rAF=25.8ms, longTasks=0/0ms)
+  [5] [23:50:32.605] button ("System Diagnostics & Error Logs") @ settings => paint=24988.2ms (rAF=24955.4ms, longTasks=0/0ms)
+  [6] [23:50:11.396] button ("System Terminal") @ settings => paint=8.4ms (rAF=3ms, longTasks=0/0ms)
+  [7] [23:50:11.383] button ("System Terminal") @ settings => paint=19.8ms (rAF=14.8ms, longTasks=0/0ms)
+  [8] [23:49:49.534] button ("Settings") @ settings => paint=51ms (rAF=3.1ms, longTasks=1/10680ms)
+       -> +2ms [UI] Switched view -> settings (from settings)
+       -> +43ms [LONGTASK] Main-thread LongTask (unknown:main) [20144ms]
+       -> +43ms [LONGTASK] Main-thread LongTask (unknown:main) [10680ms]
+  [9] [23:49:38.862] button ("Settings") @ player -> settings => paint=10721.5ms (rAF=10674.3ms, longTasks=1/10680ms)
+       -> +1ms [UI] Switched view -> settings (from player)
+       -> +10673ms [UI] Switched view -> settings (from settings)
+       -> +10714ms [LONGTASK] Main-thread LongTask (unknown:main) [20144ms]
+       -> +10715ms [LONGTASK] Main-thread LongTask (unknown:main) [10680ms]
+  [10] [23:49:15.595] button ("Detailed View: All 3 Scrub Bars (Current Video/Photo, Footage, Album View)") @ player => paint=40.7ms (rAF=29ms, longTasks=0/0ms)
+  [11] [23:49:03.971] div ("Current Video Scrub — Playing: MVI_9184.MOV •E:\") @ player => paint=49.9ms (rAF=38ms, longTasks=0/0ms)
+  [12] [23:49:03.959] div ("Current Video Scrub — Playing: MVI_9184.MOV •E:\") @ player => paint=61.9ms (rAF=50.1ms, longTasks=0/0ms)
+  [13] [23:49:03.948] div ("Current Video Scrub — Playing: MVI_9184.MOV •E:\") @ player => paint=72.6ms (rAF=61.1ms, longTasks=0/0ms)
+  [14] [23:49:03.946] div ("Current Video Scrub — Playing: MVI_9184.MOV •E:\") @ player => paint=74ms (rAF=62.9ms, longTasks=0/0ms)
+  [15] [23:49:03.937] div ("Loading filmstrip...") @ player => paint=82.5ms (rAF=71.9ms, longTasks=0/0ms)
+  [16] [23:49:03.896] div ("Gapless Current Video Custom DETAILED BASIC COMP") @ player => paint=110.5ms (rAF=24.9ms, longTasks=0/0ms)
+  [17] [23:49:03.896] div ("Gapless Current Video Custom DETAILED BASIC COMP") @ player => paint=110.7ms (rAF=25.4ms, longTasks=0/0ms)
+  [18] [23:49:03.895] div ("Gapless Current Video Custom DETAILED BASIC COMP") @ player => paint=111.7ms (rAF=26.6ms, longTasks=0/0ms)
+  [19] [23:49:03.885] div ("Loading filmstrip...") @ player => paint=121.2ms (rAF=36.5ms, longTasks=0/0ms)
+  [20] [23:49:03.867] div ("LiquidFlow Gaming Adjusted Gapless Current Video") @ player => paint=139.2ms (rAF=54.5ms, longTasks=0/0ms)
+
+### RECENT MAIN-THREAD LONG TASKS (>=20ms, latest 80):
+  [1] [23:50:58.803] 185ms (unknown:main)
+  [2] [23:50:58.607] 252ms (unknown:main)
+  [3] [23:50:57.967] 207ms (unknown:main)
+  [4] [23:50:57.645] 24970ms (unknown:main)
+  [5] [23:50:57.644] 20381ms (unknown:main)
+  [6] [23:50:12.142] 99ms (unknown:main)
+  [7] [23:50:11.419] 21305ms (unknown:main)
+  [8] [23:49:49.577] 10680ms (unknown:main)
+  [9] [23:49:49.576] 20144ms (unknown:main)
+  [10] [23:49:17.943] 110ms (unknown:main)
+  [11] [23:49:16.185] 70ms (unknown:main)
+  [12] [23:49:15.910] 85ms (unknown:main)
+  [13] [23:49:15.704] 10995ms (unknown:main)
+  [14] [23:49:04.531] 52ms (unknown:main)
+  [15] [23:49:04.368] 111ms (unknown:main)
+  [16] [23:49:04.368] 93ms (unknown:main)
+  [17] [23:49:04.045] 53960ms (unknown:main)
+  [18] [23:49:04.044] 86028ms (unknown:main)
+  [19] [23:49:04.044] 180ms (unknown:main)
+  [20] [23:49:04.043] 17947ms (unknown:main)
+
+--------------------------------------------------------------------------------
+ 2. CHRONOLOGICAL HIGH-RESOLUTION EVENT LOG (283 events)
+--------------------------------------------------------------------------------
+[00001] [23:44:44.567] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 163ms (unknown:main)
+       DATA: {
+         "durationMs": 163,
+         "startTime": 293,
+         "attribution": "unknown:main"
+       }
+[00002] [23:44:44.568] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 1039ms (unknown:main)
+       DATA: {
+         "durationMs": 1039,
+         "startTime": 457,
+         "attribution": "unknown:main"
+       }
+[00003] [23:44:44.569] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 50ms (unknown:main)
+       DATA: {
+         "durationMs": 50,
+         "startTime": 1496,
+         "attribution": "unknown:main"
+       }
+[00004] [23:44:44.835] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] scrubMode:init->compact | lastMouseAgo=114ms, isPlaying=false, keepaliveFlips=0
+[00005] [23:44:45.025] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 207ms (unknown:main)
+       DATA: {
+         "durationMs": 207,
+         "startTime": 1706,
+         "attribution": "unknown:main"
+       }
+[00006] [23:44:45.025] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 115ms (unknown:main)
+       DATA: {
+         "durationMs": 115,
+         "startTime": 1916,
+         "attribution": "unknown:main"
+       }
+[00007] [23:44:46.044] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 934ms (unknown:main)
+       DATA: {
+         "durationMs": 934,
+         "startTime": 2118,
+         "attribution": "unknown:main"
+       }
+[00008] [23:44:46.847] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 746ms (unknown:main)
+       DATA: {
+         "durationMs": 746,
+         "startTime": 3101,
+         "attribution": "unknown:main"
+       }
+[00009] [23:44:47.075] [SUCCESS] [JUMP      ] [JUMP-RESOLVED] Jumped to video "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" at 11:36:34 PM
+       DATA: {
+         "source": "jumpToTime-prop",
+         "targetTime": 1797489394247.949,
+         "videoId": "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812"
+       }
+[00010] [23:44:47.076] [INFO   ] [SEEK      ] [JUMP-EXECUTE] Source: "jumpToTime-prop". Target Time: 11:36:34 PM (1797489394247.949ms), Video: "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (ID: Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812), OffsetSec: 896.88s, FileSeek: 896.88s, AutoPlay: false.
+[00011] [23:44:47.077] [INFO   ] [BUFFER    ] [PINGPONG-LOAD-ACTIVE] Loading source directly on active videoRef1 for item "Resident.Alien.S04E01.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E01.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2151906311-1797055245737).
+[00012] [23:44:47.364] [INFO   ] [BUFFER    ] [PINGPONG-LOAD-ACTIVE] Loading source directly on active videoRef1 for item "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv" (Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv-2389329153-1797489293812).
+[00013] [23:44:47.409] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 59ms (unknown:main)
+       DATA: {
+         "durationMs": 59,
+         "startTime": 3886,
+         "attribution": "unknown:main"
+       }
+[00014] [23:44:47.409] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 431ms (unknown:main)
+       DATA: {
+         "durationMs": 431,
+         "startTime": 3949,
+         "attribution": "unknown:main"
+       }
+[00015] [23:44:47.492] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] controlsHidden:false->true | lastMouseAgo=2657ms, isPlaying=false, keepaliveFlips=0
+[00016] [23:44:47.986] [INFO   ] [STREAM    ] [STREAM-PROBE] "Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv": MKV (Matroska) • Video: H.264 / AVC • Audio: AAC
+[00017] [23:44:48.213] [WARN   ] [ENGINE    ] videoThumb(background, s1) Resident.Alien.S04E01.1080p.WEBRip.x264-BAE[EZTVx.to].mkv (1342ms)
+       DATA: {
+         "durationMs": 1342
+       }
+[00018] [23:44:48.305] [WARN   ] [ENGINE    ] videoThumb(visible, s1) Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv (814ms)
+       DATA: {
+         "durationMs": 814
+       }
+[00019] [23:44:48.626] [WARN   ] [ENGINE    ] videoThumb(visible, s1) Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv (314ms)
+       DATA: {
+         "durationMs": 314
+       }
+[00020] [23:44:48.651] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 149ms (unknown:main)
+       DATA: {
+         "durationMs": 149,
+         "startTime": 5497,
+         "attribution": "unknown:main"
+       }
+[00021] [23:44:48.756] [WARN   ] [ENGINE    ] videoThumb(visible, s1) Resident.Alien.S04E05.1080p.WEBRip.x264-BAE[EZTVx.to].mkv (532ms)
+       DATA: {
+         "durationMs": 532
+       }
+[00022] [23:44:48.965] [WARN   ] [ENGINE    ] videoThumb(visible, s1) Resident.Alien.S04E02.1080p.WEBRip.x264-BAE[EZTVx.to].mkv (334ms)
+       DATA: {
+         "durationMs": 334
+       }
+[00023] [23:44:49.172] [WARN   ] [ENGINE    ] videoThumb(background, s1) Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv (127ms)
+       DATA: {
+         "durationMs": 127
+       }
+[00024] [23:44:49.378] [WARN   ] [ENGINE    ] videoThumb(background, s1) Resident.Alien.S04E07.1080p.WEBRip.x264-BAE[EZTVx.to].mkv (169ms)
+       DATA: {
+         "durationMs": 169
+       }
+[00025] [23:44:49.666] [WARN   ] [ENGINE    ] videoThumb(background, s1) Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv (216ms)
+       DATA: {
+         "durationMs": 216
+       }
+[00026] [23:44:49.832] [WARN   ] [ENGINE    ] videoThumb(background, s1) Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv (128ms)
+       DATA: {
+         "durationMs": 128
+       }
+[00027] [23:44:50.187] [WARN   ] [ENGINE    ] videoThumb(background, s1) Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv (283ms)
+       DATA: {
+         "durationMs": 283
+       }
+[00028] [23:44:50.979] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 129ms (unknown:main)
+       DATA: {
+         "durationMs": 129,
+         "startTime": 7848,
+         "attribution": "unknown:main"
+       }
+[00029] [23:44:50.991] [WARN   ] [CACHE     ] flushMetadataCache (129294 items) (158ms)
+       DATA: {
+         "durationMs": 158
+       }
+[00030] [23:45:01.711] [WARN   ] [ENGINE    ] videoThumb(background, s2) Resident.Alien.S04E01.1080p.WEBRip.x264-BAE[EZTVx.to].mkv (162ms)
+       DATA: {
+         "durationMs": 162
+       }
+[00031] [23:45:01.994] [WARN   ] [ENGINE    ] videoThumb(background, s2) Resident.Alien.S04E02.1080p.WEBRip.x264-BAE[EZTVx.to].mkv (141ms)
+       DATA: {
+         "durationMs": 141
+       }
+[00032] [23:45:02.255] [WARN   ] [ENGINE    ] videoThumb(background, s2) Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv (118ms)
+       DATA: {
+         "durationMs": 118
+       }
+[00033] [23:45:02.565] [WARN   ] [ENGINE    ] videoThumb(background, s2) Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv (169ms)
+       DATA: {
+         "durationMs": 169
+       }
+[00034] [23:45:02.861] [WARN   ] [ENGINE    ] videoThumb(background, s2) Resident.Alien.S04E05.1080p.WEBRip.x264-BAE[EZTVx.to].mkv (154ms)
+       DATA: {
+         "durationMs": 154
+       }
+[00035] [23:45:03.139] [WARN   ] [ENGINE    ] videoThumb(background, s2) Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv (136ms)
+       DATA: {
+         "durationMs": 136
+       }
+[00036] [23:45:03.400] [WARN   ] [ENGINE    ] videoThumb(background, s2) Resident.Alien.S04E07.1080p.WEBRip.x264-BAE[EZTVx.to].mkv (120ms)
+       DATA: {
+         "durationMs": 120
+       }
+[00037] [23:45:03.683] [WARN   ] [ENGINE    ] videoThumb(background, s2) Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv (142ms)
+       DATA: {
+         "durationMs": 142
+       }
+[00038] [23:45:03.950] [WARN   ] [ENGINE    ] videoThumb(background, s2) Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv (125ms)
+       DATA: {
+         "durationMs": 125
+       }
+[00039] [23:45:04.204] [WARN   ] [ENGINE    ] videoThumb(background, s2) Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv (112ms)
+       DATA: {
+         "durationMs": 112
+       }
+[00040] [23:45:04.460] [WARN   ] [ENGINE    ] videoThumb(background, s3) Resident.Alien.S04E01.1080p.WEBRip.x264-BAE[EZTVx.to].mkv (115ms)
+       DATA: {
+         "durationMs": 115
+       }
+[00041] [23:45:04.735] [WARN   ] [ENGINE    ] videoThumb(background, s3) Resident.Alien.S04E02.1080p.WEBRip.x264-BAE[EZTVx.to].mkv (133ms)
+       DATA: {
+         "durationMs": 133
+       }
+[00042] [23:45:05.000] [WARN   ] [ENGINE    ] videoThumb(background, s3) Resident.Alien.S04E03.1080p.WEBRip.x264-BAE[EZTVx.to].mkv (123ms)
+       DATA: {
+         "durationMs": 123
+       }
+[00043] [23:45:05.284] [WARN   ] [ENGINE    ] videoThumb(background, s3) Resident Alien S04E04 Truth Hurts 1080p AMZN WEB-DL DDP5 1 H 264-Kitsune.mkv (143ms)
+       DATA: {
+         "durationMs": 143
+       }
+[00044] [23:45:05.538] [WARN   ] [ENGINE    ] videoThumb(background, s3) Resident.Alien.S04E05.1080p.WEBRip.x264-BAE[EZTVx.to].mkv (112ms)
+       DATA: {
+         "durationMs": 112
+       }
+[00045] [23:45:05.803] [WARN   ] [ENGINE    ] videoThumb(background, s3) Resident.Alien.S04E06.1080p.WEBRip.x264-BAE.mkv (123ms)
+       DATA: {
+         "durationMs": 123
+       }
+[00046] [23:45:06.058] [WARN   ] [ENGINE    ] videoThumb(background, s3) Resident.Alien.S04E07.1080p.WEBRip.x264-BAE[EZTVx.to].mkv (113ms)
+       DATA: {
+         "durationMs": 113
+       }
+[00047] [23:45:06.295] [INFO   ] [ENGINE    ] videoThumb(background, s3) Resident.Alien.S04E08.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv (96ms)
+       DATA: {
+         "durationMs": 96
+       }
+[00048] [23:45:06.580] [WARN   ] [ENGINE    ] videoThumb(background, s3) Resident.Alien.S04E10.1080p.WEBRip.x264-BAE[EZTVx.to].mkv (144ms)
+       DATA: {
+         "durationMs": 144
+       }
+[00049] [23:45:06.888] [WARN   ] [ENGINE    ] videoThumb(background, s3) Resident.Alien.S04E09.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv (167ms)
+       DATA: {
+         "durationMs": 167
+       }
+[00050] [23:45:34.505] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Albums") in [settings] took 9ms (rAF=4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Albums\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 1.9,
+           "nextFrame": 4,
+           "paintComplete": 9,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2895,
+           "nodesAfter": 2895,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 59.6
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "10 -> 10",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00051] [23:45:34.812] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 208ms (unknown:main)
+       DATA: {
+         "durationMs": 208,
+         "startTime": 51577,
+         "attribution": "unknown:main"
+       }
+[00052] [23:45:34.817] [WARN   ] [UI        ] [CLICK -> PAINT] button ("Albums") in [settings -> albums] took 253.5ms (rAF=213.1ms, inBetween=2, longTasks=1/208ms)
+       DATA: {
+         "target": "button (\"Albums\")",
+         "view": "settings -> albums",
+         "timingsMs": {
+           "microtask": 1,
+           "nextFrame": 213.1,
+           "paintComplete": 253.5,
+           "longTasksTotal": 208
+         },
+         "domDelta": {
+           "nodesBefore": 2895,
+           "nodesAfter": 3642,
+           "diff": 747,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 62.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 1,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "10 -> 10",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [
+           "+1ms [UI] Switched view -> albums (from settings)",
+           "+250ms [LONGTASK] Main-thread LongTask (unknown:main) [208ms]"
+         ],
+         "longTasksInWindow": [
+           "208ms (unknown:main)"
+         ]
+       }
+[00053] [23:45:39.502] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Save current Album directories layout to TXT") in [albums] took 8.9ms (rAF=4.7ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Save current Album directories layout to TXT\")",
+         "view": "albums",
+         "timingsMs": {
+           "microtask": 1.9,
+           "nextFrame": 4.7,
+           "paintComplete": 8.9,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 3642,
+           "nodesAfter": 3642,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 63.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 1,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "10 -> 10",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00054] [23:45:40.009] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 421ms (unknown:main)
+       DATA: {
+         "durationMs": 421,
+         "startTime": 56598,
+         "attribution": "unknown:main"
+       }
+[00055] [23:45:40.010] [WARN   ] [UI        ] [CLICK -> PAINT] button ("Save current Album directories layout to TXT") in [albums] took 425.7ms (rAF=420.8ms, inBetween=1, longTasks=1/421ms)
+       DATA: {
+         "target": "button (\"Save current Album directories layout to TXT\")",
+         "view": "albums",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 420.8,
+           "paintComplete": 425.7,
+           "longTasksTotal": 421
+         },
+         "domDelta": {
+           "nodesBefore": 3642,
+           "nodesAfter": 3642,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 99.6
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 1,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "10 -> 10",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [
+           "+425ms [LONGTASK] Main-thread LongTask (unknown:main) [421ms]"
+         ],
+         "longTasksInWindow": [
+           "421ms (unknown:main)"
+         ]
+       }
+[00056] [23:45:40.413] [WARN   ] [ENGINE    ] videoThumb(background, s2) Resident.Alien.S04E01.1080p.WEBRip.x264-BAE[EZTVx.to].mkv (398ms)
+       DATA: {
+         "durationMs": 398
+       }
+[00057] [23:45:40.437] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 50ms (unknown:main)
+       DATA: {
+         "durationMs": 50,
+         "startTime": 57396,
+         "attribution": "unknown:main"
+       }
+[00058] [23:45:44.927] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 58ms (unknown:main)
+       DATA: {
+         "durationMs": 58,
+         "startTime": 61826,
+         "attribution": "unknown:main"
+       }
+[00059] [23:45:44.929] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Activate inside Player and scan all listed directories") in [albums] took 35.5ms (rAF=27ms, inBetween=1, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Activate inside Player and scan all listed directories\")",
+         "view": "albums",
+         "timingsMs": {
+           "microtask": 2,
+           "nextFrame": 27,
+           "paintComplete": 35.5,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 3642,
+           "nodesAfter": 3642,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 83.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "10 -> 10",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [
+           "+34ms [LONGTASK] Main-thread LongTask (unknown:main) [58ms]"
+         ],
+         "longTasksInWindow": []
+       }
+[00060] [23:45:45.041] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 52ms (unknown:main)
+       DATA: {
+         "durationMs": 52,
+         "startTime": 61979,
+         "attribution": "unknown:main"
+       }
+[00061] [23:45:45.043] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Activate inside Player and scan all listed directories") in [albums] took 72.7ms (rAF=48.4ms, inBetween=1, longTasks=1/52ms)
+       DATA: {
+         "target": "button (\"Activate inside Player and scan all listed directories\")",
+         "view": "albums",
+         "timingsMs": {
+           "microtask": 1,
+           "nextFrame": 48.4,
+           "paintComplete": 72.7,
+           "longTasksTotal": 52
+         },
+         "domDelta": {
+           "nodesBefore": 3642,
+           "nodesAfter": 3659,
+           "diff": 17,
+           "videosAfter": 2,
+           "imgsAfter": 20,
+           "heapUsedMB": 85.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "10 -> 10",
+           "filmstrips": "10 -> 10",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [
+           "+72ms [LONGTASK] Main-thread LongTask (unknown:main) [52ms]"
+         ],
+         "longTasksInWindow": [
+           "52ms (unknown:main)"
+         ]
+       }
+[00062] [23:45:45.275] [INFO   ] [CACHE     ] Cleared background queues & media caches
+[00063] [23:45:45.619] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] scrubMode:init->compact | lastMouseAgo=70ms, isPlaying=false, keepaliveFlips=0
+[00064] [23:45:45.645] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 90ms (unknown:main)
+       DATA: {
+         "durationMs": 90,
+         "startTime": 62555,
+         "attribution": "unknown:main"
+       }
+[00065] [23:45:48.122] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] controlsHidden:false->true | lastMouseAgo=2502ms, isPlaying=false, keepaliveFlips=0
+[00066] [23:45:51.317] [INFO   ] [UI        ] [CLICK -> PAINT] input in [player] took 9.2ms (rAF=8ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "input",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 8,
+           "paintComplete": 9.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1321,
+           "nodesAfter": 1321,
+           "diff": 0,
+           "videosAfter": 0,
+           "imgsAfter": 0,
+           "heapUsedMB": 70.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00067] [23:45:52.937] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 236ms (unknown:main)
+       DATA: {
+         "durationMs": 236,
+         "startTime": 68817,
+         "attribution": "unknown:main"
+       }
+[00068] [23:45:52.937] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 857ms (unknown:main)
+       DATA: {
+         "durationMs": 857,
+         "startTime": 69091,
+         "attribution": "unknown:main"
+       }
+[00069] [23:45:55.140] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 50ms (unknown:main)
+       DATA: {
+         "durationMs": 50,
+         "startTime": 71950,
+         "attribution": "unknown:main"
+       }
+[00070] [23:45:55.140] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 52ms (unknown:main)
+       DATA: {
+         "durationMs": 52,
+         "startTime": 72052,
+         "attribution": "unknown:main"
+       }
+[00071] [23:45:55.795] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 177ms (unknown:main)
+       DATA: {
+         "durationMs": 177,
+         "startTime": 72524,
+         "attribution": "unknown:main"
+       }
+[00072] [23:45:55.796] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 93ms (unknown:main)
+       DATA: {
+         "durationMs": 93,
+         "startTime": 72713,
+         "attribution": "unknown:main"
+       }
+[00073] [23:45:55.978] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 98ms (unknown:main)
+       DATA: {
+         "durationMs": 98,
+         "startTime": 72812,
+         "attribution": "unknown:main"
+       }
+[00074] [23:45:56.170] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 173ms (unknown:main)
+       DATA: {
+         "durationMs": 173,
+         "startTime": 72994,
+         "attribution": "unknown:main"
+       }
+[00075] [23:45:56.685] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 59ms (unknown:main)
+       DATA: {
+         "durationMs": 59,
+         "startTime": 73628,
+         "attribution": "unknown:main"
+       }
+[00076] [23:45:56.920] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [player] took 3ms (rAF=1.5ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 1.5,
+           "paintComplete": 3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1374,
+           "nodesAfter": 1374,
+           "diff": 0,
+           "videosAfter": 0,
+           "imgsAfter": 2,
+           "heapUsedMB": 146.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00077] [23:45:56.926] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 138ms (unknown:main)
+       DATA: {
+         "durationMs": 138,
+         "startTime": 73770,
+         "attribution": "unknown:main"
+       }
+[00078] [23:45:57.017] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [player] took 21.5ms (rAF=14.8ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 14.8,
+           "paintComplete": 21.5,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1374,
+           "nodesAfter": 1377,
+           "diff": 3,
+           "videosAfter": 0,
+           "imgsAfter": 5,
+           "heapUsedMB": 146.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 10
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00079] [23:45:57.314] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 212ms (unknown:main)
+       DATA: {
+         "durationMs": 212,
+         "startTime": 74039,
+         "attribution": "unknown:main"
+       }
+[00080] [23:45:57.314] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 55ms (unknown:main)
+       DATA: {
+         "durationMs": 55,
+         "startTime": 74266,
+         "attribution": "unknown:main"
+       }
+[00081] [23:45:57.518] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 107ms (unknown:main)
+       DATA: {
+         "durationMs": 107,
+         "startTime": 74402,
+         "attribution": "unknown:main"
+       }
+[00082] [23:45:57.690] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 161ms (unknown:main)
+       DATA: {
+         "durationMs": 161,
+         "startTime": 74534,
+         "attribution": "unknown:main"
+       }
+[00083] [23:45:58.609] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 51ms (unknown:main)
+       DATA: {
+         "durationMs": 51,
+         "startTime": 75560,
+         "attribution": "unknown:main"
+       }
+[00084] [23:45:58.747] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 57ms (unknown:main)
+       DATA: {
+         "durationMs": 57,
+         "startTime": 75690,
+         "attribution": "unknown:main"
+       }
+[00085] [23:45:59.485] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 227ms (unknown:main)
+       DATA: {
+         "durationMs": 227,
+         "startTime": 76213,
+         "attribution": "unknown:main"
+       }
+[00086] [23:45:59.683] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 159ms (unknown:main)
+       DATA: {
+         "durationMs": 159,
+         "startTime": 76517,
+         "attribution": "unknown:main"
+       }
+[00087] [23:45:59.874] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 60ms (unknown:main)
+       DATA: {
+         "durationMs": 60,
+         "startTime": 76699,
+         "attribution": "unknown:main"
+       }
+[00088] [23:45:59.874] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 119ms (unknown:main)
+       DATA: {
+         "durationMs": 119,
+         "startTime": 76760,
+         "attribution": "unknown:main"
+       }
+[00089] [23:46:00.437] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 50ms (unknown:main)
+       DATA: {
+         "durationMs": 50,
+         "startTime": 77389,
+         "attribution": "unknown:main"
+       }
+[00090] [23:46:00.672] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 52ms (unknown:main)
+       DATA: {
+         "durationMs": 52,
+         "startTime": 77604,
+         "attribution": "unknown:main"
+       }
+[00091] [23:46:00.816] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 111ms (unknown:main)
+       DATA: {
+         "durationMs": 111,
+         "startTime": 77704,
+         "attribution": "unknown:main"
+       }
+[00092] [23:46:00.951] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 54ms (unknown:main)
+       DATA: {
+         "durationMs": 54,
+         "startTime": 77906,
+         "attribution": "unknown:main"
+       }
+[00093] [23:46:02.514] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 105ms (unknown:main)
+       DATA: {
+         "durationMs": 105,
+         "startTime": 79384,
+         "attribution": "unknown:main"
+       }
+[00094] [23:46:02.841] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 123ms (unknown:main)
+       DATA: {
+         "durationMs": 123,
+         "startTime": 79532,
+         "attribution": "unknown:main"
+       }
+[00095] [23:46:02.841] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 173ms (unknown:main)
+       DATA: {
+         "durationMs": 173,
+         "startTime": 79676,
+         "attribution": "unknown:main"
+       }
+[00096] [23:46:03.055] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 122ms (unknown:main)
+       DATA: {
+         "durationMs": 122,
+         "startTime": 79894,
+         "attribution": "unknown:main"
+       }
+[00097] [23:46:03.068] [WARN   ] [CACHE     ] flushMetadataCache (129294 items) (189ms)
+       DATA: {
+         "durationMs": 189
+       }
+[00098] [23:46:03.541] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 59ms (unknown:main)
+       DATA: {
+         "durationMs": 59,
+         "startTime": 80482,
+         "attribution": "unknown:main"
+       }
+[00099] [23:46:04.071] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 54ms (unknown:main)
+       DATA: {
+         "durationMs": 54,
+         "startTime": 80831,
+         "attribution": "unknown:main"
+       }
+[00100] [23:46:04.071] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 155ms (unknown:main)
+       DATA: {
+         "durationMs": 155,
+         "startTime": 80925,
+         "attribution": "unknown:main"
+       }
+[00101] [23:46:04.384] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 99ms (unknown:main)
+       DATA: {
+         "durationMs": 99,
+         "startTime": 81279,
+         "attribution": "unknown:main"
+       }
+[00102] [23:46:05.590] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 53ms (unknown:main)
+       DATA: {
+         "durationMs": 53,
+         "startTime": 82538,
+         "attribution": "unknown:main"
+       }
+[00103] [23:46:06.378] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 190ms (unknown:main)
+       DATA: {
+         "durationMs": 190,
+         "startTime": 83010,
+         "attribution": "unknown:main"
+       }
+[00104] [23:46:06.378] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 169ms (unknown:main)
+       DATA: {
+         "durationMs": 169,
+         "startTime": 83210,
+         "attribution": "unknown:main"
+       }
+[00105] [23:46:06.762] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 187ms (unknown:main)
+       DATA: {
+         "durationMs": 187,
+         "startTime": 83409,
+         "attribution": "unknown:main"
+       }
+[00106] [23:46:06.762] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 113ms (unknown:main)
+       DATA: {
+         "durationMs": 113,
+         "startTime": 83603,
+         "attribution": "unknown:main"
+       }
+[00107] [23:46:07.074] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 93ms (unknown:main)
+       DATA: {
+         "durationMs": 93,
+         "startTime": 83832,
+         "attribution": "unknown:main"
+       }
+[00108] [23:46:07.074] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 99ms (unknown:main)
+       DATA: {
+         "durationMs": 99,
+         "startTime": 83979,
+         "attribution": "unknown:main"
+       }
+[00109] [23:46:07.402] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 103ms (unknown:main)
+       DATA: {
+         "durationMs": 103,
+         "startTime": 84258,
+         "attribution": "unknown:main"
+       }
+[00110] [23:46:07.704] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 101ms (unknown:main)
+       DATA: {
+         "durationMs": 101,
+         "startTime": 84532,
+         "attribution": "unknown:main"
+       }
+[00111] [23:46:07.929] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 87ms (unknown:main)
+       DATA: {
+         "durationMs": 87,
+         "startTime": 84721,
+         "attribution": "unknown:main"
+       }
+[00112] [23:46:07.929] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 94ms (unknown:main)
+       DATA: {
+         "durationMs": 94,
+         "startTime": 84846,
+         "attribution": "unknown:main"
+       }
+[00113] [23:46:08.308] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 178ms (unknown:main)
+       DATA: {
+         "durationMs": 178,
+         "startTime": 85087,
+         "attribution": "unknown:main"
+       }
+[00114] [23:46:08.551] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 95ms (unknown:main)
+       DATA: {
+         "durationMs": 95,
+         "startTime": 85376,
+         "attribution": "unknown:main"
+       }
+[00115] [23:46:08.552] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 51ms (unknown:main)
+       DATA: {
+         "durationMs": 51,
+         "startTime": 85490,
+         "attribution": "unknown:main"
+       }
+[00116] [23:46:08.933] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 113ms (unknown:main)
+       DATA: {
+         "durationMs": 113,
+         "startTime": 85696,
+         "attribution": "unknown:main"
+       }
+[00117] [23:46:09.065] [WARN   ] [CACHE     ] flushMetadataCache (129294 items) (384ms)
+       DATA: {
+         "durationMs": 384
+       }
+[00118] [23:46:09.066] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 85ms (unknown:main)
+       DATA: {
+         "durationMs": 85,
+         "startTime": 85949,
+         "attribution": "unknown:main"
+       }
+[00119] [23:46:09.268] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 106ms (unknown:main)
+       DATA: {
+         "durationMs": 106,
+         "startTime": 86123,
+         "attribution": "unknown:main"
+       }
+[00120] [23:46:09.333] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 56ms (unknown:main)
+       DATA: {
+         "durationMs": 56,
+         "startTime": 86284,
+         "attribution": "unknown:main"
+       }
+[00121] [23:46:09.525] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 114ms (unknown:main)
+       DATA: {
+         "durationMs": 114,
+         "startTime": 86407,
+         "attribution": "unknown:main"
+       }
+[00122] [23:46:09.671] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 91ms (unknown:main)
+       DATA: {
+         "durationMs": 91,
+         "startTime": 86542,
+         "attribution": "unknown:main"
+       }
+[00123] [23:46:10.111] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 69ms (unknown:main)
+       DATA: {
+         "durationMs": 69,
+         "startTime": 87027,
+         "attribution": "unknown:main"
+       }
+[00124] [23:46:10.395] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 131ms (unknown:main)
+       DATA: {
+         "durationMs": 131,
+         "startTime": 87130,
+         "attribution": "unknown:main"
+       }
+[00125] [23:46:10.395] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 107ms (unknown:main)
+       DATA: {
+         "durationMs": 107,
+         "startTime": 87290,
+         "attribution": "unknown:main"
+       }
+[00126] [23:46:11.341] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 95ms (unknown:main)
+       DATA: {
+         "durationMs": 95,
+         "startTime": 88098,
+         "attribution": "unknown:main"
+       }
+[00127] [23:46:11.341] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 74ms (unknown:main)
+       DATA: {
+         "durationMs": 74,
+         "startTime": 88214,
+         "attribution": "unknown:main"
+       }
+[00128] [23:46:11.732] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 212ms (unknown:main)
+       DATA: {
+         "durationMs": 212,
+         "startTime": 88369,
+         "attribution": "unknown:main"
+       }
+[00129] [23:46:11.732] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 98ms (unknown:main)
+       DATA: {
+         "durationMs": 98,
+         "startTime": 88589,
+         "attribution": "unknown:main"
+       }
+[00130] [23:46:12.095] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 144ms (unknown:main)
+       DATA: {
+         "durationMs": 144,
+         "startTime": 88919,
+         "attribution": "unknown:main"
+       }
+[00131] [23:46:12.326] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 83ms (unknown:main)
+       DATA: {
+         "durationMs": 83,
+         "startTime": 89111,
+         "attribution": "unknown:main"
+       }
+[00132] [23:46:12.327] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 82ms (unknown:main)
+       DATA: {
+         "durationMs": 82,
+         "startTime": 89253,
+         "attribution": "unknown:main"
+       }
+[00133] [23:46:12.803] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 98ms (unknown:main)
+       DATA: {
+         "durationMs": 98,
+         "startTime": 89515,
+         "attribution": "unknown:main"
+       }
+[00134] [23:46:12.803] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 114ms (unknown:main)
+       DATA: {
+         "durationMs": 114,
+         "startTime": 89645,
+         "attribution": "unknown:main"
+       }
+[00135] [23:46:13.122] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 105ms (unknown:main)
+       DATA: {
+         "durationMs": 105,
+         "startTime": 89841,
+         "attribution": "unknown:main"
+       }
+[00136] [23:46:13.122] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 108ms (unknown:main)
+       DATA: {
+         "durationMs": 108,
+         "startTime": 89965,
+         "attribution": "unknown:main"
+       }
+[00137] [23:46:13.309] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 50ms (unknown:main)
+       DATA: {
+         "durationMs": 50,
+         "startTime": 90200,
+         "attribution": "unknown:main"
+       }
+[00138] [23:46:13.491] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 104ms (unknown:main)
+       DATA: {
+         "durationMs": 104,
+         "startTime": 90346,
+         "attribution": "unknown:main"
+       }
+[00139] [23:46:13.760] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 84ms (unknown:main)
+       DATA: {
+         "durationMs": 84,
+         "startTime": 90522,
+         "attribution": "unknown:main"
+       }
+[00140] [23:46:13.760] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 89ms (unknown:main)
+       DATA: {
+         "durationMs": 89,
+         "startTime": 90618,
+         "attribution": "unknown:main"
+       }
+[00141] [23:46:14.166] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 140ms (unknown:main)
+       DATA: {
+         "durationMs": 140,
+         "startTime": 90777,
+         "attribution": "unknown:main"
+       }
+[00142] [23:46:14.167] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 132ms (unknown:main)
+       DATA: {
+         "durationMs": 132,
+         "startTime": 90950,
+         "attribution": "unknown:main"
+       }
+[00143] [23:46:14.167] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 56ms (unknown:main)
+       DATA: {
+         "durationMs": 56,
+         "startTime": 91098,
+         "attribution": "unknown:main"
+       }
+[00144] [23:46:14.390] [WARN   ] [CACHE     ] flushMetadataCache (129294 items) (456ms)
+       DATA: {
+         "durationMs": 456
+       }
+[00145] [23:46:14.391] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 59ms (unknown:main)
+       DATA: {
+         "durationMs": 59,
+         "startTime": 91205,
+         "attribution": "unknown:main"
+       }
+[00146] [23:46:14.391] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 100ms (unknown:main)
+       DATA: {
+         "durationMs": 100,
+         "startTime": 91265,
+         "attribution": "unknown:main"
+       }
+[00147] [23:46:14.855] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 50ms (unknown:main)
+       DATA: {
+         "durationMs": 50,
+         "startTime": 91567,
+         "attribution": "unknown:main"
+       }
+[00148] [23:46:14.856] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 220ms (unknown:main)
+       DATA: {
+         "durationMs": 220,
+         "startTime": 91619,
+         "attribution": "unknown:main"
+       }
+[00149] [23:46:15.086] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 87ms (unknown:main)
+       DATA: {
+         "durationMs": 87,
+         "startTime": 91902,
+         "attribution": "unknown:main"
+       }
+[00150] [23:46:15.087] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 74ms (unknown:main)
+       DATA: {
+         "durationMs": 74,
+         "startTime": 91998,
+         "attribution": "unknown:main"
+       }
+[00151] [23:46:15.182] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 77ms (unknown:main)
+       DATA: {
+         "durationMs": 77,
+         "startTime": 92106,
+         "attribution": "unknown:main"
+       }
+[00152] [23:46:15.397] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 51ms (unknown:main)
+       DATA: {
+         "durationMs": 51,
+         "startTime": 92233,
+         "attribution": "unknown:main"
+       }
+[00153] [23:46:15.397] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 101ms (unknown:main)
+       DATA: {
+         "durationMs": 101,
+         "startTime": 92296,
+         "attribution": "unknown:main"
+       }
+[00154] [23:46:15.656] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 99ms (unknown:main)
+       DATA: {
+         "durationMs": 99,
+         "startTime": 92413,
+         "attribution": "unknown:main"
+       }
+[00155] [23:46:15.657] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 99ms (unknown:main)
+       DATA: {
+         "durationMs": 99,
+         "startTime": 92522,
+         "attribution": "unknown:main"
+       }
+[00156] [23:46:15.972] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 262ms (unknown:main)
+       DATA: {
+         "durationMs": 262,
+         "startTime": 92676,
+         "attribution": "unknown:main"
+       }
+[00157] [23:46:16.310] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 226ms (unknown:main)
+       DATA: {
+         "durationMs": 226,
+         "startTime": 93063,
+         "attribution": "unknown:main"
+       }
+[00158] [23:46:16.941] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 50ms (unknown:main)
+       DATA: {
+         "durationMs": 50,
+         "startTime": 93901,
+         "attribution": "unknown:main"
+       }
+[00159] [23:46:17.192] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 159ms (unknown:main)
+       DATA: {
+         "durationMs": 159,
+         "startTime": 94020,
+         "attribution": "unknown:main"
+       }
+[00160] [23:46:17.455] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 96ms (unknown:main)
+       DATA: {
+         "durationMs": 96,
+         "startTime": 94223,
+         "attribution": "unknown:main"
+       }
+[00161] [23:46:17.455] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 124ms (unknown:main)
+       DATA: {
+         "durationMs": 124,
+         "startTime": 94322,
+         "attribution": "unknown:main"
+       }
+[00162] [23:46:17.737] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 112ms (unknown:main)
+       DATA: {
+         "durationMs": 112,
+         "startTime": 94474,
+         "attribution": "unknown:main"
+       }
+[00163] [23:46:17.738] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 118ms (unknown:main)
+       DATA: {
+         "durationMs": 118,
+         "startTime": 94590,
+         "attribution": "unknown:main"
+       }
+[00164] [23:46:18.100] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 197ms (unknown:main)
+       DATA: {
+         "durationMs": 197,
+         "startTime": 94756,
+         "attribution": "unknown:main"
+       }
+[00165] [23:46:18.101] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 121ms (unknown:main)
+       DATA: {
+         "durationMs": 121,
+         "startTime": 94984,
+         "attribution": "unknown:main"
+       }
+[00166] [23:46:18.432] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 141ms (unknown:main)
+       DATA: {
+         "durationMs": 141,
+         "startTime": 95120,
+         "attribution": "unknown:main"
+       }
+[00167] [23:46:18.432] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 146ms (unknown:main)
+       DATA: {
+         "durationMs": 146,
+         "startTime": 95266,
+         "attribution": "unknown:main"
+       }
+[00168] [23:46:18.629] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 113ms (unknown:main)
+       DATA: {
+         "durationMs": 113,
+         "startTime": 95451,
+         "attribution": "unknown:main"
+       }
+[00169] [23:46:18.630] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 57ms (unknown:main)
+       DATA: {
+         "durationMs": 57,
+         "startTime": 95570,
+         "attribution": "unknown:main"
+       }
+[00170] [23:46:18.663] [WARN   ] [CACHE     ] flushMetadataCache (129294 items) (227ms)
+       DATA: {
+         "durationMs": 227
+       }
+[00171] [23:46:19.638] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 186ms (unknown:main)
+       DATA: {
+         "durationMs": 186,
+         "startTime": 96427,
+         "attribution": "unknown:main"
+       }
+[00172] [23:46:19.972] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 103ms (unknown:main)
+       DATA: {
+         "durationMs": 103,
+         "startTime": 96680,
+         "attribution": "unknown:main"
+       }
+[00173] [23:46:19.973] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 154ms (unknown:main)
+       DATA: {
+         "durationMs": 154,
+         "startTime": 96794,
+         "attribution": "unknown:main"
+       }
+[00174] [23:46:20.164] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 104ms (unknown:main)
+       DATA: {
+         "durationMs": 104,
+         "startTime": 96989,
+         "attribution": "unknown:main"
+       }
+[00175] [23:46:20.164] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 52ms (unknown:main)
+       DATA: {
+         "durationMs": 52,
+         "startTime": 97109,
+         "attribution": "unknown:main"
+       }
+[00176] [23:46:20.296] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 51ms (unknown:main)
+       DATA: {
+         "durationMs": 51,
+         "startTime": 97219,
+         "attribution": "unknown:main"
+       }
+[00177] [23:46:20.685] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 100ms (unknown:main)
+       DATA: {
+         "durationMs": 100,
+         "startTime": 97461,
+         "attribution": "unknown:main"
+       }
+[00178] [23:46:20.686] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 104ms (unknown:main)
+       DATA: {
+         "durationMs": 104,
+         "startTime": 97572,
+         "attribution": "unknown:main"
+       }
+[00179] [23:46:20.923] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 106ms (unknown:main)
+       DATA: {
+         "durationMs": 106,
+         "startTime": 97797,
+         "attribution": "unknown:main"
+       }
+[00180] [23:46:21.182] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 94ms (unknown:main)
+       DATA: {
+         "durationMs": 94,
+         "startTime": 98093,
+         "attribution": "unknown:main"
+       }
+[00181] [23:46:21.294] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 50ms (unknown:main)
+       DATA: {
+         "durationMs": 50,
+         "startTime": 98245,
+         "attribution": "unknown:main"
+       }
+[00182] [23:46:21.516] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 76ms (unknown:main)
+       DATA: {
+         "durationMs": 76,
+         "startTime": 98378,
+         "attribution": "unknown:main"
+       }
+[00183] [23:46:21.681] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 129ms (unknown:main)
+       DATA: {
+         "durationMs": 129,
+         "startTime": 98534,
+         "attribution": "unknown:main"
+       }
+[00184] [23:46:22.105] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 111ms (unknown:main)
+       DATA: {
+         "durationMs": 111,
+         "startTime": 98982,
+         "attribution": "unknown:main"
+       }
+[00185] [23:46:22.396] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 100ms (unknown:main)
+       DATA: {
+         "durationMs": 100,
+         "startTime": 99161,
+         "attribution": "unknown:main"
+       }
+[00186] [23:46:22.397] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 84ms (unknown:main)
+       DATA: {
+         "durationMs": 84,
+         "startTime": 99285,
+         "attribution": "unknown:main"
+       }
+[00187] [23:46:22.492] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 68ms (unknown:main)
+       DATA: {
+         "durationMs": 68,
+         "startTime": 99420,
+         "attribution": "unknown:main"
+       }
+[00188] [23:46:23.401] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 140ms (unknown:main)
+       DATA: {
+         "durationMs": 140,
+         "startTime": 100139,
+         "attribution": "unknown:main"
+       }
+[00189] [23:46:23.402] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 94ms (unknown:main)
+       DATA: {
+         "durationMs": 94,
+         "startTime": 100317,
+         "attribution": "unknown:main"
+       }
+[00190] [23:46:23.561] [WARN   ] [CACHE     ] flushMetadataCache (129294 items) (438ms)
+       DATA: {
+         "durationMs": 438
+       }
+[00191] [23:46:23.959] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 190ms (unknown:main)
+       DATA: {
+         "durationMs": 190,
+         "startTime": 100578,
+         "attribution": "unknown:main"
+       }
+[00192] [23:46:23.960] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 60ms (unknown:main)
+       DATA: {
+         "durationMs": 60,
+         "startTime": 100789,
+         "attribution": "unknown:main"
+       }
+[00193] [23:46:23.960] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 96ms (unknown:main)
+       DATA: {
+         "durationMs": 96,
+         "startTime": 100869,
+         "attribution": "unknown:main"
+       }
+[00194] [23:46:24.565] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 82ms (unknown:main)
+       DATA: {
+         "durationMs": 82,
+         "startTime": 101390,
+         "attribution": "unknown:main"
+       }
+[00195] [23:46:24.712] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 53ms (unknown:main)
+       DATA: {
+         "durationMs": 53,
+         "startTime": 101649,
+         "attribution": "unknown:main"
+       }
+[00196] [23:46:24.990] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 54ms (unknown:main)
+       DATA: {
+         "durationMs": 54,
+         "startTime": 101784,
+         "attribution": "unknown:main"
+       }
+[00197] [23:46:24.990] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 134ms (unknown:main)
+       DATA: {
+         "durationMs": 134,
+         "startTime": 101865,
+         "attribution": "unknown:main"
+       }
+[00198] [23:46:25.399] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 114ms (unknown:main)
+       DATA: {
+         "durationMs": 114,
+         "startTime": 102082,
+         "attribution": "unknown:main"
+       }
+[00199] [23:46:25.400] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 66ms (unknown:main)
+       DATA: {
+         "durationMs": 66,
+         "startTime": 102207,
+         "attribution": "unknown:main"
+       }
+[00200] [23:46:25.400] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 84ms (unknown:main)
+       DATA: {
+         "durationMs": 84,
+         "startTime": 102330,
+         "attribution": "unknown:main"
+       }
+[00201] [23:47:46.042] [SUCCESS] [JUMP      ] [JUMP-RESOLVED] Jumped to video "MVI_9184.MOV" at 4:02:49 PM
+       DATA: {
+         "source": "jumpToTime-prop",
+         "targetTime": 946684969000,
+         "videoId": "MVI_9184.MOV-615903176-946710276000"
+       }
+[00202] [23:47:46.044] [INFO   ] [SEEK      ] [JUMP-EXECUTE] Source: "jumpToTime-prop". Target Time: 4:02:49 PM (946684969000ms), Video: "MVI_9184.MOV" (ID: MVI_9184.MOV-615903176-946710276000), OffsetSec: 0.00s, FileSeek: 0.00s, AutoPlay: true.
+[00203] [23:47:46.044] [INFO   ] [BUFFER    ] [PINGPONG-LOAD-ACTIVE] Loading source directly on active videoRef1 for item "MVI_9184.MOV" (MVI_9184.MOV-615903176-946710276000).
+[00204] [23:49:03.855] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] controlsHidden:true->false | lastMouseAgo=1ms, isPlaying=true, keepaliveFlips=0
+[00205] [23:49:03.871] [INFO   ] [PLAYER    ] [STATE-TRANSITION:blur] focus:true->false | lastMouseAgo=4ms, isPlaying=true, keepaliveFlips=0
+[00206] [23:49:03.875] [INFO   ] [PLAYER    ] [STATE-TRANSITION:focus] focus:false->true | lastMouseAgo=3ms, isPlaying=true, keepaliveFlips=0
+[00207] [23:49:03.876] [INFO   ] [PLAYER    ] [STATE-TRANSITION:blur] focus:true->false | lastMouseAgo=4ms, isPlaying=true, keepaliveFlips=0
+[00208] [23:49:03.879] [INFO   ] [PLAYER    ] [STATE-TRANSITION:focus] focus:false->true | lastMouseAgo=2ms, isPlaying=true, keepaliveFlips=0
+[00209] [23:49:03.879] [INFO   ] [PLAYER    ] [STATE-TRANSITION:blur] focus:true->false | lastMouseAgo=3ms, isPlaying=true, keepaliveFlips=0
+[00210] [23:49:03.880] [INFO   ] [PLAYER    ] [STATE-TRANSITION:focus] focus:false->true | lastMouseAgo=3ms, isPlaying=true, keepaliveFlips=0
+[00211] [23:49:03.880] [INFO   ] [PLAYER    ] [STATE-TRANSITION:blur] focus:true->false | lastMouseAgo=3ms, isPlaying=true, keepaliveFlips=0
+[00212] [23:49:03.880] [INFO   ] [PLAYER    ] [STATE-TRANSITION:focus] focus:false->true | lastMouseAgo=3ms, isPlaying=true, keepaliveFlips=0
+[00213] [23:49:03.898] [INFO   ] [PLAYER    ] [STATE-TRANSITION:blur] focus:true->false | lastMouseAgo=2ms, isPlaying=true, keepaliveFlips=0
+[00214] [23:49:03.920] [INFO   ] [TRANSITION] [HANDOFF-ITEM-CHANGED] Media item switched: "none" -> "MVI_9184.MOV-615903176-946710276000" (MVI_9184.MOV, type=VIDEO, duration=104.8047s, start=4:02:49 PM). Playhead: 4:04:23 PM
+[00215] [23:49:03.937] [INFO   ] [PLAYER    ] [STATE-TRANSITION:focus] focus:false->true | lastMouseAgo=0ms, isPlaying=true, keepaliveFlips=0
+[00216] [23:49:03.953] [INFO   ] [PLAYER    ] [STATE-TRANSITION:blur] focus:true->false | lastMouseAgo=5ms, isPlaying=true, keepaliveFlips=0
+[00217] [23:49:03.953] [INFO   ] [PLAYER    ] [STATE-TRANSITION:focus] focus:false->true | lastMouseAgo=5ms, isPlaying=true, keepaliveFlips=0
+[00218] [23:49:04.004] [WARN   ] [JUMP      ] [PLAYBACK-REVERT-DETECTED] Playhead jumped backward by 45014ms! From 4:04:23 PM -> 4:03:38 PM. Active item: "MVI_9184.MOV" (MVI_9184.MOV-615903176-946710276000). Video1 time: 0.00s, Video2 time: 0.00s, ActiveIndex: 1
+[00219] [23:49:04.005] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 4:03:38 PM (946685018729.8302ms). Active: "MVI_9184.MOV" (MVI_9184.MOV-615903176-946710276000, isPhoto=false, dur=104.8047s). Video1: [id=MVI_9184.MOV-615903176-946710276000, time=0.00s, paused=true, state=0, net=3, loop=false, seek=false, buf=0.00s, q=0/0]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, loop=false, seek=false, buf=0.00s, q=0/0]. ActiveIndex=1 | raf=0Hz(gap=53972ms), vfc=0fps(procAvg=?ms), dec=?fps(exp=29.97), drop+=?, ratio=?x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=0), wgl=off:up=0(vfc=0/fb=0/upS=0)/hb=0/skip=0/sub=0/flipY=0/lost=0, droopWakeups=0, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00220] [23:49:04.005] [WARN   ] [UI        ] [CLICK -> PAINT] input in [player] took 54023ms (rAF=53938.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "input",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 53938.9,
+           "paintComplete": 54023,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1655,
+           "nodesAfter": 1362,
+           "diff": -293,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 210.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 3,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 114497
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00221] [23:49:04.005] [WARN   ] [UI        ] [CLICK -> PAINT] input in [player] took 29738.4ms (rAF=29654ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "input",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.2,
+           "nextFrame": 29654,
+           "paintComplete": 29738.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1655,
+           "nodesAfter": 1362,
+           "diff": -293,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 210.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 3,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 114497
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00222] [23:49:04.006] [WARN   ] [UI        ] [CLICK -> PAINT] button ("Complete: Close Window") in [player] took 10674.7ms (rAF=10590.2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Complete: Close Window\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 10590.2,
+           "paintComplete": 10674.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1655,
+           "nodesAfter": 1362,
+           "diff": -293,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 210.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 3,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 114497
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00223] [23:49:04.006] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 152.7ms (rAF=68ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 68,
+           "paintComplete": 152.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1362,
+           "nodesAfter": 1362,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 210.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 3,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 114497
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00224] [23:49:04.006] [INFO   ] [UI        ] [CLICK -> PAINT] div ("LiquidFlow Gaming Adjusted Gapless Current Video") in [player] took 139.2ms (rAF=54.5ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div (\"LiquidFlow Gaming Adjusted Gapless Current Video\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 54.5,
+           "paintComplete": 139.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1362,
+           "nodesAfter": 1362,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 210.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 3,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 114497
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00225] [23:49:04.006] [INFO   ] [UI        ] [CLICK -> PAINT] div ("Loading filmstrip...") in [player] took 121.2ms (rAF=36.5ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div (\"Loading filmstrip...\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 36.5,
+           "paintComplete": 121.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1362,
+           "nodesAfter": 1362,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 210.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 3,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 114497
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00226] [23:49:04.006] [INFO   ] [UI        ] [CLICK -> PAINT] div ("Gapless Current Video Custom DETAILED BASIC COMP") in [player] took 111.7ms (rAF=26.6ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div (\"Gapless Current Video Custom DETAILED BASIC COMP\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 26.6,
+           "paintComplete": 111.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1362,
+           "nodesAfter": 1362,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 210.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 3,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 114497
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00227] [23:49:04.006] [INFO   ] [UI        ] [CLICK -> PAINT] div ("Gapless Current Video Custom DETAILED BASIC COMP") in [player] took 110.7ms (rAF=25.4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div (\"Gapless Current Video Custom DETAILED BASIC COMP\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.2,
+           "nextFrame": 25.4,
+           "paintComplete": 110.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1362,
+           "nodesAfter": 1362,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 210.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 3,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 114497
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00228] [23:49:04.007] [INFO   ] [UI        ] [CLICK -> PAINT] div ("Gapless Current Video Custom DETAILED BASIC COMP") in [player] took 110.5ms (rAF=24.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div (\"Gapless Current Video Custom DETAILED BASIC COMP\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.1,
+           "nextFrame": 24.9,
+           "paintComplete": 110.5,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1362,
+           "nodesAfter": 1362,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 210.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 3,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 114497
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00229] [23:49:04.020] [INFO   ] [UI        ] [CLICK -> PAINT] div ("Loading filmstrip...") in [player] took 82.5ms (rAF=71.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div (\"Loading filmstrip...\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 71.9,
+           "paintComplete": 82.5,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1362,
+           "nodesAfter": 1362,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 210.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 3,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 114497
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00230] [23:49:04.020] [INFO   ] [UI        ] [CLICK -> PAINT] div ("Current Video Scrub — Playing: MVI_9184.MOV •E:\") in [player] took 74ms (rAF=62.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div (\"Current Video Scrub — Playing: MVI_9184.MOV •E:\\\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.2,
+           "nextFrame": 62.9,
+           "paintComplete": 74,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1362,
+           "nodesAfter": 1362,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 210.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 3,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 114497
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00231] [23:49:04.021] [INFO   ] [UI        ] [CLICK -> PAINT] div ("Current Video Scrub — Playing: MVI_9184.MOV •E:\") in [player] took 72.6ms (rAF=61.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div (\"Current Video Scrub — Playing: MVI_9184.MOV •E:\\\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.2,
+           "nextFrame": 61.1,
+           "paintComplete": 72.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1362,
+           "nodesAfter": 1362,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 210.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 3,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 114497
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00232] [23:49:04.021] [INFO   ] [UI        ] [CLICK -> PAINT] div ("Current Video Scrub — Playing: MVI_9184.MOV •E:\") in [player] took 61.9ms (rAF=50.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div (\"Current Video Scrub — Playing: MVI_9184.MOV •E:\\\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.1,
+           "nextFrame": 50.1,
+           "paintComplete": 61.9,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1362,
+           "nodesAfter": 1362,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 210.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 3,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 114497
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00233] [23:49:04.021] [INFO   ] [UI        ] [CLICK -> PAINT] div ("Current Video Scrub — Playing: MVI_9184.MOV •E:\") in [player] took 49.9ms (rAF=38ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div (\"Current Video Scrub — Playing: MVI_9184.MOV •E:\\\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 38,
+           "paintComplete": 49.9,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1362,
+           "nodesAfter": 1362,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 210.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 3,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 114497
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00234] [23:49:04.044] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 17947ms (unknown:main)
+       DATA: {
+         "durationMs": 17947,
+         "startTime": 102698,
+         "attribution": "unknown:main"
+       }
+[00235] [23:49:04.044] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 180ms (unknown:main)
+       DATA: {
+         "durationMs": 180,
+         "startTime": 120744,
+         "attribution": "unknown:main"
+       }
+[00236] [23:49:04.044] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 86028ms (unknown:main)
+       DATA: {
+         "durationMs": 86028,
+         "startTime": 120955,
+         "attribution": "unknown:main"
+       }
+[00237] [23:49:04.045] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 53960ms (unknown:main)
+       DATA: {
+         "durationMs": 53960,
+         "startTime": 206984,
+         "attribution": "unknown:main"
+       }
+[00238] [23:49:04.327] [WARN   ] [ENGINE    ] videoThumb(background, s1) MVI_9184.MOV (140698ms)
+       DATA: {
+         "durationMs": 140698
+       }
+[00239] [23:49:04.368] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 93ms (unknown:main)
+       DATA: {
+         "durationMs": 93,
+         "startTime": 261077,
+         "attribution": "unknown:main"
+       }
+[00240] [23:49:04.368] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 111ms (unknown:main)
+       DATA: {
+         "durationMs": 111,
+         "startTime": 261214,
+         "attribution": "unknown:main"
+       }
+[00241] [23:49:04.530] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=MVI_9184.MOV-615903176-946710276000): t=0.00s, paused=false, ready=0, net=2, err=none, bufAhead=0.00s, ranges=empty, frames=0/0/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=off, keepaliveFlips=0
+[00242] [23:49:04.531] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 52ms (unknown:main)
+       DATA: {
+         "durationMs": 52,
+         "startTime": 261384,
+         "attribution": "unknown:main"
+       }
+[00243] [23:49:04.532] [WARN   ] [JUMP      ] [PLAYBACK-REVERT-DETECTED] Playhead jumped backward by 49730ms! From 4:03:38 PM -> 4:02:49 PM. Active item: "MVI_9184.MOV" (MVI_9184.MOV-615903176-946710276000). Video1 time: 0.00s, Video2 time: 0.00s, ActiveIndex: 1
+[00244] [23:49:04.562] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef1 (ACTIVE, id=MVI_9184.MOV-615903176-946710276000): t=0.00s, paused=false, ready=0, net=1, err=none, bufAhead=0.00s, ranges=empty, frames=0/0/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=off, keepaliveFlips=0
+[00245] [23:49:04.585] [INFO   ] [STREAM    ] [STREAM-PROBE] "MVI_9184.MOV": MOV (QuickTime) • Video: H.264 / AVC
+[00246] [23:49:15.601] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] scrubMode:compact->detailed, wglPresenter:false->true | lastMouseAgo=7ms, isPlaying=true, keepaliveFlips=0
+[00247] [23:49:15.633] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 4:02:49 PM (946684969000ms). Active: "MVI_9184.MOV" (MVI_9184.MOV-615903176-946710276000, isPhoto=false, dur=104.8047s). Video1: [id=MVI_9184.MOV-615903176-946710276000, time=0.00s, paused=false, state=1, net=1, loop=false, seek=false, buf=0.30s, q=0/0]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, loop=false, seek=false, buf=0.00s, q=0/0]. ActiveIndex=1 | raf=1Hz(gap=11044ms), vfc=0fps(procAvg=?ms), dec=?fps(exp=29.97), drop+=?, ratio=?x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=0), wgl=on:up=0(vfc=0/fb=0/upS=0)/hb=0/skip=0/sub=0/flipY=0/lost=0, droopWakeups=0, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00248] [23:49:15.633] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "MVI_9184.MOV": attempt=#1 stalledFor=11307ms seekingFor=0ms at 0.00s (ready=1, seeking=false, net=1, bufAhead=0.30s, ranges=0.0-0.3s, frames=0/0, decoding=false, vis=visible, focus=true, cursorHidden=false). Triggering auto-recovery.
+[00249] [23:49:15.635] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Detailed View: All 3 Scrub Bars (Current Video/Photo, Footage, Album View)") in [player] took 40.7ms (rAF=29ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Detailed View: All 3 Scrub Bars (Current Video/Photo, Footage, Album View)\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 29,
+           "paintComplete": 40.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1362,
+           "nodesAfter": 1647,
+           "diff": 285,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 159.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 2,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 114497
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00250] [23:49:15.705] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 10995ms (unknown:main)
+       DATA: {
+         "durationMs": 10995,
+         "startTime": 261611,
+         "attribution": "unknown:main"
+       }
+[00251] [23:49:15.714] [WARN   ] [ENGINE    ] videoThumb(immediate, s1) MVI_9184.MOV (11831ms)
+       DATA: {
+         "durationMs": 11831
+       }
+[00252] [23:49:15.883] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "MVI_9184.MOV" resumed advancing after 11481ms (1 recovery step(s)) at 0.04s (ready=3).
+[00253] [23:49:15.910] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 85ms (unknown:main)
+       DATA: {
+         "durationMs": 85,
+         "startTime": 272825,
+         "attribution": "unknown:main"
+       }
+[00254] [23:49:15.911] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef1 (ACTIVE, id=MVI_9184.MOV-615903176-946710276000): t=49.73s, paused=false, ready=1, net=2, err=none, bufAhead=0.00s, ranges=0.0-0.5s, frames=6/0/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on, keepaliveFlips=1
+[00255] [23:49:16.185] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 70ms (unknown:main)
+       DATA: {
+         "durationMs": 70,
+         "startTime": 273115,
+         "attribution": "unknown:main"
+       }
+[00256] [23:49:16.636] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 4:03:38 PM (946685018835.528ms). Active: "MVI_9184.MOV" (MVI_9184.MOV-615903176-946710276000, isPhoto=false, dur=104.8047s). Video1: [id=MVI_9184.MOV-615903176-946710276000, time=49.85s, paused=false, state=4, net=2, loop=false, seek=false, buf=0.66s, q=19/0]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, loop=false, seek=false, buf=0.00s, q=0/0]. ActiveIndex=1 | raf=74Hz(gap=90ms), vfc=7fps(procAvg=3303.8ms), dec=19fps(exp=30), drop+=0, ratio=?x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=1), wgl=on:up=2(vfc=1/fb=0/upS=2)/hb=0/skip=0/sub=1/flipY=0/lost=0, droopWakeups=0, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00257] [23:49:17.020] [INFO   ] [PLAYER    ] Recorded watch history for "MVI_9184.MOV" after 2s playback at 4:03:38 PM
+[00258] [23:49:17.686] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "MVI_9184.MOV" t=50.91s | decFps=29.6 (expected=30), drop+=2, vfcGap=69ms, procAvg=313.02ms, buf=2.11s, loop=off, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on:up=33(vfc=30/fb=0/upS=29.6)/hb=0/skip=0/sub=1/flipY=0/lost=0, wakeups=1
+[00259] [23:49:17.687] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 4:03:39 PM (946685019841.314ms). Active: "MVI_9184.MOV" (MVI_9184.MOV-615903176-946710276000, isPhoto=false, dur=104.8047s). Video1: [id=MVI_9184.MOV-615903176-946710276000, time=50.91s, paused=false, state=4, net=2, loop=false, seek=false, buf=2.11s, q=50/2]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, loop=false, seek=false, buf=0.00s, q=0/0]. ActiveIndex=1 | raf=65Hz(gap=63ms), vfc=25.7fps(procAvg=313.02ms), dec=29.6fps(exp=30), drop+=2, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=2), wgl=on:up=33(vfc=30/fb=0/upS=29.6)/hb=0/skip=0/sub=1/flipY=0/lost=0, droopWakeups=1, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00260] [23:49:17.944] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 110ms (unknown:main)
+       DATA: {
+         "durationMs": 110,
+         "startTime": 274837,
+         "attribution": "unknown:main"
+       }
+[00261] [23:49:18.706] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:DROP-BURST] "MVI_9184.MOV" t=51.93s | ratio=1.00x, decFps=29.4(exp=30), drop+=12, vfc=16.7fps(gap=271ms,procAvg=324.82ms), raf=28Hz(gap=153ms) | ready=4, net=2, loop=off, seek=false, buf=2.50s(d=0.39s) | queues(vid=0/act=0, pho=0/act=0, fs=0/act=1) | fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=3), wgl=on:up=48(vfc=45/fb=0/upS=14.7)/hb=0/skip=0/sub=1/flipY=0/lost=0, droopWakeups=2, reloadsSup=0/Exec=0, vis=visible, focus=true, win=3440x1377@1.00
+[00262] [23:49:18.707] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 4:03:40 PM (946685020896.517ms). Active: "MVI_9184.MOV" (MVI_9184.MOV-615903176-946710276000, isPhoto=false, dur=104.8047s). Video1: [id=MVI_9184.MOV-615903176-946710276000, time=51.93s, paused=false, state=4, net=2, loop=false, seek=false, buf=2.50s, q=80/14]. Video2: [id=undefined, time=0.00s, paused=true, state=0, net=0, loop=false, seek=false, buf=0.00s, q=0/0]. ActiveIndex=1 | raf=28Hz(gap=153ms), vfc=16.7fps(procAvg=324.82ms), dec=29.4fps(exp=30), drop+=12, ratio=1.00x | loop=off, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=3), wgl=on:up=48(vfc=45/fb=0/upS=14.7)/hb=0/skip=0/sub=1/flipY=0/lost=0, droopWakeups=2, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00263] [23:49:49.577] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 20144ms (unknown:main)
+       DATA: {
+         "durationMs": 20144,
+         "startTime": 275726,
+         "attribution": "unknown:main"
+       }
+[00264] [23:49:49.577] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 10680ms (unknown:main)
+       DATA: {
+         "durationMs": 10680,
+         "startTime": 295871,
+         "attribution": "unknown:main"
+       }
+[00265] [23:49:49.582] [INFO   ] [BUFFER    ] [MEDIA-EVENT:PAUSE] videoRef1 (ACTIVE, id=MVI_9184.MOV-615903176-946710276000): t=51.94s, paused=true, ready=1, net=2, err=none, bufAhead=2.81s, ranges=0.0-0.5s,48.5-54.8s, frames=171/16/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=on, keepaliveFlips=3
+[00266] [23:49:49.584] [WARN   ] [UI        ] [CLICK -> PAINT] button ("Settings") in [player -> settings] took 10721.5ms (rAF=10674.3ms, inBetween=4, longTasks=1/10680ms)
+       DATA: {
+         "target": "button (\"Settings\")",
+         "view": "player -> settings",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 10674.3,
+           "paintComplete": 10721.5,
+           "longTasksTotal": 10680
+         },
+         "domDelta": {
+           "nodesBefore": 1856,
+           "nodesAfter": 3336,
+           "diff": 1480,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 160
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 1,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "0 -> 1",
+           "albumCacheItems": 114497
+         },
+         "processesInBetween": [
+           "+1ms [UI] Switched view -> settings (from player)",
+           "+10673ms [UI] Switched view -> settings (from settings)",
+           "+10714ms [LONGTASK] Main-thread LongTask (unknown:main) [20144ms]",
+           "+10715ms [LONGTASK] Main-thread LongTask (unknown:main) [10680ms]"
+         ],
+         "longTasksInWindow": [
+           "10680ms (unknown:main)"
+         ]
+       }
+[00267] [23:49:49.585] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Settings") in [settings] took 51ms (rAF=3.1ms, inBetween=3, longTasks=1/10680ms)
+       DATA: {
+         "target": "button (\"Settings\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 1.1,
+           "nextFrame": 3.1,
+           "paintComplete": 51,
+           "longTasksTotal": 10680
+         },
+         "domDelta": {
+           "nodesBefore": 3552,
+           "nodesAfter": 3336,
+           "diff": -216,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 163.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 1,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "0 -> 1",
+           "albumCacheItems": 114497
+         },
+         "processesInBetween": [
+           "+2ms [UI] Switched view -> settings (from settings)",
+           "+43ms [LONGTASK] Main-thread LongTask (unknown:main) [20144ms]",
+           "+43ms [LONGTASK] Main-thread LongTask (unknown:main) [10680ms]"
+         ],
+         "longTasksInWindow": [
+           "10680ms (unknown:main)"
+         ]
+       }
+[00268] [23:49:49.604] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] controlsHidden:false->true | lastMouseAgo=30899ms, isPlaying=false, keepaliveFlips=3
+[00269] [23:50:11.403] [INFO   ] [UI        ] [CLICK -> PAINT] button ("System Terminal") in [settings] took 19.8ms (rAF=14.8ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"System Terminal\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 14.8,
+           "paintComplete": 19.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 3336,
+           "nodesAfter": 1774,
+           "diff": -1562,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 169.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 1,
+           "filmstripQueue": 0,
+           "activeDecoders": 1,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 114497
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00270] [23:50:11.403] [INFO   ] [UI        ] [CLICK -> PAINT] button ("System Terminal") in [settings] took 8.4ms (rAF=3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"System Terminal\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 3,
+           "paintComplete": 8.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1774,
+           "nodesAfter": 1774,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 169.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 1,
+           "filmstripQueue": 0,
+           "activeDecoders": 1,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 114497
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00271] [23:50:11.419] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 21305ms (unknown:main)
+       DATA: {
+         "durationMs": 21305,
+         "startTime": 307084,
+         "attribution": "unknown:main"
+       }
+[00272] [23:50:12.142] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 99ms (unknown:main)
+       DATA: {
+         "durationMs": 99,
+         "startTime": 329057,
+         "attribution": "unknown:main"
+       }
+[00273] [23:50:57.593] [WARN   ] [UI        ] [CLICK -> PAINT] button ("System Diagnostics & Error Logs") in [settings] took 24988.2ms (rAF=24955.4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"System Diagnostics & Error Logs\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.9,
+           "nextFrame": 24955.4,
+           "paintComplete": 24988.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 1769,
+           "nodesAfter": 4024,
+           "diff": 2255,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 162.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 1,
+           "filmstripQueue": 0,
+           "activeDecoders": 1,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "2 -> 2",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 114497
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00274] [23:50:57.607] [INFO   ] [UI        ] [CLICK -> PAINT] div ("System Diagnostics & Playback Telemetry V1.0.47 ") in [settings] took 39.2ms (rAF=25.8ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div (\"System Diagnostics & Playback Telemetry V1.0.47 \")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 3.6,
+           "nextFrame": 25.8,
+           "paintComplete": 39.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 4024,
+           "nodesAfter": 4024,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 162.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 1,
+           "filmstripQueue": 0,
+           "activeDecoders": 1,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "2 -> 2",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 114497
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00275] [23:50:57.608] [INFO   ] [UI        ] [CLICK -> PAINT] div ("System Diagnostics & Playback Telemetry V1.0.47 ") in [settings] took 32.7ms (rAF=18.8ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div (\"System Diagnostics & Playback Telemetry V1.0.47 \")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 2.1,
+           "nextFrame": 18.8,
+           "paintComplete": 32.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 4024,
+           "nodesAfter": 4024,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 162.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 1,
+           "filmstripQueue": 0,
+           "activeDecoders": 1,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "2 -> 2",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 114497
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00276] [23:50:57.608] [INFO   ] [UI        ] [CLICK -> PAINT] div ("System Diagnostics & Playback Telemetry V1.0.47 ") in [settings] took 30.6ms (rAF=16.2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div (\"System Diagnostics & Playback Telemetry V1.0.47 \")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 1.9,
+           "nextFrame": 16.2,
+           "paintComplete": 30.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 4024,
+           "nodesAfter": 4024,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 162.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 1,
+           "filmstripQueue": 0,
+           "activeDecoders": 1,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "2 -> 2",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 114497
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00277] [23:50:57.644] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 20381ms (unknown:main)
+       DATA: {
+         "durationMs": 20381,
+         "startTime": 329231,
+         "attribution": "unknown:main"
+       }
+[00278] [23:50:57.645] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 24970ms (unknown:main)
+       DATA: {
+         "durationMs": 24970,
+         "startTime": 349612,
+         "attribution": "unknown:main"
+       }
+[00279] [23:50:57.967] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 207ms (unknown:main)
+       DATA: {
+         "durationMs": 207,
+         "startTime": 374721,
+         "attribution": "unknown:main"
+       }
+[00280] [23:50:58.608] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 252ms (unknown:main)
+       DATA: {
+         "durationMs": 252,
+         "startTime": 375363,
+         "attribution": "unknown:main"
+       }
+[00281] [23:50:58.804] [WARN   ] [PERF      ] [LONGTASK] Main thread blocked for 185ms (unknown:main)
+       DATA: {
+         "durationMs": 185,
+         "startTime": 375625,
+         "attribution": "unknown:main"
+       }
+[00282] [23:50:58.855] [WARN   ] [CACHE     ] flushMetadataCache (129294 items) (245ms)
+       DATA: {
+         "durationMs": 245
+       }
+[00283] [23:51:01.051] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Save TXT File") in [settings] took 12.1ms (rAF=5ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Save TXT File\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 5,
+           "paintComplete": 12.1,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 4104,
+           "nodesAfter": 4104,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 0,
+           "heapUsedMB": 159.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "4 -> 4",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 114497
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+
+================================================================================
+ END OF ADVANCED DIAGNOSTIC TRACE
+================================================================================

@@ -167,10 +167,19 @@ export default function CalendarSidebar({
   }, []);
 
   const albumSpan = useMemo(() => {
-    if (!videos || videos.length === 0) return null;
+    const len = videos ? videos.length : 0;
+    if (len === 0) return null;
+    if (len > 2000 && videos[0].startTime <= videos[len - 1].startTime) {
+      const last = videos[len - 1];
+      return {
+        start: videos[0].startTime,
+        end: last.startTime + (last.duration ? last.duration * 1000 : 2000),
+      };
+    }
     let min = Infinity;
     let max = -Infinity;
-    for (const v of videos) {
+    for (let i = 0; i < len; i++) {
+      const v = videos[i];
       if (v.startTime < min) min = v.startTime;
       const end = v.startTime + (v.duration ? v.duration * 1000 : 2000);
       if (end > max) max = end;
