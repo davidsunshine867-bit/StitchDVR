@@ -4169,6 +4169,155 @@ export const normalizeMediaPathForMatch = (p?: string | null): string => {
   return p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 };
 
+interface CachedNormMediaPaths {
+  absRaw: string;
+  relRaw: string;
+  abs: string;
+  rel: string;
+  absDir: string;
+  relDir: string;
+  relSegments: string[];
+}
+
+const normMediaPathsCache = new WeakMap<object, CachedNormMediaPaths>();
+
+const getCachedNormMediaPaths = (
+  v: { absolutePath?: string; relativePath?: string; name?: string; file?: any },
+): CachedNormMediaPaths => {
+  const absRaw = v.absolutePath || (v.file as any)?.__tauriPath || (v.file as any)?.absolutePath || '';
+  const relRaw = v.relativePath || (v.file as any)?.relativePath || (v.file as any)?.webkitRelativePath || v.name || '';
+  const existing = normMediaPathsCache.get(v as object);
+  if (existing && existing.absRaw === absRaw && existing.relRaw === relRaw) {
+    return existing;
+  }
+  const abs = normalizeMediaPathForMatch(absRaw);
+  const rel = normalizeMediaPathForMatch(relRaw);
+  const absSlash = abs.lastIndexOf('/');
+  const relSlash = rel.lastIndexOf('/');
+  const absDir = absSlash > 0 ? abs.slice(0, absSlash) : '';
+  const relDir = relSlash > 0 ? rel.slice(0, relSlash) : '';
+  const relSegments = relDir ? relDir.split('/').filter(Boolean) : [];
+  const entry: CachedNormMediaPaths = { absRaw, relRaw, abs, rel, absDir, relDir, relSegments };
+  normMediaPathsCache.set(v as object, entry);
+  return entry;
+};
+
+export interface CompiledAlbumEntry {
+  raw: string;
+  norm: string;
+  prefix: string;
+  leaf: string;
+}
+
+export interface CompiledAlbumMatcher {
+  entries: CompiledAlbumEntry[];
+  exactSet: Set<string>;
+  folderPrefixSet: Set<string>;
+  leafSet: Set<string>;
+}
+
+export const compileAlbumEntryMatcher = (rawEntries: string[]): CompiledAlbumMatcher => {
+  const entries: CompiledAlbumEntry[] = [];
+  const exactSet = new Set<string>();
+  const folderPrefixSet = new Set<string>();
+  const leafSet = new Set<string>();
+  for (let i = 0; i < rawEntries.length; i++) {
+    const raw = rawEntries[i];
+    const norm = normalizeMediaPathForMatch(raw);
+    if (!norm) continue;
+    const prefix = norm.endsWith('/') ? norm : `${norm}/`;
+    const lastSlash = norm.lastIndexOf('/');
+    const leaf = lastSlash >= 0 ? norm.slice(lastSlash + 1) : norm;
+    entries.push({ raw, norm, prefix, leaf });
+    exactSet.add(norm);
+    folderPrefixSet.add(norm);
+    if (leaf) leafSet.add(leaf);
+  }
+  return { entries, exactSet, folderPrefixSet, leafSet };
+};
+
+export const doesVideoMatchCompiledEntries = (
+  v: { absolutePath?: string; relativePath?: string; name?: string; file?: any },
+  matcher: CompiledAlbumMatcher,
+): boolean => {
+  if (matcher.entries.length === 0) return false;
+  const p = getCachedNormMediaPaths(v);
+
+  // 1. O(1) exact file match
+  if (p.abs && matcher.exactSet.has(p.abs)) return true;
+  if (p.rel && matcher.exactSet.has(p.rel)) return true;
+
+  // 2. O(path depth) ancestor folder match via hash set (beats O(116) linear scan!)
+  if (p.absDir) {
+    let dir = p.absDir;
+    while (dir.length > 0) {
+      if (matcher.folderPrefixSet.has(dir)) return true;
+      const idx = dir.lastIndexOf('/');
+      if (idx <= 0) break;
+      dir = dir.slice(0, idx);
+    }
+  }
+  if (p.relDir) {
+    let dir = p.relDir;
+    while (dir.length > 0) {
+      if (matcher.folderPrefixSet.has(dir)) return true;
+      const idx = dir.lastIndexOf('/');
+      if (idx <= 0) break;
+      dir = dir.slice(0, idx);
+    }
+  }
+
+  // 3. O(segments) tail-segment match via hash set for browser-nicknamed folders
+  if (p.relSegments.length > 0) {
+    for (let i = 0; i < p.relSegments.length; i++) {
+      if (matcher.leafSet.has(p.relSegments[i])) return true;
+    }
+  }
+
+  return false;
+};
+
+/** Marks all album directory entries satisfied by a single video into `outMatchedRaw` in O(path depth). */
+export const collectMatchedAlbumEntriesForVideo = (
+  v: { absolutePath?: string; relativePath?: string; name?: string; file?: any },
+  matcher: CompiledAlbumMatcher,
+  outMatchedNorm: Set<string>,
+): void => {
+  if (matcher.entries.length === 0 || outMatchedNorm.size >= matcher.exactSet.size) return;
+  const p = getCachedNormMediaPaths(v);
+  if (p.abs && matcher.exactSet.has(p.abs)) outMatchedNorm.add(p.abs);
+  if (p.rel && matcher.exactSet.has(p.rel)) outMatchedNorm.add(p.rel);
+  if (p.absDir) {
+    let dir = p.absDir;
+    while (dir.length > 0) {
+      if (matcher.folderPrefixSet.has(dir)) outMatchedNorm.add(dir);
+      const idx = dir.lastIndexOf('/');
+      if (idx <= 0) break;
+      dir = dir.slice(0, idx);
+    }
+  }
+  if (p.relDir) {
+    let dir = p.relDir;
+    while (dir.length > 0) {
+      if (matcher.folderPrefixSet.has(dir)) outMatchedNorm.add(dir);
+      const idx = dir.lastIndexOf('/');
+      if (idx <= 0) break;
+      dir = dir.slice(0, idx);
+    }
+  }
+  if (p.relSegments.length > 0) {
+    for (let i = 0; i < p.relSegments.length; i++) {
+      const seg = p.relSegments[i];
+      if (!matcher.leafSet.has(seg)) continue;
+      for (let e = 0; e < matcher.entries.length; e++) {
+        if (matcher.entries[e].leaf === seg) {
+          outMatchedNorm.add(matcher.entries[e].norm);
+        }
+      }
+    }
+  }
+};
+
 export const doesMediaMatchAlbumEntry = (
   v: { absolutePath?: string; relativePath?: string; name?: string; file?: any },
   entryPath: string,
@@ -4176,27 +4325,27 @@ export const doesMediaMatchAlbumEntry = (
   const normEntry = normalizeMediaPathForMatch(entryPath);
   if (!normEntry) return false;
 
-  const abs = normalizeMediaPathForMatch(v.absolutePath || (v.file as any)?.__tauriPath || (v.file as any)?.absolutePath);
-  const rel = normalizeMediaPathForMatch(v.relativePath || (v.file as any)?.relativePath || (v.file as any)?.webkitRelativePath || v.name);
+  const p = getCachedNormMediaPaths(v);
 
   // 1. Exact file match (supports individual files added directly to an album)
-  if (abs && abs === normEntry) return true;
-  if (rel && rel === normEntry) return true;
+  if (p.abs && p.abs === normEntry) return true;
+  if (p.rel && p.rel === normEntry) return true;
 
   // 2. Folder prefix match with boundary check (avoids D:\Trip matching D:\Trip2)
   const entryPrefix = normEntry.endsWith('/') ? normEntry : `${normEntry}/`;
-  if (abs && abs.startsWith(entryPrefix)) return true;
-  if (rel && rel.startsWith(entryPrefix)) return true;
+  if (p.abs && p.abs.startsWith(entryPrefix)) return true;
+  if (p.rel && p.rel.startsWith(entryPrefix)) return true;
 
   // 3. Tail segment match for browser-nicknamed directory entries
   const normLeaf = normEntry.split('/').pop() || normEntry;
-  if (normLeaf && rel) {
-    if (rel.includes(`/${normLeaf}/`) || rel.startsWith(`${normLeaf}/`) || rel.endsWith(`/${normLeaf}`)) {
+  if (normLeaf && p.rel) {
+    if (p.rel.includes(`/${normLeaf}/`) || p.rel.startsWith(`${normLeaf}/`) || p.rel.endsWith(`/${normLeaf}`)) {
       return true;
     }
   }
   return false;
 };
+
 
 
 

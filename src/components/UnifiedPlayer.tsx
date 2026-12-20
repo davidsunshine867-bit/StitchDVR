@@ -5096,26 +5096,66 @@ export default function UnifiedPlayer({
       getPeriodEnd = getEndOfYear;
     }
 
-    // Capture all unique starting positions of the periods that actually contain videos
-    const periodStartsSet = new Set<number>();
-    list.forEach((v) => {
-      periodStartsSet.add(getPeriodStart(v.startTime));
-    });
-    const sortedStarts = Array.from(periodStartsSet).sort((a, b) => a - b);
-
-    let prevStart: number | null = null;
-    for (let i = sortedStarts.length - 1; i >= 0; i--) {
-      if (sortedStarts[i] < currentStart) {
-        prevStart = sortedStarts[i];
-        break;
-      }
+    const len = list.length;
+    if (len === 0) {
+      return {
+        hasPrev: false,
+        hasNext: false,
+        prevStart: null,
+        prevEnd: null,
+        nextStart: null,
+        nextEnd: null,
+      };
     }
 
+    let prevStart: number | null = null;
     let nextStart: number | null = null;
-    for (let i = 0; i < sortedStarts.length; i++) {
-      if (sortedStarts[i] > currentStart) {
-        nextStart = sortedStarts[i];
-        break;
+
+    if (len > 2000 && list[0].startTime <= list[len - 1].startTime) {
+      // O(log N) binary search for previous & next period on large sorted albums
+      // instead of calling new Date() 114,000+ times!
+      let lo = 0;
+      let hi = len;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (list[mid].startTime < currentStart) lo = mid + 1;
+        else hi = mid;
+      }
+      if (lo > 0) {
+        prevStart = getPeriodStart(list[lo - 1].startTime);
+      }
+
+      const currentEndBound = getPeriodEnd(currentStart);
+      let lo2 = 0;
+      let hi2 = len;
+      while (lo2 < hi2) {
+        const mid = (lo2 + hi2) >>> 1;
+        if (list[mid].startTime <= currentEndBound) lo2 = mid + 1;
+        else hi2 = mid;
+      }
+      if (lo2 < len) {
+        nextStart = getPeriodStart(list[lo2].startTime);
+      }
+    } else {
+      // Capture all unique starting positions of the periods that actually contain videos
+      const periodStartsSet = new Set<number>();
+      for (let i = 0; i < len; i++) {
+        periodStartsSet.add(getPeriodStart(list[i].startTime));
+      }
+      const sortedStarts = Array.from(periodStartsSet).sort((a, b) => a - b);
+
+      for (let i = sortedStarts.length - 1; i >= 0; i--) {
+        if (sortedStarts[i] < currentStart) {
+          prevStart = sortedStarts[i];
+          break;
+        }
+      }
+
+      for (let i = 0; i < sortedStarts.length; i++) {
+        if (sortedStarts[i] > currentStart) {
+          nextStart = sortedStarts[i];
+          break;
+        }
       }
     }
 
@@ -7991,20 +8031,27 @@ export default function UnifiedPlayer({
         }
       }
 
-      // Clean up dead object URLs if excess
-      for (const [file, url] of objectUrlCacheRef.current.entries()) {
-        if (pruned >= excessToPrune) break;
-        const matchingVideo = videos.find((v) => v.file === file);
-        if (matchingVideo) {
-          if (!visibleIds.has(matchingVideo.id) && currentVideoIdRef.current !== matchingVideo.id) {
+      // Clean up dead object URLs if excess (O(N+M) map lookup instead of O(N*M) .find())
+      if (pruned < excessToPrune && objectUrlCacheRef.current.size > 0) {
+        const videoByFile = new Map<File, VideoFile>();
+        for (let i = 0; i < videos.length; i++) {
+          const v = videos[i];
+          if (v.file) videoByFile.set(v.file, v);
+        }
+        for (const [file, url] of objectUrlCacheRef.current.entries()) {
+          if (pruned >= excessToPrune) break;
+          const matchingVideo = videoByFile.get(file);
+          if (matchingVideo) {
+            if (!visibleIds.has(matchingVideo.id) && currentVideoIdRef.current !== matchingVideo.id) {
+              revokePlayableMediaUrl(url);
+              objectUrlCacheRef.current.delete(file);
+              pruned++;
+            }
+          } else {
             revokePlayableMediaUrl(url);
             objectUrlCacheRef.current.delete(file);
             pruned++;
           }
-        } else {
-          revokePlayableMediaUrl(url);
-          objectUrlCacheRef.current.delete(file);
-          pruned++;
         }
       }
 
