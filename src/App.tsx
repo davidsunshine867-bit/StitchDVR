@@ -17,7 +17,26 @@ import {
   scanNativePaths,
   createNativeFileProxy,
 } from "./platformFs";
-import { VideoFile, Album, AlbumScanStats, PlayerUiStateSnapshot } from "./types";
+import { VideoFile, Album, AlbumScanStats, PlayerUiStateSnapshot, isYouTubeAlbum, YouTubeAlbum } from "./types";
+import {
+  buildVideoFilesForYouTubeAlbum,
+  canonicalYouTubeThumbnailUrl,
+  canonicalYouTubeVideoUrl,
+  classifyYouTubeSourceUrl,
+  convertYouTubeItemToVideoFile,
+  extractYouTubeVideoId,
+  getAllYouTubeWatchProgress,
+  getYouTubeSettings,
+} from "./youtube/youtubeStore";
+import {
+  checkCachedYouTubeVideos,
+  fetchYouTubePlaylistOrChannel,
+  prefetchYouTubeStream,
+} from "./youtube/youtubeService";
+import {
+  addManualVideosToYouTubeAlbum,
+  syncAllYouTubeSources,
+} from "./youtube/youtubeSync";
 import {
   extractRealMediaGps,
   CURRENT_GPS_SCHEMA_VERSION,
@@ -183,6 +202,7 @@ import {
   ListChecks,
   Bookmark,
   MapPin,
+  Youtube,
 } from "lucide-react";
 import {
   isWheelFontZoomEnabled,
@@ -920,6 +940,35 @@ export default function App() {
   useEffect(() => {
     safeLocalStorage.setItem("stitch_dvr_albums", JSON.stringify(albums));
   }, [albums]);
+
+  // Clipboard Watcher for YouTube URLs
+  const [clipboardYouTubeToast, setClipboardYouTubeToast] = useState<{
+    url: string;
+    videoId: string;
+  } | null>(null);
+  const dismissedClipboardVideoIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const checkClipboard = async () => {
+      if (!getYouTubeSettings().clipboardWatcherEnabled) return;
+      if (typeof navigator === "undefined" || !navigator.clipboard?.readText) return;
+      try {
+        const text = (await navigator.clipboard.readText()).trim();
+        if (!text || text.length > 500) return;
+        const vidId = extractYouTubeVideoId(text);
+        if (!vidId) return;
+        if (dismissedClipboardVideoIdsRef.current.has(vidId)) return;
+        setClipboardYouTubeToast({
+          url: canonicalYouTubeVideoUrl(vidId),
+          videoId: vidId,
+        });
+      } catch {
+        // Ignore clipboard permission denials silently
+      }
+    };
+    window.addEventListener("focus", checkClipboard);
+    return () => window.removeEventListener("focus", checkClipboard);
+  }, []);
 
   const [pictureDuration, setPictureDuration] = useState<number>(() => {
     const saved = safeLocalStorage.getItem("pictureDuration");
@@ -3392,6 +3441,140 @@ export default function App() {
     setCurrentFileScanned("");
     setScanCompletionEstimate("");
 
+    if (isYouTubeAlbum(album)) {
+      let ytAlbum: YouTubeAlbum = album;
+      const isSameAlbum = activeAlbumIdRef.current === ytAlbum.id && videosRef.current.length > 0;
+      if (!isSameAlbum && (activeAlbumIdRef.current || videosRef.current.length > 0)) {
+        await handleUnloadCurrentAlbum(ytAlbum.name);
+        cancelScanRef.current = false;
+      }
+
+      refinerRef.current.isCancelled = true;
+      setIncludePhotos(false);
+      setIncludeVideos(true);
+      setFolderFilterContext(null);
+
+      // If album has linked sources and no cached videos yet, sync immediately
+      if ((ytAlbum.videos?.length || 0) === 0 && (ytAlbum.linkedSources?.length || 0) > 0) {
+        try {
+          const synced = await syncAllYouTubeSources(ytAlbum);
+          ytAlbum = synced.album;
+          setAlbums((prev) => prev.map((a) => (a.id === ytAlbum.id ? ytAlbum : a)));
+          if (synced.errors.length > 0) {
+            showAppToast(`YouTube sync warning: ${synced.errors[0]}`, "warning");
+          }
+        } catch (err: any) {
+          showAppToast(err?.message || "Failed to sync YouTube playlist.", "error");
+        }
+      }
+
+      const cachedStatuses = await checkCachedYouTubeVideos(
+        (ytAlbum.videos || []).map((v) => v.videoId),
+      );
+      const cachedPathMap: Record<string, string> = {};
+      for (const [vidId, st] of Object.entries(cachedStatuses)) {
+        if (st.cached && st.localPath) cachedPathMap[vidId] = st.localPath;
+      }
+
+      const ytVideos = buildVideoFilesForYouTubeAlbum(ytAlbum, cachedPathMap);
+      albumVideosCacheRef.current[ytAlbum.id] = ytVideos;
+      setVideos(ytVideos);
+      videosRef.current = ytVideos;
+      setLiveScannedMedia(ytVideos);
+      setActiveAlbum(ytAlbum);
+      activeAlbumIdRef.current = ytAlbum.id;
+      setViewMode("player");
+
+      if (ytVideos.length > 0) {
+        const sorted = [...ytVideos].sort((a, b) => a.startTime - b.startTime);
+        const minTime = sorted[0].startTime;
+        const maxTime =
+          sorted[sorted.length - 1].startTime +
+          getMediaDurationMs(sorted[sorted.length - 1], pictureDuration);
+        const nextRange = { start: minTime, end: maxTime };
+        setTimeRange(nextRange);
+        timeRangeRef.current = nextRange;
+
+        const shouldAutoPlay = Boolean(options?.autoPlay);
+        if (!options?.deferJump) {
+          let targetStartTime = preservePos;
+          if (targetStartTime === undefined || targetStartTime === null) {
+            const progMap = getAllYouTubeWatchProgress();
+            const firstResume =
+              sorted.find((v) => {
+                const p = v.youtubeVideoId ? progMap[v.youtubeVideoId] : null;
+                return p && !p.watched && p.positionSec >= 5;
+              }) ||
+              sorted.find((v) => {
+                const p = v.youtubeVideoId ? progMap[v.youtubeVideoId] : null;
+                return !p || !p.watched;
+              }) ||
+              sorted[0];
+            targetStartTime = firstResume.startTime;
+          }
+          setJumpToTime({
+            timestamp: targetStartTime,
+            reqId: Date.now() + Math.random(),
+            autoPlay: shouldAutoPlay,
+            fromSearch: false,
+          });
+        }
+        setForceContinuousPlay(false);
+        setStartPaused(!shouldAutoPlay);
+
+        if (getYouTubeSettings().autoPrefetchNext) {
+          for (const v of sorted.slice(0, 2)) {
+            if (v.youtubeVideoId && !v.youtubeCachedPath) {
+              void prefetchYouTubeStream(v.youtubeVideoId);
+            }
+          }
+        }
+      } else {
+        setTimeRange(null);
+        timeRangeRef.current = null;
+      }
+
+      // Background auto-sync for linked sources marked autoSyncOnLaunch
+      const autoSources = (ytAlbum.linkedSources || []).filter((s) => s.autoSyncOnLaunch);
+      if (autoSources.length > 0) {
+        void syncAllYouTubeSources(ytAlbum).then(async (synced) => {
+          if (synced.added > 0 || synced.removed > 0) {
+            const freshAlbum = synced.album;
+            setAlbums((prev) => prev.map((a) => (a.id === freshAlbum.id ? freshAlbum : a)));
+            if (activeAlbumIdRef.current === freshAlbum.id) {
+              const cMap = await checkCachedYouTubeVideos(
+                (freshAlbum.videos || []).map((v) => v.videoId),
+              );
+              const pathMap: Record<string, string> = {};
+              for (const [vidId, st] of Object.entries(cMap)) {
+                if (st.cached && st.localPath) pathMap[vidId] = st.localPath;
+              }
+              const rebuilt = buildVideoFilesForYouTubeAlbum(freshAlbum, pathMap);
+              albumVideosCacheRef.current[freshAlbum.id] = rebuilt;
+              setVideos(rebuilt);
+              videosRef.current = rebuilt;
+              setActiveAlbum(freshAlbum);
+              if (rebuilt.length > 0) {
+                const sortedRebuilt = [...rebuilt].sort((a, b) => a.startTime - b.startTime);
+                const rStart = sortedRebuilt[0].startTime;
+                const rEnd =
+                  sortedRebuilt[sortedRebuilt.length - 1].startTime +
+                  getMediaDurationMs(sortedRebuilt[sortedRebuilt.length - 1], pictureDuration);
+                setTimeRange({ start: rStart, end: rEnd });
+                timeRangeRef.current = { start: rStart, end: rEnd };
+              }
+              showAppToast(
+                `Auto-synced "${freshAlbum.name}": +${synced.added} added, -${synced.removed} removed`,
+                "info",
+              );
+            }
+          }
+        }).catch(() => {});
+      }
+
+      return true;
+    }
+
     const rawDirs = album.directories || [];
     const cleanedDirs = Array.from(new Set(rawDirs)).sort((a, b) => b.localeCompare(a));
     const cleanAlbum = { ...album, directories: cleanedDirs };
@@ -4438,6 +4621,29 @@ export default function App() {
   const handlePlayAlbum = async (album: Album, startVideo?: VideoFile) => {
     resetBackgroundProcessingPaused();
     setIsBackgroundPaused(false);
+    if (isYouTubeAlbum(album)) {
+      const opened = await handleOpenAlbum(
+        album,
+        startVideo ? startVideo.startTime : null,
+        { autoPlay: true, deferJump: Boolean(startVideo) },
+      );
+      if (!opened) return;
+      setForceContinuousPlay(true);
+      setStartFullscreen(true);
+      setStartPaused(false);
+      setViewMode("player");
+      if (startVideo) {
+        setJumpToTime({
+          timestamp: startVideo.startTime,
+          videoId: startVideo.id,
+          videoName: startVideo.name,
+          reqId: Date.now() + Math.random(),
+          autoPlay: true,
+          fromSearch: false,
+        });
+      }
+      return;
+    }
     if (activeAlbumIdRef.current !== album.id || videosRef.current.length === 0) {
       const opened = await handleOpenAlbum(album);
       if (!opened) return;
@@ -4552,6 +4758,59 @@ export default function App() {
       });
     }
   }, []);
+
+  // Immediately play a single YouTube video inside the native StitchDVR player
+  const handlePlayYouTubeNow = useCallback(async (ytVideo: VideoFile) => {
+    resetBackgroundProcessingPaused();
+    setIsBackgroundPaused(false);
+    try {
+      if (activeAlbumIdRef.current || videosRef.current.length > 0) {
+        await handleUnloadCurrentAlbum();
+      }
+      const vidId = ytVideo.youtubeVideoId;
+      let playableYt = ytVideo;
+      if (vidId) {
+        const cachedMap = await checkCachedYouTubeVideos([vidId]);
+        const cachedInfo = cachedMap[vidId];
+        if (cachedInfo?.cached && cachedInfo.localPath) {
+          const anyF = playableYt.file as any;
+          anyF.__tauriPath = cachedInfo.localPath;
+          anyF.absolutePath = cachedInfo.localPath;
+          playableYt = {
+            ...playableYt,
+            absolutePath: cachedInfo.localPath,
+            youtubeCachedPath: cachedInfo.localPath,
+          };
+        }
+      }
+
+      const durMs = getMediaDurationMs(playableYt, pictureDuration);
+      setIncludePhotos(false);
+      setIncludeVideos(true);
+      setActiveAlbum(null);
+      activeAlbumIdRef.current = null;
+      setFolderFilterContext(null);
+      setVideos([playableYt]);
+      videosRef.current = [playableYt];
+      setLiveScannedMedia([playableYt]);
+      const nextRange = { start: playableYt.startTime, end: playableYt.startTime + durMs };
+      setTimeRange(nextRange);
+      timeRangeRef.current = nextRange;
+      setForceContinuousPlay(false);
+      setStartPaused(false);
+      setJumpToTime({
+        timestamp: playableYt.startTime,
+        videoId: playableYt.id,
+        videoName: playableYt.name,
+        reqId: Date.now() + Math.random(),
+        autoPlay: true,
+        fromSearch: false,
+      });
+      setViewMode("player");
+    } catch (err: any) {
+      showAppToast(err?.message || "Failed to launch YouTube video.", "error");
+    }
+  }, [pictureDuration]);
 
   // Immediately play a single clicked photo or video from the left Drive Explorer
   const handlePlaySingleMedia = useCallback(async (media: SelectedExplorerMedia) => {
@@ -8487,21 +8746,65 @@ export default function App() {
               <div data-font-group="source_folders" className="flex items-center flex-wrap gap-2 min-w-0 font-group-hover-highlight">
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
-                    onClick={() => {
-                      if (activeAlbum) {
-                        if (albumVideosCacheRef.current[activeAlbum.id]) {
-                          delete albumVideosCacheRef.current[activeAlbum.id];
+                    onClick={async () => {
+                      if (!activeAlbum) return;
+                      if (isYouTubeAlbum(activeAlbum)) {
+                        try {
+                          showAppToast(`Syncing YouTube sources for "${activeAlbum.name}"…`, "info");
+                          const res = await syncAllYouTubeSources(activeAlbum);
+                          setAlbums((prev) => prev.map((a) => (a.id === res.album.id ? res.album : a)));
+                          setActiveAlbum(res.album);
+                          const cMap = await checkCachedYouTubeVideos(
+                            (res.album.videos || []).map((v) => v.videoId),
+                          );
+                          const pMap: Record<string, string> = {};
+                          for (const [id, st] of Object.entries(cMap)) {
+                            if (st.cached && st.localPath) pMap[id] = st.localPath;
+                          }
+                          const rebuilt = buildVideoFilesForYouTubeAlbum(res.album, pMap);
+                          albumVideosCacheRef.current[res.album.id] = rebuilt;
+                          setVideos(rebuilt);
+                          videosRef.current = rebuilt;
+                          if (rebuilt.length > 0) {
+                            const s = [...rebuilt].sort((a, b) => a.startTime - b.startTime);
+                            const nr = {
+                              start: s[0].startTime,
+                              end: s[s.length - 1].startTime + getMediaDurationMs(s[s.length - 1], pictureDuration),
+                            };
+                            setTimeRange(nr);
+                            timeRangeRef.current = nr;
+                          }
+                          showAppToast(
+                            res.errors.length > 0
+                              ? `Synced with warnings: +${res.added} added`
+                              : `Synced "${res.album.name}": +${res.added} added, -${res.removed} removed`,
+                            res.errors.length > 0 ? "warning" : "success",
+                          );
+                        } catch (err: any) {
+                          showAppToast(err?.message || "YouTube sync failed.", "error");
                         }
-                        setVideos([]);
-                        videosRef.current = [];
-                        handleOpenAlbum(activeAlbum);
+                        return;
                       }
+                      if (albumVideosCacheRef.current[activeAlbum.id]) {
+                        delete albumVideosCacheRef.current[activeAlbum.id];
+                      }
+                      setVideos([]);
+                      videosRef.current = [];
+                      handleOpenAlbum(activeAlbum);
                     }}
                     className="flex items-center gap-1 px-2.5 py-1 bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 hover:text-white text-zinc-300 rounded-md transition-all cursor-pointer group text-xs font-mono shadow-sm active:scale-95"
-                    title="Force a complete rescan of this album's folders"
+                    title={
+                      isYouTubeAlbum(activeAlbum)
+                        ? "Sync all linked YouTube playlists & channels"
+                        : "Force a complete rescan of this album's folders"
+                    }
                   >
-                    <RefreshCw className="w-3 h-3 group-hover:rotate-180 transition-transform duration-500 text-blue-400" />
-                    <span>Re-Scan Sources</span>
+                    <RefreshCw
+                      className={`w-3 h-3 group-hover:rotate-180 transition-transform duration-500 ${
+                        isYouTubeAlbum(activeAlbum) ? "text-red-400" : "text-blue-400"
+                      }`}
+                    />
+                    <span>{isYouTubeAlbum(activeAlbum) ? "Sync YouTube" : "Re-Scan Sources"}</span>
                   </button>
                   <button
                     onClick={() => handleUnloadCurrentAlbum()}
@@ -8513,8 +8816,21 @@ export default function App() {
                   </button>
                 </div>
 
+                {isYouTubeAlbum(activeAlbum) && (
+                  <div className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-md font-mono bg-red-950/35 text-red-200 border border-red-800/60">
+                    <Youtube className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                    <span className="font-semibold">{activeAlbum.name}</span>
+                    <span className="text-red-300/70 text-[10px]">
+                      · {activeAlbum.videos?.length || 0} videos
+                      {(activeAlbum.linkedSources?.length || 0) > 0
+                        ? ` · ${activeAlbum.linkedSources.length} source${activeAlbum.linkedSources.length === 1 ? "" : "s"}`
+                        : ""}
+                    </span>
+                  </div>
+                )}
+
                 {/* Active Folders Chips */}
-                {activeAlbum.directories.length > 0 && (
+                {!isYouTubeAlbum(activeAlbum) && activeAlbum.directories.length > 0 && (
                   <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full py-0.5">
                     {activeAlbum.directories.map((dir, idx) => {
                       const normDirKey = normalizeMediaPathForMatch(dir);
@@ -8753,6 +9069,7 @@ export default function App() {
                     highlightDriveAuth={highlightDriveAuth}
                     onClearHighlightDriveAuth={() => setHighlightDriveAuth(false)}
                     isMobileView={isMobileView}
+                    onPlayYouTubeNow={handlePlayYouTubeNow}
                   />
                 </Profiler>
               </div>
@@ -8760,6 +9077,55 @@ export default function App() {
             {(viewMode === "player" || videos.length > 0) && (
               <div
                 className={`flex flex-col flex-1 h-full min-h-0 font-group-video font-group-hover-highlight ${viewMode === "player" ? "flex" : "hidden"}`}
+                onDragOver={(e) => {
+                  if (e.dataTransfer?.types?.includes("text/uri-list") || e.dataTransfer?.types?.includes("text/plain")) {
+                    const txt = e.dataTransfer.getData("text/uri-list") || e.dataTransfer.getData("text/plain");
+                    if (!txt || /youtu\.?be/i.test(txt)) {
+                      e.preventDefault();
+                    }
+                  }
+                }}
+                onDrop={(e) => {
+                  const rawText =
+                    e.dataTransfer?.getData("text/uri-list") ||
+                    e.dataTransfer?.getData("text/plain") ||
+                    "";
+                  const parsed = classifyYouTubeSourceUrl(rawText.trim());
+                  if (!parsed) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (parsed.videoId) {
+                    const vidFile = convertYouTubeItemToVideoFile(
+                      {
+                        videoId: parsed.videoId,
+                        url: canonicalYouTubeVideoUrl(parsed.videoId),
+                        title: `YouTube Video (${parsed.videoId})`,
+                        channelName: "YouTube",
+                        durationSec: 60,
+                        thumbnailUrl: canonicalYouTubeThumbnailUrl(parsed.videoId),
+                        addedAt: Date.now(),
+                        sourceIds: ["manual"],
+                      },
+                      Date.now(),
+                    );
+                    void handlePlayYouTubeNow(vidFile);
+                    showAppToast("Loading dropped YouTube video…", "info");
+                  } else if (parsed.type === "playlist" || parsed.type === "channel") {
+                    showAppToast("Fetching dropped YouTube playlist…", "info");
+                    void fetchYouTubePlaylistOrChannel(parsed.url)
+                      .then((res) => {
+                        if (res.items.length > 0) {
+                          const first = convertYouTubeItemToVideoFile(res.items[0], Date.now());
+                          void handlePlayYouTubeNow(first);
+                        } else {
+                          showAppToast("No videos found in dropped playlist.", "warning");
+                        }
+                      })
+                      .catch((err: any) => {
+                        showAppToast(err?.message || "Failed to load dropped playlist.", "error");
+                      });
+                  }
+                }}
               >
                 <Profiler id="UnifiedPlayer" onRender={onReactProfileRender}>
                   <UnifiedPlayer
@@ -10206,6 +10572,110 @@ export default function App() {
 
       <LiquidFlowAdvisorToast />
       <LiquidFlowExportQueueModal />
+      {clipboardYouTubeToast && (
+        <div className="fixed bottom-16 right-4 z-[95] max-w-sm bg-zinc-950/95 border border-red-700/70 rounded-xl shadow-2xl p-3 backdrop-blur-md animate-in fade-in slide-in-from-bottom-2">
+          <div className="flex items-start gap-2.5">
+            <img
+              src={canonicalYouTubeThumbnailUrl(clipboardYouTubeToast.videoId)}
+              alt="YouTube thumbnail"
+              className="w-16 h-10 object-cover rounded border border-zinc-800 shrink-0"
+            />
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-red-300">
+                <Youtube className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                <span>YouTube link detected</span>
+              </div>
+              <p className="text-[11px] font-mono text-zinc-400 truncate mt-0.5">
+                {clipboardYouTubeToast.url}
+              </p>
+              <div className="flex items-center gap-1.5 mt-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const vid = convertYouTubeItemToVideoFile(
+                      {
+                        videoId: clipboardYouTubeToast.videoId,
+                        url: clipboardYouTubeToast.url,
+                        title: `YouTube (${clipboardYouTubeToast.videoId})`,
+                        channelName: "YouTube",
+                        durationSec: 60,
+                        thumbnailUrl: canonicalYouTubeThumbnailUrl(clipboardYouTubeToast.videoId),
+                        addedAt: Date.now(),
+                        sourceIds: ["manual"],
+                      },
+                      Date.now(),
+                    );
+                    dismissedClipboardVideoIdsRef.current.add(clipboardYouTubeToast.videoId);
+                    setClipboardYouTubeToast(null);
+                    void handlePlayYouTubeNow(vid);
+                  }}
+                  className="px-2 py-1 rounded bg-red-600 hover:bg-red-500 text-white text-[10px] font-bold cursor-pointer"
+                >
+                  Play
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetYt =
+                      (activeAlbum && isYouTubeAlbum(activeAlbum) ? activeAlbum : null) ||
+                      albums.find((a): a is YouTubeAlbum => isYouTubeAlbum(a));
+                    const newItem = {
+                      videoId: clipboardYouTubeToast.videoId,
+                      url: clipboardYouTubeToast.url,
+                      title: `YouTube (${clipboardYouTubeToast.videoId})`,
+                      channelName: "YouTube",
+                      durationSec: 60,
+                      thumbnailUrl: canonicalYouTubeThumbnailUrl(clipboardYouTubeToast.videoId),
+                      addedAt: Date.now(),
+                      sourceIds: ["manual"],
+                    };
+                    if (targetYt) {
+                      const res = addManualVideosToYouTubeAlbum(targetYt, [newItem]);
+                      setAlbums((prev) => prev.map((a) => (a.id === res.album.id ? res.album : a)));
+                      if (activeAlbum?.id === res.album.id) {
+                        setActiveAlbum(res.album);
+                      }
+                      showAppToast(`Added to YouTube album "${targetYt.name}"`, "success");
+                    } else {
+                      const created: YouTubeAlbum = {
+                        id: `album_yt_${Date.now()}`,
+                        kind: "youtube",
+                        name: "Saved YouTube Videos",
+                        directories: [],
+                        includeSubfolders: false,
+                        includePhotos: false,
+                        includeVideos: true,
+                        linkedSources: [],
+                        videos: [newItem],
+                        hideShorts: false,
+                        watchFilter: "all",
+                        lastModified: Date.now(),
+                      };
+                      setAlbums((prev) => [...prev, created]);
+                      showAppToast(`Created YouTube album "${created.name}"`, "success");
+                    }
+                    dismissedClipboardVideoIdsRef.current.add(clipboardYouTubeToast.videoId);
+                    setClipboardYouTubeToast(null);
+                  }}
+                  className="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[10px] font-semibold border border-zinc-700 cursor-pointer"
+                >
+                  Add to Album
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    dismissedClipboardVideoIdsRef.current.add(clipboardYouTubeToast.videoId);
+                    setClipboardYouTubeToast(null);
+                  }}
+                  className="px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-400 text-[10px] cursor-pointer ml-auto"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       <GlobalToast />
       </div>
     </div>

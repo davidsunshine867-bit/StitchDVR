@@ -3269,6 +3269,13 @@ export const createPlayableMediaUrl = (file?: File | null): string | null => {
   if (typeof tauriPath === 'string' && tauriPath.length > 0) {
     return convertNativeFileSrc(tauriPath);
   }
+  const ytProxyUrl = (file as any)?.__youtubeProxyUrl;
+  if (typeof ytProxyUrl === 'string' && ytProxyUrl.length > 0) {
+    return ytProxyUrl;
+  }
+  if ((file as any)?.__isYouTube) {
+    return null;
+  }
   const playable = getPlayableFile(file);
   if (!playable) return null;
   return URL.createObjectURL(playable);
