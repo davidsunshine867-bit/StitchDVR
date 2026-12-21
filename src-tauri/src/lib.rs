@@ -4164,6 +4164,373 @@ fn open_media_window(
   Ok(())
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoveredSubtitleFile {
+  pub path: String,
+  pub file_name: String,
+  pub content: String,
+  pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtractedSubtitleTrack {
+  pub stream_index: u32,
+  pub language: String,
+  pub title: String,
+  pub content: String,
+}
+
+fn is_allowed_subtitle_ext(path: &Path) -> bool {
+  matches!(
+    path
+      .extension()
+      .and_then(|e| e.to_str())
+      .map(|s| s.to_ascii_lowercase())
+      .as_deref(),
+    Some("srt" | "vtt" | "ass" | "ssa" | "lrc")
+  )
+}
+
+fn read_subtitle_file_limited(path: &Path) -> Option<String> {
+  const MAX_BYTES: u64 = 4 * 1024 * 1024;
+  let meta = fs::metadata(path).ok()?;
+  if !meta.is_file() || meta.len() > MAX_BYTES {
+    return None;
+  }
+  let bytes = fs::read(path).ok()?;
+  Some(String::from_utf8_lossy(&bytes).to_string())
+}
+
+fn subtitle_stem_matches(media_stem: &str, candidate_file_name: &str) -> bool {
+  let cand_lower = candidate_file_name.to_ascii_lowercase();
+  let stem_lower = media_stem.to_ascii_lowercase();
+  if stem_lower.is_empty() {
+    return false;
+  }
+  let without_ext = Path::new(&cand_lower)
+    .file_stem()
+    .and_then(|s| s.to_str())
+    .unwrap_or(&cand_lower);
+  if without_ext == stem_lower {
+    return true;
+  }
+  if let Some(rest) = without_ext.strip_prefix(&stem_lower) {
+    return rest.starts_with('.') || rest.starts_with('_') || rest.starts_with('-');
+  }
+  false
+}
+
+#[tauri::command]
+fn discover_local_subtitles(media_path: String) -> Vec<DiscoveredSubtitleFile> {
+  let clean = normalize_win_cli_str(media_path.trim());
+  if clean.is_empty() {
+    return Vec::new();
+  }
+  let media = Path::new(&clean);
+  let Some(stem) = media.file_stem().and_then(|s| s.to_str()) else {
+    return Vec::new();
+  };
+
+  let mut search_dirs: Vec<PathBuf> = Vec::new();
+  if let Some(parent) = media.parent() {
+    search_dirs.push(parent.to_path_buf());
+  }
+  // Scoped local-only subtitles folder: $DOWNLOAD/StitchDVR/Subtitles
+  if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+    let dl_sub = PathBuf::from(home).join("Downloads").join("StitchDVR").join("Subtitles");
+    if dl_sub.is_dir() {
+      search_dirs.push(dl_sub);
+    }
+  }
+
+  let mut results: Vec<DiscoveredSubtitleFile> = Vec::new();
+  let mut seen: HashSet<String> = HashSet::new();
+
+  for dir in search_dirs {
+    let Ok(entries) = fs::read_dir(&dir) else {
+      continue;
+    };
+    for entry in entries.flatten() {
+      let p = entry.path();
+      if !is_allowed_subtitle_ext(&p) {
+        continue;
+      }
+      let Some(file_name) = p.file_name().and_then(|n| n.to_str()) else {
+        continue;
+      };
+      if !subtitle_stem_matches(stem, file_name) {
+        continue;
+      }
+      let p_str = normalize_win_path_str(&p);
+      let key = p_str.to_ascii_lowercase();
+      if !seen.insert(key) {
+        continue;
+      }
+      if let Some(content) = read_subtitle_file_limited(&p) {
+        results.push(DiscoveredSubtitleFile {
+          path: p_str,
+          file_name: file_name.to_string(),
+          content,
+          source: "sidecar".to_string(),
+        });
+      }
+      if results.len() >= 12 {
+        return results;
+      }
+    }
+  }
+  results
+}
+
+#[tauri::command]
+async fn probe_and_extract_embedded_subtitles(
+  media_path: String,
+) -> Vec<ExtractedSubtitleTrack> {
+  let clean = normalize_win_cli_str(media_path.trim());
+  if clean.is_empty() || !Path::new(&clean).is_file() {
+    return Vec::new();
+  }
+
+  tauri::async_runtime::spawn_blocking(move || {
+    let Some(ffprobe) = find_sidecar_binary(&[
+      "ffprobe-x86_64-pc-windows-msvc.exe",
+      "ffprobe.exe",
+      "ffprobe",
+    ]) else {
+      return Vec::new();
+    };
+    let Some(ffmpeg) = find_sidecar_binary(&[
+      "ffmpeg-x86_64-pc-windows-msvc.exe",
+      "ffmpeg.exe",
+      "ffmpeg",
+    ]) else {
+      return Vec::new();
+    };
+
+    let mut probe_cmd = Command::new(&ffprobe);
+    probe_cmd.args([
+      "-v",
+      "error",
+      "-select_streams",
+      "s",
+      "-show_entries",
+      "stream=index,codec_name:stream_tags=language,title",
+      "-of",
+      "csv=p=0:s=|",
+      &clean,
+    ]);
+    apply_no_window_flags(&mut probe_cmd);
+
+    let Ok(out) = probe_cmd.output() else {
+      return Vec::new();
+    };
+    if !out.status.success() {
+      return Vec::new();
+    }
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut tracks: Vec<ExtractedSubtitleTrack> = Vec::new();
+
+    for (sub_ord, line) in stdout.lines().enumerate() {
+      if tracks.len() >= 6 {
+        break;
+      }
+      let parts: Vec<&str> = line.split('|').collect();
+      if parts.len() < 2 {
+        continue;
+      }
+      let stream_idx = parts[0].trim().parse::<u32>().unwrap_or(sub_ord as u32);
+      let codec = parts[1].trim().to_ascii_lowercase();
+      // Skip bitmap subtitle codecs (PGS/VobSub/DVB)
+      if matches!(
+        codec.as_str(),
+        "hdmv_pgs_subtitle" | "dvd_subtitle" | "dvb_subtitle" | "pgssub"
+      ) {
+        continue;
+      }
+      let language = parts
+        .get(2)
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("und")
+        .to_string();
+      let title = parts
+        .get(3)
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| format!("Subtitle #{stream_idx} ({codec})"));
+
+      let mut ext_cmd = Command::new(&ffmpeg);
+      ext_cmd.args([
+        "-v",
+        "error",
+        "-i",
+        &clean,
+        "-map",
+        &format!("0:{stream_idx}"),
+        "-f",
+        "webvtt",
+        "pipe:1",
+      ]);
+      apply_no_window_flags(&mut ext_cmd);
+
+      if let Ok(ext_out) = ext_cmd.output() {
+        if ext_out.status.success() && !ext_out.stdout.is_empty() && ext_out.stdout.len() <= 4 * 1024 * 1024 {
+          let content = String::from_utf8_lossy(&ext_out.stdout).to_string();
+          tracks.push(ExtractedSubtitleTrack {
+            stream_index: stream_idx,
+            language,
+            title,
+            content,
+          });
+        }
+      }
+    }
+
+    tracks
+  })
+  .await
+  .unwrap_or_default()
+}
+
+#[tauri::command]
+async fn generate_whisper_subtitles(
+  media_path: String,
+  language: Option<String>,
+) -> Result<ExtractedSubtitleTrack, String> {
+  let clean = normalize_win_cli_str(media_path.trim());
+  if clean.is_empty() || !Path::new(&clean).is_file() {
+    return Err("Media file not found.".to_string());
+  }
+
+  let lang_clean = language
+    .as_deref()
+    .map(|l| l.trim().to_ascii_lowercase())
+    .filter(|l| !l.is_empty() && l.len() <= 10 && l.chars().all(|c| c.is_ascii_alphabetic() || c == '-'));
+
+  tauri::async_runtime::spawn_blocking(move || {
+    let Some(whisper) = find_sidecar_binary(&[
+      "whisper-cli.exe",
+      "whisper-cli",
+      "whisper.exe",
+      "whisper",
+    ]) else {
+      return Err(
+        "No local whisper.cpp binary found (place whisper-cli in binaries/ for offline caption generation)."
+          .to_string(),
+      );
+    };
+
+    let Some(ffmpeg) = find_sidecar_binary(&[
+      "ffmpeg-x86_64-pc-windows-msvc.exe",
+      "ffmpeg.exe",
+      "ffmpeg",
+    ]) else {
+      return Err("FFmpeg sidecar binary is required to extract 16kHz audio for local Whisper.".to_string());
+    };
+
+    let model_dir = whisper.parent().unwrap_or_else(|| Path::new("."));
+    let model_candidates = [
+      "ggml-base.en.bin",
+      "ggml-base.bin",
+      "ggml-small.en.bin",
+      "ggml-small.bin",
+      "ggml-tiny.en.bin",
+      "ggml-tiny.bin",
+    ];
+    let model_path = model_candidates
+      .iter()
+      .map(|name| model_dir.join(name))
+      .find(|p| p.is_file())
+      .ok_or_else(|| "No local Whisper model (e.g. ggml-base.bin) found beside whisper-cli.".to_string())?;
+
+    let ts = std::time::SystemTime::now()
+      .duration_since(UNIX_EPOCH)
+      .map(|d| d.as_millis())
+      .unwrap_or(0);
+    let temp_wav = std::env::temp_dir().join(format!("stitchdvr_whisper_{ts}.wav"));
+    let temp_out_base = std::env::temp_dir().join(format!("stitchdvr_whisper_{ts}"));
+    let temp_srt = std::env::temp_dir().join(format!("stitchdvr_whisper_{ts}.srt"));
+
+    let mut wav_cmd = Command::new(&ffmpeg);
+    wav_cmd.args([
+      "-y",
+      "-v",
+      "error",
+      "-i",
+      &clean,
+      "-ar",
+      "16000",
+      "-ac",
+      "1",
+      "-c:a",
+      "pcm_s16le",
+    ]);
+    wav_cmd.arg(&temp_wav);
+    apply_no_window_flags(&mut wav_cmd);
+    let wav_ok = wav_cmd.output().map(|o| o.status.success()).unwrap_or(false);
+    if !wav_ok {
+      let _ = fs::remove_file(&temp_wav);
+      return Err("Failed to extract audio track for local Whisper.".to_string());
+    }
+
+    let mut w_cmd = Command::new(&whisper);
+    w_cmd.arg("-m").arg(&model_path);
+    w_cmd.arg("-f").arg(&temp_wav);
+    w_cmd.arg("-osrt");
+    w_cmd.arg("-of").arg(&temp_out_base);
+    if let Some(ref lang) = lang_clean {
+      w_cmd.arg("-l").arg(lang);
+    }
+    apply_no_window_flags(&mut w_cmd);
+    let w_res = w_cmd.output();
+    let _ = fs::remove_file(&temp_wav);
+
+    let ok = w_res.map(|o| o.status.success()).unwrap_or(false);
+    if !ok || !temp_srt.is_file() {
+      let _ = fs::remove_file(&temp_srt);
+      return Err("Local Whisper exited without producing an SRT transcript.".to_string());
+    }
+
+    let content = fs::read_to_string(&temp_srt)
+      .map_err(|e| format!("Failed reading Whisper SRT output: {e}"))?;
+    let _ = fs::remove_file(&temp_srt);
+
+    Ok(ExtractedSubtitleTrack {
+      stream_index: 0,
+      language: lang_clean.unwrap_or_else(|| "Auto".to_string()),
+      title: "Offline Whisper Captions".to_string(),
+      content,
+    })
+  })
+  .await
+  .map_err(|e| format!("Whisper background task failed: {e}"))?
+}
+
+#[tauri::command]
+fn open_detached_captions_window(app: tauri::AppHandle) -> Result<(), String> {
+  if let Some(existing) = app.get_webview_window("detached-captions") {
+    let _ = existing.show();
+    let _ = existing.set_focus();
+    return Ok(());
+  }
+  tauri::WebviewWindowBuilder::new(
+    &app,
+    "detached-captions",
+    tauri::WebviewUrl::App("index.html?detachedCaptions=1".into()),
+  )
+  .title("Closed Captions — StitchDVR")
+  .inner_size(480.0, 340.0)
+  .min_inner_size(280.0, 180.0)
+  .always_on_top(true)
+  .build()
+  .map_err(|e| format!("Failed to open detached captions window: {e}"))?;
+  Ok(())
+}
+
 #[tauri::command]
 async fn export_rife_video(
   app: tauri::AppHandle,
@@ -4772,7 +5139,11 @@ pub fn run() {
       rename_filesystem_entry,
       delete_filesystem_entry,
       check_paths_exist,
-      open_media_window
+      open_media_window,
+      discover_local_subtitles,
+      probe_and_extract_embedded_subtitles,
+      generate_whisper_subtitles,
+      open_detached_captions_window
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {

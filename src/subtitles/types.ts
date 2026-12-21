@@ -1,0 +1,138 @@
+export type SubtitleFormat = "srt" | "vtt" | "ass" | "ssa" | "lrc";
+
+export type SubtitleSourceKind = "sidecar" | "embedded" | "imported" | "whisper";
+
+export type SubtitleDisplayMode = "overlay" | "chatlog" | "detached";
+
+export type SubtitleHoldMode = "off" | "1.5x" | "2.0x" | "3.0x" | "until-next";
+
+export type SubtitleAlign = "left" | "center" | "right";
+
+export type SubtitleTextTransform = "none" | "uppercase" | "lowercase";
+
+export interface SubtitleCuePosition {
+  /** WebVTT line percentage (0..100, top=0, bottom=100) */
+  linePct?: number;
+  /** WebVTT horizontal position percentage (0..100) */
+  positionPct?: number;
+  align?: SubtitleAlign;
+  /** Normalized ASS/SSA \pos X percentage (0..100) */
+  posXPct?: number;
+  /** Normalized ASS/SSA \pos Y percentage (0..100) */
+  posYPct?: number;
+  /** Normalized ASS/SSA \move target X percentage (0..100) */
+  moveToXPct?: number;
+  /** Normalized ASS/SSA \move target Y percentage (0..100) */
+  moveToYPct?: number;
+  /** ASS/SSA numpad alignment (1..9) */
+  assAn?: number;
+}
+
+export interface SubtitleCue {
+  id: string;
+  rawIndex: number;
+  startSec: number;
+  endSec: number;
+  text: string;
+  lines: string[];
+  speaker?: string;
+  position?: SubtitleCuePosition;
+}
+
+export interface SubtitleTrack {
+  id: string;
+  label: string;
+  language: string;
+  format: SubtitleFormat;
+  source: SubtitleSourceKind;
+  mediaStem?: string;
+  filePath?: string;
+  cues: SubtitleCue[];
+  isDefault?: boolean;
+  /** Optional raw track index for embedded streams */
+  streamIndex?: number;
+}
+
+export interface SubtitleStyleConfig {
+  fontFamily: string;
+  fontSizePx: number;
+  fontWeight: number;
+  fauxStrokePx: number;
+  italic: boolean;
+  textTransform: SubtitleTextTransform;
+  textColor: string;
+  textOpacity: number;
+  shadowEnabled: boolean;
+  shadowLayers: number;
+  shadowOffsetX: number;
+  shadowOffsetY: number;
+  shadowBlur: number;
+  shadowColor: string;
+  glowEnabled: boolean;
+  glowRadius: number;
+  glowColor: string;
+  glowIntensity: number;
+  strokeEnabled: boolean;
+  strokeWidth: number;
+  strokeColor: string;
+  bgEnabled: boolean;
+  bgColor: string;
+  bgOpacity: number;
+  bgPaddingX: number;
+  bgPaddingY: number;
+  bgBorderRadius: number;
+  lineHeight: number;
+  maxWidthPct: number;
+  edgeFadeMs: number;
+  chatMaxLines: number;
+  chatShowTimestamps: boolean;
+  chatShowSpeakers: boolean;
+  chatAutoScroll: boolean;
+}
+
+export interface SubtitleStylePreset {
+  id: string;
+  name: string;
+  builtIn?: boolean;
+  style: SubtitleStyleConfig;
+}
+
+export interface SubtitlePositionOverride {
+  /** Percentage of stage width for box center (5..95) */
+  xPct: number;
+  /** Percentage of stage height for box anchor (5..95) */
+  yPct: number;
+  /** Wheel-adjusted font scale multiplier (0.5..3.0) */
+  scale: number;
+}
+
+export interface SubtitleWorkstationSettings {
+  enabled: boolean;
+  displayMode: SubtitleDisplayMode;
+  holdMode: SubtitleHoldMode;
+  preferredLanguage: string;
+  autoDiscoverLocal: boolean;
+  showSnapGuides: boolean;
+  activeStyle: SubtitleStyleConfig;
+  activePresetId: string | null;
+  customPresets: SubtitleStylePreset[];
+  positionOverrides: Record<string, SubtitlePositionOverride>;
+}
+
+export interface DetachedCaptionsSyncPayload {
+  type: "captions-sync";
+  updatedAt: number;
+  mediaName: string;
+  mediaId: string | null;
+  trackLabel: string | null;
+  trackLanguage: string | null;
+  isPlaying: boolean;
+  mediaTimeSec: number;
+  holdMode: SubtitleHoldMode;
+  activeCues: SubtitleCue[];
+  recentCues: SubtitleCue[];
+  allCuesCount: number;
+  style: SubtitleStyleConfig;
+  showTimestamps: boolean;
+  showSpeakers: boolean;
+}

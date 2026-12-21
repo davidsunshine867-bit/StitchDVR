@@ -10,6 +10,7 @@ import {
   Minimize2,
   Volume2,
   VolumeX,
+  Subtitles,
   RotateCw,
   AlertTriangle,
   Image as ImageIcon,
@@ -263,6 +264,36 @@ import {
 import { LiquidFlowMenuPanel } from "./LiquidFlowMenuPanel";
 import RifeExportModal from "./RifeExportModal";
 import { rifeExportQueue, useRifeExportQueue } from "../rifeExportQueue";
+import { SubtitleOverlay } from "../subtitles/SubtitleOverlay";
+import { SubtitlePopover } from "../subtitles/SubtitlePopover";
+import { SubtitleStyleModal } from "../subtitles/SubtitleStyleModal";
+import { DetachedCaptionsWindow } from "../subtitles/DetachedCaptionsWindow";
+import {
+  broadcastCaptionsSync,
+  discoverLocalSubtitlesForMedia,
+  generateLocalWhisperTrack,
+  getActiveCuesForTime,
+  getChatLogCuesForTime,
+  getOverrideKey,
+  loadSubtitleSettings,
+  probeEmbeddedSubtitlesForMedia,
+  saveSubtitleSettings,
+} from "../subtitles/cueStore";
+import {
+  buildUnifiedTimelineCues,
+  getMediaStem,
+  guessLanguageFromFilename,
+  isSupportedSubtitleFileName,
+  parseSubtitleFile,
+} from "../subtitles/parsers";
+import type {
+  SubtitleDisplayMode,
+  SubtitleHoldMode,
+  SubtitlePositionOverride,
+  SubtitleStyleConfig,
+  SubtitleTrack,
+  SubtitleWorkstationSettings,
+} from "../subtitles/types";
 
 interface UnifiedPlayerProps {
   videos: VideoFile[];
@@ -1372,6 +1403,278 @@ export default function UnifiedPlayer({
   const [isAdvancedStudioOpen, setIsAdvancedStudioOpen] = useState(false);
   const [isOriginalBypass, setIsOriginalBypass] = useState(false);
   const [webglAvailable, setWebglAvailable] = useState(true);
+
+  // Closed Captions & Subtitle Workstation (CC)
+  const [subtitleSettings, setSubtitleSettings] = useState<SubtitleWorkstationSettings>(() =>
+    loadSubtitleSettings(),
+  );
+  const [subtitleTracks, setSubtitleTracks] = useState<SubtitleTrack[]>([]);
+  const [activeSubtitleTrackId, setActiveSubtitleTrackId] = useState<string | null>(null);
+  const [isSubtitlePopoverOpen, setIsSubtitlePopoverOpen] = useState(false);
+  const [isSubtitleStyleOpen, setIsSubtitleStyleOpen] = useState(false);
+  const [isDetachedCaptionsOpen, setIsDetachedCaptionsOpen] = useState(false);
+  const [subtitleMediaTimeSec, setSubtitleMediaTimeSec] = useState(0);
+  const [isWhisperRunning, setIsWhisperRunning] = useState(false);
+  const [whisperMessage, setWhisperMessage] = useState<string | null>(null);
+  const lastSubtitleScanKeyRef = useRef<string>("");
+
+  const updateSubtitleSettings = useCallback(
+    (updater: (prev: SubtitleWorkstationSettings) => SubtitleWorkstationSettings) => {
+      setSubtitleSettings((prev) => {
+        const next = updater(prev);
+        saveSubtitleSettings(next);
+        return next;
+      });
+    },
+    [],
+  );
+
+  const handleImportSubtitleFiles = useCallback(
+    async (files: FileList | File[]) => {
+      const list = Array.from(files);
+      const imported: SubtitleTrack[] = [];
+      for (const file of list) {
+        if (!isSupportedSubtitleFileName(file.name)) continue;
+        try {
+          const text = await file.text();
+          const { format, cues } = parseSubtitleFile(file.name, text);
+          if (cues.length === 0) continue;
+          const lang = guessLanguageFromFilename(file.name);
+          imported.push({
+            id: `imported:${file.name}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`,
+            label: file.name,
+            language: lang.label,
+            format,
+            source: "imported",
+            mediaStem: activeVideo?.name ? getMediaStem(activeVideo.name) : undefined,
+            cues,
+          });
+        } catch {
+          // ignore unreadable subtitle files
+        }
+      }
+      if (imported.length > 0) {
+        setSubtitleTracks((prev) => {
+          const existingIds = new Set(prev.map((t) => t.id));
+          return [...prev, ...imported.filter((t) => !existingIds.has(t.id))];
+        });
+        setActiveSubtitleTrackId(imported[0].id);
+        updateSubtitleSettings((prev) => ({ ...prev, enabled: true }));
+      }
+    },
+    [activeVideo?.name, updateSubtitleSettings],
+  );
+
+  const scanLocalSubtitlesForActiveVideo = useCallback(
+    async (force = false) => {
+      if (!activeVideo || isPhoto(activeVideo.file as any)) return;
+      const mediaPath =
+        (activeVideo as any).path ||
+        (activeVideo.file as any)?.nativePath ||
+        (activeVideo.file as any)?.path ||
+        "";
+      if (!mediaPath) return;
+      const scanKey = `${activeVideo.id}::${mediaPath}`;
+      if (!force && lastSubtitleScanKeyRef.current === scanKey) return;
+      lastSubtitleScanKeyRef.current = scanKey;
+
+      const [sidecars, embedded] = await Promise.all([
+        discoverLocalSubtitlesForMedia(mediaPath),
+        probeEmbeddedSubtitlesForMedia(mediaPath),
+      ]);
+      const discovered = [...sidecars, ...embedded];
+      if (discovered.length === 0) return;
+
+      setSubtitleTracks((prev) => {
+        const importedKeep = prev.filter((t) => t.source === "imported" || t.source === "whisper");
+        const seen = new Set(importedKeep.map((t) => t.id));
+        return [...importedKeep, ...discovered.filter((t) => !seen.has(t.id))];
+      });
+      setActiveSubtitleTrackId((prevId) => {
+        if (prevId) return prevId;
+        const pref = subtitleSettings.preferredLanguage.toLowerCase();
+        const match = discovered.find((t) => t.language.toLowerCase().includes(pref));
+        return (match || discovered[0]).id;
+      });
+    },
+    [activeVideo, subtitleSettings.preferredLanguage],
+  );
+
+  useEffect(() => {
+    if (!subtitleSettings.autoDiscoverLocal || !isActive || !activeVideo) return;
+    const timer = window.setTimeout(() => {
+      void scanLocalSubtitlesForActiveVideo(false);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [activeVideo?.id, isActive, subtitleSettings.autoDiscoverLocal, scanLocalSubtitlesForActiveVideo]);
+
+  // Allow dragging and dropping local subtitle files directly onto the player
+  useEffect(() => {
+    if (!isActive) return;
+    const onDragOver = (e: DragEvent) => {
+      if (isPlayerLockedRef.current) return;
+      const items = e.dataTransfer?.items;
+      if (!items) return;
+      if (Array.from(items).some((it) => it.kind === "file")) {
+        e.preventDefault();
+      }
+    };
+    const onDrop = (e: DragEvent) => {
+      if (isPlayerLockedRef.current) return;
+      const files = e.dataTransfer?.files;
+      if (!files || files.length === 0) return;
+      const hasSub = Array.from(files).some((f) => isSupportedSubtitleFileName(f.name));
+      if (!hasSub) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void handleImportSubtitleFiles(files);
+    };
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("drop", onDrop);
+    };
+  }, [isActive, handleImportSubtitleFiles]);
+
+  // Close CC popover on outside click
+  useEffect(() => {
+    if (!isSubtitlePopoverOpen) return;
+    const onClickOutside = () => setIsSubtitlePopoverOpen(false);
+    window.addEventListener("click", onClickOutside);
+    return () => window.removeEventListener("click", onClickOutside);
+  }, [isSubtitlePopoverOpen]);
+
+  // Sync mediaTimeSec for subtitle lookup at ~12Hz (off the 144Hz rAF hot path)
+  useEffect(() => {
+    if (!isActive || (!subtitleSettings.enabled && !isDetachedCaptionsOpen)) return;
+    if (!activeSubtitleTrackId) return;
+    const syncTime = () => {
+      const el = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
+      if (el && Number.isFinite(el.currentTime)) {
+        setSubtitleMediaTimeSec(el.currentTime);
+      }
+    };
+    syncTime();
+    const timer = window.setInterval(syncTime, isPlaying ? 85 : 220);
+    return () => window.clearInterval(timer);
+  }, [isActive, isPlaying, subtitleSettings.enabled, isDetachedCaptionsOpen, activeSubtitleTrackId]);
+
+  const activeSubtitleTrack = useMemo(
+    () => subtitleTracks.find((t) => t.id === activeSubtitleTrackId) || null,
+    [subtitleTracks, activeSubtitleTrackId],
+  );
+  const unifiedSubtitleCues = useMemo(() => {
+    if (!activeSubtitleTrack) return [];
+    const flagStart = (activeVideo as any)?.flagStartOffsetSec ?? 0;
+    const flagEnd = (activeVideo as any)?.flagEndOffsetSec;
+    return buildUnifiedTimelineCues(activeSubtitleTrack.cues, {
+      flagStartOffsetSec: flagStart,
+      flagEndOffsetSec: flagEnd,
+    });
+  }, [activeSubtitleTrack, activeVideo]);
+  const activeOverlayCues = useMemo(
+    () =>
+      subtitleSettings.enabled && activeSubtitleTrack
+        ? getActiveCuesForTime(
+            unifiedSubtitleCues,
+            subtitleMediaTimeSec,
+            subtitleSettings.holdMode,
+            subtitleSettings.displayMode,
+          )
+        : [],
+    [
+      subtitleSettings.enabled,
+      subtitleSettings.holdMode,
+      subtitleSettings.displayMode,
+      activeSubtitleTrack,
+      unifiedSubtitleCues,
+      subtitleMediaTimeSec,
+    ],
+  );
+  const chatLogCues = useMemo(
+    () =>
+      subtitleSettings.enabled && activeSubtitleTrack
+        ? getChatLogCuesForTime(
+            unifiedSubtitleCues,
+            subtitleMediaTimeSec,
+            subtitleSettings.activeStyle.chatMaxLines,
+          )
+        : [],
+    [
+      subtitleSettings.enabled,
+      activeSubtitleTrack,
+      unifiedSubtitleCues,
+      subtitleMediaTimeSec,
+      subtitleSettings.activeStyle.chatMaxLines,
+    ],
+  );
+  const subtitleOverrideKey = useMemo(
+    () => getOverrideKey(activeAlbumRef.current?.name, activeSubtitleTrackId),
+    [activeSubtitleTrackId, activeVideo?.id],
+  );
+  const activeSubtitleOverride: SubtitlePositionOverride | null =
+    subtitleSettings.positionOverrides[subtitleOverrideKey] || null;
+  const activeCueIdSet = useMemo(
+    () => new Set(activeOverlayCues.map((c) => c.id)),
+    [activeOverlayCues],
+  );
+
+  // Broadcast live caption state for detached OS window / Document PiP
+  useEffect(() => {
+    if (!isDetachedCaptionsOpen && subtitleSettings.displayMode !== "detached") return;
+    broadcastCaptionsSync({
+      type: "captions-sync",
+      updatedAt: Date.now(),
+      mediaName: activeVideo?.name || "StitchDVR",
+      mediaId: activeVideo?.id || null,
+      trackLabel: activeSubtitleTrack?.label || null,
+      trackLanguage: activeSubtitleTrack?.language || null,
+      isPlaying,
+      mediaTimeSec: subtitleMediaTimeSec,
+      holdMode: subtitleSettings.holdMode,
+      activeCues: activeOverlayCues,
+      recentCues: unifiedSubtitleCues,
+      allCuesCount: unifiedSubtitleCues.length,
+      style: subtitleSettings.activeStyle,
+      showTimestamps: subtitleSettings.activeStyle.chatShowTimestamps,
+      showSpeakers: subtitleSettings.activeStyle.chatShowSpeakers,
+    });
+  }, [
+    isDetachedCaptionsOpen,
+    subtitleSettings.displayMode,
+    subtitleSettings.holdMode,
+    subtitleSettings.activeStyle,
+    activeVideo?.name,
+    activeVideo?.id,
+    activeSubtitleTrack?.label,
+    activeSubtitleTrack?.language,
+    isPlaying,
+    subtitleMediaTimeSec,
+    activeOverlayCues,
+    unifiedSubtitleCues,
+  ]);
+
+  const handleRunOfflineWhisper = useCallback(async () => {
+    const mediaPath =
+      (activeVideo as any)?.path ||
+      (activeVideo?.file as any)?.nativePath ||
+      (activeVideo?.file as any)?.path ||
+      null;
+    setIsWhisperRunning(true);
+    setWhisperMessage(null);
+    const res = await generateLocalWhisperTrack(mediaPath, subtitleSettings.preferredLanguage);
+    setIsWhisperRunning(false);
+    if (res.ok && res.track) {
+      setSubtitleTracks((prev) => [...prev, res.track!]);
+      setActiveSubtitleTrackId(res.track.id);
+      updateSubtitleSettings((prev) => ({ ...prev, enabled: true }));
+      setWhisperMessage(`Generated ${res.track.cues.length} local cues offline.`);
+    } else {
+      setWhisperMessage(res.error || "Local Whisper unavailable.");
+    }
+  }, [activeVideo, subtitleSettings.preferredLanguage, updateSubtitleSettings]);
+
   const photoImgRef = useRef<HTMLImageElement | null>(null);
   const [mediaMountTick, setMediaMountTick] = useState(0);
 
@@ -13272,6 +13575,36 @@ export default function UnifiedPlayer({
               />
             )}
 
+            {/* Interactive Closed Captions & Subtitle Overlay (drag to reposition, wheel to scale) */}
+            {subtitleSettings.enabled && activeSubtitleTrack && !missingFileError && (
+              <SubtitleOverlay
+                activeCues={activeOverlayCues}
+                chatLogCues={chatLogCues}
+                displayMode={subtitleSettings.displayMode}
+                mediaTimeSec={subtitleMediaTimeSec}
+                style={subtitleSettings.activeStyle}
+                positionOverride={activeSubtitleOverride}
+                showSnapGuides={subtitleSettings.showSnapGuides}
+                isLocked={isPlayerLocked}
+                onChangePositionOverride={(next) => {
+                  updateSubtitleSettings((prev) => ({
+                    ...prev,
+                    positionOverrides: {
+                      ...prev.positionOverrides,
+                      [subtitleOverrideKey]: next,
+                    },
+                  }));
+                }}
+                onResetPositionOverride={() => {
+                  updateSubtitleSettings((prev) => {
+                    const nextOverrides = { ...prev.positionOverrides };
+                    delete nextOverrides[subtitleOverrideKey];
+                    return { ...prev, positionOverrides: nextOverrides };
+                  });
+                }}
+              />
+            )}
+
             {/* Hidden file input for re-linking missing/renamed files */}
             <input
               ref={fileRelinkInputRef}
@@ -15579,34 +15912,127 @@ export default function UnifiedPlayer({
                 </button>
               </div>
 
-              <div
-                className="flex items-center gap-1.5 px-2 py-1 bg-zinc-950/80 rounded-lg border border-zinc-800/60 shadow-[inset_0_1px_2px_rgba(255,255,255,0.05),0_4px_10px_rgba(0,0,0,0.3)] w-full justify-center"
-                title="Volume"
-                onWheel={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setVolume((v) => {
-                    const next = e.deltaY > 0 ? v - 0.05 : v + 0.05;
-                    return Math.max(0, Math.min(1, next));
-                  });
-                }}
-              >
-                <button onClick={() => setVolume(volume === 0 ? 1 : 0)}>
-                  {volume === 0 ? (
-                    <VolumeX className="w-3.5 h-3.5 text-zinc-400 hover:text-white transition-colors" />
-                  ) : (
-                    <Volume2 className="w-3.5 h-3.5 text-zinc-400 hover:text-white transition-colors" />
-                  )}
-                </button>
-                <input
-                  type="range"
-                  min="0"
-                  max="1"
-                  step="0.01"
-                  value={volume}
-                  onChange={(e) => setVolume(parseFloat(e.target.value))}
-                  className="w-full max-w-[100px] accent-white bg-zinc-800 rounded appearance-none h-1.5 outline-none cursor-pointer select-none caret-transparent"
-                />
+              <div className="flex items-center gap-1.5 w-full justify-center relative">
+                <div
+                  className="flex items-center gap-1.5 px-2 py-1 bg-zinc-950/80 rounded-lg border border-zinc-800/60 shadow-[inset_0_1px_2px_rgba(255,255,255,0.05),0_4px_10px_rgba(0,0,0,0.3)] flex-1 justify-center"
+                  title="Volume"
+                  onWheel={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setVolume((v) => {
+                      const next = e.deltaY > 0 ? v - 0.05 : v + 0.05;
+                      return Math.max(0, Math.min(1, next));
+                    });
+                  }}
+                >
+                  <button onClick={() => setVolume(volume === 0 ? 1 : 0)}>
+                    {volume === 0 ? (
+                      <VolumeX className="w-3.5 h-3.5 text-zinc-400 hover:text-white transition-colors" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5 text-zinc-400 hover:text-white transition-colors" />
+                    )}
+                  </button>
+                  <input
+                    type="range"
+                    min="0"
+                    max="1"
+                    step="0.01"
+                    value={volume}
+                    onChange={(e) => setVolume(parseFloat(e.target.value))}
+                    className="w-full max-w-[100px] accent-white bg-zinc-800 rounded appearance-none h-1.5 outline-none cursor-pointer select-none caret-transparent"
+                  />
+                </div>
+
+                {/* Closed Captions (CC) Quick-Select Button immediately beside Volume */}
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setIsSubtitlePopoverOpen((open) => !open);
+                    }}
+                    className={`relative flex items-center justify-center w-8 h-[26px] rounded-lg border transition-colors cursor-pointer ${
+                      subtitleSettings.enabled && activeSubtitleTrack
+                        ? "bg-cyan-950/60 border-cyan-500/70 text-cyan-200 shadow-[0_0_10px_rgba(34,211,238,0.2)]"
+                        : "bg-zinc-950/80 border-zinc-800/60 text-zinc-400 hover:text-white hover:border-zinc-700"
+                    }`}
+                    title="Closed Captions & Subtitles (CC)"
+                  >
+                    <Subtitles className="w-3.5 h-3.5" />
+                    {subtitleSettings.enabled && activeSubtitleTrack && (
+                      <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_6px_#22d3ee]" />
+                    )}
+                    {subtitleTracks.length > 0 && (
+                      <span className="absolute -bottom-1 -right-1 px-1 rounded bg-zinc-900 border border-zinc-700 text-[8px] font-mono leading-tight text-zinc-200 tabular-nums">
+                        {subtitleTracks.length}
+                      </span>
+                    )}
+                  </button>
+
+                  <SubtitlePopover
+                    isOpen={isSubtitlePopoverOpen}
+                    onClose={() => setIsSubtitlePopoverOpen(false)}
+                    tracks={subtitleTracks}
+                    activeTrackId={activeSubtitleTrackId}
+                    enabled={subtitleSettings.enabled}
+                    displayMode={subtitleSettings.displayMode}
+                    holdMode={subtitleSettings.holdMode}
+                    hasPositionOverride={Boolean(activeSubtitleOverride)}
+                    isWhisperRunning={isWhisperRunning}
+                    whisperMessage={whisperMessage}
+                    onSelectTrack={(trackId) => {
+                      if (!trackId) {
+                        updateSubtitleSettings((prev) => ({ ...prev, enabled: false }));
+                        setActiveSubtitleTrackId(null);
+                      } else {
+                        setActiveSubtitleTrackId(trackId);
+                        updateSubtitleSettings((prev) => ({ ...prev, enabled: true }));
+                      }
+                    }}
+                    onChangeDisplayMode={(mode: SubtitleDisplayMode) => {
+                      updateSubtitleSettings((prev) => ({ ...prev, displayMode: mode }));
+                      if (mode === "detached") {
+                        setIsDetachedCaptionsOpen(true);
+                      } else {
+                        setIsDetachedCaptionsOpen(false);
+                      }
+                    }}
+                    onChangeHoldMode={(mode: SubtitleHoldMode) => {
+                      updateSubtitleSettings((prev) => ({ ...prev, holdMode: mode }));
+                    }}
+                    onImportLocalFiles={(files) => {
+                      void handleImportSubtitleFiles(files);
+                    }}
+                    onRescanLocalSidecars={() => {
+                      void scanLocalSubtitlesForActiveVideo(true);
+                    }}
+                    onRunOfflineWhisper={() => {
+                      void handleRunOfflineWhisper();
+                    }}
+                    onOpenStyleEditor={() => {
+                      setIsSubtitlePopoverOpen(false);
+                      setIsSubtitleStyleOpen(true);
+                    }}
+                    onResetPosition={() => {
+                      updateSubtitleSettings((prev) => {
+                        const nextOverrides = { ...prev.positionOverrides };
+                        delete nextOverrides[subtitleOverrideKey];
+                        return { ...prev, positionOverrides: nextOverrides };
+                      });
+                    }}
+                    onSelectLanguage={(lang) => {
+                      const match = subtitleTracks.find((t) => t.language === lang);
+                      if (match) {
+                        setActiveSubtitleTrackId(match.id);
+                        updateSubtitleSettings((prev) => ({
+                          ...prev,
+                          enabled: true,
+                          preferredLanguage: lang,
+                        }));
+                      }
+                    }}
+                  />
+                </div>
               </div>
             </div>
 
@@ -18126,6 +18552,60 @@ export default function UnifiedPlayer({
           setShowUnlockPinModal(false);
         }}
         onUnlockSuccess={handleUnlockSuccess}
+      />
+
+      {/* Advanced Subtitle Style Editor Modal */}
+      <SubtitleStyleModal
+        isOpen={isSubtitleStyleOpen}
+        onClose={() => setIsSubtitleStyleOpen(false)}
+        style={subtitleSettings.activeStyle}
+        activePresetId={subtitleSettings.activePresetId}
+        customPresets={subtitleSettings.customPresets}
+        onChangeStyle={(nextStyle: SubtitleStyleConfig, presetId?: string | null) => {
+          updateSubtitleSettings((prev) => ({
+            ...prev,
+            activeStyle: nextStyle,
+            activePresetId: presetId === undefined ? prev.activePresetId : presetId,
+          }));
+        }}
+        onSavePreset={(name) => {
+          const id = `custom-${Date.now()}`;
+          updateSubtitleSettings((prev) => ({
+            ...prev,
+            activePresetId: id,
+            customPresets: [
+              ...prev.customPresets,
+              { id, name, style: { ...prev.activeStyle } },
+            ],
+          }));
+        }}
+        onDeletePreset={(id) => {
+          updateSubtitleSettings((prev) => ({
+            ...prev,
+            activePresetId: prev.activePresetId === id ? null : prev.activePresetId,
+            customPresets: prev.customPresets.filter((p) => p.id !== id),
+          }));
+        }}
+      />
+
+      {/* Detached Resizable Captions Window */}
+      <DetachedCaptionsWindow
+        isOpen={isDetachedCaptionsOpen}
+        onClose={() => {
+          setIsDetachedCaptionsOpen(false);
+          if (subtitleSettings.displayMode === "detached") {
+            updateSubtitleSettings((prev) => ({ ...prev, displayMode: "overlay" }));
+          }
+        }}
+        mediaName={activeVideo?.name || "StitchDVR"}
+        trackLabel={activeSubtitleTrack?.label || null}
+        trackLanguage={activeSubtitleTrack?.language || null}
+        cues={unifiedSubtitleCues}
+        recentCues={chatLogCues}
+        activeCueIds={activeCueIdSet}
+        mediaTimeSec={subtitleMediaTimeSec}
+        defaultShowTimestamps={subtitleSettings.activeStyle.chatShowTimestamps}
+        defaultShowSpeakers={subtitleSettings.activeStyle.chatShowSpeakers}
       />
     </div>
   );
