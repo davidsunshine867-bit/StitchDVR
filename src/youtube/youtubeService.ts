@@ -1,0 +1,353 @@
+import { isTauriDesktop } from "../platformFs";
+import type { SubtitleTrack } from "../subtitles/types";
+import { parseVtt } from "../subtitles/parsers";
+import type { YouTubeChapter, YouTubeVideoItem } from "../types";
+import {
+  canonicalYouTubeThumbnailUrl,
+  canonicalYouTubeVideoUrl,
+  getYouTubeSettings,
+  isValidYouTubeId,
+  validateYouTubeUrl,
+} from "./youtubeStore";
+import type {
+  YouTubeBinaryStatus,
+  YouTubeCacheStatusResult,
+  YouTubeFetchedSubtitleTrack,
+  YouTubeMaxResolution,
+  YouTubeResolvedStream,
+  YouTubeSearchResult,
+} from "./types";
+
+const getTauriInvoke = async () => {
+  const core = await import("@tauri-apps/api/core");
+  return core.invoke;
+};
+
+const STREAM_CACHE_TTL_MS = 25 * 60 * 1000; // 25 minutes
+const resolvedStreamCache = new Map<string, YouTubeResolvedStream>();
+const inFlightStreamResolves = new Map<string, Promise<YouTubeResolvedStream | null>>();
+const subtitleCache = new Map<string, SubtitleTrack[]>();
+
+export const clearYouTubeSessionCaches = (videoId?: string): void => {
+  if (videoId) {
+    for (const key of resolvedStreamCache.keys()) {
+      if (key.startsWith(`${videoId}:`)) resolvedStreamCache.delete(key);
+    }
+    subtitleCache.delete(videoId);
+  } else {
+    resolvedStreamCache.clear();
+    subtitleCache.clear();
+  }
+};
+
+export const getCachedResolvedStream = (
+  videoId: string,
+  maxResolution?: YouTubeMaxResolution,
+): YouTubeResolvedStream | null => {
+  const res = maxResolution || getYouTubeSettings().defaultMaxResolution;
+  const key = `${videoId}:${res}`;
+  const cached = resolvedStreamCache.get(key);
+  if (!cached) return null;
+  if (Date.now() - cached.resolvedAt > STREAM_CACHE_TTL_MS) {
+    resolvedStreamCache.delete(key);
+    return null;
+  }
+  return cached;
+};
+
+export async function checkYouTubeBinaryStatus(): Promise<YouTubeBinaryStatus> {
+  if (!isTauriDesktop()) {
+    return {
+      available: false,
+      binaryPath: null,
+      version: null,
+      proxyPort: null,
+      cacheDir: null,
+      error: "yt-dlp backend runs only inside the StitchDVR Windows desktop app.",
+    };
+  }
+  try {
+    const invoke = await getTauriInvoke();
+    return await invoke<YouTubeBinaryStatus>("yt_check_status");
+  } catch (err: any) {
+    return {
+      available: false,
+      binaryPath: null,
+      version: null,
+      proxyPort: null,
+      cacheDir: null,
+      error: String(err?.message || err || "Failed to check yt-dlp status"),
+    };
+  }
+}
+
+export async function updateYouTubeBinary(): Promise<{ ok: boolean; message: string; version?: string }> {
+  if (!isTauriDesktop()) {
+    return { ok: false, message: "Available in StitchDVR Desktop app." };
+  }
+  try {
+    const invoke = await getTauriInvoke();
+    return await invoke<{ ok: boolean; message: string; version?: string }>("yt_update_binary");
+  } catch (err: any) {
+    return { ok: false, message: String(err?.message || err || "Update failed") };
+  }
+}
+
+export async function installYouTubeBinary(): Promise<{ ok: boolean; message: string; binaryPath?: string; version?: string }> {
+  if (!isTauriDesktop()) {
+    return { ok: false, message: "Available in StitchDVR Desktop app." };
+  }
+  try {
+    const invoke = await getTauriInvoke();
+    return await invoke<{ ok: boolean; message: string; binaryPath?: string; version?: string }>(
+      "yt_install_binary",
+    );
+  } catch (err: any) {
+    return { ok: false, message: String(err?.message || err || "Install failed") };
+  }
+}
+
+export async function searchYouTubeVideos(
+  query: string,
+  limit: number = 15,
+): Promise<YouTubeSearchResult[]> {
+  const clean = String(query || "").trim();
+  if (!clean) return [];
+  if (!isTauriDesktop()) {
+    throw new Error("YouTube search via yt-dlp requires the StitchDVR desktop app.");
+  }
+  const invoke = await getTauriInvoke();
+  const clampedLimit = Math.max(1, Math.min(30, Math.round(limit)));
+  const raw = await invoke<YouTubeSearchResult[]>("yt_search", {
+    query: clean,
+    limit: clampedLimit,
+  });
+  return Array.isArray(raw) ? raw : [];
+}
+
+export async function fetchYouTubePlaylistOrChannel(
+  sourceUrl: string,
+): Promise<{
+  title: string;
+  items: YouTubeVideoItem[];
+}> {
+  const validUrl = validateYouTubeUrl(sourceUrl);
+  if (!validUrl) {
+    throw new Error("Please enter a valid youtube.com or youtu.be playlist, channel, or video URL.");
+  }
+  if (!isTauriDesktop()) {
+    throw new Error("Playlist & channel sync via yt-dlp requires the StitchDVR desktop app.");
+  }
+  const invoke = await getTauriInvoke();
+  const res = await invoke<{
+    title: string;
+    items: Array<{
+      videoId: string;
+      url?: string;
+      title: string;
+      channelName: string;
+      durationSec: number;
+      thumbnailUrl?: string;
+      publishedAt?: string;
+    }>;
+  }>("yt_fetch_playlist_or_channel", { url: validUrl });
+
+  const now = Date.now();
+  const items: YouTubeVideoItem[] = [];
+  for (const r of res?.items || []) {
+    if (!isValidYouTubeId(r.videoId)) continue;
+    items.push({
+      videoId: r.videoId,
+      url: r.url || canonicalYouTubeVideoUrl(r.videoId),
+      title: r.title || r.videoId,
+      channelName: r.channelName || "YouTube",
+      durationSec: Number.isFinite(r.durationSec) && r.durationSec > 0 ? r.durationSec : 0,
+      thumbnailUrl: r.thumbnailUrl || canonicalYouTubeThumbnailUrl(r.videoId),
+      addedAt: now,
+      publishedAt: r.publishedAt,
+      sourceIds: [],
+    });
+  }
+  return {
+    title: res?.title || "YouTube Playlist",
+    items,
+  };
+}
+
+export async function resolveYouTubeStream(
+  videoId: string,
+  options?: {
+    maxResolution?: YouTubeMaxResolution;
+    forceRefresh?: boolean;
+  },
+): Promise<YouTubeResolvedStream | null> {
+  if (!isValidYouTubeId(videoId)) return null;
+  if (!isTauriDesktop()) return null;
+
+  const maxRes = options?.maxResolution || getYouTubeSettings().defaultMaxResolution;
+  const cacheKey = `${videoId}:${maxRes}`;
+
+  if (!options?.forceRefresh) {
+    const existing = getCachedResolvedStream(videoId, maxRes);
+    if (existing) return existing;
+  } else {
+    resolvedStreamCache.delete(cacheKey);
+  }
+
+  const pending = inFlightStreamResolves.get(cacheKey);
+  if (pending) return pending;
+
+  const work = (async () => {
+    try {
+      const invoke = await getTauriInvoke();
+      const res = await invoke<{
+        videoId: string;
+        proxyUrl: string;
+        title: string;
+        channelName: string;
+        durationSec: number;
+        thumbnailUrl: string;
+        width?: number | null;
+        height?: number | null;
+        fps?: number | null;
+        mimeType?: string | null;
+        chapters?: Array<{ title: string; startSec: number; endSec: number }>;
+      }>("yt_resolve_stream", {
+        videoId,
+        maxResolution: maxRes,
+      });
+
+      if (!res?.proxyUrl) return null;
+      const chapters: YouTubeChapter[] = Array.isArray(res.chapters)
+        ? res.chapters
+            .filter(
+              (c) =>
+                c &&
+                typeof c.startSec === "number" &&
+                typeof c.endSec === "number" &&
+                c.endSec > c.startSec,
+            )
+            .map((c) => ({
+              title: String(c.title || "Chapter"),
+              startSec: c.startSec,
+              endSec: c.endSec,
+            }))
+        : [];
+
+      const resolved: YouTubeResolvedStream = {
+        videoId,
+        proxyUrl: res.proxyUrl,
+        title: res.title || videoId,
+        channelName: res.channelName || "YouTube",
+        durationSec: Number(res.durationSec || 0),
+        thumbnailUrl: res.thumbnailUrl || canonicalYouTubeThumbnailUrl(videoId),
+        width: res.width ?? undefined,
+        height: res.height ?? undefined,
+        fps: res.fps ?? undefined,
+        mimeType: res.mimeType ?? "video/mp4",
+        chapters,
+        resolvedAt: Date.now(),
+      };
+      resolvedStreamCache.set(cacheKey, resolved);
+      return resolved;
+    } catch (err) {
+      console.warn("[YouTube] Failed to resolve stream for", videoId, err);
+      return null;
+    } finally {
+      inFlightStreamResolves.delete(cacheKey);
+    }
+  })();
+
+  inFlightStreamResolves.set(cacheKey, work);
+  return work;
+}
+
+export async function prefetchYouTubeStream(videoId: string): Promise<void> {
+  if (!isValidYouTubeId(videoId)) return;
+  if (!getYouTubeSettings().autoPrefetchNext) return;
+  await resolveYouTubeStream(videoId);
+}
+
+export async function fetchYouTubeSubtitlesAsTracks(
+  videoId: string,
+): Promise<SubtitleTrack[]> {
+  if (!isValidYouTubeId(videoId)) return [];
+  if (!isTauriDesktop()) return [];
+
+  const cached = subtitleCache.get(videoId);
+  if (cached) return cached;
+
+  try {
+    const invoke = await getTauriInvoke();
+    const rawTracks = await invoke<YouTubeFetchedSubtitleTrack[]>("yt_fetch_subtitles_vtt", {
+      videoId,
+    });
+    if (!Array.isArray(rawTracks) || rawTracks.length === 0) {
+      subtitleCache.set(videoId, []);
+      return [];
+    }
+
+    const parsedTracks: SubtitleTrack[] = [];
+    for (const raw of rawTracks) {
+      if (!raw?.vttContent) continue;
+      const cues = parseVtt(raw.vttContent);
+      if (cues.length === 0) continue;
+      parsedTracks.push({
+        id: `yt_sub_${videoId}_${raw.id}`,
+        label: raw.isAutoGenerated
+          ? `${raw.label || raw.language} (YouTube Auto)`
+          : `${raw.label || raw.language} (YouTube)`,
+        language: raw.language || "en",
+        format: "vtt",
+        source: "sidecar",
+        mediaStem: videoId,
+        cues,
+        isDefault: /^en/i.test(raw.language) && !raw.isAutoGenerated,
+      });
+    }
+
+    subtitleCache.set(videoId, parsedTracks);
+    return parsedTracks;
+  } catch (err) {
+    console.warn("[YouTube] Failed to fetch .vtt captions for", videoId, err);
+    return [];
+  }
+}
+
+export async function cacheYouTubeVideoLocally(
+  videoId: string,
+  maxResolution?: YouTubeMaxResolution,
+): Promise<YouTubeCacheStatusResult> {
+  if (!isValidYouTubeId(videoId)) {
+    throw new Error("Invalid YouTube video ID.");
+  }
+  if (!isTauriDesktop()) {
+    throw new Error("Caching YouTube videos locally requires the StitchDVR desktop app.");
+  }
+  const invoke = await getTauriInvoke();
+  const res = await invoke<YouTubeCacheStatusResult>("yt_cache_video_locally", {
+    videoId,
+    maxResolution: maxResolution || getYouTubeSettings().defaultMaxResolution,
+  });
+  return res;
+}
+
+export async function checkCachedYouTubeVideos(
+  videoIds: string[],
+): Promise<Record<string, YouTubeCacheStatusResult>> {
+  const cleanIds = videoIds.filter((id) => isValidYouTubeId(id));
+  if (!isTauriDesktop() || cleanIds.length === 0) return {};
+  try {
+    const invoke = await getTauriInvoke();
+    const list = await invoke<YouTubeCacheStatusResult[]>("yt_check_cached_videos", {
+      videoIds: cleanIds,
+    });
+    const map: Record<string, YouTubeCacheStatusResult> = {};
+    for (const item of list || []) {
+      if (item?.videoId) map[item.videoId] = item;
+    }
+    return map;
+  } catch {
+    return {};
+  }
+}

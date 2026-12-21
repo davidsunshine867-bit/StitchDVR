@@ -1,3 +1,26 @@
+export interface YouTubeChapter {
+  title: string;
+  startSec: number;
+  endSec: number;
+}
+
+export type SponsorBlockCategory =
+  | 'sponsor'
+  | 'intro'
+  | 'outro'
+  | 'selfpromo'
+  | 'interaction'
+  | 'music_offtopic'
+  | 'preview';
+
+export interface SponsorBlockSegment {
+  uuid: string;
+  category: SponsorBlockCategory;
+  startSec: number;
+  endSec: number;
+  actionType?: string;
+}
+
 export interface VideoFile {
   id: string;
   file: File;
@@ -21,6 +44,15 @@ export interface VideoFile {
   rotation?: number;
   needsTimeCalibration?: boolean;
   timeOffsetHours?: number;
+  isYouTube?: boolean;
+  youtubeVideoId?: string;
+  youtubeUrl?: string;
+  youtubeChannel?: string;
+  youtubeThumbnailUrl?: string;
+  youtubeChapters?: YouTubeChapter[];
+  youtubeCachedPath?: string;
+  youtubeProxyUrl?: string;
+  youtubePublishedAt?: string;
 }
 
 export interface ScanProgress {
@@ -42,7 +74,33 @@ export interface AlbumScanStats {
   lastScannedTimestamp?: number;
 }
 
-export interface Album {
+export interface YouTubeLinkedSource {
+  id: string;
+  url: string;
+  label: string;
+  type: 'playlist' | 'channel';
+  lastSyncedAt?: string;
+  syncMode: 'mirror' | 'append';
+  autoSyncOnLaunch?: boolean;
+}
+
+export interface YouTubeVideoItem {
+  videoId: string;
+  url: string;
+  title: string;
+  channelName: string;
+  durationSec: number;
+  thumbnailUrl: string;
+  addedAt: number;
+  publishedAt?: string;
+  sourceIds: string[]; // 'manual' and/or linkedSource.id values
+  pinned?: boolean;
+}
+
+export type YouTubeWatchFilter = 'all' | 'unwatched' | 'in_progress' | 'watched';
+
+export interface LocalAlbum {
+  kind?: 'local';
   id: string;
   name: string;
   directories: string[];
@@ -57,6 +115,33 @@ export interface Album {
   groupId?: string;
   order?: number;
 }
+
+export interface YouTubeAlbum {
+  kind: 'youtube';
+  id: string;
+  name: string;
+  directories: string[];
+  includeSubfolders: boolean;
+  includePhotos?: boolean;
+  includeVideos?: boolean;
+  stitch?: boolean;
+  scanStats?: AlbumScanStats;
+  createdAt?: number;
+  lastModified?: number;
+  customThumbnail?: string;
+  groupId?: string;
+  order?: number;
+  linkedSources: YouTubeLinkedSource[];
+  videos: YouTubeVideoItem[];
+  hideShorts?: boolean;
+  watchFilter?: YouTubeWatchFilter;
+}
+
+export type Album = LocalAlbum | YouTubeAlbum;
+
+export const isYouTubeAlbum = (album?: Album | null): album is YouTubeAlbum => {
+  return Boolean(album && album.kind === 'youtube');
+};
 
 export interface PlayerUiStateSnapshot {
   scrubBarMode?: "detailed" | "basic" | "compact" | "minimal";

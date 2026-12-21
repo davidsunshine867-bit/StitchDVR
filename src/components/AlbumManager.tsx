@@ -8,15 +8,21 @@ import {
   FolderHeart, ListFilter, Sparkles, FolderPlus, HardDrive, RefreshCw, FolderCog, Loader2,
   ArrowUp, ArrowDown, Flag as FlagIcon,
   LayoutGrid, List, Grid, Search, Sliders, GripVertical, ChevronDown, Image as ImageIcon,
-  Dices, ArrowUpDown, Eye, Film
+  Dices, ArrowUpDown, Eye, Film, Youtube, Link2
 } from 'lucide-react';
-import { VideoFile, Album, AlbumScanStats, Flag, AlbumGroup } from '../types';
+import { VideoFile, Album, AlbumScanStats, Flag, AlbumGroup, isYouTubeAlbum, YouTubeAlbum, YouTubeVideoItem, YouTubeWatchFilter } from '../types';
 import { isPhoto, createPlayableMediaUrl, doesMediaMatchAlbumEntry, formatBytes, formatDuration, safeLocalStorage, safePrompt, safeConfirm, safeAlert, getMobileFiles, saveMobileFiles, getMediaRotations, setMediaRotation, ThumbnailPrioritization, generateConfigExportFilename, exportMediaDatabaseLines, importMediaDatabaseEntry, generateThumb } from '../utils';
 import { ensurePictureModesPersisted } from '../videoAdjustments';
 import { useAppVersion } from '../config/version';
 import { SystemDriveInfo, isTauriDesktop } from '../platformFs';
 import { useContextMenu } from '../context/ContextMenuContext';
 import { normalizeContextPathForDisplay } from '../contextMenuTypes';
+import { buildVideoFilesForYouTubeAlbum, classifyYouTubeSourceUrl, convertYouTubeItemToVideoFile } from '../youtube/youtubeStore';
+import { fetchYouTubePlaylistOrChannel } from '../youtube/youtubeService';
+import { addManualVideosToYouTubeAlbum, syncAllYouTubeSources, syncSingleYouTubeSource } from '../youtube/youtubeSync';
+import { showAppToast } from '../toastUtils';
+import { YouTubeSearchModal } from './youtube/YouTubeSearchModal';
+import { YouTubeAlbumManagerModal } from './youtube/YouTubeAlbumManagerModal';
 
 interface AlbumManagerProps {
   albums: Album[];
@@ -41,6 +47,7 @@ interface AlbumManagerProps {
   showFlagManager?: boolean;
   onGoToFlag?: (flag: Flag) => void;
   isActive?: boolean;
+  onPlayYouTubeNow?: (video: VideoFile) => void;
 }
 
 interface SwipeableMobileAlbumProps {
@@ -210,9 +217,14 @@ export default function AlbumManager({
   showFlagManager = false,
   onGoToFlag,
   isActive: isViewActive = true,
+  onPlayYouTubeNow,
 }: AlbumManagerProps) {
   const { displayVersion: appDisplayVersion } = useAppVersion();
   const [newAlbumName, setNewAlbumName] = useState('');
+  const [newAlbumKind, setNewAlbumKind] = useState<'local' | 'youtube'>('local');
+  const [albumCategoryTab, setAlbumCategoryTab] = useState<'all' | 'local' | 'youtube'>('all');
+  const [showYouTubeSearch, setShowYouTubeSearch] = useState(false);
+  const [syncingAlbumIds, setSyncingAlbumIds] = useState<Record<string, boolean>>({});
   const [editingAlbumId, setEditingAlbumId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editDirectoriesText, setEditDirectoriesText] = useState('');
@@ -669,6 +681,9 @@ export default function AlbumManager({
 
   // Helper matching function (memoized)
   const getAlbumVideos = useCallback((album: Album): VideoFile[] => {
+    if (isYouTubeAlbum(album)) {
+      return buildVideoFilesForYouTubeAlbum(album);
+    }
     if (isMobileView || album.directories.length === 0) {
       return [];
     }
@@ -700,13 +715,26 @@ export default function AlbumManager({
   const isAlbumMatchSearch = useCallback((album: Album) => {
     if (searchTerms.length === 0) return true;
     const name = (album.name || '').toLowerCase();
+    if (isYouTubeAlbum(album)) {
+      const ytText = [
+        ...(album.linkedSources || []).map((s) => `${s.label} ${s.url}`),
+        ...(album.videos || []).slice(0, 60).map((v) => `${v.title} ${v.channelName}`),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return searchTerms.some((term) => name.includes(term) || ytText.includes(term));
+    }
     const dirs = (album.directories || []).join(' ').toLowerCase();
     return searchTerms.some(term => name.includes(term) || dirs.includes(term));
   }, [searchTerms]);
 
   const filteredAlbums = useMemo(() => {
-    return albums.filter(isAlbumMatchSearch);
-  }, [albums, isAlbumMatchSearch]);
+    return albums.filter((album) => {
+      if (albumCategoryTab === 'local' && isYouTubeAlbum(album)) return false;
+      if (albumCategoryTab === 'youtube' && !isYouTubeAlbum(album)) return false;
+      return isAlbumMatchSearch(album);
+    });
+  }, [albums, albumCategoryTab, isAlbumMatchSearch]);
 
   // Pre-compute metrics once per album so sorting and cards do O(1) lookups instead of O(N log N) rescans per frame
   const albumMetricsById = useMemo(() => {
@@ -821,6 +849,10 @@ export default function AlbumManager({
     if (album.customThumbnail) return album.customThumbnail;
     const stored = safeLocalStorage.getItem(`stitch_album_thumb_${album.id}`);
     if (stored) return stored;
+    if (isYouTubeAlbum(album)) {
+      const ytThumb = sortedVids[0]?.youtubeThumbnailUrl || album.videos?.[0]?.thumbnailUrl;
+      if (ytThumb) return ytThumb;
+    }
     if (albumCoverCache[album.id]) return albumCoverCache[album.id];
 
     const firstPhoto = sortedVids.find(v => isPhoto(v.file as unknown as File));
@@ -846,6 +878,7 @@ export default function AlbumManager({
     const generateCovers = async () => {
       for (const album of albums) {
         if (cancelled) break;
+        if (isYouTubeAlbum(album)) continue;
         if (album.customThumbnail || safeLocalStorage.getItem(`stitch_album_thumb_${album.id}`) || albumCoverCache[album.id]) {
           continue;
         }
@@ -1145,21 +1178,115 @@ export default function AlbumManager({
     handleEndDrag();
   };
 
-  // Create customized album
+  // Create customized album (Local or YouTube)
   const handleCreateAlbum = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newAlbumName.trim()) return;
-    
-    const newAlbum: Album = {
-      id: `album_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
-      name: newAlbumName.trim(),
-      directories: [],
-      includeSubfolders: true
-    };
-    
+
+    const now = Date.now();
+    const newAlbum: Album =
+      newAlbumKind === 'youtube'
+        ? {
+            id: `album_${now}_${Math.random().toString(36).substring(2, 9)}`,
+            name: newAlbumName.trim(),
+            kind: 'youtube',
+            directories: [],
+            includeSubfolders: false,
+            linkedSources: [],
+            videos: [],
+            hideShorts: false,
+            watchFilter: 'all',
+            createdAt: now,
+            lastModified: now,
+          }
+        : {
+            id: `album_${now}_${Math.random().toString(36).substring(2, 9)}`,
+            name: newAlbumName.trim(),
+            kind: 'local',
+            directories: [],
+            includeSubfolders: true,
+            createdAt: now,
+            lastModified: now,
+          };
+
     const updated = [newAlbum, ...albums];
     setAlbums(updated);
     setNewAlbumName('');
+    if (newAlbumKind === 'youtube') {
+      setManagingAlbumDirsId(newAlbum.id);
+    }
+  };
+
+  const handleSyncYouTubeAlbum = async (album: YouTubeAlbum) => {
+    if ((album.linkedSources || []).length === 0) {
+      setManagingAlbumDirsId(album.id);
+      return;
+    }
+    setSyncingAlbumIds((prev) => ({ ...prev, [album.id]: true }));
+    try {
+      const res = await syncAllYouTubeSources(album);
+      setAlbums(albums.map((a) => (a.id === album.id ? res.album : a)));
+      if (res.errors.length > 0) {
+        showAppToast(`Synced "${album.name}" with ${res.errors.length} error(s). +${res.added} added.`, 'error');
+      } else {
+        showAppToast(`Synced "${album.name}": +${res.added} added, ${res.removed} removed.`, 'success');
+      }
+    } finally {
+      setSyncingAlbumIds((prev) => {
+        const next = { ...prev };
+        delete next[album.id];
+        return next;
+      });
+    }
+  };
+
+  const handleDropYouTubeUrlOnAlbum = async (e: React.DragEvent, album: YouTubeAlbum) => {
+    const raw =
+      e.dataTransfer.getData('text/uri-list') ||
+      e.dataTransfer.getData('text/plain') ||
+      '';
+    const classified = classifyYouTubeSourceUrl(raw.split(/\r?\n/)[0] || '');
+    if (!classified) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    try {
+      if (classified.type === 'video') {
+        const fetched = await fetchYouTubePlaylistOrChannel(classified.url);
+        if (fetched.items.length > 0) {
+          const merged = addManualVideosToYouTubeAlbum(album, fetched.items);
+          setAlbums(albums.map((a) => (a.id === album.id ? merged.album : a)));
+          showAppToast(`Added "${fetched.items[0].title}" to "${album.name}".`, 'success');
+        }
+      } else {
+        const newSrc = {
+          id: `ytsrc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          url: classified.url,
+          label: classified.url,
+          type: classified.type,
+          syncMode: 'append' as const,
+          autoSyncOnLaunch: true,
+        };
+        const nextAlbum: YouTubeAlbum = {
+          ...album,
+          linkedSources: [...(album.linkedSources || []), newSrc],
+        };
+        const res = await syncSingleYouTubeSource(nextAlbum, newSrc.id);
+        setAlbums(albums.map((a) => (a.id === album.id ? res.album : a)));
+        showAppToast(`Linked & synced playlist to "${album.name}" (+${res.stats.added} videos).`, 'success');
+      }
+    } catch (err: any) {
+      showAppToast(String(err?.message || err || 'Could not add dropped YouTube URL.'), 'error');
+    }
+  };
+
+  const handlePlayYouTubeItemDirect = (item: YouTubeVideoItem, parentAlbum?: YouTubeAlbum) => {
+    const vf = convertYouTubeItemToVideoFile(item, Date.now());
+    if (parentAlbum) {
+      onPlayAlbum(parentAlbum, vf);
+    } else if (onPlayYouTubeNow) {
+      onPlayYouTubeNow(vf);
+    }
   };
 
   // Start editing album folders
@@ -1314,6 +1441,16 @@ export default function AlbumManager({
     
     albums.forEach(album => {
       text += `[Album: ${album.name}]\n`;
+      if (isYouTubeAlbum(album)) {
+        text += `Kind=youtube\n`;
+        text += `YouTubeJson=${JSON.stringify({
+          linkedSources: album.linkedSources || [],
+          videos: album.videos || [],
+          hideShorts: Boolean(album.hideShorts),
+          watchFilter: album.watchFilter || 'all',
+        })}\n\n`;
+        return;
+      }
       if (album.stitch !== undefined) {
         text += `Stitch=${album.stitch}\n`;
       }
@@ -1366,6 +1503,8 @@ export default function AlbumManager({
       let currentSection: 'album' | 'settings' | 'rotations' | 'flags' | 'mediadatabase' | null = null;
       let currentAlbum: {
         name: string;
+        kind?: 'local' | 'youtube';
+        youtubeJson?: string;
         directories: string[];
         stitch?: boolean;
         includePhotos?: boolean;
@@ -1376,6 +1515,24 @@ export default function AlbumManager({
 
       const pushCurrentAlbum = () => {
         if (currentAlbum) {
+          if (currentAlbum.kind === 'youtube' && currentAlbum.youtubeJson) {
+            try {
+              const yt = JSON.parse(currentAlbum.youtubeJson);
+              parsedAlbums.push({
+                id: `album_${Date.now()}_parsed_${Math.random().toString(36).substring(2, 9)}`,
+                name: currentAlbum.name,
+                kind: 'youtube',
+                directories: [],
+                includeSubfolders: false,
+                linkedSources: Array.isArray(yt.linkedSources) ? yt.linkedSources : [],
+                videos: Array.isArray(yt.videos) ? yt.videos : [],
+                hideShorts: Boolean(yt.hideShorts),
+                watchFilter: yt.watchFilter || 'all',
+              });
+              currentAlbum = null;
+              return;
+            } catch {}
+          }
           parsedAlbums.push({
             id: `album_${Date.now()}_parsed_${Math.random().toString(36).substring(2, 9)}`,
             name: currentAlbum.name,
@@ -1435,7 +1592,12 @@ export default function AlbumManager({
             directories: []
           };
         } else if (currentSection === 'album' && currentAlbum) {
-          if (trimmed.toLowerCase().startsWith('stitch=')) {
+          if (trimmed.toLowerCase().startsWith('kind=')) {
+            const val = trimmed.split('=')[1]?.trim().toLowerCase();
+            currentAlbum.kind = val === 'youtube' ? 'youtube' : 'local';
+          } else if (trimmed.toLowerCase().startsWith('youtubejson=')) {
+            currentAlbum.youtubeJson = trimmed.substring(12).trim();
+          } else if (trimmed.toLowerCase().startsWith('stitch=')) {
             const val = trimmed.split('=')[1]?.trim();
             currentAlbum.stitch = val?.toLowerCase() !== 'false';
           } else if (trimmed.toLowerCase().startsWith('includephotos=')) {
@@ -1634,23 +1796,107 @@ export default function AlbumManager({
           <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
             {!isMobileView ? (
               <div className="flex flex-wrap items-center gap-3 flex-grow min-w-0">
-                {/* Creation Form */}
-                <form onSubmit={handleCreateAlbum} className="flex gap-2 max-w-xs w-full shrink-0">
+                {/* Creation Form with Local / YouTube Album Switcher */}
+                <form onSubmit={handleCreateAlbum} className="flex items-center gap-1.5 max-w-md w-full shrink-0">
+                  <div className="flex items-center bg-zinc-950 p-0.5 rounded-lg border border-zinc-800 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setNewAlbumKind('local')}
+                      className={`px-2 py-1 rounded text-[10px] font-bold transition-colors cursor-pointer ${
+                        newAlbumKind === 'local'
+                          ? 'bg-blue-600 text-white'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                      title="Create a Local Filesystem Album"
+                    >
+                      Local
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNewAlbumKind('youtube')}
+                      className={`px-2 py-1 rounded text-[10px] font-bold flex items-center gap-1 transition-colors cursor-pointer ${
+                        newAlbumKind === 'youtube'
+                          ? 'bg-red-600 text-white'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                      title="Create a YouTube Album"
+                    >
+                      <Youtube className="w-3 h-3" />
+                      <span>YouTube</span>
+                    </button>
+                  </div>
                   <input
                     type="text"
-                    placeholder="Create album... (e.g. Hawaii Summer 2026)"
+                    placeholder={
+                      newAlbumKind === 'youtube'
+                        ? 'New YouTube Album name...'
+                        : 'Create album... (e.g. Hawaii Summer 2026)'
+                    }
                     value={newAlbumName}
                     onChange={(e) => setNewAlbumName(e.target.value)}
                     className="flex-grow bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-blue-500 min-w-0"
                   />
                   <button
                     type="submit"
-                    className="bg-blue-600 hover:bg-blue-500 text-white font-medium text-xs px-3 py-1.5 rounded-lg transition-colors border border-blue-500 flex items-center gap-1 cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
+                    className={`font-medium text-xs px-3 py-1.5 rounded-lg transition-colors border flex items-center gap-1 cursor-pointer active:scale-95 whitespace-nowrap shrink-0 text-white ${
+                      newAlbumKind === 'youtube'
+                        ? 'bg-red-600 hover:bg-red-500 border-red-500'
+                        : 'bg-blue-600 hover:bg-blue-500 border-blue-500'
+                    }`}
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>Create</span>
+                    <span>+ New Album</span>
                   </button>
                 </form>
+
+                {/* Category Filter Tabs: All | Local Albums | YouTube Albums */}
+                <div className="flex items-center bg-zinc-950 p-1 rounded-xl border border-zinc-800 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setAlbumCategoryTab('all')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
+                      albumCategoryTab === 'all'
+                        ? 'bg-zinc-800 text-white'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    All ({albums.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAlbumCategoryTab('local')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
+                      albumCategoryTab === 'local'
+                        ? 'bg-blue-600 text-white'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    Local Albums ({albums.filter((a) => !isYouTubeAlbum(a)).length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAlbumCategoryTab('youtube')}
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
+                      albumCategoryTab === 'youtube'
+                        ? 'bg-red-600 text-white'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    <Youtube className="w-3 h-3" />
+                    <span>YouTube Albums ({albums.filter(isYouTubeAlbum).length})</span>
+                  </button>
+                </div>
+
+                {/* YouTube Search Trigger */}
+                <button
+                  type="button"
+                  onClick={() => setShowYouTubeSearch(true)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-950/50 hover:bg-red-600 text-red-200 hover:text-white border border-red-700/50 text-xs font-bold transition-colors cursor-pointer shrink-0"
+                  title="Search YouTube or paste a YouTube URL to Play Now or add to Albums"
+                >
+                  <Youtube className="w-3.5 h-3.5" />
+                  <span>YouTube Search</span>
+                </button>
 
                 {/* Dividing Line */}
                 <div className="h-6 w-px bg-zinc-800 shrink-0 mx-0.5" />
@@ -2155,10 +2401,19 @@ export default function AlbumManager({
                       {/* Name */}
                       <td className="py-2 px-3 font-medium text-white max-w-xs">
                         <div className="flex items-center gap-2 min-w-0">
-                          <FolderClosed className="w-4 h-4 text-blue-400 shrink-0" />
+                          {isYouTubeAlbum(album) ? (
+                            <Youtube className="w-4 h-4 text-red-400 shrink-0" />
+                          ) : (
+                            <FolderClosed className="w-4 h-4 text-blue-400 shrink-0" />
+                          )}
                           <span className="truncate font-semibold text-zinc-100" title={album.name}>
                             {album.name}
                           </span>
+                          {isYouTubeAlbum(album) && (
+                            <span className="px-1.5 py-0.2 rounded bg-red-500/15 border border-red-500/30 text-red-400 text-[9px] font-mono font-bold shrink-0">
+                              YT
+                            </span>
+                          )}
                         </div>
                       </td>
 
@@ -2479,13 +2734,25 @@ export default function AlbumManager({
 
                                   {/* Card Body Info */}
                                   <div className="p-2.5 flex flex-col justify-between flex-grow gap-1.5 font-sans">
-                                    <h4 className="text-xs font-bold text-white truncate" title={album.name}>
-                                      {album.name}
-                                    </h4>
+                                    <div className="flex items-center justify-between gap-1.5">
+                                      <h4 className="text-xs font-bold text-white truncate" title={album.name}>
+                                        {album.name}
+                                      </h4>
+                                      {isYouTubeAlbum(album) && (
+                                        <span className="px-1.5 py-0.2 rounded bg-red-500/15 border border-red-500/30 text-red-400 text-[9px] font-mono font-bold shrink-0 flex items-center gap-0.5">
+                                          <Youtube className="w-2.5 h-2.5" />
+                                          YT
+                                        </span>
+                                      )}
+                                    </div>
 
                                     <div className="text-[10px] text-zinc-400 font-mono flex items-center justify-between">
                                       <span>Videos: <b className="text-zinc-200">{metrics.videoCount}</b></span>
-                                      <span>Photos: <b className="text-zinc-200">{metrics.photoCount}</b></span>
+                                      {isYouTubeAlbum(album) ? (
+                                        <span>Sources: <b className="text-zinc-200">{(album.linkedSources || []).length}</b></span>
+                                      ) : (
+                                        <span>Photos: <b className="text-zinc-200">{metrics.photoCount}</b></span>
+                                      )}
                                     </div>
 
                                     <div className="flex items-center justify-between pt-1.5 border-t border-zinc-800/60 text-[10px] font-mono">
@@ -2576,12 +2843,24 @@ export default function AlbumManager({
                   }}
                   key={album.id}
                   ref={(el) => { albumCardRefs.current[album.id] = el; }}
+                  onDragOver={(e) => {
+                    if (isYouTubeAlbum(album)) {
+                      e.preventDefault();
+                    }
+                  }}
+                  onDrop={(e) => {
+                    if (isYouTubeAlbum(album)) {
+                      handleDropYouTubeUrlOnAlbum(e, album);
+                    }
+                  }}
                   className={`bg-zinc-900 border rounded-2xl p-3.5 sm:p-4 transition-colors grid grid-cols-1 lg:grid-cols-[595px_1fr] xl:grid-cols-[610px_1fr] gap-5 ${
                     isEditing 
                       ? 'border-blue-500 bg-zinc-900/90 shadow-lg' 
                       : isActive
                         ? 'border-blue-500/90 bg-zinc-900 ring-2 ring-blue-500/50 shadow-2xl shadow-blue-950/80'
-                        : 'border-zinc-850 hover:border-zinc-800 shadow-sm'
+                        : isYouTubeAlbum(album)
+                          ? 'border-red-900/40 hover:border-red-700/60 shadow-sm'
+                          : 'border-zinc-850 hover:border-zinc-800 shadow-sm'
                   }`}
                 >
                   {/* Left Column: Folder & Title Info, Divider, Stats, Actions */}
@@ -2589,8 +2868,16 @@ export default function AlbumManager({
                     <div className="space-y-2.5">
                       {/* Title & Icon Header */}
                       <div className="flex items-start gap-3 min-w-0">
-                        <div className="w-9 h-9 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center shrink-0">
-                          <FolderClosed className="w-4 h-4 text-blue-400" />
+                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                          isYouTubeAlbum(album)
+                            ? 'bg-red-500/15 border-red-500/30'
+                            : 'bg-blue-500/10 border-blue-500/20'
+                        }`}>
+                          {isYouTubeAlbum(album) ? (
+                            <Youtube className="w-4 h-4 text-red-400" />
+                          ) : (
+                            <FolderClosed className="w-4 h-4 text-blue-400" />
+                          )}
                         </div>
                         <div className="min-w-0 flex-grow-1 flex-1">
                           {isEditing ? (
@@ -2603,68 +2890,102 @@ export default function AlbumManager({
                           ) : (
                             <div className="flex items-center justify-between gap-3 flex-wrap w-full">
                               <div className="flex items-center gap-2 flex-wrap min-w-0">
-                                <h4 className="text-sm sm:text-base font-bold text-white tracking-tight truncate max-w-[320px] sm:max-w-[340px]" title={album.name}>
+                                <h4 className="text-sm sm:text-base font-bold text-white tracking-tight truncate max-w-[300px] sm:max-w-[320px]" title={album.name}>
                                   {album.name}
                                 </h4>
-                                {earliestY && (
+                                {isYouTubeAlbum(album) ? (
+                                  <span className="text-[10px] bg-red-500/15 border border-red-500/30 text-red-300 px-1.5 py-0.5 rounded font-mono font-bold shrink-0">
+                                    YOUTUBE
+                                  </span>
+                                ) : earliestY && (
                                   <span className="text-[10px] bg-zinc-800 border border-zinc-700 text-zinc-400 px-1.5 py-0.5 rounded font-mono font-medium shrink-0">
                                     {earliestY === latestY ? earliestY : `${earliestY} - ${latestY}`}
                                   </span>
                                 )}
                               </div>
                               
-                              {/* Stitch, Photos & Videos Filter Checkboxes */}
+                              {/* Filter Checkboxes (Local: Stitch/Photos/Videos | YouTube: Hide Shorts & Watch Filter) */}
                               {!isMobileView && (
-                                <div className="flex items-center gap-3 bg-zinc-950/40 px-2.5 py-0.5 rounded-lg border border-zinc-800/40 shrink-0">
-                                  <label
-                                    className="flex items-center gap-1 text-[11px] text-zinc-300 cursor-pointer hover:text-white select-none"
-                                    title="When enabled, stitch videos into a chronological continuous timeline. Uncheck to organize & play files directly by Drive and Folder."
-                                  >
-                                    <input
-                                      type="checkbox"
-                                      checked={album.stitch !== undefined ? album.stitch : true}
+                                isYouTubeAlbum(album) ? (
+                                  <div className="flex items-center gap-2 bg-zinc-950/40 px-2 py-0.5 rounded-lg border border-zinc-800/40 shrink-0">
+                                    <label className="flex items-center gap-1 text-[11px] text-zinc-300 cursor-pointer hover:text-white select-none">
+                                      <input
+                                        type="checkbox"
+                                        checked={Boolean(album.hideShorts)}
+                                        onChange={(e) => {
+                                          const newVal = e.target.checked;
+                                          setAlbums(albums.map((a) => (a.id === album.id && isYouTubeAlbum(a) ? { ...a, hideShorts: newVal } : a)));
+                                        }}
+                                        className="rounded border-zinc-700 bg-zinc-950 w-3 h-3 cursor-pointer accent-red-500"
+                                      />
+                                      <span>Hide Shorts</span>
+                                    </label>
+                                    <select
+                                      value={album.watchFilter || 'all'}
                                       onChange={(e) => {
-                                        const newVal = e.target.checked;
-                                        const updated = albums.map(a => a.id === album.id ? { ...a, stitch: newVal } : a);
-                                        setAlbums(updated);
+                                        const wf = e.target.value as YouTubeWatchFilter;
+                                        setAlbums(albums.map((a) => (a.id === album.id && isYouTubeAlbum(a) ? { ...a, watchFilter: wf } : a)));
                                       }}
-                                      className="rounded border-zinc-700 text-amber-500 focus:ring-amber-500 bg-zinc-950 w-3 h-3 cursor-pointer accent-amber-500"
-                                    />
-                                    <span>Stitch</span>
-                                  </label>
-                                  <span className="h-3 w-px bg-zinc-800" aria-hidden="true" />
-                                  <label className="flex items-center gap-1 text-[11px] text-zinc-400 cursor-pointer hover:text-zinc-200 select-none">
-                                    <input 
-                                      type="checkbox" 
-                                      checked={album.includePhotos !== undefined ? album.includePhotos : false} 
-                                      onChange={(e) => {
-                                        const newVal = e.target.checked;
-                                        const updated = albums.map(a => a.id === album.id ? { ...a, includePhotos: newVal } : a);
-                                        setAlbums(updated);
-                                      }} 
-                                      className="rounded border-zinc-700 text-blue-500 focus:ring-blue-500 bg-zinc-950 w-3 h-3 cursor-pointer accent-blue-500" 
-                                    />
-                                    <span>Photos</span>
-                                  </label>
-                                  <label className="flex items-center gap-1 text-[11px] text-zinc-400 cursor-pointer hover:text-zinc-200 select-none">
-                                    <input 
-                                      type="checkbox" 
-                                      checked={album.includeVideos !== undefined ? album.includeVideos : true} 
-                                      onChange={(e) => {
-                                        const newVal = e.target.checked;
-                                        const updated = albums.map(a => a.id === album.id ? { ...a, includeVideos: newVal } : a);
-                                        setAlbums(updated);
-                                      }} 
-                                      className="rounded border-zinc-700 text-blue-500 focus:ring-blue-500 bg-zinc-950 w-3 h-3 cursor-pointer accent-blue-500" 
-                                    />
-                                    <span>Videos</span>
-                                  </label>
-                                </div>
+                                      className="bg-zinc-950 border border-zinc-800 rounded px-1.5 py-0.5 text-[10px] text-zinc-300 cursor-pointer focus:outline-none"
+                                    >
+                                      <option value="all">All</option>
+                                      <option value="unwatched">Unwatched</option>
+                                      <option value="in_progress">In Progress</option>
+                                      <option value="watched">Watched</option>
+                                    </select>
+                                  </div>
+                                ) : (
+                                  <div className="flex items-center gap-3 bg-zinc-950/40 px-2.5 py-0.5 rounded-lg border border-zinc-800/40 shrink-0">
+                                    <label
+                                      className="flex items-center gap-1 text-[11px] text-zinc-300 cursor-pointer hover:text-white select-none"
+                                      title="When enabled, stitch videos into a chronological continuous timeline. Uncheck to organize & play files directly by Drive and Folder."
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={album.stitch !== undefined ? album.stitch : true}
+                                        onChange={(e) => {
+                                          const newVal = e.target.checked;
+                                          const updated = albums.map(a => a.id === album.id ? { ...a, stitch: newVal } : a);
+                                          setAlbums(updated);
+                                        }}
+                                        className="rounded border-zinc-700 text-amber-500 focus:ring-amber-500 bg-zinc-950 w-3 h-3 cursor-pointer accent-amber-500"
+                                      />
+                                      <span>Stitch</span>
+                                    </label>
+                                    <span className="h-3 w-px bg-zinc-800" aria-hidden="true" />
+                                    <label className="flex items-center gap-1 text-[11px] text-zinc-400 cursor-pointer hover:text-zinc-200 select-none">
+                                      <input 
+                                        type="checkbox" 
+                                        checked={album.includePhotos !== undefined ? album.includePhotos : false} 
+                                        onChange={(e) => {
+                                          const newVal = e.target.checked;
+                                          const updated = albums.map(a => a.id === album.id ? { ...a, includePhotos: newVal } : a);
+                                          setAlbums(updated);
+                                        }} 
+                                        className="rounded border-zinc-700 text-blue-500 focus:ring-blue-500 bg-zinc-950 w-3 h-3 cursor-pointer accent-blue-500" 
+                                      />
+                                      <span>Photos</span>
+                                    </label>
+                                    <label className="flex items-center gap-1 text-[11px] text-zinc-400 cursor-pointer hover:text-zinc-200 select-none">
+                                      <input 
+                                        type="checkbox" 
+                                        checked={album.includeVideos !== undefined ? album.includeVideos : true} 
+                                        onChange={(e) => {
+                                          const newVal = e.target.checked;
+                                          const updated = albums.map(a => a.id === album.id ? { ...a, includeVideos: newVal } : a);
+                                          setAlbums(updated);
+                                        }} 
+                                        className="rounded border-zinc-700 text-blue-500 focus:ring-blue-500 bg-zinc-950 w-3 h-3 cursor-pointer accent-blue-500" 
+                                      />
+                                      <span>Videos</span>
+                                    </label>
+                                  </div>
+                                )
                               )}
                             </div>
                           )}
                           
-                          {/* Scope Rules Button and mapping table */}
+                          {/* Scope Rules / YouTube Playlists Bar */}
                           {isMobileView ? (
                             <div className="text-[11px] text-zinc-400 mt-2 flex flex-col gap-1.5 w-full">
                               <button
@@ -2682,6 +3003,47 @@ export default function AlbumManager({
                                 ref={(el) => mobileFileInputRefs.current[album.id] = el}
                                 onChange={(e) => handleMobileFileChange(e, album.id)}
                               />
+                            </div>
+                          ) : isYouTubeAlbum(album) ? (
+                            <div className="text-[11px] text-zinc-400 mt-1.5 flex flex-col gap-1 select-text w-full max-w-full">
+                              <div className="flex items-center gap-2 pt-0.5 flex-wrap">
+                                <span className="font-semibold text-zinc-500 uppercase tracking-widest font-mono text-[9px]">YouTube Sources:</span>
+                                <button
+                                  type="button"
+                                  onClick={() => setManagingAlbumDirsId(album.id)}
+                                  className="px-2 py-0.5 rounded bg-red-950/50 hover:bg-red-900/60 text-red-200 hover:text-white text-[9px] font-bold border border-red-800/40 transition-colors uppercase tracking-wider cursor-pointer active:scale-95 flex items-center gap-1.5"
+                                >
+                                  <Link2 className="w-2.5 h-2.5" />
+                                  <span>Playlists &amp; Videos ({album.videos.length})</span>
+                                </button>
+                                {(album.linkedSources || []).length > 0 && (
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(syncingAlbumIds[album.id])}
+                                    onClick={() => handleSyncYouTubeAlbum(album)}
+                                    className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[9px] font-bold border border-zinc-700 transition-colors uppercase tracking-wider cursor-pointer flex items-center gap-1"
+                                  >
+                                    <RefreshCw className={`w-2.5 h-2.5 ${syncingAlbumIds[album.id] ? 'animate-spin' : ''}`} />
+                                    <span>{syncingAlbumIds[album.id] ? 'Syncing...' : 'Sync All'}</span>
+                                  </button>
+                                )}
+                              </div>
+                              {(album.linkedSources || []).length === 0 ? (
+                                <span className="text-zinc-500 italic block mt-0.5 leading-tight">
+                                  Click &quot;Playlists &amp; Videos&quot; or drop any YouTube URL here to link playlists, channels, or videos.
+                                </span>
+                              ) : (
+                                <div className="font-mono text-zinc-300 bg-zinc-950/75 p-2 rounded-xl border border-zinc-850 mt-1 max-h-[85px] overflow-y-auto w-full space-y-1">
+                                  {album.linkedSources.map((src) => (
+                                    <div key={src.id} className="flex items-center justify-between text-[10px] gap-2">
+                                      <span className="truncate">{src.label || src.url}</span>
+                                      <span className="px-1 rounded bg-zinc-900 text-zinc-400 uppercase text-[8px] shrink-0">
+                                        {src.syncMode}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
                             </div>
                           ) : (
                             <div className="text-[11px] text-zinc-400 mt-1.5 flex flex-col gap-1 select-text w-full max-w-full">
@@ -2956,13 +3318,25 @@ export default function AlbumManager({
                               }
                             }
                             return sampledVids.map((v) => {
-                              const isPic = isPhoto(v.file as unknown as File);
+                              const isPic = !v.isYouTube && isPhoto(v.file as unknown as File);
                               return (
                                 <div 
                                   key={v.id} 
                                   className="flex-grow flex-1 min-w-[32px] relative overflow-hidden group/cell bg-zinc-950/20"
                                 >
-                                  {isPic ? (
+                                  {v.isYouTube && v.youtubeThumbnailUrl ? (
+                                    <div className="absolute inset-0">
+                                      <img
+                                        src={v.youtubeThumbnailUrl}
+                                        alt=""
+                                        referrerPolicy="no-referrer"
+                                        className="w-full h-full object-cover opacity-80 group-hover/cell:opacity-100 transition-all duration-350"
+                                      />
+                                      <span className="absolute bottom-1 right-1 bg-black/80 text-white text-[7.5px] font-mono px-1 rounded">
+                                        {formatDuration(v.duration)}
+                                      </span>
+                                    </div>
+                                  ) : isPic ? (
                                     <img 
                                       src={createPlayableMediaUrl(v.file as unknown as File) || ''} 
                                       alt="" 
@@ -2981,7 +3355,7 @@ export default function AlbumManager({
                                   )}
                                   
                                   {/* Micro marker on top of each cell */}
-                                  <div className={`absolute top-0 inset-x-0 h-1 ${isPic ? 'bg-amber-500/35' : 'bg-blue-500/35'}`} />
+                                  <div className={`absolute top-0 inset-x-0 h-1 ${v.isYouTube ? 'bg-red-500/60' : isPic ? 'bg-amber-500/35' : 'bg-blue-500/35'}`} />
                                 </div>
                               );
                             });
@@ -3164,7 +3538,19 @@ export default function AlbumManager({
         >
           {/* Main Visual Frame */}
           <div className="w-full h-24 bg-black flex items-center justify-center relative overflow-hidden shrink-0 border-b border-zinc-900">
-            {isPhoto(hoverValueRef.file as unknown as File) ? (
+            {hoverValueRef.isYouTube && hoverValueRef.youtubeThumbnailUrl ? (
+              <>
+                <img
+                  src={hoverValueRef.youtubeThumbnailUrl}
+                  alt="preview"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+                <span className="text-[10px] text-white bg-black/80 px-1 rounded font-mono absolute bottom-1 right-1.5">
+                  {formatDuration(hoverValueRef.duration)}
+                </span>
+              </>
+            ) : isPhoto(hoverValueRef.file as unknown as File) ? (
               <img 
                 src={createPlayableMediaUrl(hoverValueRef.file as unknown as File) || ''} 
                 alt="preview" 
@@ -3188,21 +3574,38 @@ export default function AlbumManager({
             <span className="text-zinc-200 font-bold block truncate" title={hoverValueRef.name}>
               {hoverValueRef.name}
             </span>
-            <span className="text-zinc-400 block font-mono text-[9px]">
-              {new Date(hoverValueRef.startTime).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+            <span className="text-zinc-400 block font-mono text-[9px] truncate">
+              {hoverValueRef.isYouTube
+                ? hoverValueRef.youtubeChannel || 'YouTube'
+                : new Date(hoverValueRef.startTime).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
             </span>
             <span className="text-zinc-500 block font-mono text-[9px]">
-              {new Date(hoverValueRef.startTime).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+              {hoverValueRef.isYouTube
+                ? formatDuration(hoverValueRef.duration)
+                : new Date(hoverValueRef.startTime).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
             </span>
           </div>
         </div>
       )}
 
-      {/* Source Folder Manager Modal */}
+      {/* Source Folder Manager / YouTube Album Manager Modal */}
       {managingAlbumDirsId && (
         (() => {
           const managingAlbum = albums.find(a => a.id === managingAlbumDirsId);
           if (!managingAlbum) return null;
+          if (isYouTubeAlbum(managingAlbum)) {
+            return (
+              <YouTubeAlbumManagerModal
+                album={managingAlbum}
+                onClose={() => setManagingAlbumDirsId(null)}
+                onUpdateAlbum={(updatedYt) =>
+                  setAlbums(albums.map((a) => (a.id === updatedYt.id ? updatedYt : a)))
+                }
+                onPlayVideo={(item) => handlePlayYouTubeItemDirect(item, managingAlbum)}
+                onOpenSearch={() => setShowYouTubeSearch(true)}
+              />
+            );
+          }
           return (
             <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/85 animate-fade-in">
               <div 
@@ -3368,11 +3771,24 @@ export default function AlbumManager({
         })()
       )}
 
-      {/* Graphical Folder Selection System Modal */}
+      {/* Graphical Folder Selection System Modal (Local) / YouTube Album Modal */}
       {editingAlbumId && (
         (() => {
           const editingAlbum = albums.find(a => a.id === editingAlbumId);
           if (!editingAlbum) return null;
+          if (isYouTubeAlbum(editingAlbum)) {
+            return (
+              <YouTubeAlbumManagerModal
+                album={editingAlbum}
+                onClose={() => setEditingAlbumId(null)}
+                onUpdateAlbum={(updatedYt) =>
+                  setAlbums(albums.map((a) => (a.id === updatedYt.id ? updatedYt : a)))
+                }
+                onPlayVideo={(item) => handlePlayYouTubeItemDirect(item, editingAlbum)}
+                onOpenSearch={() => setShowYouTubeSearch(true)}
+              />
+            );
+          }
           return (
             <GraphicalFolderPickerModal
               album={editingAlbum}
@@ -3664,6 +4080,17 @@ export default function AlbumManager({
           </div>
         </div>
       )}
+      <YouTubeSearchModal
+        isOpen={showYouTubeSearch}
+        onClose={() => setShowYouTubeSearch(false)}
+        albums={albums}
+        setAlbums={setAlbums}
+        activeYouTubeAlbumId={managingAlbumDirsId}
+        onPlayNow={(item) => {
+          setShowYouTubeSearch(false);
+          handlePlayYouTubeItemDirect(item);
+        }}
+      />
     </div>
   );
 }

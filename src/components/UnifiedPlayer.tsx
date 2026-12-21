@@ -61,11 +61,16 @@ import {
   Check,
   ExternalLink,
   AudioWaveform,
+  Youtube,
+  Download,
+  ChevronDown,
 } from "lucide-react";
 import {
   VideoFile,
   Album,
   PlayerUiStateSnapshot,
+  YouTubeChapter,
+  SponsorBlockSegment,
 } from "../types";
 import AlbumDirectoryBrowser from "./AlbumDirectoryBrowser";
 import React, {
@@ -165,6 +170,22 @@ import {
   wasLastFilmstripPreempted,
   getRuntimeResourceSnapshot,
 } from "../utils";
+import {
+  resolveYouTubeStream,
+  getCachedResolvedStream,
+  prefetchYouTubeStream,
+  fetchYouTubeSubtitlesAsTracks,
+  cacheYouTubeVideoLocally,
+} from "../youtube/youtubeService";
+import {
+  getYouTubeSettings,
+  getYouTubeVideoProgress,
+  updateYouTubeVideoProgress,
+} from "../youtube/youtubeStore";
+import {
+  fetchSponsorBlockSegments,
+  SPONSORBLOCK_CATEGORY_META,
+} from "../youtube/sponsorBlock";
 import { ThumbnailGeneratorModal } from "./ThumbnailGeneratorModal";
 import { DateTimeHudOverlay, OverlayBounds } from "./DateTimeHudOverlay";
 import { AgeClockHudOverlay, DEFAULT_SUBJECTS } from "./AgeClockHudOverlay";
@@ -1555,7 +1576,7 @@ export default function UnifiedPlayer({
 
   const scanLocalSubtitlesForActiveVideo = useCallback(
     async (force = false, highPriority = false) => {
-      if (!activeVideo || isPhoto(activeVideo.file as any)) return;
+      if (!activeVideo || isPhoto(activeVideo.file as any) || activeVideo.isYouTube) return;
       const mediaPath = resolveActiveMediaPath(activeVideo);
       const scanKey = `${activeVideo.id}::${mediaPath}`;
       if (!force && lastSubtitleScanKeyRef.current === scanKey) {
@@ -2321,6 +2342,18 @@ export default function UnifiedPlayer({
   } | null>(null);
   const fileRelinkInputRef = useRef<HTMLInputElement>(null);
 
+  // Native YouTube Stream / Chapters / SponsorBlock State
+  const [ytStreamResolving, setYtStreamResolving] = useState(false);
+  const [ytStreamError, setYtStreamError] = useState<string | null>(null);
+  const [ytChapters, setYtChapters] = useState<YouTubeChapter[]>([]);
+  const [ytSponsorSegments, setYtSponsorSegments] = useState<SponsorBlockSegment[]>([]);
+  const [ytIsCachingLocal, setYtIsCachingLocal] = useState(false);
+  const [ytChapterMenuOpen, setYtChapterMenuOpen] = useState(false);
+  const [ytRetryNonce, setYtRetryNonce] = useState(0);
+  const ytSkippedSegUuidsRef = useRef<Set<string>>(new Set());
+  const ytResumeRestoredIdsRef = useRef<Set<string>>(new Set());
+  const ytLastSavedPosRef = useRef<{ videoId: string; sec: number }>({ videoId: "", sec: -1 });
+
   const handleIgnoreMissingFile = () => {
     if (missingFileError?.video && onToggleExclude) {
       onToggleExclude(missingFileError.video);
@@ -2586,6 +2619,37 @@ export default function UnifiedPlayer({
         el.load();
         return;
       } catch {}
+    }
+
+    if (activeVideo.isYouTube && activeVideo.youtubeVideoId) {
+      const vidId = activeVideo.youtubeVideoId;
+      if (el && !el.dataset.ytRefreshedOnce) {
+        el.dataset.ytRefreshedOnce = "1";
+        setYtStreamError(null);
+        setYtStreamResolving(true);
+        void resolveYouTubeStream(vidId, { forceRefresh: true })
+          .then((fresh) => {
+            if (!fresh || currentVideoIdRef.current !== activeVideo.id) return;
+            (activeVideo.file as any).__youtubeProxyUrl = fresh.proxyUrl;
+            delete el.dataset.corsFallback;
+            applyMediaCorsForUrl(el, fresh.proxyUrl);
+            el.src = fresh.proxyUrl;
+            el.load();
+            setYtStreamResolving(false);
+          })
+          .catch(() => {
+            setYtStreamResolving(false);
+            setYtStreamError("YouTube stream expired or failed to decode. Click Retry or check yt-dlp in Settings.");
+          });
+        return;
+      }
+      setYtStreamResolving(false);
+      setYtStreamError(
+        el?.error?.message
+          ? `YouTube playback error: ${el.error.message}`
+          : "Unable to play YouTube stream. Check yt-dlp in Settings → YouTube.",
+      );
+      return;
     }
 
     try {
@@ -9196,6 +9260,9 @@ export default function UnifiedPlayer({
                 scheduleStreamProbe(Math.max(120, getMouseIdleRemainingMs() + 40));
                 return;
               }
+              if (activeVideo.isYouTube && !activeVideo.youtubeCachedPath) {
+                return;
+              }
               probeVideoStreamInfo(probeFile)
                 .then((probe) => {
                   if (currentVideoIdRef.current !== probeVidId) return;
@@ -9247,6 +9314,11 @@ export default function UnifiedPlayer({
             } else {
               const newUrl = createPlayableMediaUrl(activeVideo.file);
               if (!newUrl) {
+                if (activeVideo.isYouTube) {
+                  // Stream URL will be resolved asynchronously by the YouTube resolver effect below
+                  setMissingFileError(null);
+                  return;
+                }
                 setMissingFileError({
                   video: activeVideo,
                   message: `File "${activeVideo.name}" is inaccessible or missing.`,
@@ -9353,6 +9425,264 @@ export default function UnifiedPlayer({
       if (probeDelayTimer) clearTimeout(probeDelayTimer);
     };
   }, [activeVideo, activeVideoIndex, clearWheelSeekQueue, volume, playbackRate]);
+
+  // YouTube Stream Resolution, .vtt Captions, Chapters & SponsorBlock Loader
+  useEffect(() => {
+    ytSkippedSegUuidsRef.current.clear();
+    setYtChapterMenuOpen(false);
+
+    if (!isActive || !activeVideo || !activeVideo.isYouTube || !activeVideo.youtubeVideoId) {
+      setYtStreamResolving(false);
+      setYtStreamError(null);
+      setYtChapters([]);
+      setYtSponsorSegments([]);
+      return;
+    }
+
+    let cancelled = false;
+    const targetVideo = activeVideo;
+    const ytId = targetVideo.youtubeVideoId!;
+    const ytSettings = getYouTubeSettings();
+    const isFlagSeg =
+      (targetVideo as any)?.flagId !== undefined ||
+      (targetVideo as any)?.flagStartOffsetSec !== undefined;
+
+    setYtStreamError(null);
+    setYtChapters(targetVideo.youtubeChapters || []);
+    setYtSponsorSegments([]);
+
+    // 1. Subtitles (.vtt sidecar via yt-dlp)
+    void fetchYouTubeSubtitlesAsTracks(ytId).then((tracks) => {
+      if (cancelled || currentVideoIdRef.current !== targetVideo.id || tracks.length === 0) return;
+      setSubtitleTracks((prev) => {
+        const keep = prev.filter((t) => !t.id.startsWith(`yt_sub_${ytId}_`));
+        return [...keep, ...tracks];
+      });
+      setActiveSubtitleTrackId((prevId) => {
+        if (prevId && prevId.startsWith("imported:")) return prevId;
+        const pref = subtitleSettings.preferredLanguage.toLowerCase();
+        const preferred =
+          tracks.find((t) => t.language.toLowerCase().includes(pref) && !t.label.includes("Auto")) ||
+          tracks.find((t) => t.language.toLowerCase().includes(pref)) ||
+          tracks.find((t) => t.isDefault) ||
+          tracks[0];
+        return preferred ? preferred.id : prevId;
+      });
+    });
+
+    // 2. SponsorBlock Segments
+    if (ytSettings.sponsorBlockEnabled) {
+      void fetchSponsorBlockSegments(ytId, ytSettings.sponsorBlockCategories).then((segs) => {
+        if (!cancelled && currentVideoIdRef.current === targetVideo.id) {
+          setYtSponsorSegments(segs);
+        }
+      });
+    }
+
+    // Helper to restore saved YouTube resume position once metadata loads
+    const applyResumeIfNeeded = (videoEl: HTMLVideoElement) => {
+      if (isFlagSeg) return;
+      if (ytResumeRestoredIdsRef.current.has(targetVideo.id)) return;
+      const prog = getYouTubeVideoProgress(ytId);
+      if (!prog || prog.watched || prog.positionSec < 5) return;
+      ytResumeRestoredIdsRef.current.add(targetVideo.id);
+      const applySeek = () => {
+        if (cancelled || currentVideoIdRef.current !== targetVideo.id) return;
+        const dur = Number.isFinite(videoEl.duration) && videoEl.duration > 0 ? videoEl.duration : targetVideo.duration || 0;
+        if (prog.positionSec < Math.max(0, dur - 5)) {
+          videoEl.currentTime = prog.positionSec;
+          const nextTs = targetVideo.startTime + prog.positionSec * 1000;
+          currentTimestampRef.current = nextTs;
+          setCurrentTimestamp(nextTs);
+          setGlobalFocusTime(nextTs);
+        }
+      };
+      if (videoEl.readyState >= 1) {
+        applySeek();
+      } else {
+        videoEl.addEventListener("loadedmetadata", applySeek, { once: true });
+      }
+    };
+
+    // 3. Cached local MP4 or On-Demand yt-dlp Proxy URL
+    const useCachedLocal = Boolean(
+      ytSettings.preferCachedLocal &&
+        (targetVideo.youtubeCachedPath || (targetVideo.file as any)?.__tauriPath),
+    );
+
+    if (useCachedLocal) {
+      setYtStreamResolving(false);
+      const activeEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
+      if (activeEl) applyResumeIfNeeded(activeEl);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const alreadyAttachedProxy = (targetVideo.file as any)?.__youtubeProxyUrl as string | undefined;
+    if (alreadyAttachedProxy && ytRetryNonce === 0) {
+      setYtStreamResolving(false);
+      const el1 = videoRef1.current;
+      const el2 = videoRef2.current;
+      const matchingEl =
+        el1?.dataset.videoId === targetVideo.id && el1.src
+          ? el1
+          : el2?.dataset.videoId === targetVideo.id && el2.src
+            ? el2
+            : null;
+      if (matchingEl) {
+        applyResumeIfNeeded(matchingEl);
+        return () => {
+          cancelled = true;
+        };
+      }
+    }
+
+    setYtStreamResolving(true);
+    void resolveYouTubeStream(ytId, { forceRefresh: ytRetryNonce > 0 })
+      .then((resolved) => {
+        if (cancelled || currentVideoIdRef.current !== targetVideo.id) return;
+        setYtStreamResolving(false);
+        if (!resolved?.proxyUrl) {
+          setYtStreamError(
+            "Unable to resolve YouTube stream. Verify yt-dlp is installed in Settings → YouTube.",
+          );
+          return;
+        }
+
+        (targetVideo.file as any).__youtubeProxyUrl = resolved.proxyUrl;
+        if (resolved.chapters?.length > 0) {
+          targetVideo.youtubeChapters = resolved.chapters;
+          setYtChapters(resolved.chapters);
+        }
+        if (resolved.durationSec > 0 && Math.abs((targetVideo.duration || 0) - resolved.durationSec) > 1) {
+          targetVideo.duration = resolved.durationSec;
+          targetVideo.refined = true;
+          window.dispatchEvent(
+            new CustomEvent("duration-refined", {
+              detail: { id: targetVideo.id, duration: resolved.durationSec, video: targetVideo },
+            }),
+          );
+        }
+        if (resolved.title && /^YouTube(\sVideo)?\s*\(/i.test(targetVideo.name)) {
+          targetVideo.name = resolved.title;
+        }
+
+        const activeEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
+        if (activeEl) {
+          setMissingFileError(null);
+          activeEl.dataset.videoId = targetVideo.id;
+          delete activeEl.dataset.corsFallback;
+          delete activeEl.dataset.ytRefreshedOnce;
+          applyMediaCorsForUrl(activeEl, resolved.proxyUrl);
+          activeEl.preload = "auto";
+          activeEl.src = resolved.proxyUrl;
+          activeEl.volume = volumeRef.current;
+          activeEl.muted = volumeRef.current === 0;
+          activeEl.playbackRate = playbackRateRef.current;
+          activeEl.load();
+          applyResumeIfNeeded(activeEl);
+          if (isPlayingRef.current) {
+            activeEl.addEventListener(
+              "canplay",
+              () => {
+                if (!cancelled && isPlayingRef.current && currentVideoIdRef.current === targetVideo.id) {
+                  activeEl.play().catch(() => {});
+                }
+              },
+              { once: true },
+            );
+          }
+        }
+      })
+      .catch((err: any) => {
+        if (cancelled) return;
+        setYtStreamResolving(false);
+        setYtStreamError(err?.message || "Failed to resolve YouTube stream.");
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isActive,
+    activeVideo?.id,
+    activeVideo?.youtubeVideoId,
+    activeVideo?.youtubeCachedPath,
+    ytRetryNonce,
+    subtitleSettings.preferredLanguage,
+  ]);
+
+  // YouTube Watch Progress Auto-Save + SponsorBlock Auto-Skip Loop
+  useEffect(() => {
+    if (!isActive || !activeVideo || !activeVideo.isYouTube || !activeVideo.youtubeVideoId) return;
+    const ytId = activeVideo.youtubeVideoId;
+    const isFlagSeg =
+      (activeVideo as any)?.flagId !== undefined ||
+      (activeVideo as any)?.flagStartOffsetSec !== undefined;
+
+    const timer = window.setInterval(() => {
+      const activeEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
+      if (!activeEl || activeEl.dataset.videoId !== activeVideo.id || activeEl.readyState < 1) return;
+      const curSec = activeEl.currentTime;
+      const durSec = Number.isFinite(activeEl.duration) && activeEl.duration > 0
+        ? activeEl.duration
+        : activeVideo.duration || 0;
+
+      // SponsorBlock Auto-Skip
+      const ytCfg = getYouTubeSettings();
+      if (
+        !isFlagSeg &&
+        isPlayingRef.current &&
+        ytCfg.sponsorBlockEnabled &&
+        ytCfg.sponsorBlockAutoSkip &&
+        ytSponsorSegments.length > 0
+      ) {
+        const hit = ytSponsorSegments.find(
+          (s) =>
+            !ytSkippedSegUuidsRef.current.has(s.uuid) &&
+            curSec >= s.startSec + 0.12 &&
+            curSec < s.endSec - 0.35,
+        );
+        if (hit) {
+          ytSkippedSegUuidsRef.current.add(hit.uuid);
+          const jumpTo = Math.min(durSec > 0 ? durSec - 0.1 : hit.endSec, hit.endSec);
+          activeEl.currentTime = jumpTo;
+          const nextTs = activeVideo.startTime + jumpTo * 1000;
+          currentTimestampRef.current = nextTs;
+          setCurrentTimestamp(nextTs);
+          setGlobalFocusTime(nextTs);
+          const meta = SPONSORBLOCK_CATEGORY_META[hit.category];
+          showAppToast(
+            `Skipped ${meta?.label || hit.category} (${Math.round(hit.endSec - hit.startSec)}s)`,
+            "info",
+          );
+          return;
+        }
+      }
+
+      // Persist per-videoId watch progress every ~2s delta
+      if (
+        !isFlagSeg &&
+        (ytLastSavedPosRef.current.videoId !== ytId ||
+          Math.abs(curSec - ytLastSavedPosRef.current.sec) >= 2)
+      ) {
+        ytLastSavedPosRef.current = { videoId: ytId, sec: curSec };
+        updateYouTubeVideoProgress(ytId, curSec, durSec);
+      }
+    }, 250);
+
+    return () => {
+      window.clearInterval(timer);
+      const activeEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
+      if (activeEl && activeEl.dataset.videoId === activeVideo.id && activeEl.readyState >= 1 && !isFlagSeg) {
+        const durSec = Number.isFinite(activeEl.duration) && activeEl.duration > 0
+          ? activeEl.duration
+          : activeVideo.duration || 0;
+        updateYouTubeVideoProgress(ytId, activeEl.currentTime, durSec);
+      }
+    };
+  }, [isActive, activeVideo?.id, activeVideo?.youtubeVideoId, ytSponsorSegments]);
 
   const effectiveLiquidFlowFps = useMemo(() => {
     if (!perfSettings.liquidFlowEnabled) return null;
@@ -10886,6 +11216,16 @@ export default function UnifiedPlayer({
     const inactiveEl = curIdx === 1 ? el2 : el1;
     const inactiveIndex = curIdx === 1 ? 2 : 1;
     if (!inactiveEl) return;
+
+    if (nextVid.isYouTube && nextVid.youtubeVideoId && !nextVid.youtubeCachedPath) {
+      const cachedYt = getCachedResolvedStream(nextVid.youtubeVideoId);
+      if (cachedYt?.proxyUrl) {
+        (nextVid.file as any).__youtubeProxyUrl = cachedYt.proxyUrl;
+      } else {
+        void prefetchYouTubeStream(nextVid.youtubeVideoId);
+        return;
+      }
+    }
 
     const nextUrl = createPlayableMediaUrl(nextVid.file);
     if (!nextUrl) return;
@@ -13865,6 +14205,42 @@ export default function UnifiedPlayer({
           >
             <div className="w-16 h-16 bg-white/20 backdrop-blur-sm rounded-full flex items-center justify-center border border-white/30 shadow-[0_0_20px_rgba(0,0,0,0.5)]">
                <Play className="w-8 h-8 text-white fill-current ml-1" />
+            </div>
+          </div>
+        )}
+
+        {activeVideo?.isYouTube && ytStreamResolving && (
+          <div className="absolute inset-0 z-35 flex items-center justify-center pointer-events-none">
+            <div className="flex items-center gap-2.5 bg-zinc-950/90 border border-red-700/60 text-zinc-100 px-4 py-2.5 rounded-xl shadow-2xl backdrop-blur-md">
+              <Loader2 className="w-4 h-4 text-red-500 animate-spin" />
+              <span className="text-xs font-mono">Resolving YouTube stream via yt-dlp…</span>
+            </div>
+          </div>
+        )}
+
+        {activeVideo?.isYouTube && ytStreamError && (
+          <div
+            className="absolute inset-0 z-35 flex items-center justify-center bg-black/75 p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="max-w-md bg-zinc-950 border border-red-700/70 rounded-2xl p-5 text-center space-y-3 shadow-2xl">
+              <div className="w-11 h-11 rounded-full bg-red-950/70 border border-red-700/60 flex items-center justify-center mx-auto">
+                <Youtube className="w-5 h-5 text-red-400" />
+              </div>
+              <h4 className="text-sm font-bold text-white">YouTube Stream Error</h4>
+              <p className="text-xs text-zinc-300 leading-relaxed">{ytStreamError}</p>
+              <div className="flex items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setYtStreamError(null);
+                    setYtRetryNonce((n) => n + 1);
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Retry Stream
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -17376,6 +17752,11 @@ export default function UnifiedPlayer({
                           <ImageIcon className="w-3.5 h-3.5 text-blue-400 shrink-0" />
                           <span>Current Photo Scrub</span>
                         </>
+                      ) : activeVideo.isYouTube ? (
+                        <span className="inline-flex items-center gap-1.5 text-red-300 font-bold">
+                          <Youtube className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                          <span>YouTube Stream</span>
+                        </span>
                       ) : (
                         <span>Current Video Scrub</span>
                       )}
@@ -17389,6 +17770,89 @@ export default function UnifiedPlayer({
                     >
                       {activeVideo.name}
                     </span>
+                    {activeVideo.isYouTube && activeVideo.youtubeVideoId && (
+                      <div className="relative flex items-center gap-1.5 shrink-0 ml-1" onClick={(e) => e.stopPropagation()}>
+                        {ytChapters.length > 0 && (
+                          <div className="relative">
+                            <button
+                              type="button"
+                              onClick={() => setYtChapterMenuOpen((o) => !o)}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[10px] font-mono text-zinc-200 cursor-pointer"
+                              title="Jump to YouTube chapter"
+                            >
+                              <span>Chapters ({ytChapters.length})</span>
+                              <ChevronDown className="w-3 h-3" />
+                            </button>
+                            {ytChapterMenuOpen && (
+                              <div className="absolute left-0 bottom-full mb-1.5 w-64 max-h-64 overflow-y-auto bg-zinc-950 border border-zinc-700 rounded-lg shadow-2xl p-1 z-[120]">
+                                {ytChapters.map((ch, idx) => (
+                                  <button
+                                    key={`${ch.startSec}_${idx}`}
+                                    type="button"
+                                    onClick={() => {
+                                      setYtChapterMenuOpen(false);
+                                      const activeEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
+                                      if (activeEl && activeEl.readyState >= 1) {
+                                        activeEl.currentTime = ch.startSec;
+                                      }
+                                      const nextTs = activeVideo.startTime + ch.startSec * 1000;
+                                      currentTimestampRef.current = nextTs;
+                                      setCurrentTimestamp(nextTs);
+                                      setGlobalFocusTime(nextTs);
+                                    }}
+                                    className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded text-left text-[11px] hover:bg-zinc-800 text-zinc-200 cursor-pointer"
+                                  >
+                                    <span className="truncate">{ch.title}</span>
+                                    <span className="text-[10px] font-mono text-zinc-400 shrink-0">
+                                      {formatDuration(ch.startSec)}
+                                    </span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                        {activeVideo.youtubeCachedPath ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-950/60 border border-emerald-700/60 text-[10px] font-mono text-emerald-300">
+                            <CheckCircle2 className="w-3 h-3" />
+                            <span>Cached MP4</span>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={ytIsCachingLocal}
+                            onClick={() => {
+                              const vidId = activeVideo.youtubeVideoId!;
+                              setYtIsCachingLocal(true);
+                              showAppToast("Downloading YouTube MP4 to local cache…", "info");
+                              void cacheYouTubeVideoLocally(vidId)
+                                .then((res) => {
+                                  if (res.cached && res.localPath) {
+                                    (activeVideo.file as any).__tauriPath = res.localPath;
+                                    (activeVideo.file as any).absolutePath = res.localPath;
+                                    activeVideo.absolutePath = res.localPath;
+                                    activeVideo.youtubeCachedPath = res.localPath;
+                                    showAppToast("YouTube video cached locally as MP4.", "success");
+                                  }
+                                })
+                                .catch((err: any) => {
+                                  showAppToast(err?.message || "Failed to cache video locally.", "error");
+                                })
+                                .finally(() => setYtIsCachingLocal(false));
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[10px] font-mono text-zinc-300 hover:text-white cursor-pointer disabled:opacity-50"
+                            title="Download and cache this YouTube video locally as an MP4"
+                          >
+                            {ytIsCachingLocal ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Download className="w-3 h-3 text-red-400" />
+                            )}
+                            <span>{ytIsCachingLocal ? "Caching…" : "Cache MP4"}</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
                     {getParentDirectory(activeVideo) && (
                       <span
                         className="text-zinc-400 font-mono text-[10px] select-all truncate hidden sm:inline max-w-[280px] xl:max-w-[480px]"
@@ -17712,6 +18176,49 @@ export default function UnifiedPlayer({
                   }}
                 >
                   {renderCurrentVideoTrackBody()}
+
+                  {/* SponsorBlock Overlay Segments */}
+                  {activeVideo.isYouTube && !isFlagActive && ytSponsorSegments.length > 0 && (
+                    <div className="absolute inset-0 pointer-events-none z-10 overflow-hidden rounded">
+                      {ytSponsorSegments.map((seg) => {
+                        const dur = Math.max(1, activeVideo.duration || 1);
+                        const leftPct = Math.max(0, Math.min(100, (seg.startSec / dur) * 100));
+                        const widthPct = Math.max(0.4, Math.min(100 - leftPct, ((seg.endSec - seg.startSec) / dur) * 100));
+                        const meta = SPONSORBLOCK_CATEGORY_META[seg.category];
+                        return (
+                          <div
+                            key={seg.uuid}
+                            className="absolute bottom-0 h-1.5 opacity-90"
+                            style={{
+                              left: `${leftPct}%`,
+                              width: `${widthPct}%`,
+                              backgroundColor: meta?.color || "#22c55e",
+                            }}
+                            title={`${meta?.label || seg.category} (${formatDuration(seg.startSec)} – ${formatDuration(seg.endSec)})`}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* YouTube Chapter Markers */}
+                  {activeVideo.isYouTube && !isFlagActive && ytChapters.length > 1 && (
+                    <div className="absolute inset-0 pointer-events-none z-10 overflow-hidden rounded">
+                      {ytChapters.map((ch, idx) => {
+                        if (ch.startSec <= 0) return null;
+                        const dur = Math.max(1, activeVideo.duration || 1);
+                        const leftPct = Math.max(0, Math.min(99.8, (ch.startSec / dur) * 100));
+                        return (
+                          <div
+                            key={`${ch.startSec}_${idx}`}
+                            className="absolute top-0 bottom-0 w-0.5 bg-white/75 shadow-[0_0_4px_rgba(0,0,0,0.8)]"
+                            style={{ left: `${leftPct}%` }}
+                            title={`Chapter: ${ch.title} (${formatDuration(ch.startSec)})`}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {renderPlayhead(
                     isFlagActive

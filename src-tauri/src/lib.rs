@@ -10,6 +10,8 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::{Emitter, Manager};
 
+mod youtube;
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemDriveInfo {
@@ -6161,7 +6163,16 @@ pub fn run() {
       set_caption_priority_boost,
       generate_whisper_subtitles,
       open_detached_captions_window,
-      set_detached_captions_always_on_top
+      set_detached_captions_always_on_top,
+      youtube::yt_check_status,
+      youtube::yt_update_binary,
+      youtube::yt_install_binary,
+      youtube::yt_search,
+      youtube::yt_fetch_playlist_or_channel,
+      youtube::yt_resolve_stream,
+      youtube::yt_fetch_subtitles_vtt,
+      youtube::yt_cache_video_locally,
+      youtube::yt_check_cached_videos
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {
@@ -6173,6 +6184,8 @@ pub fn run() {
       }
       #[cfg(desktop)]
       app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+
+      let _ = youtube::start_youtube_proxy_server();
 
       // Automatic startup cleanup of any leftover RIFE cache from previous crash or abrupt close
       let startup_app = app.handle().clone();

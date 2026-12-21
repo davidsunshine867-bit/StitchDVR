@@ -188,7 +188,24 @@ import {
   formatActionSeconds,
   SizeUnit,
 } from "../searchUtils";
-import { VideoFile } from "../types";
+import { SponsorBlockCategory, VideoFile } from "../types";
+import type {
+  YouTubeBinaryStatus,
+  YouTubeMaxResolution,
+  YouTubeSettings,
+} from "../youtube/types";
+import {
+  getYouTubeSettings,
+  saveYouTubeSettings,
+  YOUTUBE_SETTINGS_EVENT,
+} from "../youtube/youtubeStore";
+import {
+  checkYouTubeBinaryStatus,
+  installYouTubeBinary,
+  updateYouTubeBinary,
+} from "../youtube/youtubeService";
+import { SPONSORBLOCK_CATEGORY_META } from "../youtube/sponsorBlock";
+import { showAppToast } from "../toastUtils";
 
 // V3.46: Draggable & Resizable Floating Window component
 interface FloatingWindowProps {
@@ -440,6 +457,7 @@ type SettingsTabId =
   | "engine_status"
   | "audio_codec"
   | "storage"
+  | "youtube"
   | "terminal"
   | "about";
 
@@ -710,6 +728,13 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     tabLabel: "Drive & Storage Caches",
     title: "Factory Master System Reset",
     keywords: "factory master system reset erase wipe hard format restore defaults",
+  },
+  {
+    id: "yt_main",
+    tabId: "youtube",
+    tabLabel: "YouTube (yt-dlp)",
+    title: "YouTube Engine, yt-dlp Binary & SponsorBlock",
+    keywords: "youtube yt-dlp download update proxy resolution 720p 1080p 1440p 4k 2160p clipboard watcher prefetch cache mp4 sponsorblock auto-skip",
   },
   {
     id: "term_main",
@@ -1227,6 +1252,7 @@ export default function SettingsManager({
     | "engine_status"
     | "audio_codec"
     | "storage"
+    | "youtube"
     | "terminal"
     | "about"
   >(() => {
@@ -1238,6 +1264,7 @@ export default function SettingsManager({
         saved === "engine_status" ||
         saved === "audio_codec" ||
         saved === "storage" ||
+        saved === "youtube" ||
         saved === "terminal" ||
         saved === "about"
       ) {
@@ -1246,6 +1273,43 @@ export default function SettingsManager({
     } catch {}
     return "ui";
   });
+
+  // YouTube (yt-dlp) Settings & Binary Status
+  const [ytSettings, setYtSettings] = useState<YouTubeSettings>(() => getYouTubeSettings());
+  const [ytBinaryStatus, setYtBinaryStatus] = useState<YouTubeBinaryStatus | null>(null);
+  const [ytBinaryLoading, setYtBinaryLoading] = useState(false);
+  const [ytActionBusy, setYtActionBusy] = useState<"install" | "update" | null>(null);
+
+  useEffect(() => {
+    const onYtChange = (e: Event) => {
+      const detail = (e as CustomEvent<YouTubeSettings>).detail;
+      if (detail) setYtSettings(detail);
+      else setYtSettings(getYouTubeSettings());
+    };
+    window.addEventListener(YOUTUBE_SETTINGS_EVENT, onYtChange);
+    return () => window.removeEventListener(YOUTUBE_SETTINGS_EVENT, onYtChange);
+  }, []);
+
+  const refreshYtBinaryStatus = async () => {
+    setYtBinaryLoading(true);
+    try {
+      const status = await checkYouTubeBinaryStatus();
+      setYtBinaryStatus(status);
+    } finally {
+      setYtBinaryLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === "youtube" || isSettingsSearching) {
+      void refreshYtBinaryStatus();
+    }
+  }, [activeTab]);
+
+  const updateYtSetting = (patch: Partial<YouTubeSettings>) => {
+    const next = saveYouTubeSettings(patch);
+    setYtSettings(next);
+  };
 
   const [calcGpsSettings, setCalcGpsSettings] = useState<CalculatedGpsSettings>(() =>
     getCalculatedGpsSettings(),
@@ -3573,6 +3637,26 @@ export default function SettingsManager({
           {isSettingsSearching && (matchCountByTab["storage"] || 0) > 0 && (
             <span className="px-1.5 py-0.5 rounded bg-blue-600/30 text-blue-300 text-[10px] font-bold">
               {matchCountByTab["storage"]}
+            </span>
+          )}
+        </button>
+
+        <button
+          onClick={() => handleSelectSettingsTab("youtube")}
+          data-font-id="tab_youtube"
+          className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-xs font-mono font-medium transition-all cursor-pointer whitespace-nowrap active:scale-95 w-full text-left ${
+            !isSettingsSearching && activeTab === "youtube"
+              ? "bg-red-600 text-white shadow-[0_0_15px_rgba(220,38,38,0.28)]"
+              : "text-zinc-400 hover:text-white hover:bg-zinc-800/50"
+          }`}
+        >
+          <span className="flex items-center gap-3">
+            <Youtube className="w-4 h-4 shrink-0 text-red-400" />
+            <span className="whitespace-nowrap">YouTube (yt-dlp)</span>
+          </span>
+          {isSettingsSearching && (matchCountByTab["youtube"] || 0) > 0 && (
+            <span className="px-1.5 py-0.5 rounded bg-red-600/30 text-red-300 text-[10px] font-bold">
+              {matchCountByTab["youtube"]}
             </span>
           )}
         </button>
@@ -9430,6 +9514,295 @@ export default function SettingsManager({
             </div>
             </SearchableSettingCard>
           </div>
+        )}
+
+        {/* TAB: YOUTUBE (YT-DLP) */}
+        {(activeTab === "youtube" || isSettingsSearching) && (
+          <SearchableSettingCard
+            sectionId="yt_main"
+            isSearching={isSettingsSearching}
+            isMatched={matchingSectionIds.has("yt_main")}
+            onOpenTab={handleSelectSettingsTab}
+          >
+            <div className="space-y-6">
+              {!isSettingsSearching && (
+                <div className="border-b border-zinc-800 pb-4 flex items-center justify-between gap-3 flex-wrap">
+                  <div>
+                    <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                      <Youtube className="w-5 h-5 text-red-500" />
+                      <span>YouTube Integration &amp; yt-dlp Backend</span>
+                    </h2>
+                    <p className="text-xs text-zinc-500 mt-1 font-mono">
+                      Native proxy streaming, multi-playlist sync, offline MP4 caching &amp; SponsorBlock.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void refreshYtBinaryStatus()}
+                    disabled={ytBinaryLoading}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-mono text-zinc-200 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${ytBinaryLoading ? "animate-spin" : ""}`} />
+                    <span>Refresh Status</span>
+                  </button>
+                </div>
+              )}
+
+              {/* yt-dlp Status & Binary Manager */}
+              <div className="bg-zinc-950 p-5 rounded-2xl border border-zinc-850 space-y-4">
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-2.5">
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono font-bold border ${
+                        ytBinaryStatus?.available
+                          ? "bg-emerald-950/60 border-emerald-700/60 text-emerald-300"
+                          : "bg-amber-950/60 border-amber-700/60 text-amber-300"
+                      }`}
+                    >
+                      {ytBinaryStatus?.available ? (
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      ) : (
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {ytBinaryStatus?.available
+                          ? `yt-dlp Ready (${ytBinaryStatus.version || "detected"})`
+                          : "yt-dlp Not Detected"}
+                      </span>
+                    </span>
+                    {ytBinaryStatus?.proxyPort && (
+                      <span className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[11px] font-mono text-zinc-300">
+                        Proxy: 127.0.0.1:{ytBinaryStatus.proxyPort}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      disabled={ytActionBusy !== null}
+                      onClick={async () => {
+                        setYtActionBusy("install");
+                        try {
+                          const res = await installYouTubeBinary();
+                          showAppToast(res.message, res.ok ? "success" : "error");
+                          await refreshYtBinaryStatus();
+                        } finally {
+                          setYtActionBusy(null);
+                        }
+                      }}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      {ytActionBusy === "install" ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {ytBinaryStatus?.available ? "Reinstall yt-dlp" : "Download yt-dlp"}
+                      </span>
+                    </button>
+                    {ytBinaryStatus?.available && (
+                      <button
+                        type="button"
+                        disabled={ytActionBusy !== null}
+                        onClick={async () => {
+                          setYtActionBusy("update");
+                          try {
+                            const res = await updateYouTubeBinary();
+                            showAppToast(res.message, res.ok ? "success" : "warning");
+                            await refreshYtBinaryStatus();
+                          } finally {
+                            setYtActionBusy(null);
+                          }
+                        }}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 border border-zinc-700 text-zinc-100 text-xs font-semibold cursor-pointer"
+                      >
+                        {ytActionBusy === "update" ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="w-3.5 h-3.5" />
+                        )}
+                        <span>Update yt-dlp (-U)</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs font-mono">
+                  <div className="bg-zinc-900/70 border border-zinc-800 rounded-xl p-3">
+                    <div className="text-[10px] text-zinc-500 uppercase">Binary Path</div>
+                    <div className="text-zinc-200 truncate mt-0.5" title={ytBinaryStatus?.binaryPath || ""}>
+                      {ytBinaryStatus?.binaryPath || "Installs to %LOCALAPPDATA%\\StitchDVR\\bin\\yt-dlp.exe"}
+                    </div>
+                  </div>
+                  <div className="bg-zinc-900/70 border border-zinc-800 rounded-xl p-3">
+                    <div className="text-[10px] text-zinc-500 uppercase">Offline MP4 Cache Folder</div>
+                    <div className="text-zinc-200 truncate mt-0.5" title={ytBinaryStatus?.cacheDir || ""}>
+                      {ytBinaryStatus?.cacheDir || "%TEMP%\\stitchdvr-youtube-cache"}
+                    </div>
+                  </div>
+                </div>
+                {ytBinaryStatus?.error && (
+                  <p className="text-xs text-amber-300 bg-amber-950/30 border border-amber-800/40 rounded-lg px-3 py-2 font-mono">
+                    {ytBinaryStatus.error}
+                  </p>
+                )}
+              </div>
+
+              {/* Playback & Streaming Quality */}
+              <div className="bg-zinc-950 p-5 rounded-2xl border border-zinc-850 space-y-4">
+                <h3 className="text-sm font-bold text-white">Stream Quality &amp; Discovery</h3>
+
+                <div className="flex items-center justify-between gap-4 flex-wrap">
+                  <div>
+                    <div className="text-xs font-semibold text-zinc-200">
+                      Default Max Stream Resolution
+                    </div>
+                    <div className="text-[11px] text-zinc-500">
+                      Selects highest progressive MP4/WebM format up to this vertical resolution.
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {([720, 1080, 1440, 2160] as YouTubeMaxResolution[]).map((res) => (
+                      <button
+                        key={res}
+                        type="button"
+                        onClick={() => updateYtSetting({ defaultMaxResolution: res })}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold border cursor-pointer transition-colors ${
+                          ytSettings.defaultMaxResolution === res
+                            ? "bg-red-600 text-white border-red-500"
+                            : "bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-white"
+                        }`}
+                      >
+                        {res === 2160 ? "4K (2160p)" : `${res}p`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-zinc-900">
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl bg-zinc-900/60 border border-zinc-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ytSettings.clipboardWatcherEnabled}
+                      onChange={(e) =>
+                        updateYtSetting({ clipboardWatcherEnabled: e.target.checked })
+                      }
+                      className="mt-0.5 accent-red-500 cursor-pointer"
+                    />
+                    <div>
+                      <div className="text-xs font-semibold text-zinc-200">Clipboard Watcher</div>
+                      <div className="text-[11px] text-zinc-500">
+                        Show a non-intrusive toast when focusing StitchDVR with a YouTube link copied.
+                      </div>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl bg-zinc-900/60 border border-zinc-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ytSettings.autoPrefetchNext}
+                      onChange={(e) => updateYtSetting({ autoPrefetchNext: e.target.checked })}
+                      className="mt-0.5 accent-red-500 cursor-pointer"
+                    />
+                    <div>
+                      <div className="text-xs font-semibold text-zinc-200">Pre-fetch Next Stream</div>
+                      <div className="text-[11px] text-zinc-500">
+                        Pre-resolve the next playlist video URL for instant transitions.
+                      </div>
+                    </div>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl bg-zinc-900/60 border border-zinc-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ytSettings.preferCachedLocal}
+                      onChange={(e) => updateYtSetting({ preferCachedLocal: e.target.checked })}
+                      className="mt-0.5 accent-red-500 cursor-pointer"
+                    />
+                    <div>
+                      <div className="text-xs font-semibold text-zinc-200">Prefer Cached MP4</div>
+                      <div className="text-[11px] text-zinc-500">
+                        Play locally cached MP4 files offline whenever available.
+                      </div>
+                    </div>
+                  </label>
+                </div>
+              </div>
+
+              {/* SponsorBlock Settings */}
+              <div className="bg-zinc-950 p-5 rounded-2xl border border-zinc-850 space-y-4">
+                <div className="flex items-center justify-between gap-4 flex-wrap">
+                  <div>
+                    <h3 className="text-sm font-bold text-white">SponsorBlock Segments</h3>
+                    <p className="text-[11px] text-zinc-500">
+                      Visualize community-submitted sponsor, intro, outro &amp; self-promo markers on the scrub bar.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-4">
+                    <label className="flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={ytSettings.sponsorBlockEnabled}
+                        onChange={(e) =>
+                          updateYtSetting({ sponsorBlockEnabled: e.target.checked })
+                        }
+                        className="accent-emerald-500 cursor-pointer"
+                      />
+                      <span>Enable SponsorBlock</span>
+                    </label>
+                    <label className="flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        disabled={!ytSettings.sponsorBlockEnabled}
+                        checked={ytSettings.sponsorBlockAutoSkip}
+                        onChange={(e) =>
+                          updateYtSetting({ sponsorBlockAutoSkip: e.target.checked })
+                        }
+                        className="accent-emerald-500 cursor-pointer"
+                      />
+                      <span>Auto-Skip Segments</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {(Object.keys(SPONSORBLOCK_CATEGORY_META) as SponsorBlockCategory[]).map((cat) => {
+                    const meta = SPONSORBLOCK_CATEGORY_META[cat];
+                    const active = ytSettings.sponsorBlockCategories.includes(cat);
+                    return (
+                      <label
+                        key={cat}
+                        className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs cursor-pointer transition-colors ${
+                          active
+                            ? "bg-zinc-900 border-zinc-600 text-zinc-100"
+                            : "bg-zinc-950 border-zinc-850 text-zinc-500"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={active}
+                          onChange={(e) => {
+                            const nextCats = e.target.checked
+                              ? Array.from(new Set([...ytSettings.sponsorBlockCategories, cat]))
+                              : ytSettings.sponsorBlockCategories.filter((c) => c !== cat);
+                            updateYtSetting({ sponsorBlockCategories: nextCats });
+                          }}
+                          className="accent-emerald-500 cursor-pointer"
+                        />
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: meta.color }}
+                        />
+                        <span>{meta.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </SearchableSettingCard>
         )}
 
         {/* TAB 4: SYSTEM TERMINAL */}
