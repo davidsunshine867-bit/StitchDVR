@@ -181,8 +181,12 @@ export async function resolveYouTubeStream(
     forceRefresh?: boolean;
   },
 ): Promise<YouTubeResolvedStream | null> {
-  if (!isValidYouTubeId(videoId)) return null;
-  if (!isTauriDesktop()) return null;
+  if (!isValidYouTubeId(videoId)) {
+    throw new Error("Invalid 11-character YouTube video ID.");
+  }
+  if (!isTauriDesktop()) {
+    throw new Error("YouTube playback requires the StitchDVR Windows desktop app.");
+  }
 
   const maxRes = options?.maxResolution || getYouTubeSettings().defaultMaxResolution;
   const cacheKey = `${videoId}:${maxRes}`;
@@ -203,6 +207,7 @@ export async function resolveYouTubeStream(
       const res = await invoke<{
         videoId: string;
         proxyUrl: string;
+        audioProxyUrl?: string | null;
         title: string;
         channelName: string;
         durationSec: number;
@@ -211,13 +216,16 @@ export async function resolveYouTubeStream(
         height?: number | null;
         fps?: number | null;
         mimeType?: string | null;
+        audioMimeType?: string | null;
         chapters?: Array<{ title: string; startSec: number; endSec: number }>;
       }>("yt_resolve_stream", {
         videoId,
         maxResolution: maxRes,
       });
 
-      if (!res?.proxyUrl) return null;
+      if (!res?.proxyUrl) {
+        throw new Error("yt-dlp did not return a playable YouTube proxy URL.");
+      }
       const chapters: YouTubeChapter[] = Array.isArray(res.chapters)
         ? res.chapters
             .filter(
@@ -237,6 +245,7 @@ export async function resolveYouTubeStream(
       const resolved: YouTubeResolvedStream = {
         videoId,
         proxyUrl: res.proxyUrl,
+        audioProxyUrl: res.audioProxyUrl ?? undefined,
         title: res.title || videoId,
         channelName: res.channelName || "YouTube",
         durationSec: Number(res.durationSec || 0),
@@ -245,14 +254,19 @@ export async function resolveYouTubeStream(
         height: res.height ?? undefined,
         fps: res.fps ?? undefined,
         mimeType: res.mimeType ?? "video/mp4",
+        audioMimeType: res.audioMimeType ?? undefined,
         chapters,
         resolvedAt: Date.now(),
       };
       resolvedStreamCache.set(cacheKey, resolved);
       return resolved;
-    } catch (err) {
-      console.warn("[YouTube] Failed to resolve stream for", videoId, err);
-      return null;
+    } catch (err: any) {
+      const msg =
+        typeof err === "string"
+          ? err
+          : String(err?.message || err || "Failed to resolve YouTube stream.");
+      console.warn("[YouTube] Failed to resolve stream for", videoId, msg);
+      throw new Error(msg);
     } finally {
       inFlightStreamResolves.delete(cacheKey);
     }
@@ -265,7 +279,7 @@ export async function resolveYouTubeStream(
 export async function prefetchYouTubeStream(videoId: string): Promise<void> {
   if (!isValidYouTubeId(videoId)) return;
   if (!getYouTubeSettings().autoPrefetchNext) return;
-  await resolveYouTubeStream(videoId);
+  await resolveYouTubeStream(videoId).catch(() => {});
 }
 
 export async function fetchYouTubeSubtitlesAsTracks(

@@ -144,34 +144,57 @@ fn find_ytdlp_binary() -> Option<PathBuf> {
     &["yt-dlp", "yt-dlp_macos", "yt-dlp_linux"]
   };
 
-  let mut candidates: Vec<PathBuf> = Vec::new();
+  let mut exe_candidates: Vec<PathBuf> = Vec::new();
   if let Ok(exe) = std::env::current_exe() {
     if let Some(dir) = exe.parent() {
       for name in names {
-        candidates.push(dir.join(name));
-        candidates.push(dir.join("binaries").join(name));
-        candidates.push(dir.join("resources").join(name));
-        candidates.push(dir.join("resources").join("binaries").join(name));
+        exe_candidates.push(dir.join(name));
+        exe_candidates.push(dir.join("binaries").join(name));
+        exe_candidates.push(dir.join("resources").join(name));
+        exe_candidates.push(dir.join("resources").join("binaries").join(name));
       }
     }
   }
 
   let app_bin = youtube_bin_dir();
+  let mut user_candidates: Vec<PathBuf> = Vec::new();
+  let mut dev_and_path_candidates: Vec<PathBuf> = Vec::new();
   for name in names {
-    candidates.push(app_bin.join(name));
-    candidates.push(PathBuf::from("src-tauri/binaries").join(name));
-    candidates.push(PathBuf::from("binaries").join(name));
+    user_candidates.push(app_bin.join(name));
+    dev_and_path_candidates.push(PathBuf::from("src-tauri/binaries").join(name));
+    dev_and_path_candidates.push(PathBuf::from("binaries").join(name));
   }
 
   if let Some(path_var) = std::env::var_os("PATH") {
     for dir in std::env::split_paths(&path_var) {
       for name in names {
-        candidates.push(dir.join(name));
+        dev_and_path_candidates.push(dir.join(name));
       }
     }
   }
 
-  candidates.into_iter().find(|p| p.is_file())
+  let exe_found = exe_candidates.into_iter().find(|p| p.is_file());
+  let user_found = user_candidates.into_iter().find(|p| p.is_file());
+
+  if let (Some(exe_p), Some(user_p)) = (&exe_found, &user_found) {
+    let exe_mtime = fs::metadata(exe_p).and_then(|m| m.modified()).ok();
+    let user_mtime = fs::metadata(user_p).and_then(|m| m.modified()).ok();
+    if let (Some(et), Some(ut)) = (exe_mtime, user_mtime) {
+      if ut > et {
+        return user_found;
+      }
+    }
+    return exe_found;
+  }
+
+  if exe_found.is_some() {
+    return exe_found;
+  }
+  if user_found.is_some() {
+    return user_found;
+  }
+
+  dev_and_path_candidates.into_iter().find(|p| p.is_file())
 }
 
 fn read_ytdlp_version(bin: &Path) -> Option<String> {
@@ -473,6 +496,7 @@ pub struct YouTubeChapterPayload {
 pub struct YouTubeResolvedStreamPayload {
   pub video_id: String,
   pub proxy_url: String,
+  pub audio_proxy_url: Option<String>,
   pub title: String,
   pub channel_name: String,
   pub duration_sec: f64,
@@ -481,6 +505,7 @@ pub struct YouTubeResolvedStreamPayload {
   pub height: Option<u32>,
   pub fps: Option<f64>,
   pub mime_type: Option<String>,
+  pub audio_mime_type: Option<String>,
   pub chapters: Vec<YouTubeChapterPayload>,
 }
 
@@ -637,7 +662,7 @@ pub async fn yt_check_status() -> Result<YouTubeBinaryStatus, String> {
 #[tauri::command]
 pub async fn yt_update_binary() -> Result<YouTubeBinaryActionResult, String> {
   tauri::async_runtime::spawn_blocking(|| {
-    let Some(bin) = find_ytdlp_binary() else {
+    let Some(mut bin) = find_ytdlp_binary() else {
       return YouTubeBinaryActionResult {
         ok: false,
         message: "yt-dlp is not installed yet. Click 'Download yt-dlp' first.".to_string(),
@@ -646,15 +671,40 @@ pub async fn yt_update_binary() -> Result<YouTubeBinaryActionResult, String> {
       };
     };
 
-    let mut cmd = Command::new(&bin);
-    cmd
-      .arg("-U")
-      .stdin(Stdio::null())
-      .stdout(Stdio::piped())
-      .stderr(Stdio::piped());
-    apply_no_window_flags_yt(&mut cmd);
+    let run_self_update = |target_bin: &Path| {
+      let mut cmd = Command::new(target_bin);
+      cmd
+        .arg("-U")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+      apply_no_window_flags_yt(&mut cmd);
+      cmd.output()
+    };
 
-    match cmd.output() {
+    let mut out_res = run_self_update(&bin);
+
+    // If the bundled sidecar sits inside a read-only folder (e.g. Program Files), copy it to
+    // the user-writable StitchDVR bin folder and run self-update there cleanly.
+    let needs_writable_copy = match &out_res {
+      Ok(out) => !out.status.success(),
+      Err(_) => true,
+    };
+    let app_bin_dir = youtube_bin_dir();
+    if needs_writable_copy && !bin.starts_with(&app_bin_dir) {
+      let file_name = if cfg!(target_os = "windows") {
+        "yt-dlp.exe"
+      } else {
+        "yt-dlp"
+      };
+      let writable_dest = app_bin_dir.join(file_name);
+      if fs::create_dir_all(&app_bin_dir).is_ok() && fs::copy(&bin, &writable_dest).is_ok() {
+        bin = writable_dest;
+        out_res = run_self_update(&bin);
+      }
+    }
+
+    match out_res {
       Ok(out) => {
         let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
@@ -939,6 +989,210 @@ pub async fn yt_fetch_playlist_or_channel(url: String) -> Result<YouTubePlaylist
   .map_err(|e| format!("yt_fetch_playlist_or_channel task failed: {e}"))?
 }
 
+fn has_codec(val: &Value, key: &str) -> bool {
+  val
+    .get(key)
+    .and_then(|v| v.as_str())
+    .is_some_and(|s| {
+      let t = s.trim();
+      !t.is_empty() && !t.eq_ignore_ascii_case("none") && !t.eq_ignore_ascii_case("images")
+    })
+}
+
+fn is_direct_http_format(fmt: &Value) -> bool {
+  let Some(url) = fmt.get("url").and_then(|v| v.as_str()).map(|s| s.trim()) else {
+    return false;
+  };
+  if !is_allowed_googlevideo_url(url) {
+    return false;
+  }
+  if url.contains("/api/manifest/") || url.contains(".m3u8") {
+    return false;
+  }
+  let protocol = fmt
+    .get("protocol")
+    .and_then(|v| v.as_str())
+    .unwrap_or("https")
+    .to_ascii_lowercase();
+  if !matches!(protocol.as_str(), "https" | "http") {
+    return false;
+  }
+  let ext = fmt.get("ext").and_then(|v| v.as_str()).unwrap_or("");
+  !ext.eq_ignore_ascii_case("mhtml")
+}
+
+fn format_height(fmt: &Value) -> Option<u32> {
+  fmt
+    .get("height")
+    .and_then(|v| v.as_u64())
+    .map(|h| h as u32)
+    .filter(|&h| h > 0)
+}
+
+fn video_codec_rank(fmt: &Value) -> u8 {
+  let vc = fmt
+    .get("vcodec")
+    .and_then(|v| v.as_str())
+    .unwrap_or("")
+    .to_ascii_lowercase();
+  if vc.starts_with("avc1") || vc.starts_with("h264") {
+    3
+  } else if vc.starts_with("vp9") || vc.starts_with("vp09") {
+    2
+  } else if vc.starts_with("av01") {
+    1
+  } else {
+    0
+  }
+}
+
+fn audio_codec_rank(fmt: &Value) -> u8 {
+  let ext = fmt.get("ext").and_then(|v| v.as_str()).unwrap_or("");
+  let ac = fmt
+    .get("acodec")
+    .and_then(|v| v.as_str())
+    .unwrap_or("")
+    .to_ascii_lowercase();
+  if ext.eq_ignore_ascii_case("m4a") || ac.starts_with("mp4a") {
+    2
+  } else if ac.contains("opus") || ext.eq_ignore_ascii_case("webm") {
+    1
+  } else {
+    0
+  }
+}
+
+fn format_tbr_kbps(fmt: &Value) -> u64 {
+  fmt
+    .get("tbr")
+    .or_else(|| fmt.get("abr"))
+    .or_else(|| fmt.get("vbr"))
+    .and_then(|v| v.as_f64())
+    .filter(|x| x.is_finite() && *x > 0.0)
+    .map(|x| x.round() as u64)
+    .unwrap_or(0)
+}
+
+enum SelectedYouTubeStreams<'a> {
+  Progressive(&'a Value),
+  AdaptivePair { video: &'a Value, audio: &'a Value },
+}
+
+fn select_best_youtube_streams<'a>(
+  info: &'a Value,
+  max_res: u32,
+) -> Option<SelectedYouTubeStreams<'a>> {
+  let raw_formats: &[Value] = info
+    .get("formats")
+    .and_then(|v| v.as_array())
+    .map(|v| v.as_slice())
+    .unwrap_or(&[]);
+
+  let direct_formats: Vec<&Value> = raw_formats
+    .iter()
+    .filter(|f| is_direct_http_format(f))
+    .collect();
+
+  let best_progressive = direct_formats
+    .iter()
+    .copied()
+    .filter(|f| has_codec(f, "vcodec") && has_codec(f, "acodec"))
+    .max_by_key(|f| {
+      let h = format_height(f).unwrap_or(0);
+      let within_cap = u8::from(h <= max_res);
+      let is_mp4 = u8::from(
+        f.get("ext")
+          .and_then(|v| v.as_str())
+          .is_some_and(|e| e.eq_ignore_ascii_case("mp4")),
+      );
+      (
+        within_cap,
+        h,
+        video_codec_rank(f),
+        is_mp4,
+        format_tbr_kbps(f),
+      )
+    });
+
+  let best_adaptive_video = direct_formats
+    .iter()
+    .copied()
+    .filter(|f| has_codec(f, "vcodec") && !has_codec(f, "acodec"))
+    .max_by_key(|f| {
+      let h = format_height(f).unwrap_or(0);
+      let within_cap = u8::from(h <= max_res);
+      let is_mp4 = u8::from(
+        f.get("ext")
+          .and_then(|v| v.as_str())
+          .is_some_and(|e| e.eq_ignore_ascii_case("mp4")),
+      );
+      (
+        within_cap,
+        h,
+        video_codec_rank(f),
+        is_mp4,
+        format_tbr_kbps(f),
+      )
+    });
+
+  let best_adaptive_audio = direct_formats
+    .iter()
+    .copied()
+    .filter(|f| has_codec(f, "acodec") && !has_codec(f, "vcodec"))
+    .max_by_key(|f| (audio_codec_rank(f), format_tbr_kbps(f)));
+
+  let prog_h = best_progressive.and_then(format_height).unwrap_or(0);
+  if prog_h >= 720 && prog_h <= max_res {
+    if let Some(p) = best_progressive {
+      return Some(SelectedYouTubeStreams::Progressive(p));
+    }
+  }
+
+  if let (Some(v), Some(a)) = (best_adaptive_video, best_adaptive_audio) {
+    let adapt_h = format_height(v).unwrap_or(0);
+    if best_progressive.is_none() || (adapt_h > prog_h && adapt_h <= max_res) || prog_h < 480 {
+      return Some(SelectedYouTubeStreams::AdaptivePair { video: v, audio: a });
+    }
+  }
+
+  if let Some(p) = best_progressive {
+    return Some(SelectedYouTubeStreams::Progressive(p));
+  }
+
+  if is_direct_http_format(info) && has_codec(info, "vcodec") {
+    return Some(SelectedYouTubeStreams::Progressive(info));
+  }
+
+  None
+}
+
+fn extract_format_headers(fmt: &Value, root: &Value) -> (Option<String>, Option<String>) {
+  let headers_obj = fmt.get("http_headers").or_else(|| root.get("http_headers"));
+  let user_agent = headers_obj
+    .and_then(|h| h.get("User-Agent"))
+    .and_then(|v| v.as_str())
+    .map(|s| s.to_string());
+  let referer = headers_obj
+    .and_then(|h| h.get("Referer"))
+    .and_then(|v| v.as_str())
+    .map(|s| s.to_string());
+  (user_agent, referer)
+}
+
+fn mime_for_video_ext(ext: &str) -> String {
+  match ext.to_ascii_lowercase().as_str() {
+    "webm" => "video/webm".to_string(),
+    _ => "video/mp4".to_string(),
+  }
+}
+
+fn mime_for_audio_ext(ext: &str) -> String {
+  match ext.to_ascii_lowercase().as_str() {
+    "webm" | "opus" => "audio/webm".to_string(),
+    _ => "audio/mp4".to_string(),
+  }
+}
+
 #[tauri::command]
 pub async fn yt_resolve_stream(
   video_id: String,
@@ -954,80 +1208,124 @@ pub async fn yt_resolve_stream(
       .ok_or_else(|| "yt-dlp not found. Open Settings → YouTube to install it.".to_string())?;
 
     let watch_url = format!("https://www.youtube.com/watch?v={clean_id}");
-    // Single progressive stream with both video & audio so Chromium <video> + WebGL2 + WebAudio works over Range proxy
-    let fmt_selector = format!(
-      "b[ext=mp4][vcodec!=none][acodec!=none][height<={max_res}]/b[vcodec!=none][acodec!=none][height<={max_res}]/b[vcodec!=none][acodec!=none]/best"
-    );
+    // Try client profiles in priority order so Windows builds without Deno/Node resolve
+    // direct progressive or adaptive googlevideo.com streams cleanly instead of failing EJS.
+    let client_strategies: &[(&str, &[&str])] = &[
+      ("android_vr", &["--extractor-args", "youtube:player_client=android_vr"]),
+      ("default", &[]),
+      ("tv,android", &["--extractor-args", "youtube:player_client=tv,android"]),
+    ];
 
-    let mut cmd = Command::new(&bin);
-    cmd
-      .args([
-        "--no-playlist",
-        "--dump-single-json",
-        "--no-warnings",
-        "-f",
-        &fmt_selector,
-        "--",
-        &watch_url,
-      ])
-      .stdin(Stdio::null())
-      .stdout(Stdio::piped())
-      .stderr(Stdio::piped());
-    apply_no_window_flags_yt(&mut cmd);
+    let mut resolved_info: Option<Value> = None;
+    let mut last_error_detail: Option<String> = None;
 
-    let out = cmd
-      .output()
-      .map_err(|e| format!("Failed to resolve stream via yt-dlp: {e}"))?;
+    for (label, extra_args) in client_strategies {
+      let mut cmd = Command::new(&bin);
+      cmd.args(["--no-playlist", "--dump-single-json", "--no-warnings"]);
+      if !extra_args.is_empty() {
+        cmd.args(*extra_args);
+      }
+      cmd
+        .args(["--", &watch_url])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+      apply_no_window_flags_yt(&mut cmd);
 
-    if !out.status.success() {
+      let out = match cmd.output() {
+        Ok(o) => o,
+        Err(e) => {
+          last_error_detail = Some(format!("Failed to launch yt-dlp ({label}): {e}"));
+          continue;
+        }
+      };
+
+      let stdout = String::from_utf8_lossy(&out.stdout);
       let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-      return Err(if stderr.is_empty() {
-        "yt-dlp could not resolve stream.".to_string()
+
+      if !out.status.success() && stdout.trim().is_empty() {
+        if !stderr.is_empty() {
+          last_error_detail = Some(stderr);
+        }
+        continue;
+      }
+
+      let Ok(info) = serde_json::from_str::<Value>(stdout.trim()) else {
+        if !stderr.is_empty() {
+          last_error_detail = Some(stderr);
+        }
+        continue;
+      };
+
+      if select_best_youtube_streams(&info, max_res).is_some() {
+        resolved_info = Some(info);
+        break;
       } else {
-        stderr
-      });
+        let fmt_count = info
+          .get("formats")
+          .and_then(|v| v.as_array())
+          .map(|a| a.len())
+          .unwrap_or(0);
+        last_error_detail = Some(if !stderr.is_empty() {
+          stderr
+        } else {
+          format!("yt-dlp ({label}) returned {fmt_count} formats with no direct HTTPS MP4/WebM stream.")
+        });
+      }
     }
 
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let info: Value =
-      serde_json::from_str(stdout.trim()).map_err(|e| format!("Invalid yt-dlp stream JSON: {e}"))?;
+    let info = resolved_info.ok_or_else(|| {
+      last_error_detail.unwrap_or_else(|| "yt-dlp could not resolve a playable YouTube stream.".to_string())
+    })?;
 
-    let direct_url = info
+    let selection = select_best_youtube_streams(&info, max_res)
+      .ok_or_else(|| "No playable progressive or adaptive stream found in YouTube metadata.".to_string())?;
+
+    let (video_fmt, audio_fmt_opt) = match selection {
+      SelectedYouTubeStreams::Progressive(v) => (v, None),
+      SelectedYouTubeStreams::AdaptivePair { video, audio } => (video, Some(audio)),
+    };
+
+    let video_url = video_fmt
       .get("url")
       .and_then(|v| v.as_str())
       .map(|s| s.trim().to_string())
       .filter(|u| !u.is_empty())
-      .ok_or_else(|| "yt-dlp did not return a direct stream URL.".to_string())?;
+      .ok_or_else(|| "Selected YouTube video format was missing its stream URL.".to_string())?;
 
-    if !is_allowed_googlevideo_url(&direct_url) {
-      return Err("Resolved stream URL was not a valid googlevideo.com stream.".to_string());
-    }
-
-    let user_agent = info
-      .get("http_headers")
-      .and_then(|h| h.get("User-Agent"))
-      .and_then(|v| v.as_str())
-      .map(|s| s.to_string());
-    let referer = info
-      .get("http_headers")
-      .and_then(|h| h.get("Referer"))
-      .and_then(|v| v.as_str())
-      .map(|s| s.to_string());
-
-    let ext = info.get("ext").and_then(|v| v.as_str()).unwrap_or("mp4");
-    let mime_type = match ext {
-      "webm" => "video/webm",
-      _ => "video/mp4",
-    }
-    .to_string();
+    let (v_ua, v_ref) = extract_format_headers(video_fmt, &info);
+    let v_ext = video_fmt.get("ext").and_then(|v| v.as_str()).unwrap_or("mp4");
+    let mime_type = mime_for_video_ext(v_ext);
 
     let proxy_url = register_proxy_target(YouTubeProxyTarget {
-      upstream_url: direct_url,
-      user_agent,
-      referer,
+      upstream_url: video_url,
+      user_agent: v_ua,
+      referer: v_ref,
       mime_type: mime_type.clone(),
       created_at: Instant::now(),
     })?;
+
+    let (audio_proxy_url, audio_mime_type) = if let Some(audio_fmt) = audio_fmt_opt {
+      let audio_url = audio_fmt
+        .get("url")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|u| !u.is_empty())
+        .ok_or_else(|| "Selected YouTube audio format was missing its stream URL.".to_string())?;
+      let (a_ua, a_ref) = extract_format_headers(audio_fmt, &info);
+      let a_ext = audio_fmt.get("ext").and_then(|v| v.as_str()).unwrap_or("m4a");
+      let a_mime = mime_for_audio_ext(a_ext);
+      let a_proxy = register_proxy_target(YouTubeProxyTarget {
+        upstream_url: audio_url,
+        user_agent: a_ua,
+        referer: a_ref,
+        mime_type: a_mime.clone(),
+        created_at: Instant::now(),
+      })?;
+      (Some(a_proxy), Some(a_mime))
+    } else {
+      (None, None)
+    };
 
     let title = info
       .get("title")
@@ -1041,15 +1339,20 @@ pub async fn yt_resolve_stream(
       .filter(|d| d.is_finite() && *d >= 0.0)
       .unwrap_or(0.0);
     let thumbnail_url = pick_thumbnail(&info, &clean_id);
-    let width = info
+    let width = video_fmt
       .get("width")
+      .or_else(|| info.get("width"))
       .and_then(|v| v.as_u64())
       .map(|n| n as u32);
-    let height = info
+    let height = video_fmt
       .get("height")
+      .or_else(|| info.get("height"))
       .and_then(|v| v.as_u64())
       .map(|n| n as u32);
-    let fps = info.get("fps").and_then(|v| v.as_f64());
+    let fps = video_fmt
+      .get("fps")
+      .or_else(|| info.get("fps"))
+      .and_then(|v| v.as_f64());
 
     let mut chapters = Vec::new();
     if let Some(arr) = info.get("chapters").and_then(|v| v.as_array()) {
@@ -1083,6 +1386,7 @@ pub async fn yt_resolve_stream(
     Ok(YouTubeResolvedStreamPayload {
       video_id: clean_id,
       proxy_url,
+      audio_proxy_url,
       title,
       channel_name,
       duration_sec,
@@ -1091,6 +1395,7 @@ pub async fn yt_resolve_stream(
       height,
       fps,
       mime_type: Some(mime_type),
+      audio_mime_type,
       chapters,
     })
   })
@@ -1258,21 +1563,31 @@ pub async fn yt_cache_video_locally(
       )
     };
 
-    let mut cmd = Command::new(&bin);
-    cmd.args(["--no-playlist", "--no-warnings", "-f", &fmt, "--merge-output-format", "mp4"]);
-    if let Some(ref ff_dir) = ffmpeg_dir {
-      cmd.arg("--ffmpeg-location").arg(ff_dir);
-    }
-    cmd
-      .args(["-o", &part_str, "--", &watch_url])
-      .stdin(Stdio::null())
-      .stdout(Stdio::piped())
-      .stderr(Stdio::piped());
-    apply_no_window_flags_yt(&mut cmd);
+    let run_cache_dl = |extra: &[&str]| {
+      let mut cmd = Command::new(&bin);
+      cmd.args(["--no-playlist", "--no-warnings", "-f", &fmt, "--merge-output-format", "mp4"]);
+      if !extra.is_empty() {
+        cmd.args(extra);
+      }
+      if let Some(ref ff_dir) = ffmpeg_dir {
+        cmd.arg("--ffmpeg-location").arg(ff_dir);
+      }
+      cmd
+        .args(["-o", &part_str, "--", &watch_url])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+      apply_no_window_flags_yt(&mut cmd);
+      cmd.output()
+    };
 
-    let out = cmd
-      .output()
+    let mut out = run_cache_dl(&["--extractor-args", "youtube:player_client=android_vr,web"])
       .map_err(|e| format!("Failed to cache YouTube video: {e}"))?;
+    if !out.status.success() {
+      if let Ok(fallback_out) = run_cache_dl(&[]) {
+        out = fallback_out;
+      }
+    }
     if !out.status.success() {
       let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
       return Err(if stderr.is_empty() {

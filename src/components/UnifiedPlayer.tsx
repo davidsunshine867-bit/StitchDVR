@@ -2631,15 +2631,21 @@ export default function UnifiedPlayer({
           .then((fresh) => {
             if (!fresh || currentVideoIdRef.current !== activeVideo.id) return;
             (activeVideo.file as any).__youtubeProxyUrl = fresh.proxyUrl;
+            (activeVideo.file as any).__youtubeAudioProxyUrl = fresh.audioProxyUrl || null;
+            setExtractedAudioUrl(fresh.audioProxyUrl || null);
             delete el.dataset.corsFallback;
             applyMediaCorsForUrl(el, fresh.proxyUrl);
             el.src = fresh.proxyUrl;
+            el.muted = Boolean(fresh.audioProxyUrl) || volumeRef.current === 0;
             el.load();
             setYtStreamResolving(false);
           })
-          .catch(() => {
+          .catch((err: any) => {
             setYtStreamResolving(false);
-            setYtStreamError("YouTube stream expired or failed to decode. Click Retry or check yt-dlp in Settings.");
+            setYtStreamError(
+              err?.message ||
+                "YouTube stream expired or failed to decode. Click Retry or check yt-dlp in Settings.",
+            );
           });
         return;
       }
@@ -9520,8 +9526,11 @@ export default function UnifiedPlayer({
     }
 
     const alreadyAttachedProxy = (targetVideo.file as any)?.__youtubeProxyUrl as string | undefined;
+    const alreadyAttachedAudioProxy =
+      ((targetVideo.file as any)?.__youtubeAudioProxyUrl as string | undefined) || null;
     if (alreadyAttachedProxy && ytRetryNonce === 0) {
       setYtStreamResolving(false);
+      setExtractedAudioUrl(alreadyAttachedAudioProxy);
       const el1 = videoRef1.current;
       const el2 = videoRef2.current;
       const matchingEl =
@@ -9544,13 +9553,13 @@ export default function UnifiedPlayer({
         if (cancelled || currentVideoIdRef.current !== targetVideo.id) return;
         setYtStreamResolving(false);
         if (!resolved?.proxyUrl) {
-          setYtStreamError(
-            "Unable to resolve YouTube stream. Verify yt-dlp is installed in Settings → YouTube.",
-          );
+          setYtStreamError("Unable to resolve YouTube stream.");
           return;
         }
 
         (targetVideo.file as any).__youtubeProxyUrl = resolved.proxyUrl;
+        (targetVideo.file as any).__youtubeAudioProxyUrl = resolved.audioProxyUrl || null;
+        setExtractedAudioUrl(resolved.audioProxyUrl || null);
         if (resolved.chapters?.length > 0) {
           targetVideo.youtubeChapters = resolved.chapters;
           setYtChapters(resolved.chapters);
@@ -9578,7 +9587,7 @@ export default function UnifiedPlayer({
           activeEl.preload = "auto";
           activeEl.src = resolved.proxyUrl;
           activeEl.volume = volumeRef.current;
-          activeEl.muted = volumeRef.current === 0;
+          activeEl.muted = Boolean(resolved.audioProxyUrl) || volumeRef.current === 0;
           activeEl.playbackRate = playbackRateRef.current;
           activeEl.load();
           applyResumeIfNeeded(activeEl);
