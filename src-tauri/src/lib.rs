@@ -5303,8 +5303,9 @@ async fn generate_whisper_subtitles(
 }
 
 #[tauri::command]
-fn open_detached_captions_window(app: tauri::AppHandle) -> Result<(), String> {
+async fn open_detached_captions_window(app: tauri::AppHandle) -> Result<(), String> {
   if let Some(existing) = app.get_webview_window("detached-captions") {
+    let _ = existing.unminimize();
     let _ = existing.show();
     let _ = existing.set_focus();
     return Ok(());
@@ -5315,11 +5316,25 @@ fn open_detached_captions_window(app: tauri::AppHandle) -> Result<(), String> {
     tauri::WebviewUrl::App("index.html?detachedCaptions=1".into()),
   )
   .title("Closed Captions — StitchDVR")
-  .inner_size(480.0, 340.0)
+  .inner_size(520.0, 420.0)
   .min_inner_size(280.0, 180.0)
-  .always_on_top(true)
+  .resizable(true)
+  .always_on_top(false)
   .build()
   .map_err(|e| format!("Failed to open detached captions window: {e}"))?;
+  Ok(())
+}
+
+#[tauri::command]
+async fn set_detached_captions_always_on_top(
+  app: tauri::AppHandle,
+  always_on_top: bool,
+) -> Result<(), String> {
+  if let Some(win) = app.get_webview_window("detached-captions") {
+    win
+      .set_always_on_top(always_on_top)
+      .map_err(|e| format!("Failed to update always-on-top: {e}"))?;
+  }
   Ok(())
 }
 
@@ -5938,7 +5953,8 @@ pub fn run() {
       extract_embedded_audio_track,
       probe_and_extract_embedded_subtitles,
       generate_whisper_subtitles,
-      open_detached_captions_window
+      open_detached_captions_window,
+      set_detached_captions_always_on_top
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {
@@ -5970,14 +5986,16 @@ pub fn run() {
           _ => {}
         }
       }
-      if let tauri::WindowEvent::CloseRequested { .. } = event {
-        win_kiosk_lock::force_release_guard();
-        ACTIVE_LIQUIDFLOW_JOB_GEN.fetch_add(1, Ordering::SeqCst);
-        ACTIVE_RIFE_EXPORT_GEN.fetch_add(1, Ordering::SeqCst);
-        if has_any_active_cache_job() {
-          std::thread::sleep(Duration::from_millis(120));
+      if window.label() == "main" {
+        if let tauri::WindowEvent::CloseRequested { .. } = event {
+          win_kiosk_lock::force_release_guard();
+          ACTIVE_LIQUIDFLOW_JOB_GEN.fetch_add(1, Ordering::SeqCst);
+          ACTIVE_RIFE_EXPORT_GEN.fetch_add(1, Ordering::SeqCst);
+          if has_any_active_cache_job() {
+            std::thread::sleep(Duration::from_millis(120));
+          }
+          cleanup_all_rife_caches_lifecycle(window.app_handle());
         }
-        cleanup_all_rife_caches_lifecycle(window.app_handle());
       }
     })
     .build(tauri::generate_context!())

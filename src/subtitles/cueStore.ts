@@ -9,6 +9,9 @@ import {
 } from "./parsers";
 import type {
   AudioTrackInfo,
+  ChatLogCueRole,
+  ChatLogLineEntry,
+  DetachedCaptionsFullTrackPayload,
   DetachedCaptionsSyncPayload,
   EmbeddedSubtitleMeta,
   SubtitleCue,
@@ -55,7 +58,33 @@ export const DEFAULT_SUBTITLE_STYLE: SubtitleStyleConfig = {
   lineHeight: 1.32,
   maxWidthPct: 82,
   edgeFadeMs: 140,
-  chatMaxLines: 6,
+  chatMaxLines: 4,
+  chatHistoryLines: 2,
+  chatFutureLines: 1,
+  chatBgEnabled: true,
+  chatBgColor: "#09090B",
+  chatBgOpacity: 0.62,
+  chatBorderRadius: 12,
+  chatPaddingX: 14,
+  chatPaddingY: 8,
+  chatLineGapPx: 6,
+  chatBlurEnabled: true,
+  chatFadeOlderHistory: false,
+  chatHistoryColor: "#FB923C",
+  chatHistorySizeScale: 0.86,
+  chatHistoryOpacity: 0.88,
+  chatHistoryFontWeight: 500,
+  chatHistoryItalic: false,
+  chatCurrentColor: "#FFFFFF",
+  chatCurrentSizeScale: 1.0,
+  chatCurrentOpacity: 1.0,
+  chatCurrentFontWeight: 700,
+  chatCurrentItalic: false,
+  chatFutureColor: "#60A5FA",
+  chatFutureSizeScale: 0.86,
+  chatFutureOpacity: 0.85,
+  chatFutureFontWeight: 500,
+  chatFutureItalic: true,
   chatShowTimestamps: true,
   chatShowSpeakers: true,
   chatAutoScroll: true,
@@ -157,6 +186,7 @@ export const DEFAULT_WORKSTATION_SETTINGS: SubtitleWorkstationSettings = {
   showSnapGuides: true,
   subtitleDelayMs: 0,
   audioDelayMs: 0,
+  subtitleDurationScaleBias: 0,
   activeStyle: { ...DEFAULT_SUBTITLE_STYLE },
   activePresetId: "cinema-clean",
   customPresets: [],
@@ -173,6 +203,9 @@ export function loadSubtitleSettings(): SubtitleWorkstationSettings {
       ...parsed,
       subtitleDelayMs: Number.isFinite(parsed.subtitleDelayMs) ? Number(parsed.subtitleDelayMs) : 0,
       audioDelayMs: Number.isFinite(parsed.audioDelayMs) ? Number(parsed.audioDelayMs) : 0,
+      subtitleDurationScaleBias: Number.isFinite(parsed.subtitleDurationScaleBias)
+        ? Math.max(-2, Math.min(2, Number(parsed.subtitleDurationScaleBias)))
+        : 0,
       activeStyle: {
         ...DEFAULT_SUBTITLE_STYLE,
         ...(parsed.activeStyle || {}),
@@ -300,21 +333,142 @@ export function buildCaptionStyleProps(
   return { boxStyle, textStyle };
 }
 
+export function buildChatLogBoxStyle(
+  style: SubtitleStyleConfig,
+  scaleOverride = 1,
+): React.CSSProperties {
+  const scaleClamped = Math.min(1.5, Math.max(0.7, scaleOverride));
+  const bgEnabled = style.chatBgEnabled ?? style.bgEnabled;
+  const bgColor = style.chatBgColor ?? style.bgColor;
+  const bgOpacity = Math.max(0, Math.min(1, style.chatBgOpacity ?? style.bgOpacity));
+  const radius = style.chatBorderRadius ?? style.bgBorderRadius;
+  const padX = Math.round((style.chatPaddingX ?? style.bgPaddingX) * scaleClamped);
+  const padY = Math.round((style.chatPaddingY ?? style.bgPaddingY) * scaleClamped);
+  const blur = style.chatBlurEnabled ?? true;
+
+  return {
+    backgroundColor: bgEnabled && bgOpacity > 0.005 ? hexToRgba(bgColor, bgOpacity) : "transparent",
+    padding: bgEnabled ? `${padY}px ${padX}px` : "2px 4px",
+    borderRadius: `${radius}px`,
+    width: "100%",
+    maxWidth: "100%",
+    gap: `${Math.max(0, Math.round(style.chatLineGapPx ?? 6))}px`,
+    transition:
+      style.edgeFadeMs > 0
+        ? `opacity ${style.edgeFadeMs}ms ease, transform ${style.edgeFadeMs}ms ease, background-color 140ms ease`
+        : "none",
+    backdropFilter:
+      bgEnabled && blur && bgOpacity > 0.08 && bgOpacity < 0.94 ? "blur(6px)" : undefined,
+  };
+}
+
+export function buildChatLogLineStyle(
+  style: SubtitleStyleConfig,
+  role: ChatLogCueRole,
+  scaleOverride = 1,
+  distance = 0,
+): React.CSSProperties {
+  const color =
+    role === "history"
+      ? style.chatHistoryColor ?? "#FB923C"
+      : role === "future"
+        ? style.chatFutureColor ?? "#60A5FA"
+        : style.chatCurrentColor ?? style.textColor ?? "#FFFFFF";
+  const sizeScale =
+    role === "history"
+      ? style.chatHistorySizeScale ?? 0.86
+      : role === "future"
+        ? style.chatFutureSizeScale ?? 0.86
+        : style.chatCurrentSizeScale ?? 1.0;
+  const baseOpacity =
+    role === "history"
+      ? style.chatHistoryOpacity ?? 0.88
+      : role === "future"
+        ? style.chatFutureOpacity ?? 0.85
+        : style.chatCurrentOpacity ?? 1.0;
+  const fontWeight =
+    role === "history"
+      ? style.chatHistoryFontWeight ?? 500
+      : role === "future"
+        ? style.chatFutureFontWeight ?? 500
+        : style.chatCurrentFontWeight ?? 700;
+  const italic =
+    role === "history"
+      ? Boolean(style.chatHistoryItalic)
+      : role === "future"
+        ? Boolean(style.chatFutureItalic)
+        : Boolean(style.chatCurrentItalic ?? style.italic);
+
+  const fadeFactor =
+    role === "history" && style.chatFadeOlderHistory && distance > 0
+      ? Math.max(0.35, 1 - distance * 0.16)
+      : 1;
+  const finalOpacity = Math.max(0.08, Math.min(1, baseOpacity * fadeFactor));
+  const strokeWidth = style.strokeEnabled ? style.strokeWidth : 0;
+  const fontPx = Math.max(9, Math.min(120, style.fontSizePx * scaleOverride * sizeScale));
+
+  return {
+    fontFamily: style.fontFamily,
+    fontSize: `${fontPx.toFixed(1)}px`,
+    fontWeight,
+    fontStyle: italic ? "italic" : "normal",
+    textTransform: style.textTransform,
+    color: hexToRgba(color, finalOpacity),
+    lineHeight: style.lineHeight,
+    textShadow: buildCaptionTextShadow(style),
+    WebkitTextStroke:
+      strokeWidth > 0 ? `${strokeWidth.toFixed(2)}px ${style.strokeColor}` : undefined,
+    paintOrder: strokeWidth > 0 ? ("stroke fill" as any) : undefined,
+    whiteSpace: "pre-wrap",
+    overflowWrap: "anywhere",
+    transition:
+      style.edgeFadeMs > 0
+        ? `opacity ${style.edgeFadeMs}ms ease, color ${style.edgeFadeMs}ms ease, font-size ${style.edgeFadeMs}ms ease`
+        : "none",
+  };
+}
+
+/**
+ * Converts a user-facing bias (-2..+2) into a cue duration multiplier:
+ *   -2 -> 0.5x duration (disappears twice as fast)
+ *    0 -> 1.0x duration (normal)
+ *   +2 -> 2.0x duration (stays twice as long / disappears in twice the time)
+ */
+export function durationBiasToMultiplier(bias: number): number {
+  const clamped = Math.max(-2, Math.min(2, Number.isFinite(bias) ? bias : 0));
+  if (clamped === 0) return 1;
+  if (clamped > 0) return 1 + clamped * 0.5;
+  return 1 / (1 + Math.abs(clamped) * 0.5);
+}
+
+export function formatDurationBiasLabel(bias: number): string {
+  const clamped = Math.max(-2, Math.min(2, Number.isFinite(bias) ? bias : 0));
+  if (Math.abs(clamped) < 0.01) return "Normal (1.0x)";
+  const mult = durationBiasToMultiplier(clamped);
+  const sign = clamped > 0 ? `+${clamped.toFixed(1)}x` : `${clamped.toFixed(1)}x`;
+  return clamped > 0
+    ? `${sign} (${mult.toFixed(2)}x time)`
+    : `${sign} (${(1 / mult).toFixed(2)}x faster)`;
+}
+
 export function getEffectiveCueEndSec(
   cues: SubtitleCue[],
   cueIndex: number,
   holdMode: SubtitleHoldMode,
+  durationSpeedBias = 0,
 ): number {
   const cue = cues[cueIndex];
   if (!cue) return 0;
   const dur = Math.max(0.15, cue.endSec - cue.startSec);
-  if (holdMode === "off") return cue.endSec;
-  if (holdMode === "1.5x") return cue.startSec + dur * 1.5;
-  if (holdMode === "2.0x") return cue.startSec + dur * 2.0;
-  if (holdMode === "3.0x") return cue.startSec + dur * 3.0;
-  // "until-next" holds cue on screen until the next cue starts (capped at +60s)
-  const next = cues[cueIndex + 1];
-  return next ? Math.max(cue.endSec, next.startSec) : cue.endSec + 60;
+  if (holdMode === "until-next") {
+    // "until-next" holds cue on screen until the next cue starts (capped at +60s)
+    const next = cues[cueIndex + 1];
+    return next ? Math.max(cue.endSec, next.startSec) : cue.endSec + 60;
+  }
+  const holdMult =
+    holdMode === "1.5x" ? 1.5 : holdMode === "2.0x" ? 2.0 : holdMode === "3.0x" ? 3.0 : 1.0;
+  const biasMult = durationBiasToMultiplier(durationSpeedBias);
+  return cue.startSec + Math.max(0.12, dur * holdMult * biasMult);
 }
 
 /** O(log N) binary search for latest cue whose startSec <= mediaTimeSec */
@@ -339,6 +493,7 @@ export function getActiveCuesForTime(
   mediaTimeSec: number,
   holdMode: SubtitleHoldMode,
   displayMode: SubtitleDisplayMode,
+  durationSpeedBias = 0,
 ): SubtitleCue[] {
   if (!cues || cues.length === 0) return [];
   const lastIdx = findLastCueAtOrBefore(cues, mediaTimeSec);
@@ -348,7 +503,7 @@ export function getActiveCuesForTime(
   // Scan backward up to 8 cues to capture overlapping/held cues cleanly in O(1)
   const minIdx = Math.max(0, lastIdx - 8);
   for (let i = minIdx; i <= lastIdx; i++) {
-    const effEnd = getEffectiveCueEndSec(cues, i, holdMode);
+    const effEnd = getEffectiveCueEndSec(cues, i, holdMode, durationSpeedBias);
     if (mediaTimeSec >= cues[i].startSec && mediaTimeSec <= effEnd) {
       active.push(cues[i]);
     } else if (holdMode === "until-next" && displayMode === "chatlog") {
@@ -369,6 +524,66 @@ export function getChatLogCuesForTime(
   const count = Math.max(1, Math.min(20, Math.round(maxLines || 6)));
   const startIdx = Math.max(0, lastIdx - count + 1);
   return cues.slice(startIdx, lastIdx + 1);
+}
+
+/**
+ * Returns structured Chat Log lines grouped into:
+ *   - historyLines (past cues above current)
+ *   - 1 current line (cue at or most recently before mediaTimeSec)
+ *   - futureLines (upcoming cues below current)
+ */
+export function getChatLogEntriesForTime(
+  cues: SubtitleCue[],
+  mediaTimeSec: number,
+  historyLines: number,
+  futureLines: number,
+): ChatLogLineEntry[] {
+  if (!cues || cues.length === 0) return [];
+  const histCount = Math.max(0, Math.min(12, Math.round(historyLines ?? 2)));
+  const futCount = Math.max(0, Math.min(12, Math.round(futureLines ?? 1)));
+  const lastIdx = findLastCueAtOrBefore(cues, mediaTimeSec);
+  const out: ChatLogLineEntry[] = [];
+
+  if (lastIdx < 0) {
+    // Before the first subtitle cue: preview upcoming future lines
+    const end = Math.min(cues.length, futCount);
+    for (let i = 0; i < end; i++) {
+      out.push({ cue: cues[i], role: "future", distance: i });
+    }
+    return out;
+  }
+
+  // History lines (oldest first, top to bottom)
+  const histStart = Math.max(0, lastIdx - histCount);
+  for (let i = histStart; i < lastIdx; i++) {
+    out.push({ cue: cues[i], role: "history", distance: lastIdx - 1 - i });
+  }
+
+  // Always 1 current line slot
+  out.push({ cue: cues[lastIdx], role: "current", distance: 0 });
+
+  // Future lines (closest upcoming first)
+  const futEnd = Math.min(cues.length, lastIdx + 1 + futCount);
+  for (let i = lastIdx + 1; i < futEnd; i++) {
+    out.push({ cue: cues[i], role: "future", distance: i - (lastIdx + 1) });
+  }
+
+  return out;
+}
+
+/** Returns a lightweight slice of cues around the current playhead for BroadcastChannel ticks. */
+export function getNearbyCuesWindow(
+  cues: SubtitleCue[],
+  mediaTimeSec: number,
+  before = 15,
+  after = 15,
+): SubtitleCue[] {
+  if (!cues || cues.length === 0) return [];
+  const lastIdx = findLastCueAtOrBefore(cues, mediaTimeSec);
+  const pivot = lastIdx < 0 ? 0 : lastIdx;
+  const start = Math.max(0, pivot - before);
+  const end = Math.min(cues.length, pivot + 1 + after);
+  return cues.slice(start, end);
 }
 
 // ---------- Local-Only Tauri Desktop Discovery & Extraction ----------
@@ -674,10 +889,20 @@ export async function generateLocalWhisperTrack(
   }
 }
 
-export async function openTauriDetachedCaptionsWindow(): Promise<boolean> {
-  if (!isTauriEnvironment()) return false;
+export async function openTauriDetachedCaptionsWindow(): Promise<{ ok: boolean; error?: string }> {
+  if (!isTauriEnvironment()) return { ok: false, error: "Not running in desktop app." };
   try {
     await invokeTauriCommand("open_detached_captions_window");
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || String(err) || "Failed to open captions window." };
+  }
+}
+
+export async function setTauriDetachedCaptionsAlwaysOnTop(alwaysOnTop: boolean): Promise<boolean> {
+  if (!isTauriEnvironment()) return false;
+  try {
+    await invokeTauriCommand("set_detached_captions_always_on_top", { alwaysOnTop });
     return true;
   } catch {
     return false;
@@ -706,14 +931,38 @@ export function broadcastCaptionsSync(payload: DetachedCaptionsSyncPayload): voi
   }
 }
 
+export function broadcastCaptionsFullTrack(payload: DetachedCaptionsFullTrackPayload): void {
+  try {
+    getSyncChannel()?.postMessage(payload);
+  } catch {
+    // ignore clone/channel errors
+  }
+}
+
+export function requestCaptionsSync(): void {
+  try {
+    getSyncChannel()?.postMessage({ type: "captions-request-sync" });
+  } catch {
+    // ignore
+  }
+}
+
 export function subscribeCaptionsSync(
   handler: (payload: DetachedCaptionsSyncPayload) => void,
+  onFullTrack?: (payload: DetachedCaptionsFullTrackPayload) => void,
+  onRequestSync?: () => void,
 ): () => void {
   const ch = getSyncChannel();
   if (!ch) return () => {};
   const onMsg = (ev: MessageEvent) => {
-    if (ev.data && ev.data.type === "captions-sync") {
-      handler(ev.data as DetachedCaptionsSyncPayload);
+    const data = ev.data;
+    if (!data || typeof data !== "object") return;
+    if (data.type === "captions-sync") {
+      handler(data as DetachedCaptionsSyncPayload);
+    } else if (data.type === "captions-full-track" && onFullTrack) {
+      onFullTrack(data as DetachedCaptionsFullTrackPayload);
+    } else if (data.type === "captions-request-sync" && onRequestSync) {
+      onRequestSync();
     }
   };
   ch.addEventListener("message", onMsg);

@@ -85,6 +85,32 @@ export interface SubtitleStyleConfig {
   maxWidthPct: number;
   edgeFadeMs: number;
   chatMaxLines: number;
+  chatHistoryLines: number;
+  chatFutureLines: number;
+  chatBgEnabled: boolean;
+  chatBgColor: string;
+  chatBgOpacity: number;
+  chatBorderRadius: number;
+  chatPaddingX: number;
+  chatPaddingY: number;
+  chatLineGapPx: number;
+  chatBlurEnabled: boolean;
+  chatFadeOlderHistory: boolean;
+  chatHistoryColor: string;
+  chatHistorySizeScale: number;
+  chatHistoryOpacity: number;
+  chatHistoryFontWeight: number;
+  chatHistoryItalic: boolean;
+  chatCurrentColor: string;
+  chatCurrentSizeScale: number;
+  chatCurrentOpacity: number;
+  chatCurrentFontWeight: number;
+  chatCurrentItalic: boolean;
+  chatFutureColor: string;
+  chatFutureSizeScale: number;
+  chatFutureOpacity: number;
+  chatFutureFontWeight: number;
+  chatFutureItalic: boolean;
   chatShowTimestamps: boolean;
   chatShowSpeakers: boolean;
   chatAutoScroll: boolean;
@@ -98,12 +124,16 @@ export interface SubtitleStylePreset {
 }
 
 export interface SubtitlePositionOverride {
-  /** Percentage of stage width for box center (5..95) */
+  /** Percentage of stage width for box horizontal anchor (0..100) */
   xPct: number;
-  /** Percentage of stage height for box anchor (5..95) */
+  /** Percentage of stage height for box top edge (when anchorMode === "edge") or legacy anchor (0..100) */
   yPct: number;
   /** Wheel-adjusted font scale multiplier (0.5..3.0) */
   scale: number;
+  /** Optional user-resized box width percentage of stage width (16..98) */
+  widthPct?: number;
+  /** "edge" stores exact top edge yPct (0..100) so dragging to the top never jumps across 35%/65% */
+  anchorMode?: "edge";
 }
 
 export interface AudioTrackInfo {
@@ -151,10 +181,21 @@ export interface SubtitleWorkstationSettings {
   subtitleDelayMs: number;
   /** Shift extracted companion audio timing in milliseconds */
   audioDelayMs: number;
+  /** Adjust how fast captions disappear (-2x = twice as fast / 0.5x time, 0 = normal, +2x = twice as long / 2.0x time) */
+  subtitleDurationScaleBias: number;
   activeStyle: SubtitleStyleConfig;
   activePresetId: string | null;
   customPresets: SubtitleStylePreset[];
   positionOverrides: Record<string, SubtitlePositionOverride>;
+}
+
+export type ChatLogCueRole = "history" | "current" | "future";
+
+export interface ChatLogLineEntry {
+  cue: SubtitleCue;
+  role: ChatLogCueRole;
+  /** 0 = closest line to current (most recent history / next upcoming future) */
+  distance: number;
 }
 
 export interface DetachedCaptionsSyncPayload {
@@ -162,15 +203,30 @@ export interface DetachedCaptionsSyncPayload {
   updatedAt: number;
   mediaName: string;
   mediaId: string | null;
+  trackId?: string | null;
   trackLabel: string | null;
   trackLanguage: string | null;
   isPlaying: boolean;
   mediaTimeSec: number;
   holdMode: SubtitleHoldMode;
   activeCues: SubtitleCue[];
+  /** Lightweight window of nearby cues around playhead (avoids cloning thousands of cues per tick) */
   recentCues: SubtitleCue[];
   allCuesCount: number;
   style: SubtitleStyleConfig;
   showTimestamps: boolean;
   showSpeakers: boolean;
+}
+
+export interface DetachedCaptionsFullTrackPayload {
+  type: "captions-full-track";
+  trackId: string | null;
+  mediaName: string;
+  trackLabel: string | null;
+  trackLanguage: string | null;
+  cues: SubtitleCue[];
+}
+
+export interface DetachedCaptionsRequestSyncPayload {
+  type: "captions-request-sync";
 }

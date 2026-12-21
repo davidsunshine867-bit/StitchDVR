@@ -1,10 +1,12 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   Copy,
   Download,
   ExternalLink,
   Minus,
+  Pin,
+  PinOff,
   Plus,
   Subtitles,
   X,
@@ -13,6 +15,8 @@ import { safeCopyToClipboard } from "../utils";
 import { isTauriEnvironment } from "../tauriWindowUtils";
 import {
   openTauriDetachedCaptionsWindow,
+  requestCaptionsSync,
+  setTauriDetachedCaptionsAlwaysOnTop,
   subscribeCaptionsSync,
 } from "./cueStore";
 import {
@@ -20,7 +24,11 @@ import {
   exportCuesToVtt,
   formatCompactTimestamp,
 } from "./parsers";
-import type { DetachedCaptionsSyncPayload, SubtitleCue } from "./types";
+import type {
+  DetachedCaptionsFullTrackPayload,
+  DetachedCaptionsSyncPayload,
+  SubtitleCue,
+} from "./types";
 
 interface DetachedCaptionsWindowProps {
   isOpen: boolean;
@@ -54,9 +62,13 @@ const CaptionsTranscriptBody: React.FC<{
   trackLanguage: string | null;
   cues: SubtitleCue[];
   activeCueIds: Set<string>;
+  activeCueKey: string;
   fontSizePx: number;
   showTimestamps: boolean;
   showSpeakers: boolean;
+  isPinnedOnTop?: boolean;
+  popOutError?: string | null;
+  onTogglePinOnTop?: () => void;
   onChangeFontSize: (next: number) => void;
   onToggleTimestamps: () => void;
   onToggleSpeakers: () => void;
@@ -69,9 +81,13 @@ const CaptionsTranscriptBody: React.FC<{
   trackLanguage,
   cues,
   activeCueIds,
+  activeCueKey,
   fontSizePx,
   showTimestamps,
   showSpeakers,
+  isPinnedOnTop,
+  popOutError,
+  onTogglePinOnTop,
   onChangeFontSize,
   onToggleTimestamps,
   onToggleSpeakers,
@@ -82,10 +98,16 @@ const CaptionsTranscriptBody: React.FC<{
   const [copied, setCopied] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const activeItemRef = useRef<HTMLDivElement | null>(null);
+  const lastScrolledKeyRef = useRef<string>("");
 
   useEffect(() => {
-    activeItemRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [Array.from(activeCueIds).join(",")]);
+    if (!activeCueKey || activeCueKey === lastScrolledKeyRef.current) return;
+    lastScrolledKeyRef.current = activeCueKey;
+    const raf = window.requestAnimationFrame(() => {
+      activeItemRef.current?.scrollIntoView({ behavior: "auto", block: "center" });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [activeCueKey]);
 
   const handleCopyAll = async () => {
     const text = cues
@@ -122,12 +144,24 @@ const CaptionsTranscriptBody: React.FC<{
           </div>
         </div>
         <div className="flex items-center gap-1 shrink-0">
+          {onTogglePinOnTop && (
+            <button
+              type="button"
+              onClick={onTogglePinOnTop}
+              className={`p-1 rounded-md hover:bg-zinc-800 cursor-pointer ${
+                isPinnedOnTop ? "text-cyan-300 bg-cyan-950/50" : "text-zinc-400 hover:text-zinc-100"
+              }`}
+              title={isPinnedOnTop ? "Unpin always on top" : "Pin window always on top"}
+            >
+              {isPinnedOnTop ? <Pin className="w-3.5 h-3.5" /> : <PinOff className="w-3.5 h-3.5" />}
+            </button>
+          )}
           {onPopOutOsWindow && (
             <button
               type="button"
               onClick={onPopOutOsWindow}
               className="p-1 rounded-md text-zinc-400 hover:text-cyan-300 hover:bg-zinc-800 cursor-pointer"
-              title="Pop out separate OS window"
+              title="Pop out separate OS window (move to another monitor)"
             >
               <ExternalLink className="w-3.5 h-3.5" />
             </button>
@@ -144,6 +178,12 @@ const CaptionsTranscriptBody: React.FC<{
           )}
         </div>
       </div>
+
+      {popOutError && (
+        <div className="px-3 py-1.5 bg-red-950/70 border-b border-red-800/70 text-[10px] font-mono text-red-200 shrink-0">
+          {popOutError}
+        </div>
+      )}
 
       {/* Controls Bar */}
       <div className="flex flex-wrap items-center justify-between gap-1.5 px-3 py-1.5 border-b border-zinc-800/80 bg-zinc-950 shrink-0 select-none text-[10px] font-mono">
@@ -276,6 +316,8 @@ export const DetachedCaptionsWindow: React.FC<DetachedCaptionsWindowProps> = ({
   const [fontSizePx, setFontSizePx] = useState(18);
   const [showTimestamps, setShowTimestamps] = useState(defaultShowTimestamps);
   const [showSpeakers, setShowSpeakers] = useState(defaultShowSpeakers);
+  const [popOutError, setPopOutError] = useState<string | null>(null);
+  const [isPoppingOut, setIsPoppingOut] = useState(false);
   const [rect, setRect] = useState({ x: 32, y: 80, w: 420, h: 320 });
   const dragRef = useRef<{ active: boolean; mode: "move" | "resize"; sx: number; sy: number; ox: number; oy: number; ow: number; oh: number }>({
     active: false,
@@ -288,9 +330,15 @@ export const DetachedCaptionsWindow: React.FC<DetachedCaptionsWindowProps> = ({
     oh: 320,
   });
 
+  const activeCueKey = useMemo(
+    () => Array.from(activeCueIds).join(","),
+    [activeCueIds],
+  );
+
   if (!isOpen) return null;
 
   const startDrag = (mode: "move" | "resize") => (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
     dragRef.current = {
@@ -306,6 +354,10 @@ export const DetachedCaptionsWindow: React.FC<DetachedCaptionsWindowProps> = ({
     const onMove = (ev: PointerEvent) => {
       const d = dragRef.current;
       if (!d.active) return;
+      if (ev.pointerType === "mouse" && (ev.buttons & 1) === 0) {
+        onUp();
+        return;
+      }
       if (d.mode === "move") {
         setRect((prev) => ({
           ...prev,
@@ -322,17 +374,31 @@ export const DetachedCaptionsWindow: React.FC<DetachedCaptionsWindowProps> = ({
     };
     const onUp = () => {
       dragRef.current.active = false;
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointermove", onMove, true);
+      window.removeEventListener("pointerup", onUp, true);
+      window.removeEventListener("mouseup", onUp, true);
+      window.removeEventListener("blur", onUp);
     };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointermove", onMove, true);
+    window.addEventListener("pointerup", onUp, true);
+    window.addEventListener("mouseup", onUp, true);
+    window.addEventListener("blur", onUp);
   };
 
   const handlePopOutOsWindow = async () => {
+    if (isPoppingOut) return;
+    setPopOutError(null);
     if (isTauriEnvironment()) {
-      const ok = await openTauriDetachedCaptionsWindow();
-      if (ok) return;
+      setIsPoppingOut(true);
+      try {
+        const res = await openTauriDetachedCaptionsWindow();
+        if (!res.ok) {
+          setPopOutError(res.error || "Could not open separate captions window.");
+        }
+      } finally {
+        setIsPoppingOut(false);
+      }
+      return;
     }
     // Graceful Document Picture-in-Picture fallback in Chromium/Edge browsers (no popup blockers)
     const docPip = (window as any).documentPictureInPicture;
@@ -363,13 +429,16 @@ export const DetachedCaptionsWindow: React.FC<DetachedCaptionsWindowProps> = ({
         });
         pipWin.addEventListener("pagehide", () => unsub());
       } catch {
-        // Keep in-app detached portal open
+        setPopOutError("Browser Document Picture-in-Picture is unavailable here.");
       }
+    } else {
+      setPopOutError("Separate OS window requires the desktop app or a browser with Document PiP.");
     }
   };
 
   return (
     <div
+      data-cc-interactive="true"
       className="fixed z-[150] rounded-2xl border border-zinc-700/90 shadow-[0_24px_60px_rgba(0,0,0,0.85)] overflow-hidden"
       style={{
         left: `${rect.x}px`,
@@ -387,9 +456,11 @@ export const DetachedCaptionsWindow: React.FC<DetachedCaptionsWindowProps> = ({
         trackLanguage={trackLanguage}
         cues={cues}
         activeCueIds={activeCueIds}
+        activeCueKey={activeCueKey}
         fontSizePx={fontSizePx}
         showTimestamps={showTimestamps}
         showSpeakers={showSpeakers}
+        popOutError={popOutError}
         onChangeFontSize={setFontSizePx}
         onToggleTimestamps={() => setShowTimestamps((v) => !v)}
         onToggleSpeakers={() => setShowSpeakers((v) => !v)}
@@ -412,30 +483,66 @@ export const DetachedCaptionsWindow: React.FC<DetachedCaptionsWindowProps> = ({
 /** Standalone route view used when Tauri opens `index.html?detachedCaptions=1` */
 export const DetachedCaptionsStandaloneView: React.FC = () => {
   const [payload, setPayload] = useState<DetachedCaptionsSyncPayload | null>(null);
+  const [fullTrack, setFullTrack] = useState<DetachedCaptionsFullTrackPayload | null>(null);
   const [fontSizePx, setFontSizePx] = useState(20);
   const [showTimestamps, setShowTimestamps] = useState(true);
   const [showSpeakers, setShowSpeakers] = useState(true);
+  const [isPinnedOnTop, setIsPinnedOnTop] = useState(false);
 
   useEffect(() => {
-    return subscribeCaptionsSync((data) => {
-      setPayload(data);
-    });
+    const unsub = subscribeCaptionsSync(
+      (data) => {
+        setPayload(data);
+      },
+      (track) => {
+        setFullTrack(track);
+      },
+    );
+    // Ask main window to push the active full track once (and retry shortly in case window finished booting first)
+    requestCaptionsSync();
+    const retryTimer = window.setTimeout(() => requestCaptionsSync(), 600);
+    return () => {
+      window.clearTimeout(retryTimer);
+      unsub();
+    };
   }, []);
 
-  const activeIds = new Set((payload?.activeCues || []).map((c) => c.id));
-  const list = payload?.recentCues?.length ? payload.recentCues : payload?.activeCues || [];
+  const activeIds = useMemo(
+    () => new Set((payload?.activeCues || []).map((c) => c.id)),
+    [payload?.activeCues],
+  );
+  const activeCueKey = useMemo(
+    () => (payload?.activeCues || []).map((c) => c.id).join(","),
+    [payload?.activeCues],
+  );
+
+  const list =
+    fullTrack && fullTrack.trackId === payload?.trackId && fullTrack.cues.length > 0
+      ? fullTrack.cues
+      : payload?.recentCues?.length
+        ? payload.recentCues
+        : payload?.activeCues || [];
+
+  const handleTogglePin = async () => {
+    const next = !isPinnedOnTop;
+    const ok = await setTauriDetachedCaptionsAlwaysOnTop(next);
+    if (ok) setIsPinnedOnTop(next);
+  };
 
   return (
     <div className="w-screen h-screen bg-zinc-950 overflow-hidden">
       <CaptionsTranscriptBody
-        mediaName={payload?.mediaName || "StitchDVR Player"}
-        trackLabel={payload?.trackLabel || null}
-        trackLanguage={payload?.trackLanguage || null}
+        mediaName={payload?.mediaName || fullTrack?.mediaName || "StitchDVR Player"}
+        trackLabel={payload?.trackLabel || fullTrack?.trackLabel || null}
+        trackLanguage={payload?.trackLanguage || fullTrack?.trackLanguage || null}
         cues={list}
         activeCueIds={activeIds}
+        activeCueKey={activeCueKey}
         fontSizePx={fontSizePx}
         showTimestamps={showTimestamps}
         showSpeakers={showSpeakers}
+        isPinnedOnTop={isTauriEnvironment() ? isPinnedOnTop : undefined}
+        onTogglePinOnTop={isTauriEnvironment() ? handleTogglePin : undefined}
         onChangeFontSize={setFontSizePx}
         onToggleTimestamps={() => setShowTimestamps((v) => !v)}
         onToggleSpeakers={() => setShowSpeakers((v) => !v)}
