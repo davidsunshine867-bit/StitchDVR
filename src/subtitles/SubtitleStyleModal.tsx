@@ -1,11 +1,15 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { BookmarkPlus, Palette, RotateCcw, Trash2, X } from "lucide-react";
 import {
   BUILT_IN_STYLE_PRESETS,
   DEFAULT_SUBTITLE_STYLE,
   buildCaptionStyleProps,
+  buildChatLogBoxStyle,
+  buildChatLogLineStyle,
 } from "./cueStore";
 import type {
+  ChatLogCueRole,
+  SubtitleDisplayMode,
   SubtitleStyleConfig,
   SubtitleStylePreset,
   SubtitleTextTransform,
@@ -15,6 +19,7 @@ interface SubtitleStyleModalProps {
   isOpen: boolean;
   onClose: () => void;
   style: SubtitleStyleConfig;
+  displayMode?: SubtitleDisplayMode;
   activePresetId: string | null;
   customPresets: SubtitleStylePreset[];
   onChangeStyle: (next: SubtitleStyleConfig, presetId?: string | null) => void;
@@ -37,6 +42,7 @@ export const SubtitleStyleModal: React.FC<SubtitleStyleModalProps> = ({
   isOpen,
   onClose,
   style,
+  displayMode = "overlay",
   activePresetId,
   customPresets,
   onChangeStyle,
@@ -44,11 +50,20 @@ export const SubtitleStyleModal: React.FC<SubtitleStyleModalProps> = ({
   onDeletePreset,
 }) => {
   const [previewBg, setPreviewBg] = useState<PreviewBgMode>("motion");
+  const [previewMode, setPreviewMode] = useState<"overlay" | "chatlog">(
+    displayMode === "chatlog" ? "chatlog" : "overlay",
+  );
   const [presetName, setPresetName] = useState("");
   const [previewSpeaker, setPreviewSpeaker] = useState("HOST");
   const [previewText, setPreviewText] = useState(
     "This is your live WYSIWYG closed caption preview.\nAdjust thickness, glow, shadow, and corner radius.",
   );
+
+  useEffect(() => {
+    if (isOpen) {
+      setPreviewMode(displayMode === "chatlog" ? "chatlog" : "overlay");
+    }
+  }, [isOpen, displayMode]);
 
   if (!isOpen) return null;
 
@@ -58,6 +73,10 @@ export const SubtitleStyleModal: React.FC<SubtitleStyleModalProps> = ({
 
   const allPresets = [...BUILT_IN_STYLE_PRESETS, ...customPresets];
   const { boxStyle, textStyle } = buildCaptionStyleProps(style, 1);
+  const chatBoxStyle = buildChatLogBoxStyle(style, 1);
+  const histCount = Math.max(0, Math.min(10, Math.round(style.chatHistoryLines ?? 2)));
+  const futCount = Math.max(0, Math.min(10, Math.round(style.chatFutureLines ?? 1)));
+  const totalChatLines = histCount + 1 + futCount;
 
   const previewBgClass: Record<PreviewBgMode, string> = {
     dark: "bg-gradient-to-br from-zinc-950 via-zinc-900 to-black",
@@ -111,9 +130,27 @@ export const SubtitleStyleModal: React.FC<SubtitleStyleModalProps> = ({
         {/* Live Exact Preview Stage */}
         <div className="px-5 pt-4 pb-3 border-b border-zinc-800 shrink-0 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
-              Live Exact Preview Stage
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                Live Exact Preview Stage
+              </span>
+              <div className="flex items-center gap-1 ml-1">
+                {(["overlay", "chatlog"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setPreviewMode(m)}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-mono border cursor-pointer ${
+                      previewMode === m
+                        ? "bg-cyan-950/60 border-cyan-500/70 text-cyan-200"
+                        : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {m === "overlay" ? "Overlay" : "Chat Log"}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="flex items-center gap-1">
               {(["dark", "light", "motion", "split"] as PreviewBgMode[]).map((bg) => (
                 <button
@@ -133,21 +170,86 @@ export const SubtitleStyleModal: React.FC<SubtitleStyleModalProps> = ({
           </div>
 
           <div
-            className={`relative h-[165px] w-full rounded-xl overflow-hidden border border-zinc-800 flex items-end justify-center p-5 ${previewBgClass[previewBg]}`}
+            className={`relative min-h-[165px] max-h-[210px] w-full rounded-xl overflow-hidden border border-zinc-800 flex items-end justify-center p-4 ${previewBgClass[previewBg]}`}
           >
             {previewBg === "motion" && (
               <div className="absolute inset-0 opacity-30 bg-[repeating-linear-gradient(120deg,transparent_0px,transparent_22px,rgba(255,255,255,0.22)_22px,rgba(255,255,255,0.22)_26px)] animate-pulse pointer-events-none" />
             )}
-            <div className="relative z-10 text-center" style={boxStyle}>
-              <div style={textStyle}>
-                {previewSpeaker.trim() && (
-                  <span className="font-bold text-amber-300 mr-1.5">
-                    {previewSpeaker.trim()}:
-                  </span>
-                )}
-                <span>{previewText}</span>
+            {previewMode === "chatlog" ? (
+              <div className="relative z-10 w-[82%] max-h-[180px] overflow-y-auto flex flex-col" style={chatBoxStyle}>
+                {Array.from({ length: Math.min(4, histCount) }).map((_, idx, arr) => {
+                  const dist = arr.length - 1 - idx;
+                  const sample = [
+                    "Earlier line from the scene...",
+                    "Remember what we talked about?",
+                    "Let's keep moving before sunset.",
+                    "They should be right around the corner.",
+                  ][idx % 4];
+                  return (
+                    <div key={`h-${idx}`} className="flex items-baseline gap-2">
+                      {style.chatShowTimestamps && (
+                        <span className="text-[11px] font-mono text-amber-300/75 shrink-0 tabular-nums">
+                          [0:0{idx + 1}]
+                        </span>
+                      )}
+                      <div style={buildChatLogLineStyle(style, "history", 1, dist)}>
+                        {style.chatShowSpeakers && previewSpeaker.trim() && (
+                          <span className="font-bold mr-1.5 opacity-90">{previewSpeaker.trim()}:</span>
+                        )}
+                        <span>{sample}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+                <div className="flex items-baseline gap-2">
+                  {style.chatShowTimestamps && (
+                    <span className="text-[11px] font-mono text-cyan-300/95 shrink-0 tabular-nums">
+                      [0:0{Math.min(4, histCount) + 1}]
+                    </span>
+                  )}
+                  <div style={buildChatLogLineStyle(style, "current", 1, 0)}>
+                    {style.chatShowSpeakers && previewSpeaker.trim() && (
+                      <span className="font-bold mr-1.5 opacity-90">{previewSpeaker.trim()}:</span>
+                    )}
+                    <span>Current active line playing right now.</span>
+                  </div>
+                </div>
+                {Array.from({ length: Math.min(4, futCount) }).map((_, idx) => {
+                  const sample = [
+                    "Upcoming subtitle line coming next...",
+                    "And another line right after that.",
+                    "Watch how all lines scroll smoothly.",
+                    "Ready whenever the speaker begins.",
+                  ][idx % 4];
+                  return (
+                    <div key={`f-${idx}`} className="flex items-baseline gap-2">
+                      {style.chatShowTimestamps && (
+                        <span className="text-[11px] font-mono text-sky-300/75 shrink-0 tabular-nums">
+                          [0:0{Math.min(4, histCount) + 2 + idx}]
+                        </span>
+                      )}
+                      <div style={buildChatLogLineStyle(style, "future", 1, idx)}>
+                        {style.chatShowSpeakers && previewSpeaker.trim() && (
+                          <span className="font-bold mr-1.5 opacity-90">{previewSpeaker.trim()}:</span>
+                        )}
+                        <span>{sample}</span>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-            </div>
+            ) : (
+              <div className="relative z-10 text-center" style={boxStyle}>
+                <div style={textStyle}>
+                  {previewSpeaker.trim() && (
+                    <span className="font-bold text-amber-300 mr-1.5">
+                      {previewSpeaker.trim()}:
+                    </span>
+                  )}
+                  <span>{previewText}</span>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Presets Bar */}
@@ -497,37 +599,6 @@ export const SubtitleStyleModal: React.FC<SubtitleStyleModalProps> = ({
               />
             </div>
 
-            <div className="pt-2 border-t border-zinc-800 space-y-2">
-              <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-400">
-                Chat-Log Stacking Mode
-              </div>
-              <SliderField
-                label="Max Visible Lines"
-                value={style.chatMaxLines}
-                min={2}
-                max={14}
-                step={1}
-                onChange={(v) => update({ chatMaxLines: v })}
-              />
-              <div className="flex flex-wrap gap-1.5">
-                <TogglePill
-                  checked={style.chatShowTimestamps}
-                  label="Timestamps"
-                  onChange={(v) => update({ chatShowTimestamps: v })}
-                />
-                <TogglePill
-                  checked={style.chatShowSpeakers}
-                  label="Speakers"
-                  onChange={(v) => update({ chatShowSpeakers: v })}
-                />
-                <TogglePill
-                  checked={style.chatAutoScroll}
-                  label="Auto-Scroll"
-                  onChange={(v) => update({ chatAutoScroll: v })}
-                />
-              </div>
-            </div>
-
             <div className="pt-2 border-t border-zinc-800 space-y-1.5">
               <span className="text-[10px] font-mono uppercase text-zinc-500">
                 Sample Text
@@ -545,6 +616,307 @@ export const SubtitleStyleModal: React.FC<SubtitleStyleModalProps> = ({
                 onChange={(e) => setPreviewText(e.target.value)}
                 className="w-full px-2 py-1 rounded bg-zinc-950 border border-zinc-800 text-[11px] text-zinc-200 resize-none"
               />
+            </div>
+          </div>
+
+          {/* Full-Width Dedicated Chat Log Panel */}
+          <div className="md:col-span-2 lg:col-span-3 p-4 rounded-xl bg-zinc-900/60 border border-cyan-900/50 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-2.5">
+              <div>
+                <div className="text-xs font-mono uppercase tracking-wider text-cyan-300">
+                  Chat Log Mode — History, Current &amp; Future Lines
+                </div>
+                <p className="text-[11px] text-zinc-400">
+                  Customize background transparency, how many past &amp; upcoming lines appear, and individual colors &amp; sizes for each line type
+                </p>
+              </div>
+              <div className="flex items-center gap-2 text-[11px] font-mono">
+                <span className="px-2 py-1 rounded-md bg-zinc-950 border border-cyan-500/40 text-cyan-200 tabular-nums">
+                  {totalChatLines} lines total ({histCount} hist + 1 cur + {futCount} fut)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    update({
+                      chatHistoryLines: 2,
+                      chatFutureLines: 1,
+                      chatMaxLines: 4,
+                      chatHistoryColor: "#FB923C",
+                      chatCurrentColor: "#FFFFFF",
+                      chatFutureColor: "#60A5FA",
+                      chatHistorySizeScale: 0.86,
+                      chatCurrentSizeScale: 1.0,
+                      chatFutureSizeScale: 0.86,
+                    });
+                    setPreviewMode("chatlog");
+                  }}
+                  className="px-2 py-1 rounded-md bg-zinc-950 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 cursor-pointer"
+                  title="Apply 2 orange history + 1 white current + 1 blue future"
+                >
+                  Default 4-Line
+                </button>
+              </div>
+            </div>
+
+            {/* Line Counts & Chat Log Box Appearance */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="p-3 rounded-lg bg-zinc-950/70 border border-zinc-800 space-y-2.5">
+                <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                  Line Counts &amp; Auto-Scroll
+                </div>
+                <SliderField
+                  label="History Lines (above current)"
+                  value={histCount}
+                  min={0}
+                  max={10}
+                  step={1}
+                  onChange={(v) => {
+                    const nextHist = Math.round(v);
+                    update({ chatHistoryLines: nextHist, chatMaxLines: nextHist + 1 + futCount });
+                  }}
+                />
+                <div className="flex items-center justify-between text-[11px] px-0.5 py-0.5">
+                  <span className="text-zinc-300">Current Line</span>
+                  <span className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-[10px] font-mono text-white">
+                    Always 1
+                  </span>
+                </div>
+                <SliderField
+                  label="Future Lines (below current)"
+                  value={futCount}
+                  min={0}
+                  max={10}
+                  step={1}
+                  onChange={(v) => {
+                    const nextFut = Math.round(v);
+                    update({ chatFutureLines: nextFut, chatMaxLines: histCount + 1 + nextFut });
+                  }}
+                />
+                <SliderField
+                  label="Total Lines (quick adjust)"
+                  value={totalChatLines}
+                  min={1}
+                  max={21}
+                  step={1}
+                  onChange={(v) => {
+                    const target = Math.max(1, Math.round(v));
+                    const remaining = target - 1;
+                    // Keep roughly 2:1 history-to-future balance while letting user tweak freely
+                    const nextFut = Math.min(10, Math.floor(remaining / 3));
+                    const nextHist = Math.min(10, remaining - nextFut);
+                    update({
+                      chatHistoryLines: nextHist,
+                      chatFutureLines: nextFut,
+                      chatMaxLines: nextHist + 1 + nextFut,
+                    });
+                  }}
+                />
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  <TogglePill
+                    checked={style.chatShowTimestamps}
+                    label="Timestamps"
+                    onChange={(v) => update({ chatShowTimestamps: v })}
+                  />
+                  <TogglePill
+                    checked={style.chatShowSpeakers}
+                    label="Speakers"
+                    onChange={(v) => update({ chatShowSpeakers: v })}
+                  />
+                  <TogglePill
+                    checked={style.chatAutoScroll}
+                    label="Auto-Scroll"
+                    onChange={(v) => update({ chatAutoScroll: v })}
+                  />
+                  <TogglePill
+                    checked={Boolean(style.chatFadeOlderHistory)}
+                    label="Fade Older"
+                    onChange={(v) => update({ chatFadeOlderHistory: v })}
+                  />
+                </div>
+              </div>
+
+              <div className="p-3 rounded-lg bg-zinc-950/70 border border-zinc-800 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                    Chat Log Background &amp; Box
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <TogglePill
+                      checked={style.chatBgEnabled ?? style.bgEnabled}
+                      label={(style.chatBgEnabled ?? style.bgEnabled) ? "Visible" : "Hidden"}
+                      onChange={(v) => update({ chatBgEnabled: v })}
+                    />
+                    <TogglePill
+                      checked={style.chatBlurEnabled ?? true}
+                      label="Blur"
+                      onChange={(v) => update({ chatBlurEnabled: v })}
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <ColorField
+                    label="Color"
+                    value={style.chatBgColor ?? style.bgColor}
+                    onChange={(v) => update({ chatBgColor: v })}
+                  />
+                  <div className="flex-1">
+                    <SliderField
+                      label="Opacity (0% = fully transparent)"
+                      value={Math.round((style.chatBgOpacity ?? style.bgOpacity) * 100)}
+                      min={0}
+                      max={100}
+                      step={1}
+                      suffix="%"
+                      onChange={(v) => update({ chatBgOpacity: v / 100 })}
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <SliderField
+                    label="Padding X"
+                    value={style.chatPaddingX ?? style.bgPaddingX}
+                    min={0}
+                    max={48}
+                    step={1}
+                    suffix="px"
+                    onChange={(v) => update({ chatPaddingX: v })}
+                  />
+                  <SliderField
+                    label="Padding Y"
+                    value={style.chatPaddingY ?? style.bgPaddingY}
+                    min={0}
+                    max={28}
+                    step={1}
+                    suffix="px"
+                    onChange={(v) => update({ chatPaddingY: v })}
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <SliderField
+                    label="Corner Radius"
+                    value={style.chatBorderRadius ?? style.bgBorderRadius}
+                    min={0}
+                    max={40}
+                    step={1}
+                    suffix="px"
+                    onChange={(v) => update({ chatBorderRadius: v })}
+                  />
+                  <SliderField
+                    label="Gap Between Lines"
+                    value={style.chatLineGapPx ?? 6}
+                    min={0}
+                    max={24}
+                    step={1}
+                    suffix="px"
+                    onChange={(v) => update({ chatLineGapPx: v })}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* 3 Individual Line Role Style Cards */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {(
+                [
+                  {
+                    role: "history" as ChatLogCueRole,
+                    title: "History Lines (Past)",
+                    borderClass: "border-orange-500/40",
+                    titleClass: "text-orange-300",
+                    color: style.chatHistoryColor ?? "#FB923C",
+                    sizeScale: style.chatHistorySizeScale ?? 0.86,
+                    opacity: style.chatHistoryOpacity ?? 0.88,
+                    weight: style.chatHistoryFontWeight ?? 500,
+                    italic: Boolean(style.chatHistoryItalic),
+                    onColor: (v: string) => update({ chatHistoryColor: v }),
+                    onSize: (v: number) => update({ chatHistorySizeScale: v }),
+                    onOpacity: (v: number) => update({ chatHistoryOpacity: v }),
+                    onWeight: (v: number) => update({ chatHistoryFontWeight: v }),
+                    onItalic: (v: boolean) => update({ chatHistoryItalic: v }),
+                  },
+                  {
+                    role: "current" as ChatLogCueRole,
+                    title: "Current Line (Active)",
+                    borderClass: "border-zinc-500/60",
+                    titleClass: "text-white",
+                    color: style.chatCurrentColor ?? "#FFFFFF",
+                    sizeScale: style.chatCurrentSizeScale ?? 1.0,
+                    opacity: style.chatCurrentOpacity ?? 1.0,
+                    weight: style.chatCurrentFontWeight ?? 700,
+                    italic: Boolean(style.chatCurrentItalic),
+                    onColor: (v: string) => update({ chatCurrentColor: v }),
+                    onSize: (v: number) => update({ chatCurrentSizeScale: v }),
+                    onOpacity: (v: number) => update({ chatCurrentOpacity: v }),
+                    onWeight: (v: number) => update({ chatCurrentFontWeight: v }),
+                    onItalic: (v: boolean) => update({ chatCurrentItalic: v }),
+                  },
+                  {
+                    role: "future" as ChatLogCueRole,
+                    title: "Future Lines (Next)",
+                    borderClass: "border-sky-500/40",
+                    titleClass: "text-sky-300",
+                    color: style.chatFutureColor ?? "#60A5FA",
+                    sizeScale: style.chatFutureSizeScale ?? 0.86,
+                    opacity: style.chatFutureOpacity ?? 0.85,
+                    weight: style.chatFutureFontWeight ?? 500,
+                    italic: Boolean(style.chatFutureItalic),
+                    onColor: (v: string) => update({ chatFutureColor: v }),
+                    onSize: (v: number) => update({ chatFutureSizeScale: v }),
+                    onOpacity: (v: number) => update({ chatFutureOpacity: v }),
+                    onWeight: (v: number) => update({ chatFutureFontWeight: v }),
+                    onItalic: (v: boolean) => update({ chatFutureItalic: v }),
+                  },
+                ]
+              ).map((cfg) => (
+                <div
+                  key={cfg.role}
+                  className={`p-3 rounded-lg bg-zinc-950/75 border ${cfg.borderClass} space-y-2.5`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className={`text-[10px] font-mono uppercase tracking-wider font-semibold ${cfg.titleClass}`}>
+                      {cfg.title}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => cfg.onItalic(!cfg.italic)}
+                      className={`px-2 py-0.5 rounded border text-[10px] italic cursor-pointer ${
+                        cfg.italic
+                          ? "bg-purple-950/50 border-purple-500/70 text-purple-200"
+                          : "bg-zinc-900 border-zinc-800 text-zinc-400"
+                      }`}
+                    >
+                      Italic
+                    </button>
+                  </div>
+                  <ColorField label="Line Color" value={cfg.color} onChange={cfg.onColor} />
+                  <SliderField
+                    label="Relative Size"
+                    value={Math.round(cfg.sizeScale * 100)}
+                    min={50}
+                    max={180}
+                    step={2}
+                    suffix="%"
+                    onChange={(v) => cfg.onSize(v / 100)}
+                  />
+                  <SliderField
+                    label="Opacity"
+                    value={Math.round(cfg.opacity * 100)}
+                    min={10}
+                    max={100}
+                    step={1}
+                    suffix="%"
+                    onChange={(v) => cfg.onOpacity(v / 100)}
+                  />
+                  <SliderField
+                    label="Weight / Thickness"
+                    value={cfg.weight}
+                    min={100}
+                    max={900}
+                    step={100}
+                    onChange={cfg.onWeight}
+                  />
+                </div>
+              ))}
             </div>
           </div>
         </div>

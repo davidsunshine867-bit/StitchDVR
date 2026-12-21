@@ -2,6 +2,7 @@ import React, { useRef, useState } from "react";
 import {
   Check,
   ExternalLink,
+  Info,
   Languages,
   Layers,
   Loader2,
@@ -16,7 +17,11 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { formatMpcAudioLabel, formatMpcSubtitleLabel } from "./cueStore";
+import {
+  formatDurationBiasLabel,
+  formatMpcAudioLabel,
+  formatMpcSubtitleLabel,
+} from "./cueStore";
 import type {
   AudioTrackInfo,
   EmbeddedSubtitleMeta,
@@ -37,6 +42,7 @@ interface SubtitlePopoverProps {
   holdMode: SubtitleHoldMode;
   subtitleDelayMs: number;
   audioDelayMs: number;
+  durationSpeedBias?: number;
   audioTracks?: AudioTrackInfo[];
   activeAudioTrackId?: string | null;
   isAudioExtracting?: boolean;
@@ -53,6 +59,7 @@ interface SubtitlePopoverProps {
   onVolumeChange?: (nextVol: number) => void;
   onChangeSubtitleDelayMs: (ms: number) => void;
   onChangeAudioDelayMs: (ms: number) => void;
+  onChangeDurationSpeedBias?: (bias: number) => void;
   onChangeDisplayMode: (mode: SubtitleDisplayMode) => void;
   onChangeHoldMode: (mode: SubtitleHoldMode) => void;
   onImportLocalFiles: (files: FileList) => void;
@@ -93,6 +100,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
   holdMode,
   subtitleDelayMs,
   audioDelayMs,
+  durationSpeedBias = 0,
   audioTracks = [],
   activeAudioTrackId = null,
   isAudioExtracting = false,
@@ -109,6 +117,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
   onVolumeChange,
   onChangeSubtitleDelayMs,
   onChangeAudioDelayMs,
+  onChangeDurationSpeedBias,
   onChangeDisplayMode,
   onChangeHoldMode,
   onImportLocalFiles,
@@ -454,18 +463,53 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
             )}
 
             {/* Quick Timing Delay */}
-            <div className="space-y-1 pt-1 border-t border-zinc-800/70">
+            <div className="space-y-1.5 pt-1.5 border-t border-zinc-800/70">
               <div className="flex items-center justify-between px-1 text-[10px] font-mono">
-                <span className="uppercase tracking-wider text-zinc-400">Subtitle Sync Delay</span>
+                <span
+                  className="group relative inline-flex items-center gap-1 uppercase tracking-wider text-zinc-400 cursor-help"
+                  title="Shifts when subtitles appear relative to the video. i.e. +500 ms makes the text appear 0.5 s later; -500 ms makes the text appear 0.5 s earlier."
+                >
+                  <span>Subtitle Sync Delay</span>
+                  <Info className="w-3 h-3 text-zinc-500 group-hover:text-cyan-400 transition-colors" />
+                  <span className="pointer-events-none hidden group-hover:block absolute left-0 bottom-full mb-1.5 w-72 rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-2 text-[10px] font-sans normal-case tracking-normal text-zinc-200 shadow-2xl z-[300] leading-snug">
+                    Shifts when subtitles appear relative to the video.
+                    <br />
+                    <span className="text-cyan-300">i.e. +500 ms</span> makes the text appear <b>0.5 s later</b>.
+                    <br />
+                    <span className="text-cyan-300">i.e. -500 ms</span> makes the text appear <b>0.5 s earlier</b>.
+                  </span>
+                </span>
                 <span className={subtitleDelayMs !== 0 ? "text-cyan-300 tabular-nums" : "text-zinc-500 tabular-nums"}>
                   {subtitleDelayMs > 0 ? `+${subtitleDelayMs} ms` : `${subtitleDelayMs} ms`}
                 </span>
+              </div>
+              <div className="flex items-center gap-2 px-1">
+                <span className="text-[9px] font-mono text-zinc-500 shrink-0">-5s</span>
+                <input
+                  type="range"
+                  min="-5000"
+                  max="5000"
+                  step="50"
+                  value={Math.max(-5000, Math.min(5000, subtitleDelayMs))}
+                  onChange={(e) => onChangeSubtitleDelayMs(Number(e.target.value))}
+                  aria-label="Subtitle Sync Delay"
+                  title="Drag to shift subtitle timing. i.e. +500 ms makes text appear 0.5 s later; -500 ms makes it appear 0.5 s earlier."
+                  className="flex-1 accent-cyan-400 bg-zinc-800 rounded appearance-none h-1.5 cursor-pointer"
+                />
+                <span className="text-[9px] font-mono text-zinc-500 shrink-0">+5s</span>
               </div>
               <div className="grid grid-cols-5 gap-1 text-[10px] font-mono">
                 {[-500, -100, 0, 100, 500].map((delta) => (
                   <button
                     key={delta}
                     type="button"
+                    title={
+                      delta === 0
+                        ? "Reset subtitle delay to 0 ms (original timing)"
+                        : delta > 0
+                          ? `Delay captions by ${(delta / 1000).toFixed(1)} s (text appears later)`
+                          : `Advance captions by ${(Math.abs(delta) / 1000).toFixed(1)} s (text appears earlier)`
+                    }
                     onClick={() =>
                       onChangeSubtitleDelayMs(delta === 0 ? 0 : Math.max(-30000, Math.min(30000, subtitleDelayMs + delta)))
                     }
@@ -476,6 +520,70 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                 ))}
               </div>
             </div>
+
+            {/* Caption Duration / Disappear Speed (-2x to +2x) */}
+            {onChangeDurationSpeedBias && (
+              <div className="space-y-1.5 pt-1.5 border-t border-zinc-800/70">
+                <div className="flex items-center justify-between px-1 text-[10px] font-mono">
+                  <span
+                    className="group relative inline-flex items-center gap-1 uppercase tracking-wider text-zinc-400 cursor-help"
+                    title="Controls how long captions stay visible before disappearing. i.e. -2x disappears twice as fast (0.5x time); 0 is normal; +2x disappears in twice the time (stays 2x longer)."
+                  >
+                    <span>Disappear Speed</span>
+                    <Info className="w-3 h-3 text-zinc-500 group-hover:text-amber-400 transition-colors" />
+                    <span className="pointer-events-none hidden group-hover:block absolute left-0 bottom-full mb-1.5 w-72 rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-2 text-[10px] font-sans normal-case tracking-normal text-zinc-200 shadow-2xl z-[300] leading-snug">
+                      Controls how fast each subtitle disappears after appearing.
+                      <br />
+                      <span className="text-amber-300">i.e. -2.0x</span> disappears <b>twice as fast</b> (0.5x duration).
+                      <br />
+                      <span className="text-amber-300">i.e. +2.0x</span> stays on screen <b>twice as long</b> (2.0x duration).
+                    </span>
+                  </span>
+                  <span className={Math.abs(durationSpeedBias) >= 0.01 ? "text-amber-300 tabular-nums" : "text-zinc-500 tabular-nums"}>
+                    {formatDurationBiasLabel(durationSpeedBias)}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 px-1">
+                  <span className="text-[9px] font-mono text-zinc-500 shrink-0">-2x</span>
+                  <input
+                    type="range"
+                    min="-2"
+                    max="2"
+                    step="0.1"
+                    value={durationSpeedBias}
+                    onChange={(e) => onChangeDurationSpeedBias(Number(e.target.value))}
+                    className="flex-1 accent-amber-400 bg-zinc-800 rounded appearance-none h-1.5 cursor-pointer"
+                  />
+                  <span className="text-[9px] font-mono text-zinc-500 shrink-0">+2x</span>
+                </div>
+                <div className="grid grid-cols-5 gap-1 text-[10px] font-mono">
+                  {[-2, -1, 0, 1, 2].map((val) => {
+                    const active = Math.abs(durationSpeedBias - val) < 0.05;
+                    return (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => onChangeDurationSpeedBias(val)}
+                        title={
+                          val === 0
+                            ? "Normal subtitle duration (1.0x)"
+                            : val > 0
+                              ? `Stay longer (${formatDurationBiasLabel(val)})`
+                              : `Disappear faster (${formatDurationBiasLabel(val)})`
+                        }
+                        className={`py-1 rounded border cursor-pointer transition-colors ${
+                          active
+                            ? "bg-amber-950/40 border-amber-500/60 text-amber-200"
+                            : "bg-zinc-900/70 hover:bg-zinc-800 border-zinc-800 text-zinc-300"
+                        }`}
+                      >
+                        {val === 0 ? "Normal" : val > 0 ? `+${val}x` : `${val}x`}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Bottom Actions */}
             <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-zinc-800/80">
@@ -635,16 +743,51 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
             {/* Audio Sync Delay */}
             <div className="space-y-1.5 pt-2 border-t border-zinc-800/80">
               <div className="flex items-center justify-between px-1 text-[10px] font-mono">
-                <span className="uppercase tracking-wider text-zinc-400">Audio Delay / Sync Offset</span>
+                <span
+                  className="group relative inline-flex items-center gap-1 uppercase tracking-wider text-zinc-400 cursor-help"
+                  title="Shifts switched embedded audio relative to the video. i.e. +500 ms plays audio 0.5 s later; -500 ms plays audio 0.5 s earlier."
+                >
+                  <span>Audio Delay / Sync Offset</span>
+                  <Info className="w-3 h-3 text-zinc-500 group-hover:text-emerald-400 transition-colors" />
+                  <span className="pointer-events-none hidden group-hover:block absolute left-0 bottom-full mb-1.5 w-72 rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-2 text-[10px] font-sans normal-case tracking-normal text-zinc-200 shadow-2xl z-[300] leading-snug">
+                    Shifts switched embedded audio relative to the video.
+                    <br />
+                    <span className="text-emerald-300">i.e. +500 ms</span> delays audio <b>0.5 s later</b>.
+                    <br />
+                    <span className="text-emerald-300">i.e. -500 ms</span> plays audio <b>0.5 s earlier</b>.
+                  </span>
+                </span>
                 <span className={audioDelayMs !== 0 ? "text-emerald-300 tabular-nums" : "text-zinc-500 tabular-nums"}>
                   {audioDelayMs > 0 ? `+${audioDelayMs} ms` : `${audioDelayMs} ms`}
                 </span>
+              </div>
+              <div className="flex items-center gap-2 px-1">
+                <span className="text-[9px] font-mono text-zinc-500 shrink-0">-5s</span>
+                <input
+                  type="range"
+                  min="-5000"
+                  max="5000"
+                  step="25"
+                  value={Math.max(-5000, Math.min(5000, audioDelayMs))}
+                  onChange={(e) => onChangeAudioDelayMs(Number(e.target.value))}
+                  aria-label="Audio Delay / Sync Offset"
+                  title="Drag to shift switched embedded audio timing. i.e. +500 ms plays audio 0.5 s later; -500 ms plays it 0.5 s earlier."
+                  className="flex-1 accent-emerald-400 bg-zinc-800 rounded appearance-none h-1.5 cursor-pointer"
+                />
+                <span className="text-[9px] font-mono text-zinc-500 shrink-0">+5s</span>
               </div>
               <div className="grid grid-cols-5 gap-1 text-[10px] font-mono">
                 {[-500, -50, 0, 50, 500].map((delta) => (
                   <button
                     key={delta}
                     type="button"
+                    title={
+                      delta === 0
+                        ? "Reset audio delay to 0 ms (original sync)"
+                        : delta > 0
+                          ? `Delay audio by ${(delta / 1000).toFixed(2)} s (plays later)`
+                          : `Advance audio by ${(Math.abs(delta) / 1000).toFixed(2)} s (plays earlier)`
+                    }
                     onClick={() =>
                       onChangeAudioDelayMs(delta === 0 ? 0 : Math.max(-5000, Math.min(5000, audioDelayMs + delta)))
                     }
@@ -732,7 +875,20 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
             <div className="space-y-2.5 pt-2 border-t border-zinc-800/80">
               <div className="space-y-1">
                 <div className="flex items-center justify-between px-1 text-[10px] font-mono">
-                  <span className="uppercase tracking-wider text-zinc-400">Subtitle Sync</span>
+                  <span
+                    className="group relative inline-flex items-center gap-1 uppercase tracking-wider text-zinc-400 cursor-help"
+                    title="Shifts when subtitles appear relative to the video. i.e. +500 ms makes text come up 0.5 s later; -500 ms makes text come up 0.5 s earlier."
+                  >
+                    <span>Subtitle Sync</span>
+                    <Info className="w-3 h-3 text-zinc-500 group-hover:text-cyan-400 transition-colors" />
+                    <span className="pointer-events-none hidden group-hover:block absolute left-0 bottom-full mb-1.5 w-72 rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-2 text-[10px] font-sans normal-case tracking-normal text-zinc-200 shadow-2xl z-[300] leading-snug">
+                      Shifts when subtitles appear relative to the video.
+                      <br />
+                      <span className="text-cyan-300">i.e. +500 ms</span> makes text come up <b>0.5 s later</b>.
+                      <br />
+                      <span className="text-cyan-300">i.e. -500 ms</span> makes text come up <b>0.5 s earlier</b>.
+                    </span>
+                  </span>
                   <span className="text-cyan-300 tabular-nums">
                     {subtitleDelayMs > 0 ? `+${subtitleDelayMs} ms` : `${subtitleDelayMs} ms`}
                   </span>
@@ -748,9 +904,55 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                 />
               </div>
 
+              {onChangeDurationSpeedBias && (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between px-1 text-[10px] font-mono">
+                    <span
+                      className="group relative inline-flex items-center gap-1 uppercase tracking-wider text-zinc-400 cursor-help"
+                      title="Controls how fast captions disappear. i.e. -2x disappears twice as fast; +2x disappears in twice the time."
+                    >
+                      <span>Disappear Speed (-2x to +2x)</span>
+                      <Info className="w-3 h-3 text-zinc-500 group-hover:text-amber-400 transition-colors" />
+                      <span className="pointer-events-none hidden group-hover:block absolute left-0 bottom-full mb-1.5 w-72 rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-2 text-[10px] font-sans normal-case tracking-normal text-zinc-200 shadow-2xl z-[300] leading-snug">
+                        Controls how long captions stay before disappearing.
+                        <br />
+                        <span className="text-amber-300">i.e. -2.0x</span> disappears <b>twice as fast</b> (0.5x time).
+                        <br />
+                        <span className="text-amber-300">i.e. +2.0x</span> disappears in <b>twice the time</b> (2.0x duration).
+                      </span>
+                    </span>
+                    <span className="text-amber-300 tabular-nums">
+                      {formatDurationBiasLabel(durationSpeedBias)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="-2"
+                    max="2"
+                    step="0.1"
+                    value={durationSpeedBias}
+                    onChange={(e) => onChangeDurationSpeedBias(Number(e.target.value))}
+                    className="w-full accent-amber-400 bg-zinc-800 rounded appearance-none h-1.5 cursor-pointer"
+                  />
+                </div>
+              )}
+
               <div className="space-y-1">
                 <div className="flex items-center justify-between px-1 text-[10px] font-mono">
-                  <span className="uppercase tracking-wider text-zinc-400">Audio Sync</span>
+                  <span
+                    className="group relative inline-flex items-center gap-1 uppercase tracking-wider text-zinc-400 cursor-help"
+                    title="Shifts switched embedded audio relative to the video. i.e. +500 ms plays audio 0.5 s later."
+                  >
+                    <span>Audio Sync</span>
+                    <Info className="w-3 h-3 text-zinc-500 group-hover:text-emerald-400 transition-colors" />
+                    <span className="pointer-events-none hidden group-hover:block absolute left-0 bottom-full mb-1.5 w-72 rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-2 text-[10px] font-sans normal-case tracking-normal text-zinc-200 shadow-2xl z-[300] leading-snug">
+                      Shifts switched embedded audio relative to the video.
+                      <br />
+                      <span className="text-emerald-300">i.e. +500 ms</span> plays audio <b>0.5 s later</b>.
+                      <br />
+                      <span className="text-emerald-300">i.e. -500 ms</span> plays audio <b>0.5 s earlier</b>.
+                    </span>
+                  </span>
                   <span className="text-emerald-300 tabular-nums">
                     {audioDelayMs > 0 ? `+${audioDelayMs} ms` : `${audioDelayMs} ms`}
                   </span>

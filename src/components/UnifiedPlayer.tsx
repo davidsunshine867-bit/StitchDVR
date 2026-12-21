@@ -273,6 +273,7 @@ import { SubtitleStyleModal } from "../subtitles/SubtitleStyleModal";
 import { DetachedCaptionsWindow } from "../subtitles/DetachedCaptionsWindow";
 import {
   DEFAULT_SUBTITLE_STYLE,
+  broadcastCaptionsFullTrack,
   broadcastCaptionsSync,
   discoverLocalSubtitlesForMedia,
   extractEmbeddedAudioTrack,
@@ -280,12 +281,15 @@ import {
   generateLocalWhisperTrack,
   getActiveCuesForTime,
   getChatLogCuesForTime,
+  getChatLogEntriesForTime,
+  getNearbyCuesWindow,
   getOverrideKey,
   loadSubtitleSettings,
   probeEmbeddedSubtitlesForMedia,
   probeMediaTracks,
   readNativeAudioTracks,
   saveSubtitleSettings,
+  subscribeCaptionsSync,
 } from "../subtitles/cueStore";
 import {
   buildUnifiedTimelineCues,
@@ -1811,12 +1815,14 @@ export default function UnifiedPlayer({
             subtitleMediaTimeSec,
             subtitleSettings.holdMode,
             subtitleSettings.displayMode,
+            subtitleSettings.subtitleDurationScaleBias,
           )
         : [],
     [
       subtitleSettings.enabled,
       subtitleSettings.holdMode,
       subtitleSettings.displayMode,
+      subtitleSettings.subtitleDurationScaleBias,
       activeSubtitleTrack,
       unifiedSubtitleCues,
       subtitleMediaTimeSec,
@@ -1839,6 +1845,25 @@ export default function UnifiedPlayer({
       subtitleSettings.activeStyle.chatMaxLines,
     ],
   );
+  const chatLogEntries = useMemo(
+    () =>
+      subtitleSettings.enabled && activeSubtitleTrack
+        ? getChatLogEntriesForTime(
+            unifiedSubtitleCues,
+            subtitleMediaTimeSec,
+            subtitleSettings.activeStyle.chatHistoryLines ?? 2,
+            subtitleSettings.activeStyle.chatFutureLines ?? 1,
+          )
+        : [],
+    [
+      subtitleSettings.enabled,
+      activeSubtitleTrack,
+      unifiedSubtitleCues,
+      subtitleMediaTimeSec,
+      subtitleSettings.activeStyle.chatHistoryLines,
+      subtitleSettings.activeStyle.chatFutureLines,
+    ],
+  );
   const subtitleOverrideKey = useMemo(
     () => getOverrideKey(activeAlbumRef.current?.name, activeSubtitleTrackId),
     [activeSubtitleTrackId, activeVideo?.id],
@@ -1850,7 +1875,69 @@ export default function UnifiedPlayer({
     [activeOverlayCues],
   );
 
-  // Broadcast live caption state for detached OS window / Document PiP
+  // Refs for on-demand full-track pushes to a newly opened detached OS captions window
+  const fullTrackSnapshotRef = useRef<{
+    trackId: string | null;
+    mediaName: string;
+    trackLabel: string | null;
+    trackLanguage: string | null;
+    cues: typeof unifiedSubtitleCues;
+  }>({
+    trackId: null,
+    mediaName: "StitchDVR",
+    trackLabel: null,
+    trackLanguage: null,
+    cues: [],
+  });
+  fullTrackSnapshotRef.current = {
+    trackId: activeSubtitleTrack?.id || null,
+    mediaName: activeVideo?.name || "StitchDVR",
+    trackLabel: activeSubtitleTrack?.label || null,
+    trackLanguage: activeSubtitleTrack?.language || null,
+    cues: unifiedSubtitleCues,
+  };
+
+  // Answer detached OS window full-track sync requests ONCE when it opens
+  useEffect(() => {
+    return subscribeCaptionsSync(
+      () => {},
+      undefined,
+      () => {
+        const snap = fullTrackSnapshotRef.current;
+        broadcastCaptionsFullTrack({
+          type: "captions-full-track",
+          trackId: snap.trackId,
+          mediaName: snap.mediaName,
+          trackLabel: snap.trackLabel,
+          trackLanguage: snap.trackLanguage,
+          cues: snap.cues,
+        });
+      },
+    );
+  }, []);
+
+  // Push full track once whenever the active track changes while detached captions are active
+  useEffect(() => {
+    if (!isDetachedCaptionsOpen && subtitleSettings.displayMode !== "detached") return;
+    broadcastCaptionsFullTrack({
+      type: "captions-full-track",
+      trackId: activeSubtitleTrack?.id || null,
+      mediaName: activeVideo?.name || "StitchDVR",
+      trackLabel: activeSubtitleTrack?.label || null,
+      trackLanguage: activeSubtitleTrack?.language || null,
+      cues: unifiedSubtitleCues,
+    });
+  }, [
+    isDetachedCaptionsOpen,
+    subtitleSettings.displayMode,
+    activeSubtitleTrack?.id,
+    activeSubtitleTrack?.label,
+    activeSubtitleTrack?.language,
+    activeVideo?.name,
+    unifiedSubtitleCues,
+  ]);
+
+  // Lightweight live caption sync tick (only sends active cues + small nearby window, never the full track)
   useEffect(() => {
     if (!isDetachedCaptionsOpen && subtitleSettings.displayMode !== "detached") return;
     broadcastCaptionsSync({
@@ -1858,13 +1945,14 @@ export default function UnifiedPlayer({
       updatedAt: Date.now(),
       mediaName: activeVideo?.name || "StitchDVR",
       mediaId: activeVideo?.id || null,
+      trackId: activeSubtitleTrack?.id || null,
       trackLabel: activeSubtitleTrack?.label || null,
       trackLanguage: activeSubtitleTrack?.language || null,
       isPlaying,
       mediaTimeSec: subtitleMediaTimeSec,
       holdMode: subtitleSettings.holdMode,
       activeCues: activeOverlayCues,
-      recentCues: unifiedSubtitleCues,
+      recentCues: getNearbyCuesWindow(unifiedSubtitleCues, subtitleMediaTimeSec, 18, 18),
       allCuesCount: unifiedSubtitleCues.length,
       style: subtitleSettings.activeStyle,
       showTimestamps: subtitleSettings.activeStyle.chatShowTimestamps,
@@ -1877,6 +1965,7 @@ export default function UnifiedPlayer({
     subtitleSettings.activeStyle,
     activeVideo?.name,
     activeVideo?.id,
+    activeSubtitleTrack?.id,
     activeSubtitleTrack?.label,
     activeSubtitleTrack?.language,
     isPlaying,
@@ -2599,6 +2688,7 @@ export default function UnifiedPlayer({
   const [stopwatchBounds, setStopwatchBounds] = useState<OverlayBounds | null>(null);
   const [growthChartBounds, setGrowthChartBounds] = useState<OverlayBounds | null>(null);
   const [fpsHudBounds, setFpsHudBounds] = useState<OverlayBounds | null>(null);
+  const [captionBounds, setCaptionBounds] = useState<OverlayBounds | null>(null);
   const [isClockMenuOpen, setIsClockMenuOpen] = useState(false);
   const [isAgeClockMenuOpen, setIsAgeClockMenuOpen] = useState(false);
   const [isStopwatchMenuOpen, setIsStopwatchMenuOpen] = useState(false);
@@ -7759,7 +7849,7 @@ export default function UnifiedPlayer({
       if (target) {
         if (
           target.closest(
-            "input, select, textarea, button, [data-interactive], [data-picture-mode-ui], [data-picture-mode-trigger], [data-liquidflow-menu], [data-liquidflow-progress], [data-album-dir-browser], [data-advanced-zoom-modal], [data-wheel-passthrough], [data-stopwatch-interactive], [data-growth-interactive], [data-fps-hud], .fps-telemetry-hud, .no-drag-stopwatch, .stopwatch-hud, .group\\/stopwatch, .no-drag-clock, .group\\/clock, .no-drag-age-clock, .group\\/ageclock, .growth-hud, .group\\/growth"
+            "input, select, textarea, button, [data-interactive], [data-picture-mode-ui], [data-picture-mode-trigger], [data-liquidflow-menu], [data-liquidflow-progress], [data-album-dir-browser], [data-advanced-zoom-modal], [data-wheel-passthrough], [data-cc-interactive], .no-drag-captions, [data-stopwatch-interactive], [data-growth-interactive], [data-fps-hud], .fps-telemetry-hud, .no-drag-stopwatch, .stopwatch-hud, .group\\/stopwatch, .no-drag-clock, .group\\/clock, .no-drag-age-clock, .group\\/ageclock, .growth-hud, .group\\/growth"
           )
         ) {
           return;
@@ -8126,7 +8216,7 @@ export default function UnifiedPlayer({
       }
       if (
         topEl.closest(
-          "button, a, input, select, textarea, label, [role='button'], [data-interactive], [data-picture-mode-ui], [data-picture-mode-trigger], [data-liquidflow-menu], [data-liquidflow-progress], [data-liquidflow-status-chip], .liquidflow-progress-hud, [data-stopwatch-interactive], [data-growth-interactive], [data-fps-hud], .fps-telemetry-hud, .no-drag-stopwatch, .stopwatch-hud, .no-drag-clock, .no-drag-age-clock, .growth-hud, .stitch-force-cursor",
+          "button, a, input, select, textarea, label, [role='button'], [data-interactive], [data-picture-mode-ui], [data-picture-mode-trigger], [data-liquidflow-menu], [data-liquidflow-progress], [data-liquidflow-status-chip], .liquidflow-progress-hud, [data-cc-interactive], .no-drag-captions, [data-stopwatch-interactive], [data-growth-interactive], [data-fps-hud], .fps-telemetry-hud, .no-drag-stopwatch, .stopwatch-hud, .no-drag-clock, .no-drag-age-clock, .growth-hud, .stitch-force-cursor",
         )
       ) {
         return false;
@@ -12655,6 +12745,30 @@ export default function UnifiedPlayer({
   } else if (fallbackFpsHudTopLeft) {
     topOffsetLeftPx = Math.max(topOffsetLeftPx, 280);
   }
+  if (
+    subtitleSettings.enabled &&
+    activeSubtitleTrack &&
+    !missingFileError &&
+    captionBounds?.isOpen
+  ) {
+    const vpW =
+      videoViewportRef.current?.clientWidth ||
+      (typeof window !== "undefined" ? window.innerWidth : 1200);
+    const vpH =
+      videoViewportRef.current?.clientHeight ||
+      (typeof window !== "undefined" ? window.innerHeight : 720);
+    const capRightEdge = vpW - captionBounds.right;
+    const overlapsLeftHoriz = captionBounds.left < 252 && capRightEdge > 12;
+    const overlapsLeftVert =
+      captionBounds.top < topOffsetLeftPx + 46 &&
+      captionBounds.bottom > topOffsetLeftPx - 4;
+    if (overlapsLeftHoriz && overlapsLeftVert) {
+      topOffsetLeftPx = Math.min(
+        Math.max(16, vpH - 56),
+        Math.max(topOffsetLeftPx, captionBounds.bottom + 8),
+      );
+    }
+  }
 
   let leftOffsetLeftPx = 16;
   if (isInfoPanelOpen) {
@@ -13439,7 +13553,7 @@ export default function UnifiedPlayer({
           if (
             target &&
             target.closest(
-              "button, input, select, textarea, label, [data-interactive], [data-picture-mode-ui], [data-picture-mode-trigger], [data-liquidflow-menu], [data-liquidflow-progress], [data-liquidflow-status-chip], .liquidflow-progress-hud, [data-stopwatch-interactive], [data-growth-interactive], [data-fps-hud], .fps-telemetry-hud, .no-drag-stopwatch, .stopwatch-hud, .group\\/stopwatch, .no-drag-clock, .group\\/clock, .no-drag-age-clock, .group\\/ageclock, .growth-hud, .group\\/growth"
+              "button, input, select, textarea, label, [data-interactive], [data-picture-mode-ui], [data-picture-mode-trigger], [data-liquidflow-menu], [data-liquidflow-progress], [data-liquidflow-status-chip], .liquidflow-progress-hud, [data-cc-interactive], .no-drag-captions, [data-stopwatch-interactive], [data-growth-interactive], [data-fps-hud], .fps-telemetry-hud, .no-drag-stopwatch, .stopwatch-hud, .group\\/stopwatch, .no-drag-clock, .group\\/clock, .no-drag-age-clock, .group\\/ageclock, .growth-hud, .group\\/growth"
             )
           ) {
             return;
@@ -13918,6 +14032,7 @@ export default function UnifiedPlayer({
               <SubtitleOverlay
                 activeCues={activeOverlayCues}
                 chatLogCues={chatLogCues}
+                chatLogEntries={chatLogEntries}
                 displayMode={subtitleSettings.displayMode}
                 mediaTimeSec={subtitleMediaTimeSec}
                 style={subtitleSettings.activeStyle}
@@ -13940,6 +14055,8 @@ export default function UnifiedPlayer({
                     return { ...prev, positionOverrides: nextOverrides };
                   });
                 }}
+                onOpenStyleEditor={() => setIsSubtitleStyleOpen(true)}
+                onBoundsChange={setCaptionBounds}
               />
             )}
 
@@ -15606,6 +15723,27 @@ export default function UnifiedPlayer({
             topOffsetPx = Math.max(topOffsetPx, 280);
           }
 
+          if (
+            subtitleSettings.enabled &&
+            activeSubtitleTrack &&
+            !missingFileError &&
+            captionBounds?.isOpen
+          ) {
+            const vpH =
+              videoViewportRef.current?.clientHeight ||
+              (typeof window !== "undefined" ? window.innerHeight : 720);
+            const overlapsRightHoriz = captionBounds.right < 260;
+            const overlapsRightVert =
+              captionBounds.top < topOffsetPx + 46 &&
+              captionBounds.bottom > topOffsetPx - 4;
+            if (overlapsRightHoriz && overlapsRightVert) {
+              topOffsetPx = Math.min(
+                Math.max(16, vpH - 56),
+                Math.max(topOffsetPx, captionBounds.bottom + 8),
+              );
+            }
+          }
+
           const topOffset = `${topOffsetPx}px`;
 
           return (
@@ -16328,6 +16466,7 @@ export default function UnifiedPlayer({
                     holdMode={subtitleSettings.holdMode}
                     subtitleDelayMs={subtitleSettings.subtitleDelayMs}
                     audioDelayMs={subtitleSettings.audioDelayMs}
+                    durationSpeedBias={subtitleSettings.subtitleDurationScaleBias}
                     audioTracks={audioTracks}
                     activeAudioTrackId={activeAudioTrackId}
                     isAudioExtracting={isAudioExtracting}
@@ -16367,6 +16506,9 @@ export default function UnifiedPlayer({
                     }}
                     onChangeAudioDelayMs={(ms) => {
                       updateSubtitleSettings((prev) => ({ ...prev, audioDelayMs: ms }));
+                    }}
+                    onChangeDurationSpeedBias={(bias) => {
+                      updateSubtitleSettings((prev) => ({ ...prev, subtitleDurationScaleBias: bias }));
                     }}
                     onChangeDisplayMode={(mode: SubtitleDisplayMode) => {
                       updateSubtitleSettings((prev) => ({ ...prev, displayMode: mode }));
@@ -18968,6 +19110,7 @@ export default function UnifiedPlayer({
         isOpen={isSubtitleStyleOpen}
         onClose={() => setIsSubtitleStyleOpen(false)}
         style={subtitleSettings.activeStyle}
+        displayMode={subtitleSettings.displayMode}
         activePresetId={subtitleSettings.activePresetId}
         customPresets={subtitleSettings.customPresets}
         onChangeStyle={(nextStyle: SubtitleStyleConfig, presetId?: string | null) => {
