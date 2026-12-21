@@ -35,6 +35,7 @@ export interface YouTubeSearchResult {
 export interface YouTubeResolvedStream {
   videoId: string;
   proxyUrl: string;
+  audioProxyUrl?: string;
   title: string;
   channelName: string;
   durationSec: number;
@@ -43,6 +44,7 @@ export interface YouTubeResolvedStream {
   height?: number;
   fps?: number;
   mimeType?: string;
+  audioMimeType?: string;
   chapters: YouTubeChapter[];
   resolvedAt: number;
 }

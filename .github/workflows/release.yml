@@ -180,6 +180,43 @@ jobs:
 
           Write-Host "Staged RIFE sidecar ($([math]::Round((Get-Item $rifeSidecarDest).Length / 1MB, 1)) MB) and $($modelDirs.Count) model folder(s)."
 
+      - name: Download yt-dlp sidecar binary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          New-Item -ItemType Directory -Force -Path "src-tauri/binaries" | Out-Null
+          $ytDest = "src-tauri/binaries/yt-dlp-x86_64-pc-windows-msvc.exe"
+          $ytUrl = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
+          $shaUrl = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS"
+          $shaPath = Join-Path $env:TEMP "yt-dlp.sha256"
+
+          Remove-Item -Force -ErrorAction SilentlyContinue $ytDest
+          Remove-Item -Force -ErrorAction SilentlyContinue $shaPath
+
+          & curl.exe -fL --retry 3 --retry-delay 5 --connect-timeout 30 "$ytUrl" -o "$ytDest"
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path $ytDest) -or ((Get-Item $ytDest).Length -lt 5MB)) {
+            throw "Failed to download yt-dlp.exe or downloaded file is too small."
+          }
+
+          & curl.exe -fL --retry 3 --retry-delay 5 --connect-timeout 30 "$shaUrl" -o "$shaPath"
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path $shaPath)) {
+            throw "Failed to download yt-dlp SHA2-256SUMS."
+          }
+
+          $matchLine = Get-Content -Path $shaPath | Where-Object { $_ -match '(^|\s)yt-dlp\.exe$' } | Select-Object -First 1
+          if (-not ($matchLine -and ($matchLine -match '^([0-9a-fA-F]{64})\b'))) {
+            throw "Could not parse expected SHA-256 hash for yt-dlp.exe from SHA2-256SUMS."
+          }
+          $expectedHash = $Matches[1].ToLower()
+          $actualHash = (Get-FileHash -Path $ytDest -Algorithm SHA256).Hash.ToLower()
+          if ($actualHash -ne $expectedHash) {
+            throw "yt-dlp.exe SHA-256 mismatch! Expected: $expectedHash, Actual: $actualHash"
+          }
+
+          $ytVersion = (& $ytDest --version).Trim()
+          Write-Host "Staged verified yt-dlp sidecar v$ytVersion ($([math]::Round((Get-Item $ytDest).Length / 1MB, 1)) MB, SHA-256: $actualHash)"
+
       - name: Install frontend dependencies
         run: npm install
 
