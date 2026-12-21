@@ -4602,11 +4602,7 @@ async fn probe_media_tracks(media_path: String) -> MediaTracksProbeResult {
               .get("bit_rate")
               .and_then(|v| v.as_str())
               .and_then(|s| s.parse::<u64>().ok())
-              .map(|bps| (bps / 1000) as u32)
-              .or_else(|| {
-                // Only fall back to format bitrate when single audio and unknown
-                None.or(format_br.and_then(|_| None))
-              });
+              .map(|bps| (bps / 1000) as u32);
             let title = if !raw_title.is_empty() {
               raw_title
             } else if !channel_layout.is_empty() {
