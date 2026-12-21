@@ -8,7 +8,9 @@ import {
   parseSubtitleFile,
 } from "./parsers";
 import type {
+  AudioTrackInfo,
   DetachedCaptionsSyncPayload,
+  EmbeddedSubtitleMeta,
   SubtitleCue,
   SubtitleDisplayMode,
   SubtitleHoldMode,
@@ -153,6 +155,8 @@ export const DEFAULT_WORKSTATION_SETTINGS: SubtitleWorkstationSettings = {
   preferredLanguage: "en",
   autoDiscoverLocal: true,
   showSnapGuides: true,
+  subtitleDelayMs: 0,
+  audioDelayMs: 0,
   activeStyle: { ...DEFAULT_SUBTITLE_STYLE },
   activePresetId: "cinema-clean",
   customPresets: [],
@@ -167,6 +171,8 @@ export function loadSubtitleSettings(): SubtitleWorkstationSettings {
     return {
       ...DEFAULT_WORKSTATION_SETTINGS,
       ...parsed,
+      subtitleDelayMs: Number.isFinite(parsed.subtitleDelayMs) ? Number(parsed.subtitleDelayMs) : 0,
+      audioDelayMs: Number.isFinite(parsed.audioDelayMs) ? Number(parsed.audioDelayMs) : 0,
       activeStyle: {
         ...DEFAULT_SUBTITLE_STYLE,
         ...(parsed.activeStyle || {}),
@@ -444,6 +450,184 @@ export async function probeEmbeddedSubtitlesForMedia(
     return tracks;
   } catch {
     return [];
+  }
+}
+
+interface EmbeddedAudioTrackDto {
+  streamIndex: number;
+  audioOrdinal: number;
+  codec: string;
+  language: string;
+  title: string;
+  channels: number;
+  channelLayout: string;
+  sampleRateHz?: number | null;
+  bitRateKbps?: number | null;
+  isDefault: boolean;
+  isForced: boolean;
+  isCommentary: boolean;
+}
+
+interface MediaTracksProbeDto {
+  audioTracks: EmbeddedAudioTrackDto[];
+  subtitleTracks: EmbeddedSubtitleMeta[];
+  ffprobeAvailable: boolean;
+  ffmpegAvailable: boolean;
+}
+
+export interface MediaTracksProbeOutput {
+  audioTracks: AudioTrackInfo[];
+  subtitleMetas: EmbeddedSubtitleMeta[];
+  ffprobeAvailable: boolean;
+  ffmpegAvailable: boolean;
+}
+
+export function formatMpcAudioLabel(track: AudioTrackInfo): string {
+  const parts: string[] = [];
+  if (track.codec && track.codec !== "unknown") parts.push(track.codec.toLowerCase());
+  if (track.channelLayout) parts.push(track.channelLayout);
+  if (track.bitRateKbps && track.bitRateKbps > 0) parts.push(`${track.bitRateKbps} kb/s`);
+  const langTag = track.language && track.language !== "und" ? ` [${track.language}]` : "";
+  const techTag = parts.length > 0 ? ` (${parts.join(", ")})` : "";
+  return `A: ${track.title}${langTag}${techTag}`;
+}
+
+export function formatMpcSubtitleLabel(label: string, language?: string, codecOrFormat?: string): string {
+  const langTag = language && language !== "und" && language !== "Unknown" ? ` [${language}]` : "";
+  const fmtTag = codecOrFormat ? ` (${codecOrFormat.toLowerCase()})` : "";
+  return `S: ${label}${langTag}${fmtTag}`;
+}
+
+export function readNativeAudioTracks(videoEl: HTMLVideoElement | null | undefined): AudioTrackInfo[] {
+  if (!videoEl) return [];
+  const nativeList = (videoEl as any).audioTracks;
+  if (!nativeList || typeof nativeList.length !== "number" || nativeList.length === 0) {
+    return [];
+  }
+  const out: AudioTrackInfo[] = [];
+  for (let i = 0; i < nativeList.length; i++) {
+    const t = nativeList[i];
+    if (!t) continue;
+    out.push({
+      id: `native:${i}`,
+      source: "native",
+      audioOrdinal: i,
+      nativeTrackIndex: i,
+      codec: "native",
+      language: String(t.language || "und"),
+      title: String(t.label || `Audio Track #${i + 1}`),
+      channels: 0,
+      channelLayout: "",
+      isDefault: i === 0,
+      isActiveNative: Boolean(t.enabled),
+    });
+  }
+  return out;
+}
+
+export async function probeMediaTracks(
+  mediaPath: string | null | undefined,
+): Promise<MediaTracksProbeOutput> {
+  if (!mediaPath || !isTauriEnvironment()) {
+    return {
+      audioTracks: [],
+      subtitleMetas: [],
+      ffprobeAvailable: false,
+      ffmpegAvailable: false,
+    };
+  }
+  try {
+    const res = await invokeTauriCommand<MediaTracksProbeDto>("probe_media_tracks", {
+      mediaPath,
+    });
+    const audioTracks: AudioTrackInfo[] = Array.isArray(res?.audioTracks)
+      ? res.audioTracks.map((t) => ({
+          id: `embedded-audio:${mediaPath}#${t.streamIndex}`,
+          source: "embedded",
+          streamIndex: t.streamIndex,
+          audioOrdinal: t.audioOrdinal,
+          codec: t.codec,
+          language: t.language,
+          title: t.title,
+          channels: t.channels,
+          channelLayout: t.channelLayout,
+          sampleRateHz: t.sampleRateHz ?? undefined,
+          bitRateKbps: t.bitRateKbps ?? undefined,
+          isDefault: t.isDefault,
+          isForced: t.isForced,
+          isCommentary: t.isCommentary,
+        }))
+      : [];
+    const subtitleMetas: EmbeddedSubtitleMeta[] = Array.isArray(res?.subtitleTracks)
+      ? res.subtitleTracks
+      : [];
+    return {
+      audioTracks,
+      subtitleMetas,
+      ffprobeAvailable: Boolean(res?.ffprobeAvailable),
+      ffmpegAvailable: Boolean(res?.ffmpegAvailable),
+    };
+  } catch {
+    return {
+      audioTracks: [],
+      subtitleMetas: [],
+      ffprobeAvailable: false,
+      ffmpegAvailable: false,
+    };
+  }
+}
+
+export async function extractSingleEmbeddedSubtitle(
+  mediaPath: string,
+  meta: EmbeddedSubtitleMeta,
+): Promise<SubtitleTrack | null> {
+  if (!mediaPath || !isTauriEnvironment()) return null;
+  try {
+    const item = await invokeTauriCommand<ExtractedSubtitleDto>(
+      "extract_single_embedded_subtitle",
+      { mediaPath, streamIndex: meta.streamIndex },
+    );
+    const { format, cues } = parseSubtitleFile("embedded.vtt", item.content);
+    if (cues.length === 0) return null;
+    return {
+      id: `embedded:${mediaPath}#${meta.streamIndex}`,
+      label: meta.title || `Subtitle #${meta.streamIndex}`,
+      language: meta.language || "und",
+      format,
+      source: "embedded",
+      mediaStem: getMediaStem(mediaPath),
+      filePath: mediaPath,
+      streamIndex: meta.streamIndex,
+      isDefault: meta.isDefault,
+      cues,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function extractEmbeddedAudioTrack(
+  mediaPath: string,
+  streamIndex: number,
+): Promise<{ ok: boolean; path?: string; cached?: boolean; error?: string }> {
+  if (!mediaPath) return { ok: false, error: "No active local media file path available." };
+  if (!isTauriEnvironment()) {
+    return {
+      ok: false,
+      error: "Switching embedded MKV audio tracks requires the StitchDVR desktop app with FFmpeg.",
+    };
+  }
+  try {
+    const res = await invokeTauriCommand<{ path: string; streamIndex: number; cached: boolean }>(
+      "extract_embedded_audio_track",
+      { mediaPath, streamIndex },
+    );
+    return { ok: true, path: res.path, cached: res.cached };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err?.message || String(err) || "Failed to extract embedded audio track.",
+    };
   }
 }
 

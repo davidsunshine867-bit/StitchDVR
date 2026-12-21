@@ -1,18 +1,25 @@
-import React, { useRef } from "react";
+import React, { useRef, useState } from "react";
 import {
   Check,
   ExternalLink,
-  FolderOpen,
   Languages,
   Layers,
+  Loader2,
   Mic,
   Palette,
+  RefreshCw,
   RotateCcw,
+  SlidersHorizontal,
   Subtitles,
   Upload,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
+import { formatMpcAudioLabel, formatMpcSubtitleLabel } from "./cueStore";
 import type {
+  AudioTrackInfo,
+  EmbeddedSubtitleMeta,
   SubtitleDisplayMode,
   SubtitleHoldMode,
   SubtitleTrack,
@@ -22,20 +29,37 @@ interface SubtitlePopoverProps {
   isOpen: boolean;
   onClose: () => void;
   tracks: SubtitleTrack[];
+  embeddedSubtitleMetas?: EmbeddedSubtitleMeta[];
+  loadingSubtitleStreamIdx?: number | null;
   activeTrackId: string | null;
   enabled: boolean;
   displayMode: SubtitleDisplayMode;
   holdMode: SubtitleHoldMode;
+  subtitleDelayMs: number;
+  audioDelayMs: number;
+  audioTracks?: AudioTrackInfo[];
+  activeAudioTrackId?: string | null;
+  isAudioExtracting?: boolean;
+  audioStatusMessage?: string | null;
+  volume?: number;
+  isMediaTracksLoading?: boolean;
   hasPositionOverride: boolean;
   isWhisperRunning: boolean;
   whisperMessage: string | null;
   onSelectTrack: (trackId: string | null) => void;
+  onLoadEmbeddedSubtitle?: (meta: EmbeddedSubtitleMeta) => void;
+  onToggleEnabled: () => void;
+  onSelectAudioTrack?: (track: AudioTrackInfo | null) => void;
+  onVolumeChange?: (nextVol: number) => void;
+  onChangeSubtitleDelayMs: (ms: number) => void;
+  onChangeAudioDelayMs: (ms: number) => void;
   onChangeDisplayMode: (mode: SubtitleDisplayMode) => void;
   onChangeHoldMode: (mode: SubtitleHoldMode) => void;
   onImportLocalFiles: (files: FileList) => void;
   onRescanLocalSidecars: () => void;
   onRunOfflineWhisper: () => void;
   onOpenStyleEditor: () => void;
+  onResetDefaultStyle: () => void;
   onResetPosition: () => void;
   onSelectLanguage: (lang: string) => void;
 }
@@ -55,60 +79,108 @@ const SOURCE_BADGE: Record<SubtitleTrack["source"], string> = {
   whisper: "WHISPER",
 };
 
+type MenuTab = "subtitles" | "audio" | "options";
+
 export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
   isOpen,
   onClose,
   tracks,
+  embeddedSubtitleMetas = [],
+  loadingSubtitleStreamIdx = null,
   activeTrackId,
   enabled,
   displayMode,
   holdMode,
+  subtitleDelayMs,
+  audioDelayMs,
+  audioTracks = [],
+  activeAudioTrackId = null,
+  isAudioExtracting = false,
+  audioStatusMessage = null,
+  volume = 1,
+  isMediaTracksLoading = false,
   hasPositionOverride,
   isWhisperRunning,
   whisperMessage,
   onSelectTrack,
+  onLoadEmbeddedSubtitle,
+  onToggleEnabled,
+  onSelectAudioTrack,
+  onVolumeChange,
+  onChangeSubtitleDelayMs,
+  onChangeAudioDelayMs,
   onChangeDisplayMode,
   onChangeHoldMode,
   onImportLocalFiles,
   onRescanLocalSidecars,
   onRunOfflineWhisper,
   onOpenStyleEditor,
+  onResetDefaultStyle,
   onResetPosition,
   onSelectLanguage,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [activeTab, setActiveTab] = useState<MenuTab>("subtitles");
 
   if (!isOpen) return null;
 
   const uniqueLanguages = Array.from(new Set(tracks.map((t) => t.language).filter(Boolean)));
   const activeTrack = tracks.find((t) => t.id === activeTrackId) || null;
+  const activeAudioTrack = audioTracks.find((a) => a.id === activeAudioTrackId) || null;
+
+  // Embedded subtitle metas not yet extracted into `tracks`
+  const loadedStreamIndices = new Set(
+    tracks
+      .filter((t) => t.source === "embedded" && t.streamIndex !== undefined)
+      .map((t) => t.streamIndex as number),
+  );
+  const extraSubtitleMetas = embeddedSubtitleMetas.filter(
+    (m) => !loadedStreamIndices.has(m.streamIndex),
+  );
+  const totalSubtitleCount = tracks.length + extraSubtitleMetas.filter((m) => !m.isBitmap).length;
 
   return (
     <div
-      className="fixed bottom-[98px] left-4 sm:left-auto sm:absolute sm:bottom-full sm:left-1/2 sm:-translate-x-1/2 sm:mb-2.5 w-[310px] max-w-[92vw] rounded-2xl bg-zinc-950/96 border border-zinc-700/80 shadow-[0_18px_50px_rgba(0,0,0,0.8)] backdrop-blur-xl text-zinc-100 z-[90] overflow-hidden select-none"
+      className="fixed bottom-[98px] left-4 sm:left-auto sm:absolute sm:bottom-full sm:left-1/2 sm:-translate-x-1/2 sm:mb-2.5 w-[352px] max-w-[94vw] rounded-2xl bg-zinc-950/97 border border-zinc-700/80 shadow-[0_20px_60px_rgba(0,0,0,0.85)] backdrop-blur-xl text-zinc-100 z-[250] overflow-hidden select-none"
       onClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
     >
+      {/* Hidden file input (shared across tabs) */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".srt,.vtt,.ass,.ssa,.lrc,text/plain"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            onImportLocalFiles(e.target.files);
+            e.target.value = "";
+          }
+        }}
+      />
+
       {/* Header */}
-      <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-zinc-800/80 bg-zinc-900/70">
-        <div className="flex items-center gap-2">
-          <Subtitles className="w-4 h-4 text-cyan-400" />
-          <span className="text-xs font-semibold tracking-wide text-white">
-            Closed Captions
+      <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-zinc-800/80 bg-zinc-900/80">
+        <div className="flex items-center gap-2 min-w-0">
+          <Subtitles className="w-4 h-4 text-cyan-400 shrink-0" />
+          <span className="text-xs font-semibold tracking-wide text-white truncate">
+            Audio &amp; Subtitles
           </span>
-          <span className="text-[10px] font-mono text-zinc-400 tabular-nums">
-            {tracks.length} {tracks.length === 1 ? "track" : "tracks"}
+          <span className="text-[10px] font-mono text-zinc-400 tabular-nums shrink-0">
+            A:{audioTracks.length || 1} · S:{totalSubtitleCount}
           </span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={onRescanLocalSidecars}
-            className="p-1 rounded-md text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors cursor-pointer"
-            title="Rescan local sidecar & embedded subtitles"
+            className="flex items-center gap-1 px-1.5 py-1 rounded-md text-[10px] font-mono text-zinc-300 hover:text-white hover:bg-zinc-800 transition-colors cursor-pointer"
+            title="Reload embedded MKV/MP4 audio & subtitle tracks and local sidecar files"
           >
-            <FolderOpen className="w-3.5 h-3.5" />
+            <RefreshCw className={`w-3 h-3 ${isMediaTracksLoading ? "animate-spin text-cyan-400" : ""}`} />
+            <span>Reload</span>
           </button>
           <button
             type="button"
@@ -121,227 +193,627 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
         </div>
       </div>
 
-      <div className="p-3 space-y-3 max-h-[65vh] overflow-y-auto">
-        {/* Tracks List */}
-        <div className="space-y-1">
-          <div className="flex items-center justify-between px-1">
-            <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
-              Subtitle Track (Local Only)
-            </span>
-            {hasPositionOverride && (
+      {/* MPC-Style Quick Action Bar: Options... | Styles... | Enable | Default Style */}
+      <div className="grid grid-cols-4 border-b border-zinc-800/80 bg-zinc-900/40 text-[11px]">
+        <button
+          type="button"
+          onClick={() => setActiveTab((t) => (t === "options" ? "subtitles" : "options"))}
+          className={`flex items-center justify-center gap-1 py-1.5 border-r border-zinc-800/70 transition-colors cursor-pointer ${
+            activeTab === "options"
+              ? "bg-zinc-800/90 text-cyan-300 font-semibold"
+              : "text-zinc-300 hover:bg-zinc-800/60 hover:text-white"
+          }`}
+          title="Audio & Subtitle timing, display mode, and hold options"
+        >
+          <SlidersHorizontal className="w-3 h-3" />
+          <span>Options…</span>
+        </button>
+        <button
+          type="button"
+          onClick={onOpenStyleEditor}
+          className="flex items-center justify-center gap-1 py-1.5 border-r border-zinc-800/70 text-zinc-300 hover:bg-zinc-800/60 hover:text-white transition-colors cursor-pointer"
+          title="Open Advanced Subtitle Style Editor"
+        >
+          <Palette className="w-3 h-3 text-purple-400" />
+          <span>Styles…</span>
+        </button>
+        <button
+          type="button"
+          onClick={onToggleEnabled}
+          className={`flex items-center justify-center gap-1 py-1.5 border-r border-zinc-800/70 transition-colors cursor-pointer ${
+            enabled
+              ? "text-cyan-300 bg-cyan-950/30 hover:bg-cyan-950/50 font-semibold"
+              : "text-zinc-400 hover:bg-zinc-800/60 hover:text-white"
+          }`}
+          title="Enable or disable subtitle display"
+        >
+          {enabled ? <Check className="w-3 h-3" /> : <span className="w-3" />}
+          <span>Enable</span>
+        </button>
+        <button
+          type="button"
+          onClick={onResetDefaultStyle}
+          className="flex items-center justify-center gap-1 py-1.5 text-zinc-300 hover:bg-zinc-800/60 hover:text-white transition-colors cursor-pointer"
+          title="Reset subtitle style & position to Default Style"
+        >
+          <RotateCcw className="w-3 h-3" />
+          <span>Default</span>
+        </button>
+      </div>
+
+      {/* Underline Section Tabs: Subtitle Track | Audio Track | Options */}
+      <div className="flex border-b border-zinc-800/80 bg-zinc-950 text-[11px] font-medium">
+        <button
+          type="button"
+          onClick={() => setActiveTab("subtitles")}
+          className={`flex-1 py-2 flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
+            activeTab === "subtitles"
+              ? "border-cyan-400 text-cyan-200 bg-cyan-950/15"
+              : "border-transparent text-zinc-400 hover:text-zinc-200"
+          }`}
+        >
+          <Subtitles className="w-3.5 h-3.5" />
+          <span>Subtitle Track</span>
+          <span className="text-[10px] font-mono text-zinc-500 tabular-nums">({totalSubtitleCount})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("audio")}
+          className={`flex-1 py-2 flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
+            activeTab === "audio"
+              ? "border-emerald-400 text-emerald-200 bg-emerald-950/15"
+              : "border-transparent text-zinc-400 hover:text-zinc-200"
+          }`}
+        >
+          <Volume2 className="w-3.5 h-3.5" />
+          <span>Audio Track</span>
+          <span className="text-[10px] font-mono text-zinc-500 tabular-nums">
+            ({audioTracks.length || 1})
+          </span>
+        </button>
+      </div>
+
+      <div className="p-3 space-y-3 max-h-[60vh] overflow-y-auto">
+        {activeTab === "subtitles" && (
+          <>
+            {/* Active Audio Summary Quick Link */}
+            {audioTracks.length > 1 && (
               <button
                 type="button"
-                onClick={onResetPosition}
-                className="flex items-center gap-1 text-[10px] font-mono text-cyan-400 hover:text-cyan-300 cursor-pointer"
+                onClick={() => setActiveTab("audio")}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-emerald-950/25 border border-emerald-700/40 text-[11px] text-emerald-200 hover:bg-emerald-950/40 transition-colors cursor-pointer"
               >
-                <RotateCcw className="w-2.5 h-2.5" />
-                Reset Pos
+                <span className="flex items-center gap-1.5 truncate">
+                  <Volume2 className="w-3 h-3 shrink-0" />
+                  <span className="truncate">
+                    {activeAudioTrack
+                      ? formatMpcAudioLabel(activeAudioTrack)
+                      : `A: Default (${audioTracks.length} tracks in file)`}
+                  </span>
+                </span>
+                <span className="text-[10px] font-mono text-emerald-400 shrink-0">Switch ▸</span>
               </button>
             )}
-          </div>
 
-          <button
-            type="button"
-            onClick={() => onSelectTrack(null)}
-            className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
-              !enabled || !activeTrackId
-                ? "bg-zinc-800/90 text-white border border-zinc-600/80"
-                : "text-zinc-300 hover:bg-zinc-900 border border-transparent"
-            }`}
-          >
-            <span>Off</span>
-            {(!enabled || !activeTrackId) && <Check className="w-3.5 h-3.5 text-cyan-400" />}
-          </button>
+            {/* Embedded & Local Subtitle Tracks (MPC-style radio list) */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                  Embedded &amp; Local Subtitles
+                </span>
+                {hasPositionOverride && (
+                  <button
+                    type="button"
+                    onClick={onResetPosition}
+                    className="flex items-center gap-1 text-[10px] font-mono text-cyan-400 hover:text-cyan-300 cursor-pointer"
+                  >
+                    <RotateCcw className="w-2.5 h-2.5" />
+                    Reset Pos
+                  </button>
+                )}
+              </div>
 
-          {tracks.length === 0 ? (
-            <div className="px-2.5 py-2.5 rounded-lg bg-zinc-900/60 border border-dashed border-zinc-800 text-[11px] text-zinc-400 leading-snug">
-              No local subtitle tracks loaded for this clip. Import a `.srt`, `.vtt`, `.ass`, `.ssa`, or `.lrc` file or drop it onto the video.
-            </div>
-          ) : (
-            tracks.map((track) => {
-              const selected = enabled && activeTrackId === track.id;
-              return (
-                <button
-                  key={track.id}
-                  type="button"
-                  onClick={() => onSelectTrack(track.id)}
-                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer ${
-                    selected
-                      ? "bg-cyan-950/50 border border-cyan-500/60 text-white"
-                      : "bg-zinc-900/40 border border-transparent text-zinc-300 hover:bg-zinc-900"
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-medium truncate">{track.label}</div>
-                    <div className="flex items-center gap-1.5 mt-0.5 text-[10px] font-mono text-zinc-400">
-                      <span>{SOURCE_BADGE[track.source]}</span>
-                      <span>·</span>
-                      <span>{track.format.toUpperCase()}</span>
-                      <span>·</span>
-                      <span>{track.language}</span>
-                      <span>·</span>
-                      <span className="tabular-nums">{track.cues.length} cues</span>
-                    </div>
-                  </div>
-                  {selected && <Check className="w-3.5 h-3.5 text-cyan-400 shrink-0" />}
-                </button>
-              );
-            })
-          )}
-        </div>
-
-        {/* Language Switcher (when multiple languages exist) */}
-        {uniqueLanguages.length > 1 && (
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5 px-1 text-[10px] font-mono uppercase tracking-wider text-zinc-400">
-              <Languages className="w-3 h-3" />
-              <span>Language</span>
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {uniqueLanguages.map((lang) => {
-                const isLangActive = activeTrack?.language === lang && enabled;
+              {tracks.map((track) => {
+                const selected = enabled && activeTrackId === track.id;
+                const displayLabel = formatMpcSubtitleLabel(
+                  track.label,
+                  track.language,
+                  track.format === "srt" ? "subrip" : track.format,
+                );
                 return (
                   <button
-                    key={lang}
+                    key={track.id}
                     type="button"
-                    onClick={() => onSelectLanguage(lang)}
-                    className={`px-2 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
-                      isLangActive
-                        ? "bg-cyan-950/50 border-cyan-500/60 text-cyan-200"
-                        : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                    onClick={() => onSelectTrack(track.id)}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer ${
+                      selected
+                        ? "bg-cyan-950/50 border border-cyan-500/60 text-white"
+                        : "bg-zinc-900/40 border border-transparent text-zinc-300 hover:bg-zinc-900"
                     }`}
                   >
-                    {lang}
+                    <div className="flex items-start gap-2 min-w-0 flex-1">
+                      <span
+                        className={`mt-1 w-2 h-2 rounded-full shrink-0 ${
+                          selected ? "bg-cyan-400 shadow-[0_0_6px_#22d3ee]" : "border border-zinc-500"
+                        }`}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-medium truncate" title={displayLabel}>
+                          {displayLabel}
+                        </div>
+                        <div className="flex items-center flex-wrap gap-1.5 mt-0.5 text-[10px] font-mono text-zinc-400">
+                          <span>{SOURCE_BADGE[track.source]}</span>
+                          {track.isDefault && <span className="text-emerald-400">DEFAULT</span>}
+                          <span>·</span>
+                          <span className="tabular-nums">{track.cues.length} cues</span>
+                        </div>
+                      </div>
+                    </div>
+                    {selected && <Check className="w-3.5 h-3.5 text-cyan-400 shrink-0" />}
                   </button>
                 );
               })}
+
+              {/* Additional probed MKV/MP4 tracks (on-demand text or bitmap info) */}
+              {extraSubtitleMetas.map((meta) => {
+                const label = formatMpcSubtitleLabel(meta.title, meta.language, meta.codec);
+                const isLoading = loadingSubtitleStreamIdx === meta.streamIndex;
+                return (
+                  <button
+                    key={`meta-${meta.streamIndex}`}
+                    type="button"
+                    disabled={meta.isBitmap || isLoading || !onLoadEmbeddedSubtitle}
+                    onClick={() => onLoadEmbeddedSubtitle?.(meta)}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left transition-colors ${
+                      meta.isBitmap
+                        ? "bg-zinc-900/25 border border-zinc-800/50 text-zinc-500 cursor-not-allowed"
+                        : "bg-zinc-900/40 border border-transparent text-zinc-300 hover:bg-zinc-900 cursor-pointer"
+                    }`}
+                    title={
+                      meta.isBitmap
+                        ? "Bitmap image subtitle (PGS/VobSub) — text OCR is not supported in this player"
+                        : "Click to extract and load this embedded track"
+                    }
+                  >
+                    <div className="flex items-start gap-2 min-w-0 flex-1">
+                      <span className="mt-1 w-2 h-2 rounded-full border border-zinc-600 shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-medium truncate">{label}</div>
+                        <div className="flex items-center gap-1.5 mt-0.5 text-[10px] font-mono text-zinc-500">
+                          <span>MUXED</span>
+                          {meta.isDefault && <span className="text-emerald-500/80">DEFAULT</span>}
+                          {meta.isForced && <span className="text-amber-400/80">FORCED</span>}
+                          {meta.isSdh && <span className="text-cyan-400/80">SDH</span>}
+                          <span>·</span>
+                          <span>{meta.isBitmap ? "Image track (not text)" : "Click to extract"}</span>
+                        </div>
+                      </div>
+                    </div>
+                    {isLoading && <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin shrink-0" />}
+                  </button>
+                );
+              })}
+
+              {/* MPC-style "S: No subtitles" radio option */}
+              <button
+                type="button"
+                onClick={() => onSelectTrack(null)}
+                className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
+                  !enabled || !activeTrackId
+                    ? "bg-zinc-800/90 text-white border border-zinc-600/80"
+                    : "text-zinc-300 hover:bg-zinc-900 border border-transparent"
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      !enabled || !activeTrackId
+                        ? "bg-zinc-200"
+                        : "border border-zinc-500"
+                    }`}
+                  />
+                  <span>S: No subtitles</span>
+                </span>
+                {(!enabled || !activeTrackId) && <Check className="w-3.5 h-3.5 text-cyan-400" />}
+              </button>
+
+              {totalSubtitleCount === 0 && embeddedSubtitleMetas.length === 0 && (
+                <div className="px-2.5 py-2 rounded-lg bg-zinc-900/50 border border-dashed border-zinc-800 text-[11px] text-zinc-400 leading-snug">
+                  No subtitle tracks found yet. Import a `.srt`, `.vtt`, `.ass`, `.ssa`, or `.lrc` file (or drop onto the video), or click <b>Reload</b> in the desktop app to scan embedded MKV tracks.
+                </div>
+              )}
             </div>
-          </div>
+
+            {/* Language Switcher (when multiple languages exist) */}
+            {uniqueLanguages.length > 1 && (
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5 px-1 text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                  <Languages className="w-3 h-3" />
+                  <span>Language</span>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {uniqueLanguages.map((lang) => {
+                    const isLangActive = activeTrack?.language === lang && enabled;
+                    return (
+                      <button
+                        key={lang}
+                        type="button"
+                        onClick={() => onSelectLanguage(lang)}
+                        className={`px-2 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
+                          isLangActive
+                            ? "bg-cyan-950/50 border-cyan-500/60 text-cyan-200"
+                            : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                        }`}
+                      >
+                        {lang}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Quick Timing Delay */}
+            <div className="space-y-1 pt-1 border-t border-zinc-800/70">
+              <div className="flex items-center justify-between px-1 text-[10px] font-mono">
+                <span className="uppercase tracking-wider text-zinc-400">Subtitle Sync Delay</span>
+                <span className={subtitleDelayMs !== 0 ? "text-cyan-300 tabular-nums" : "text-zinc-500 tabular-nums"}>
+                  {subtitleDelayMs > 0 ? `+${subtitleDelayMs} ms` : `${subtitleDelayMs} ms`}
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-1 text-[10px] font-mono">
+                {[-500, -100, 0, 100, 500].map((delta) => (
+                  <button
+                    key={delta}
+                    type="button"
+                    onClick={() =>
+                      onChangeSubtitleDelayMs(delta === 0 ? 0 : Math.max(-30000, Math.min(30000, subtitleDelayMs + delta)))
+                    }
+                    className="py-1 rounded bg-zinc-900/70 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 cursor-pointer"
+                  >
+                    {delta === 0 ? "0 ms" : delta > 0 ? `+${delta}` : delta}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Bottom Actions */}
+            <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-zinc-800/80">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-100 transition-colors cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Import File…</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenStyleEditor}
+                className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-100 transition-colors cursor-pointer"
+              >
+                <Palette className="w-3.5 h-3.5 text-purple-400" />
+                <span>Styles…</span>
+              </button>
+            </div>
+          </>
         )}
 
-        {/* Display Mode */}
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-1.5 px-1 text-[10px] font-mono uppercase tracking-wider text-zinc-400">
-            <Layers className="w-3 h-3" />
-            <span>Display Mode</span>
-          </div>
-          <div className="grid grid-cols-3 gap-1">
-            {(
-              [
-                { id: "overlay", label: "Overlay" },
-                { id: "chatlog", label: "Chat Log" },
-                { id: "detached", label: "Detached" },
-              ] as Array<{ id: SubtitleDisplayMode; label: string }>
-            ).map((opt) => {
-              const active = displayMode === opt.id;
-              return (
+        {activeTab === "audio" && (
+          <>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                  Embedded Audio Tracks
+                </span>
+                {isAudioExtracting && (
+                  <span className="flex items-center gap-1 text-[10px] font-mono text-emerald-300">
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    Preparing…
+                  </span>
+                )}
+              </div>
+
+              {/* Default / Original Track */}
+              <button
+                type="button"
+                onClick={() => onSelectAudioTrack?.(null)}
+                className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer ${
+                  !activeAudioTrackId
+                    ? "bg-emerald-950/45 border border-emerald-500/60 text-white"
+                    : "bg-zinc-900/40 border border-transparent text-zinc-300 hover:bg-zinc-900"
+                }`}
+              >
+                <div className="flex items-start gap-2 min-w-0 flex-1">
+                  <span
+                    className={`mt-1 w-2 h-2 rounded-full shrink-0 ${
+                      !activeAudioTrackId
+                        ? "bg-emerald-400 shadow-[0_0_6px_#34d399]"
+                        : "border border-zinc-500"
+                    }`}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-medium truncate">
+                      A: Default (Original Playback Audio)
+                    </div>
+                    <div className="text-[10px] font-mono text-zinc-400 mt-0.5">
+                      Direct native decoder · lowest latency
+                    </div>
+                  </div>
+                </div>
+                {!activeAudioTrackId && <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+              </button>
+
+              {audioTracks.map((track) => {
+                const selected = activeAudioTrackId === track.id;
+                const label = formatMpcAudioLabel(track);
+                return (
+                  <button
+                    key={track.id}
+                    type="button"
+                    disabled={isAudioExtracting}
+                    onClick={() => onSelectAudioTrack?.(track)}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left transition-colors ${
+                      selected
+                        ? "bg-emerald-950/45 border border-emerald-500/60 text-white"
+                        : "bg-zinc-900/40 border border-transparent text-zinc-300 hover:bg-zinc-900"
+                    } ${isAudioExtracting ? "opacity-70 cursor-wait" : "cursor-pointer"}`}
+                  >
+                    <div className="flex items-start gap-2 min-w-0 flex-1">
+                      <span
+                        className={`mt-1 w-2 h-2 rounded-full shrink-0 ${
+                          selected
+                            ? "bg-emerald-400 shadow-[0_0_6px_#34d399]"
+                            : "border border-zinc-500"
+                        }`}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-medium truncate" title={label}>
+                          {label}
+                        </div>
+                        <div className="flex items-center flex-wrap gap-1.5 mt-0.5 text-[10px] font-mono text-zinc-400">
+                          <span>{track.source === "native" ? "NATIVE" : "MUXED"}</span>
+                          {track.isDefault && <span className="text-emerald-400">DEFAULT</span>}
+                          {track.isForced && <span className="text-amber-400">FORCED</span>}
+                          {track.isCommentary && <span className="text-purple-400">COMMENTARY</span>}
+                          {track.sampleRateHz && (
+                            <span className="tabular-nums">
+                              · {(track.sampleRateHz / 1000).toFixed(track.sampleRateHz % 1000 === 0 ? 0 : 1)} kHz
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    {selected && <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                  </button>
+                );
+              })}
+
+              {audioTracks.length === 0 && (
+                <div className="px-2.5 py-2 rounded-lg bg-zinc-900/50 border border-dashed border-zinc-800 text-[11px] text-zinc-400 leading-snug">
+                  No additional embedded audio tracks detected. In the StitchDVR desktop app with FFmpeg/ffprobe, click <b>Reload</b> to inspect MKV/MP4 audio streams (DDP5.1, EAC3, AC3, AAC, Opus, DTS, FLAC).
+                </div>
+              )}
+
+              {audioStatusMessage && (
+                <p className="text-[10px] font-mono text-amber-300 bg-amber-950/30 border border-amber-800/40 rounded-lg px-2.5 py-1.5 leading-snug">
+                  {audioStatusMessage}
+                </p>
+              )}
+            </div>
+
+            {/* Volume & Mute control */}
+            {onVolumeChange && (
+              <div className="space-y-1.5 pt-2 border-t border-zinc-800/80">
+                <div className="flex items-center justify-between px-1 text-[10px] font-mono">
+                  <span className="uppercase tracking-wider text-zinc-400">Volume</span>
+                  <span className="text-zinc-200 tabular-nums">{Math.round(volume * 100)}%</span>
+                </div>
+                <div className="flex items-center gap-2 px-1">
+                  <button
+                    type="button"
+                    onClick={() => onVolumeChange(volume > 0 ? 0 : 1)}
+                    className="p-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 cursor-pointer"
+                    title={volume > 0 ? "Mute" : "Unmute"}
+                  >
+                    {volume === 0 ? <VolumeX className="w-3.5 h-3.5 text-red-400" /> : <Volume2 className="w-3.5 h-3.5 text-emerald-400" />}
+                  </button>
+                  <input
+                    type="range"
+                    min="0"
+                    max="1"
+                    step="0.01"
+                    value={volume}
+                    onChange={(e) => onVolumeChange(parseFloat(e.target.value))}
+                    className="flex-1 accent-emerald-400 bg-zinc-800 rounded appearance-none h-1.5 cursor-pointer"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Audio Sync Delay */}
+            <div className="space-y-1.5 pt-2 border-t border-zinc-800/80">
+              <div className="flex items-center justify-between px-1 text-[10px] font-mono">
+                <span className="uppercase tracking-wider text-zinc-400">Audio Delay / Sync Offset</span>
+                <span className={audioDelayMs !== 0 ? "text-emerald-300 tabular-nums" : "text-zinc-500 tabular-nums"}>
+                  {audioDelayMs > 0 ? `+${audioDelayMs} ms` : `${audioDelayMs} ms`}
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-1 text-[10px] font-mono">
+                {[-500, -50, 0, 50, 500].map((delta) => (
+                  <button
+                    key={delta}
+                    type="button"
+                    onClick={() =>
+                      onChangeAudioDelayMs(delta === 0 ? 0 : Math.max(-5000, Math.min(5000, audioDelayMs + delta)))
+                    }
+                    className="py-1 rounded bg-zinc-900/70 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 cursor-pointer"
+                  >
+                    {delta === 0 ? "0 ms" : delta > 0 ? `+${delta}` : delta}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[10px] text-zinc-500 px-1 leading-snug">
+                Applies when playing a switched embedded audio track via the desktop FFmpeg decoder.
+              </p>
+            </div>
+          </>
+        )}
+
+        {activeTab === "options" && (
+          <>
+            {/* Display Mode */}
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5 px-1 text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                <Layers className="w-3 h-3" />
+                <span>Subtitle Display Mode</span>
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {(
+                  [
+                    { id: "overlay", label: "Overlay" },
+                    { id: "chatlog", label: "Chat Log" },
+                    { id: "detached", label: "Detached" },
+                  ] as Array<{ id: SubtitleDisplayMode; label: string }>
+                ).map((opt) => {
+                  const active = displayMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onChangeDisplayMode(opt.id)}
+                      className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
+                        active
+                          ? "bg-blue-950/50 border-blue-500/70 text-blue-200"
+                          : "bg-zinc-900/70 border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      {opt.id === "detached" && <ExternalLink className="w-3 h-3" />}
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Hold / Extend Display Time */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                  Hold / Extend Display Time
+                </span>
+                <span className="text-[10px] font-mono text-cyan-400">
+                  {holdMode === "off" ? "Normal" : holdMode === "until-next" ? "Until Next Cue" : holdMode}
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-1">
+                {HOLD_OPTIONS.map((opt) => {
+                  const active = holdMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onChangeHoldMode(opt.id)}
+                      className={`px-1 py-1.5 rounded-lg text-[10px] font-mono border transition-colors cursor-pointer ${
+                        active
+                          ? "bg-amber-950/40 border-amber-500/60 text-amber-200"
+                          : "bg-zinc-900/70 border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Subtitle & Audio Timing Sliders */}
+            <div className="space-y-2.5 pt-2 border-t border-zinc-800/80">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between px-1 text-[10px] font-mono">
+                  <span className="uppercase tracking-wider text-zinc-400">Subtitle Sync</span>
+                  <span className="text-cyan-300 tabular-nums">
+                    {subtitleDelayMs > 0 ? `+${subtitleDelayMs} ms` : `${subtitleDelayMs} ms`}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min="-5000"
+                  max="5000"
+                  step="50"
+                  value={Math.max(-5000, Math.min(5000, subtitleDelayMs))}
+                  onChange={(e) => onChangeSubtitleDelayMs(Number(e.target.value))}
+                  className="w-full accent-cyan-400 bg-zinc-800 rounded appearance-none h-1.5 cursor-pointer"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between px-1 text-[10px] font-mono">
+                  <span className="uppercase tracking-wider text-zinc-400">Audio Sync</span>
+                  <span className="text-emerald-300 tabular-nums">
+                    {audioDelayMs > 0 ? `+${audioDelayMs} ms` : `${audioDelayMs} ms`}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min="-5000"
+                  max="5000"
+                  step="25"
+                  value={Math.max(-5000, Math.min(5000, audioDelayMs))}
+                  onChange={(e) => onChangeAudioDelayMs(Number(e.target.value))}
+                  className="w-full accent-emerald-400 bg-zinc-800 rounded appearance-none h-1.5 cursor-pointer"
+                />
+              </div>
+            </div>
+
+            {/* Style / Position Reset + Offline Whisper */}
+            <div className="space-y-1.5 pt-2 border-t border-zinc-800/80">
+              <div className="grid grid-cols-2 gap-1.5">
                 <button
-                  key={opt.id}
                   type="button"
-                  onClick={() => onChangeDisplayMode(opt.id)}
-                  className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
-                    active
-                      ? "bg-blue-950/50 border-blue-500/70 text-blue-200"
-                      : "bg-zinc-900/70 border-zinc-800 text-zinc-400 hover:text-zinc-200"
-                  }`}
+                  onClick={onResetDefaultStyle}
+                  className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-medium text-zinc-200 cursor-pointer"
                 >
-                  {opt.id === "detached" && <ExternalLink className="w-3 h-3" />}
-                  <span>{opt.label}</span>
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Default Style</span>
                 </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Hold / Extend Display Time */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between px-1">
-            <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
-              Hold / Extend Display Time
-            </span>
-            <span className="text-[10px] font-mono text-cyan-400">
-              {holdMode === "off" ? "Normal" : holdMode === "until-next" ? "Until Next Cue" : holdMode}
-            </span>
-          </div>
-          <div className="grid grid-cols-5 gap-1">
-            {HOLD_OPTIONS.map((opt) => {
-              const active = holdMode === opt.id;
-              return (
                 <button
-                  key={opt.id}
                   type="button"
-                  onClick={() => onChangeHoldMode(opt.id)}
-                  className={`px-1 py-1.5 rounded-lg text-[10px] font-mono border transition-colors cursor-pointer ${
-                    active
-                      ? "bg-amber-950/40 border-amber-500/60 text-amber-200"
-                      : "bg-zinc-900/70 border-zinc-800 text-zinc-400 hover:text-zinc-200"
-                  }`}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-medium text-zinc-200 cursor-pointer"
                 >
-                  {opt.label}
+                  <Upload className="w-3 h-3 text-cyan-400" />
+                  <span>Import Sub…</span>
                 </button>
-              );
-            })}
-          </div>
-        </div>
+              </div>
 
-        {/* Actions */}
-        <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-zinc-800/80">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".srt,.vtt,.ass,.ssa,.lrc,text/plain"
-            multiple
-            className="hidden"
-            onChange={(e) => {
-              if (e.target.files && e.target.files.length > 0) {
-                onImportLocalFiles(e.target.files);
-                e.target.value = "";
-              }
-            }}
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-100 transition-colors cursor-pointer"
-          >
-            <Upload className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Import File...</span>
-          </button>
+              <button
+                type="button"
+                disabled={isWhisperRunning}
+                onClick={onRunOfflineWhisper}
+                className={`w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition-colors ${
+                  isWhisperRunning
+                    ? "opacity-60 cursor-wait bg-zinc-900 border-zinc-800 text-zinc-400"
+                    : "bg-zinc-900/60 hover:bg-zinc-800/80 border-zinc-800 text-zinc-300 cursor-pointer"
+                }`}
+                title="Uses a local offline whisper.cpp sidecar if installed — never uploads audio or connects to the internet"
+              >
+                <Mic className="w-3 h-3 text-emerald-400" />
+                <span>
+                  {isWhisperRunning
+                    ? "Generating Local Captions..."
+                    : "Generate Offline Captions (Local Whisper)"}
+                </span>
+              </button>
 
-          <button
-            type="button"
-            onClick={onOpenStyleEditor}
-            className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-100 transition-colors cursor-pointer"
-          >
-            <Palette className="w-3.5 h-3.5 text-purple-400" />
-            <span>Style...</span>
-          </button>
-        </div>
-
-        {/* Opt-in Local Offline Whisper Hook */}
-        <button
-          type="button"
-          disabled={isWhisperRunning}
-          onClick={onRunOfflineWhisper}
-          className={`w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition-colors ${
-            isWhisperRunning
-              ? "opacity-60 cursor-wait bg-zinc-900 border-zinc-800 text-zinc-400"
-              : "bg-zinc-900/60 hover:bg-zinc-800/80 border-zinc-800 text-zinc-300 cursor-pointer"
-          }`}
-          title="Uses a local offline whisper.cpp sidecar if installed — never uploads audio or connects to the internet"
-        >
-          <Mic className="w-3 h-3 text-emerald-400" />
-          <span>
-            {isWhisperRunning
-              ? "Generating Local Captions..."
-              : "Generate Offline Captions (Local Whisper)"}
-          </span>
-        </button>
-
-        {whisperMessage && (
-          <p className="text-[10px] font-mono text-amber-300 bg-amber-950/30 border border-amber-800/40 rounded-lg px-2.5 py-1.5 leading-snug">
-            {whisperMessage}
-          </p>
+              {whisperMessage && (
+                <p className="text-[10px] font-mono text-amber-300 bg-amber-950/30 border border-amber-800/40 rounded-lg px-2.5 py-1.5 leading-snug">
+                  {whisperMessage}
+                </p>
+              )}
+            </div>
+          </>
         )}
       </div>
     </div>

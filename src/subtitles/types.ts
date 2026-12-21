@@ -106,6 +106,40 @@ export interface SubtitlePositionOverride {
   scale: number;
 }
 
+export interface AudioTrackInfo {
+  id: string;
+  source: "native" | "embedded";
+  /** Container stream index (0-based across all streams, used for ffmpeg -map 0:<idx>) */
+  streamIndex?: number;
+  /** Ordinal among audio streams (0, 1, 2... matches HTMLMediaElement.audioTracks order) */
+  audioOrdinal: number;
+  codec: string;
+  language: string;
+  title: string;
+  channels: number;
+  channelLayout: string;
+  sampleRateHz?: number;
+  bitRateKbps?: number;
+  isDefault?: boolean;
+  isForced?: boolean;
+  isCommentary?: boolean;
+  /** Set for native HTMLMediaElement.audioTracks */
+  nativeTrackIndex?: number;
+  isActiveNative?: boolean;
+}
+
+export interface EmbeddedSubtitleMeta {
+  streamIndex: number;
+  subtitleOrdinal: number;
+  codec: string;
+  language: string;
+  title: string;
+  isDefault: boolean;
+  isForced: boolean;
+  isSdh: boolean;
+  isBitmap: boolean;
+}
+
 export interface SubtitleWorkstationSettings {
   enabled: boolean;
   displayMode: SubtitleDisplayMode;
@@ -113,6 +147,10 @@ export interface SubtitleWorkstationSettings {
   preferredLanguage: string;
   autoDiscoverLocal: boolean;
   showSnapGuides: boolean;
+  /** Shift subtitle cue timing in milliseconds (positive delays cues, negative advances) */
+  subtitleDelayMs: number;
+  /** Shift extracted companion audio timing in milliseconds */
+  audioDelayMs: number;
   activeStyle: SubtitleStyleConfig;
   activePresetId: string | null;
   customPresets: SubtitleStylePreset[];
