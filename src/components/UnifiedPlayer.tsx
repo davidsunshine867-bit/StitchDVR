@@ -289,6 +289,7 @@ import {
   probeMediaTracks,
   readNativeAudioTracks,
   saveSubtitleSettings,
+  setCaptionPriorityBoost,
   subscribeCaptionsSync,
 } from "../subtitles/cueStore";
 import {
@@ -1519,13 +1520,32 @@ export default function UnifiedPlayer({
     [activeVideo?.name, updateSubtitleSettings],
   );
 
+  const isCaptionBtnHoveredRef = useRef(false);
+  const subtitleScanInFlightKeyRef = useRef<string | null>(null);
+
   const scanLocalSubtitlesForActiveVideo = useCallback(
-    async (force = false) => {
+    async (force = false, highPriority = false) => {
       if (!activeVideo || isPhoto(activeVideo.file as any)) return;
       const mediaPath = resolveActiveMediaPath(activeVideo);
       const scanKey = `${activeVideo.id}::${mediaPath}`;
-      if (!force && lastSubtitleScanKeyRef.current === scanKey) return;
+      if (!force && lastSubtitleScanKeyRef.current === scanKey) {
+        if (highPriority) {
+          void setCaptionPriorityBoost(true);
+        }
+        return;
+      }
+      if (!force && subtitleScanInFlightKeyRef.current === scanKey) {
+        if (highPriority) {
+          void setCaptionPriorityBoost(true);
+        }
+        return;
+      }
       lastSubtitleScanKeyRef.current = scanKey;
+      subtitleScanInFlightKeyRef.current = scanKey;
+
+      if (highPriority) {
+        void setCaptionPriorityBoost(true);
+      }
 
       // Always check native HTMLMediaElement.audioTracks as well
       const activeEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
@@ -1534,24 +1554,53 @@ export default function UnifiedPlayer({
         setAudioTracks(nativeAudio);
       }
 
-      if (!mediaPath) return;
+      if (!mediaPath) {
+        subtitleScanInFlightKeyRef.current = null;
+        return;
+      }
 
       setIsMediaTracksLoading(true);
       try {
-        const [sidecars, embedded, probeRes] = await Promise.all([
-          discoverLocalSubtitlesForMedia(mediaPath),
-          probeEmbeddedSubtitlesForMedia(mediaPath),
-          probeMediaTracks(mediaPath),
+        // Step 1: Fast sidecar discovery + lightweight header probe run first so tracks appear immediately
+        const sidecarsPromise = discoverLocalSubtitlesForMedia(mediaPath).then((sidecars) => {
+          if (sidecars.length > 0) {
+            setSubtitleTracks((prev) => {
+              const keep = prev.filter((t) => t.source !== "sidecar");
+              const seen = new Set(keep.map((t) => t.id));
+              return [...keep, ...sidecars.filter((t) => !seen.has(t.id))];
+            });
+            setActiveSubtitleTrackId((prevId) => {
+              if (prevId) return prevId;
+              const pref = subtitleSettings.preferredLanguage.toLowerCase();
+              const match =
+                sidecars.find((t) => t.language.toLowerCase().includes(pref)) ||
+                sidecars.find((t) => t.isDefault);
+              return (match || sidecars[0]).id;
+            });
+          }
+          return sidecars;
+        });
+
+        const probePromise = probeMediaTracks(mediaPath).then((probeRes) => {
+          if (probeRes.audioTracks.length > 0) {
+            setAudioTracks(probeRes.audioTracks);
+          } else if (nativeAudio.length > 0) {
+            setAudioTracks(nativeAudio);
+          }
+          setEmbeddedSubtitleMetas(probeRes.subtitleMetas);
+          return probeRes;
+        });
+
+        // Step 2: Single-pass cached extraction runs right alongside (already boosted to HIGH priority when hovered)
+        const embeddedPromise = probeEmbeddedSubtitlesForMedia(mediaPath);
+
+        const [sidecars, probeRes, embedded] = await Promise.all([
+          sidecarsPromise,
+          probePromise,
+          embeddedPromise,
         ]);
 
-        if (probeRes.audioTracks.length > 0) {
-          setAudioTracks(probeRes.audioTracks);
-        } else if (nativeAudio.length > 0) {
-          setAudioTracks(nativeAudio);
-        }
-        setEmbeddedSubtitleMetas(probeRes.subtitleMetas);
-
-        // Enrich extracted subtitle tracks with default/forced/title metadata from JSON ffprobe
+        // Enrich extracted subtitle tracks with default/forced/title metadata
         const metaByIdx = new Map(probeRes.subtitleMetas.map((m) => [m.streamIndex, m]));
         const enrichedEmbedded = embedded.map((t) => {
           const meta = t.streamIndex !== undefined ? metaByIdx.get(t.streamIndex) : undefined;
@@ -1581,11 +1630,28 @@ export default function UnifiedPlayer({
           });
         }
       } finally {
+        if (subtitleScanInFlightKeyRef.current === scanKey) {
+          subtitleScanInFlightKeyRef.current = null;
+        }
         setIsMediaTracksLoading(false);
       }
     },
     [activeVideo, resolveActiveMediaPath, subtitleSettings.preferredLanguage],
   );
+
+  // Release HIGH_PRIORITY_CLASS caption boost cleanly once hover/popover/loading all finish
+  useEffect(() => {
+    const stillActive =
+      isCaptionBtnHoveredRef.current ||
+      isSubtitlePopoverOpen ||
+      isMediaTracksLoading ||
+      loadingSubtitleStreamIdx !== null;
+    if (!stillActive) {
+      void setCaptionPriorityBoost(false);
+    } else if (isSubtitlePopoverOpen || loadingSubtitleStreamIdx !== null) {
+      void setCaptionPriorityBoost(true);
+    }
+  }, [isSubtitlePopoverOpen, isMediaTracksLoading, loadingSubtitleStreamIdx]);
 
   const handleLoadEmbeddedSubtitle = useCallback(
     async (meta: EmbeddedSubtitleMeta) => {
@@ -1816,6 +1882,7 @@ export default function UnifiedPlayer({
             subtitleSettings.holdMode,
             subtitleSettings.displayMode,
             subtitleSettings.subtitleDurationScaleBias,
+            subtitleSettings.overlayKeepCount,
           )
         : [],
     [
@@ -1823,6 +1890,7 @@ export default function UnifiedPlayer({
       subtitleSettings.holdMode,
       subtitleSettings.displayMode,
       subtitleSettings.subtitleDurationScaleBias,
+      subtitleSettings.overlayKeepCount,
       activeSubtitleTrack,
       unifiedSubtitleCues,
       subtitleMediaTimeSec,
@@ -14034,6 +14102,7 @@ export default function UnifiedPlayer({
                 chatLogCues={chatLogCues}
                 chatLogEntries={chatLogEntries}
                 displayMode={subtitleSettings.displayMode}
+                overlayScrollDirection={subtitleSettings.overlayScrollDirection}
                 mediaTimeSec={subtitleMediaTimeSec}
                 style={subtitleSettings.activeStyle}
                 positionOverride={activeSubtitleOverride}
@@ -16423,8 +16492,21 @@ export default function UnifiedPlayer({
                 <div className="relative shrink-0">
                   <button
                     type="button"
+                    onMouseEnter={() => {
+                      isCaptionBtnHoveredRef.current = true;
+                      void setCaptionPriorityBoost(true);
+                      void scanLocalSubtitlesForActiveVideo(false, true);
+                    }}
+                    onMouseLeave={() => {
+                      isCaptionBtnHoveredRef.current = false;
+                      if (!isSubtitlePopoverOpen && !isMediaTracksLoading && loadingSubtitleStreamIdx === null) {
+                        void setCaptionPriorityBoost(false);
+                      }
+                    }}
                     onClick={(e) => {
                       e.stopPropagation();
+                      void setCaptionPriorityBoost(true);
+                      void scanLocalSubtitlesForActiveVideo(false, true);
                       setIsSubtitlePopoverOpen((open) => !open);
                     }}
                     className={`relative flex items-center justify-center w-8 h-[26px] rounded-lg border transition-colors cursor-pointer ${
@@ -16432,7 +16514,7 @@ export default function UnifiedPlayer({
                         ? "bg-cyan-950/60 border-cyan-500/70 text-cyan-200 shadow-[0_0_10px_rgba(34,211,238,0.2)]"
                         : "bg-zinc-950/80 border-zinc-800/60 text-zinc-400 hover:text-white hover:border-zinc-700"
                     }`}
-                    title="Audio & Subtitles (CC)"
+                    title="Audio & Subtitles (CC) — Hover to prioritize caption loading"
                   >
                     <Subtitles className="w-3.5 h-3.5" />
                     {subtitleSettings.enabled && activeSubtitleTrack && (
@@ -16467,6 +16549,8 @@ export default function UnifiedPlayer({
                     subtitleDelayMs={subtitleSettings.subtitleDelayMs}
                     audioDelayMs={subtitleSettings.audioDelayMs}
                     durationSpeedBias={subtitleSettings.subtitleDurationScaleBias}
+                    overlayScrollDirection={subtitleSettings.overlayScrollDirection}
+                    overlayKeepCount={subtitleSettings.overlayKeepCount}
                     audioTracks={audioTracks}
                     activeAudioTrackId={activeAudioTrackId}
                     isAudioExtracting={isAudioExtracting}
@@ -16521,11 +16605,20 @@ export default function UnifiedPlayer({
                     onChangeHoldMode={(mode: SubtitleHoldMode) => {
                       updateSubtitleSettings((prev) => ({ ...prev, holdMode: mode }));
                     }}
+                    onChangeOverlayScrollDirection={(dir) => {
+                      updateSubtitleSettings((prev) => ({ ...prev, overlayScrollDirection: dir }));
+                    }}
+                    onChangeOverlayKeepCount={(count) => {
+                      updateSubtitleSettings((prev) => ({
+                        ...prev,
+                        overlayKeepCount: Math.max(0, Math.min(5, Math.round(count))),
+                      }));
+                    }}
                     onImportLocalFiles={(files) => {
                       void handleImportSubtitleFiles(files);
                     }}
                     onRescanLocalSidecars={() => {
-                      void scanLocalSubtitlesForActiveVideo(true);
+                      void scanLocalSubtitlesForActiveVideo(true, true);
                     }}
                     onRunOfflineWhisper={() => {
                       void handleRunOfflineWhisper();

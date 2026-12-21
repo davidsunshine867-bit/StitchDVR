@@ -11,6 +11,7 @@ import type {
   ChatLogLineEntry,
   SubtitleCue,
   SubtitleDisplayMode,
+  SubtitleOverlayScrollDirection,
   SubtitlePositionOverride,
   SubtitleStyleConfig,
 } from "./types";
@@ -20,6 +21,7 @@ interface SubtitleOverlayProps {
   chatLogCues: SubtitleCue[];
   chatLogEntries?: ChatLogLineEntry[];
   displayMode: SubtitleDisplayMode;
+  overlayScrollDirection?: SubtitleOverlayScrollDirection;
   mediaTimeSec: number;
   style: SubtitleStyleConfig;
   positionOverride: SubtitlePositionOverride | null;
@@ -54,6 +56,7 @@ function resolveCueAnchor(
   cue: SubtitleCue | undefined,
   mediaTimeSec: number,
   override: SubtitlePositionOverride | null,
+  topAnchoredDefault = false,
 ): {
   xPct: number;
   yPct: number;
@@ -85,6 +88,18 @@ function resolveCueAnchor(
 
   const pos = cue?.position;
   if (!pos || !cue) {
+    if (topAnchoredDefault) {
+      // Scroll Down mode anchors the top edge so newest text pops up at the exact same spot
+      // and never jumps downward when an older line underneath exits.
+      return {
+        xPct: 50,
+        yPct: 78,
+        align: "center",
+        transformX: "-50%",
+        transformY: "0%",
+        isEdgeAnchored: true,
+      };
+    }
     return {
       xPct: 50,
       yPct: 88,
@@ -139,6 +154,7 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
   chatLogCues,
   chatLogEntries,
   displayMode,
+  overlayScrollDirection = "scroll-down",
   mediaTimeSec,
   style,
   positionOverride,
@@ -195,7 +211,12 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
   const primaryCue = isChatMode
     ? currentChatEntry?.cue || resolvedChatEntries[resolvedChatEntries.length - 1]?.cue
     : activeCues[activeCues.length - 1];
-  const anchor = resolveCueAnchor(primaryCue, mediaTimeSec, positionOverride);
+  const anchor = resolveCueAnchor(
+    primaryCue,
+    mediaTimeSec,
+    positionOverride,
+    !isChatMode && overlayScrollDirection === "scroll-down",
+  );
   const anchorRef = useRef(anchor);
   anchorRef.current = anchor;
 
@@ -850,7 +871,10 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
             className="flex flex-col gap-1 items-center w-full"
             style={{ ...boxStyle, width: "100%", maxWidth: "100%" }}
           >
-            {activeCues.map((cue) => (
+            {(overlayScrollDirection === "scroll-down"
+              ? [...activeCues].reverse()
+              : activeCues
+            ).map((cue) => (
               <div key={cue.id} className="w-full" style={textStyle}>
                 {cue.speaker && (
                   <span className="font-bold text-amber-300 mr-1.5">
