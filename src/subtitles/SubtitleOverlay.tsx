@@ -868,22 +868,47 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
           </div>
         ) : (
           <div
-            className="flex flex-col gap-1 items-center w-full"
+            className="flex flex-col gap-1.5 items-center w-full"
             style={{ ...boxStyle, width: "100%", maxWidth: "100%" }}
           >
-            {(overlayScrollDirection === "scroll-down"
-              ? [...activeCues].reverse()
-              : activeCues
-            ).map((cue) => (
-              <div key={cue.id} className="w-full" style={textStyle}>
-                {cue.speaker && (
-                  <span className="font-bold text-amber-300 mr-1.5">
-                    {cue.speaker}:
-                  </span>
-                )}
-                <span>{cue.text}</span>
-              </div>
-            ))}
+            {(() => {
+              const orderedCues =
+                overlayScrollDirection === "scroll-down"
+                  ? [...activeCues].reverse()
+                  : activeCues;
+              const newestIdx = activeCues.length - 1;
+              const baseFontPx = parseFloat(String(textStyle.fontSize || "28")) || 28;
+              return orderedCues.map((cue) => {
+                const chronologicalIdx = activeCues.findIndex((c) => c.id === cue.id);
+                const ageSteps = Math.max(0, newestIdx - (chronologicalIdx >= 0 ? chronologicalIdx : newestIdx));
+                const isHistoryLine = ageSteps > 0;
+                const lineStyle: React.CSSProperties = isHistoryLine
+                  ? {
+                      ...textStyle,
+                      fontSize: `${(baseFontPx * Math.max(0.76, 0.88 - (ageSteps - 1) * 0.04)).toFixed(1)}px`,
+                      opacity: Math.max(0.55, 0.8 - (ageSteps - 1) * 0.08),
+                      transition:
+                        style.edgeFadeMs > 0
+                          ? `opacity ${style.edgeFadeMs}ms ease, font-size ${style.edgeFadeMs}ms ease`
+                          : "none",
+                    }
+                  : textStyle;
+                return (
+                  <div key={cue.id} className="w-full" style={lineStyle}>
+                    {cue.speaker && (
+                      <span
+                        className={`font-bold mr-1.5 ${
+                          isHistoryLine ? "text-amber-300/80" : "text-amber-300"
+                        }`}
+                      >
+                        {cue.speaker}:
+                      </span>
+                    )}
+                    <span>{cue.text}</span>
+                  </div>
+                );
+              });
+            })()}
           </div>
         )}
       </div>
