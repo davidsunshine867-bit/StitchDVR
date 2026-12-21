@@ -60,6 +60,7 @@ import {
   Waves,
   Check,
   ExternalLink,
+  AudioWaveform,
 } from "lucide-react";
 import {
   VideoFile,
@@ -292,6 +293,14 @@ import {
   setCaptionPriorityBoost,
   subscribeCaptionsSync,
 } from "../subtitles/cueStore";
+import { WaveformPopupWindow } from "../audio/WaveformPopupWindow";
+import { KinetiFieldSettingsModal } from "../audio/KinetiFieldSettingsModal";
+import {
+  kinetiFieldEngine,
+  loadAudioDspSettings,
+  saveAudioDspSettings,
+} from "../audio/kinetiFieldEngine";
+import type { AudioDspSettings } from "../audio/types";
 import {
   buildUnifiedTimelineCues,
   getMediaStem,
@@ -1469,6 +1478,27 @@ export default function UnifiedPlayer({
     [],
   );
 
+  // KinetiField™ Spatial Audio Engine (10-Band EQ, 3D Stage, 8D HRTF, Boosts & Live Waveform)
+  const [audioDspSettings, setAudioDspSettings] = useState<AudioDspSettings>(() =>
+    loadAudioDspSettings(),
+  );
+  const [isAudioStudioOpen, setIsAudioStudioOpen] = useState(false);
+
+  const updateAudioDspSettings = useCallback(
+    (updater: AudioDspSettings | ((prev: AudioDspSettings) => AudioDspSettings)) => {
+      setAudioDspSettings((prev) => {
+        const next = typeof updater === "function" ? updater(prev) : updater;
+        saveAudioDspSettings(next);
+        return next;
+      });
+    },
+    [],
+  );
+
+  useEffect(() => {
+    kinetiFieldEngine.applySettings(audioDspSettings);
+  }, [audioDspSettings]);
+
   // Reset per-file embedded audio/subtitle tracks when active clip changes
   useEffect(() => {
     const vidId = activeVideo?.id || "";
@@ -2070,12 +2100,18 @@ export default function UnifiedPlayer({
   const assignVideoRef1 = useCallback((el: HTMLVideoElement | null) => {
     const wasNull = !videoRef1.current;
     videoRef1.current = el;
+    if (el) {
+      kinetiFieldEngine.attachMediaElement(el);
+    }
     if (el && wasNull) setMediaMountTick((t) => t + 1);
   }, []);
 
   const assignVideoRef2 = useCallback((el: HTMLVideoElement | null) => {
     const wasNull = !videoRef2.current;
     videoRef2.current = el;
+    if (el) {
+      kinetiFieldEngine.attachMediaElement(el);
+    }
     if (el && wasNull) setMediaMountTick((t) => t + 1);
   }, []);
 
@@ -4157,6 +4193,31 @@ export default function UnifiedPlayer({
   const videoRef1 = useRef<HTMLVideoElement>(null);
   const videoRef2 = useRef<HTMLVideoElement>(null);
   const [activeVideoIndex, setActiveVideoIndex] = useState<1 | 2>(1);
+
+  useEffect(() => {
+    if (
+      !audioDspSettings.eqEnabled &&
+      !audioDspSettings.waveformVisible &&
+      !isAudioStudioOpen
+    ) {
+      return;
+    }
+    if (videoRef1.current) kinetiFieldEngine.attachMediaElement(videoRef1.current);
+    if (videoRef2.current) kinetiFieldEngine.attachMediaElement(videoRef2.current);
+    if (companionAudioRef.current) kinetiFieldEngine.attachMediaElement(companionAudioRef.current);
+    if (isPlaying) {
+      kinetiFieldEngine.resumeIfNeeded();
+    }
+  }, [
+    audioDspSettings.eqEnabled,
+    audioDspSettings.waveformVisible,
+    isAudioStudioOpen,
+    isPlaying,
+    activeVideo?.id,
+    activeVideoIndex,
+    extractedAudioUrl,
+    mediaMountTick,
+  ]);
 
   const videoRef = {
     get current() {
@@ -7182,6 +7243,7 @@ export default function UnifiedPlayer({
   }, [currentTimestamp]);
 
   const handlePlayPauseToggle = useCallback(() => {
+    kinetiFieldEngine.resumeIfNeeded();
     if (!isPlaying) {
       const curSorted = sortedVideosRef.current;
       if (curSorted.length > 0) {
@@ -8164,6 +8226,10 @@ export default function UnifiedPlayer({
       }
 
       if (e.key === "Escape") {
+        if (isAudioStudioOpen) {
+          setIsAudioStudioOpen(false);
+          return;
+        }
         if (isAdvancedZoomOpen) {
           setIsAdvancedZoomOpen(false);
           return;
@@ -8228,9 +8294,10 @@ export default function UnifiedPlayer({
       window.removeEventListener("keyup", handleLockedSecondaryKeyEvent, true);
       window.removeEventListener("keypress", handleLockedSecondaryKeyEvent, true);
     };
-  }, [isActive, forceContinuousPlay, toggleFullscreen, exitCompleteFullscreen, isFullWindow, isFullViewport, isAdvancedZoomOpen, isAdvancedStudioOpen, isPicturePopoverOpen, isPlaying, handlePlayPauseToggle, stepFrame, handleSkip, isPlayerLocked]);
+  }, [isActive, forceContinuousPlay, toggleFullscreen, exitCompleteFullscreen, isFullWindow, isFullViewport, isAudioStudioOpen, isAdvancedZoomOpen, isAdvancedStudioOpen, isPicturePopoverOpen, isPlaying, handlePlayPauseToggle, stepFrame, handleSkip, isPlayerLocked]);
 
   const hasActivePlayerMenu =
+    isAudioStudioOpen ||
     isPicturePopoverOpen ||
     isAdvancedStudioOpen ||
     isAdvancedZoomOpen ||
@@ -14468,6 +14535,28 @@ export default function UnifiedPlayer({
             <Hourglass className="w-4 h-4 text-emerald-400" />
           </button>
           <button
+            type="button"
+            onClick={() => {
+              kinetiFieldEngine.resumeIfNeeded();
+              updateAudioDspSettings((prev) => ({
+                ...prev,
+                waveformVisible: !prev.waveformVisible,
+              }));
+            }}
+            className={`p-2 rounded backdrop-blur-sm border transition-colors flex items-center justify-center cursor-pointer ${
+              audioDspSettings.waveformVisible
+                ? "bg-cyan-600/80 border-cyan-400 text-white shadow-[0_0_10px_rgba(34,211,238,0.4)]"
+                : "bg-black/60 hover:bg-black/80 text-zinc-300 hover:text-white border-zinc-800"
+            }`}
+            title={
+              audioDspSettings.waveformVisible
+                ? "Hide KinetiField Audio Waveform Window"
+                : "Show KinetiField Audio Waveform Window (works with EQ/3D/8D ON or OFF)"
+            }
+          >
+            <AudioWaveform className={`w-4 h-4 ${audioDspSettings.waveformVisible ? "text-white" : "text-cyan-400"}`} />
+          </button>
+          <button
             onClick={() => {
               const nextState = !isGrowthChartOverlayOpen;
               setIsGrowthChartOverlayOpen(nextState);
@@ -15682,6 +15771,23 @@ export default function UnifiedPlayer({
           onMenuOpenChange={setIsGrowthChartMenuOpen}
         />
 
+        {/* KinetiField™ Floating Movable & Resizable Audio Waveform Window */}
+        <WaveformPopupWindow
+          settings={audioDspSettings}
+          isPlaying={isPlaying}
+          isLocked={isPlayerLocked}
+          onHide={() =>
+            updateAudioDspSettings((prev) => ({ ...prev, waveformVisible: false }))
+          }
+          onOpenSettings={() => setIsAudioStudioOpen(true)}
+          onChangeBounds={(bounds) =>
+            updateAudioDspSettings((prev) => ({ ...prev, waveformBounds: bounds }))
+          }
+          onCycleVisualizerStyle={(nextStyle) =>
+            updateAudioDspSettings((prev) => ({ ...prev, visualizerStyle: nextStyle }))
+          }
+        />
+
         {/* New Flag / Range Creation Modal */}
         <NewFlagModal
           isOpen={isNewFlagModalOpen}
@@ -16488,7 +16594,40 @@ export default function UnifiedPlayer({
                   />
                 </div>
 
-                {/* Closed Captions (CC) Quick-Select Button immediately beside Volume */}
+                {/* KinetiField™ EQ / Spatial Audio Enable Button immediately beside Volume */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    kinetiFieldEngine.resumeIfNeeded();
+                    updateAudioDspSettings((prev) => {
+                      const nextEnabled = !prev.eqEnabled;
+                      return {
+                        ...prev,
+                        eqEnabled: nextEnabled,
+                        waveformVisible: nextEnabled ? true : false,
+                      };
+                    });
+                  }}
+                  className={`relative flex items-center gap-1 px-2 h-[26px] rounded-lg border text-[10px] font-mono font-semibold transition-colors shrink-0 cursor-pointer ${
+                    audioDspSettings.eqEnabled
+                      ? "bg-cyan-950/70 border-cyan-500/75 text-cyan-200 shadow-[0_0_10px_rgba(34,211,238,0.22)]"
+                      : "bg-zinc-950/80 border-zinc-800/60 text-zinc-400 hover:text-white hover:border-zinc-700"
+                  }`}
+                  title={
+                    audioDspSettings.eqEnabled
+                      ? "KinetiField EQ / 3D / 8D is ON — click to turn OFF (or use Waveform settings)"
+                      : "Enable KinetiField EQ, 3D/8D Audio & open Live Waveform"
+                  }
+                >
+                  <AudioWaveform className="w-3.5 h-3.5" />
+                  <span>EQ</span>
+                  {audioDspSettings.eqEnabled && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shadow-[0_0_5px_#22d3ee]" />
+                  )}
+                </button>
+
+                {/* Closed Captions (CC) Quick-Select Button immediately beside EQ & Volume */}
                 <div className="relative shrink-0">
                   <button
                     type="button"
@@ -16531,6 +16670,9 @@ export default function UnifiedPlayer({
                     <audio
                       ref={companionAudioRef}
                       src={extractedAudioUrl}
+                      crossOrigin={
+                        /^(blob|data):/i.test(extractedAudioUrl) ? undefined : "anonymous"
+                      }
                       preload="auto"
                       className="hidden"
                     />
@@ -19251,6 +19393,14 @@ export default function UnifiedPlayer({
         mediaTimeSec={subtitleMediaTimeSec}
         defaultShowTimestamps={subtitleSettings.activeStyle.chatShowTimestamps}
         defaultShowSpeakers={subtitleSettings.activeStyle.chatShowSpeakers}
+      />
+
+      {/* KinetiField™ Advanced Audio DSP, 10-Band EQ, 3D/8D & Waveform Studio Modal */}
+      <KinetiFieldSettingsModal
+        isOpen={isAudioStudioOpen}
+        onClose={() => setIsAudioStudioOpen(false)}
+        settings={audioDspSettings}
+        onChange={(next) => updateAudioDspSettings(next)}
       />
     </div>
   );
