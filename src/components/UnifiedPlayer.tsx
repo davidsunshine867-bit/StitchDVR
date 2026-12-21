@@ -71,9 +71,11 @@ import React, {
   useState,
   useRef,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useCallback,
 } from "react";
+import { createPortal } from "react-dom";
 import { getFrameWithinSecond } from "../clockUtils";
 import NewFlagModal from "./NewFlagModal";
 import {
@@ -252,7 +254,8 @@ import {
   refreshOsPowerThrottlingProbe,
   InterpolationProgressEvent,
 } from "../performanceSettings";
-import { convertNativeFileSrc } from "../platformFs";
+import { convertNativeFileSrc, isTauriDesktop, openInExplorer } from "../platformFs";
+import { showAppToast } from "../toastUtils";
 import {
   RealFpsTelemetryHud,
   LiquidFlowProgressBar,
@@ -269,14 +272,19 @@ import { SubtitlePopover } from "../subtitles/SubtitlePopover";
 import { SubtitleStyleModal } from "../subtitles/SubtitleStyleModal";
 import { DetachedCaptionsWindow } from "../subtitles/DetachedCaptionsWindow";
 import {
+  DEFAULT_SUBTITLE_STYLE,
   broadcastCaptionsSync,
   discoverLocalSubtitlesForMedia,
+  extractEmbeddedAudioTrack,
+  extractSingleEmbeddedSubtitle,
   generateLocalWhisperTrack,
   getActiveCuesForTime,
   getChatLogCuesForTime,
   getOverrideKey,
   loadSubtitleSettings,
   probeEmbeddedSubtitlesForMedia,
+  probeMediaTracks,
+  readNativeAudioTracks,
   saveSubtitleSettings,
 } from "../subtitles/cueStore";
 import {
@@ -287,6 +295,8 @@ import {
   parseSubtitleFile,
 } from "../subtitles/parsers";
 import type {
+  AudioTrackInfo,
+  EmbeddedSubtitleMeta,
   SubtitleDisplayMode,
   SubtitleHoldMode,
   SubtitlePositionOverride,
@@ -1409,6 +1419,8 @@ export default function UnifiedPlayer({
     loadSubtitleSettings(),
   );
   const [subtitleTracks, setSubtitleTracks] = useState<SubtitleTrack[]>([]);
+  const [embeddedSubtitleMetas, setEmbeddedSubtitleMetas] = useState<EmbeddedSubtitleMeta[]>([]);
+  const [loadingSubtitleStreamIdx, setLoadingSubtitleStreamIdx] = useState<number | null>(null);
   const [activeSubtitleTrackId, setActiveSubtitleTrackId] = useState<string | null>(null);
   const [isSubtitlePopoverOpen, setIsSubtitlePopoverOpen] = useState(false);
   const [isSubtitleStyleOpen, setIsSubtitleStyleOpen] = useState(false);
@@ -1416,7 +1428,30 @@ export default function UnifiedPlayer({
   const [subtitleMediaTimeSec, setSubtitleMediaTimeSec] = useState(0);
   const [isWhisperRunning, setIsWhisperRunning] = useState(false);
   const [whisperMessage, setWhisperMessage] = useState<string | null>(null);
+  const [audioTracks, setAudioTracks] = useState<AudioTrackInfo[]>([]);
+  const [activeAudioTrackId, setActiveAudioTrackId] = useState<string | null>(null);
+  const [isAudioExtracting, setIsAudioExtracting] = useState(false);
+  const [audioStatusMessage, setAudioStatusMessage] = useState<string | null>(null);
+  const [extractedAudioUrl, setExtractedAudioUrl] = useState<string | null>(null);
+  const [isMediaTracksLoading, setIsMediaTracksLoading] = useState(false);
   const lastSubtitleScanKeyRef = useRef<string>("");
+  const lastTrackVideoIdRef = useRef<string>("");
+  const companionAudioRef = useRef<HTMLAudioElement | null>(null);
+  const useCompanionAudioRef = useRef<boolean>(false);
+  useCompanionAudioRef.current = Boolean(extractedAudioUrl);
+
+  const resolveActiveMediaPath = useCallback((video: VideoFile | null | undefined): string => {
+    if (!video) return "";
+    return String(
+      video.absolutePath ||
+        (video as any).path ||
+        (video.file as any)?.__tauriPath ||
+        (video.file as any)?.absolutePath ||
+        (video.file as any)?.nativePath ||
+        (video.file as any)?.path ||
+        "",
+    ).trim();
+  }, []);
 
   const updateSubtitleSettings = useCallback(
     (updater: (prev: SubtitleWorkstationSettings) => SubtitleWorkstationSettings) => {
@@ -1428,6 +1463,21 @@ export default function UnifiedPlayer({
     },
     [],
   );
+
+  // Reset per-file embedded audio/subtitle tracks when active clip changes
+  useEffect(() => {
+    const vidId = activeVideo?.id || "";
+    if (vidId && lastTrackVideoIdRef.current !== vidId) {
+      lastTrackVideoIdRef.current = vidId;
+      setExtractedAudioUrl(null);
+      setActiveAudioTrackId(null);
+      setAudioStatusMessage(null);
+      setAudioTracks([]);
+      setEmbeddedSubtitleMetas([]);
+      setSubtitleTracks((prev) => prev.filter((t) => t.source === "imported"));
+      setActiveSubtitleTrackId((prevId) => (prevId && prevId.startsWith("imported:") ? prevId : null));
+    }
+  }, [activeVideo?.id]);
 
   const handleImportSubtitleFiles = useCallback(
     async (files: FileList | File[]) => {
@@ -1468,36 +1518,166 @@ export default function UnifiedPlayer({
   const scanLocalSubtitlesForActiveVideo = useCallback(
     async (force = false) => {
       if (!activeVideo || isPhoto(activeVideo.file as any)) return;
-      const mediaPath =
-        (activeVideo as any).path ||
-        (activeVideo.file as any)?.nativePath ||
-        (activeVideo.file as any)?.path ||
-        "";
-      if (!mediaPath) return;
+      const mediaPath = resolveActiveMediaPath(activeVideo);
       const scanKey = `${activeVideo.id}::${mediaPath}`;
       if (!force && lastSubtitleScanKeyRef.current === scanKey) return;
       lastSubtitleScanKeyRef.current = scanKey;
 
-      const [sidecars, embedded] = await Promise.all([
-        discoverLocalSubtitlesForMedia(mediaPath),
-        probeEmbeddedSubtitlesForMedia(mediaPath),
-      ]);
-      const discovered = [...sidecars, ...embedded];
-      if (discovered.length === 0) return;
+      // Always check native HTMLMediaElement.audioTracks as well
+      const activeEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
+      const nativeAudio = readNativeAudioTracks(activeEl);
+      if (nativeAudio.length > 0) {
+        setAudioTracks(nativeAudio);
+      }
 
-      setSubtitleTracks((prev) => {
-        const importedKeep = prev.filter((t) => t.source === "imported" || t.source === "whisper");
-        const seen = new Set(importedKeep.map((t) => t.id));
-        return [...importedKeep, ...discovered.filter((t) => !seen.has(t.id))];
-      });
-      setActiveSubtitleTrackId((prevId) => {
-        if (prevId) return prevId;
-        const pref = subtitleSettings.preferredLanguage.toLowerCase();
-        const match = discovered.find((t) => t.language.toLowerCase().includes(pref));
-        return (match || discovered[0]).id;
-      });
+      if (!mediaPath) return;
+
+      setIsMediaTracksLoading(true);
+      try {
+        const [sidecars, embedded, probeRes] = await Promise.all([
+          discoverLocalSubtitlesForMedia(mediaPath),
+          probeEmbeddedSubtitlesForMedia(mediaPath),
+          probeMediaTracks(mediaPath),
+        ]);
+
+        if (probeRes.audioTracks.length > 0) {
+          setAudioTracks(probeRes.audioTracks);
+        } else if (nativeAudio.length > 0) {
+          setAudioTracks(nativeAudio);
+        }
+        setEmbeddedSubtitleMetas(probeRes.subtitleMetas);
+
+        // Enrich extracted subtitle tracks with default/forced/title metadata from JSON ffprobe
+        const metaByIdx = new Map(probeRes.subtitleMetas.map((m) => [m.streamIndex, m]));
+        const enrichedEmbedded = embedded.map((t) => {
+          const meta = t.streamIndex !== undefined ? metaByIdx.get(t.streamIndex) : undefined;
+          if (!meta) return t;
+          return {
+            ...t,
+            label: meta.title || t.label,
+            language: meta.language || t.language,
+            isDefault: meta.isDefault,
+          };
+        });
+
+        const discovered = [...sidecars, ...enrichedEmbedded];
+        if (discovered.length > 0) {
+          setSubtitleTracks((prev) => {
+            const importedKeep = prev.filter((t) => t.source === "imported" || t.source === "whisper");
+            const seen = new Set(importedKeep.map((t) => t.id));
+            return [...importedKeep, ...discovered.filter((t) => !seen.has(t.id))];
+          });
+          setActiveSubtitleTrackId((prevId) => {
+            if (prevId) return prevId;
+            const pref = subtitleSettings.preferredLanguage.toLowerCase();
+            const match =
+              discovered.find((t) => t.language.toLowerCase().includes(pref)) ||
+              discovered.find((t) => t.isDefault);
+            return (match || discovered[0]).id;
+          });
+        }
+      } finally {
+        setIsMediaTracksLoading(false);
+      }
     },
-    [activeVideo, subtitleSettings.preferredLanguage],
+    [activeVideo, resolveActiveMediaPath, subtitleSettings.preferredLanguage],
+  );
+
+  const handleLoadEmbeddedSubtitle = useCallback(
+    async (meta: EmbeddedSubtitleMeta) => {
+      if (meta.isBitmap) return;
+      const mediaPath = resolveActiveMediaPath(activeVideo);
+      if (!mediaPath) return;
+      setLoadingSubtitleStreamIdx(meta.streamIndex);
+      try {
+        const track = await extractSingleEmbeddedSubtitle(mediaPath, meta);
+        if (track) {
+          setSubtitleTracks((prev) => {
+            const exists = prev.some((t) => t.id === track.id);
+            return exists ? prev : [...prev, track];
+          });
+          setActiveSubtitleTrackId(track.id);
+          updateSubtitleSettings((prev) => ({ ...prev, enabled: true }));
+        }
+      } finally {
+        setLoadingSubtitleStreamIdx(null);
+      }
+    },
+    [activeVideo, resolveActiveMediaPath, updateSubtitleSettings],
+  );
+
+  const handleSelectAudioTrack = useCallback(
+    async (track: AudioTrackInfo | null) => {
+      const activeEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
+      setAudioStatusMessage(null);
+
+      if (!track) {
+        setActiveAudioTrackId(null);
+        setExtractedAudioUrl(null);
+        if (activeEl) {
+          const nativeList = (activeEl as any).audioTracks;
+          if (nativeList && typeof nativeList.length === "number") {
+            for (let i = 0; i < nativeList.length; i++) {
+              nativeList[i].enabled = i === 0;
+            }
+          }
+          activeEl.muted = volume === 0;
+          activeEl.volume = volume;
+        }
+        return;
+      }
+
+      // First try native HTMLMediaElement.audioTracks switching (zero latency when supported by WebView2/browser)
+      const nativeList = activeEl ? (activeEl as any).audioTracks : null;
+      if (
+        nativeList &&
+        typeof nativeList.length === "number" &&
+        nativeList.length > track.audioOrdinal
+      ) {
+        for (let i = 0; i < nativeList.length; i++) {
+          nativeList[i].enabled = i === track.audioOrdinal;
+        }
+        setActiveAudioTrackId(track.id);
+        setExtractedAudioUrl(null);
+        if (activeEl) {
+          activeEl.muted = volume === 0;
+          activeEl.volume = volume;
+        }
+        return;
+      }
+
+      // Otherwise use desktop Tauri FFmpeg audio track extraction -> synced companion <audio>
+      if (track.source === "embedded" && track.streamIndex !== undefined) {
+        const mediaPath = resolveActiveMediaPath(activeVideo);
+        if (!mediaPath) {
+          setAudioStatusMessage("No local file path available for this clip.");
+          return;
+        }
+        setIsAudioExtracting(true);
+        setAudioStatusMessage("Extracting embedded audio track via FFmpeg (cached for future plays)…");
+        try {
+          const res = await extractEmbeddedAudioTrack(mediaPath, track.streamIndex);
+          if (!res.ok || !res.path) {
+            setAudioStatusMessage(res.error || "Unable to extract audio track.");
+            return;
+          }
+          const srcUrl = convertNativeFileSrc(res.path);
+          setActiveAudioTrackId(track.id);
+          setExtractedAudioUrl(srcUrl);
+          setAudioStatusMessage(
+            res.cached
+              ? `Playing cached embedded track: ${track.title}`
+              : `Switched to embedded track: ${track.title}`,
+          );
+          if (activeEl) {
+            activeEl.muted = true;
+          }
+        } finally {
+          setIsAudioExtracting(false);
+        }
+      }
+    },
+    [activeVideo, resolveActiveMediaPath, volume],
   );
 
   useEffect(() => {
@@ -1507,6 +1687,48 @@ export default function UnifiedPlayer({
     }, 350);
     return () => window.clearTimeout(timer);
   }, [activeVideo?.id, isActive, subtitleSettings.autoDiscoverLocal, scanLocalSubtitlesForActiveVideo]);
+
+  // Keep extracted companion <audio> tightly synced with the active <video> element
+  useEffect(() => {
+    const audioEl = companionAudioRef.current;
+    if (!extractedAudioUrl || !audioEl) return;
+
+    const syncCompanionAudio = () => {
+      const videoEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
+      if (!videoEl) return;
+      videoEl.muted = true;
+      audioEl.volume = volume;
+      audioEl.muted = volume === 0;
+      if (Math.abs(audioEl.playbackRate - videoEl.playbackRate) > 0.01) {
+        audioEl.playbackRate = videoEl.playbackRate;
+      }
+      const targetTime = Math.max(
+        0,
+        videoEl.currentTime - (subtitleSettings.audioDelayMs || 0) / 1000,
+      );
+      if (Number.isFinite(targetTime) && Math.abs(audioEl.currentTime - targetTime) > 0.14) {
+        try {
+          audioEl.currentTime = targetTime;
+        } catch {
+          // ignore seek errors before metadata is ready
+        }
+      }
+      if (!videoEl.paused && isPlaying && isActive) {
+        if (audioEl.paused) {
+          void audioEl.play().catch(() => {});
+        }
+      } else if (!audioEl.paused) {
+        audioEl.pause();
+      }
+    };
+
+    syncCompanionAudio();
+    const timer = window.setInterval(syncCompanionAudio, isPlaying ? 120 : 250);
+    return () => {
+      window.clearInterval(timer);
+      if (audioEl) audioEl.pause();
+    };
+  }, [extractedAudioUrl, isPlaying, isActive, volume, subtitleSettings.audioDelayMs]);
 
   // Allow dragging and dropping local subtitle files directly onto the player
   useEffect(() => {
@@ -1545,20 +1767,28 @@ export default function UnifiedPlayer({
     return () => window.removeEventListener("click", onClickOutside);
   }, [isSubtitlePopoverOpen]);
 
-  // Sync mediaTimeSec for subtitle lookup at ~12Hz (off the 144Hz rAF hot path)
+  // Sync mediaTimeSec for subtitle lookup at ~12Hz (off the 144Hz rAF hot path), honoring Subtitle Sync Delay
   useEffect(() => {
     if (!isActive || (!subtitleSettings.enabled && !isDetachedCaptionsOpen)) return;
     if (!activeSubtitleTrackId) return;
+    const delaySec = (subtitleSettings.subtitleDelayMs || 0) / 1000;
     const syncTime = () => {
       const el = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
       if (el && Number.isFinite(el.currentTime)) {
-        setSubtitleMediaTimeSec(el.currentTime);
+        setSubtitleMediaTimeSec(Math.max(0, el.currentTime - delaySec));
       }
     };
     syncTime();
     const timer = window.setInterval(syncTime, isPlaying ? 85 : 220);
     return () => window.clearInterval(timer);
-  }, [isActive, isPlaying, subtitleSettings.enabled, isDetachedCaptionsOpen, activeSubtitleTrackId]);
+  }, [
+    isActive,
+    isPlaying,
+    subtitleSettings.enabled,
+    subtitleSettings.subtitleDelayMs,
+    isDetachedCaptionsOpen,
+    activeSubtitleTrackId,
+  ]);
 
   const activeSubtitleTrack = useMemo(
     () => subtitleTracks.find((t) => t.id === activeSubtitleTrackId) || null,
@@ -1656,11 +1886,7 @@ export default function UnifiedPlayer({
   ]);
 
   const handleRunOfflineWhisper = useCallback(async () => {
-    const mediaPath =
-      (activeVideo as any)?.path ||
-      (activeVideo?.file as any)?.nativePath ||
-      (activeVideo?.file as any)?.path ||
-      null;
+    const mediaPath = resolveActiveMediaPath(activeVideo);
     setIsWhisperRunning(true);
     setWhisperMessage(null);
     const res = await generateLocalWhisperTrack(mediaPath, subtitleSettings.preferredLanguage);
@@ -3604,26 +3830,90 @@ export default function UnifiedPlayer({
     video: VideoFile;
     targetBlock?: any;
   } | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
+  const [contextMenuPos, setContextMenuPos] = useState<{
+    left: number;
+    top?: number;
+    bottom?: number;
+    maxHeight: number;
+    ready: boolean;
+  }>({ left: 0, top: 0, maxHeight: 520, ready: false });
 
   // Thumbnail Regenerator Modal Target State
   const [regenModalVideo, setRegenModalVideo] = useState<VideoFile | null>(null);
   const [regenModalBlock, setRegenModalBlock] = useState<any | null>(null);
 
+  useLayoutEffect(() => {
+    if (!contextMenu) {
+      setContextMenuPos((prev) => (prev.ready ? { ...prev, ready: false } : prev));
+      return;
+    }
+    const el = contextMenuRef.current;
+    const margin = 8;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const measuredW = el ? el.offsetWidth : 240;
+    const measuredH = el ? el.scrollHeight : 440;
+
+    let left = contextMenu.x;
+    if (left + measuredW + margin > vw) {
+      left = Math.max(margin, contextMenu.x - measuredW);
+    } else {
+      left = Math.max(margin, Math.min(left, vw - measuredW - margin));
+    }
+
+    const spaceBelow = Math.max(0, vh - contextMenu.y - margin);
+    const spaceAbove = Math.max(0, contextMenu.y - margin);
+
+    if (measuredH <= spaceBelow) {
+      setContextMenuPos({
+        left,
+        top: Math.max(margin, contextMenu.y),
+        bottom: undefined,
+        maxHeight: Math.max(120, spaceBelow),
+        ready: true,
+      });
+    } else if (measuredH <= spaceAbove || spaceAbove > spaceBelow) {
+      setContextMenuPos({
+        left,
+        top: undefined,
+        bottom: Math.max(margin, vh - contextMenu.y),
+        maxHeight: Math.max(120, spaceAbove),
+        ready: true,
+      });
+    } else {
+      setContextMenuPos({
+        left,
+        top: Math.max(margin, contextMenu.y),
+        bottom: undefined,
+        maxHeight: Math.max(120, spaceBelow),
+        ready: true,
+      });
+    }
+  }, [contextMenu, activeAlbum, isRepeatingActiveVideo, activeVideo?.id]);
+
   useEffect(() => {
+    if (!contextMenu) return;
     const closeMenu = (e: MouseEvent | PointerEvent) => {
-      const menuEl = document.getElementById("footage-context-menu");
+      const menuEl = contextMenuRef.current || document.getElementById("footage-context-menu");
       if (menuEl && e.target && menuEl.contains(e.target as Node)) {
         return;
       }
       setContextMenu(null);
     };
-    if (contextMenu) {
-      window.addEventListener("pointerdown", closeMenu);
-      window.addEventListener("scroll", () => setContextMenu(null), { passive: true });
-    }
+    const handleScrollOrResize = () => setContextMenu(null);
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setContextMenu(null);
+    };
+    window.addEventListener("pointerdown", closeMenu, true);
+    window.addEventListener("scroll", handleScrollOrResize, { passive: true, capture: true });
+    window.addEventListener("resize", handleScrollOrResize, { passive: true });
+    window.addEventListener("keydown", handleKeyDown);
     return () => {
-      window.removeEventListener("pointerdown", closeMenu);
-      window.removeEventListener("scroll", () => setContextMenu(null));
+      window.removeEventListener("pointerdown", closeMenu, true);
+      window.removeEventListener("scroll", handleScrollOrResize, { capture: true });
+      window.removeEventListener("resize", handleScrollOrResize);
+      window.removeEventListener("keydown", handleKeyDown);
     };
   }, [contextMenu]);
 
@@ -3661,6 +3951,49 @@ export default function UnifiedPlayer({
       return dir.endsWith("\\") ? dir : `${dir}\\`;
     }
     return `${rootDriveLetter}\\`;
+  };
+
+  const getRevealFilePath = (video: VideoFile): string => {
+    const raw =
+      video.absolutePath ||
+      (video.file as any)?.__tauriPath ||
+      (video.file as any)?.absolutePath ||
+      (video.file as any)?.nativePath ||
+      (video.file as any)?.path ||
+      "";
+    if (raw) {
+      return String(raw).replace(/\//g, "\\");
+    }
+    return getFullFilePath(video);
+  };
+
+  const handleRevealVideoInExplorer = async (video: VideoFile) => {
+    const targetPath = getRevealFilePath(video);
+    if (!targetPath) {
+      showAppToast({
+        variant: "error",
+        title: "Windows Explorer",
+        message: "No file path is available for this item.",
+      });
+      return;
+    }
+    if (!isTauriDesktop()) {
+      showAppToast({
+        variant: "info",
+        title: "Windows Explorer",
+        message: "Reveal in Windows Explorer is only available in the StitchDVR desktop app.",
+      });
+      return;
+    }
+    try {
+      await openInExplorer(targetPath, true);
+    } catch (err: any) {
+      showAppToast({
+        variant: "error",
+        title: "Windows Explorer",
+        message: err?.message || "Unable to reveal file in Windows Explorer.",
+      });
+    }
   };
 
   const videoRef1 = useRef<HTMLVideoElement>(null);
@@ -9366,21 +9699,26 @@ export default function UnifiedPlayer({
     }
   }, [currentTimestamp, isPlaying, activeVideo, activeVideoIndex]);
 
-  // Handle volume changes
+  // Handle volume changes (keep <video> muted when companion FFmpeg audio track is active)
   useEffect(() => {
+    const mutedForCompanion = useCompanionAudioRef.current;
     if (videoRef.current) {
       videoRef.current.volume = volume;
-      videoRef.current.muted = volume === 0;
+      videoRef.current.muted = mutedForCompanion || volume === 0;
     }
     if (videoRef1.current && activeVideoIndex === 1) {
       videoRef1.current.volume = volume;
-      videoRef1.current.muted = volume === 0;
+      videoRef1.current.muted = mutedForCompanion || volume === 0;
     }
     if (videoRef2.current && activeVideoIndex === 2) {
       videoRef2.current.volume = volume;
-      videoRef2.current.muted = volume === 0;
+      videoRef2.current.muted = mutedForCompanion || volume === 0;
     }
-  }, [volume, activeVideoIndex, isActive]);
+    if (companionAudioRef.current) {
+      companionAudioRef.current.volume = volume;
+      companionAudioRef.current.muted = volume === 0;
+    }
+  }, [volume, activeVideoIndex, isActive, extractedAudioUrl]);
 
   const swapTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const pendingSwapIndexRef = useRef<number | null>(null);
@@ -15956,27 +16294,46 @@ export default function UnifiedPlayer({
                         ? "bg-cyan-950/60 border-cyan-500/70 text-cyan-200 shadow-[0_0_10px_rgba(34,211,238,0.2)]"
                         : "bg-zinc-950/80 border-zinc-800/60 text-zinc-400 hover:text-white hover:border-zinc-700"
                     }`}
-                    title="Closed Captions & Subtitles (CC)"
+                    title="Audio & Subtitles (CC)"
                   >
                     <Subtitles className="w-3.5 h-3.5" />
                     {subtitleSettings.enabled && activeSubtitleTrack && (
                       <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_6px_#22d3ee]" />
                     )}
-                    {subtitleTracks.length > 0 && (
+                    {(subtitleTracks.length > 0 || audioTracks.length > 1) && (
                       <span className="absolute -bottom-1 -right-1 px-1 rounded bg-zinc-900 border border-zinc-700 text-[8px] font-mono leading-tight text-zinc-200 tabular-nums">
-                        {subtitleTracks.length}
+                        {Math.max(subtitleTracks.length, embeddedSubtitleMetas.filter((m) => !m.isBitmap).length) || audioTracks.length}
                       </span>
                     )}
                   </button>
+
+                  {extractedAudioUrl && (
+                    <audio
+                      ref={companionAudioRef}
+                      src={extractedAudioUrl}
+                      preload="auto"
+                      className="hidden"
+                    />
+                  )}
 
                   <SubtitlePopover
                     isOpen={isSubtitlePopoverOpen}
                     onClose={() => setIsSubtitlePopoverOpen(false)}
                     tracks={subtitleTracks}
+                    embeddedSubtitleMetas={embeddedSubtitleMetas}
+                    loadingSubtitleStreamIdx={loadingSubtitleStreamIdx}
                     activeTrackId={activeSubtitleTrackId}
                     enabled={subtitleSettings.enabled}
                     displayMode={subtitleSettings.displayMode}
                     holdMode={subtitleSettings.holdMode}
+                    subtitleDelayMs={subtitleSettings.subtitleDelayMs}
+                    audioDelayMs={subtitleSettings.audioDelayMs}
+                    audioTracks={audioTracks}
+                    activeAudioTrackId={activeAudioTrackId}
+                    isAudioExtracting={isAudioExtracting}
+                    audioStatusMessage={audioStatusMessage}
+                    volume={volume}
+                    isMediaTracksLoading={isMediaTracksLoading}
                     hasPositionOverride={Boolean(activeSubtitleOverride)}
                     isWhisperRunning={isWhisperRunning}
                     whisperMessage={whisperMessage}
@@ -15988,6 +16345,28 @@ export default function UnifiedPlayer({
                         setActiveSubtitleTrackId(trackId);
                         updateSubtitleSettings((prev) => ({ ...prev, enabled: true }));
                       }
+                    }}
+                    onLoadEmbeddedSubtitle={(meta) => {
+                      void handleLoadEmbeddedSubtitle(meta);
+                    }}
+                    onToggleEnabled={() => {
+                      updateSubtitleSettings((prev) => {
+                        const nextEnabled = !prev.enabled;
+                        if (nextEnabled && !activeSubtitleTrackId && subtitleTracks.length > 0) {
+                          setActiveSubtitleTrackId(subtitleTracks[0].id);
+                        }
+                        return { ...prev, enabled: nextEnabled };
+                      });
+                    }}
+                    onSelectAudioTrack={(track) => {
+                      void handleSelectAudioTrack(track);
+                    }}
+                    onVolumeChange={(nextVol) => setVolume(nextVol)}
+                    onChangeSubtitleDelayMs={(ms) => {
+                      updateSubtitleSettings((prev) => ({ ...prev, subtitleDelayMs: ms }));
+                    }}
+                    onChangeAudioDelayMs={(ms) => {
+                      updateSubtitleSettings((prev) => ({ ...prev, audioDelayMs: ms }));
                     }}
                     onChangeDisplayMode={(mode: SubtitleDisplayMode) => {
                       updateSubtitleSettings((prev) => ({ ...prev, displayMode: mode }));
@@ -16012,6 +16391,18 @@ export default function UnifiedPlayer({
                     onOpenStyleEditor={() => {
                       setIsSubtitlePopoverOpen(false);
                       setIsSubtitleStyleOpen(true);
+                    }}
+                    onResetDefaultStyle={() => {
+                      updateSubtitleSettings((prev) => {
+                        const nextOverrides = { ...prev.positionOverrides };
+                        delete nextOverrides[subtitleOverrideKey];
+                        return {
+                          ...prev,
+                          activeStyle: { ...DEFAULT_SUBTITLE_STYLE },
+                          activePresetId: "cinema-clean",
+                          positionOverrides: nextOverrides,
+                        };
+                      });
                     }}
                     onResetPosition={() => {
                       updateSubtitleSettings((prev) => {
@@ -18016,102 +18407,118 @@ export default function UnifiedPlayer({
         </div>
       )}
 
-      {/* Right-Click Context Menu on Footage Scrub */}
-      {contextMenu && (
-        <>
-          <div
-            className="fixed inset-0 z-[149] bg-transparent cursor-default"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              setContextMenu(null);
-            }}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              setContextMenu(null);
-            }}
-          />
-          <div
-            id="footage-context-menu"
-            className="fixed z-[150] w-56 bg-zinc-950/95 border border-zinc-800 rounded-xl shadow-2xl p-1.5 animate-fade-in font-sans text-xs select-none text-zinc-300"
-            style={{
-              left: `${contextMenu.x + 230 > window.innerWidth ? Math.max(10, contextMenu.x - 230) : Math.max(10, contextMenu.x)}px`,
-              top: contextMenu.y + 360 > window.innerHeight
-                ? undefined
-                : `${Math.max(10, contextMenu.y)}px`,
-              bottom: contextMenu.y + 360 > window.innerHeight
-                ? `${Math.max(10, window.innerHeight - contextMenu.y)}px`
-                : undefined,
-              maxHeight: "90vh",
-              overflowY: "auto",
-            }}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-2.5 py-1.5 border-b border-zinc-900 mb-1">
-              <span
-                className="block text-[10px] uppercase font-bold text-zinc-550 tracking-wider font-mono truncate"
-                title={contextMenu.video.name}
-              >
-                {contextMenu.video.name}
-              </span>
-            </div>
-
-            <button
-              id="regen-thumb-menu-btn"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
+      {/* Right-Click Context Menu on Footage Scrub (Portaled above all scrub bars & fullscreen layers) */}
+      {contextMenu &&
+        createPortal(
+          <>
+            <div
+              className="fixed inset-0 z-[10050] bg-transparent cursor-default"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                setContextMenu(null);
+              }}
+              onContextMenu={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                const v = resolveVideoFile(contextMenu.video);
-                const block = contextMenu.targetBlock;
                 setContextMenu(null);
-                if (v) {
-                  handleStartRegenerateModal(v, block);
-                }
               }}
-              className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-amber-950/40 hover:text-amber-200 rounded-lg transition-colors cursor-pointer text-left font-semibold text-[11px]"
+            />
+            <div
+              ref={contextMenuRef}
+              id="footage-context-menu"
+              className="fixed z-[10051] w-60 bg-zinc-950/95 backdrop-blur-md border border-zinc-800 rounded-xl shadow-2xl p-1.5 font-sans text-xs select-none text-zinc-300"
+              style={{
+                left: `${contextMenuPos.left}px`,
+                top: contextMenuPos.top !== undefined ? `${contextMenuPos.top}px` : undefined,
+                bottom:
+                  contextMenuPos.bottom !== undefined ? `${contextMenuPos.bottom}px` : undefined,
+                maxHeight: `${contextMenuPos.maxHeight}px`,
+                overflowY: "auto",
+                visibility: contextMenuPos.ready ? "visible" : "hidden",
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
             >
-              <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-              <span className="text-amber-300">Regenerate Thumbnail</span>
-            </button>
+              <div className="px-2.5 py-1.5 border-b border-zinc-900 mb-1">
+                <span
+                  className="block text-[10px] uppercase font-bold text-zinc-550 tracking-wider font-mono truncate"
+                  title={contextMenu.video.name}
+                >
+                  {contextMenu.video.name}
+                </span>
+              </div>
 
-            {activeAlbum && (
               <button
-                id="apply-current-video-album-thumb-btn"
+                id="regen-thumb-menu-btn"
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
-                  handleApplyCurrentVideoToAlbumThumbnail();
+                  const v = resolveVideoFile(contextMenu.video);
+                  const block = contextMenu.targetBlock;
                   setContextMenu(null);
+                  if (v) {
+                    handleStartRegenerateModal(v, block);
+                  }
                 }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-emerald-950/40 hover:text-emerald-200 rounded-lg transition-colors cursor-pointer text-left font-semibold text-[11px]"
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-amber-950/40 hover:text-amber-200 rounded-lg transition-colors cursor-pointer text-left font-semibold text-[11px]"
               >
-                <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span className="text-emerald-300">Apply Current Video to Album Thumbnail</span>
+                <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span className="text-amber-300">Regenerate Thumbnail</span>
               </button>
-            )}
 
-            <button
-              id="view-item-list-menu-btn"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                const v = resolveVideoFile(contextMenu.video) || contextMenu.video;
-                setContextMenu(null);
-                if (onGoToFolderView && v) {
-                  onGoToFolderView(v);
-                }
-              }}
-              className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-blue-950/40 hover:text-blue-200 rounded-lg transition-colors cursor-pointer text-left font-semibold text-[11px]"
-            >
-              <List className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-              <span className="text-blue-300">View Item in List View</span>
-            </button>
+              {activeAlbum && (
+                <button
+                  id="apply-current-video-album-thumb-btn"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handleApplyCurrentVideoToAlbumThumbnail();
+                    setContextMenu(null);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-emerald-950/40 hover:text-emerald-200 rounded-lg transition-colors cursor-pointer text-left font-semibold text-[11px]"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span className="text-emerald-300">Apply Current Video to Album Thumbnail</span>
+                </button>
+              )}
 
-            <div className="border-t border-zinc-900 my-1" />
+              <button
+                id="view-item-list-menu-btn"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const v = resolveVideoFile(contextMenu.video) || contextMenu.video;
+                  setContextMenu(null);
+                  if (onGoToFolderView && v) {
+                    onGoToFolderView(v);
+                  }
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-blue-950/40 hover:text-blue-200 rounded-lg transition-colors cursor-pointer text-left font-semibold text-[11px]"
+              >
+                <List className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                <span className="text-blue-300">View Item in List View</span>
+              </button>
+
+              <button
+                id="reveal-in-explorer-menu-btn"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const v = resolveVideoFile(contextMenu.video) || contextMenu.video;
+                  setContextMenu(null);
+                  void handleRevealVideoInExplorer(v);
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-amber-950/40 hover:text-amber-200 rounded-lg transition-colors cursor-pointer text-left font-semibold text-[11px]"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span className="text-amber-200">Reveal in Windows Explorer</span>
+              </button>
+
+              <div className="border-t border-zinc-900 my-1" />
 
             <button
               onPointerDown={(e) => e.stopPropagation()}
@@ -18277,9 +18684,11 @@ export default function UnifiedPlayer({
               <ZoomIn className="w-3.5 h-3.5 text-zinc-500" />
               <span>Pivot Zoom: Album View</span>
             </button>
-          </div>
-        </>
-      )}
+            </div>
+          </>,
+          ((typeof document !== "undefined" && document.fullscreenElement) as HTMLElement) ||
+            document.body,
+        )}
 
       {/* Custom Range Modal */}
       {showCustomRangeModal && (

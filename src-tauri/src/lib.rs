@@ -3363,45 +3363,167 @@ struct RenameEntryResult {
   is_dir: bool,
 }
 
-#[tauri::command]
-fn open_in_explorer(path: String, select: Option<bool>) -> Result<(), String> {
-  let clean = normalize_win_cli_str(path.trim());
-  if clean.is_empty() {
+fn decode_file_url_percent(input: &str) -> String {
+  let bytes = input.as_bytes();
+  let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+  let mut i = 0;
+  while i < bytes.len() {
+    if bytes[i] == b'%' && i + 2 < bytes.len() {
+      let hi = (bytes[i + 1] as char).to_digit(16);
+      let lo = (bytes[i + 2] as char).to_digit(16);
+      if let (Some(h), Some(l)) = (hi, lo) {
+        out.push(((h << 4) | l) as u8);
+        i += 3;
+        continue;
+      }
+    }
+    out.push(bytes[i]);
+    i += 1;
+  }
+  String::from_utf8_lossy(&out).into_owned()
+}
+
+fn clean_explorer_path(raw: &str) -> Result<String, String> {
+  let mut s = raw.trim().trim_matches('"').trim().to_string();
+  if s.is_empty() {
     return Err("Path is empty.".into());
   }
-  let p = Path::new(&clean);
+
+  let lower = s.to_ascii_lowercase();
+  if lower.starts_with("file:///") {
+    let rest = &s[8..];
+    s = decode_file_url_percent(rest);
+  } else if lower.starts_with("file://") {
+    let rest = &s[5..];
+    s = decode_file_url_percent(rest);
+  }
+
+  s = normalize_win_cli_str(s.trim().trim_matches('"').trim());
+  if s.is_empty() {
+    return Err("Path is empty.".into());
+  }
+  if s.contains('\0') || s.contains('"') {
+    return Err("Path contains invalid characters.".into());
+  }
+
+  #[cfg(target_os = "windows")]
+  {
+    let bytes = s.as_bytes();
+    if bytes.len() == 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+      s = format!("{}:\\", (bytes[0] as char).to_ascii_uppercase());
+    } else if bytes.len() >= 3 && bytes[1] == b':' && bytes[2] == b'\\' && bytes[0].is_ascii_alphabetic() {
+      let drive = (bytes[0] as char).to_ascii_uppercase();
+      s = format!("{drive}{}", &s[1..]);
+    }
+    // Trim redundant trailing backslashes on non-root paths so Explorer doesn't choke on `"C:\Dir\"`.
+    while s.len() > 3 && s.ends_with('\\') {
+      // Keep UNC share root intact (e.g. \\server\share)
+      let trimmed = &s[..s.len() - 1];
+      if trimmed.is_empty() || trimmed == r"\\" {
+        break;
+      }
+      s = trimmed.to_string();
+    }
+  }
+
+  Ok(s)
+}
+
+#[tauri::command]
+fn open_in_explorer(path: String, select: Option<bool>) -> Result<(), String> {
+  let clean = clean_explorer_path(&path)?;
   let should_select = select.unwrap_or(false);
 
   #[cfg(target_os = "windows")]
   {
-    if should_select && p.is_file() {
-      Command::new("explorer")
-        .arg(format!("/select,{clean}"))
+    use std::os::windows::process::CommandExt;
+
+    let explorer_exe = std::env::var_os("WINDIR")
+      .map(|w| PathBuf::from(w).join("explorer.exe"))
+      .filter(|candidate| candidate.is_file())
+      .unwrap_or_else(|| PathBuf::from("explorer.exe"));
+
+    let check_entry = |candidate: &str| -> (bool, bool) {
+      let cp = Path::new(candidate);
+      if cp.exists() {
+        return (cp.is_file(), cp.is_dir());
+      }
+      if !candidate.starts_with(r"\\") && candidate.len() >= 3 && candidate.as_bytes()[1] == b':' {
+        let ext = format!(r"\\?\{candidate}");
+        let ep = Path::new(&ext);
+        if ep.exists() {
+          return (ep.is_file(), ep.is_dir());
+        }
+      }
+      (false, false)
+    };
+
+    let (is_file, is_dir) = check_entry(&clean);
+
+    // IMPORTANT: Never pass `format!("/select,{clean}")` via Command::arg().
+    // Rust wraps the entire arg in quotes when `clean` contains spaces, producing
+    // `"/select,C:\My Videos\file.mp4"`, which explorer.exe ignores (opening Home/Documents).
+    // CommandExt::raw_arg emits the exact documented syntax: `/select,"C:\My Videos\file.mp4"`.
+    if should_select && is_file {
+      Command::new(&explorer_exe)
+        .raw_arg(format!("/select,\"{clean}\""))
         .spawn()
         .map_err(|e| format!("Failed to open Explorer: {e}"))?;
       return Ok(());
     }
-    if p.exists() {
-      Command::new("explorer")
-        .arg(&clean)
+
+    let format_dir_arg = |dir: &str| -> String {
+      if dir.len() == 3 && dir.as_bytes()[1] == b':' && dir.ends_with('\\') {
+        dir.to_string()
+      } else {
+        format!("\"{dir}\"")
+      }
+    };
+
+    if is_dir {
+      Command::new(&explorer_exe)
+        .raw_arg(format_dir_arg(&clean))
         .spawn()
         .map_err(|e| format!("Failed to open Explorer: {e}"))?;
       return Ok(());
     }
-    if let Some(parent) = p.parent() {
-      if parent.exists() {
-        Command::new("explorer")
-          .arg(normalize_win_path_str(parent))
+
+    if is_file {
+      // File exists, caller asked to open its containing folder without selecting.
+      if let Some(parent) = Path::new(&clean).parent() {
+        let parent_clean = clean_explorer_path(&normalize_win_path_str(parent))?;
+        Command::new(&explorer_exe)
+          .raw_arg(format_dir_arg(&parent_clean))
           .spawn()
           .map_err(|e| format!("Failed to open Explorer: {e}"))?;
         return Ok(());
       }
     }
+
+    // Fallback: walk up ancestor directories until an existing folder is found.
+    let mut cursor = Path::new(&clean).parent();
+    while let Some(parent) = cursor {
+      let parent_str = normalize_win_path_str(parent);
+      if !parent_str.is_empty() {
+        let (_, parent_is_dir) = check_entry(&parent_str);
+        if parent_is_dir {
+          let parent_clean = clean_explorer_path(&parent_str)?;
+          Command::new(&explorer_exe)
+            .raw_arg(format_dir_arg(&parent_clean))
+            .spawn()
+            .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+          return Ok(());
+        }
+      }
+      cursor = parent.parent();
+    }
+
     return Err(format!("Path does not exist: {clean}"));
   }
 
   #[cfg(not(target_os = "windows"))]
   {
+    let p = Path::new(&clean);
     let target = if p.is_file() {
       p.parent().unwrap_or(p)
     } else {
@@ -4182,6 +4304,54 @@ pub struct ExtractedSubtitleTrack {
   pub content: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddedAudioTrackInfo {
+  pub stream_index: u32,
+  pub audio_ordinal: u32,
+  pub codec: String,
+  pub language: String,
+  pub title: String,
+  pub channels: u32,
+  pub channel_layout: String,
+  pub sample_rate_hz: Option<u32>,
+  pub bit_rate_kbps: Option<u32>,
+  pub is_default: bool,
+  pub is_forced: bool,
+  pub is_commentary: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddedSubtitleTrackInfo {
+  pub stream_index: u32,
+  pub subtitle_ordinal: u32,
+  pub codec: String,
+  pub language: String,
+  pub title: String,
+  pub is_default: bool,
+  pub is_forced: bool,
+  pub is_sdh: bool,
+  pub is_bitmap: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaTracksProbeResult {
+  pub audio_tracks: Vec<EmbeddedAudioTrackInfo>,
+  pub subtitle_tracks: Vec<EmbeddedSubtitleTrackInfo>,
+  pub ffprobe_available: bool,
+  pub ffmpeg_available: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtractedAudioTrackResult {
+  pub path: String,
+  pub stream_index: u32,
+  pub cached: bool,
+}
+
 fn is_allowed_subtitle_ext(path: &Path) -> bool {
   matches!(
     path
@@ -4284,6 +4454,279 @@ fn discover_local_subtitles(media_path: String) -> Vec<DiscoveredSubtitleFile> {
   results
 }
 
+fn is_bitmap_subtitle_codec(codec: &str) -> bool {
+  matches!(
+    codec,
+    "hdmv_pgs_subtitle" | "dvd_subtitle" | "dvb_subtitle" | "pgssub" | "xsub" | "vobsub"
+  )
+}
+
+fn ffprobe_json_streams(clean: &str) -> Option<serde_json::Value> {
+  let ffprobe = find_sidecar_binary(&[
+    "ffprobe-x86_64-pc-windows-msvc.exe",
+    "ffprobe.exe",
+    "ffprobe",
+  ])?;
+  let mut probe_cmd = Command::new(&ffprobe);
+  probe_cmd.args([
+    "-v",
+    "error",
+    "-print_format",
+    "json",
+    "-show_streams",
+    "-show_format",
+    clean,
+  ]);
+  apply_no_window_flags(&mut probe_cmd);
+  let out = probe_cmd.output().ok()?;
+  if !out.status.success() {
+    return None;
+  }
+  serde_json::from_slice(&out.stdout).ok()
+}
+
+fn format_channel_label(channels: u32, layout: &str) -> String {
+  if !layout.is_empty() {
+    return layout.to_string();
+  }
+  match channels {
+    1 => "mono".to_string(),
+    2 => "stereo".to_string(),
+    6 => "5.1".to_string(),
+    8 => "7.1".to_string(),
+    0 => "".to_string(),
+    n => format!("{n}ch"),
+  }
+}
+
+#[tauri::command]
+async fn probe_media_tracks(media_path: String) -> MediaTracksProbeResult {
+  let clean = normalize_win_cli_str(media_path.trim());
+  let ffprobe_available = find_sidecar_binary(&[
+    "ffprobe-x86_64-pc-windows-msvc.exe",
+    "ffprobe.exe",
+    "ffprobe",
+  ])
+  .is_some();
+  let ffmpeg_available = find_sidecar_binary(&[
+    "ffmpeg-x86_64-pc-windows-msvc.exe",
+    "ffmpeg.exe",
+    "ffmpeg",
+  ])
+  .is_some();
+
+  if clean.is_empty() || !Path::new(&clean).is_file() || !ffprobe_available {
+    return MediaTracksProbeResult {
+      audio_tracks: Vec::new(),
+      subtitle_tracks: Vec::new(),
+      ffprobe_available,
+      ffmpeg_available,
+    };
+  }
+
+  tauri::async_runtime::spawn_blocking(move || {
+    let mut audio_tracks: Vec<EmbeddedAudioTrackInfo> = Vec::new();
+    let mut subtitle_tracks: Vec<EmbeddedSubtitleTrackInfo> = Vec::new();
+
+    if let Some(json) = ffprobe_json_streams(&clean) {
+      if let Some(streams) = json.get("streams").and_then(|s| s.as_array()) {
+        for stream in streams {
+          let codec_type = stream
+            .get("codec_type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+          let stream_index = stream
+            .get("index")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as u32;
+          let codec = stream
+            .get("codec_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown")
+            .to_ascii_lowercase();
+          let tags = stream.get("tags");
+          let language = tags
+            .and_then(|t| t.get("language"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("und")
+            .to_string();
+          let raw_title = tags
+            .and_then(|t| t.get("title"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim())
+            .unwrap_or("")
+            .to_string();
+          let disp = stream.get("disposition");
+          let is_default = disp
+            .and_then(|d| d.get("default"))
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0)
+            != 0;
+          let is_forced = disp
+            .and_then(|d| d.get("forced"))
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0)
+            != 0;
+          let is_comment = disp
+            .and_then(|d| d.get("comment"))
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0)
+            != 0
+            || raw_title.to_ascii_lowercase().contains("commentary");
+          let is_hi = disp
+            .and_then(|d| d.get("hearing_impaired"))
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0)
+            != 0
+            || raw_title.to_ascii_lowercase().contains("sdh")
+            || raw_title.to_ascii_lowercase().contains("hearing impaired");
+
+          if codec_type == "audio" {
+            let channels = stream
+              .get("channels")
+              .and_then(|v| v.as_u64())
+              .unwrap_or(0) as u32;
+            let raw_layout = stream
+              .get("channel_layout")
+              .and_then(|v| v.as_str())
+              .unwrap_or("");
+            let channel_layout = format_channel_label(channels, raw_layout);
+            let sample_rate_hz = stream
+              .get("sample_rate")
+              .and_then(|v| v.as_str())
+              .and_then(|s| s.parse::<u32>().ok());
+            let bit_rate_kbps = stream
+              .get("bit_rate")
+              .and_then(|v| v.as_str())
+              .and_then(|s| s.parse::<u64>().ok())
+              .map(|bps| (bps / 1000) as u32)
+              .or_else(|| {
+                // Only fall back to format bitrate when single audio and unknown
+                None.or(format_br.and_then(|_| None))
+              });
+            let title = if !raw_title.is_empty() {
+              raw_title
+            } else if !channel_layout.is_empty() {
+              format!("{} ({codec} {channel_layout})", language.to_ascii_uppercase())
+            } else {
+              format!("Audio #{} ({codec})", audio_tracks.len() + 1)
+            };
+            audio_tracks.push(EmbeddedAudioTrackInfo {
+              stream_index,
+              audio_ordinal: audio_tracks.len() as u32,
+              codec,
+              language,
+              title,
+              channels,
+              channel_layout,
+              sample_rate_hz,
+              bit_rate_kbps,
+              is_default,
+              is_forced,
+              is_commentary: is_comment,
+            });
+          } else if codec_type == "subtitle" {
+            let is_bitmap = is_bitmap_subtitle_codec(&codec);
+            let title = if !raw_title.is_empty() {
+              raw_title
+            } else if is_hi {
+              "SDH".to_string()
+            } else {
+              language.to_ascii_uppercase()
+            };
+            subtitle_tracks.push(EmbeddedSubtitleTrackInfo {
+              stream_index,
+              subtitle_ordinal: subtitle_tracks.len() as u32,
+              codec,
+              language,
+              title,
+              is_default,
+              is_forced,
+              is_sdh: is_hi,
+              is_bitmap,
+            });
+          }
+        }
+      }
+    }
+
+    MediaTracksProbeResult {
+      audio_tracks,
+      subtitle_tracks,
+      ffprobe_available,
+      ffmpeg_available,
+    }
+  })
+  .await
+  .unwrap_or(MediaTracksProbeResult {
+    audio_tracks: Vec::new(),
+    subtitle_tracks: Vec::new(),
+    ffprobe_available,
+    ffmpeg_available,
+  })
+}
+
+fn run_ffmpeg_extract_subtitle_vtt(ffmpeg: &Path, clean: &str, stream_index: u32) -> Option<String> {
+  let mut ext_cmd = Command::new(ffmpeg);
+  ext_cmd.args([
+    "-v",
+    "error",
+    "-i",
+    clean,
+    "-map",
+    &format!("0:{stream_index}"),
+    "-f",
+    "webvtt",
+    "pipe:1",
+  ]);
+  apply_no_window_flags(&mut ext_cmd);
+
+  let ext_out = ext_cmd.output().ok()?;
+  if ext_out.status.success()
+    && !ext_out.stdout.is_empty()
+    && ext_out.stdout.len() <= 4 * 1024 * 1024
+  {
+    Some(String::from_utf8_lossy(&ext_out.stdout).to_string())
+  } else {
+    None
+  }
+}
+
+#[tauri::command]
+async fn extract_single_embedded_subtitle(
+  media_path: String,
+  stream_index: u32,
+) -> Result<ExtractedSubtitleTrack, String> {
+  let clean = normalize_win_cli_str(media_path.trim());
+  if clean.is_empty() || !Path::new(&clean).is_file() {
+    return Err("Media file does not exist.".into());
+  }
+
+  tauri::async_runtime::spawn_blocking(move || {
+    let ffmpeg = find_sidecar_binary(&[
+      "ffmpeg-x86_64-pc-windows-msvc.exe",
+      "ffmpeg.exe",
+      "ffmpeg",
+    ])
+    .ok_or_else(|| "FFmpeg sidecar binary not found.".to_string())?;
+
+    let content = run_ffmpeg_extract_subtitle_vtt(&ffmpeg, &clean, stream_index)
+      .ok_or_else(|| format!("Failed to extract subtitle stream #{stream_index}."))?;
+
+    Ok(ExtractedSubtitleTrack {
+      stream_index,
+      language: "und".to_string(),
+      title: format!("Subtitle #{stream_index}"),
+      content,
+    })
+  })
+  .await
+  .map_err(|e| format!("Subtitle extraction task failed: {e}"))?
+}
+
 #[tauri::command]
 async fn probe_and_extract_embedded_subtitles(
   media_path: String,
@@ -4294,13 +4737,6 @@ async fn probe_and_extract_embedded_subtitles(
   }
 
   tauri::async_runtime::spawn_blocking(move || {
-    let Some(ffprobe) = find_sidecar_binary(&[
-      "ffprobe-x86_64-pc-windows-msvc.exe",
-      "ffprobe.exe",
-      "ffprobe",
-    ]) else {
-      return Vec::new();
-    };
     let Some(ffmpeg) = find_sidecar_binary(&[
       "ffmpeg-x86_64-pc-windows-msvc.exe",
       "ffmpeg.exe",
@@ -4308,85 +4744,61 @@ async fn probe_and_extract_embedded_subtitles(
     ]) else {
       return Vec::new();
     };
-
-    let mut probe_cmd = Command::new(&ffprobe);
-    probe_cmd.args([
-      "-v",
-      "error",
-      "-select_streams",
-      "s",
-      "-show_entries",
-      "stream=index,codec_name:stream_tags=language,title",
-      "-of",
-      "csv=p=0:s=|",
-      &clean,
-    ]);
-    apply_no_window_flags(&mut probe_cmd);
-
-    let Ok(out) = probe_cmd.output() else {
+    let Some(json) = ffprobe_json_streams(&clean) else {
       return Vec::new();
     };
-    if !out.status.success() {
+    let Some(streams) = json.get("streams").and_then(|s| s.as_array()) else {
       return Vec::new();
-    }
+    };
 
-    let stdout = String::from_utf8_lossy(&out.stdout);
     let mut tracks: Vec<ExtractedSubtitleTrack> = Vec::new();
-
-    for (sub_ord, line) in stdout.lines().enumerate() {
-      if tracks.len() >= 6 {
+    for stream in streams {
+      if tracks.len() >= 12 {
         break;
       }
-      let parts: Vec<&str> = line.split('|').collect();
-      if parts.len() < 2 {
+      let codec_type = stream
+        .get("codec_type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+      if codec_type != "subtitle" {
         continue;
       }
-      let stream_idx = parts[0].trim().parse::<u32>().unwrap_or(sub_ord as u32);
-      let codec = parts[1].trim().to_ascii_lowercase();
-      // Skip bitmap subtitle codecs (PGS/VobSub/DVB)
-      if matches!(
-        codec.as_str(),
-        "hdmv_pgs_subtitle" | "dvd_subtitle" | "dvb_subtitle" | "pgssub"
-      ) {
+      let codec = stream
+        .get("codec_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+      if is_bitmap_subtitle_codec(&codec) {
         continue;
       }
-      let language = parts
-        .get(2)
+      let stream_idx = stream
+        .get("index")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(tracks.len() as u64) as u32;
+      let tags = stream.get("tags");
+      let language = tags
+        .and_then(|t| t.get("language"))
+        .and_then(|v| v.as_str())
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
         .unwrap_or("und")
         .to_string();
-      let title = parts
-        .get(3)
+      let title = tags
+        .and_then(|t| t.get("title"))
+        .and_then(|v| v.as_str())
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
         .unwrap_or_else(|| format!("Subtitle #{stream_idx} ({codec})"));
 
-      let mut ext_cmd = Command::new(&ffmpeg);
-      ext_cmd.args([
-        "-v",
-        "error",
-        "-i",
-        &clean,
-        "-map",
-        &format!("0:{stream_idx}"),
-        "-f",
-        "webvtt",
-        "pipe:1",
-      ]);
-      apply_no_window_flags(&mut ext_cmd);
-
-      if let Ok(ext_out) = ext_cmd.output() {
-        if ext_out.status.success() && !ext_out.stdout.is_empty() && ext_out.stdout.len() <= 4 * 1024 * 1024 {
-          let content = String::from_utf8_lossy(&ext_out.stdout).to_string();
-          tracks.push(ExtractedSubtitleTrack {
-            stream_index: stream_idx,
-            language,
-            title,
-            content,
-          });
-        }
+      if let Some(content) = run_ffmpeg_extract_subtitle_vtt(&ffmpeg, &clean, stream_idx) {
+        tracks.push(ExtractedSubtitleTrack {
+          stream_index: stream_idx,
+          language,
+          title,
+          content,
+        });
       }
     }
 
@@ -4394,6 +4806,102 @@ async fn probe_and_extract_embedded_subtitles(
   })
   .await
   .unwrap_or_default()
+}
+
+#[tauri::command]
+async fn extract_embedded_audio_track(
+  media_path: String,
+  stream_index: u32,
+) -> Result<ExtractedAudioTrackResult, String> {
+  let clean = normalize_win_cli_str(media_path.trim());
+  if clean.is_empty() || !Path::new(&clean).is_file() {
+    return Err("Media file does not exist.".into());
+  }
+
+  tauri::async_runtime::spawn_blocking(move || {
+    let ffmpeg = find_sidecar_binary(&[
+      "ffmpeg-x86_64-pc-windows-msvc.exe",
+      "ffmpeg.exe",
+      "ffmpeg",
+    ])
+    .ok_or_else(|| "FFmpeg sidecar binary is required to decode/switch embedded MKV audio tracks.".to_string())?;
+
+    let meta = fs::metadata(&clean).map_err(|e| format!("Cannot read file metadata: {e}"))?;
+    let mtime = meta
+      .modified()
+      .ok()
+      .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+      .map(|d| d.as_secs())
+      .unwrap_or(0);
+
+    // Deterministic FNV-1a 64-bit cache key based on path + size + mtime + stream_index
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in format!("{clean}|{}|{mtime}|{stream_index}", meta.len()).as_bytes() {
+      hash ^= *b as u64;
+      hash = hash.wrapping_mul(0x100000001b3);
+    }
+
+    let cache_dir = std::env::temp_dir().join("stitchdvr-audio-cache");
+    let _ = fs::create_dir_all(&cache_dir);
+    let out_path = cache_dir.join(format!("track_{hash:016x}_s{stream_index}.m4a"));
+
+    if out_path.is_file() {
+      if let Ok(cm) = fs::metadata(&out_path) {
+        if cm.len() > 256 {
+          return Ok(ExtractedAudioTrackResult {
+            path: normalize_win_path_str(&out_path),
+            stream_index,
+            cached: true,
+          });
+        }
+      }
+    }
+
+    let tmp_path = cache_dir.join(format!("track_{hash:016x}_s{stream_index}.tmp.m4a"));
+    let mut cmd = Command::new(&ffmpeg);
+    cmd.args([
+      "-v",
+      "error",
+      "-y",
+      "-i",
+      &clean,
+      "-map",
+      &format!("0:{stream_index}"),
+      "-vn",
+      "-sn",
+      "-dn",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "192k",
+      "-ac",
+      "2",
+      "-movflags",
+      "+faststart",
+      tmp_path.to_str().unwrap_or(""),
+    ]);
+    apply_no_window_flags(&mut cmd);
+
+    let out = cmd.output().map_err(|e| format!("Failed to start FFmpeg: {e}"))?;
+    if !out.status.success() {
+      let _ = fs::remove_file(&tmp_path);
+      let stderr = String::from_utf8_lossy(&out.stderr);
+      return Err(format!("FFmpeg failed to extract audio stream #{stream_index}: {}", stderr.trim()));
+    }
+
+    if let Err(e) = fs::rename(&tmp_path, &out_path) {
+      let _ = fs::copy(&tmp_path, &out_path).map_err(|ce| format!("Failed to cache audio track: {e} / {ce}"))?;
+      let _ = fs::remove_file(&tmp_path);
+    }
+
+    Ok(ExtractedAudioTrackResult {
+      path: normalize_win_path_str(&out_path),
+      stream_index,
+      cached: false,
+    })
+  })
+  .await
+  .map_err(|e| format!("Audio extraction task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -5141,6 +5649,9 @@ pub fn run() {
       check_paths_exist,
       open_media_window,
       discover_local_subtitles,
+      probe_media_tracks,
+      extract_single_embedded_subtitle,
+      extract_embedded_audio_track,
       probe_and_extract_embedded_subtitles,
       generate_whisper_subtitles,
       open_detached_captions_window
