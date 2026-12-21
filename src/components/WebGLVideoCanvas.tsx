@@ -32,6 +32,12 @@ export interface WebGLPresenterStats {
   canvasW: number;
   canvasH: number;
   contextLostCount: number;
+  contextRestoredCount: number;
+  uploadP50Ms: number | null;
+  uploadP95Ms: number | null;
+  uploadMaxMs: number | null;
+  uploadSampleCount: number;
+  forceNativeBypassed: boolean;
   lastUploadPerfMs: number;
   lastDrawPerfMs: number;
   lastDrawSource: string;
@@ -58,6 +64,8 @@ interface WebGLVideoCanvasProps {
   lowLatencyWebGL?: boolean;
   isFullscreenMode?: boolean;
   fullscreenKeepalivePresent?: boolean;
+  forceNativeBypass?: boolean;
+  forceNativeBypassReason?: string | null;
   onPresenterStats?: (stats: WebGLPresenterStats) => void;
   fastFlowEnabled?: boolean;
   fastFlowTargetFps?: number | null;
@@ -523,6 +531,8 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
   lowLatencyWebGL = true,
   isFullscreenMode = false,
   fullscreenKeepalivePresent = false,
+  forceNativeBypass = false,
+  forceNativeBypassReason = null,
   onPresenterStats,
   fastFlowEnabled = false,
   fastFlowTargetFps = null,
@@ -576,6 +586,10 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
   fastFlowTargetFpsRef.current = fastFlowTargetFps ?? null;
   const passthroughGuardRef = useRef<boolean>(Boolean(fullscreenKeepalivePresent && !isPhoto));
   passthroughGuardRef.current = Boolean(fullscreenKeepalivePresent && !isPhoto);
+  const forceNativeBypassRef = useRef<boolean>(Boolean(forceNativeBypass && !isPhoto));
+  forceNativeBypassRef.current = Boolean(forceNativeBypass && !isPhoto);
+  const uploadDurationSamplesRef = useRef<number[]>([]);
+  const uploadMaxMsRef = useRef<number>(0);
   const texAllocatedSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const prevTexAllocatedSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const onFastFlowStatsRef = useRef(onFastFlowStats);
@@ -612,10 +626,34 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     canvasW: 0,
     canvasH: 0,
     contextLostCount: 0,
+    contextRestoredCount: 0,
+    uploadP50Ms: null,
+    uploadP95Ms: null,
+    uploadMaxMs: null,
+    uploadSampleCount: 0,
+    forceNativeBypassed: false,
     lastUploadPerfMs: 0,
     lastDrawPerfMs: 0,
     lastDrawSource: "init",
   });
+  const computeUploadPercentiles = () => {
+    const samples = uploadDurationSamplesRef.current;
+    const count = samples.length;
+    if (count === 0) {
+      presenterStatsRef.current.uploadP50Ms = null;
+      presenterStatsRef.current.uploadP95Ms = null;
+      presenterStatsRef.current.uploadMaxMs = null;
+      presenterStatsRef.current.uploadSampleCount = 0;
+      return;
+    }
+    const sorted = [...samples].sort((a, b) => a - b);
+    const p50 = sorted[Math.min(count - 1, Math.floor(count * 0.5))];
+    const p95 = sorted[Math.min(count - 1, Math.floor(count * 0.95))];
+    presenterStatsRef.current.uploadP50Ms = Math.round(p50 * 100) / 100;
+    presenterStatsRef.current.uploadP95Ms = Math.round(p95 * 100) / 100;
+    presenterStatsRef.current.uploadMaxMs = Math.round(uploadMaxMsRef.current * 100) / 100;
+    presenterStatsRef.current.uploadSampleCount = count;
+  };
   const lastPresenterEmitMsRef = useRef<number>(0);
   const emitPresenterStats = (force = false) => {
     const cb = onPresenterStatsRef.current;
@@ -623,6 +661,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     const now = performance.now();
     if (!force && now - lastPresenterEmitMsRef.current < 250) return;
     lastPresenterEmitMsRef.current = now;
+    computeUploadPercentiles();
     cb({ ...presenterStatsRef.current });
   };
 
@@ -671,14 +710,24 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
   };
 
   const isNeutral = areSettingsNeutral(settings);
-  const fastFlowRequestedNow = Boolean(fastFlowEnabled && !isPhoto && isPlaying);
+  const isForceNativeBypassed = Boolean(forceNativeBypass && !isPhoto);
+  const fastFlowRequestedNow = Boolean(
+    fastFlowEnabled && !isPhoto && isPlaying && !isForceNativeBypassed,
+  );
   const passthroughGuardRequestedNow = Boolean(
-    fullscreenKeepalivePresent && !isPhoto && isPlaying && isNeutral && !splitScreen.enabled && !fastFlowRequestedNow,
+    fullscreenKeepalivePresent &&
+      !isPhoto &&
+      isPlaying &&
+      !isForceNativeBypassed &&
+      isNeutral &&
+      !splitScreen.enabled &&
+      !fastFlowRequestedNow,
   );
   const shouldRenderCanvas =
     hwAcceleration &&
     webglReady &&
     !surfaceBlocked &&
+    !isForceNativeBypassed &&
     Boolean(sourceElement) &&
     sourceDims.w > 0 &&
     sourceDims.h > 0 &&
@@ -687,12 +736,22 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
   useEffect(() => {
     presenterStatsRef.current.active = shouldRenderCanvas;
     presenterStatsRef.current.passthroughOnly = passthroughGuardRequestedNow;
-    presenterStatsRef.current.surfaceBypassed = surfaceBlocked;
-    if (!surfaceBlocked) {
+    presenterStatsRef.current.forceNativeBypassed = isForceNativeBypassed;
+    presenterStatsRef.current.surfaceBypassed = surfaceBlocked || isForceNativeBypassed;
+    if (isForceNativeBypassed) {
+      presenterStatsRef.current.bypassReason =
+        forceNativeBypassReason || "native-fullscreen-bypass";
+    } else if (!surfaceBlocked) {
       presenterStatsRef.current.bypassReason = null;
     }
     emitPresenterStats(true);
-  }, [shouldRenderCanvas, passthroughGuardRequestedNow, surfaceBlocked]);
+  }, [
+    shouldRenderCanvas,
+    passthroughGuardRequestedNow,
+    surfaceBlocked,
+    isForceNativeBypassed,
+    forceNativeBypassReason,
+  ]);
 
   // Initialize WebGL context, shaders, vertex buffer, and texture once
   useEffect(() => {
@@ -905,6 +964,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       emitPresenterStats(true);
     };
     const handleRestored = () => {
+      presenterStatsRef.current.contextRestoredCount += 1;
       initGL();
       emitPresenterStats(true);
     };
@@ -928,6 +988,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     const src = sourceRef.current;
     if (!gl || !canvas || !program || !currTex || !src) return;
     if (!hwAccelRef.current) return;
+    if (forceNativeBypassRef.current) return;
 
     const s = settingsRef.current;
     const split = splitScreenRef.current;
@@ -1076,6 +1137,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
           isVideoSrc &&
           texAllocatedSizeRef.current.w === naturalW &&
           texAllocatedSizeRef.current.h === naturalH;
+        const uploadStartMs = performance.now();
         if (canSubUpload) {
           try {
             gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, src);
@@ -1087,6 +1149,13 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
         } else {
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
           texAllocatedSizeRef.current = { w: naturalW, h: naturalH };
+        }
+        const uploadElapsedMs = Math.max(0, performance.now() - uploadStartMs);
+        const samples = uploadDurationSamplesRef.current;
+        samples.push(uploadElapsedMs);
+        if (samples.length > 120) samples.shift();
+        if (uploadElapsedMs > uploadMaxMsRef.current) {
+          uploadMaxMsRef.current = uploadElapsedMs;
         }
 
         if (!hasPrevFrameRef.current && prevTex && !useBeforeCompare && !passthroughWanted) {
@@ -1334,6 +1403,12 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
       blackCheckCountRef.current = 0;
       blackCheckStartMediaTimeRef.current = -1;
       lastBlackProbeAtRef.current = 0;
+      uploadDurationSamplesRef.current = [];
+      uploadMaxMsRef.current = 0;
+      presenterStatsRef.current.uploadP50Ms = null;
+      presenterStatsRef.current.uploadP95Ms = null;
+      presenterStatsRef.current.uploadMaxMs = null;
+      presenterStatsRef.current.uploadSampleCount = 0;
       if (surfaceBlockedRef.current) {
         surfaceBlockedRef.current = false;
         setSurfaceBlocked(false);

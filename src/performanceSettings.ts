@@ -30,12 +30,18 @@ export type GpuPowerProfile = "balanced" | "ultra-gpu";
 
 export type LiquidFlowMethod = "fast" | "rife";
 
+export type NativeFullscreenBypassMode = "off" | "neutral" | "always";
+
+export type WebView2CompositorPreset = "win10-auto" | "native-dcomp" | "compat-no-dcomp";
+
 export interface VideoPerformanceSettings {
   hardwareAccelerationMode: HardwareAccelerationMode;
   targetFrameRatePreset: TargetFrameRatePreset;
   customTargetFps: number;
   prioritizeFullscreenPlayback: boolean;
   lowLatencyWebGL: boolean;
+  nativeFullscreenBypassMode: NativeFullscreenBypassMode;
+  webview2CompositorPreset: WebView2CompositorPreset;
   gpuPowerProfile: GpuPowerProfile;
   liquidFlowEnabled: boolean;
   liquidFlowMethod: LiquidFlowMethod;
@@ -63,9 +69,25 @@ export interface DesktopNativeProbeResult {
   os: string;
   webview2ArgsApplied: string | null;
   persistedGpuMode: string | null;
+  persistedWebview2Preset?: string | null;
+  webview2PresetEffective?: string | null;
+  windowsBuildNumber?: number | null;
   ffmpegSidecarAvailable: boolean;
   ffmpegHwAccels: string[];
   recommendedRestartMode: string | null;
+}
+
+export interface OsPowerThrottlingProbe {
+  supported: boolean;
+  acLineStatus: string | null;
+  batteryFlag: string | null;
+  batteryLifePercent: number | null;
+  systemStatusSaver: boolean | null;
+  activePowerScheme: string | null;
+  windowsBuildNumber: number | null;
+  priorityClass: string;
+  ecoQosDisabled: boolean;
+  displayWakeLock: boolean;
 }
 
 export interface EnvironmentPerformanceCapabilities {
@@ -88,7 +110,11 @@ export interface EnvironmentPerformanceCapabilities {
   ffmpegSidecarAvailable: boolean;
   ffmpegHwAccels: string[];
   webview2GpuArgsApplied: string | null;
+  persistedWebview2Preset: WebView2CompositorPreset | null;
+  webview2PresetEffective: string | null;
+  windowsBuildNumber: number | null;
   requiresRestartForHwChange: boolean;
+  requiresRestartForCompositorChange: boolean;
   interpolationSupport: PipelineInterpolationSupport;
   detectedAt: number;
 }
@@ -218,6 +244,8 @@ export const DEFAULT_PERFORMANCE_SETTINGS: VideoPerformanceSettings = {
   customTargetFps: 120,
   prioritizeFullscreenPlayback: true,
   lowLatencyWebGL: true,
+  nativeFullscreenBypassMode: "neutral",
+  webview2CompositorPreset: "win10-auto",
   gpuPowerProfile: "ultra-gpu",
   liquidFlowEnabled: false,
   liquidFlowMethod: "fast",
@@ -346,6 +374,20 @@ export function sanitizePerformanceSettings(
         ? "rife"
         : "fast";
 
+  const nativeFullscreenBypassMode: NativeFullscreenBypassMode =
+    raw?.nativeFullscreenBypassMode === "off" ||
+    raw?.nativeFullscreenBypassMode === "neutral" ||
+    raw?.nativeFullscreenBypassMode === "always"
+      ? raw.nativeFullscreenBypassMode
+      : "neutral";
+
+  const webview2CompositorPreset: WebView2CompositorPreset =
+    raw?.webview2CompositorPreset === "win10-auto" ||
+    raw?.webview2CompositorPreset === "native-dcomp" ||
+    raw?.webview2CompositorPreset === "compat-no-dcomp"
+      ? raw.webview2CompositorPreset
+      : "win10-auto";
+
   return {
     hardwareAccelerationMode: hwMode,
     targetFrameRatePreset: preset,
@@ -356,6 +398,8 @@ export function sanitizePerformanceSettings(
         : true,
     lowLatencyWebGL:
       typeof raw?.lowLatencyWebGL === "boolean" ? raw.lowLatencyWebGL : true,
+    nativeFullscreenBypassMode,
+    webview2CompositorPreset,
     gpuPowerProfile:
       raw?.gpuPowerProfile === "balanced" || raw?.gpuPowerProfile === "ultra-gpu"
         ? raw.gpuPowerProfile
@@ -436,6 +480,18 @@ export async function syncDesktopGpuModeToTauri(
   }
 }
 
+export async function syncWebview2PresetToTauri(
+  preset: WebView2CompositorPreset,
+): Promise<boolean> {
+  if (!isTauriEnvironment()) return false;
+  try {
+    await invokeTauriCommand("set_webview2_compositor_preset", { preset });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export interface PlaybackPowerPriorityStatus {
   supported: boolean;
   active: boolean;
@@ -446,9 +502,30 @@ export interface PlaybackPowerPriorityStatus {
 }
 
 let cachedPlaybackPowerStatus: PlaybackPowerPriorityStatus | null = null;
+let cachedOsPowerProbe: OsPowerThrottlingProbe | null = null;
 
 export function getCachedPlaybackPowerPriorityStatus(): PlaybackPowerPriorityStatus | null {
   return cachedPlaybackPowerStatus;
+}
+
+export function getCachedOsPowerThrottlingProbe(): OsPowerThrottlingProbe | null {
+  return cachedOsPowerProbe;
+}
+
+export async function refreshOsPowerThrottlingProbe(): Promise<OsPowerThrottlingProbe | null> {
+  if (!isTauriEnvironment()) return null;
+  try {
+    const probe = await invokeTauriCommand<OsPowerThrottlingProbe>(
+      "get_os_power_throttling_probe",
+    );
+    if (probe && typeof probe === "object") {
+      cachedOsPowerProbe = probe;
+      return probe;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export async function syncPlaybackPowerPriorityToTauri(
@@ -771,6 +848,9 @@ export function savePerformanceSettings(
   if (next.hardwareAccelerationMode !== current.hardwareAccelerationMode) {
     void syncDesktopGpuModeToTauri(next.hardwareAccelerationMode);
   }
+  if (next.webview2CompositorPreset !== current.webview2CompositorPreset) {
+    void syncWebview2PresetToTauri(next.webview2CompositorPreset);
+  }
 
   if (typeof window !== "undefined") {
     window.dispatchEvent(
@@ -788,6 +868,7 @@ export function resetPerformanceSettings(): VideoPerformanceSettings {
   safeLocalStorage.setItem(SHOW_REAL_FPS_STORAGE_KEY, "false");
   const next = { ...DEFAULT_PERFORMANCE_SETTINGS };
   void syncDesktopGpuModeToTauri(next.hardwareAccelerationMode);
+  void syncWebview2PresetToTauri(next.webview2CompositorPreset);
   if (typeof window !== "undefined") {
     window.dispatchEvent(
       new CustomEvent(PERFORMANCE_SETTINGS_EVENT, { detail: next }),
@@ -1406,6 +1487,18 @@ export async function runPerformanceDetection(
       desktopProbe?.persistedGpuMode &&
       desktopProbe.persistedGpuMode !== settings.hardwareAccelerationMode,
   );
+  const persistedPresetRaw = desktopProbe?.persistedWebview2Preset;
+  const persistedWebview2Preset: WebView2CompositorPreset | null =
+    persistedPresetRaw === "win10-auto" ||
+    persistedPresetRaw === "native-dcomp" ||
+    persistedPresetRaw === "compat-no-dcomp"
+      ? persistedPresetRaw
+      : null;
+  const requiresRestartForCompositorChange = Boolean(
+    env.desktopOverridesAllowed &&
+      persistedWebview2Preset &&
+      persistedWebview2Preset !== settings.webview2CompositorPreset,
+  );
 
   const interpolationSupport = evaluateInterpolationSupport(
     settings,
@@ -1431,7 +1524,11 @@ export async function runPerformanceDetection(
     ffmpegSidecarAvailable,
     ffmpegHwAccels,
     webview2GpuArgsApplied: desktopProbe?.webview2ArgsApplied || null,
+    persistedWebview2Preset,
+    webview2PresetEffective: desktopProbe?.webview2PresetEffective || null,
+    windowsBuildNumber: desktopProbe?.windowsBuildNumber ?? null,
     requiresRestartForHwChange,
+    requiresRestartForCompositorChange,
     interpolationSupport,
     detectedAt: Date.now(),
   };

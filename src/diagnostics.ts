@@ -10,6 +10,7 @@ import {
 import { getCurrentDisplayVersion } from "./config/version";
 import {
   detectRuntimeEnvironment,
+  getCachedOsPowerThrottlingProbe,
   getCachedPlaybackPowerPriorityStatus,
   getCachedPerformanceCapabilities,
   getEffectiveTargetFps,
@@ -127,11 +128,16 @@ export interface PlayerPlaybackDiagnosticsSnapshot {
     active: boolean;
     passthroughOnly: boolean;
     surfaceBypassed: boolean;
+    forceNativeBypassed?: boolean;
     bypassReason: string | null;
     texUploads: number;
     vfcUploads?: number;
     rafFallbackUploads?: number;
     uploadFps?: number | null;
+    uploadP50Ms?: number | null;
+    uploadP95Ms?: number | null;
+    uploadMaxMs?: number | null;
+    uploadSampleCount?: number;
     vfcCallbacks: number;
     rafDraws: number;
     passthroughDraws?: number;
@@ -143,6 +149,7 @@ export interface PlayerPlaybackDiagnosticsSnapshot {
     canvasW?: number;
     canvasH?: number;
     contextLostCount: number;
+    contextRestoredCount?: number;
     lastUploadAgoMs: number | null;
     lastDrawAgoMs?: number | null;
     lastDrawSource?: string | null;
@@ -164,8 +171,10 @@ export interface PlayerPlaybackDiagnosticsSnapshot {
     vfcMaxGapMs: number | null;
     decodedFps: number | null;
     droppedPerSec: number | null;
+    corruptedPerSec?: number | null;
     playbackSpeedRatio: number | null;
   } | null;
+  recentRootCauseSlice?: string[];
   video1: {
     videoId: string | null;
     currentTime: number | null;
@@ -879,6 +888,10 @@ function formatRuntimeSnapshotSection(appContext?: AppInspectorContext): string 
   if (powerStatus) {
     out += `- OS Power / Priority Guard: supported=${powerStatus.supported}, active=${powerStatus.active}, fullscreen=${powerStatus.fullscreen}, priorityClass=${powerStatus.priorityClass}, ecoQosDisabled=${powerStatus.ecoQosDisabled}, displayWakeLock=${powerStatus.displayWakeLock}\n`;
   }
+  const osPowerProbe = getCachedOsPowerThrottlingProbe();
+  if (osPowerProbe) {
+    out += `- Windows Power & Throttling Probe: supported=${osPowerProbe.supported}, winBuild=${osPowerProbe.windowsBuildNumber ?? "?"}, ac=${osPowerProbe.acLineStatus ?? "?"}, battery=${osPowerProbe.batteryFlag ?? "?"}${osPowerProbe.batteryLifePercent !== null ? `(${osPowerProbe.batteryLifePercent}%)` : ""}, saver=${osPowerProbe.systemStatusSaver ?? "?"}, scheme=${osPowerProbe.activePowerScheme ? `"${osPowerProbe.activePowerScheme}"` : "?"}, prio=${osPowerProbe.priorityClass}, ecoQosDisabled=${osPowerProbe.ecoQosDisabled}, wakeLock=${osPowerProbe.displayWakeLock}\n`;
+  }
   const playerSnap = playerPlaybackDiagProvider ? playerPlaybackDiagProvider() : null;
   if (playerSnap) {
     const fmtEl = (label: string, s: PlayerPlaybackDiagnosticsSnapshot["video1"]) => {
@@ -903,7 +916,7 @@ function formatRuntimeSnapshotSection(appContext?: AppInspectorContext): string 
       : "?";
     const lm = playerSnap.liveMetrics;
     const lmStr = lm
-      ? `raf=${lm.rafFps}Hz(maxGap=${Math.round(lm.rafMaxGapMs)}ms), vfc=${lm.vfcFps ?? "?"}fps(maxGap=${lm.vfcMaxGapMs !== null ? Math.round(lm.vfcMaxGapMs) : "?"}ms), decFps=${lm.decodedFps ?? "?"}, drop/s=${lm.droppedPerSec ?? "?"}, speedRatio=${lm.playbackSpeedRatio?.toFixed(2) ?? "?"}x, expectedFps=${playerSnap.expectedVideoFps ?? "?"}`
+      ? `raf=${lm.rafFps}Hz(maxGap=${Math.round(lm.rafMaxGapMs)}ms), vfc=${lm.vfcFps ?? "?"}fps(maxGap=${lm.vfcMaxGapMs !== null ? Math.round(lm.vfcMaxGapMs) : "?"}ms), decFps=${lm.decodedFps ?? "?"}, drop/s=${lm.droppedPerSec ?? "?"}, corrupt/s=${lm.corruptedPerSec ?? "?"}, speedRatio=${lm.playbackSpeedRatio?.toFixed(2) ?? "?"}x, expectedFps=${playerSnap.expectedVideoFps ?? "?"}`
       : "n/a";
     out += `- Live Media Engine: activeIdx=${playerSnap.activeVideoIndex}, clip="${playerSnap.activeClipName || "None"}", isPlaying=${playerSnap.isPlaying}, anyFS=${playerSnap.isAnyFullscreen}, fsPrio=${playerSnap.isFullscreenPriorityActive}, controlsHidden=${playerSnap.shouldAutoHideControls}(${playerSnap.controlsHiddenForMs ?? 0}ms), cursorHidden=${playerSnap.shouldHideCursor}(${playerSnap.cursorHiddenForMs ?? 0}ms), lastMouseAgo=${playerSnap.lastMouseMoveAgoMs ?? -1}ms, keepalive=${playerSnap.compositorKeepaliveType || (playerSnap.compositorKeepaliveActive ? "active" : "none")}(flips=${playerSnap.compositorKeepaliveFlips ?? 0}), viewport=${vpStr}, screenWakeLock=${playerSnap.wakeLockActive}\n`;
     if (playerSnap.loopContext) {
@@ -917,7 +930,7 @@ function formatRuntimeSnapshotSection(appContext?: AppInspectorContext): string 
     }
     if (playerSnap.webglPresenter) {
       const wp = playerSnap.webglPresenter;
-      out += `  -> WebGL2 Presenter Guard: active=${wp.active}, passthroughOnly=${wp.passthroughOnly}, backoff=${wp.passthroughBackoff ?? false}, surfaceBypassed=${wp.surfaceBypassed}${wp.bypassReason ? `("${wp.bypassReason}")` : ""}, canvas=${wp.canvasW ?? 0}x${wp.canvasH ?? 0}, texUploads=${wp.texUploads}(vfc=${wp.vfcUploads ?? 0}/fb=${wp.rafFallbackUploads ?? 0}/upS=${wp.uploadFps ?? "?"}/sub=${wp.texSubImageUsed ?? false}/flipY=${wp.unpackFlipY ?? false}), passthroughDraws=${wp.passthroughDraws ?? 0}, heartbeatDraws=${wp.heartbeatDraws ?? 0}, skippedNeutral=${wp.skippedNeutralReturns ?? 0}, vfcCallbacks=${wp.vfcCallbacks}, rafDraws=${wp.rafDraws}, contextLost=${wp.contextLostCount}, lastUploadAgo=${wp.lastUploadAgoMs ?? "?"}ms, lastDrawAgo=${wp.lastDrawAgoMs ?? "?"}ms(${wp.lastDrawSource ?? "?"})\n`;
+      out += `  -> WebGL2 Presenter Guard: active=${wp.active}, passthroughOnly=${wp.passthroughOnly}, backoff=${wp.passthroughBackoff ?? false}, forceNative=${wp.forceNativeBypassed ?? false}, surfaceBypassed=${wp.surfaceBypassed}${wp.bypassReason ? `("${wp.bypassReason}")` : ""}, canvas=${wp.canvasW ?? 0}x${wp.canvasH ?? 0}, texUploads=${wp.texUploads}(vfc=${wp.vfcUploads ?? 0}/fb=${wp.rafFallbackUploads ?? 0}/upS=${wp.uploadFps ?? "?"}/sub=${wp.texSubImageUsed ?? false}/flipY=${wp.unpackFlipY ?? false}), uploadMs(p50=${wp.uploadP50Ms ?? "?"}/p95=${wp.uploadP95Ms ?? "?"}/max=${wp.uploadMaxMs ?? "?"}/n=${wp.uploadSampleCount ?? 0}), passthroughDraws=${wp.passthroughDraws ?? 0}, heartbeatDraws=${wp.heartbeatDraws ?? 0}, skippedNeutral=${wp.skippedNeutralReturns ?? 0}, vfcCallbacks=${wp.vfcCallbacks}, rafDraws=${wp.rafDraws}, contextLost=${wp.contextLostCount}/restored=${wp.contextRestoredCount ?? 0}, lastUploadAgo=${wp.lastUploadAgoMs ?? "?"}ms, lastDrawAgo=${wp.lastDrawAgoMs ?? "?"}ms(${wp.lastDrawSource ?? "?"})\n`;
     }
     out += `  -> Live Frame Pacing: ${lmStr}\n`;
     if (playerSnap.vfcFrameStats && playerSnap.vfcFrameStats.sampleCount > 0) {
@@ -936,6 +949,12 @@ function formatRuntimeSnapshotSection(appContext?: AppInspectorContext): string 
     }
     if (playerSnap.lastAnomalySummary) {
       out += `  -> Last Playback Anomaly: ${playerSnap.lastAnomalySummary}\n`;
+    }
+    if (playerSnap.recentRootCauseSlice && playerSnap.recentRootCauseSlice.length > 0) {
+      out += `  -> 5s Root-Cause Slice (latest ${playerSnap.recentRootCauseSlice.length}):\n`;
+      playerSnap.recentRootCauseSlice.forEach((line) => {
+        out += `     ${line}\n`;
+      });
     }
   }
   out += `- Caches: thumbnailCache=${resources.thumbnailCacheSize} (valid=${resources.validThumbnailCount}), filmstripCache=${resources.filmstripCacheSize} (valid=${resources.validFilmstripCount}), stageMap=${resources.thumbnailStageSize}, metadataCache=${resources.metadataCacheSize}\n`;
@@ -963,7 +982,8 @@ function formatRuntimeSnapshotSection(appContext?: AppInspectorContext): string 
     const methodLabel =
       perfSettings.liquidFlowMethod === "rife" ? "RIFE (Vulkan)" : "Fast Optical Flow";
     out += `### LIQUIDFLOW MOTION ENGINE & RIFE EXPORT STATE:\n`;
-    out += `- Environment: ${perfCaps?.environmentLabel || env.environmentLabel} | HW Accel: ${perfSettings.hardwareAccelerationMode.toUpperCase()} (${perfCaps?.hwAccelEffectiveStatus || "Pending probe"})\n`;
+    out += `- Environment: ${perfCaps?.environmentLabel || env.environmentLabel} | HW Accel: ${perfSettings.hardwareAccelerationMode.toUpperCase()} (${perfCaps?.hwAccelEffectiveStatus || "Pending probe"}) | Native FS Bypass: ${perfSettings.nativeFullscreenBypassMode}\n`;
+    out += `- WebView2 Compositor Preset: configured=${perfSettings.webview2CompositorPreset}, persisted=${perfCaps?.persistedWebview2Preset ?? "none"}, effective=${perfCaps?.webview2PresetEffective ?? "n/a"}, winBuild=${perfCaps?.windowsBuildNumber ?? "?"}\n`;
     if (perfCaps?.webview2GpuArgsApplied) {
       out += `- WebView2 GPU Flags: ${perfCaps.webview2GpuArgsApplied}\n`;
     }

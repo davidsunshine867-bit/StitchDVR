@@ -27,6 +27,8 @@ import { ensurePictureModesPersisted } from "../videoAdjustments";
 import {
   VideoPerformanceSettings,
   HardwareAccelerationMode,
+  NativeFullscreenBypassMode,
+  WebView2CompositorPreset,
   LiquidFlowMethod,
   EnvironmentPerformanceCapabilities,
   LiquidFlowSelfTestResult,
@@ -7987,6 +7989,97 @@ export default function SettingsManager({
                       </span>
                     </div>
                   </label>
+                </div>
+
+                {/* Fullscreen Native Video Bypass & WebView2 DirectComposition A/B Preset */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                  <div className="p-3.5 rounded-xl bg-zinc-950/70 border border-zinc-800 space-y-2.5">
+                    <div>
+                      <span className="text-xs font-semibold text-zinc-100 block">
+                        Fullscreen Native Video Bypass (WebGL2 Guard)
+                      </span>
+                      <span className="text-[11px] text-zinc-400 block mt-0.5 leading-snug">
+                        Prevents redundant 4K WebGL2 texture uploads during fullscreen playback while keeping automatic stall backoff active.
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: "neutral", label: "Auto (Neutral)" },
+                          { id: "always", label: "Always Native" },
+                          { id: "off", label: "Legacy WebGL2" },
+                        ] as Array<{ id: NativeFullscreenBypassMode; label: string }>
+                      ).map((opt) => {
+                        const active = perfSettings.nativeFullscreenBypassMode === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => updatePerfSetting({ nativeFullscreenBypassMode: opt.id })}
+                            className={`px-2 py-1.5 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
+                              active
+                                ? "bg-emerald-950/40 border-emerald-500/70 text-emerald-200"
+                                : "bg-zinc-900/70 border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-zinc-950/70 border border-zinc-800 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="text-xs font-semibold text-zinc-100 block">
+                          WebView2 DirectComposition Preset (Desktop)
+                        </span>
+                        <span className="text-[11px] text-zinc-400 block mt-0.5 leading-snug">
+                          A/B test hardware video overlays on Windows 10/11 multi-monitor 144Hz setups without rebuilding.
+                        </span>
+                      </div>
+                      {perfCaps?.webview2PresetEffective && (
+                        <span className="text-[10px] font-mono text-zinc-400 shrink-0 tabular-nums">
+                          {perfCaps.webview2PresetEffective}
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: "win10-auto", label: "Win10 Auto" },
+                          { id: "native-dcomp", label: "Native DComp" },
+                          { id: "compat-no-dcomp", label: "Compat (Legacy)" },
+                        ] as Array<{ id: WebView2CompositorPreset; label: string }>
+                      ).map((opt) => {
+                        const active = perfSettings.webview2CompositorPreset === opt.id;
+                        const locked = !perfCaps?.desktopOverridesAllowed;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            disabled={locked}
+                            onClick={() => updatePerfSetting({ webview2CompositorPreset: opt.id })}
+                            className={`px-2 py-1.5 rounded-lg border text-[11px] font-medium transition-colors ${
+                              locked
+                                ? "opacity-50 cursor-not-allowed bg-zinc-950/60 border-zinc-800 text-zinc-500"
+                                : active
+                                  ? "bg-blue-950/40 border-blue-500/70 text-blue-200 cursor-pointer"
+                                  : "bg-zinc-900/70 border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200 cursor-pointer"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {perfCaps?.requiresRestartForCompositorChange && (
+                      <p className="text-[11px] font-mono text-amber-300 bg-amber-950/30 border border-amber-800/40 rounded-lg px-2.5 py-1.5">
+                        Restart StitchDVR (.exe) to apply the new WebView2 DirectComposition flags.
+                      </p>
+                    )}
+                  </div>
                 </div>
 
                 {/* NVIDIA NVDEC/NVENC & AMD Radeon VCN/AMF Hardware Decode Advisor */}

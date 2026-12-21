@@ -248,6 +248,7 @@ import {
   updateLiquidFlowDiagnosticState,
   syncPlaybackPowerPriorityToTauri,
   getCachedPlaybackPowerPriorityStatus,
+  refreshOsPowerThrottlingProbe,
   InterpolationProgressEvent,
 } from "../performanceSettings";
 import { convertNativeFileSrc } from "../platformFs";
@@ -3463,8 +3464,23 @@ export default function UnifiedPlayer({
     earlyDroopWakeups: 0,
     hardReloadsSuppressed: 0,
     hardReloadsExecuted: 0,
+    consecutiveSuppressedReloads: 0,
+    lastHardReloadClipId: null as string | null,
+    hardReloadsOnClip: 0,
+    lastHardReloadWallMs: 0,
     lastEarlyDroopWakeupMs: 0,
     lastEarlyDroopWarnMs: 0,
+  });
+  const rootCauseSliceRef = useRef<{
+    samples: Array<{ tMs: number; line: string }>;
+    lastVidQ: number | null;
+    lastPhoQ: number | null;
+    lastFsQ: number | null;
+  }>({
+    samples: [],
+    lastVidQ: null,
+    lastPhoQ: null,
+    lastFsQ: null,
   });
   const reloadGuardRef = useRef<{ activeUntilMs: number; targetTimeSec: number }>({
     activeUntilMs: 0,
@@ -3535,6 +3551,7 @@ export default function UnifiedPlayer({
     lastMediaTime: number;
     lastTotalFrames: number | null;
     lastDroppedFrames: number | null;
+    lastCorruptedFrames: number | null;
     lastBufAhead: number | null;
     playbackStartedWallMs: number;
     lastLiveMetrics: {
@@ -3544,6 +3561,7 @@ export default function UnifiedPlayer({
       vfcMaxGapMs: number | null;
       decodedFps: number | null;
       droppedPerSec: number | null;
+      corruptedPerSec: number | null;
       playbackSpeedRatio: number | null;
     } | null;
   }>({
@@ -3554,6 +3572,7 @@ export default function UnifiedPlayer({
     lastMediaTime: -1,
     lastTotalFrames: null,
     lastDroppedFrames: null,
+    lastCorruptedFrames: null,
     lastBufAhead: null,
     playbackStartedWallMs: 0,
     lastLiveMetrics: null,
@@ -3569,6 +3588,7 @@ export default function UnifiedPlayer({
       Boolean(isPlaying && isActive),
       Boolean(isFullscreenPriorityMode),
     );
+    void refreshOsPowerThrottlingProbe();
     if (!active && !isPlaying) {
       processFilmstripQueue();
       pumpVideoThumbQueue();
@@ -9297,11 +9317,16 @@ export default function UnifiedPlayer({
               active: wp.active,
               passthroughOnly: wp.passthroughOnly,
               surfaceBypassed: wp.surfaceBypassed,
+              forceNativeBypassed: wp.forceNativeBypassed,
               bypassReason: wp.bypassReason,
               texUploads: wp.texUploads,
               vfcUploads: wp.vfcUploads,
               rafFallbackUploads: wp.rafFallbackUploads,
               uploadFps: wglUploadRateRef.current.lastUploadFps,
+              uploadP50Ms: wp.uploadP50Ms,
+              uploadP95Ms: wp.uploadP95Ms,
+              uploadMaxMs: wp.uploadMaxMs,
+              uploadSampleCount: wp.uploadSampleCount,
               vfcCallbacks: wp.vfcCallbacks,
               rafDraws: wp.rafDraws,
               passthroughDraws: wp.passthroughDraws,
@@ -9314,6 +9339,7 @@ export default function UnifiedPlayer({
               canvasW: wp.canvasW,
               canvasH: wp.canvasH,
               contextLostCount: wp.contextLostCount,
+              contextRestoredCount: wp.contextRestoredCount,
               lastUploadAgoMs:
                 wp.lastUploadPerfMs > 0 ? Math.max(0, Math.round(now - wp.lastUploadPerfMs)) : null,
               lastDrawAgoMs:
@@ -9323,6 +9349,10 @@ export default function UnifiedPlayer({
           : null,
         vfcFrameStats: getVfcFrameStatsSnapshot(),
         liveMetrics: playbackTelemetryRef.current.lastLiveMetrics,
+        recentRootCauseSlice: rootCauseSliceRef.current.samples
+          .filter((s) => now - s.tMs <= 6000)
+          .slice(-8)
+          .map((s) => s.line),
         video1: describeVideoElementMetrics(videoRef1.current),
         video2: describeVideoElementMetrics(videoRef2.current),
       };
@@ -10400,6 +10430,7 @@ export default function UnifiedPlayer({
 
           let decodedFps: number | null = null;
           let droppedPerSec: number | null = null;
+          let corruptedPerSec: number | null = null;
           let speedRatio: number | null = null;
           let bufDeltaSec: number | null = null;
 
@@ -10420,18 +10451,28 @@ export default function UnifiedPlayer({
             if (tm.lastDroppedFrames !== null && activeMetrics.droppedFrames !== null && activeMetrics.droppedFrames >= tm.lastDroppedFrames) {
               droppedPerSec = activeMetrics.droppedFrames - tm.lastDroppedFrames;
             }
+            if (
+              tm.lastCorruptedFrames !== null &&
+              activeMetrics.corruptedFrames !== null &&
+              activeMetrics.corruptedFrames !== undefined &&
+              activeMetrics.corruptedFrames >= tm.lastCorruptedFrames
+            ) {
+              corruptedPerSec = activeMetrics.corruptedFrames - tm.lastCorruptedFrames;
+            }
             if (tm.lastBufAhead !== null && activeMetrics.bufferedAheadSec !== null) {
               bufDeltaSec = Math.round((activeMetrics.bufferedAheadSec - tm.lastBufAhead) * 100) / 100;
             }
             tm.lastMediaTime = activeMetrics.currentTime ?? -1;
             tm.lastTotalFrames = activeMetrics.totalFrames ?? null;
             tm.lastDroppedFrames = activeMetrics.droppedFrames ?? null;
+            tm.lastCorruptedFrames = activeMetrics.corruptedFrames ?? null;
             tm.lastBufAhead = activeMetrics.bufferedAheadSec ?? null;
           } else {
             tm.playbackStartedWallMs = 0;
             tm.lastMediaTime = -1;
             tm.lastTotalFrames = null;
             tm.lastDroppedFrames = null;
+            tm.lastCorruptedFrames = null;
             tm.lastBufAhead = null;
           }
 
@@ -10442,6 +10483,7 @@ export default function UnifiedPlayer({
             vfcMaxGapMs,
             decodedFps,
             droppedPerSec,
+            corruptedPerSec,
             playbackSpeedRatio: speedRatio !== null ? Math.round(speedRatio * 100) / 100 : null,
           };
 
@@ -10491,12 +10533,30 @@ export default function UnifiedPlayer({
             curActiveVideo?.id && pbr.videoId === curActiveVideo.id,
           );
           const wglFmt = wp
-            ? `${wp.active ? "on" : "off"}${wp.passthroughOnly ? ":pass" : ""}${isPassthroughBackedOff ? ":backoff" : ""}${wp.surfaceBypassed ? `:bypass(${wp.bypassReason || "?"})` : ""}:up=${wp.texUploads}(vfc=${wp.vfcUploads}/fb=${wp.rafFallbackUploads}/upS=${uploadFps ?? "?"})/hb=${wp.heartbeatDraws}/skip=${wp.skippedNeutralReturns}/sub=${wp.texSubImageUsed ? 1 : 0}/flipY=${wp.unpackFlipY ? 1 : 0}/lost=${wp.contextLostCount}`
+            ? `${wp.active ? "on" : "off"}${wp.passthroughOnly ? ":pass" : ""}${isPassthroughBackedOff ? ":backoff" : ""}${wp.forceNativeBypassed ? ":native" : ""}${wp.surfaceBypassed ? `:bypass(${wp.bypassReason || "?"})` : ""}:up=${wp.texUploads}(vfc=${wp.vfcUploads}/fb=${wp.rafFallbackUploads}/upS=${uploadFps ?? "?"})/upMs(${wp.uploadP50Ms ?? "?"}/${wp.uploadP95Ms ?? "?"}/${wp.uploadMaxMs ?? "?"})/hb=${wp.heartbeatDraws}/skip=${wp.skippedNeutralReturns}/sub=${wp.texSubImageUsed ? 1 : 0}/flipY=${wp.unpackFlipY ? 1 : 0}/lost=${wp.contextLostCount}/rst=${wp.contextRestoredCount}`
             : "n/a";
+
+          // Rolling 5-second Root-Cause Slice (queue deltas, WebGL upload timings, state transitions)
+          const resSnapTick = getRuntimeResourceSnapshot();
+          const rc = rootCauseSliceRef.current;
+          const dVidQ = rc.lastVidQ !== null ? resSnapTick.videoThumbQueueLen - rc.lastVidQ : 0;
+          const dPhoQ = rc.lastPhoQ !== null ? resSnapTick.photoThumbQueueLen - rc.lastPhoQ : 0;
+          const dFsQ = rc.lastFsQ !== null ? resSnapTick.filmstripQueueLen - rc.lastFsQ : 0;
+          rc.lastVidQ = resSnapTick.videoThumbQueueLen;
+          rc.lastPhoQ = resSnapTick.photoThumbQueueLen;
+          rc.lastFsQ = resSnapTick.filmstripQueueLen;
+          const visNow = typeof document !== "undefined" ? document.visibilityState : "?";
+          const focusNow = typeof document !== "undefined" && typeof document.hasFocus === "function" ? document.hasFocus() : true;
+          const sliceLine = `[${new Date().toTimeString().slice(0, 8)}] q(v=${resSnapTick.videoThumbQueueLen}[d${dVidQ >= 0 ? "+" : ""}${dVidQ}]/a${resSnapTick.activeVideoThumbDecoders},p=${resSnapTick.photoThumbQueueLen}[d${dPhoQ >= 0 ? "+" : ""}${dPhoQ}]/a${resSnapTick.activePhotoThumbDecoders},f=${resSnapTick.filmstripQueueLen}[d${dFsQ >= 0 ? "+" : ""}${dFsQ}]/a${resSnapTick.activeFilmstripWorkers}) wgl=${wp ? `${wp.active ? "on" : "off"}${isPassthroughBackedOff ? ":bo" : ""}:u${uploadFps ?? 0}:p95=${wp.uploadP95Ms ?? "?"}` : "n/a"} dec=${decodedFps ?? "?"} drop+=${droppedPerSec ?? 0} cor+=${corruptedPerSec ?? 0} vfc=${vfcFps ?? "?"}(proc=${vfcStatsForGuards?.avgProcMs ?? "?"}) r=${activeRawEl?.readyState ?? "?"} b=${activeMetrics?.bufferedAheadSec?.toFixed(1) ?? "?"}s fs=${isAnyFullscreenRef.current ? 1 : 0} lk=${isPlayerLockedRef.current ? 1 : 0} ch=${shouldAutoHideControlsRef.current ? 1 : 0} cuh=${shouldHideCursorRef.current ? 1 : 0} foc=${focusNow ? 1 : 0} vis=${visNow}`;
+          rc.samples.push({ tMs: now, line: sliceLine });
+          const sliceCutoff = now - 5500;
+          while (rc.samples.length > 0 && (rc.samples[0].tMs < sliceCutoff || rc.samples.length > 20)) {
+            rc.samples.shift();
+          }
 
           // Adaptive WebGL2 presenter backoff: if WebGL2 presentation (passthrough OR non-neutral preset in fullscreen/locked mode)
           // stalls the D3D11 decoder queue on a specific clip/driver combo, drop cleanly back to native <video> rendering
-          // (with DirectComposition disabled + 4x4 keepalive).
+          // AND truly stop all WebGL2 texture uploads via forceNativeBypass.
           const isFullscreenOrLockedNow =
             isFullscreenPriorityRef.current || isAnyFullscreenRef.current || isPlayerLockedRef.current;
           if (
@@ -10515,7 +10575,7 @@ export default function UnifiedPlayer({
             !isPassthroughBackedOff
           ) {
             const avgProc = vfcStatsForGuards?.avgProcMs ?? 0;
-            const highProc = wp.passthroughOnly ? avgProc >= 300 : avgProc >= 450;
+            const highProc = wp.passthroughOnly ? avgProc >= 280 : avgProc >= 320;
             const vfcDeadWhileBuffered =
               vfcSnap.supported &&
               vfcSnap.count === 0 &&
@@ -10525,13 +10585,14 @@ export default function UnifiedPlayer({
               ((droppedPerSec ?? 0) >= 5 && activeRawEl.readyState <= 2) || vfcDeadWhileBuffered;
             pbr.highProcTicks = highProc ? pbr.highProcTicks + 1 : 0;
             pbr.highDropTicks = highDropLowReady ? pbr.highDropTicks + 1 : 0;
-            if (pbr.highProcTicks >= 3 || pbr.highDropTicks >= 2) {
+            if (pbr.highProcTicks >= 2 || pbr.highDropTicks >= 2) {
               pbr.videoId = curActiveVideo.id;
               setPassthroughBackoffVideoId(curActiveVideo.id);
+              const slice5s = rc.samples.slice(-6).map((s) => s.line).join(" | ");
               reportAdvancedDiagnostic(
                 "WARN",
                 "WEBGL",
-                `[WEBGL-PRESENTER-BACKOFF] "${curActiveVideo.name}" t=${activeMetrics.currentTime?.toFixed(2)}s | switching fullscreen/locked playback to native <video> (pass=${wp.passthroughOnly}, locked=${isPlayerLockedRef.current}, procAvg=${avgProc.toFixed(1)}ms, drop+=${droppedPerSec ?? 0}, ready=${activeRawEl.readyState}, buf=${activeMetrics.bufferedAheadSec?.toFixed(2)}s, upS=${uploadFps ?? "?"}, vfc=${vfcFps ?? "?"}fps).`,
+                `[WEBGL-PRESENTER-BACKOFF] "${curActiveVideo.name}" t=${activeMetrics.currentTime?.toFixed(2)}s | forcing true native <video> bypass (pass=${wp.passthroughOnly}, locked=${isPlayerLockedRef.current}, procAvg=${avgProc.toFixed(1)}ms, drop+=${droppedPerSec ?? 0}, cor+=${corruptedPerSec ?? 0}, ready=${activeRawEl.readyState}, buf=${activeMetrics.bufferedAheadSec?.toFixed(2)}s, upS=${uploadFps ?? "?"}, upP95=${wp.uploadP95Ms ?? "?"}ms, vfc=${vfcFps ?? "?"}fps) | slice5s=[${slice5s}].`,
               );
             }
           } else {
@@ -10539,12 +10600,13 @@ export default function UnifiedPlayer({
             pbr.highDropTicks = 0;
           }
 
-          // WebGL2 Presenter Stall Detector: catch dead passthrough/upload loops immediately
+          // WebGL2 Presenter Stall Detector: catch dead active upload loops (never spam once backed off)
           if (
             isVideoPlayingNow &&
             settledPlayback &&
             wp &&
             wp.active &&
+            !isPassthroughBackedOff &&
             !wp.surfaceBypassed &&
             wp.lastUploadPerfMs > 0 &&
             now - wp.lastUploadPerfMs >= 2200 &&
@@ -10588,7 +10650,7 @@ export default function UnifiedPlayer({
                 reportAdvancedDiagnostic(
                   "WARN",
                   "PERF",
-                  `[EARLY-DROOP-GUARD] "${curActiveVideo?.name}" t=${activeMetrics.currentTime?.toFixed(2)}s | decFps=${decodedFps ?? "?"} (expected=${expectedFpsNow ?? "?"}), drop+=${droppedPerSec ?? 0}, vfcGap=${vfcMaxGapMs ?? "?"}ms, procAvg=${vfcStatsForGuards?.avgProcMs ?? "?"}ms, buf=${activeMetrics.bufferedAheadSec?.toFixed(2)}s, loop=${loopModeTag}, locked=${isPlayerLockedRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), wgl=${wglFmt}, wakeups=${wc.earlyDroopWakeups}`,
+                  `[EARLY-DROOP-GUARD] "${curActiveVideo?.name}" t=${activeMetrics.currentTime?.toFixed(2)}s | decFps=${decodedFps ?? "?"} (expected=${expectedFpsNow ?? "?"}), drop+=${droppedPerSec ?? 0}, cor+=${corruptedPerSec ?? 0}, vfcGap=${vfcMaxGapMs ?? "?"}ms, procAvg=${vfcStatsForGuards?.avgProcMs ?? "?"}ms, buf=${activeMetrics.bufferedAheadSec?.toFixed(2)}s, loop=${loopModeTag}, locked=${isPlayerLockedRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), wgl=${wglFmt}, wakeups=${wc.earlyDroopWakeups}`,
                 );
               }
             }
@@ -10621,11 +10683,12 @@ export default function UnifiedPlayer({
               ]
                 .filter(Boolean)
                 .join("+");
-              const resSnap = getRuntimeResourceSnapshot();
-              const vis = typeof document !== "undefined" ? document.visibilityState : "?";
-              const focus = typeof document !== "undefined" && typeof document.hasFocus === "function" ? document.hasFocus() : true;
+              const resSnap = resSnapTick;
+              const vis = visNow;
+              const focus = focusNow;
               const winDim = typeof window !== "undefined" ? `${window.innerWidth}x${window.innerHeight}@${(window.devicePixelRatio || 1).toFixed(2)}` : "?";
-              const detailStr = `[PLAYBACK-ANOMALY:${kinds}] "${curActiveVideo?.name}" t=${activeMetrics?.currentTime?.toFixed(2)}s | ratio=${speedRatio?.toFixed(2) ?? "?"}x, decFps=${decodedFps ?? "?"}(exp=${expectedFpsNow ?? "?"}), drop+=${droppedPerSec ?? "?"}, vfc=${vfcFps ?? "?"}fps(gap=${vfcMaxGapMs ?? "?"}ms,procAvg=${vfcStatsForGuards?.avgProcMs ?? "?"}ms), raf=${rafFps}Hz(gap=${rafMaxGapMs}ms) | ready=${activeRawEl.readyState}, net=${activeRawEl.networkState}, loop=${loopModeTag}, seek=${activeRawEl.seeking}, buf=${activeMetrics?.bufferedAheadSec?.toFixed(2)}s(d=${bufDeltaSec ?? "?"}s) | queues(vid=${resSnap.videoThumbQueueLen}/act=${resSnap.activeVideoThumbDecoders}, pho=${resSnap.photoThumbQueueLen}/act=${resSnap.activePhotoThumbDecoders}, fs=${resSnap.filmstripQueueLen}/act=${resSnap.activeFilmstripWorkers}) | locked=${isPlayerLockedRef.current}, fsPrio=${isFullscreenPriorityRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), lastMouseAgo=${lastMouseAgo}ms, keepalive=${compositorKeepaliveRef.current ? `canvas4x4(flips=${compositorTickRef.current.flips})` : "none"}, wgl=${wglFmt}, droopWakeups=${wc.earlyDroopWakeups}, reloadsSup=${wc.hardReloadsSuppressed}/Exec=${wc.hardReloadsExecuted}, vis=${vis}, focus=${focus}, win=${winDim}`;
+              const slice5s = rc.samples.slice(-6).map((s) => s.line).join(" | ");
+              const detailStr = `[PLAYBACK-ANOMALY:${kinds}] "${curActiveVideo?.name}" t=${activeMetrics?.currentTime?.toFixed(2)}s | ratio=${speedRatio?.toFixed(2) ?? "?"}x, decFps=${decodedFps ?? "?"}(exp=${expectedFpsNow ?? "?"}), drop+=${droppedPerSec ?? "?"}, cor+=${corruptedPerSec ?? "?"}, vfc=${vfcFps ?? "?"}fps(gap=${vfcMaxGapMs ?? "?"}ms,procAvg=${vfcStatsForGuards?.avgProcMs ?? "?"}ms), raf=${rafFps}Hz(gap=${rafMaxGapMs}ms) | ready=${activeRawEl.readyState}, net=${activeRawEl.networkState}, loop=${loopModeTag}, seek=${activeRawEl.seeking}, buf=${activeMetrics?.bufferedAheadSec?.toFixed(2)}s(d=${bufDeltaSec ?? "?"}s) | queues(vid=${resSnap.videoThumbQueueLen}[d${dVidQ >= 0 ? "+" : ""}${dVidQ}]/act=${resSnap.activeVideoThumbDecoders}, pho=${resSnap.photoThumbQueueLen}[d${dPhoQ >= 0 ? "+" : ""}${dPhoQ}]/act=${resSnap.activePhotoThumbDecoders}, fs=${resSnap.filmstripQueueLen}[d${dFsQ >= 0 ? "+" : ""}${dFsQ}]/act=${resSnap.activeFilmstripWorkers}) | locked=${isPlayerLockedRef.current}, fsPrio=${isFullscreenPriorityRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), lastMouseAgo=${lastMouseAgo}ms, keepalive=${compositorKeepaliveRef.current ? `canvas4x4(flips=${compositorTickRef.current.flips})` : "none"}, wgl=${wglFmt}, droopWakeups=${wc.earlyDroopWakeups}, reloadsSup=${wc.hardReloadsSuppressed}/Exec=${wc.hardReloadsExecuted}, vis=${vis}, focus=${focus}, win=${winDim} | slice5s=[${slice5s}]`;
               anom.lastSummary = detailStr;
               reportDiagnostic("WARN", "PERF", detailStr);
             }
@@ -10639,13 +10702,13 @@ export default function UnifiedPlayer({
 
           if (isAdvancedDiagEnabled()) {
             lastDiagTickTimeRef.current = now;
-            const vis = typeof document !== "undefined" ? document.visibilityState : "?";
-            const focus = typeof document !== "undefined" && typeof document.hasFocus === "function" ? document.hasFocus() : true;
+            const vis = visNow;
+            const focus = focusNow;
             const pwr = getCachedPlaybackPowerPriorityStatus();
             reportAdvancedDiagnostic(
               "INFO",
               "PLAYER",
-              `[PLAYBACK-TICK] Playhead: ${new Date(curTs).toLocaleTimeString()} (${curTs}ms). Active: "${curActiveVideo?.name}" (${curActiveVideo?.id}, isPhoto=${curActiveVideo ? isPhoto(curActiveVideo.file as any) : false}, dur=${curActiveVideo?.duration}s). Video1: [id=${el1?.dataset.videoId}, time=${el1?.currentTime?.toFixed(2)}s, paused=${el1?.paused}, state=${el1?.readyState}, net=${el1?.networkState}, loop=${el1?.loop ?? false}, seek=${el1?.seeking ?? false}, buf=${m1?.bufferedAheadSec?.toFixed(2)}s, q=${m1?.totalFrames}/${m1?.droppedFrames}]. Video2: [id=${el2?.dataset.videoId}, time=${el2?.currentTime?.toFixed(2)}s, paused=${el2?.paused}, state=${el2?.readyState}, net=${el2?.networkState}, loop=${el2?.loop ?? false}, seek=${el2?.seeking ?? false}, buf=${m2?.bufferedAheadSec?.toFixed(2)}s, q=${m2?.totalFrames}/${m2?.droppedFrames}]. ActiveIndex=${curActiveVideoIndex} | raf=${rafFps}Hz(gap=${rafMaxGapMs}ms), vfc=${vfcFps ?? "?"}fps(procAvg=${vfcStatsForGuards?.avgProcMs ?? "?"}ms), dec=${decodedFps ?? "?"}fps(exp=${expectedFpsNow ?? "?"}), drop+=${droppedPerSec ?? "?"}, ratio=${speedRatio?.toFixed(2) ?? "?"}x | loop=${loopModeTag}, locked=${isPlayerLockedRef.current}, vis=${vis}, focus=${focus}, fsPrio=${isFullscreenPriorityRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), lastMouseAgo=${lastMouseAgo}ms, keepalive=${compositorKeepaliveRef.current ? `canvas4x4(flips=${compositorTickRef.current.flips})` : "none"}, wgl=${wglFmt}, droopWakeups=${wc.earlyDroopWakeups}, reloadsSup=${wc.hardReloadsSuppressed}/Exec=${wc.hardReloadsExecuted}${pwr ? `, winPrio=${pwr.priorityClass}/ecoOff=${pwr.ecoQosDisabled}` : ""}`,
+              `[PLAYBACK-TICK] Playhead: ${new Date(curTs).toLocaleTimeString()} (${curTs}ms). Active: "${curActiveVideo?.name}" (${curActiveVideo?.id}, isPhoto=${curActiveVideo ? isPhoto(curActiveVideo.file as any) : false}, dur=${curActiveVideo?.duration}s). Video1: [id=${el1?.dataset.videoId}, time=${el1?.currentTime?.toFixed(2)}s, paused=${el1?.paused}, state=${el1?.readyState}, net=${el1?.networkState}, loop=${el1?.loop ?? false}, seek=${el1?.seeking ?? false}, buf=${m1?.bufferedAheadSec?.toFixed(2)}s, q=${m1?.totalFrames}/${m1?.droppedFrames}/c=${m1?.corruptedFrames ?? 0}]. Video2: [id=${el2?.dataset.videoId}, time=${el2?.currentTime?.toFixed(2)}s, paused=${el2?.paused}, state=${el2?.readyState}, net=${el2?.networkState}, loop=${el2?.loop ?? false}, seek=${el2?.seeking ?? false}, buf=${m2?.bufferedAheadSec?.toFixed(2)}s, q=${m2?.totalFrames}/${m2?.droppedFrames}/c=${m2?.corruptedFrames ?? 0}]. ActiveIndex=${curActiveVideoIndex} | raf=${rafFps}Hz(gap=${rafMaxGapMs}ms), vfc=${vfcFps ?? "?"}fps(procAvg=${vfcStatsForGuards?.avgProcMs ?? "?"}ms), dec=${decodedFps ?? "?"}fps(exp=${expectedFpsNow ?? "?"}), drop+=${droppedPerSec ?? "?"}, cor+=${corruptedPerSec ?? "?"}, ratio=${speedRatio?.toFixed(2) ?? "?"}x | queues(v=${resSnapTick.videoThumbQueueLen}/a${resSnapTick.activeVideoThumbDecoders},p=${resSnapTick.photoThumbQueueLen}/a${resSnapTick.activePhotoThumbDecoders},f=${resSnapTick.filmstripQueueLen}/a${resSnapTick.activeFilmstripWorkers}) | loop=${loopModeTag}, locked=${isPlayerLockedRef.current}, vis=${vis}, focus=${focus}, fsPrio=${isFullscreenPriorityRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), lastMouseAgo=${lastMouseAgo}ms, keepalive=${compositorKeepaliveRef.current ? `canvas4x4(flips=${compositorTickRef.current.flips})` : "none"}, wgl=${wglFmt}, droopWakeups=${wc.earlyDroopWakeups}, reloadsSup=${wc.hardReloadsSuppressed}/Exec=${wc.hardReloadsExecuted}${pwr ? `, winPrio=${pwr.priorityClass}/ecoOff=${pwr.ecoQosDisabled}` : ""}`,
             );
           }
       }
@@ -10885,14 +10948,35 @@ export default function UnifiedPlayer({
                   const m = describeVideoElementMetrics(activeEl);
                   const vis = typeof document !== "undefined" ? document.visibilityState : "?";
                   const focus = typeof document !== "undefined" && typeof document.hasFocus === "function" ? document.hasFocus() : true;
-                  const summary = `attempt=#${attempt} stalledFor=${Math.round(stallDurationMs)}ms seekingFor=${Math.round(stuckSeekingMs)}ms at ${mediaT.toFixed(2)}s (ready=${activeEl.readyState}, seeking=${activeEl.seeking}, net=${activeEl.networkState}, bufAhead=${m?.bufferedAheadSec?.toFixed(2)}s, ranges=${m?.bufferedRanges}, frames=${m?.totalFrames}/${m?.droppedFrames}, decoding=${framesStillDecoding}, vis=${vis}, focus=${focus}, cursorHidden=${shouldHideCursorRef.current})`;
+                  const resStall = getRuntimeResourceSnapshot();
+                  const slice5sStall = rootCauseSliceRef.current.samples.slice(-6).map((s) => s.line).join(" | ");
+                  const summary = `attempt=#${attempt} stalledFor=${Math.round(stallDurationMs)}ms seekingFor=${Math.round(stuckSeekingMs)}ms at ${mediaT.toFixed(2)}s (ready=${activeEl.readyState}, seeking=${activeEl.seeking}, net=${activeEl.networkState}, bufAhead=${m?.bufferedAheadSec?.toFixed(2)}s, ranges=${m?.bufferedRanges}, frames=${m?.totalFrames}/${m?.droppedFrames}/corrupt=${m?.corruptedFrames ?? 0}, decoding=${framesStillDecoding}, q=v${resStall.videoThumbQueueLen}/a${resStall.activeVideoThumbDecoders},p${resStall.photoThumbQueueLen}/a${resStall.activePhotoThumbDecoders},f${resStall.filmstripQueueLen}/a${resStall.activeFilmstripWorkers}, vis=${vis}, focus=${focus}, cursorHidden=${shouldHideCursorRef.current})`;
                   stallStatsRef.current.lastSummary = summary;
 
                   reportAdvancedDiagnostic(
                     "WARN",
                     "BUFFER",
-                    `[PLAYBACK-STALL-DETECTED] "${curActiveVideo.name}": ${summary}. Triggering auto-recovery.`,
+                    `[PLAYBACK-STALL-DETECTED] "${curActiveVideo.name}": ${summary} | slice5s=[${slice5sStall}]. Triggering auto-recovery.`,
                   );
+
+                  // On the very first stall while WebGL2 is actively presenting on fullscreen/locked playback,
+                  // immediately drop WebGL2 to true native <video> bypass so 4K texSubImage2D stops starving D3D11.
+                  const wpNow = webglPresenterStatsRef.current;
+                  const alreadyBackedOffNow = passthroughBackoffRef.current.videoId === curActiveVideo.id;
+                  if (
+                    wpNow &&
+                    wpNow.active &&
+                    !alreadyBackedOffNow &&
+                    (isFullscreenPriorityRef.current || isAnyFullscreenRef.current || isPlayerLockedRef.current || wpNow.passthroughOnly)
+                  ) {
+                    passthroughBackoffRef.current.videoId = curActiveVideo.id;
+                    setPassthroughBackoffVideoId(curActiveVideo.id);
+                    reportAdvancedDiagnostic(
+                      "WARN",
+                      "WEBGL",
+                      `[WEBGL-PRESENTER-BACKOFF] "${curActiveVideo.name}" t=${mediaT.toFixed(2)}s | triggered directly by stall #${attempt} (forcing native <video> bypass).`,
+                    );
+                  }
 
                   activeEl.preload = "auto";
                   activeEl.playbackRate = playbackRateRef.current;
@@ -10922,20 +11006,34 @@ export default function UnifiedPlayer({
                     }
                     activeEl.play().catch(() => {});
                   } else if (stallDurationMs >= 5500 || attempt >= 3) {
-                    // Only execute a destructive src reload when the buffer/network is truly dead or wedged >=12s
+                    const wcStall = watchdogCountersRef.current;
+                    if (wcStall.lastHardReloadClipId !== curActiveVideo.id) {
+                      wcStall.lastHardReloadClipId = curActiveVideo.id;
+                      wcStall.hardReloadsOnClip = 0;
+                      wcStall.consecutiveSuppressedReloads = 0;
+                    }
+                    const canHardReloadRateLimit =
+                      wcStall.hardReloadsOnClip < 2 || now - wcStall.lastHardReloadWallMs >= 30000;
                     const bufAheadNow = m?.bufferedAheadSec ?? 0;
+                    const backedOffNow = passthroughBackoffRef.current.videoId === curActiveVideo.id;
+                    const escapeHatchWedged =
+                      (wcStall.consecutiveSuppressedReloads >= 3 && activeEl.readyState <= 2 && !framesStillDecoding) ||
+                      (backedOffNow && stallDurationMs >= 5500 && !framesStillDecoding);
                     const trulyWedged =
-                      bufAheadNow < 0.5 ||
-                      activeEl.networkState === 3 ||
-                      Boolean(activeEl.error) ||
-                      stallDurationMs >= 12000;
+                      canHardReloadRateLimit &&
+                      (bufAheadNow < 0.5 ||
+                        activeEl.networkState === 3 ||
+                        Boolean(activeEl.error) ||
+                        stallDurationMs >= 10000 ||
+                        escapeHatchWedged);
                     if (!trulyWedged) {
-                      watchdogCountersRef.current.hardReloadsSuppressed += 1;
+                      wcStall.hardReloadsSuppressed += 1;
+                      wcStall.consecutiveSuppressedReloads += 1;
                       pulseCompositorKeepalive("reload-suppressed");
                       reportAdvancedDiagnostic(
                         "WARN",
                         "BUFFER",
-                        `[STALL-HARD-RELOAD-SUPPRESSED] "${curActiveVideo.name}" kept ${bufAheadNow.toFixed(2)}s buffer intact at ${mediaT.toFixed(2)}s (stalledFor=${Math.round(stallDurationMs)}ms, net=${activeEl.networkState}, decoding=${framesStillDecoding}, seeking=${activeEl.seeking}, suppressed=${watchdogCountersRef.current.hardReloadsSuppressed}).`,
+                        `[STALL-HARD-RELOAD-SUPPRESSED] "${curActiveVideo.name}" kept ${bufAheadNow.toFixed(2)}s buffer intact at ${mediaT.toFixed(2)}s (stalledFor=${Math.round(stallDurationMs)}ms, net=${activeEl.networkState}, decoding=${framesStillDecoding}, seeking=${activeEl.seeking}, suppressed=${wcStall.hardReloadsSuppressed}, consec=${wcStall.consecutiveSuppressedReloads}, backedOff=${backedOffNow}).`,
                       );
                       const allowBufferedNudge =
                         bufAheadNow <= 2.0 ||
@@ -10954,7 +11052,15 @@ export default function UnifiedPlayer({
                       }
                       activeEl.play().catch(() => {});
                     } else {
-                      // Hard stream re-open at exact timestamp when byte-range pipeline or seeking is genuinely dead
+                      wcStall.consecutiveSuppressedReloads = 0;
+                      wcStall.hardReloadsOnClip += 1;
+                      wcStall.lastHardReloadWallMs = now;
+                      reportAdvancedDiagnostic(
+                        "WARN",
+                        "BUFFER",
+                        `[STALL-HARD-RELOAD-EXEC] "${curActiveVideo.name}" re-opening stream at ${mediaT.toFixed(2)}s (stalledFor=${Math.round(stallDurationMs)}ms, bufAhead=${bufAheadNow.toFixed(2)}s, escapeHatch=${escapeHatchWedged}, clipReloads=${wcStall.hardReloadsOnClip}).`,
+                      );
+                      // Hard stream re-open at exact timestamp when byte-range pipeline or HEVC decoder is genuinely wedged
                       const reloadUrl = activeEl.currentSrc || activeEl.src;
                       if (reloadUrl) {
                         watchdogCountersRef.current.hardReloadsExecuted += 1;
@@ -12905,8 +13011,24 @@ export default function UnifiedPlayer({
           const mediaTransform = hasVideoVisualTransform
             ? `translate3d(${advancedZoom.panX}px, ${advancedZoom.panY}px, 0) scale(${advancedZoom.zoomX}, ${advancedZoom.zoomY}) rotate(${activeRot}deg)`
             : undefined;
+          const isBackedOffActiveClip = Boolean(
+            !isActivePhoto && passthroughBackoffVideoId === activeVideo.id,
+          );
+          const bypassPref = perfSettings.nativeFullscreenBypassMode || "neutral";
+          const isNativeFullscreenBypassActive = Boolean(
+            !isActivePhoto &&
+              (isBackedOffActiveClip ||
+                (isAnyFullscreen &&
+                  (bypassPref === "always" ||
+                    (bypassPref === "neutral" && !isPictureAdjustmentActive && !splitScreen.enabled)))),
+          );
+          const nativeBypassReason = isBackedOffActiveClip
+            ? "adaptive-stall-backoff"
+            : bypassPref === "always"
+              ? "user-native-fullscreen"
+              : "neutral-fullscreen-native";
           const cssFilterFallbackActive =
-            (!effectiveHwAccel || !webglAvailable || webglSurfaceBypassed) &&
+            (!effectiveHwAccel || !webglAvailable || webglSurfaceBypassed || isNativeFullscreenBypassActive) &&
             !isOriginalBypass &&
             isPictureAdjustmentActive;
           void mediaMountTick;
@@ -13111,6 +13233,7 @@ export default function UnifiedPlayer({
                   !isActivePhoto &&
                   isPlaying &&
                   effectiveHwAccel &&
+                  !isNativeFullscreenBypassActive &&
                   passthroughBackoffVideoId !== activeVideo.id &&
                   (isFullscreenPriorityMode ||
                     isAnyFullscreen ||
@@ -13118,6 +13241,8 @@ export default function UnifiedPlayer({
                     shouldAutoHideControls ||
                     shouldHideCursor),
                 )}
+                forceNativeBypass={isNativeFullscreenBypassActive}
+                forceNativeBypassReason={isNativeFullscreenBypassActive ? nativeBypassReason : null}
                 onPresenterStats={(stats) => {
                   webglPresenterStatsRef.current = stats;
                 }}
