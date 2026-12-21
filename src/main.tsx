@@ -4,8 +4,13 @@ import App from './App.tsx';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
 import './index.css';
 import { initAppearanceEngine } from './appearanceUtils';
+import { DetachedCaptionsStandaloneView } from './subtitles/DetachedCaptionsWindow';
 
 initAppearanceEngine();
+
+const isDetachedCaptionsWindow =
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('detachedCaptions') === '1';
 
 (window as any).gm_authFailure = () => {
   window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
@@ -22,7 +27,7 @@ console.error = (...args: unknown[]) => {
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
-      <App />
+      {isDetachedCaptionsWindow ? <DetachedCaptionsStandaloneView /> : <App />}
     </ErrorBoundary>
   </StrictMode>,
 );
