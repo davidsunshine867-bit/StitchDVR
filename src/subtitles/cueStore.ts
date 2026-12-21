@@ -187,6 +187,8 @@ export const DEFAULT_WORKSTATION_SETTINGS: SubtitleWorkstationSettings = {
   subtitleDelayMs: 0,
   audioDelayMs: 0,
   subtitleDurationScaleBias: 0,
+  overlayScrollDirection: "scroll-down",
+  overlayKeepCount: 0,
   activeStyle: { ...DEFAULT_SUBTITLE_STYLE },
   activePresetId: "cinema-clean",
   customPresets: [],
@@ -204,7 +206,12 @@ export function loadSubtitleSettings(): SubtitleWorkstationSettings {
       subtitleDelayMs: Number.isFinite(parsed.subtitleDelayMs) ? Number(parsed.subtitleDelayMs) : 0,
       audioDelayMs: Number.isFinite(parsed.audioDelayMs) ? Number(parsed.audioDelayMs) : 0,
       subtitleDurationScaleBias: Number.isFinite(parsed.subtitleDurationScaleBias)
-        ? Math.max(-2, Math.min(2, Number(parsed.subtitleDurationScaleBias)))
+        ? Math.max(-3, Math.min(3, Number(parsed.subtitleDurationScaleBias)))
+        : 0,
+      overlayScrollDirection:
+        parsed.overlayScrollDirection === "scroll-up" ? "scroll-up" : "scroll-down",
+      overlayKeepCount: Number.isFinite(parsed.overlayKeepCount)
+        ? Math.max(0, Math.min(5, Math.round(Number(parsed.overlayKeepCount))))
         : 0,
       activeStyle: {
         ...DEFAULT_SUBTITLE_STYLE,
@@ -429,20 +436,22 @@ export function buildChatLogLineStyle(
 }
 
 /**
- * Converts a user-facing bias (-2..+2) into a cue duration multiplier:
- *   -2 -> 0.5x duration (disappears twice as fast)
+ * Converts a user-facing bias (-3..+3) into a cue duration multiplier:
+ *   -3 -> 0.4x duration (2.5x faster)
+ *   -2 -> 0.5x duration (2.0x faster)
  *    0 -> 1.0x duration (normal)
- *   +2 -> 2.0x duration (stays twice as long / disappears in twice the time)
+ *   +2 -> 2.0x duration (stays 2.0x longer)
+ *   +3 -> 2.5x duration (stays 2.5x longer)
  */
 export function durationBiasToMultiplier(bias: number): number {
-  const clamped = Math.max(-2, Math.min(2, Number.isFinite(bias) ? bias : 0));
+  const clamped = Math.max(-3, Math.min(3, Number.isFinite(bias) ? bias : 0));
   if (clamped === 0) return 1;
   if (clamped > 0) return 1 + clamped * 0.5;
   return 1 / (1 + Math.abs(clamped) * 0.5);
 }
 
 export function formatDurationBiasLabel(bias: number): string {
-  const clamped = Math.max(-2, Math.min(2, Number.isFinite(bias) ? bias : 0));
+  const clamped = Math.max(-3, Math.min(3, Number.isFinite(bias) ? bias : 0));
   if (Math.abs(clamped) < 0.01) return "Normal (1.0x)";
   const mult = durationBiasToMultiplier(clamped);
   const sign = clamped > 0 ? `+${clamped.toFixed(1)}x` : `${clamped.toFixed(1)}x`;
@@ -494,6 +503,7 @@ export function getActiveCuesForTime(
   holdMode: SubtitleHoldMode,
   displayMode: SubtitleDisplayMode,
   durationSpeedBias = 0,
+  overlayKeepCount?: number,
 ): SubtitleCue[] {
   if (!cues || cues.length === 0) return [];
   const lastIdx = findLastCueAtOrBefore(cues, mediaTimeSec);
@@ -510,6 +520,17 @@ export function getActiveCuesForTime(
       // Keep handled below by getChatLogCues
     }
   }
+
+  // In Overlay Mode, honor overlayKeepCount (0..5):
+  // If set to 0, force-clear any older text the instant a newer cue is active even when hold/duration time is extended.
+  if (displayMode === "overlay" && overlayKeepCount !== undefined && active.length > 0) {
+    const keep = Math.max(0, Math.min(5, Math.round(overlayKeepCount)));
+    const maxVisible = 1 + keep;
+    if (active.length > maxVisible) {
+      return active.slice(active.length - maxVisible);
+    }
+  }
+
   return active;
 }
 
@@ -906,6 +927,16 @@ export async function setTauriDetachedCaptionsAlwaysOnTop(alwaysOnTop: boolean):
     return true;
   } catch {
     return false;
+  }
+}
+
+/** Boosts all active & upcoming caption FFmpeg/ffprobe processes to HIGH_PRIORITY_CLASS on Windows. */
+export async function setCaptionPriorityBoost(boost: boolean): Promise<void> {
+  if (!isTauriEnvironment()) return;
+  try {
+    await invokeTauriCommand("set_caption_priority_boost", { boost });
+  } catch {
+    // ignore on older runtimes
   }
 }
 

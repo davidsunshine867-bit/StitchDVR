@@ -5,7 +5,7 @@ use std::hash::{Hash, Hasher};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::{Emitter, Manager};
@@ -43,6 +43,128 @@ pub struct NativeMediaEntry {
 }
 
 static ACTIVE_LIQUIDFLOW_JOB_GEN: AtomicU64 = AtomicU64::new(0);
+static CAPTION_PRIORITY_BOOST: AtomicBool = AtomicBool::new(false);
+static ACTIVE_CAPTION_PIDS: OnceLock<Mutex<Vec<u32>>> = OnceLock::new();
+
+fn active_caption_pids() -> &'static Mutex<Vec<u32>> {
+  ACTIVE_CAPTION_PIDS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+#[cfg(target_os = "windows")]
+fn set_windows_process_priority(pid: u32, high: bool) {
+  #[link(name = "kernel32")]
+  unsafe extern "system" {
+    fn OpenProcess(
+      dw_desired_access: u32,
+      b_inherit_handle: i32,
+      dw_process_id: u32,
+    ) -> *mut std::ffi::c_void;
+    fn SetPriorityClass(h_process: *mut std::ffi::c_void, dw_priority_class: u32) -> i32;
+    fn CloseHandle(h_object: *mut std::ffi::c_void) -> i32;
+  }
+
+  const PROCESS_SET_INFORMATION: u32 = 0x0200;
+  const HIGH_PRIORITY_CLASS: u32 = 0x0000_0080;
+  const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x0000_8000;
+  let flag = if high {
+    HIGH_PRIORITY_CLASS
+  } else {
+    ABOVE_NORMAL_PRIORITY_CLASS
+  };
+  unsafe {
+    let handle = OpenProcess(PROCESS_SET_INFORMATION, 0, pid);
+    if !handle.is_null() {
+      let _ = SetPriorityClass(handle, flag);
+      let _ = CloseHandle(handle);
+    }
+  }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn set_windows_process_priority(_pid: u32, _high: bool) {}
+
+fn apply_caption_priority_flags(cmd: &mut Command) {
+  #[cfg(target_os = "windows")]
+  {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const HIGH_PRIORITY_CLASS: u32 = 0x0000_0080;
+    const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x0000_8000;
+    let boost = CAPTION_PRIORITY_BOOST.load(Ordering::SeqCst);
+    let prio = if boost {
+      HIGH_PRIORITY_CLASS
+    } else {
+      ABOVE_NORMAL_PRIORITY_CLASS
+    };
+    cmd.creation_flags(CREATE_NO_WINDOW | prio);
+  }
+  #[cfg(not(target_os = "windows"))]
+  {
+    let _ = cmd;
+  }
+}
+
+fn run_caption_command_with_output(mut cmd: Command) -> Option<std::process::Output> {
+  apply_caption_priority_flags(&mut cmd);
+  cmd.stdin(Stdio::null());
+  cmd.stdout(Stdio::piped());
+  cmd.stderr(Stdio::piped());
+
+  let child = cmd.spawn().ok()?;
+  let pid = child.id();
+  if let Ok(mut pids) = active_caption_pids().lock() {
+    pids.push(pid);
+  }
+  // Re-apply in case hover boost flipped true right between spawn setup and registration
+  if CAPTION_PRIORITY_BOOST.load(Ordering::SeqCst) {
+    set_windows_process_priority(pid, true);
+  }
+
+  let out = child.wait_with_output().ok();
+  if let Ok(mut pids) = active_caption_pids().lock() {
+    pids.retain(|&id| id != pid);
+  }
+  out
+}
+
+fn subtitle_cache_file_path(clean: &str, stream_index: u32) -> Option<PathBuf> {
+  let meta = fs::metadata(clean).ok()?;
+  let mtime = meta
+    .modified()
+    .ok()
+    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+    .map(|d| d.as_secs())
+    .unwrap_or(0);
+  let mut hash: u64 = 0xcbf29ce484222325;
+  for b in format!("{clean}|{}|{mtime}|{stream_index}", meta.len()).as_bytes() {
+    hash ^= *b as u64;
+    hash = hash.wrapping_mul(0x100000001b3);
+  }
+  let cache_dir = std::env::temp_dir().join("stitchdvr-subtitle-cache");
+  let _ = fs::create_dir_all(&cache_dir);
+  Some(cache_dir.join(format!("sub_{hash:016x}_s{stream_index}.vtt")))
+}
+
+fn read_cached_subtitle_vtt(cache_path: &Path) -> Option<String> {
+  let meta = fs::metadata(cache_path).ok()?;
+  if meta.len() == 0 || meta.len() > 8 * 1024 * 1024 {
+    return None;
+  }
+  fs::read_to_string(cache_path).ok().filter(|s| !s.trim().is_empty())
+}
+
+#[tauri::command]
+fn set_caption_priority_boost(boost: bool) -> bool {
+  CAPTION_PRIORITY_BOOST.store(boost, Ordering::SeqCst);
+  let pids: Vec<u32> = active_caption_pids()
+    .lock()
+    .map(|guard| guard.clone())
+    .unwrap_or_default();
+  for pid in pids {
+    set_windows_process_priority(pid, boost);
+  }
+  boost
+}
 static ACTIVE_RIFE_EXPORT_GEN: AtomicU64 = AtomicU64::new(0);
 static ACTIVE_CACHE_WORK_NAMES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static ACTIVE_PLAYBACK_MP4_NAME: OnceLock<Mutex<Option<String>>> = OnceLock::new();
@@ -4471,14 +4593,17 @@ fn ffprobe_json_streams(clean: &str) -> Option<serde_json::Value> {
   probe_cmd.args([
     "-v",
     "error",
+    "-probesize",
+    "10M",
+    "-analyzeduration",
+    "5M",
     "-print_format",
     "json",
     "-show_streams",
     "-show_format",
     clean,
   ]);
-  apply_no_window_flags(&mut probe_cmd);
-  let out = probe_cmd.output().ok()?;
+  let out = run_caption_command_with_output(probe_cmd)?;
   if !out.status.success() {
     return None;
   }
@@ -4781,10 +4906,17 @@ fn probe_streams_with_ffmpeg(
   clean: &str,
 ) -> (Vec<EmbeddedAudioTrackInfo>, Vec<EmbeddedSubtitleTrackInfo>) {
   let mut cmd = Command::new(ffmpeg);
-  cmd.args(["-hide_banner", "-i", clean]);
-  apply_no_window_flags(&mut cmd);
+  cmd.args([
+    "-hide_banner",
+    "-probesize",
+    "10M",
+    "-analyzeduration",
+    "5M",
+    "-i",
+    clean,
+  ]);
 
-  let Ok(output) = cmd.output() else {
+  let Some(output) = run_caption_command_with_output(cmd) else {
     return (Vec::new(), Vec::new());
   };
   let combined = format!(
@@ -4986,29 +5118,121 @@ async fn probe_media_tracks(media_path: String) -> MediaTracksProbeResult {
 }
 
 fn run_ffmpeg_extract_subtitle_vtt(ffmpeg: &Path, clean: &str, stream_index: u32) -> Option<String> {
+  if let Some(cache_path) = subtitle_cache_file_path(clean, stream_index) {
+    if let Some(cached) = read_cached_subtitle_vtt(&cache_path) {
+      return Some(cached);
+    }
+  }
+
   let mut ext_cmd = Command::new(ffmpeg);
   ext_cmd.args([
     "-v",
     "error",
+    "-threads",
+    "0",
     "-i",
     clean,
+    "-vn",
+    "-an",
+    "-dn",
     "-map",
     &format!("0:{stream_index}"),
     "-f",
     "webvtt",
     "pipe:1",
   ]);
-  apply_no_window_flags(&mut ext_cmd);
 
-  let ext_out = ext_cmd.output().ok()?;
+  let ext_out = run_caption_command_with_output(ext_cmd)?;
   if ext_out.status.success()
     && !ext_out.stdout.is_empty()
     && ext_out.stdout.len() <= 8 * 1024 * 1024
   {
-    Some(String::from_utf8_lossy(&ext_out.stdout).to_string())
+    let content = String::from_utf8_lossy(&ext_out.stdout).to_string();
+    if let Some(cache_path) = subtitle_cache_file_path(clean, stream_index) {
+      let tmp_path = cache_path.with_extension("tmp.vtt");
+      if fs::write(&tmp_path, content.as_bytes()).is_ok() {
+        let _ = fs::rename(&tmp_path, &cache_path);
+      }
+    }
+    Some(content)
   } else {
     None
   }
+}
+
+/// Extracts all uncached text subtitle streams in ONE single FFmpeg demux pass
+/// so large MKV files are read off disk once instead of up to 12 times.
+fn run_ffmpeg_extract_all_subtitles_single_pass(
+  ffmpeg: &Path,
+  clean: &str,
+  metas: &[EmbeddedSubtitleTrackInfo],
+) -> Vec<ExtractedSubtitleTrack> {
+  let mut tracks: Vec<ExtractedSubtitleTrack> = Vec::new();
+  let mut uncached: Vec<(&EmbeddedSubtitleTrackInfo, PathBuf, PathBuf)> = Vec::new();
+
+  for meta in metas.iter().filter(|m| !m.is_bitmap).take(12) {
+    if let Some(cache_path) = subtitle_cache_file_path(clean, meta.stream_index) {
+      if let Some(cached) = read_cached_subtitle_vtt(&cache_path) {
+        tracks.push(ExtractedSubtitleTrack {
+          stream_index: meta.stream_index,
+          language: meta.language.clone(),
+          title: meta.title.clone(),
+          content: cached,
+        });
+        continue;
+      }
+      let tmp_path = cache_path.with_extension("tmp.vtt");
+      uncached.push((meta, cache_path, tmp_path));
+    } else if let Some(content) = run_ffmpeg_extract_subtitle_vtt(ffmpeg, clean, meta.stream_index) {
+      tracks.push(ExtractedSubtitleTrack {
+        stream_index: meta.stream_index,
+        language: meta.language.clone(),
+        title: meta.title.clone(),
+        content,
+      });
+    }
+  }
+
+  if !uncached.is_empty() {
+    let mut cmd = Command::new(ffmpeg);
+    cmd.args(["-v", "error", "-y", "-threads", "0", "-i", clean, "-vn", "-an", "-dn"]);
+    for (meta, _cache, tmp) in &uncached {
+      cmd.args([
+        "-map",
+        &format!("0:{}", meta.stream_index),
+        "-f",
+        "webvtt",
+        &normalize_win_path_str(tmp),
+      ]);
+    }
+    let _ = run_caption_command_with_output(cmd);
+
+    for (meta, cache_path, tmp_path) in uncached {
+      let mut loaded: Option<String> = None;
+      if let Ok(m) = fs::metadata(&tmp_path) {
+        if m.len() > 0 && m.len() <= 8 * 1024 * 1024 {
+          let _ = fs::rename(&tmp_path, &cache_path);
+          loaded = read_cached_subtitle_vtt(&cache_path);
+        } else {
+          let _ = fs::remove_file(&tmp_path);
+        }
+      }
+      if loaded.is_none() {
+        loaded = run_ffmpeg_extract_subtitle_vtt(ffmpeg, clean, meta.stream_index);
+      }
+      if let Some(content) = loaded {
+        tracks.push(ExtractedSubtitleTrack {
+          stream_index: meta.stream_index,
+          language: meta.language.clone(),
+          title: meta.title.clone(),
+          content,
+        });
+      }
+    }
+  }
+
+  tracks.sort_by_key(|t| t.stream_index);
+  tracks
 }
 
 #[tauri::command]
@@ -5068,25 +5292,7 @@ async fn probe_and_extract_embedded_subtitles(
       probe_streams_with_ffmpeg(&ffmpeg, &clean).1
     };
 
-    let mut tracks: Vec<ExtractedSubtitleTrack> = Vec::new();
-    for meta in subtitle_metas {
-      if tracks.len() >= 12 {
-        break;
-      }
-      if meta.is_bitmap {
-        continue;
-      }
-      if let Some(content) = run_ffmpeg_extract_subtitle_vtt(&ffmpeg, &clean, meta.stream_index) {
-        tracks.push(ExtractedSubtitleTrack {
-          stream_index: meta.stream_index,
-          language: meta.language,
-          title: meta.title,
-          content,
-        });
-      }
-    }
-
-    tracks
+    run_ffmpeg_extract_all_subtitles_single_pass(&ffmpeg, &clean, &subtitle_metas)
   })
   .await
   .unwrap_or_default()
@@ -5952,6 +6158,7 @@ pub fn run() {
       extract_single_embedded_subtitle,
       extract_embedded_audio_track,
       probe_and_extract_embedded_subtitles,
+      set_caption_priority_boost,
       generate_whisper_subtitles,
       open_detached_captions_window,
       set_detached_captions_always_on_top

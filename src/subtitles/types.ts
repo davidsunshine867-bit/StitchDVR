@@ -6,6 +6,8 @@ export type SubtitleDisplayMode = "overlay" | "chatlog" | "detached";
 
 export type SubtitleHoldMode = "off" | "1.5x" | "2.0x" | "3.0x" | "until-next";
 
+export type SubtitleOverlayScrollDirection = "scroll-down" | "scroll-up";
+
 export type SubtitleAlign = "left" | "center" | "right";
 
 export type SubtitleTextTransform = "none" | "uppercase" | "lowercase";
@@ -181,8 +183,12 @@ export interface SubtitleWorkstationSettings {
   subtitleDelayMs: number;
   /** Shift extracted companion audio timing in milliseconds */
   audioDelayMs: number;
-  /** Adjust how fast captions disappear (-2x = twice as fast / 0.5x time, 0 = normal, +2x = twice as long / 2.0x time) */
+  /** Adjust how fast captions disappear (-3x = faster, 0 = normal, +3x = stays longer) */
   subtitleDurationScaleBias: number;
+  /** Overlay stacking direction: "scroll-down" puts newest at top & pushes older down; "scroll-up" puts newest at bottom */
+  overlayScrollDirection: SubtitleOverlayScrollDirection;
+  /** How many older Overlay messages to keep on screen when newer text arrives (0..5; 0 force-clears old text even with extended hold time) */
+  overlayKeepCount: number;
   activeStyle: SubtitleStyleConfig;
   activePresetId: string | null;
   customPresets: SubtitleStylePreset[];

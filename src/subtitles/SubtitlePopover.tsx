@@ -27,6 +27,7 @@ import type {
   EmbeddedSubtitleMeta,
   SubtitleDisplayMode,
   SubtitleHoldMode,
+  SubtitleOverlayScrollDirection,
   SubtitleTrack,
 } from "./types";
 
@@ -43,6 +44,8 @@ interface SubtitlePopoverProps {
   subtitleDelayMs: number;
   audioDelayMs: number;
   durationSpeedBias?: number;
+  overlayScrollDirection?: SubtitleOverlayScrollDirection;
+  overlayKeepCount?: number;
   audioTracks?: AudioTrackInfo[];
   activeAudioTrackId?: string | null;
   isAudioExtracting?: boolean;
@@ -62,6 +65,8 @@ interface SubtitlePopoverProps {
   onChangeDurationSpeedBias?: (bias: number) => void;
   onChangeDisplayMode: (mode: SubtitleDisplayMode) => void;
   onChangeHoldMode: (mode: SubtitleHoldMode) => void;
+  onChangeOverlayScrollDirection?: (dir: SubtitleOverlayScrollDirection) => void;
+  onChangeOverlayKeepCount?: (count: number) => void;
   onImportLocalFiles: (files: FileList) => void;
   onRescanLocalSidecars: () => void;
   onRunOfflineWhisper: () => void;
@@ -101,6 +106,8 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
   subtitleDelayMs,
   audioDelayMs,
   durationSpeedBias = 0,
+  overlayScrollDirection = "scroll-down",
+  overlayKeepCount = 0,
   audioTracks = [],
   activeAudioTrackId = null,
   isAudioExtracting = false,
@@ -120,6 +127,8 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
   onChangeDurationSpeedBias,
   onChangeDisplayMode,
   onChangeHoldMode,
+  onChangeOverlayScrollDirection,
+  onChangeOverlayKeepCount,
   onImportLocalFiles,
   onRescanLocalSidecars,
   onRunOfflineWhisper,
@@ -521,22 +530,22 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
               </div>
             </div>
 
-            {/* Caption Duration / Disappear Speed (-2x to +2x) */}
+            {/* Caption Duration / Disappear Speed (-3x to +3x) */}
             {onChangeDurationSpeedBias && (
               <div className="space-y-1.5 pt-1.5 border-t border-zinc-800/70">
                 <div className="flex items-center justify-between px-1 text-[10px] font-mono">
                   <span
                     className="group relative inline-flex items-center gap-1 uppercase tracking-wider text-zinc-400 cursor-help"
-                    title="Controls how long captions stay visible before disappearing. i.e. -2x disappears twice as fast (0.5x time); 0 is normal; +2x disappears in twice the time (stays 2x longer)."
+                    title="Controls how long captions stay visible before disappearing. i.e. -3x disappears 2.5x faster (0.40x duration); 0 is normal; +3x stays on screen 2.5x longer."
                   >
                     <span>Disappear Speed</span>
                     <Info className="w-3 h-3 text-zinc-500 group-hover:text-amber-400 transition-colors" />
                     <span className="pointer-events-none hidden group-hover:block absolute left-0 bottom-full mb-1.5 w-72 rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-2 text-[10px] font-sans normal-case tracking-normal text-zinc-200 shadow-2xl z-[300] leading-snug">
                       Controls how fast each subtitle disappears after appearing.
                       <br />
-                      <span className="text-amber-300">i.e. -2.0x</span> disappears <b>twice as fast</b> (0.5x duration).
+                      <span className="text-amber-300">i.e. -3.0x</span> disappears <b>2.5x faster</b> (0.40x duration).
                       <br />
-                      <span className="text-amber-300">i.e. +2.0x</span> stays on screen <b>twice as long</b> (2.0x duration).
+                      <span className="text-amber-300">i.e. +3.0x</span> stays on screen <b>2.5x longer</b> (2.50x time).
                     </span>
                   </span>
                   <span className={Math.abs(durationSpeedBias) >= 0.01 ? "text-amber-300 tabular-nums" : "text-zinc-500 tabular-nums"}>
@@ -544,20 +553,20 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                   </span>
                 </div>
                 <div className="flex items-center gap-2 px-1">
-                  <span className="text-[9px] font-mono text-zinc-500 shrink-0">-2x</span>
+                  <span className="text-[9px] font-mono text-zinc-500 shrink-0">-3x</span>
                   <input
                     type="range"
-                    min="-2"
-                    max="2"
+                    min="-3"
+                    max="3"
                     step="0.1"
-                    value={durationSpeedBias}
+                    value={Math.max(-3, Math.min(3, durationSpeedBias))}
                     onChange={(e) => onChangeDurationSpeedBias(Number(e.target.value))}
                     className="flex-1 accent-amber-400 bg-zinc-800 rounded appearance-none h-1.5 cursor-pointer"
                   />
-                  <span className="text-[9px] font-mono text-zinc-500 shrink-0">+2x</span>
+                  <span className="text-[9px] font-mono text-zinc-500 shrink-0">+3x</span>
                 </div>
-                <div className="grid grid-cols-5 gap-1 text-[10px] font-mono">
-                  {[-2, -1, 0, 1, 2].map((val) => {
+                <div className="grid grid-cols-7 gap-1 text-[10px] font-mono">
+                  {[-3, -2, -1, 0, 1, 2, 3].map((val) => {
                     const active = Math.abs(durationSpeedBias - val) < 0.05;
                     return (
                       <button
@@ -577,7 +586,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                             : "bg-zinc-900/70 hover:bg-zinc-800 border-zinc-800 text-zinc-300"
                         }`}
                       >
-                        {val === 0 ? "Normal" : val > 0 ? `+${val}x` : `${val}x`}
+                        {val === 0 ? "0" : val > 0 ? `+${val}x` : `${val}x`}
                       </button>
                     );
                   })}
@@ -840,6 +849,107 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
               </div>
             </div>
 
+            {/* Overlay Mode Settings (Scroll Direction & Keep Old Messages) */}
+            {(onChangeOverlayScrollDirection || onChangeOverlayKeepCount) && (
+              <div className="space-y-2 pt-2 border-t border-zinc-800/80">
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                    Overlay Mode Settings
+                  </span>
+                  <span className="text-[10px] font-mono text-cyan-400">
+                    {overlayScrollDirection === "scroll-down" ? "New on Top" : "New on Bottom"}
+                  </span>
+                </div>
+
+                {onChangeOverlayScrollDirection && (
+                  <div className="grid grid-cols-2 gap-1">
+                    {(
+                      [
+                        { id: "scroll-down", label: "Scroll Down (New on Top)" },
+                        { id: "scroll-up", label: "Scroll Up (New on Bottom)" },
+                      ] as Array<{ id: SubtitleOverlayScrollDirection; label: string }>
+                    ).map((opt) => {
+                      const active = overlayScrollDirection === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onChangeOverlayScrollDirection(opt.id)}
+                          className={`px-2 py-1.5 rounded-lg text-[10px] font-medium border transition-colors cursor-pointer ${
+                            active
+                              ? "bg-cyan-950/50 border-cyan-500/70 text-cyan-200"
+                              : "bg-zinc-900/70 border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                          }`}
+                          title={
+                            opt.id === "scroll-down"
+                              ? "Newest caption stays anchored at the top and older lines are pushed down below it."
+                              : "Older captions stay on top and newest captions appear at the bottom."
+                          }
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {onChangeOverlayKeepCount && (
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between px-1 text-[10px] font-mono">
+                      <span
+                        className="group relative inline-flex items-center gap-1 uppercase tracking-wider text-zinc-400 cursor-help"
+                        title="How many older closed caption messages to keep visible in Overlay Mode when a newer caption arrives. Setting 0 force-clears old text immediately even if Hold or Disappear Speed is extended."
+                      >
+                        <span>Keep Old Messages</span>
+                        <Info className="w-3 h-3 text-zinc-500 group-hover:text-cyan-400 transition-colors" />
+                        <span className="pointer-events-none hidden group-hover:block absolute left-0 bottom-full mb-1.5 w-72 rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-2 text-[10px] font-sans normal-case tracking-normal text-zinc-200 shadow-2xl z-[300] leading-snug">
+                          Sets how many older caption messages stay on screen in Overlay Mode.
+                          <br />
+                          <span className="text-cyan-300">0</span> = force-clear old text immediately when a newer caption arrives, even if display time is extended.
+                          <br />
+                          <span className="text-cyan-300">1–5</span> = keep that many older extended/overlapping messages.
+                        </span>
+                      </span>
+                      <span className="text-cyan-300 tabular-nums">
+                        {overlayKeepCount === 0
+                          ? "0 (Force clear)"
+                          : `${overlayKeepCount} ${overlayKeepCount === 1 ? "msg" : "msgs"}`}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-6 gap-1 text-[10px] font-mono">
+                      {[0, 1, 2, 3, 4, 5].map((count) => {
+                        const active = overlayKeepCount === count;
+                        return (
+                          <button
+                            key={count}
+                            type="button"
+                            onClick={() => onChangeOverlayKeepCount(count)}
+                            title={
+                              count === 0
+                                ? "Force-clear old caption text when a newer message arrives (even if extended)"
+                                : `Keep up to ${count} older caption ${count === 1 ? "message" : "messages"} visible`
+                            }
+                            className={`py-1 rounded border cursor-pointer transition-colors ${
+                              active
+                                ? "bg-cyan-950/50 border-cyan-500/70 text-cyan-200"
+                                : "bg-zinc-900/70 hover:bg-zinc-800 border-zinc-800 text-zinc-300"
+                            }`}
+                          >
+                            {count}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {overlayKeepCount === 0 && (
+                      <p className="text-[10px] text-zinc-500 px-1 leading-snug">
+                        Force-clears old text when new captions arrive, even if time is extended.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Hold / Extend Display Time */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between px-1">
@@ -909,16 +1019,16 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                   <div className="flex items-center justify-between px-1 text-[10px] font-mono">
                     <span
                       className="group relative inline-flex items-center gap-1 uppercase tracking-wider text-zinc-400 cursor-help"
-                      title="Controls how fast captions disappear. i.e. -2x disappears twice as fast; +2x disappears in twice the time."
+                      title="Controls how fast captions disappear. i.e. -3x disappears 2.5x faster (0.40x duration); +3x stays on screen 2.5x longer."
                     >
-                      <span>Disappear Speed (-2x to +2x)</span>
+                      <span>Disappear Speed (-3x to +3x)</span>
                       <Info className="w-3 h-3 text-zinc-500 group-hover:text-amber-400 transition-colors" />
                       <span className="pointer-events-none hidden group-hover:block absolute left-0 bottom-full mb-1.5 w-72 rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-2 text-[10px] font-sans normal-case tracking-normal text-zinc-200 shadow-2xl z-[300] leading-snug">
                         Controls how long captions stay before disappearing.
                         <br />
-                        <span className="text-amber-300">i.e. -2.0x</span> disappears <b>twice as fast</b> (0.5x time).
+                        <span className="text-amber-300">i.e. -3.0x</span> disappears <b>2.5x faster</b> (0.40x time).
                         <br />
-                        <span className="text-amber-300">i.e. +2.0x</span> disappears in <b>twice the time</b> (2.0x duration).
+                        <span className="text-amber-300">i.e. +3.0x</span> stays on screen <b>2.5x longer</b> (2.50x duration).
                       </span>
                     </span>
                     <span className="text-amber-300 tabular-nums">
@@ -927,10 +1037,10 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                   </div>
                   <input
                     type="range"
-                    min="-2"
-                    max="2"
+                    min="-3"
+                    max="3"
                     step="0.1"
-                    value={durationSpeedBias}
+                    value={Math.max(-3, Math.min(3, durationSpeedBias))}
                     onChange={(e) => onChangeDurationSpeedBias(Number(e.target.value))}
                     className="w-full accent-amber-400 bg-zinc-800 rounded appearance-none h-1.5 cursor-pointer"
                   />
