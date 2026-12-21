@@ -4499,6 +4499,430 @@ fn format_channel_label(channels: u32, layout: &str) -> String {
   }
 }
 
+fn parse_ffmpeg_stream_header(line: &str) -> Option<(u32, String, String, String)> {
+  // Expected shape:
+  //   Stream #0:2(eng): Subtitle: subrip (srt) (default)
+  //   Stream #0:1[0x2](eng): Audio: eac3, 48000 Hz, 5.1(side), fltp, 640 kb/s (default)
+  //   Stream #0:3: Subtitle: ass
+  let rest = line.trim().strip_prefix("Stream #0:")?;
+  let mut idx_end = 0;
+  for (i, ch) in rest.char_indices() {
+    if ch.is_ascii_digit() {
+      idx_end = i + ch.len_utf8();
+    } else {
+      break;
+    }
+  }
+  if idx_end == 0 {
+    return None;
+  }
+  let stream_index = rest[..idx_end].parse::<u32>().ok()?;
+  let mut tail = &rest[idx_end..];
+
+  // Skip optional PID marker like [0x1a]
+  if tail.starts_with('[') {
+    if let Some(close) = tail.find(']') {
+      tail = &tail[close + 1..];
+    }
+  }
+
+  // Parse optional language tag like (eng) or (und)
+  let mut language = "und".to_string();
+  if tail.starts_with('(') {
+    if let Some(close) = tail.find(')') {
+      let lang_raw = tail[1..close].trim();
+      if !lang_raw.is_empty() {
+        language = lang_raw.to_string();
+      }
+      tail = &tail[close + 1..];
+    }
+  }
+
+  // Expect ": <Kind>: <details>"
+  let after_colon = tail.trim_start().strip_prefix(':')?;
+  let after_colon = after_colon.trim_start();
+  let (kind, details) = if let Some(d) = after_colon.strip_prefix("Audio:") {
+    ("audio", d.trim())
+  } else if let Some(d) = after_colon.strip_prefix("Subtitle:") {
+    ("subtitle", d.trim())
+  } else if after_colon.starts_with("Video:") {
+    ("video", "")
+  } else {
+    ("other", "")
+  };
+
+  Some((stream_index, language, kind.to_string(), details.to_string()))
+}
+
+fn parse_ffmpeg_i_streams(
+  text: &str,
+) -> (Vec<EmbeddedAudioTrackInfo>, Vec<EmbeddedSubtitleTrackInfo>) {
+  let mut audio_tracks: Vec<EmbeddedAudioTrackInfo> = Vec::new();
+  let mut subtitle_tracks: Vec<EmbeddedSubtitleTrackInfo> = Vec::new();
+
+  // Track which newly added stream should receive subsequent Metadata: lines
+  #[derive(Clone, Copy)]
+  enum LastStreamTarget {
+    Audio(usize),
+    Subtitle(usize),
+  }
+  let mut last_target: Option<LastStreamTarget> = None;
+  let mut in_metadata = false;
+
+  for raw_line in text.lines() {
+    let trimmed = raw_line.trim();
+    if trimmed.is_empty() {
+      continue;
+    }
+
+    if trimmed.starts_with("Stream #0:") {
+      in_metadata = false;
+      last_target = None;
+      let Some((stream_index, language, kind, details)) = parse_ffmpeg_stream_header(trimmed) else {
+        continue;
+      };
+      let details_lower = details.to_ascii_lowercase();
+      let is_default = details_lower.contains("(default)");
+      let is_forced = details_lower.contains("(forced)");
+      let is_hi = details_lower.contains("(hearing impaired)")
+        || details_lower.contains("(sdh)")
+        || details_lower.contains("hearing impaired");
+      let is_comment = details_lower.contains("(comment)")
+        || details_lower.contains("commentary");
+
+      if kind == "audio" {
+        let codec = details
+          .split(|c: char| c == ',' || c == ' ' || c == '(')
+          .next()
+          .unwrap_or("unknown")
+          .trim()
+          .to_ascii_lowercase();
+
+        let mut sample_rate_hz: Option<u32> = None;
+        let mut bit_rate_kbps: Option<u32> = None;
+        let mut channels: u32 = 0;
+        let mut channel_layout = String::new();
+
+        for seg in details.split(',') {
+          let s = seg.trim();
+          let sl = s.to_ascii_lowercase();
+          if sample_rate_hz.is_none() {
+            if let Some(hz_str) = sl.strip_suffix(" hz") {
+              sample_rate_hz = hz_str.trim().parse::<u32>().ok();
+              continue;
+            }
+          }
+          if bit_rate_kbps.is_none() && sl.contains("kb/s") {
+            let digits: String = sl
+              .chars()
+              .skip_while(|c| !c.is_ascii_digit())
+              .take_while(|c| c.is_ascii_digit())
+              .collect();
+            if let Ok(v) = digits.parse::<u32>() {
+              bit_rate_kbps = Some(v);
+              continue;
+            }
+          }
+          if channel_layout.is_empty() {
+            if sl.starts_with("mono") {
+              channels = 1;
+              channel_layout = "mono".to_string();
+            } else if sl.starts_with("stereo") {
+              channels = 2;
+              channel_layout = "stereo".to_string();
+            } else if sl.starts_with("7.1") {
+              channels = 8;
+              channel_layout = s.split(' ').next().unwrap_or("7.1").to_string();
+            } else if sl.starts_with("6.1") {
+              channels = 7;
+              channel_layout = s.split(' ').next().unwrap_or("6.1").to_string();
+            } else if sl.starts_with("5.1") {
+              channels = 6;
+              channel_layout = s.split(' ').next().unwrap_or("5.1").to_string();
+            } else if sl.starts_with("5.0") {
+              channels = 5;
+              channel_layout = "5.0".to_string();
+            } else if sl.starts_with("4.0") {
+              channels = 4;
+              channel_layout = "4.0".to_string();
+            } else if sl.starts_with("2.1") {
+              channels = 3;
+              channel_layout = "2.1".to_string();
+            } else if let Some(ch_str) = sl.strip_suffix(" channels") {
+              if let Ok(n) = ch_str.trim().parse::<u32>() {
+                channels = n;
+                channel_layout = format!("{n}ch");
+              }
+            }
+          }
+        }
+
+        let title = if !channel_layout.is_empty() {
+          format!("{} ({codec} {channel_layout})", language.to_ascii_uppercase())
+        } else {
+          format!("Audio #{} ({codec})", audio_tracks.len() + 1)
+        };
+        let idx = audio_tracks.len();
+        audio_tracks.push(EmbeddedAudioTrackInfo {
+          stream_index,
+          audio_ordinal: idx as u32,
+          codec,
+          language,
+          title,
+          channels,
+          channel_layout,
+          sample_rate_hz,
+          bit_rate_kbps,
+          is_default,
+          is_forced,
+          is_commentary: is_comment,
+        });
+        last_target = Some(LastStreamTarget::Audio(idx));
+      } else if kind == "subtitle" {
+        let codec = details
+          .split(|c: char| c == ',' || c == ' ' || c == '(')
+          .next()
+          .unwrap_or("unknown")
+          .trim()
+          .to_ascii_lowercase();
+        let is_bitmap = is_bitmap_subtitle_codec(&codec);
+        let title = if is_hi {
+          "SDH".to_string()
+        } else {
+          language.to_ascii_uppercase()
+        };
+        let idx = subtitle_tracks.len();
+        subtitle_tracks.push(EmbeddedSubtitleTrackInfo {
+          stream_index,
+          subtitle_ordinal: idx as u32,
+          codec,
+          language,
+          title,
+          is_default,
+          is_forced,
+          is_sdh: is_hi,
+          is_bitmap,
+        });
+        last_target = Some(LastStreamTarget::Subtitle(idx));
+      }
+      continue;
+    }
+
+    if trimmed == "Metadata:" {
+      in_metadata = last_target.is_some();
+      continue;
+    }
+
+    // Any top-level section header ends stream metadata parsing
+    if trimmed.starts_with("Chapter #")
+      || trimmed.starts_with("At least one output")
+      || trimmed.starts_with("Output #")
+      || trimmed.starts_with("Duration:")
+      || trimmed.starts_with("Input #")
+      || trimmed.starts_with("Program ")
+    {
+      in_metadata = false;
+      last_target = None;
+      continue;
+    }
+
+    if in_metadata {
+      if let (Some(target), Some((key_raw, val_raw))) = (last_target, trimmed.split_once(':')) {
+        let key = key_raw.trim().to_ascii_lowercase();
+        let val = val_raw.trim();
+        if val.is_empty() {
+          continue;
+        }
+        match target {
+          LastStreamTarget::Audio(i) => {
+            if let Some(track) = audio_tracks.get_mut(i) {
+              if key == "title" {
+                track.title = val.to_string();
+                if val.to_ascii_lowercase().contains("commentary") {
+                  track.is_commentary = true;
+                }
+              } else if key == "language" && track.language == "und" {
+                track.language = val.to_string();
+              } else if (key == "bps" || key.starts_with("bps-")) && track.bit_rate_kbps.is_none() {
+                if let Ok(bps) = val.parse::<u64>() {
+                  if bps > 0 {
+                    track.bit_rate_kbps = Some((bps / 1000) as u32);
+                  }
+                }
+              }
+            }
+          }
+          LastStreamTarget::Subtitle(i) => {
+            if let Some(track) = subtitle_tracks.get_mut(i) {
+              if key == "title" {
+                track.title = val.to_string();
+                let vl = val.to_ascii_lowercase();
+                if vl.contains("sdh") || vl.contains("hearing impaired") {
+                  track.is_sdh = true;
+                }
+                if vl.contains("forced") {
+                  track.is_forced = true;
+                }
+              } else if key == "language" && track.language == "und" {
+                track.language = val.to_string();
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  (audio_tracks, subtitle_tracks)
+}
+
+fn probe_streams_with_ffmpeg(
+  ffmpeg: &Path,
+  clean: &str,
+) -> (Vec<EmbeddedAudioTrackInfo>, Vec<EmbeddedSubtitleTrackInfo>) {
+  let mut cmd = Command::new(ffmpeg);
+  cmd.args(["-hide_banner", "-i", clean]);
+  apply_no_window_flags(&mut cmd);
+
+  let Ok(output) = cmd.output() else {
+    return (Vec::new(), Vec::new());
+  };
+  let combined = format!(
+    "{}\n{}",
+    String::from_utf8_lossy(&output.stdout),
+    String::from_utf8_lossy(&output.stderr)
+  );
+  parse_ffmpeg_i_streams(&combined)
+}
+
+fn parse_ffprobe_json_tracks(
+  json: &serde_json::Value,
+) -> (Vec<EmbeddedAudioTrackInfo>, Vec<EmbeddedSubtitleTrackInfo>) {
+  let mut audio_tracks: Vec<EmbeddedAudioTrackInfo> = Vec::new();
+  let mut subtitle_tracks: Vec<EmbeddedSubtitleTrackInfo> = Vec::new();
+
+  if let Some(streams) = json.get("streams").and_then(|s| s.as_array()) {
+    for stream in streams {
+      let codec_type = stream
+        .get("codec_type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+      let stream_index = stream
+        .get("index")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0) as u32;
+      let codec = stream
+        .get("codec_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("unknown")
+        .to_ascii_lowercase();
+      let tags = stream.get("tags");
+      let language = tags
+        .and_then(|t| t.get("language"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("und")
+        .to_string();
+      let raw_title = tags
+        .and_then(|t| t.get("title"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim())
+        .unwrap_or("")
+        .to_string();
+      let disp = stream.get("disposition");
+      let is_default = disp
+        .and_then(|d| d.get("default"))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0)
+        != 0;
+      let is_forced = disp
+        .and_then(|d| d.get("forced"))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0)
+        != 0;
+      let is_comment = disp
+        .and_then(|d| d.get("comment"))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0)
+        != 0
+        || raw_title.to_ascii_lowercase().contains("commentary");
+      let is_hi = disp
+        .and_then(|d| d.get("hearing_impaired"))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0)
+        != 0
+        || raw_title.to_ascii_lowercase().contains("sdh")
+        || raw_title.to_ascii_lowercase().contains("hearing impaired");
+
+      if codec_type == "audio" {
+        let channels = stream
+          .get("channels")
+          .and_then(|v| v.as_u64())
+          .unwrap_or(0) as u32;
+        let raw_layout = stream
+          .get("channel_layout")
+          .and_then(|v| v.as_str())
+          .unwrap_or("");
+        let channel_layout = format_channel_label(channels, raw_layout);
+        let sample_rate_hz = stream
+          .get("sample_rate")
+          .and_then(|v| v.as_str())
+          .and_then(|s| s.parse::<u32>().ok());
+        let bit_rate_kbps = stream
+          .get("bit_rate")
+          .and_then(|v| v.as_str())
+          .and_then(|s| s.parse::<u64>().ok())
+          .map(|bps| (bps / 1000) as u32);
+        let title = if !raw_title.is_empty() {
+          raw_title
+        } else if !channel_layout.is_empty() {
+          format!("{} ({codec} {channel_layout})", language.to_ascii_uppercase())
+        } else {
+          format!("Audio #{} ({codec})", audio_tracks.len() + 1)
+        };
+        audio_tracks.push(EmbeddedAudioTrackInfo {
+          stream_index,
+          audio_ordinal: audio_tracks.len() as u32,
+          codec,
+          language,
+          title,
+          channels,
+          channel_layout,
+          sample_rate_hz,
+          bit_rate_kbps,
+          is_default,
+          is_forced,
+          is_commentary: is_comment,
+        });
+      } else if codec_type == "subtitle" {
+        let is_bitmap = is_bitmap_subtitle_codec(&codec);
+        let title = if !raw_title.is_empty() {
+          raw_title
+        } else if is_hi {
+          "SDH".to_string()
+        } else {
+          language.to_ascii_uppercase()
+        };
+        subtitle_tracks.push(EmbeddedSubtitleTrackInfo {
+          stream_index,
+          subtitle_ordinal: subtitle_tracks.len() as u32,
+          codec,
+          language,
+          title,
+          is_default,
+          is_forced,
+          is_sdh: is_hi,
+          is_bitmap,
+        });
+      }
+    }
+  }
+
+  (audio_tracks, subtitle_tracks)
+}
+
 #[tauri::command]
 async fn probe_media_tracks(media_path: String) -> MediaTracksProbeResult {
   let clean = normalize_win_cli_str(media_path.trim());
@@ -4508,14 +4932,14 @@ async fn probe_media_tracks(media_path: String) -> MediaTracksProbeResult {
     "ffprobe",
   ])
   .is_some();
-  let ffmpeg_available = find_sidecar_binary(&[
+  let ffmpeg_bin = find_sidecar_binary(&[
     "ffmpeg-x86_64-pc-windows-msvc.exe",
     "ffmpeg.exe",
     "ffmpeg",
-  ])
-  .is_some();
+  ]);
+  let ffmpeg_available = ffmpeg_bin.is_some();
 
-  if clean.is_empty() || !Path::new(&clean).is_file() || !ffprobe_available {
+  if clean.is_empty() || !Path::new(&clean).is_file() || (!ffprobe_available && !ffmpeg_available) {
     return MediaTracksProbeResult {
       audio_tracks: Vec::new(),
       subtitle_tracks: Vec::new(),
@@ -4525,133 +4949,29 @@ async fn probe_media_tracks(media_path: String) -> MediaTracksProbeResult {
   }
 
   tauri::async_runtime::spawn_blocking(move || {
-    let mut audio_tracks: Vec<EmbeddedAudioTrackInfo> = Vec::new();
-    let mut subtitle_tracks: Vec<EmbeddedSubtitleTrackInfo> = Vec::new();
-
     if let Some(json) = ffprobe_json_streams(&clean) {
-      if let Some(streams) = json.get("streams").and_then(|s| s.as_array()) {
-        for stream in streams {
-          let codec_type = stream
-            .get("codec_type")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-          let stream_index = stream
-            .get("index")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0) as u32;
-          let codec = stream
-            .get("codec_name")
-            .and_then(|v| v.as_str())
-            .unwrap_or("unknown")
-            .to_ascii_lowercase();
-          let tags = stream.get("tags");
-          let language = tags
-            .and_then(|t| t.get("language"))
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .unwrap_or("und")
-            .to_string();
-          let raw_title = tags
-            .and_then(|t| t.get("title"))
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim())
-            .unwrap_or("")
-            .to_string();
-          let disp = stream.get("disposition");
-          let is_default = disp
-            .and_then(|d| d.get("default"))
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0)
-            != 0;
-          let is_forced = disp
-            .and_then(|d| d.get("forced"))
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0)
-            != 0;
-          let is_comment = disp
-            .and_then(|d| d.get("comment"))
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0)
-            != 0
-            || raw_title.to_ascii_lowercase().contains("commentary");
-          let is_hi = disp
-            .and_then(|d| d.get("hearing_impaired"))
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0)
-            != 0
-            || raw_title.to_ascii_lowercase().contains("sdh")
-            || raw_title.to_ascii_lowercase().contains("hearing impaired");
+      let (audio_tracks, subtitle_tracks) = parse_ffprobe_json_tracks(&json);
+      return MediaTracksProbeResult {
+        audio_tracks,
+        subtitle_tracks,
+        ffprobe_available,
+        ffmpeg_available,
+      };
+    }
 
-          if codec_type == "audio" {
-            let channels = stream
-              .get("channels")
-              .and_then(|v| v.as_u64())
-              .unwrap_or(0) as u32;
-            let raw_layout = stream
-              .get("channel_layout")
-              .and_then(|v| v.as_str())
-              .unwrap_or("");
-            let channel_layout = format_channel_label(channels, raw_layout);
-            let sample_rate_hz = stream
-              .get("sample_rate")
-              .and_then(|v| v.as_str())
-              .and_then(|s| s.parse::<u32>().ok());
-            let bit_rate_kbps = stream
-              .get("bit_rate")
-              .and_then(|v| v.as_str())
-              .and_then(|s| s.parse::<u64>().ok())
-              .map(|bps| (bps / 1000) as u32);
-            let title = if !raw_title.is_empty() {
-              raw_title
-            } else if !channel_layout.is_empty() {
-              format!("{} ({codec} {channel_layout})", language.to_ascii_uppercase())
-            } else {
-              format!("Audio #{} ({codec})", audio_tracks.len() + 1)
-            };
-            audio_tracks.push(EmbeddedAudioTrackInfo {
-              stream_index,
-              audio_ordinal: audio_tracks.len() as u32,
-              codec,
-              language,
-              title,
-              channels,
-              channel_layout,
-              sample_rate_hz,
-              bit_rate_kbps,
-              is_default,
-              is_forced,
-              is_commentary: is_comment,
-            });
-          } else if codec_type == "subtitle" {
-            let is_bitmap = is_bitmap_subtitle_codec(&codec);
-            let title = if !raw_title.is_empty() {
-              raw_title
-            } else if is_hi {
-              "SDH".to_string()
-            } else {
-              language.to_ascii_uppercase()
-            };
-            subtitle_tracks.push(EmbeddedSubtitleTrackInfo {
-              stream_index,
-              subtitle_ordinal: subtitle_tracks.len() as u32,
-              codec,
-              language,
-              title,
-              is_default,
-              is_forced,
-              is_sdh: is_hi,
-              is_bitmap,
-            });
-          }
-        }
-      }
+    if let Some(ffmpeg) = ffmpeg_bin {
+      let (audio_tracks, subtitle_tracks) = probe_streams_with_ffmpeg(&ffmpeg, &clean);
+      return MediaTracksProbeResult {
+        audio_tracks,
+        subtitle_tracks,
+        ffprobe_available,
+        ffmpeg_available,
+      };
     }
 
     MediaTracksProbeResult {
-      audio_tracks,
-      subtitle_tracks,
+      audio_tracks: Vec::new(),
+      subtitle_tracks: Vec::new(),
       ffprobe_available,
       ffmpeg_available,
     }
@@ -4683,7 +5003,7 @@ fn run_ffmpeg_extract_subtitle_vtt(ffmpeg: &Path, clean: &str, stream_index: u32
   let ext_out = ext_cmd.output().ok()?;
   if ext_out.status.success()
     && !ext_out.stdout.is_empty()
-    && ext_out.stdout.len() <= 4 * 1024 * 1024
+    && ext_out.stdout.len() <= 8 * 1024 * 1024
   {
     Some(String::from_utf8_lossy(&ext_out.stdout).to_string())
   } else {
@@ -4740,59 +5060,27 @@ async fn probe_and_extract_embedded_subtitles(
     ]) else {
       return Vec::new();
     };
-    let Some(json) = ffprobe_json_streams(&clean) else {
-      return Vec::new();
-    };
-    let Some(streams) = json.get("streams").and_then(|s| s.as_array()) else {
-      return Vec::new();
+
+    // Prefer ffprobe JSON when available, otherwise fall back seamlessly to bundled ffmpeg -i!
+    let subtitle_metas = if let Some(json) = ffprobe_json_streams(&clean) {
+      parse_ffprobe_json_tracks(&json).1
+    } else {
+      probe_streams_with_ffmpeg(&ffmpeg, &clean).1
     };
 
     let mut tracks: Vec<ExtractedSubtitleTrack> = Vec::new();
-    for stream in streams {
+    for meta in subtitle_metas {
       if tracks.len() >= 12 {
         break;
       }
-      let codec_type = stream
-        .get("codec_type")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-      if codec_type != "subtitle" {
+      if meta.is_bitmap {
         continue;
       }
-      let codec = stream
-        .get("codec_name")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-      if is_bitmap_subtitle_codec(&codec) {
-        continue;
-      }
-      let stream_idx = stream
-        .get("index")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(tracks.len() as u64) as u32;
-      let tags = stream.get("tags");
-      let language = tags
-        .and_then(|t| t.get("language"))
-        .and_then(|v| v.as_str())
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("und")
-        .to_string();
-      let title = tags
-        .and_then(|t| t.get("title"))
-        .and_then(|v| v.as_str())
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| format!("Subtitle #{stream_idx} ({codec})"));
-
-      if let Some(content) = run_ffmpeg_extract_subtitle_vtt(&ffmpeg, &clean, stream_idx) {
+      if let Some(content) = run_ffmpeg_extract_subtitle_vtt(&ffmpeg, &clean, meta.stream_index) {
         tracks.push(ExtractedSubtitleTrack {
-          stream_index: stream_idx,
-          language,
-          title,
+          stream_index: meta.stream_index,
+          language: meta.language,
+          title: meta.title,
           content,
         });
       }

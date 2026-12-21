@@ -141,7 +141,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
 
   return (
     <div
-      className="fixed bottom-[98px] left-4 sm:left-auto sm:absolute sm:bottom-full sm:left-1/2 sm:-translate-x-1/2 sm:mb-2.5 w-[352px] max-w-[94vw] rounded-2xl bg-zinc-950/97 border border-zinc-700/80 shadow-[0_20px_60px_rgba(0,0,0,0.85)] backdrop-blur-xl text-zinc-100 z-[250] overflow-hidden select-none"
+      className="fixed bottom-[98px] left-3 sm:left-0 sm:translate-x-0 sm:absolute sm:bottom-full sm:mb-2.5 w-[calc(100vw-24px)] sm:w-[560px] max-w-[94vw] rounded-2xl bg-zinc-950/97 border border-zinc-700/80 shadow-[0_20px_60px_rgba(0,0,0,0.85)] backdrop-blur-xl text-zinc-100 z-[250] overflow-hidden select-none"
       onClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
@@ -338,7 +338,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                         }`}
                       />
                       <div className="min-w-0 flex-1">
-                        <div className="text-xs font-medium truncate" title={displayLabel}>
+                        <div className="text-xs font-medium break-words leading-snug" title={displayLabel}>
                           {displayLabel}
                         </div>
                         <div className="flex items-center flex-wrap gap-1.5 mt-0.5 text-[10px] font-mono text-zinc-400">
@@ -378,7 +378,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                     <div className="flex items-start gap-2 min-w-0 flex-1">
                       <span className="mt-1 w-2 h-2 rounded-full border border-zinc-600 shrink-0" />
                       <div className="min-w-0 flex-1">
-                        <div className="text-xs font-medium truncate">{label}</div>
+                        <div className="text-xs font-medium break-words leading-snug" title={label}>{label}</div>
                         <div className="flex items-center gap-1.5 mt-0.5 text-[10px] font-mono text-zinc-500">
                           <span>MUXED</span>
                           {meta.isDefault && <span className="text-emerald-500/80">DEFAULT</span>}
@@ -419,7 +419,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
 
               {totalSubtitleCount === 0 && embeddedSubtitleMetas.length === 0 && (
                 <div className="px-2.5 py-2 rounded-lg bg-zinc-900/50 border border-dashed border-zinc-800 text-[11px] text-zinc-400 leading-snug">
-                  No subtitle tracks found yet. Import a `.srt`, `.vtt`, `.ass`, `.ssa`, or `.lrc` file (or drop onto the video), or click <b>Reload</b> in the desktop app to scan embedded MKV tracks.
+                  No subtitle tracks found yet. Import a `.srt`, `.vtt`, `.ass`, `.ssa`, or `.lrc` file (or drop onto the video), or click <b>Reload</b> in the desktop app to scan embedded MKV/MP4 tracks with the bundled FFmpeg sidecar.
                 </div>
               )}
             </div>
@@ -569,7 +569,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                         }`}
                       />
                       <div className="min-w-0 flex-1">
-                        <div className="text-xs font-medium truncate" title={label}>
+                        <div className="text-xs font-medium break-words leading-snug" title={label}>
                           {label}
                         </div>
                         <div className="flex items-center flex-wrap gap-1.5 mt-0.5 text-[10px] font-mono text-zinc-400">
@@ -592,7 +592,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
 
               {audioTracks.length === 0 && (
                 <div className="px-2.5 py-2 rounded-lg bg-zinc-900/50 border border-dashed border-zinc-800 text-[11px] text-zinc-400 leading-snug">
-                  No additional embedded audio tracks detected. In the StitchDVR desktop app with FFmpeg/ffprobe, click <b>Reload</b> to inspect MKV/MP4 audio streams (DDP5.1, EAC3, AC3, AAC, Opus, DTS, FLAC).
+                  No additional embedded audio tracks detected. In the StitchDVR desktop app, click <b>Reload</b> to inspect MKV/MP4 audio streams (DDP5.1, EAC3, AC3, AAC, Opus, DTS, FLAC) using the bundled FFmpeg sidecar.
                 </div>
               )}
 
