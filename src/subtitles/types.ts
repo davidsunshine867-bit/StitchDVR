@@ -183,12 +183,14 @@ export interface SubtitleWorkstationSettings {
   subtitleDelayMs: number;
   /** Shift extracted companion audio timing in milliseconds */
   audioDelayMs: number;
-  /** Adjust how fast captions disappear (-3x = faster, 0 = normal, +3x = stays longer) */
+  /** Adjust caption Display Time (-3x = shorter 0.40x, 0 = normal 1.0x, +2x = 2.0x longer, +3x = 2.5x longer) */
   subtitleDurationScaleBias: number;
   /** Overlay stacking direction: "scroll-down" puts newest at top & pushes older down; "scroll-up" puts newest at bottom */
   overlayScrollDirection: SubtitleOverlayScrollDirection;
-  /** How many older Overlay messages to keep on screen when newer text arrives (0..5; 0 force-clears old text even with extended hold time) */
+  /** How many older Overlay history lines to keep on screen when newer text arrives (0..5; default 1) */
   overlayKeepCount: number;
+  /** Internal defaults revision so upgraded installs receive new recommended caption defaults once */
+  defaultsRevision?: number;
   activeStyle: SubtitleStyleConfig;
   activePresetId: string | null;
   customPresets: SubtitleStylePreset[];

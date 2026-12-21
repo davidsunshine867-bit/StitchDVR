@@ -105,9 +105,9 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
   holdMode,
   subtitleDelayMs,
   audioDelayMs,
-  durationSpeedBias = 0,
+  durationSpeedBias = 2,
   overlayScrollDirection = "scroll-down",
-  overlayKeepCount = 0,
+  overlayKeepCount = 1,
   audioTracks = [],
   activeAudioTrackId = null,
   isAudioExtracting = false,
@@ -530,22 +530,22 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
               </div>
             </div>
 
-            {/* Caption Duration / Disappear Speed (-3x to +3x) */}
+            {/* Caption Display Time (-3x to +3x) */}
             {onChangeDurationSpeedBias && (
               <div className="space-y-1.5 pt-1.5 border-t border-zinc-800/70">
                 <div className="flex items-center justify-between px-1 text-[10px] font-mono">
                   <span
                     className="group relative inline-flex items-center gap-1 uppercase tracking-wider text-zinc-400 cursor-help"
-                    title="Controls how long captions stay visible before disappearing. i.e. -3x disappears 2.5x faster (0.40x duration); 0 is normal; +3x stays on screen 2.5x longer."
+                    title="Controls how long each subtitle stays on screen (Display Time). i.e. +2x displays twice as long (2.00x time); 0 is normal (1.0x); -2x displays half as long (0.50x time)."
                   >
-                    <span>Disappear Speed</span>
+                    <span>Display Time</span>
                     <Info className="w-3 h-3 text-zinc-500 group-hover:text-amber-400 transition-colors" />
                     <span className="pointer-events-none hidden group-hover:block absolute left-0 bottom-full mb-1.5 w-72 rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-2 text-[10px] font-sans normal-case tracking-normal text-zinc-200 shadow-2xl z-[300] leading-snug">
-                      Controls how fast each subtitle disappears after appearing.
+                      Controls how long each subtitle stays on screen.
                       <br />
-                      <span className="text-amber-300">i.e. -3.0x</span> disappears <b>2.5x faster</b> (0.40x duration).
+                      <span className="text-amber-300">i.e. +2.0x</span> displays captions <b>twice as long</b> (2.00x time).
                       <br />
-                      <span className="text-amber-300">i.e. +3.0x</span> stays on screen <b>2.5x longer</b> (2.50x time).
+                      <span className="text-amber-300">i.e. -2.0x</span> displays captions <b>half as long</b> (0.50x time).
                     </span>
                   </span>
                   <span className={Math.abs(durationSpeedBias) >= 0.01 ? "text-amber-300 tabular-nums" : "text-zinc-500 tabular-nums"}>
@@ -561,6 +561,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                     step="0.1"
                     value={Math.max(-3, Math.min(3, durationSpeedBias))}
                     onChange={(e) => onChangeDurationSpeedBias(Number(e.target.value))}
+                    aria-label="Display Time"
                     className="flex-1 accent-amber-400 bg-zinc-800 rounded appearance-none h-1.5 cursor-pointer"
                   />
                   <span className="text-[9px] font-mono text-zinc-500 shrink-0">+3x</span>
@@ -575,10 +576,10 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                         onClick={() => onChangeDurationSpeedBias(val)}
                         title={
                           val === 0
-                            ? "Normal subtitle duration (1.0x)"
+                            ? "Normal display time (1.0x)"
                             : val > 0
-                              ? `Stay longer (${formatDurationBiasLabel(val)})`
-                              : `Disappear faster (${formatDurationBiasLabel(val)})`
+                              ? `Display longer (${formatDurationBiasLabel(val)})`
+                              : `Display shorter (${formatDurationBiasLabel(val)})`
                         }
                         className={`py-1 rounded border cursor-pointer transition-colors ${
                           active
@@ -898,22 +899,22 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                     <div className="flex items-center justify-between px-1 text-[10px] font-mono">
                       <span
                         className="group relative inline-flex items-center gap-1 uppercase tracking-wider text-zinc-400 cursor-help"
-                        title="How many older closed caption messages to keep visible in Overlay Mode when a newer caption arrives. Setting 0 force-clears old text immediately even if Hold or Disappear Speed is extended."
+                        title="How many older closed caption history lines to keep visible in Overlay Mode when a newer caption arrives. Setting 0 force-clears old text immediately even if Hold or Display Time is extended."
                       >
-                        <span>Keep Old Messages</span>
+                        <span>History Lines (Keep Old)</span>
                         <Info className="w-3 h-3 text-zinc-500 group-hover:text-cyan-400 transition-colors" />
                         <span className="pointer-events-none hidden group-hover:block absolute left-0 bottom-full mb-1.5 w-72 rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-2 text-[10px] font-sans normal-case tracking-normal text-zinc-200 shadow-2xl z-[300] leading-snug">
-                          Sets how many older caption messages stay on screen in Overlay Mode.
+                          Sets how many older caption history lines stay on screen in Overlay Mode.
                           <br />
                           <span className="text-cyan-300">0</span> = force-clear old text immediately when a newer caption arrives, even if display time is extended.
                           <br />
-                          <span className="text-cyan-300">1–5</span> = keep that many older extended/overlapping messages.
+                          <span className="text-cyan-300">1–5</span> = keep that many older history lines (default: 1 line).
                         </span>
                       </span>
                       <span className="text-cyan-300 tabular-nums">
                         {overlayKeepCount === 0
                           ? "0 (Force clear)"
-                          : `${overlayKeepCount} ${overlayKeepCount === 1 ? "msg" : "msgs"}`}
+                          : `${overlayKeepCount} ${overlayKeepCount === 1 ? "line" : "lines"}`}
                       </span>
                     </div>
                     <div className="grid grid-cols-6 gap-1 text-[10px] font-mono">
@@ -927,7 +928,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                             title={
                               count === 0
                                 ? "Force-clear old caption text when a newer message arrives (even if extended)"
-                                : `Keep up to ${count} older caption ${count === 1 ? "message" : "messages"} visible`
+                                : `Keep up to ${count} older history ${count === 1 ? "line" : "lines"} visible`
                             }
                             className={`py-1 rounded border cursor-pointer transition-colors ${
                               active
@@ -1019,16 +1020,16 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                   <div className="flex items-center justify-between px-1 text-[10px] font-mono">
                     <span
                       className="group relative inline-flex items-center gap-1 uppercase tracking-wider text-zinc-400 cursor-help"
-                      title="Controls how fast captions disappear. i.e. -3x disappears 2.5x faster (0.40x duration); +3x stays on screen 2.5x longer."
+                      title="Controls how long captions stay on screen (Display Time). i.e. +2x displays twice as long (2.00x time); -2x displays half as long (0.50x time)."
                     >
-                      <span>Disappear Speed (-3x to +3x)</span>
+                      <span>Display Time (-3x to +3x)</span>
                       <Info className="w-3 h-3 text-zinc-500 group-hover:text-amber-400 transition-colors" />
                       <span className="pointer-events-none hidden group-hover:block absolute left-0 bottom-full mb-1.5 w-72 rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-2 text-[10px] font-sans normal-case tracking-normal text-zinc-200 shadow-2xl z-[300] leading-snug">
-                        Controls how long captions stay before disappearing.
+                        Controls how long captions stay on screen.
                         <br />
-                        <span className="text-amber-300">i.e. -3.0x</span> disappears <b>2.5x faster</b> (0.40x time).
+                        <span className="text-amber-300">i.e. +2.0x</span> displays captions <b>twice as long</b> (2.00x time).
                         <br />
-                        <span className="text-amber-300">i.e. +3.0x</span> stays on screen <b>2.5x longer</b> (2.50x duration).
+                        <span className="text-amber-300">i.e. -2.0x</span> displays captions <b>half as long</b> (0.50x time).
                       </span>
                     </span>
                     <span className="text-amber-300 tabular-nums">
@@ -1042,6 +1043,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                     step="0.1"
                     value={Math.max(-3, Math.min(3, durationSpeedBias))}
                     onChange={(e) => onChangeDurationSpeedBias(Number(e.target.value))}
+                    aria-label="Display Time"
                     className="w-full accent-amber-400 bg-zinc-800 rounded appearance-none h-1.5 cursor-pointer"
                   />
                 </div>

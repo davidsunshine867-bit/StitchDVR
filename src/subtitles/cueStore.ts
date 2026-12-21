@@ -29,15 +29,15 @@ export const CAPTIONS_SYNC_CHANNEL = "stitchdvr-captions-sync";
 
 export const DEFAULT_SUBTITLE_STYLE: SubtitleStyleConfig = {
   fontFamily: '"Inter", "Segoe UI", system-ui, sans-serif',
-  fontSizePx: 26,
-  fontWeight: 600,
-  fauxStrokePx: 0,
+  fontSizePx: 28,
+  fontWeight: 700,
+  fauxStrokePx: 0.25,
   italic: false,
   textTransform: "none",
   textColor: "#FFFFFF",
   textOpacity: 1,
   shadowEnabled: true,
-  shadowLayers: 2,
+  shadowLayers: 3,
   shadowOffsetX: 0,
   shadowOffsetY: 2,
   shadowBlur: 6,
@@ -46,10 +46,10 @@ export const DEFAULT_SUBTITLE_STYLE: SubtitleStyleConfig = {
   glowRadius: 12,
   glowColor: "#38BDF8",
   glowIntensity: 0.65,
-  strokeEnabled: false,
-  strokeWidth: 1.5,
+  strokeEnabled: true,
+  strokeWidth: 1.4,
   strokeColor: "#000000",
-  bgEnabled: true,
+  bgEnabled: false,
   bgColor: "#09090B",
   bgOpacity: 0.68,
   bgPaddingX: 16,
@@ -177,6 +177,8 @@ export const BUILT_IN_STYLE_PRESETS: SubtitleStylePreset[] = [
   },
 ];
 
+const CURRENT_DEFAULTS_REVISION = 2;
+
 export const DEFAULT_WORKSTATION_SETTINGS: SubtitleWorkstationSettings = {
   enabled: true,
   displayMode: "overlay",
@@ -186,9 +188,10 @@ export const DEFAULT_WORKSTATION_SETTINGS: SubtitleWorkstationSettings = {
   showSnapGuides: true,
   subtitleDelayMs: 0,
   audioDelayMs: 0,
-  subtitleDurationScaleBias: 0,
+  subtitleDurationScaleBias: 2,
   overlayScrollDirection: "scroll-down",
-  overlayKeepCount: 0,
+  overlayKeepCount: 1,
+  defaultsRevision: CURRENT_DEFAULTS_REVISION,
   activeStyle: { ...DEFAULT_SUBTITLE_STYLE },
   activePresetId: "cinema-clean",
   customPresets: [],
@@ -200,23 +203,55 @@ export function loadSubtitleSettings(): SubtitleWorkstationSettings {
     const raw = safeLocalStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_WORKSTATION_SETTINGS, activeStyle: { ...DEFAULT_SUBTITLE_STYLE } };
     const parsed = JSON.parse(raw) as Partial<SubtitleWorkstationSettings>;
+    const needsRevisionUpgrade =
+      !Number.isFinite(parsed.defaultsRevision) ||
+      Number(parsed.defaultsRevision) < CURRENT_DEFAULTS_REVISION;
+
+    const mergedStyle: SubtitleStyleConfig = {
+      ...DEFAULT_SUBTITLE_STYLE,
+      ...(parsed.activeStyle || {}),
+    };
+
+    if (needsRevisionUpgrade) {
+      mergedStyle.bgEnabled = false;
+      if (!parsed.activePresetId || parsed.activePresetId === "cinema-clean") {
+        mergedStyle.fontSizePx = DEFAULT_SUBTITLE_STYLE.fontSizePx;
+        mergedStyle.fontWeight = DEFAULT_SUBTITLE_STYLE.fontWeight;
+        mergedStyle.fauxStrokePx = DEFAULT_SUBTITLE_STYLE.fauxStrokePx;
+        mergedStyle.strokeEnabled = DEFAULT_SUBTITLE_STYLE.strokeEnabled;
+        mergedStyle.strokeWidth = DEFAULT_SUBTITLE_STYLE.strokeWidth;
+        mergedStyle.strokeColor = DEFAULT_SUBTITLE_STYLE.strokeColor;
+        mergedStyle.shadowEnabled = DEFAULT_SUBTITLE_STYLE.shadowEnabled;
+        mergedStyle.shadowLayers = DEFAULT_SUBTITLE_STYLE.shadowLayers;
+        mergedStyle.shadowBlur = DEFAULT_SUBTITLE_STYLE.shadowBlur;
+      }
+    }
+
     return {
       ...DEFAULT_WORKSTATION_SETTINGS,
       ...parsed,
+      displayMode: needsRevisionUpgrade
+        ? "overlay"
+        : parsed.displayMode || DEFAULT_WORKSTATION_SETTINGS.displayMode,
       subtitleDelayMs: Number.isFinite(parsed.subtitleDelayMs) ? Number(parsed.subtitleDelayMs) : 0,
       audioDelayMs: Number.isFinite(parsed.audioDelayMs) ? Number(parsed.audioDelayMs) : 0,
-      subtitleDurationScaleBias: Number.isFinite(parsed.subtitleDurationScaleBias)
-        ? Math.max(-3, Math.min(3, Number(parsed.subtitleDurationScaleBias)))
-        : 0,
-      overlayScrollDirection:
-        parsed.overlayScrollDirection === "scroll-up" ? "scroll-up" : "scroll-down",
-      overlayKeepCount: Number.isFinite(parsed.overlayKeepCount)
-        ? Math.max(0, Math.min(5, Math.round(Number(parsed.overlayKeepCount))))
-        : 0,
-      activeStyle: {
-        ...DEFAULT_SUBTITLE_STYLE,
-        ...(parsed.activeStyle || {}),
-      },
+      subtitleDurationScaleBias: needsRevisionUpgrade
+        ? 2
+        : Number.isFinite(parsed.subtitleDurationScaleBias)
+          ? Math.max(-3, Math.min(3, Number(parsed.subtitleDurationScaleBias)))
+          : 2,
+      overlayScrollDirection: needsRevisionUpgrade
+        ? "scroll-down"
+        : parsed.overlayScrollDirection === "scroll-up"
+          ? "scroll-up"
+          : "scroll-down",
+      overlayKeepCount: needsRevisionUpgrade
+        ? 1
+        : Number.isFinite(parsed.overlayKeepCount)
+          ? Math.max(0, Math.min(5, Math.round(Number(parsed.overlayKeepCount))))
+          : 1,
+      defaultsRevision: CURRENT_DEFAULTS_REVISION,
+      activeStyle: mergedStyle,
       customPresets: Array.isArray(parsed.customPresets) ? parsed.customPresets : [],
       positionOverrides:
         parsed.positionOverrides && typeof parsed.positionOverrides === "object"
@@ -329,10 +364,13 @@ export function buildCaptionStyleProps(
     textTransform: style.textTransform,
     color: hexToRgba(style.textColor, style.textOpacity),
     lineHeight: style.lineHeight,
+    letterSpacing: "0.01em",
     textShadow: buildCaptionTextShadow(style),
     WebkitTextStroke:
       strokeWidth > 0 ? `${strokeWidth.toFixed(2)}px ${style.strokeColor}` : undefined,
     paintOrder: strokeWidth > 0 ? ("stroke fill" as any) : undefined,
+    WebkitFontSmoothing: "antialiased",
+    textRendering: "optimizeLegibility",
     whiteSpace: "pre-wrap",
     overflowWrap: "anywhere",
   };
@@ -455,9 +493,7 @@ export function formatDurationBiasLabel(bias: number): string {
   if (Math.abs(clamped) < 0.01) return "Normal (1.0x)";
   const mult = durationBiasToMultiplier(clamped);
   const sign = clamped > 0 ? `+${clamped.toFixed(1)}x` : `${clamped.toFixed(1)}x`;
-  return clamped > 0
-    ? `${sign} (${mult.toFixed(2)}x time)`
-    : `${sign} (${(1 / mult).toFixed(2)}x faster)`;
+  return `${sign} (${mult.toFixed(2)}x time)`;
 }
 
 export function getEffectiveCueEndSec(
