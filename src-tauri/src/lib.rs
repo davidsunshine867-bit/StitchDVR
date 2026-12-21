@@ -504,9 +504,27 @@ pub struct DesktopNativeProbeResult {
   pub os: String,
   pub webview2_args_applied: Option<String>,
   pub persisted_gpu_mode: Option<String>,
+  pub persisted_webview2_preset: Option<String>,
+  pub webview2_preset_effective: String,
+  pub windows_build_number: Option<u32>,
   pub ffmpeg_sidecar_available: bool,
   pub ffmpeg_hw_accels: Vec<String>,
   pub recommended_restart_mode: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OsPowerThrottlingProbe {
+  pub supported: bool,
+  pub ac_line_status: Option<String>,
+  pub battery_flag: Option<String>,
+  pub battery_life_percent: Option<u8>,
+  pub system_status_saver: Option<bool>,
+  pub active_power_scheme: Option<String>,
+  pub windows_build_number: Option<u32>,
+  pub priority_class: String,
+  pub eco_qos_disabled: bool,
+  pub display_wake_lock: bool,
 }
 
 fn gpu_mode_config_path() -> Option<PathBuf> {
@@ -524,6 +542,29 @@ fn gpu_mode_config_path() -> Option<PathBuf> {
   }
 }
 
+fn webview2_preset_config_path() -> Option<PathBuf> {
+  #[cfg(target_os = "windows")]
+  {
+    let base = std::env::var_os("LOCALAPPDATA")?;
+    return Some(
+      PathBuf::from(base)
+        .join("com.ds867.stitchdvr")
+        .join("webview2_compositor_preset.txt"),
+    );
+  }
+  #[cfg(not(target_os = "windows"))]
+  {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+      .map(PathBuf::from)
+      .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(
+      base
+        .join("com.ds867.stitchdvr")
+        .join("webview2_compositor_preset.txt"),
+    )
+  }
+}
+
 fn read_persisted_gpu_mode() -> Option<String> {
   let path = gpu_mode_config_path()?;
   let raw = fs::read_to_string(path).ok()?;
@@ -531,6 +572,67 @@ fn read_persisted_gpu_mode() -> Option<String> {
   match trimmed.as_str() {
     "auto" | "hardware" | "software" => Some(trimmed),
     _ => None,
+  }
+}
+
+fn read_persisted_webview2_preset() -> Option<String> {
+  let path = webview2_preset_config_path()?;
+  let raw = fs::read_to_string(path).ok()?;
+  let trimmed = raw.trim().to_ascii_lowercase();
+  match trimmed.as_str() {
+    "win10-auto" | "native-dcomp" | "compat-no-dcomp" => Some(trimmed),
+    _ => None,
+  }
+}
+
+fn detect_windows_build_number() -> Option<u32> {
+  #[cfg(target_os = "windows")]
+  {
+    #[repr(C)]
+    struct OsVersionInfoExW {
+      dw_os_version_info_size: u32,
+      dw_major_version: u32,
+      dw_minor_version: u32,
+      dw_build_number: u32,
+      dw_platform_id: u32,
+      sz_csd_version: [u16; 128],
+      w_service_pack_major: u16,
+      w_service_pack_minor: u16,
+      w_suite_mask: u16,
+      w_product_type: u8,
+      w_reserved: u8,
+    }
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+      fn RtlGetVersion(lp_version_information: *mut OsVersionInfoExW) -> i32;
+    }
+    let mut info: OsVersionInfoExW = unsafe { std::mem::zeroed() };
+    info.dw_os_version_info_size = std::mem::size_of::<OsVersionInfoExW>() as u32;
+    let status = unsafe { RtlGetVersion(&mut info) };
+    if status == 0 && info.dw_build_number > 0 {
+      return Some(info.dw_build_number);
+    }
+    None
+  }
+  #[cfg(not(target_os = "windows"))]
+  {
+    None
+  }
+}
+
+fn resolve_effective_webview2_preset(persisted: Option<&str>) -> String {
+  match persisted.unwrap_or("win10-auto") {
+    "native-dcomp" => "native-dcomp".to_string(),
+    "compat-no-dcomp" => "compat-no-dcomp".to_string(),
+    _ => {
+      // On Windows 10 (build < 22000), default to native DirectComposition overlays so RTX/144Hz
+      // multi-monitor setups avoid unnecessary full-frame copy overhead; users can A/B toggle back
+      // to compat-no-dcomp in Settings without rebuilding.
+      match detect_windows_build_number() {
+        Some(build) if build < 22000 => "native-dcomp".to_string(),
+        _ => "compat-no-dcomp".to_string(),
+      }
+    }
   }
 }
 
@@ -1061,6 +1163,110 @@ fn get_playback_power_priority_status() -> PlaybackPowerPriorityStatus {
   }
 }
 
+#[tauri::command]
+fn get_os_power_throttling_probe() -> OsPowerThrottlingProbe {
+  let prio = get_playback_power_priority_status();
+  let win_build = detect_windows_build_number();
+  #[cfg(target_os = "windows")]
+  {
+    #[repr(C)]
+    struct SystemPowerStatus {
+      ac_line_status: u8,
+      battery_flag: u8,
+      battery_life_percent: u8,
+      system_status_flag: u8,
+      battery_life_time: u32,
+      battery_full_life_time: u32,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+      fn GetSystemPowerStatus(lp_system_power_status: *mut SystemPowerStatus) -> i32;
+    }
+
+    let mut sps: SystemPowerStatus = unsafe { std::mem::zeroed() };
+    let ok = unsafe { GetSystemPowerStatus(&mut sps) } != 0;
+    let ac_line_status = if ok {
+      Some(
+        match sps.ac_line_status {
+          0 => "battery",
+          1 => "AC",
+          _ => "unknown",
+        }
+        .to_string(),
+      )
+    } else {
+      None
+    };
+    let battery_flag = if ok {
+      Some(
+        if sps.battery_flag == 128 {
+          "no-battery"
+        } else if sps.battery_flag == 255 {
+          "unknown"
+        } else if (sps.battery_flag & 8) != 0 {
+          "charging"
+        } else {
+          "present"
+        }
+        .to_string(),
+      )
+    } else {
+      None
+    };
+    let battery_life_percent = if ok && sps.battery_life_percent <= 100 {
+      Some(sps.battery_life_percent)
+    } else {
+      None
+    };
+    let system_status_saver = if ok {
+      Some(sps.system_status_flag == 1)
+    } else {
+      None
+    };
+
+    let active_power_scheme = {
+      let mut cmd = Command::new("powercfg");
+      cmd.arg("/getactivescheme");
+      apply_no_window_flags(&mut cmd);
+      cmd.output().ok().and_then(|out| {
+        if !out.status.success() {
+          return None;
+        }
+        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if s.is_empty() { None } else { Some(s) }
+      })
+    };
+
+    return OsPowerThrottlingProbe {
+      supported: true,
+      ac_line_status,
+      battery_flag,
+      battery_life_percent,
+      system_status_saver,
+      active_power_scheme,
+      windows_build_number: win_build,
+      priority_class: prio.priority_class,
+      eco_qos_disabled: prio.eco_qos_disabled,
+      display_wake_lock: prio.display_wake_lock,
+    };
+  }
+  #[cfg(not(target_os = "windows"))]
+  {
+    OsPowerThrottlingProbe {
+      supported: false,
+      ac_line_status: None,
+      battery_flag: None,
+      battery_life_percent: None,
+      system_status_saver: None,
+      active_power_scheme: None,
+      windows_build_number: win_build,
+      priority_class: prio.priority_class,
+      eco_qos_disabled: prio.eco_qos_disabled,
+      display_wake_lock: prio.display_wake_lock,
+    }
+  }
+}
+
 #[cfg(target_os = "windows")]
 mod win_kiosk_lock {
   use std::ffi::c_void;
@@ -1498,13 +1704,21 @@ fn apply_windows_webview2_gpu_flags() {
       return;
     }
     let mode = read_persisted_gpu_mode().unwrap_or_else(|| "auto".to_string());
-    let anti_throttle = "--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess,DirectCompositionPreferOverlays,DCompPresenter,DirectCompositionLetterboxVideoOptimization";
+    let persisted_preset = read_persisted_webview2_preset();
+    let effective_preset = resolve_effective_webview2_preset(persisted_preset.as_deref());
+    let anti_throttle_base = "--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding";
     let args = if mode == "software" {
-      format!("--disable-gpu --disable-gpu-compositing {anti_throttle}")
+      let compat_disable = "CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess,DirectCompositionPreferOverlays,DCompPresenter,DirectCompositionLetterboxVideoOptimization";
+      format!("--disable-gpu --disable-gpu-compositing {anti_throttle_base} --disable-features={compat_disable}")
+    } else if effective_preset == "native-dcomp" {
+      // A/B preset: keep DirectComposition video overlays, DCompPresenter, and letterbox optimizations
+      // enabled so Windows 10/11 can use hardware overlay scanout without extra full-frame GPU copies.
+      let native_disable = "CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess";
+      format!("--ignore-gpu-blocklist --use-angle=d3d11 --enable-gpu-rasterization --enable-features=D3D11VideoDecoder,PlatformHEVCDecoderSupport,CanvasOopRasterization {anti_throttle_base} --disable-features={native_disable}")
     } else {
-      // Disable DirectComposition Video Overlays & DCompPresenter so fullscreen hidden-HUD video stays
-      // on Chromium's stable standard D3D11 compositor swapchain instead of stalling on RTX/144Hz idle transitions.
-      format!("--ignore-gpu-blocklist --use-angle=d3d11 --enable-gpu-rasterization --disable-direct-composition-video-overlays --enable-features=D3D11VideoDecoder,PlatformHEVCDecoderSupport,CanvasOopRasterization {anti_throttle}")
+      // Legacy compat preset: disable DirectComposition Video Overlays & DCompPresenter.
+      let compat_disable = "CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess,DirectCompositionPreferOverlays,DCompPresenter,DirectCompositionLetterboxVideoOptimization";
+      format!("--ignore-gpu-blocklist --use-angle=d3d11 --enable-gpu-rasterization --disable-direct-composition-video-overlays --enable-features=D3D11VideoDecoder,PlatformHEVCDecoderSupport,CanvasOopRasterization {anti_throttle_base} --disable-features={compat_disable}")
     };
     unsafe {
       std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", args);
@@ -1619,14 +1833,40 @@ fn set_desktop_gpu_mode(mode: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn set_webview2_compositor_preset(preset: String) -> Result<(), String> {
+  let normalized = preset.trim().to_ascii_lowercase();
+  if !matches!(
+    normalized.as_str(),
+    "win10-auto" | "native-dcomp" | "compat-no-dcomp"
+  ) {
+    return Err("Invalid WebView2 compositor preset".to_string());
+  }
+  if let Some(path) = webview2_preset_config_path() {
+    if let Some(parent) = path.parent() {
+      fs::create_dir_all(parent).map_err(|e| format!("Failed to create config dir: {}", e))?;
+    }
+    fs::write(&path, normalized)
+      .map_err(|e| format!("Failed to persist WebView2 compositor preset: {}", e))?;
+  }
+  Ok(())
+}
+
+#[tauri::command]
 fn get_desktop_gpu_capabilities() -> DesktopNativeProbeResult {
   let persisted_gpu_mode = read_persisted_gpu_mode();
+  let persisted_webview2_preset = read_persisted_webview2_preset();
+  let webview2_preset_effective =
+    resolve_effective_webview2_preset(persisted_webview2_preset.as_deref());
+  let windows_build_number = detect_windows_build_number();
   let webview2_args_applied = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").ok();
   let (ffmpeg_sidecar_available, ffmpeg_hw_accels) = probe_ffmpeg_hw_accels();
   DesktopNativeProbeResult {
     os: std::env::consts::OS.to_string(),
     webview2_args_applied,
     persisted_gpu_mode: persisted_gpu_mode.clone(),
+    persisted_webview2_preset,
+    webview2_preset_effective,
+    windows_build_number,
     ffmpeg_sidecar_available,
     ffmpeg_hw_accels,
     recommended_restart_mode: persisted_gpu_mode,
@@ -4503,9 +4743,11 @@ pub fn run() {
       scan_native_paths,
       read_native_file_slice,
       set_desktop_gpu_mode,
+      set_webview2_compositor_preset,
       get_desktop_gpu_capabilities,
       set_playback_power_priority,
       get_playback_power_priority_status,
+      get_os_power_throttling_probe,
       set_pin_lock_kiosk_guard,
       interpolate_clip_fps,
       cancel_liquidflow_job,
