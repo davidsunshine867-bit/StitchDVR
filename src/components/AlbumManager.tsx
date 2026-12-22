@@ -8,13 +8,22 @@ import {
   FolderHeart, ListFilter, Sparkles, FolderPlus, HardDrive, RefreshCw, FolderCog, Loader2,
   ArrowUp, ArrowDown, Flag as FlagIcon,
   LayoutGrid, List, Grid, Search, Sliders, GripVertical, ChevronDown, Image as ImageIcon,
-  Dices, ArrowUpDown, Eye, Film, Youtube, Link2
+  Dices, ArrowUpDown, Eye, Film, Youtube, Link2, Pause, Database
 } from 'lucide-react';
 import { VideoFile, Album, AlbumScanStats, Flag, AlbumGroup, isYouTubeAlbum, YouTubeAlbum, YouTubeVideoItem, YouTubeWatchFilter } from '../types';
-import { isPhoto, createPlayableMediaUrl, doesMediaMatchAlbumEntry, formatBytes, formatDuration, safeLocalStorage, safePrompt, safeConfirm, safeAlert, getMobileFiles, saveMobileFiles, getMediaRotations, setMediaRotation, ThumbnailPrioritization, generateConfigExportFilename, exportMediaDatabaseLines, importMediaDatabaseEntry, generateThumb } from '../utils';
+import { isPhoto, createPlayableMediaUrl, doesMediaMatchAlbumEntry, formatBytes, formatDuration, safeLocalStorage, safePrompt, safeConfirm, safeAlert, getMobileFiles, saveMobileFiles, getMediaRotations, setMediaRotation, ThumbnailPrioritization, generateConfigExportFilename, exportMediaDatabaseLines, importMediaDatabaseEntry, generateThumb, isThumbDecoderBusy } from '../utils';
 import { ensurePictureModesPersisted } from '../videoAdjustments';
 import { useAppVersion } from '../config/version';
-import { SystemDriveInfo, isTauriDesktop } from '../platformFs';
+import { SystemDriveInfo, isTauriDesktop, scanPathMediaSummary } from '../platformFs';
+import {
+  MAX_ALBUM_STRIP_THUMBS,
+  appendAlbumPersistedThumb,
+  deleteAlbumThumbRecord,
+  flushAllPendingAlbumThumbWrites,
+  getCachedAlbumThumbRecord,
+  loadAllAlbumThumbRecords,
+  setAlbumPersistedCover,
+} from '../albumThumbStore';
 import { useContextMenu } from '../context/ContextMenuContext';
 import { normalizeContextPathForDisplay } from '../contextMenuTypes';
 import { buildVideoFilesForYouTubeAlbum, classifyYouTubeSourceUrl, convertYouTubeItemToVideoFile } from '../youtube/youtubeStore';
@@ -345,7 +354,7 @@ export default function AlbumManager({
     loading: boolean;
   } | null>(null);
 
-  // Cached generated album cover thumbnails
+  // Cached generated album cover thumbnails (permanently persisted in IndexedDB)
   const [albumCoverCache, setAlbumCoverCache] = useState<Record<string, string>>({});
   // Memoized photo cover object URLs so render does not allocate new blob URLs repeatedly
   const photoCoverUrlCacheRef = useRef<Map<File, string>>(new Map());
@@ -360,8 +369,103 @@ export default function AlbumManager({
       cacheMap.clear();
     };
   }, []);
-  // Background filmstrip sprinkled thumbnails (albumId -> array of thumb URLs)
+  // Persistent background filmstrip sprinkled thumbnails (albumId -> array of dataURL/URL thumbs)
   const [filmstripCache, setFilmstripCache] = useState<Record<string, string[]>>({});
+  // Persistent per-video thumbnails (albumId -> { videoId: thumbUrl }) for timeline scrubber rendering
+  const [albumVideoThumbCache, setAlbumVideoThumbCache] = useState<Record<string, Record<string, string>>>({});
+  const [thumbsHydrated, setThumbsHydrated] = useState(false);
+
+  // Low-priority idle background album scanner & thumbnail populator state
+  const [idleScanPaused, setIdleScanPaused] = useState<boolean>(() => {
+    return safeLocalStorage.getItem('stitch_album_idle_scan_paused') === 'true';
+  });
+  const [idleScanStatus, setIdleScanStatus] = useState<{
+    state: 'idle' | 'working' | 'paused_interaction' | 'paused_user' | 'done';
+    tier?: 'hover' | 'visible' | 'offscreen';
+    albumId?: string;
+    albumName?: string;
+    action?: 'scan' | 'thumbs';
+  }>({ state: 'idle' });
+  const [hoveredAlbumIdUi, setHoveredAlbumIdUi] = useState<string | null>(null);
+  const visibleAlbumIdsRef = useRef<Set<string>>(new Set());
+  const hoveredAlbumIdRef = useRef<string | null>(null);
+  const interactionPauseUntilRef = useRef<number>(0);
+  const albumScanCooldownRef = useRef<Map<string, number>>(new Map());
+  const albumThumbCooldownRef = useRef<Map<string, number>>(new Map());
+  const albumScannedDirSigRef = useRef<Map<string, string>>(new Map());
+  const currentSliceRef = useRef<{
+    albumId: string;
+    tier: 'hover' | 'visible' | 'offscreen';
+    startedAt: number;
+    budgetMs: number;
+  } | null>(null);
+
+  useEffect(() => {
+    safeLocalStorage.setItem('stitch_album_idle_scan_paused', idleScanPaused ? 'true' : 'false');
+  }, [idleScanPaused]);
+
+  // Hydrate persisted album thumbnails from IndexedDB immediately on mount / new albums
+  useEffect(() => {
+    if (isMobileView || albums.length === 0) {
+      setThumbsHydrated(true);
+      return;
+    }
+    let cancelled = false;
+    const ids = albums.map((a) => a.id);
+    loadAllAlbumThumbRecords(ids)
+      .then((records) => {
+        if (cancelled) return;
+        const nextCovers: Record<string, string> = {};
+        const nextStrips: Record<string, string[]> = {};
+        const nextVideoThumbs: Record<string, Record<string, string>> = {};
+        for (const [id, rec] of Object.entries(records)) {
+          if (rec.coverThumb) nextCovers[id] = rec.coverThumb;
+          if (rec.stripThumbs.length > 0) nextStrips[id] = rec.stripThumbs;
+          if (Object.keys(rec.videoThumbs).length > 0) nextVideoThumbs[id] = rec.videoThumbs;
+        }
+        if (Object.keys(nextCovers).length > 0) {
+          setAlbumCoverCache((prev) => ({ ...nextCovers, ...prev }));
+        }
+        if (Object.keys(nextStrips).length > 0) {
+          setFilmstripCache((prev) => {
+            const merged = { ...prev };
+            for (const [id, arr] of Object.entries(nextStrips)) {
+              if (!merged[id] || arr.length > merged[id].length) merged[id] = arr;
+            }
+            return merged;
+          });
+        }
+        if (Object.keys(nextVideoThumbs).length > 0) {
+          setAlbumVideoThumbCache((prev) => {
+            const merged = { ...prev };
+            for (const [id, map] of Object.entries(nextVideoThumbs)) {
+              merged[id] = { ...map, ...(merged[id] || {}) };
+            }
+            return merged;
+          });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setThumbsHydrated(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isMobileView, albums.length]);
+
+  // Flush any debounced IndexedDB thumbnail writes when hiding tab or unmounting
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        void flushAllPendingAlbumThumbWrites();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      void flushAllPendingAlbumThumbWrites();
+    };
+  }, []);
 
   // Editing inline group title state
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
@@ -844,16 +948,18 @@ export default function AlbumManager({
     });
   }, [getAlbumMetrics]);
 
-  // Album single cover thumbnail
+  // Album single cover thumbnail (uses persisted cover -> localStorage -> YT -> IDB strip fallback)
   const getAlbumCoverUrl = useCallback((album: Album, sortedVids: VideoFile[]) => {
     if (album.customThumbnail) return album.customThumbnail;
     const stored = safeLocalStorage.getItem(`stitch_album_thumb_${album.id}`);
     if (stored) return stored;
+    if (albumCoverCache[album.id]) return albumCoverCache[album.id];
+    const stripFirst = filmstripCache[album.id]?.[0];
+    if (stripFirst) return stripFirst;
     if (isYouTubeAlbum(album)) {
       const ytThumb = sortedVids[0]?.youtubeThumbnailUrl || album.videos?.[0]?.thumbnailUrl;
       if (ytThumb) return ytThumb;
     }
-    if (albumCoverCache[album.id]) return albumCoverCache[album.id];
 
     const firstPhoto = sortedVids.find(v => isPhoto(v.file as unknown as File));
     if (firstPhoto?.file) {
@@ -869,35 +975,7 @@ export default function AlbumManager({
       } catch (e) {}
     }
     return null;
-  }, [albumCoverCache]);
-
-  // Background thumbnail generation for single album cover (only when AlbumManager view is active)
-  useEffect(() => {
-    if (!isViewActive || isMobileView) return;
-    let cancelled = false;
-    const generateCovers = async () => {
-      for (const album of albums) {
-        if (cancelled) break;
-        if (isYouTubeAlbum(album)) continue;
-        if (album.customThumbnail || safeLocalStorage.getItem(`stitch_album_thumb_${album.id}`) || albumCoverCache[album.id]) {
-          continue;
-        }
-        const vids = getAlbumVideos(album);
-        if (vids.length === 0) continue;
-        const targetVid = vids[0];
-        if (targetVid && targetVid.file) {
-          try {
-            const thumb = await generateThumb(targetVid.file as unknown as File, 2, (targetVid.duration || 2) / 2);
-            if (thumb && !cancelled) {
-              setAlbumCoverCache(prev => ({ ...prev, [album.id]: thumb }));
-            }
-          } catch (e) {}
-        }
-      }
-    };
-    generateCovers();
-    return () => { cancelled = true; };
-  }, [isViewActive, isMobileView, albums, albumCoverCache, getAlbumVideos]);
+  }, [albumCoverCache, filmstripCache]);
 
   // 20 Candidate Random Thumbnail Generator
   const handleOpen20CandidatePicker = async (album: Album) => {
@@ -937,62 +1015,522 @@ export default function AlbumManager({
   };
 
   const handleSelectCoverCandidate = (albumId: string, thumbData: string) => {
-    setAlbums(albums.map(a => a.id === albumId ? { ...a, customThumbnail: thumbData } : a));
+    setAlbums(albumsRef.current.map(a => a.id === albumId ? { ...a, customThumbnail: thumbData } : a));
     safeLocalStorage.setItem(`stitch_album_thumb_${albumId}`, thumbData);
+    setAlbumPersistedCover(albumId, thumbData);
+    setAlbumCoverCache(prev => ({ ...prev, [albumId]: thumbData }));
     setCandidatePickerState(null);
   };
 
-  // Background random thumbnail sprinkler for List view filmstrips (only when AlbumManager view is active)
+  // Hover focus handlers (prioritizes the hovered album in the idle background populator)
+  const handleAlbumHoverStart = useCallback((albumId: string) => {
+    hoveredAlbumIdRef.current = albumId;
+    setHoveredAlbumIdUi(albumId);
+  }, []);
+
+  const handleAlbumHoverEnd = useCallback((albumId: string) => {
+    if (hoveredAlbumIdRef.current === albumId) {
+      hoveredAlbumIdRef.current = null;
+      setHoveredAlbumIdUi(null);
+    }
+  }, []);
+
+  // Track user interactions (clicks, keys, wheel, input, drag) — explicitly NOT mousemove!
   useEffect(() => {
-    if (!isViewActive || !listShowFilmstrip || isMobileView) return;
+    if (!isViewActive || isMobileView) return;
+    const markInteracting = () => {
+      interactionPauseUntilRef.current = performance.now() + 1200;
+    };
+    const events: Array<keyof WindowEventMap> = [
+      'pointerdown',
+      'click',
+      'keydown',
+      'input',
+      'change',
+      'wheel',
+      'dragstart',
+      'touchstart',
+      'contextmenu',
+    ];
+    for (const ev of events) {
+      window.addEventListener(ev, markInteracting, { capture: true, passive: true });
+    }
+    return () => {
+      for (const ev of events) {
+        window.removeEventListener(ev, markInteracting, { capture: true });
+      }
+    };
+  }, [isViewActive, isMobileView]);
+
+  // Observe which album cards/rows are currently visible inside the scroll container
+  useEffect(() => {
+    if (!isViewActive || isMobileView) return;
+    const rootEl = scrollContainerRef.current;
+    if (!rootEl || typeof IntersectionObserver === 'undefined') return;
+
+    const visibleSet = visibleAlbumIdsRef.current;
+    visibleSet.clear();
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const albumId = (entry.target as HTMLElement).dataset.albumId;
+          if (!albumId) continue;
+          if (entry.isIntersecting && entry.intersectionRatio > 0) {
+            visibleSet.add(albumId);
+          } else {
+            visibleSet.delete(albumId);
+          }
+        }
+      },
+      { root: rootEl, rootMargin: '80px 0px', threshold: 0.01 }
+    );
+
+    const els = Object.values(albumCardRefs.current) as Array<HTMLElement | null>;
+    for (const el of els) {
+      if (el) observer.observe(el);
+    }
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [isViewActive, isMobileView, albumViewMode, filteredAlbums]);
+
+  // Keep latest callbacks/data in refs so the idle scheduler runs cleanly without restarting timers on every render
+  const getAlbumVideosRef = useRef(getAlbumVideos);
+  getAlbumVideosRef.current = getAlbumVideos;
+  const videosRef = useRef(videos);
+  videosRef.current = videos;
+  const albumVideosCacheRef = useRef(albumVideosCache);
+  albumVideosCacheRef.current = albumVideosCache;
+  const filteredAlbumsRef = useRef(filteredAlbums);
+  filteredAlbumsRef.current = filteredAlbums;
+  const setAlbumsRef = useRef(setAlbums);
+  setAlbumsRef.current = setAlbums;
+
+  const isAnyAlbumModalBusy =
+    Boolean(managingAlbumDirsId) ||
+    Boolean(editingAlbumId) ||
+    Boolean(candidatePickerState) ||
+    showYouTubeSearch ||
+    Boolean(importData) ||
+    Boolean(uploadProgress) ||
+    Object.values(syncingAlbumIds).some(Boolean);
+  const isAnyAlbumModalBusyRef = useRef(isAnyAlbumModalBusy);
+  isAnyAlbumModalBusyRef.current = isAnyAlbumModalBusy;
+  const idleScanPausedRef = useRef(idleScanPaused);
+  idleScanPausedRef.current = idleScanPaused;
+
+  // Low-priority time-sliced idle Album Scanner & Random Persistent Thumbnail Populator
+  // - Hover focus first (5s slice)
+  // - Visible in-view albums next, randomized order (5s slice each)
+  // - Out-of-view albums once visible are done, randomized order (10s slice each)
+  // - Always scans photo counts even when includePhotos is unchecked
+  // - Allowed during mousemove; pauses immediately on real interactions / modals / player busy
+  useEffect(() => {
+    if (!isViewActive || isMobileView || !thumbsHydrated) return;
+
+    const VISIBLE_SLICE_MS = 5000;
+    const OFFSCREEN_SLICE_MS = 10000;
+    const SCAN_STALE_MS = 6 * 60 * 60 * 1000;
+    const EMPTY_COOLDOWN_MS = 45000;
+
     let cancelled = false;
-    let timerId: any = null;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    let idleCallbackId: number | null = null;
 
-    const sprinkleStep = async () => {
+    const scheduleNext = (delayMs: number) => {
       if (cancelled) return;
-      // Find an album in filteredAlbums with fewer than 16 filmstrip thumbs
-      const targetAlbum = filteredAlbums.find((a) => {
-        const cached = filmstripCache[a.id] || [];
-        return cached.length < 16;
-      });
+      if (idleCallbackId !== null && typeof (window as any).cancelIdleCallback === 'function') {
+        (window as any).cancelIdleCallback(idleCallbackId);
+        idleCallbackId = null;
+      }
+      if (timerId) clearTimeout(timerId);
+      timerId = setTimeout(() => {
+        if (cancelled) return;
+        if (typeof (window as any).requestIdleCallback === 'function') {
+          idleCallbackId = (window as any).requestIdleCallback(
+            () => {
+              idleCallbackId = null;
+              void tick();
+            },
+            { timeout: 600 }
+          );
+        } else {
+          void tick();
+        }
+      }, delayMs);
+    };
 
-      if (targetAlbum) {
-        const vids = getAlbumVideos(targetAlbum);
-        if (vids.length > 0) {
-          const randVid = vids[Math.floor(Math.random() * vids.length)];
-          if (randVid?.file) {
-            try {
-              let thumb: string | null = null;
-              if (isPhoto(randVid.file as unknown as File)) {
-                thumb = createPlayableMediaUrl(randVid.file as unknown as File);
-              } else {
-                const dur = randVid.duration || 3;
-                const seekTime = dur > 1 ? Math.random() * Math.max(0.5, dur - 0.5) : 0.5;
-                thumb = await generateThumb(randVid.file as unknown as File, 2, seekTime);
-              }
-              if (thumb && !cancelled) {
-                setFilmstripCache((prev) => {
-                  const existing = prev[targetAlbum.id] || [];
-                  if (existing.length >= 16) return prev;
-                  return { ...prev, [targetAlbum.id]: [...existing, thumb!] };
-                });
-              }
-            } catch (e) {}
+    const getDirSignature = (album: Album): string => {
+      if (isYouTubeAlbum(album)) {
+        return `yt:${album.videos?.length || 0}`;
+      }
+      return `${album.includeSubfolders !== false ? '1' : '0'}|${album.directories.join('||')}`;
+    };
+
+    const getAllAlbumMediaUnfiltered = (album: Album): VideoFile[] => {
+      if (isYouTubeAlbum(album)) {
+        return buildVideoFilesForYouTubeAlbum(album);
+      }
+      if (!album.directories || album.directories.length === 0) return [];
+      const sourceVideos = albumVideosCacheRef.current[album.id] || videosRef.current;
+      if (sourceVideos.length === 0) return [];
+      const entries = album.directories.map((d) => d.trim()).filter(Boolean);
+      if (entries.length === 0) return [];
+      return sourceVideos.filter((v) => entries.some((entry) => doesMediaMatchAlbumEntry(v, entry)));
+    };
+
+    const albumNeedsScan = (album: Album, nowMs: number): boolean => {
+      const cd = albumScanCooldownRef.current.get(album.id) || 0;
+      if (nowMs < cd) return false;
+      const sig = getDirSignature(album);
+      const prevSig = albumScannedDirSigRef.current.get(album.id);
+      if (isYouTubeAlbum(album)) {
+        return (
+          prevSig !== sig ||
+          !album.scanStats ||
+          album.scanStats.totalFiles === undefined ||
+          album.scanStats.totalVideos !== (album.videos?.length || 0)
+        );
+      }
+      if (!album.directories || album.directories.length === 0) return false;
+      if (prevSig && prevSig !== sig) return true;
+      const stats = album.scanStats;
+      if (!stats || stats.totalPhotos === undefined || stats.totalVideos === undefined || !stats.lastScannedTimestamp) {
+        return true;
+      }
+      return Date.now() - stats.lastScannedTimestamp > SCAN_STALE_MS;
+    };
+
+    const albumNeedsThumbs = (album: Album, nowMs: number): boolean => {
+      const cd = albumThumbCooldownRef.current.get(album.id) || 0;
+      if (nowMs < cd) return false;
+      const rec = getCachedAlbumThumbRecord(album.id);
+      const stripCount = rec?.stripThumbs.length || 0;
+      const hasCover = Boolean(
+        album.customThumbnail ||
+          safeLocalStorage.getItem(`stitch_album_thumb_${album.id}`) ||
+          rec?.coverThumb
+      );
+
+      if (isYouTubeAlbum(album)) {
+        const ytThumbCount = (album.videos || []).filter((v) => Boolean(v.thumbnailUrl)).length;
+        if (ytThumbCount === 0) return false;
+        return !hasCover || stripCount < Math.min(MAX_ALBUM_STRIP_THUMBS, ytThumbCount);
+      }
+
+      const vids = getAlbumVideosRef.current(album);
+      if (vids.length === 0) return false;
+      return !hasCover || stripCount < Math.min(MAX_ALBUM_STRIP_THUMBS, vids.length);
+    };
+
+    const pickRandomItem = <T,>(arr: T[]): T | null => {
+      if (arr.length === 0) return null;
+      return arr[Math.floor(Math.random() * arr.length)];
+    };
+
+    const shouldPauseNow = (): { paused: boolean; reason?: 'paused_user' | 'paused_interaction' } => {
+      if (idleScanPausedRef.current) return { paused: true, reason: 'paused_user' };
+      if (isAnyAlbumModalBusyRef.current) return { paused: true, reason: 'paused_interaction' };
+      if (ThumbnailPrioritization.isPlaying) return { paused: true, reason: 'paused_interaction' };
+      if (isThumbDecoderBusy()) return { paused: true, reason: 'paused_interaction' };
+      if (performance.now() < interactionPauseUntilRef.current) return { paused: true, reason: 'paused_interaction' };
+      return { paused: false };
+    };
+
+    const runScanForAlbum = async (album: Album): Promise<boolean> => {
+      const startMs = performance.now();
+      const sig = getDirSignature(album);
+
+      if (isYouTubeAlbum(album)) {
+        const count = album.videos?.length || 0;
+        const stats: AlbumScanStats = {
+          totalFiles: count,
+          totalVideos: count,
+          totalPhotos: 0,
+          totalFolders: (album.linkedSources || []).length,
+          scanDurationMs: Math.max(1, Math.round(performance.now() - startMs)),
+          lastScannedTimestamp: Date.now(),
+        };
+        albumScannedDirSigRef.current.set(album.id, sig);
+        setAlbumsRef.current(
+          albumsRef.current.map((a) => (a.id === album.id ? { ...a, scanStats: stats } : a))
+        );
+        return true;
+      }
+
+      // Desktop Tauri: full recursive scan via native Rust command (always counts photos AND videos!)
+      if (isTauriDesktop() && album.directories.length > 0) {
+        let totalVideos = 0;
+        let totalPhotos = 0;
+        let totalFolders = 0;
+        let anySucceeded = false;
+
+        for (const rawDir of album.directories) {
+          if (cancelled || shouldPauseNow().paused) return false;
+          const clean = rawDir.trim().replace(/^file:/i, '');
+          if (!clean) continue;
+          try {
+            const summary = await scanPathMediaSummary(clean, album.includeSubfolders !== false);
+            if (summary) {
+              anySucceeded = true;
+              totalVideos += summary.videoCount || 0;
+              totalPhotos += summary.photoCount || 0;
+              totalFolders += summary.folderCount || 0;
+            }
+          } catch {
+            // Skip disconnected/offline drive paths cleanly
+          }
+          // Yield gently between directories
+          await new Promise((r) => setTimeout(r, 40));
+        }
+
+        if (anySucceeded) {
+          const stats: AlbumScanStats = {
+            totalFiles: totalVideos + totalPhotos,
+            totalVideos,
+            totalPhotos,
+            totalFolders,
+            scanDurationMs: Math.max(1, Math.round(performance.now() - startMs)),
+            lastScannedTimestamp: Date.now(),
+          };
+          albumScannedDirSigRef.current.set(album.id, sig);
+          setAlbumsRef.current(
+            albumsRef.current.map((a) => (a.id === album.id ? { ...a, scanStats: stats } : a))
+          );
+          return true;
+        }
+      }
+
+      // Web / non-Tauri fallback: count from loaded media database IGNORING includePhotos filter!
+      const allMatched = getAllAlbumMediaUnfiltered(album);
+      if (allMatched.length > 0) {
+        let totalPhotos = 0;
+        const folderSet = new Set<string>();
+        for (const v of allMatched) {
+          if (isPhoto(v.file as unknown as File)) totalPhotos++;
+          const rel = (v.relativePath || v.name || '').replace(/\\/g, '/');
+          const slash = rel.lastIndexOf('/');
+          if (slash > 0) folderSet.add(rel.slice(0, slash));
+        }
+        const totalVideos = allMatched.length - totalPhotos;
+        const stats: AlbumScanStats = {
+          totalFiles: allMatched.length,
+          totalVideos,
+          totalPhotos,
+          totalFolders: folderSet.size,
+          scanDurationMs: Math.max(1, Math.round(performance.now() - startMs)),
+          lastScannedTimestamp: Date.now(),
+        };
+        albumScannedDirSigRef.current.set(album.id, sig);
+        setAlbumsRef.current(
+          albumsRef.current.map((a) => (a.id === album.id ? { ...a, scanStats: stats } : a))
+        );
+        return true;
+      }
+
+      // Nothing accessible right now (e.g., drive not authorized/connected) — cool down
+      albumScanCooldownRef.current.set(album.id, performance.now() + EMPTY_COOLDOWN_MS);
+      return false;
+    };
+
+    const runOneRandomThumbForAlbum = async (album: Album): Promise<boolean> => {
+      const rec = getCachedAlbumThumbRecord(album.id);
+      const sampledSet = new Set(rec?.sampledKeys || []);
+
+      if (isYouTubeAlbum(album)) {
+        const ytItems = (album.videos || []).filter((v) => Boolean(v.thumbnailUrl));
+        if (ytItems.length === 0) {
+          albumThumbCooldownRef.current.set(album.id, performance.now() + EMPTY_COOLDOWN_MS);
+          return false;
+        }
+        const unsampled = ytItems.filter((v) => !sampledSet.has(`yt:${v.videoId}`));
+        const target = pickRandomItem(unsampled.length > 0 ? unsampled : ytItems);
+        if (!target || !target.thumbnailUrl) return false;
+        const updated = appendAlbumPersistedThumb(album.id, target.thumbnailUrl, {
+          sampleKey: `yt:${target.videoId}`,
+          videoId: `yt_${target.videoId}`,
+        });
+        setFilmstripCache((prev) => ({ ...prev, [album.id]: updated.stripThumbs }));
+        setAlbumVideoThumbCache((prev) => ({ ...prev, [album.id]: updated.videoThumbs }));
+        if (updated.coverThumb) {
+          setAlbumCoverCache((prev) => (prev[album.id] ? prev : { ...prev, [album.id]: updated.coverThumb! }));
+        }
+        return true;
+      }
+
+      const vids: VideoFile[] = getAlbumVideosRef.current(album);
+      if (vids.length === 0) {
+        albumThumbCooldownRef.current.set(album.id, performance.now() + EMPTY_COOLDOWN_MS);
+        return false;
+      }
+
+      const getSampleKey = (v: VideoFile) => `${v.id || v.relativePath || v.name}_${v.size || 0}`;
+      const unsampled = vids.filter((v) => !sampledSet.has(getSampleKey(v)));
+      const pool = unsampled.length > 0 ? unsampled : vids;
+      const target = pool.length > 0 ? pool[Math.floor(Math.random() * pool.length)] : null;
+      if (!target || !target.file) {
+        albumThumbCooldownRef.current.set(album.id, performance.now() + 5000);
+        return false;
+      }
+
+      try {
+        const f = target.file as unknown as File;
+        let thumb: string | null = null;
+        if (isPhoto(f)) {
+          thumb = await generateThumb(f, 2, undefined, 'background');
+        } else {
+          const dur = target.duration || 3;
+          const seekTime = dur > 2 ? dur * 0.08 + Math.random() * (dur * 0.84) : Math.max(0.1, dur * 0.5);
+          thumb = await generateThumb(f, 2, seekTime, 'background');
+        }
+        if (cancelled) return false;
+        if (thumb && thumb.startsWith('data:')) {
+          const updated = appendAlbumPersistedThumb(album.id, thumb, {
+            sampleKey: getSampleKey(target),
+            videoId: target.id,
+          });
+          setFilmstripCache((prev) => ({ ...prev, [album.id]: updated.stripThumbs }));
+          setAlbumVideoThumbCache((prev) => ({ ...prev, [album.id]: updated.videoThumbs }));
+          if (updated.coverThumb) {
+            setAlbumCoverCache((prev) => (prev[album.id] ? prev : { ...prev, [album.id]: updated.coverThumb! }));
+          }
+          return true;
+        }
+      } catch {
+        // Ignore single-file decode failure
+      }
+      // Cooldown briefly so repeated failures don't thrash
+      albumThumbCooldownRef.current.set(album.id, performance.now() + 3000);
+      return false;
+    };
+
+    const tick = async () => {
+      if (cancelled) return;
+
+      const gate = shouldPauseNow();
+      if (gate.paused) {
+        setIdleScanStatus((prev) =>
+          prev.state === gate.reason ? prev : { state: gate.reason || 'paused_interaction' }
+        );
+        scheduleNext(gate.reason === 'paused_user' ? 1000 : 350);
+        return;
+      }
+
+      const nowMs = performance.now();
+      const allAlbums = albumsRef.current;
+      const visibleIds = visibleAlbumIdsRef.current;
+      const hoveredId = hoveredAlbumIdRef.current;
+
+      const hasWork = (a: Album) => albumNeedsScan(a, nowMs) || albumNeedsThumbs(a, nowMs);
+
+      // 1) Hovered album gets highest focus!
+      let targetAlbum: Album | undefined;
+      let targetTier: 'hover' | 'visible' | 'offscreen' = 'visible';
+
+      if (hoveredId) {
+        const hoveredAlb = allAlbums.find((a) => a.id === hoveredId && hasWork(a));
+        if (hoveredAlb) {
+          targetAlbum = hoveredAlb;
+          targetTier = 'hover';
+        }
+      }
+
+      // 2) Continue active time slice if still valid and not preempted by hover
+      if (!targetAlbum && currentSliceRef.current) {
+        const slice = currentSliceRef.current;
+        const elapsed = nowMs - slice.startedAt;
+        if (elapsed < slice.budgetMs) {
+          const sliceAlbum = allAlbums.find((a) => a.id === slice.albumId && hasWork(a));
+          const isStillVisible = sliceAlbum ? visibleIds.has(sliceAlbum.id) : false;
+          // If we're on an offscreen album but a visible album now needs work, preempt immediately!
+          const anyVisibleNeedsWork =
+            slice.tier === 'offscreen' && allAlbums.some((a) => visibleIds.has(a.id) && hasWork(a));
+          if (sliceAlbum && !anyVisibleNeedsWork && (slice.tier !== 'visible' || isStillVisible)) {
+            targetAlbum = sliceAlbum;
+            targetTier = slice.tier;
           }
         }
       }
 
-      if (!cancelled) {
-        timerId = setTimeout(sprinkleStep, 300);
+      // 3) Pick next album randomly: visible first (5s), then offscreen (10s)
+      if (!targetAlbum) {
+        const visibleCandidates = allAlbums.filter((a) => visibleIds.has(a.id) && hasWork(a));
+        if (visibleCandidates.length > 0) {
+          targetAlbum = pickRandomItem(visibleCandidates) || undefined;
+          targetTier = 'visible';
+        } else {
+          // Prefer currently filtered list first, then any album
+          const offscreenFiltered = filteredAlbumsRef.current.filter((a) => !visibleIds.has(a.id) && hasWork(a));
+          const offscreenCandidates =
+            offscreenFiltered.length > 0
+              ? offscreenFiltered
+              : allAlbums.filter((a) => !visibleIds.has(a.id) && hasWork(a));
+          if (offscreenCandidates.length > 0) {
+            targetAlbum = pickRandomItem(offscreenCandidates) || undefined;
+            targetTier = 'offscreen';
+          }
+        }
+        if (targetAlbum) {
+          currentSliceRef.current = {
+            albumId: targetAlbum.id,
+            tier: targetTier,
+            startedAt: nowMs,
+            budgetMs: targetTier === 'offscreen' ? OFFSCREEN_SLICE_MS : VISIBLE_SLICE_MS,
+          };
+        } else {
+          currentSliceRef.current = null;
+        }
+      } else if (!currentSliceRef.current || currentSliceRef.current.albumId !== targetAlbum.id) {
+        currentSliceRef.current = {
+          albumId: targetAlbum.id,
+          tier: targetTier,
+          startedAt: nowMs,
+          budgetMs: targetTier === 'offscreen' ? OFFSCREEN_SLICE_MS : VISIBLE_SLICE_MS,
+        };
       }
+
+      if (!targetAlbum) {
+        setIdleScanStatus((prev) => (prev.state === 'done' ? prev : { state: 'done' }));
+        scheduleNext(2000);
+        return;
+      }
+
+      // Prioritize generating thumbnails first for hovered album so the user gets instant visual payoff,
+      // and run directory scan stats during the slice as well.
+      const needsScan = albumNeedsScan(targetAlbum, nowMs);
+      const needsThumbs = albumNeedsThumbs(targetAlbum, nowMs);
+      const doThumbFirst = needsThumbs && (targetTier === 'hover' || !needsScan);
+
+      setIdleScanStatus({
+        state: 'working',
+        tier: targetTier,
+        albumId: targetAlbum.id,
+        albumName: targetAlbum.name,
+        action: doThumbFirst ? 'thumbs' : 'scan',
+      });
+
+      if (doThumbFirst) {
+        await runOneRandomThumbForAlbum(targetAlbum);
+      } else if (needsScan) {
+        await runScanForAlbum(targetAlbum);
+      }
+
+      // Re-check slice budget & yield smoothly so UI stays at 100% speed
+      scheduleNext(targetTier === 'hover' ? 140 : targetTier === 'visible' ? 220 : 320);
     };
 
-    timerId = setTimeout(sprinkleStep, 200);
+    scheduleNext(450);
+
     return () => {
       cancelled = true;
       if (timerId) clearTimeout(timerId);
+      if (idleCallbackId !== null && typeof (window as any).cancelIdleCallback === 'function') {
+        (window as any).cancelIdleCallback(idleCallbackId);
+      }
     };
-  }, [isViewActive, isMobileView, listShowFilmstrip, filteredAlbums, filmstripCache, getAlbumVideos]);
+  }, [isViewActive, isMobileView, thumbsHydrated]);
 
   // Sorted album memos for List & Thumbnail views
   const sortedListAlbums = useMemo(() => {
@@ -1347,10 +1885,30 @@ export default function AlbumManager({
     setEditingAlbumId(null);
   };
 
-  // Delete individual album
+  // Delete individual album (and purge its permanently stored IndexedDB thumbnails)
   const handleDeleteAlbum = (id: string, name: string) => {
     if (safeConfirm(`Are you sure you want to delete the Album "${name}"?`)) {
       setAlbums(albums.filter(a => a.id !== id));
+      void deleteAlbumThumbRecord(id);
+      safeLocalStorage.removeItem(`stitch_album_thumb_${id}`);
+      setAlbumCoverCache((prev) => {
+        if (!(id in prev)) return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      setFilmstripCache((prev) => {
+        if (!(id in prev)) return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      setAlbumVideoThumbCache((prev) => {
+        if (!(id in prev)) return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
       if (editingAlbumId === id) {
         setEditingAlbumId(null);
       }
@@ -1979,6 +2537,59 @@ export default function AlbumManager({
                     </button>
                   )}
                 </div>
+
+                {/* Subtle Low-Priority Idle Indexer Status Chip with Pause/Resume */}
+                {albums.length > 0 && (() => {
+                  const scannedCount = albums.filter(
+                    (a) => a.scanStats && a.scanStats.totalPhotos !== undefined && a.scanStats.totalVideos !== undefined
+                  ).length;
+                  const isWorking = idleScanStatus.state === 'working';
+                  const isUserPaused = idleScanStatus.state === 'paused_user' || idleScanPaused;
+                  const isInteractionPaused = idleScanStatus.state === 'paused_interaction';
+                  const tierLabel =
+                    idleScanStatus.tier === 'hover'
+                      ? 'Focus'
+                      : idleScanStatus.tier === 'visible'
+                      ? 'Visible'
+                      : 'Queued';
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setIdleScanPaused((p) => !p)}
+                      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[10px] font-mono shrink-0 transition-colors cursor-pointer max-w-[230px] ${
+                        isUserPaused
+                          ? 'bg-zinc-950/70 border-zinc-800 text-zinc-500 hover:text-zinc-300'
+                          : isWorking
+                          ? 'bg-emerald-950/40 border-emerald-700/40 text-emerald-300 hover:bg-emerald-950/60'
+                          : isInteractionPaused
+                          ? 'bg-amber-950/30 border-amber-800/40 text-amber-300/90 hover:bg-amber-950/50'
+                          : 'bg-zinc-950/70 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                      }`}
+                      title={
+                        isUserPaused
+                          ? 'Background album indexing & random thumbnail caching is paused. Click to resume.'
+                          : `Low-priority idle indexer (${scannedCount}/${albums.length} albums scanned). Hovered & visible albums get 5s slices; off-screen albums get 10s slices. Thumbnails are saved permanently until you delete an album. Click to pause.`
+                      }
+                    >
+                      {isUserPaused ? (
+                        <Pause className="w-3 h-3 shrink-0" />
+                      ) : isWorking ? (
+                        <Database className="w-3 h-3 shrink-0 animate-pulse" />
+                      ) : (
+                        <Database className="w-3 h-3 shrink-0 opacity-75" />
+                      )}
+                      <span className="truncate">
+                        {isUserPaused
+                          ? `Idle Sync Off (${scannedCount}/${albums.length})`
+                          : isWorking && idleScanStatus.albumName
+                          ? `${tierLabel}: ${idleScanStatus.albumName}`
+                          : isInteractionPaused
+                          ? `Paused (${scannedCount}/${albums.length})`
+                          : `Indexed ${scannedCount}/${albums.length}`}
+                      </span>
+                    </button>
+                  );
+                })()}
               </div>
             ) : (
               <button
@@ -2235,6 +2846,8 @@ export default function AlbumManager({
                 onDelete={() => {
                   if (safeConfirm(`Delete album "${album.name}"?`)) {
                     setAlbums(albums.filter((a) => a.id !== album.id));
+                    void deleteAlbumThumbRecord(album.id);
+                    safeLocalStorage.removeItem(`stitch_album_thumb_${album.id}`);
                   }
                 }}
                 onFileChange={handleMobileFileChange}
@@ -2374,9 +2987,13 @@ export default function AlbumManager({
                   return (
                     <tr 
                       key={album.id}
+                      data-album-id={album.id}
+                      ref={(el) => { albumCardRefs.current[album.id] = el as unknown as HTMLDivElement | null; }}
+                      onMouseEnter={() => handleAlbumHoverStart(album.id)}
+                      onMouseLeave={() => handleAlbumHoverEnd(album.id)}
                       className={`hover:bg-blue-600/10 transition-colors group cursor-pointer ${
                         idx % 2 === 0 ? 'bg-zinc-900/30' : 'bg-zinc-950/30'
-                      }`}
+                      } ${hoveredAlbumIdUi === album.id && idleScanStatus.state === 'working' && idleScanStatus.albumId === album.id ? 'ring-1 ring-inset ring-emerald-500/35' : ''}`}
                       onDoubleClick={() => onOpenAlbum(album)}
                     >
                       {/* Action buttons */}
@@ -2445,9 +3062,17 @@ export default function AlbumManager({
                         {formatBytes(metrics.sizeTotal)}
                       </td>
 
-                      {/* Photos Count */}
+                      {/* Photos Count (shows indexed photo count even when includePhotos is unchecked) */}
                       <td className="py-2 px-3 text-zinc-300 font-mono text-[11px] whitespace-nowrap">
-                        {metrics.photoCount}
+                        {metrics.photoCount > 0 ? (
+                          metrics.photoCount
+                        ) : album.scanStats && (album.scanStats.totalPhotos || 0) > 0 ? (
+                          <span className="text-zinc-500" title="Photos found on disk (Photos checkbox is unchecked)">
+                            {album.scanStats.totalPhotos!.toLocaleString()}
+                          </span>
+                        ) : (
+                          0
+                        )}
                       </td>
 
                       {/* Videos Count */}
@@ -2485,9 +3110,9 @@ export default function AlbumManager({
                                   </div>
                                 ));
                               }
-                              return thumbs.map((src, i) => (
+                              return thumbs.slice(0, 16).map((src, i) => (
                                 <div key={i} className="flex-1 min-w-[18px] h-full relative overflow-hidden bg-zinc-950">
-                                  <img src={src} alt="" className="w-full h-full object-cover" />
+                                  <img src={src} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                                 </div>
                               ));
                             })()}
@@ -2669,11 +3294,19 @@ export default function AlbumManager({
                               return (
                                 <div
                                   key={album.id}
+                                  data-album-id={album.id}
+                                  ref={(el) => { albumCardRefs.current[album.id] = el; }}
+                                  onMouseEnter={() => handleAlbumHoverStart(album.id)}
+                                  onMouseLeave={() => handleAlbumHoverEnd(album.id)}
                                   draggable={true}
                                   onDragStart={(e) => handleCardDragStart(e, album.id)}
                                   onDragOver={(e) => e.preventDefault()}
                                   onDrop={(e) => handleCardDropOnGroup(e, group.id, album.id)}
-                                  className="bg-zinc-900 border border-zinc-850 hover:border-zinc-700 rounded-xl overflow-hidden shadow-sm flex flex-col group/card transition-all relative select-none hover:shadow-lg hover:shadow-black/50"
+                                  className={`bg-zinc-900 border hover:border-zinc-700 rounded-xl overflow-hidden shadow-sm flex flex-col group/card transition-all relative select-none hover:shadow-lg hover:shadow-black/50 ${
+                                    idleScanStatus.state === 'working' && idleScanStatus.albumId === album.id
+                                      ? 'border-emerald-500/45'
+                                      : 'border-zinc-850'
+                                  }`}
                                 >
                                   {/* Large Thumbnail Box */}
                                   <div 
@@ -2753,8 +3386,14 @@ export default function AlbumManager({
                                       <span>Videos: <b className="text-zinc-200">{metrics.videoCount}</b></span>
                                       {isYouTubeAlbum(album) ? (
                                         <span>Sources: <b className="text-zinc-200">{(album.linkedSources || []).length}</b></span>
-                                      ) : (
+                                      ) : metrics.photoCount > 0 ? (
                                         <span>Photos: <b className="text-zinc-200">{metrics.photoCount}</b></span>
+                                      ) : album.scanStats && (album.scanStats.totalPhotos || 0) > 0 ? (
+                                        <span title="Photos found on disk (Photos checkbox is unchecked)">
+                                          Photos: <b className="text-zinc-400">{album.scanStats.totalPhotos!.toLocaleString()}</b>
+                                        </span>
+                                      ) : (
+                                        <span>Photos: <b className="text-zinc-200">0</b></span>
                                       )}
                                     </div>
 
@@ -2802,6 +3441,8 @@ export default function AlbumManager({
                     onDelete={() => {
                       if (safeConfirm(`Delete album "${album.name}"?`)) {
                         setAlbums(albums.filter((a) => a.id !== album.id));
+                        void deleteAlbumThumbRecord(album.id);
+                        safeLocalStorage.removeItem(`stitch_album_thumb_${album.id}`);
                       }
                     }}
                     onFileChange={handleMobileFileChange}
@@ -2845,7 +3486,10 @@ export default function AlbumManager({
                     position: 'relative'
                   }}
                   key={album.id}
+                  data-album-id={album.id}
                   ref={(el) => { albumCardRefs.current[album.id] = el; }}
+                  onMouseEnter={() => handleAlbumHoverStart(album.id)}
+                  onMouseLeave={() => handleAlbumHoverEnd(album.id)}
                   onDragOver={(e) => {
                     if (isYouTubeAlbum(album)) {
                       e.preventDefault();
@@ -3120,11 +3764,31 @@ export default function AlbumManager({
                               {formatDuration(durationTotal)} • {formatBytes(sizeTotal)}
                             </div>
                             {album.scanStats && album.scanStats.totalFiles !== undefined && (
-                              <div className="text-[10px] text-zinc-500 font-mono flex items-center gap-1.5 mt-0.5">
-                                <span>Indexed: {album.scanStats.totalFiles.toLocaleString()} files</span>
-                                {album.scanStats.scanDurationMs && (
-                                  <span>• {album.scanStats.scanDurationMs < 1000 ? `${album.scanStats.scanDurationMs}ms` : `${(album.scanStats.scanDurationMs / 1000).toFixed(1)}s`}</span>
+                              <div className="text-[10px] text-zinc-500 font-mono flex items-center flex-wrap gap-x-1.5 gap-y-0.5 mt-0.5">
+                                <span>
+                                  Indexed: {album.scanStats.totalFiles.toLocaleString()} files
+                                </span>
+                                {album.scanStats.totalVideos !== undefined && (
+                                  <span className="text-blue-400/80">
+                                    • {album.scanStats.totalVideos.toLocaleString()} videos
+                                  </span>
                                 )}
+                                {album.scanStats.totalPhotos !== undefined && (
+                                  <span className="text-amber-400/80" title="Total photos discovered in album folders (scanned even when Photos is unchecked)">
+                                    • {album.scanStats.totalPhotos.toLocaleString()} photos
+                                  </span>
+                                )}
+                                {album.scanStats.scanDurationMs ? (
+                                  <span>• {album.scanStats.scanDurationMs < 1000 ? `${album.scanStats.scanDurationMs}ms` : `${(album.scanStats.scanDurationMs / 1000).toFixed(1)}s`}</span>
+                                ) : null}
+                                {idleScanStatus.state === 'working' && idleScanStatus.albumId === album.id && (
+                                  <span className="text-emerald-400 animate-pulse">• caching</span>
+                                )}
+                              </div>
+                            )}
+                            {(!album.scanStats || album.scanStats.totalFiles === undefined) && idleScanStatus.state === 'working' && idleScanStatus.albumId === album.id && (
+                              <div className="text-[10px] text-emerald-400/90 font-mono mt-0.5 animate-pulse">
+                                Idle scanning & caching previews...
                               </div>
                             )}
                           </>
@@ -3336,8 +4000,11 @@ export default function AlbumManager({
                                 sampledVids.push(sortedVids[i]);
                               }
                             }
-                            return sampledVids.map((v) => {
+                            const videoThumbsMap = albumVideoThumbCache[album.id] || {};
+                            const stripThumbsArr = filmstripCache[album.id] || [];
+                            return sampledVids.map((v, cellIdx) => {
                               const isPic = !v.isYouTube && isPhoto(v.file as unknown as File);
+                              const persistedThumb = videoThumbsMap[v.id] || (!isPic && stripThumbsArr.length > 0 ? stripThumbsArr[cellIdx % stripThumbsArr.length] : undefined);
                               return (
                                 <div 
                                   key={v.id} 
@@ -3354,6 +4021,19 @@ export default function AlbumManager({
                                       <span className="absolute bottom-1 right-1 bg-black/80 text-white text-[7.5px] font-mono px-1 rounded">
                                         {formatDuration(v.duration)}
                                       </span>
+                                    </div>
+                                  ) : persistedThumb ? (
+                                    <div className="absolute inset-0">
+                                      <img
+                                        src={persistedThumb}
+                                        alt=""
+                                        className="w-full h-full object-cover opacity-75 group-hover/cell:opacity-100 transition-all duration-350 scale-100 group-hover/cell:scale-105"
+                                      />
+                                      {!isPic && (
+                                        <span className="absolute bottom-1 right-1 bg-black/75 text-white text-[7.5px] font-mono px-1 rounded">
+                                          {formatDuration(v.duration)}
+                                        </span>
+                                      )}
                                     </div>
                                   ) : isPic ? (
                                     <img 

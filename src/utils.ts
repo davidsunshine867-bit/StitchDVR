@@ -1209,6 +1209,12 @@ let activeVideoThumbDecoders = 0;
 const photoThumbQueue: QueuedThumbTask[] = [];
 let activePhotoThumbDecoders = 0;
 
+export const isThumbDecoderBusy = (): boolean =>
+  activeVideoThumbDecoders > 0 ||
+  activePhotoThumbDecoders > 0 ||
+  videoThumbQueue.length > 0 ||
+  photoThumbQueue.length > 0;
+
 const getThumbPriorityWeight = (tier: ThumbPriorityTier): number => {
   if (tier === 'immediate') return 0;
   if (tier === 'visible') return 1;
