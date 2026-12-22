@@ -3,6 +3,11 @@ import type { SubtitleTrack } from "../subtitles/types";
 import { parseVtt } from "../subtitles/parsers";
 import type { YouTubeChapter, YouTubeVideoItem } from "../types";
 import {
+  registerYouTubeDiagnosticsProvider,
+  reportAdvancedDiagnostic,
+  reportDiagnostic,
+} from "../diagnostics";
+import {
   canonicalYouTubeThumbnailUrl,
   canonicalYouTubeVideoUrl,
   getYouTubeSettings,
@@ -12,6 +17,7 @@ import {
 import type {
   YouTubeBinaryStatus,
   YouTubeCacheStatusResult,
+  YouTubeDiagnosticsSnapshot,
   YouTubeFetchedSubtitleTrack,
   YouTubeMaxResolution,
   YouTubeResolvedStream,
@@ -22,6 +28,31 @@ const getTauriInvoke = async () => {
   const core = await import("@tauri-apps/api/core");
   return core.invoke;
 };
+
+let latestBackendDiagSnapshot: YouTubeDiagnosticsSnapshot | null = null;
+
+registerYouTubeDiagnosticsProvider(() => ({
+  backendSnapshot: latestBackendDiagSnapshot,
+  settings: getYouTubeSettings(),
+}));
+
+export function getCachedYouTubeBackendDiagnosticsSnapshot(): YouTubeDiagnosticsSnapshot | null {
+  return latestBackendDiagSnapshot;
+}
+
+export async function refreshYouTubeBackendDiagnosticsSnapshot(): Promise<YouTubeDiagnosticsSnapshot | null> {
+  if (!isTauriDesktop()) return latestBackendDiagSnapshot;
+  try {
+    const invoke = await getTauriInvoke();
+    const snap = await invoke<YouTubeDiagnosticsSnapshot>("yt_get_diagnostics_snapshot");
+    if (snap && snap.status) {
+      latestBackendDiagSnapshot = snap;
+    }
+    return latestBackendDiagSnapshot;
+  } catch {
+    return latestBackendDiagSnapshot;
+  }
+}
 
 const STREAM_CACHE_TTL_MS = 25 * 60 * 1000; // 25 minutes
 const resolvedStreamCache = new Map<string, YouTubeResolvedStream>();
@@ -87,7 +118,9 @@ export async function updateYouTubeBinary(): Promise<{ ok: boolean; message: str
   }
   try {
     const invoke = await getTauriInvoke();
-    return await invoke<{ ok: boolean; message: string; version?: string }>("yt_update_binary");
+    const res = await invoke<{ ok: boolean; message: string; version?: string }>("yt_update_binary");
+    void refreshYouTubeBackendDiagnosticsSnapshot();
+    return res;
   } catch (err: any) {
     return { ok: false, message: String(err?.message || err || "Update failed") };
   }
@@ -99,9 +132,11 @@ export async function installYouTubeBinary(): Promise<{ ok: boolean; message: st
   }
   try {
     const invoke = await getTauriInvoke();
-    return await invoke<{ ok: boolean; message: string; binaryPath?: string; version?: string }>(
+    const res = await invoke<{ ok: boolean; message: string; binaryPath?: string; version?: string }>(
       "yt_install_binary",
     );
+    void refreshYouTubeBackendDiagnosticsSnapshot();
+    return res;
   } catch (err: any) {
     return { ok: false, message: String(err?.message || err || "Install failed") };
   }
@@ -202,6 +237,12 @@ export async function resolveYouTubeStream(
   if (pending) return pending;
 
   const work = (async () => {
+    const startedAt = performance.now();
+    reportAdvancedDiagnostic(
+      "INFO",
+      "STREAM",
+      `[YT-RESOLVE-START] videoId=${videoId} maxRes=${maxRes}p forceRefresh=${Boolean(options?.forceRefresh)}`,
+    );
     try {
       const invoke = await getTauriInvoke();
       const res = await invoke<{
@@ -259,13 +300,23 @@ export async function resolveYouTubeStream(
         resolvedAt: Date.now(),
       };
       resolvedStreamCache.set(cacheKey, resolved);
+      const elapsedMs = Math.round(performance.now() - startedAt);
+      const okMsg = `[YT-RESOLVE-OK] videoId=${videoId} (${elapsedMs}ms) ${resolved.width || "?"}x${resolved.height || "?"}@${resolved.fps || "?"} mode=${resolved.audioProxyUrl ? "adaptive-dual" : "progressive"} mime=${resolved.mimeType || "?"}${resolved.audioMimeType ? ` audioMime=${resolved.audioMimeType}` : ""} proxy=${resolved.proxyUrl}${resolved.audioProxyUrl ? ` audioProxy=${resolved.audioProxyUrl}` : ""}`;
+      reportDiagnostic("SUCCESS", "STREAM", okMsg);
+      reportAdvancedDiagnostic("SUCCESS", "STREAM", okMsg);
+      void refreshYouTubeBackendDiagnosticsSnapshot();
       return resolved;
     } catch (err: any) {
+      const elapsedMs = Math.round(performance.now() - startedAt);
       const msg =
         typeof err === "string"
           ? err
           : String(err?.message || err || "Failed to resolve YouTube stream.");
+      const failMsg = `[YT-RESOLVE-FAIL] videoId=${videoId} (${elapsedMs}ms): ${msg}`;
       console.warn("[YouTube] Failed to resolve stream for", videoId, msg);
+      reportDiagnostic("ERROR", "STREAM", failMsg);
+      reportAdvancedDiagnostic("ERROR", "STREAM", failMsg);
+      void refreshYouTubeBackendDiagnosticsSnapshot();
       throw new Error(msg);
     } finally {
       inFlightStreamResolves.delete(cacheKey);
@@ -343,6 +394,7 @@ export async function cacheYouTubeVideoLocally(
     videoId,
     maxResolution: maxResolution || getYouTubeSettings().defaultMaxResolution,
   });
+  void refreshYouTubeBackendDiagnosticsSnapshot();
   return res;
 }
 

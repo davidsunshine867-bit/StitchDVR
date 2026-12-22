@@ -193,7 +193,9 @@ export interface PlayerPlaybackDiagnosticsSnapshot {
     muted?: boolean | null;
     volume?: number | null;
     srcProtocol?: string | null;
+    srcUrlSafe?: string | null;
     mediaErrorCode?: number | null;
+    mediaErrorMessage?: string | null;
     loop?: boolean | null;
     seeking?: boolean | null;
     ended?: boolean | null;
@@ -216,10 +218,50 @@ export interface PlayerPlaybackDiagnosticsSnapshot {
     muted?: boolean | null;
     volume?: number | null;
     srcProtocol?: string | null;
+    srcUrlSafe?: string | null;
     mediaErrorCode?: number | null;
+    mediaErrorMessage?: string | null;
     loop?: boolean | null;
     seeking?: boolean | null;
     ended?: boolean | null;
+  } | null;
+  youtubeState?: {
+    isYouTubeVideo: boolean;
+    youtubeVideoId: string | null;
+    resolving: boolean;
+    error: string | null;
+    companionAudioActive: boolean;
+    hasAttachedProxy: boolean;
+    hasAttachedAudioProxy: boolean;
+    hasCachedPath: boolean;
+  } | null;
+}
+
+export interface YouTubeDiagnosticsProviderPayload {
+  backendSnapshot: {
+    status: {
+      available: boolean;
+      binaryPath: string | null;
+      version: string | null;
+      proxyPort: number | null;
+      cacheDir: string | null;
+      error?: string | null;
+    };
+    activeProxyTargets: number;
+    totalProxyRequests: number;
+    recentEvents: Array<{
+      timestampMs: number;
+      stage: string;
+      videoId: string | null;
+      ok: boolean;
+      message: string;
+    }>;
+  } | null;
+  settings?: {
+    defaultMaxResolution: number;
+    preferCachedLocal: boolean;
+    autoPrefetchNext: boolean;
+    sponsorBlockEnabled: boolean;
   } | null;
 }
 
@@ -274,6 +316,7 @@ const recentClickBenchmarks: SlowClickRecord[] = [];
 
 let appInspectorProvider: (() => AppInspectorContext) | null = null;
 let playerPlaybackDiagProvider: (() => PlayerPlaybackDiagnosticsSnapshot) | null = null;
+let youtubeDiagProvider: (() => YouTubeDiagnosticsProviderPayload) | null = null;
 let interactionTracersInstalled = false;
 
 function formatClockTime(d: Date = new Date()): string {
@@ -297,6 +340,12 @@ export function registerPlayerPlaybackDiagnosticsProvider(
   provider: (() => PlayerPlaybackDiagnosticsSnapshot) | null,
 ): void {
   playerPlaybackDiagProvider = provider;
+}
+
+export function registerYouTubeDiagnosticsProvider(
+  provider: (() => YouTubeDiagnosticsProviderPayload) | null,
+): void {
+  youtubeDiagProvider = provider;
 }
 
 export function recordSubsystemActivity(subsystem: string, detail: string, durationMs?: number): void {
@@ -899,7 +948,11 @@ function formatRuntimeSnapshotSection(appContext?: AppInspectorContext): string 
       const dim = s.videoWidth && s.videoHeight ? `${s.videoWidth}x${s.videoHeight}` : "?x?";
       const proto = s.srcProtocol || "?";
       const corr = s.corruptedFrames ?? 0;
-      const err = s.mediaErrorCode ? `, err=${s.mediaErrorCode}` : "";
+      const err =
+        s.mediaErrorCode || s.mediaErrorMessage
+          ? `, err=${s.mediaErrorCode ?? "?"}${s.mediaErrorMessage ? `("${s.mediaErrorMessage}")` : ""}`
+          : "";
+      const urlInfo = s.srcUrlSafe ? `, url=${s.srcUrlSafe}` : "";
       const aud = s.muted !== undefined ? `, muted=${s.muted}, vol=${s.volume !== null && s.volume !== undefined ? s.volume.toFixed(2) : "?"}` : "";
       const flags = [
         s.loop ? "loop" : null,
@@ -909,7 +962,7 @@ function formatRuntimeSnapshotSection(appContext?: AppInspectorContext): string 
         .filter(Boolean)
         .join(",");
       const flagStr = flags ? `, flags=[${flags}]` : "";
-      return `${label}[id=${s.videoId || "none"}, ${dim}, src=${proto}, t=${s.currentTime?.toFixed(2) ?? "?"}/${s.duration?.toFixed(2) ?? "?"}s, paused=${s.paused}, ready=${s.readyState}, net=${s.networkState}${err}${flagStr}, bufAhead=${s.bufferedAheadSec?.toFixed(2) ?? "?"}s, ranges=${s.bufferedRanges || "none"}, frames=${s.totalFrames ?? "?"}/drop=${s.droppedFrames ?? "?"}/corrupt=${corr}, rate=${s.playbackRate ?? "?"}${aud}]`;
+      return `${label}[id=${s.videoId || "none"}, ${dim}, src=${proto}${urlInfo}, t=${s.currentTime?.toFixed(2) ?? "?"}/${s.duration?.toFixed(2) ?? "?"}s, paused=${s.paused}, ready=${s.readyState}, net=${s.networkState}${err}${flagStr}, bufAhead=${s.bufferedAheadSec?.toFixed(2) ?? "?"}s, ranges=${s.bufferedRanges || "none"}, frames=${s.totalFrames ?? "?"}/drop=${s.droppedFrames ?? "?"}/corrupt=${corr}, rate=${s.playbackRate ?? "?"}${aud}]`;
     };
     const vpStr = playerSnap.viewportSize
       ? `${Math.round(playerSnap.viewportSize.w)}x${Math.round(playerSnap.viewportSize.h)}@${playerSnap.viewportSize.dpr.toFixed(2)}${playerSnap.viewportSize.outerW && playerSnap.viewportSize.outerH ? ` (outer=${Math.round(playerSnap.viewportSize.outerW)}x${Math.round(playerSnap.viewportSize.outerH)})` : ""}`
@@ -922,6 +975,10 @@ function formatRuntimeSnapshotSection(appContext?: AppInspectorContext): string 
     if (playerSnap.loopContext) {
       const lc = playerSnap.loopContext;
       out += `  -> Loop / Playback Mode: repeatActive=${lc.isRepeatingActiveVideo}, nativeLoop=${lc.nativeLoopActive}, zoomPlaybackMode=${lc.zoomPlaybackMode}, forceContinuousPlay=${lc.forceContinuousPlay}, hasFlagTrim=${lc.hasFlagTrim}, nonStitched=${lc.isNonStitchedMode}, autoplayDelaySec=${lc.autoplayDelaySec}\n`;
+    }
+    if (playerSnap.youtubeState && playerSnap.youtubeState.isYouTubeVideo) {
+      const yt = playerSnap.youtubeState;
+      out += `  -> Active YouTube State: ytId=${yt.youtubeVideoId || "?"}, resolving=${yt.resolving}, companionAudio=${yt.companionAudioActive}, attachedProxy=${yt.hasAttachedProxy}, attachedAudioProxy=${yt.hasAttachedAudioProxy}, cachedLocal=${yt.hasCachedPath}, error=${yt.error ? `"${yt.error}"` : "none"}\n`;
     }
     out += `  -> Watchdog Counters: stalls=${playerSnap.stallCountSession}, recoveries=${playerSnap.stallRecoveryCountSession}, slowdowns=${playerSnap.slowdownCountSession ?? 0}, dropBursts=${playerSnap.dropBurstCountSession ?? 0}, earlyDroopWakeups=${playerSnap.earlyDroopWakeups ?? 0}, hardReloadsSuppressed=${playerSnap.hardReloadsSuppressed ?? 0}, hardReloadsExecuted=${playerSnap.hardReloadsExecuted ?? 0}\n`;
     if (playerSnap.displayEnv) {
@@ -1019,6 +1076,36 @@ function formatRuntimeSnapshotSection(appContext?: AppInspectorContext): string 
     out += `\n`;
   } catch {
     // ignore bookmark snapshot errors
+  }
+
+  try {
+    const ytDiag = youtubeDiagProvider ? youtubeDiagProvider() : null;
+    if (ytDiag && (ytDiag.backendSnapshot || ytDiag.settings)) {
+      out += `### YOUTUBE SIDECAR, RESOLVER & PROXY DIAGNOSTICS:\n`;
+      if (ytDiag.settings) {
+        out += `- Settings: defaultMaxResolution=${ytDiag.settings.defaultMaxResolution}p, preferCachedLocal=${ytDiag.settings.preferCachedLocal}, autoPrefetchNext=${ytDiag.settings.autoPrefetchNext}, sponsorBlockEnabled=${ytDiag.settings.sponsorBlockEnabled}\n`;
+      }
+      const bs = ytDiag.backendSnapshot;
+      if (bs) {
+        const st = bs.status;
+        out += `- yt-dlp Binary: available=${st.available}, version=${st.version || "unknown"}, path=${st.binaryPath || "none"}${st.error ? `, error="${st.error}"` : ""}\n`;
+        out += `- Local HTTP Range Proxy: port=${st.proxyPort ?? "unstarted"}, activeTargets=${bs.activeProxyTargets}, totalProxyRequests=${bs.totalProxyRequests}, cacheDir=${st.cacheDir || "unknown"}\n`;
+        if (bs.recentEvents.length > 0) {
+          out += `- Backend Stream & Proxy Trace (${bs.recentEvents.length} events, oldest -> newest):\n`;
+          bs.recentEvents.forEach((ev, idx) => {
+            const iso = ev.timestampMs ? new Date(ev.timestampMs).toISOString().slice(11, 23) : "?";
+            out += `  [${idx + 1}] [${iso}] [${ev.ok ? "OK" : "FAIL"}] [${ev.stage}] vid=${ev.videoId || "-"} | ${ev.message}\n`;
+          });
+        } else {
+          out += `- Backend Stream & Proxy Trace: (No YouTube resolve/proxy events recorded in backend yet)\n`;
+        }
+      } else {
+        out += `- Backend Snapshot: (Not yet fetched from Tauri backend)\n`;
+      }
+      out += `\n`;
+    }
+  } catch {
+    // ignore youtube snapshot formatting errors
   }
 
   out += `### RECENT INTERACTION LATENCY BENCHMARKS (Click -> Paint, latest ${recentClickBenchmarks.length}):\n`;

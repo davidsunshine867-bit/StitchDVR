@@ -6172,7 +6172,8 @@ pub fn run() {
       youtube::yt_resolve_stream,
       youtube::yt_fetch_subtitles_vtt,
       youtube::yt_cache_video_locally,
-      youtube::yt_check_cached_videos
+      youtube::yt_check_cached_videos,
+      youtube::yt_get_diagnostics_snapshot
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {

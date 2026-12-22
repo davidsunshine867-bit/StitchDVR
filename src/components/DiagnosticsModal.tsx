@@ -37,6 +37,7 @@ import {
   downloadDiagnosticFile,
   getFullSystemPerfSnapshot,
 } from "../diagnostics";
+import { refreshYouTubeBackendDiagnosticsSnapshot } from "../youtube/youtubeService";
 
 interface DiagnosticsModalProps {
   isOpen: boolean;
@@ -74,6 +75,7 @@ export default function DiagnosticsModal({
     };
 
     refreshData();
+    void refreshYouTubeBackendDiagnosticsSnapshot().then(() => refreshData());
 
     const handleDiagEvent = () => refreshData();
     const handleAdvEvent = () => refreshData();
@@ -137,6 +139,7 @@ export default function DiagnosticsModal({
   };
 
   const handleCopy = async () => {
+    await refreshYouTubeBackendDiagnosticsSnapshot();
     const success = await copyDiagnosticReportToClipboard(appContext);
     if (success) {
       setCopied(true);
@@ -144,7 +147,8 @@ export default function DiagnosticsModal({
     }
   };
 
-  const handleDownloadFile = () => {
+  const handleDownloadFile = async () => {
+    await refreshYouTubeBackendDiagnosticsSnapshot();
     downloadDiagnosticFile(appContext, isAdvanced);
   };
 
