@@ -555,6 +555,8 @@ export const ThumbnailPrioritization = {
   isScrubbing: false,
   isPlaying: false,
   isFullscreenPriorityActive: false,
+  albumViewThumbPriorityActive: false,
+  activeLoadedAlbumId: null as string | null,
   userPriorityIds: new Set<string>(),
   forceRenderAllActive: false,
   lastInteractedId: null as string | null,

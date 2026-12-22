@@ -12,6 +12,10 @@ export interface PersistedAlbumThumbRecord {
   sampledKeys: string[];
   /** Map from media/video id to thumbnail data URL (or YT thumbnail URL) for exact slot rendering */
   videoThumbs: Record<string, string>;
+  /** Permanently marks album thumbnailing/filmstrip as complete for the given directory/media signature */
+  complete?: boolean;
+  completeDirSig?: string;
+  completeTargetCount?: number;
   updatedAt: number;
 }
 
@@ -48,6 +52,9 @@ const sanitizeRecord = (albumId: string, raw: unknown): PersistedAlbumThumbRecor
             )
           )
         : {},
+    complete: Boolean(obj.complete),
+    completeDirSig: typeof obj.completeDirSig === 'string' ? obj.completeDirSig : undefined,
+    completeTargetCount: typeof obj.completeTargetCount === 'number' ? obj.completeTargetCount : undefined,
     updatedAt: typeof obj.updatedAt === 'number' ? obj.updatedAt : Date.now(),
   };
 };
@@ -161,11 +168,39 @@ export const appendAlbumPersistedThumb = (
     stripThumbs: nextStrip,
     sampledKeys: nextSampled,
     videoThumbs: nextVideoThumbs,
+    complete: existing.complete,
+    completeDirSig: existing.completeDirSig,
+    completeTargetCount: existing.completeTargetCount,
     updatedAt: Date.now(),
   };
   memoryCache.set(albumId, next);
   scheduleWrite(albumId);
   return next;
+};
+
+export const markAlbumThumbsComplete = (
+  albumId: string,
+  dirSig: string,
+  targetCount: number
+): PersistedAlbumThumbRecord => {
+  const existing = memoryCache.get(albumId) || createEmptyRecord(albumId);
+  const next: PersistedAlbumThumbRecord = {
+    ...existing,
+    complete: true,
+    completeDirSig: dirSig,
+    completeTargetCount: targetCount,
+    updatedAt: Date.now(),
+  };
+  memoryCache.set(albumId, next);
+  scheduleWrite(albumId, 300);
+  return next;
+};
+
+export const isAlbumThumbsComplete = (albumId: string, expectedDirSig: string): boolean => {
+  const rec = memoryCache.get(albumId);
+  if (!rec || !rec.complete) return false;
+  if (rec.completeDirSig && rec.completeDirSig !== expectedDirSig) return false;
+  return true;
 };
 
 /**
