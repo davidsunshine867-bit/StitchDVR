@@ -56,6 +56,7 @@ interface CalendarSidebarProps {
   onAddFolderToAlbums?: (handle: FileSystemDirectoryHandle) => void;
   onRemoveFolder?: (key: string) => void;
   activeAlbumName?: string;
+  onOpenScanDetails?: () => void;
   searchQuery?: string;
   onSearchQueryChange?: (query: string) => void;
   searchScope?: SearchScope;
@@ -102,6 +103,7 @@ export default function CalendarSidebar({
   onAddFolderToAlbums,
   onRemoveFolder,
   activeAlbumName,
+  onOpenScanDetails,
   searchQuery = "",
   onSearchQueryChange,
   searchScope,
@@ -1277,7 +1279,12 @@ export default function CalendarSidebar({
         <div className="flex items-center justify-between min-w-0">
           <div data-font-group="sidebar_album_title" className="flex items-center gap-1.5 text-base font-bold text-zinc-100 truncate font-group-hover-highlight min-w-0">
             <Database className="w-4 h-4 text-blue-400 shrink-0" />
-            <span className="truncate">Album: {activeAlbumName || "Car DVR"}</span>
+            <span
+              className={`truncate ${onOpenScanDetails ? "cursor-pointer" : ""}`}
+              onClick={onOpenScanDetails}
+            >
+              Album: {activeAlbumName || "Car DVR"}
+            </span>
           </div>
         </div>
 

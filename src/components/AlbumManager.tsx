@@ -21,7 +21,9 @@ import {
   deleteAlbumThumbRecord,
   flushAllPendingAlbumThumbWrites,
   getCachedAlbumThumbRecord,
+  isAlbumThumbsComplete,
   loadAllAlbumThumbRecords,
+  markAlbumThumbsComplete,
   setAlbumPersistedCover,
 } from '../albumThumbStore';
 import { useContextMenu } from '../context/ContextMenuContext';
@@ -56,6 +58,7 @@ interface AlbumManagerProps {
   showFlagManager?: boolean;
   onGoToFlag?: (flag: Flag) => void;
   isActive?: boolean;
+  activeAlbumId?: string | null;
   onPlayYouTubeNow?: (video: VideoFile) => void;
 }
 
@@ -226,6 +229,7 @@ export default function AlbumManager({
   showFlagManager = false,
   onGoToFlag,
   isActive: isViewActive = true,
+  activeAlbumId = null,
   onPlayYouTubeNow,
 }: AlbumManagerProps) {
   const { displayVersion: appDisplayVersion } = useAppVersion();
@@ -381,7 +385,7 @@ export default function AlbumManager({
   });
   const [idleScanStatus, setIdleScanStatus] = useState<{
     state: 'idle' | 'working' | 'paused_interaction' | 'paused_user' | 'done';
-    tier?: 'hover' | 'visible' | 'offscreen';
+    tier?: 'loaded' | 'hover' | 'visible' | 'offscreen';
     albumId?: string;
     albumName?: string;
     action?: 'scan' | 'thumbs';
@@ -389,13 +393,15 @@ export default function AlbumManager({
   const [hoveredAlbumIdUi, setHoveredAlbumIdUi] = useState<string | null>(null);
   const visibleAlbumIdsRef = useRef<Set<string>>(new Set());
   const hoveredAlbumIdRef = useRef<string | null>(null);
+  const activeAlbumIdPropRef = useRef<string | null>(activeAlbumId);
+  activeAlbumIdPropRef.current = activeAlbumId;
   const interactionPauseUntilRef = useRef<number>(0);
   const albumScanCooldownRef = useRef<Map<string, number>>(new Map());
   const albumThumbCooldownRef = useRef<Map<string, number>>(new Map());
   const albumScannedDirSigRef = useRef<Map<string, string>>(new Map());
   const currentSliceRef = useRef<{
     albumId: string;
-    tier: 'hover' | 'visible' | 'offscreen';
+    tier: 'loaded' | 'hover' | 'visible' | 'offscreen';
     startedAt: number;
     budgetMs: number;
   } | null>(null);
@@ -1206,6 +1212,10 @@ export default function AlbumManager({
     const albumNeedsThumbs = (album: Album, nowMs: number): boolean => {
       const cd = albumThumbCooldownRef.current.get(album.id) || 0;
       if (nowMs < cd) return false;
+      const sig = getDirSignature(album);
+      // Fast persistent completion check (survives close/open/updates!)
+      if (isAlbumThumbsComplete(album.id, sig)) return false;
+
       const rec = getCachedAlbumThumbRecord(album.id);
       const stripCount = rec?.stripThumbs.length || 0;
       const hasCover = Boolean(
@@ -1217,12 +1227,22 @@ export default function AlbumManager({
       if (isYouTubeAlbum(album)) {
         const ytThumbCount = (album.videos || []).filter((v) => Boolean(v.thumbnailUrl)).length;
         if (ytThumbCount === 0) return false;
-        return !hasCover || stripCount < Math.min(MAX_ALBUM_STRIP_THUMBS, ytThumbCount);
+        const target = Math.min(MAX_ALBUM_STRIP_THUMBS, ytThumbCount);
+        if (hasCover && stripCount >= target) {
+          markAlbumThumbsComplete(album.id, sig, target);
+          return false;
+        }
+        return true;
       }
 
       const vids = getAlbumVideosRef.current(album);
       if (vids.length === 0) return false;
-      return !hasCover || stripCount < Math.min(MAX_ALBUM_STRIP_THUMBS, vids.length);
+      const target = Math.min(MAX_ALBUM_STRIP_THUMBS, vids.length);
+      if (hasCover && stripCount >= target) {
+        markAlbumThumbsComplete(album.id, sig, target);
+        return false;
+      }
+      return true;
     };
 
     const pickRandomItem = <T,>(arr: T[]): T | null => {
@@ -1234,7 +1254,6 @@ export default function AlbumManager({
       if (idleScanPausedRef.current) return { paused: true, reason: 'paused_user' };
       if (isAnyAlbumModalBusyRef.current) return { paused: true, reason: 'paused_interaction' };
       if (ThumbnailPrioritization.isPlaying) return { paused: true, reason: 'paused_interaction' };
-      if (isThumbDecoderBusy()) return { paused: true, reason: 'paused_interaction' };
       if (performance.now() < interactionPauseUntilRef.current) return { paused: true, reason: 'paused_interaction' };
       return { paused: false };
     };
@@ -1357,6 +1376,10 @@ export default function AlbumManager({
         if (updated.coverThumb) {
           setAlbumCoverCache((prev) => (prev[album.id] ? prev : { ...prev, [album.id]: updated.coverThumb! }));
         }
+        const ytTarget = Math.min(MAX_ALBUM_STRIP_THUMBS, ytItems.length);
+        if (updated.coverThumb && updated.stripThumbs.length >= ytTarget) {
+          markAlbumThumbsComplete(album.id, getDirSignature(album), ytTarget);
+        }
         return true;
       }
 
@@ -1378,12 +1401,19 @@ export default function AlbumManager({
       try {
         const f = target.file as unknown as File;
         let thumb: string | null = null;
+        // Prioritize album thumbnails ahead of background player work while in Album view
+        const thumbTier =
+          activeAlbumIdPropRef.current === album.id ||
+          hoveredAlbumIdRef.current === album.id ||
+          visibleAlbumIdsRef.current.has(album.id)
+            ? 'visible'
+            : 'background';
         if (isPhoto(f)) {
-          thumb = await generateThumb(f, 2, undefined, 'background');
+          thumb = await generateThumb(f, 2, undefined, thumbTier);
         } else {
           const dur = target.duration || 3;
           const seekTime = dur > 2 ? dur * 0.08 + Math.random() * (dur * 0.84) : Math.max(0.1, dur * 0.5);
-          thumb = await generateThumb(f, 2, seekTime, 'background');
+          thumb = await generateThumb(f, 2, seekTime, thumbTier);
         }
         if (cancelled) return false;
         if (thumb && thumb.startsWith('data:')) {
@@ -1395,6 +1425,10 @@ export default function AlbumManager({
           setAlbumVideoThumbCache((prev) => ({ ...prev, [album.id]: updated.videoThumbs }));
           if (updated.coverThumb) {
             setAlbumCoverCache((prev) => (prev[album.id] ? prev : { ...prev, [album.id]: updated.coverThumb! }));
+          }
+          const localTarget = Math.min(MAX_ALBUM_STRIP_THUMBS, vids.length);
+          if (updated.coverThumb && updated.stripThumbs.length >= localTarget) {
+            markAlbumThumbsComplete(album.id, getDirSignature(album), localTarget);
           }
           return true;
         }
@@ -1411,6 +1445,10 @@ export default function AlbumManager({
 
       const gate = shouldPauseNow();
       if (gate.paused) {
+        // Release player background thumbnailing if the user manually paused album sync
+        if (gate.reason === 'paused_user') {
+          ThumbnailPrioritization.albumViewThumbPriorityActive = false;
+        }
         setIdleScanStatus((prev) =>
           prev.state === gate.reason ? prev : { state: gate.reason || 'paused_interaction' }
         );
@@ -1422,14 +1460,32 @@ export default function AlbumManager({
       const allAlbums = albumsRef.current;
       const visibleIds = visibleAlbumIdsRef.current;
       const hoveredId = hoveredAlbumIdRef.current;
+      const loadedId = activeAlbumIdPropRef.current || ThumbnailPrioritization.activeLoadedAlbumId;
 
       const hasWork = (a: Album) => albumNeedsScan(a, nowMs) || albumNeedsThumbs(a, nowMs);
+      const anyAlbumNeedsThumbs = allAlbums.some((a) => albumNeedsThumbs(a, nowMs));
 
-      // 1) Hovered album gets highest focus!
+      // Keep player background thumbnailing deferred while album thumbnails/filmstrips still need work!
+      ThumbnailPrioritization.albumViewThumbPriorityActive = anyAlbumNeedsThumbs;
+
+      // Priority order when user is on Album view:
+      // 1) Currently loaded album (finish its persistent thumbnails & filmstrip first)
+      // 2) Hovered album (album user is mousing over)
+      // 3) Visible in-view albums (randomized 5s slices)
+      // 4) Non-visible off-screen albums (randomized 10s slices)
+      // 5) Once ALL albums are complete, albumViewThumbPriorityActive drops to false and player background thumbnailing resumes!
       let targetAlbum: Album | undefined;
-      let targetTier: 'hover' | 'visible' | 'offscreen' = 'visible';
+      let targetTier: 'loaded' | 'hover' | 'visible' | 'offscreen' = 'visible';
 
-      if (hoveredId) {
+      if (loadedId) {
+        const loadedAlb = allAlbums.find((a) => a.id === loadedId && hasWork(a));
+        if (loadedAlb) {
+          targetAlbum = loadedAlb;
+          targetTier = 'loaded';
+        }
+      }
+
+      if (!targetAlbum && hoveredId) {
         const hoveredAlb = allAlbums.find((a) => a.id === hoveredId && hasWork(a));
         if (hoveredAlb) {
           targetAlbum = hoveredAlb;
@@ -1437,14 +1493,13 @@ export default function AlbumManager({
         }
       }
 
-      // 2) Continue active time slice if still valid and not preempted by hover
+      // Continue active time slice if still valid and not preempted by higher tier
       if (!targetAlbum && currentSliceRef.current) {
         const slice = currentSliceRef.current;
         const elapsed = nowMs - slice.startedAt;
         if (elapsed < slice.budgetMs) {
           const sliceAlbum = allAlbums.find((a) => a.id === slice.albumId && hasWork(a));
           const isStillVisible = sliceAlbum ? visibleIds.has(sliceAlbum.id) : false;
-          // If we're on an offscreen album but a visible album now needs work, preempt immediately!
           const anyVisibleNeedsWork =
             slice.tier === 'offscreen' && allAlbums.some((a) => visibleIds.has(a.id) && hasWork(a));
           if (sliceAlbum && !anyVisibleNeedsWork && (slice.tier !== 'visible' || isStillVisible)) {
@@ -1454,14 +1509,13 @@ export default function AlbumManager({
         }
       }
 
-      // 3) Pick next album randomly: visible first (5s), then offscreen (10s)
+      // Pick next album randomly: visible first (5s), then off-screen (10s)
       if (!targetAlbum) {
         const visibleCandidates = allAlbums.filter((a) => visibleIds.has(a.id) && hasWork(a));
         if (visibleCandidates.length > 0) {
           targetAlbum = pickRandomItem(visibleCandidates) || undefined;
           targetTier = 'visible';
         } else {
-          // Prefer currently filtered list first, then any album
           const offscreenFiltered = filteredAlbumsRef.current.filter((a) => !visibleIds.has(a.id) && hasWork(a));
           const offscreenCandidates =
             offscreenFiltered.length > 0
@@ -1492,16 +1546,23 @@ export default function AlbumManager({
       }
 
       if (!targetAlbum) {
+        // All albums complete (or inaccessible on cooldown) — let player background thumbnailing resume!
+        ThumbnailPrioritization.albumViewThumbPriorityActive = false;
         setIdleScanStatus((prev) => (prev.state === 'done' ? prev : { state: 'done' }));
         scheduleNext(2000);
         return;
       }
 
-      // Prioritize generating thumbnails first for hovered album so the user gets instant visual payoff,
-      // and run directory scan stats during the slice as well.
+      // Avoid piling up excessive decoder work if something else is already decoding
+      if (isThumbDecoderBusy() && targetTier === 'offscreen') {
+        scheduleNext(280);
+        return;
+      }
+
+      // Prioritize thumbnails first for loaded/hovered albums so filmstrips finish quickly
       const needsScan = albumNeedsScan(targetAlbum, nowMs);
       const needsThumbs = albumNeedsThumbs(targetAlbum, nowMs);
-      const doThumbFirst = needsThumbs && (targetTier === 'hover' || !needsScan);
+      const doThumbFirst = needsThumbs && (targetTier === 'loaded' || targetTier === 'hover' || !needsScan);
 
       setIdleScanStatus({
         state: 'working',
@@ -1517,14 +1578,19 @@ export default function AlbumManager({
         await runScanForAlbum(targetAlbum);
       }
 
-      // Re-check slice budget & yield smoothly so UI stays at 100% speed
-      scheduleNext(targetTier === 'hover' ? 140 : targetTier === 'visible' ? 220 : 320);
+      // Yield cleanly so UI remains instantaneously responsive
+      scheduleNext(targetTier === 'loaded' || targetTier === 'hover' ? 120 : targetTier === 'visible' ? 200 : 300);
     };
 
-    scheduleNext(450);
+    // Immediately assert priority on entering Album view until first tick checks persistent completion
+    if (!idleScanPausedRef.current) {
+      ThumbnailPrioritization.albumViewThumbPriorityActive = true;
+    }
+    scheduleNext(250);
 
     return () => {
       cancelled = true;
+      ThumbnailPrioritization.albumViewThumbPriorityActive = false;
       if (timerId) clearTimeout(timerId);
       if (idleCallbackId !== null && typeof (window as any).cancelIdleCallback === 'function') {
         (window as any).cancelIdleCallback(idleCallbackId);
@@ -2547,11 +2613,13 @@ export default function AlbumManager({
                   const isUserPaused = idleScanStatus.state === 'paused_user' || idleScanPaused;
                   const isInteractionPaused = idleScanStatus.state === 'paused_interaction';
                   const tierLabel =
-                    idleScanStatus.tier === 'hover'
+                    idleScanStatus.tier === 'loaded'
+                      ? 'Loaded'
+                      : idleScanStatus.tier === 'hover'
                       ? 'Focus'
                       : idleScanStatus.tier === 'visible'
                       ? 'Visible'
-                      : 'Queued';
+                      : 'Off-screen';
                   return (
                     <button
                       type="button"
@@ -2568,7 +2636,7 @@ export default function AlbumManager({
                       title={
                         isUserPaused
                           ? 'Background album indexing & random thumbnail caching is paused. Click to resume.'
-                          : `Low-priority idle indexer (${scannedCount}/${albums.length} albums scanned). Hovered & visible albums get 5s slices; off-screen albums get 10s slices. Thumbnails are saved permanently until you delete an album. Click to pause.`
+                          : `Album thumbnail priority: Loaded album → Hovered → Visible (5s) → Off-screen (10s), then remaining Player thumbnails. Saved permanently across restarts and updates (${scannedCount}/${albums.length} scanned). Click to pause.`
                       }
                     >
                       {isUserPaused ? (
@@ -2585,6 +2653,8 @@ export default function AlbumManager({
                           ? `${tierLabel}: ${idleScanStatus.albumName}`
                           : isInteractionPaused
                           ? `Paused (${scannedCount}/${albums.length})`
+                          : idleScanStatus.state === 'done'
+                          ? `All Ready (${scannedCount}/${albums.length})`
                           : `Indexed ${scannedCount}/${albums.length}`}
                       </span>
                     </button>

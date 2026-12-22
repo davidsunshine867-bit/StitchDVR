@@ -1366,6 +1366,7 @@ export default function App() {
   useEffect(() => {
     activeAlbumIdRef.current = activeAlbum?.id || null;
     activeAlbumNameRef.current = activeAlbum?.name || "None";
+    ThumbnailPrioritization.activeLoadedAlbumId = activeAlbum?.id || null;
   }, [activeAlbum]);
 
   // Keep activeAlbum synchronized when Stitch / Photos / Videos toggles change in AlbumManager
@@ -2366,9 +2367,15 @@ export default function App() {
         continue;
       }
 
-      // Priority 1: Pause background work during scrubbing, active UI interaction, or while inspecting Settings/Diagnostics/Terminal
-      if (isUiBusy() || ThumbnailPrioritization.isScrubbing || viewModeRef.current === "settings") {
-        await new Promise((r) => setTimeout(r, viewModeRef.current === "settings" ? 450 : 220));
+      // Priority 1: Pause background work during scrubbing, active UI interaction, while inspecting Settings/Diagnostics/Terminal,
+      // or while the user is in Album view and persistent album thumbnails/filmstrips are still finishing.
+      if (
+        isUiBusy() ||
+        ThumbnailPrioritization.isScrubbing ||
+        viewModeRef.current === "settings" ||
+        (viewModeRef.current === "albums" && ThumbnailPrioritization.albumViewThumbPriorityActive)
+      ) {
+        await new Promise((r) => setTimeout(r, viewModeRef.current === "settings" ? 450 : 350));
         continue;
       }
 
@@ -2419,7 +2426,14 @@ export default function App() {
       }
 
       // Flush deferred duration/gps state updates once playback & UI/mouse are settled (>= 500ms idle)
-      if (!isPlayerPlaying && !userMovingOrHovering && !isUiBusy() && viewModeRef.current !== "settings" && hasDeferredVideoStateFlush) {
+      if (
+        !isPlayerPlaying &&
+        !userMovingOrHovering &&
+        !isUiBusy() &&
+        viewModeRef.current !== "settings" &&
+        !(viewModeRef.current === "albums" && ThumbnailPrioritization.albumViewThumbPriorityActive) &&
+        hasDeferredVideoStateFlush
+      ) {
         const curLen = videosRef.current.length;
         const minFlushGapMs = curLen > 5000 ? 20000 : 2500;
         if (Date.now() - lastVideoStateUpdateTime >= minFlushGapMs) {
@@ -3245,7 +3259,8 @@ export default function App() {
           ThumbnailPrioritization.isPlaying ||
           isUiBusy() ||
           isMouseMoving() ||
-          viewModeRef.current === "settings"
+          viewModeRef.current === "settings" ||
+          (viewModeRef.current === "albums" && ThumbnailPrioritization.albumViewThumbPriorityActive)
         ) {
           hasDeferredVideoStateFlush = true;
         } else if (nowFlush - lastVideoStateUpdateTime > flushIntervalMs) {
@@ -5881,6 +5896,7 @@ export default function App() {
   useEffect(() => {
     isScanningDirsRef.current = isScanningDirs;
     if (isScanningDirs && !isScanningDirsMinimized) {
+      setSuppressScanAutoClose(false);
       if (albumLoadOpenedAtRef.current === 0) {
         albumLoadOpenedAtRef.current = Date.now();
       }
@@ -6025,6 +6041,8 @@ export default function App() {
   const [scanCompletionEstimate, setScanCompletionEstimate] = useState("");
   const [scanningStatusText, setScanningStatusText] = useState("");
 
+  const [suppressScanAutoClose, setSuppressScanAutoClose] = useState(false);
+
   const [autoCloseLoading, setAutoCloseLoading] = useState(() => {
     return safeLocalStorage.getItem("stitch_dvr_auto_close_loading") === "true";
   });
@@ -6034,7 +6052,7 @@ export default function App() {
   }, [autoCloseLoading]);
 
   useEffect(() => {
-    if (!isGeekMetricsOpen || scanProgressPercent < 100 || !autoCloseLoading || isScanningDirsMinimized) {
+    if (!isGeekMetricsOpen || scanProgressPercent < 100 || !autoCloseLoading || isScanningDirsMinimized || suppressScanAutoClose) {
       return;
     }
     const openedAt = albumLoadOpenedAtRef.current || Date.now();
@@ -6046,7 +6064,30 @@ export default function App() {
       setIsScanningDirsMinimized(false);
     }, remaining);
     return () => clearTimeout(timer);
-  }, [isGeekMetricsOpen, scanProgressPercent, autoCloseLoading, isScanningDirsMinimized]);
+  }, [isGeekMetricsOpen, scanProgressPercent, autoCloseLoading, isScanningDirsMinimized, suppressScanAutoClose]);
+
+  const handleOpenScanDetails = useCallback(() => {
+    if (!activeAlbum) return;
+    setSuppressScanAutoClose(true);
+    if (!isScanningDirs && scanProgressPercent === 0 && activeAlbum.scanStats) {
+      const s = activeAlbum.scanStats;
+      if (s.totalFolders !== undefined) {
+        setScannedFoldersCount(s.totalFolders);
+        setTotalFoldersCount(s.totalFolders);
+      }
+      if (s.totalFiles !== undefined) setScannedFilesCount(s.totalFiles);
+      if (s.totalVideos !== undefined) setScannedVideosCount(s.totalVideos);
+      if (s.totalPhotos !== undefined) setScannedPhotosCount(s.totalPhotos);
+      if (scannedBytesCount === 0 && videosRef.current.length > 0) {
+        const totalBytes = videosRef.current.reduce((acc, v) => acc + (v.size || 0), 0);
+        setScannedBytesCount(totalBytes);
+      }
+      setScanProgressPercent(100);
+      setScanCompletionEstimate("Completion: 0s");
+      setScanningStatusText("Scan complete");
+    }
+    setIsGeekMetricsOpen(true);
+  }, [activeAlbum, isScanningDirs, scanProgressPercent, scannedBytesCount]);
 
   const [showInitialConstruction, setShowInitialConstruction] = useState(false);
   const showInitialConstructionRef = useRef(false);
@@ -8462,6 +8503,7 @@ export default function App() {
             videos={unfilteredActiveVideos}
             activeViewMode={viewMode}
             activeAlbumName={activeAlbum?.name}
+            onOpenScanDetails={activeAlbum ? handleOpenScanDetails : undefined}
             searchQuery={searchQuery}
             onSearchQueryChange={handleSearchQueryChange}
             searchScope={searchScope}
@@ -9071,6 +9113,7 @@ export default function App() {
                 <Profiler id="AlbumManager" onRender={onReactProfileRender}>
                   <AlbumManager
                     isActive={viewMode === "albums"}
+                    activeAlbumId={activeAlbum?.id || null}
                     albums={albums}
                     setAlbums={setAlbums}
                     videos={videos}
@@ -10554,6 +10597,7 @@ export default function App() {
           setIsGeekMetricsOpen(false);
           setIsScanningDirs(false);
           setIsScanningDirsMinimized(false);
+          setSuppressScanAutoClose(false);
         }}
         onMinimizeScan={handleAttemptMinimizeScan}
         onCancelScan={scanProgressPercent < 100 ? handleCancelAlbumScan : undefined}
