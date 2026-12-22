@@ -71,3 +71,18 @@ export interface YouTubeCacheStatusResult {
   localPath: string | null;
   sizeBytes: number;
 }
+
+export interface YouTubeBackendDiagEvent {
+  timestampMs: number;
+  stage: string;
+  videoId: string | null;
+  ok: boolean;
+  message: string;
+}
+
+export interface YouTubeDiagnosticsSnapshot {
+  status: YouTubeBinaryStatus;
+  activeProxyTargets: number;
+  totalProxyRequests: number;
+  recentEvents: YouTubeBackendDiagEvent[];
+}

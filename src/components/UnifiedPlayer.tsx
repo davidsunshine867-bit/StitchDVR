@@ -176,6 +176,7 @@ import {
   prefetchYouTubeStream,
   fetchYouTubeSubtitlesAsTracks,
   cacheYouTubeVideoLocally,
+  refreshYouTubeBackendDiagnosticsSnapshot,
 } from "../youtube/youtubeService";
 import {
   getYouTubeSettings,
@@ -2345,6 +2346,16 @@ export default function UnifiedPlayer({
   // Native YouTube Stream / Chapters / SponsorBlock State
   const [ytStreamResolving, setYtStreamResolving] = useState(false);
   const [ytStreamError, setYtStreamError] = useState<string | null>(null);
+  const ytStreamResolvingRef = useRef(false);
+  const ytStreamErrorRef = useRef<string | null>(null);
+  const setYtResolvingSynced = useCallback((val: boolean) => {
+    ytStreamResolvingRef.current = val;
+    setYtStreamResolving(val);
+  }, []);
+  const setYtErrorSynced = useCallback((val: string | null) => {
+    ytStreamErrorRef.current = val;
+    setYtStreamError(val);
+  }, []);
   const [ytChapters, setYtChapters] = useState<YouTubeChapter[]>([]);
   const [ytSponsorSegments, setYtSponsorSegments] = useState<SponsorBlockSegment[]>([]);
   const [ytIsCachingLocal, setYtIsCachingLocal] = useState(false);
@@ -2623,10 +2634,20 @@ export default function UnifiedPlayer({
 
     if (activeVideo.isYouTube && activeVideo.youtubeVideoId) {
       const vidId = activeVideo.youtubeVideoId;
+      const errCode = el?.error?.code ?? null;
+      const errMsg = el?.error?.message || "";
+      const rawSrc = el?.currentSrc || el?.src || "";
+      const detailLog = `[YT-VIDEO-ERROR] videoRef${index} ytId=${vidId} code=${errCode ?? "?"} msg="${errMsg || "none"}" net=${el?.networkState ?? "?"} ready=${el?.readyState ?? "?"} corsFallback=${Boolean(el?.dataset.corsFallback)} refreshedOnce=${Boolean(el?.dataset.ytRefreshedOnce)} src=${rawSrc || "empty"}`;
+      reportDiagnostic("ERROR", "STREAM", detailLog);
+      reportAdvancedDiagnostic("ERROR", "STREAM", detailLog);
+      void refreshYouTubeBackendDiagnosticsSnapshot();
+
       if (el && !el.dataset.ytRefreshedOnce) {
         el.dataset.ytRefreshedOnce = "1";
-        setYtStreamError(null);
-        setYtStreamResolving(true);
+        delete (activeVideo.file as any).__youtubeProxyUrl;
+        delete (activeVideo.file as any).__youtubeAudioProxyUrl;
+        setYtErrorSynced(null);
+        setYtResolvingSynced(true);
         void resolveYouTubeStream(vidId, { forceRefresh: true })
           .then((fresh) => {
             if (!fresh || currentVideoIdRef.current !== activeVideo.id) return;
@@ -2638,22 +2659,24 @@ export default function UnifiedPlayer({
             el.src = fresh.proxyUrl;
             el.muted = Boolean(fresh.audioProxyUrl) || volumeRef.current === 0;
             el.load();
-            setYtStreamResolving(false);
+            setYtResolvingSynced(false);
           })
           .catch((err: any) => {
-            setYtStreamResolving(false);
-            setYtStreamError(
+            setYtResolvingSynced(false);
+            setYtErrorSynced(
               err?.message ||
                 "YouTube stream expired or failed to decode. Click Retry or check yt-dlp in Settings.",
             );
           });
         return;
       }
-      setYtStreamResolving(false);
-      setYtStreamError(
-        el?.error?.message
-          ? `YouTube playback error: ${el.error.message}`
-          : "Unable to play YouTube stream. Check yt-dlp in Settings → YouTube.",
+      delete (activeVideo.file as any).__youtubeProxyUrl;
+      delete (activeVideo.file as any).__youtubeAudioProxyUrl;
+      setYtResolvingSynced(false);
+      setYtErrorSynced(
+        errMsg
+          ? `YouTube playback error (code ${errCode ?? "?"}): ${errMsg}`
+          : `Unable to play YouTube stream (media error code ${errCode ?? "?"}). Check Diagnostics or yt-dlp in Settings → YouTube.`,
       );
       return;
     }
@@ -9291,15 +9314,21 @@ export default function UnifiedPlayer({
             const el1 = videoRef1.current;
             const el2 = videoRef2.current;
             const preloadedEl =
-              el1?.dataset.videoId === activeVideo.id && el1.src
+              el1?.dataset.videoId === activeVideo.id && el1.src && !el1.error
                 ? el1
-                : el2?.dataset.videoId === activeVideo.id && el2.src
+                : el2?.dataset.videoId === activeVideo.id && el2.src && !el2.error
                 ? el2
                 : null;
 
             if (preloadedEl) {
               // Next clip was already pre-buffered in the inactive <video> element — swap immediately without reloading!
               const targetIdx = preloadedEl === el1 ? 1 : 2;
+              const attachedYtAudio = activeVideo.isYouTube
+                ? ((activeVideo.file as any)?.__youtubeAudioProxyUrl as string | undefined) || null
+                : null;
+              if (activeVideo.isYouTube) {
+                setExtractedAudioUrl(attachedYtAudio);
+              }
               setMissingFileError(null);
               if (targetIdx !== activeVideoIndex) {
                 activeVideoIndexRef.current = targetIdx;
@@ -9310,7 +9339,7 @@ export default function UnifiedPlayer({
                   oldEl.muted = true;
                 }
               }
-              preloadedEl.muted = volume === 0;
+              preloadedEl.muted = Boolean(attachedYtAudio) || volume === 0;
               preloadedEl.volume = volume;
               preloadedEl.playbackRate = playbackRate;
               if (isPlayingRef.current && preloadedEl.readyState >= 2 && preloadedEl.paused) {
@@ -9321,7 +9350,17 @@ export default function UnifiedPlayer({
               const newUrl = createPlayableMediaUrl(activeVideo.file);
               if (!newUrl) {
                 if (activeVideo.isYouTube) {
-                  // Stream URL will be resolved asynchronously by the YouTube resolver effect below
+                  // Clear any previous clip's stale/errored <video> source so it cannot trigger false err=4 skips while resolving
+                  for (const staleEl of [el1, el2]) {
+                    if (staleEl && (staleEl.dataset.videoId !== activeVideo.id || staleEl.error)) {
+                      staleEl.pause();
+                      staleEl.removeAttribute("src");
+                      delete staleEl.dataset.videoId;
+                      delete staleEl.dataset.corsFallback;
+                      staleEl.load();
+                    }
+                  }
+                  setExtractedAudioUrl(null);
                   setMissingFileError(null);
                   return;
                 }
@@ -9438,8 +9477,8 @@ export default function UnifiedPlayer({
     setYtChapterMenuOpen(false);
 
     if (!isActive || !activeVideo || !activeVideo.isYouTube || !activeVideo.youtubeVideoId) {
-      setYtStreamResolving(false);
-      setYtStreamError(null);
+      setYtResolvingSynced(false);
+      setYtErrorSynced(null);
       setYtChapters([]);
       setYtSponsorSegments([]);
       return;
@@ -9453,7 +9492,7 @@ export default function UnifiedPlayer({
       (targetVideo as any)?.flagId !== undefined ||
       (targetVideo as any)?.flagStartOffsetSec !== undefined;
 
-    setYtStreamError(null);
+    setYtErrorSynced(null);
     setYtChapters(targetVideo.youtubeChapters || []);
     setYtSponsorSegments([]);
 
@@ -9517,7 +9556,7 @@ export default function UnifiedPlayer({
     );
 
     if (useCachedLocal) {
-      setYtStreamResolving(false);
+      setYtResolvingSynced(false);
       const activeEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
       if (activeEl) applyResumeIfNeeded(activeEl);
       return () => {
@@ -9525,20 +9564,25 @@ export default function UnifiedPlayer({
       };
     }
 
+    const el1 = videoRef1.current;
+    const el2 = videoRef2.current;
+    const matchingEl =
+      el1?.dataset.videoId === targetVideo.id && el1.src && !el1.error
+        ? el1
+        : el2?.dataset.videoId === targetVideo.id && el2.src && !el2.error
+          ? el2
+          : null;
+    const hadElementErrorForItem = Boolean(
+      (el1?.dataset.videoId === targetVideo.id && el1.error) ||
+        (el2?.dataset.videoId === targetVideo.id && el2.error),
+    );
+
     const alreadyAttachedProxy = (targetVideo.file as any)?.__youtubeProxyUrl as string | undefined;
     const alreadyAttachedAudioProxy =
       ((targetVideo.file as any)?.__youtubeAudioProxyUrl as string | undefined) || null;
-    if (alreadyAttachedProxy && ytRetryNonce === 0) {
-      setYtStreamResolving(false);
+    if (alreadyAttachedProxy && ytRetryNonce === 0 && !hadElementErrorForItem) {
+      setYtResolvingSynced(false);
       setExtractedAudioUrl(alreadyAttachedAudioProxy);
-      const el1 = videoRef1.current;
-      const el2 = videoRef2.current;
-      const matchingEl =
-        el1?.dataset.videoId === targetVideo.id && el1.src
-          ? el1
-          : el2?.dataset.videoId === targetVideo.id && el2.src
-            ? el2
-            : null;
       if (matchingEl) {
         applyResumeIfNeeded(matchingEl);
         return () => {
@@ -9547,13 +9591,18 @@ export default function UnifiedPlayer({
       }
     }
 
-    setYtStreamResolving(true);
-    void resolveYouTubeStream(ytId, { forceRefresh: ytRetryNonce > 0 })
+    if (hadElementErrorForItem || ytRetryNonce > 0) {
+      delete (targetVideo.file as any).__youtubeProxyUrl;
+      delete (targetVideo.file as any).__youtubeAudioProxyUrl;
+    }
+
+    setYtResolvingSynced(true);
+    void resolveYouTubeStream(ytId, { forceRefresh: ytRetryNonce > 0 || hadElementErrorForItem })
       .then((resolved) => {
         if (cancelled || currentVideoIdRef.current !== targetVideo.id) return;
-        setYtStreamResolving(false);
+        setYtResolvingSynced(false);
         if (!resolved?.proxyUrl) {
-          setYtStreamError("Unable to resolve YouTube stream.");
+          setYtErrorSynced("Unable to resolve YouTube stream.");
           return;
         }
 
@@ -9606,8 +9655,8 @@ export default function UnifiedPlayer({
       })
       .catch((err: any) => {
         if (cancelled) return;
-        setYtStreamResolving(false);
-        setYtStreamError(err?.message || "Failed to resolve YouTube stream.");
+        setYtResolvingSynced(false);
+        setYtErrorSynced(err?.message || "Failed to resolve YouTube stream.");
       });
 
     return () => {
@@ -10419,11 +10468,17 @@ export default function UnifiedPlayer({
       // ignore
     }
     let srcProtocol: string | null = null;
+    let srcUrlSafe: string | null = null;
     try {
       const rawSrc = el.currentSrc || el.src || "";
       if (rawSrc) {
         const match = /^([a-zA-Z0-9+.-]+):/.exec(rawSrc);
         srcProtocol = match ? `${match[1]}:` : "relative";
+        if (/^http:\/\/127\.0\.0\.1:/i.test(rawSrc)) {
+          srcUrlSafe = rawSrc;
+        } else {
+          srcUrlSafe = rawSrc.length > 140 ? `${rawSrc.slice(0, 140)}...` : rawSrc;
+        }
       }
     } catch {
       srcProtocol = null;
@@ -10446,7 +10501,9 @@ export default function UnifiedPlayer({
       muted: el.muted,
       volume: Number.isFinite(el.volume) ? Math.round(el.volume * 100) / 100 : null,
       srcProtocol,
+      srcUrlSafe,
       mediaErrorCode: el.error ? el.error.code : null,
+      mediaErrorMessage: el.error?.message || null,
       loop: Boolean(el.loop),
       seeking: Boolean(el.seeking),
       ended: Boolean(el.ended),
@@ -10560,6 +10617,18 @@ export default function UnifiedPlayer({
           .map((s) => s.line),
         video1: describeVideoElementMetrics(videoRef1.current),
         video2: describeVideoElementMetrics(videoRef2.current),
+        youtubeState: curActive
+          ? {
+              isYouTubeVideo: Boolean(curActive.isYouTube),
+              youtubeVideoId: curActive.youtubeVideoId || null,
+              resolving: ytStreamResolvingRef.current,
+              error: ytStreamErrorRef.current || null,
+              companionAudioActive: useCompanionAudioRef.current,
+              hasAttachedProxy: Boolean((curActive.file as any)?.__youtubeProxyUrl),
+              hasAttachedAudioProxy: Boolean((curActive.file as any)?.__youtubeAudioProxyUrl),
+              hasCachedPath: Boolean(curActive.youtubeCachedPath),
+            }
+          : null,
       };
     });
     return () => registerPlayerPlaybackDiagnosticsProvider(null);
@@ -11217,7 +11286,10 @@ export default function UnifiedPlayer({
 
     const el1 = videoRef1.current;
     const el2 = videoRef2.current;
-    if (el1?.dataset.videoId === nextVid.id || el2?.dataset.videoId === nextVid.id) {
+    if (
+      (el1?.dataset.videoId === nextVid.id && !el1.error) ||
+      (el2?.dataset.videoId === nextVid.id && !el2.error)
+    ) {
       return;
     }
 
@@ -11230,6 +11302,7 @@ export default function UnifiedPlayer({
       const cachedYt = getCachedResolvedStream(nextVid.youtubeVideoId);
       if (cachedYt?.proxyUrl) {
         (nextVid.file as any).__youtubeProxyUrl = cachedYt.proxyUrl;
+        (nextVid.file as any).__youtubeAudioProxyUrl = cachedYt.audioProxyUrl || null;
       } else {
         void prefetchYouTubeStream(nextVid.youtubeVideoId);
         return;
@@ -12591,8 +12664,17 @@ export default function UnifiedPlayer({
                 const effDur = getEffectiveDurationSec(curActiveVideo);
                 const end = curActiveVideo.startTime + effDur * 1000;
 
-                // If video is unsupported due to H265 or codec errors, skip cleanly so playback does not stall
-                const isCodecUnsupported = codecWarningRef.current || (activeEl && activeEl.error !== null);
+                // Only treat activeEl.error as a fatal codec failure when activeEl actually belongs to curActiveVideo,
+                // and never auto-skip YouTube items on element error (YouTube displays its dedicated Retry / Skip modal + telemetry).
+                const activeElMatchesItem = Boolean(activeEl && activeEl.dataset.videoId === curActiveVideo.id);
+                const isYouTubePending = Boolean(
+                  curActiveVideo.isYouTube &&
+                    (ytStreamResolvingRef.current || ytStreamErrorRef.current || !activeElMatchesItem),
+                );
+                const isCodecUnsupported =
+                  !isYouTubePending &&
+                  !curActiveVideo.isYouTube &&
+                  (codecWarningRef.current || (activeElMatchesItem && activeEl!.error !== null));
                 if (isCodecUnsupported) {
                   const currentIdx = curSortedVideos.findIndex((v) => v.id === curActiveVideo.id);
                   const nextItem = currentIdx !== -1 && currentIdx + 1 < curSortedVideos.length ? curSortedVideos[currentIdx + 1] : undefined;
@@ -14232,23 +14314,42 @@ export default function UnifiedPlayer({
             className="absolute inset-0 z-35 flex items-center justify-center bg-black/75 p-6"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="max-w-md bg-zinc-950 border border-red-700/70 rounded-2xl p-5 text-center space-y-3 shadow-2xl">
+            <div className="max-w-lg bg-zinc-950 border border-red-700/70 rounded-2xl p-5 text-center space-y-3 shadow-2xl">
               <div className="w-11 h-11 rounded-full bg-red-950/70 border border-red-700/60 flex items-center justify-center mx-auto">
                 <Youtube className="w-5 h-5 text-red-400" />
               </div>
               <h4 className="text-sm font-bold text-white">YouTube Stream Error</h4>
-              <p className="text-xs text-zinc-300 leading-relaxed">{ytStreamError}</p>
+              <p className="text-xs text-zinc-300 leading-relaxed max-h-40 overflow-y-auto break-words">{ytStreamError}</p>
               <div className="flex items-center justify-center gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => {
-                    setYtStreamError(null);
+                    setYtErrorSynced(null);
                     setYtRetryNonce((n) => n + 1);
                   }}
                   className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold cursor-pointer"
                 >
                   Retry Stream
                 </button>
+                {(() => {
+                  const curIdx = sortedVideos.findIndex((v) => v.id === activeVideo.id);
+                  const nextVid = curIdx !== -1 && curIdx + 1 < sortedVideos.length ? sortedVideos[curIdx + 1] : null;
+                  if (!nextVid) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setYtErrorSynced(null);
+                        setActiveVideoId(nextVid.id);
+                        setCurrentTimestamp(nextVid.startTime);
+                        setGlobalFocusTime(nextVid.startTime);
+                      }}
+                      className="px-3.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold cursor-pointer border border-zinc-700"
+                    >
+                      Skip to Next Video
+                    </button>
+                  );
+                })()}
               </div>
             </div>
           </div>
