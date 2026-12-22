@@ -4801,6 +4801,7 @@ export default function App() {
             ...playableYt,
             absolutePath: cachedInfo.localPath,
             youtubeCachedPath: cachedInfo.localPath,
+            youtubeCachedResolution: cachedInfo.resolutionLabel || undefined,
           };
         }
       }

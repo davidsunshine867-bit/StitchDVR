@@ -1194,6 +1194,7 @@ export default function AlbumManager({
             includeSubfolders: false,
             linkedSources: [],
             videos: [],
+            stitch: true,
             hideShorts: false,
             watchFilter: 'all',
             createdAt: now,
@@ -1446,6 +1447,7 @@ export default function AlbumManager({
         text += `YouTubeJson=${JSON.stringify({
           linkedSources: album.linkedSources || [],
           videos: album.videos || [],
+          stitch: album.stitch !== undefined ? album.stitch : true,
           hideShorts: Boolean(album.hideShorts),
           watchFilter: album.watchFilter || 'all',
         })}\n\n`;
@@ -1526,6 +1528,7 @@ export default function AlbumManager({
                 includeSubfolders: false,
                 linkedSources: Array.isArray(yt.linkedSources) ? yt.linkedSources : [],
                 videos: Array.isArray(yt.videos) ? yt.videos : [],
+                stitch: yt.stitch !== undefined ? Boolean(yt.stitch) : true,
                 hideShorts: Boolean(yt.hideShorts),
                 watchFilter: yt.watchFilter || 'all',
               });
@@ -2907,7 +2910,23 @@ export default function AlbumManager({
                               {/* Filter Checkboxes (Local: Stitch/Photos/Videos | YouTube: Hide Shorts & Watch Filter) */}
                               {!isMobileView && (
                                 isYouTubeAlbum(album) ? (
-                                  <div className="flex items-center gap-2 bg-zinc-950/40 px-2 py-0.5 rounded-lg border border-zinc-800/40 shrink-0">
+                                  <div className="flex items-center gap-2.5 bg-zinc-950/40 px-2.5 py-0.5 rounded-lg border border-zinc-800/40 shrink-0">
+                                    <label
+                                      className="flex items-center gap-1 text-[11px] text-zinc-300 cursor-pointer hover:text-white select-none"
+                                      title="When checked, stitch YouTube videos together into a continuous timeline. Uncheck to browse and watch videos separately using the List or Folder view."
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={album.stitch !== undefined ? album.stitch : true}
+                                        onChange={(e) => {
+                                          const newVal = e.target.checked;
+                                          setAlbums(albums.map((a) => (a.id === album.id && isYouTubeAlbum(a) ? { ...a, stitch: newVal } : a)));
+                                        }}
+                                        className="rounded border-zinc-700 text-amber-500 focus:ring-amber-500 bg-zinc-950 w-3 h-3 cursor-pointer accent-amber-500"
+                                      />
+                                      <span>Stitch</span>
+                                    </label>
+                                    <span className="h-3 w-px bg-zinc-800" aria-hidden="true" />
                                     <label className="flex items-center gap-1 text-[11px] text-zinc-300 cursor-pointer hover:text-white select-none">
                                       <input
                                         type="checkbox"

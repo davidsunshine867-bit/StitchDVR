@@ -64,7 +64,7 @@ export const KinetiFieldSettingsModal: React.FC<KinetiFieldSettingsModalProps> =
 
   return (
     <div
-      className="fixed inset-0 z-[220] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 select-none"
+      className="fixed inset-0 z-[220] bg-black/80 flex items-center justify-center p-3 sm:p-6 select-none"
       onClick={onClose}
       onWheel={(e) => e.stopPropagation()}
     >

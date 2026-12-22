@@ -177,17 +177,20 @@ function extractDriveKey(winOrPosixPath: string): string {
   const trimmed = (winOrPosixPath || "").trim();
   const driveMatch = trimmed.match(/^([A-Za-z]):/);
   if (driveMatch) return `${driveMatch[1].toUpperCase()}:`;
+  if (/^youtube[\\/]/i.test(trimmed)) return "YouTube";
   return "Sources";
 }
 
 function getMediaFullNormalizedPath(v: VideoFile): string {
-  const raw =
-    v.absolutePath ||
-    v.relativePath ||
-    v.file?.webkitRelativePath ||
-    (v.file as any)?.relativePath ||
-    v.name ||
-    "";
+  const raw = v.isYouTube
+    ? v.relativePath ||
+      (v.youtubeChannel ? `YouTube/${v.youtubeChannel}/${v.name}` : `YouTube/${v.name}`)
+    : v.absolutePath ||
+      v.relativePath ||
+      v.file?.webkitRelativePath ||
+      (v.file as any)?.relativePath ||
+      v.name ||
+      "";
   return raw.replace(/\//g, "\\");
 }
 
@@ -310,12 +313,16 @@ const MediaThumbnail: React.FC<{
   const containerRef = useRef<HTMLDivElement | null>(null);
   const isPic = isPhoto(video.file as any) || isPhoto(video.name);
   const [thumbUrl, setThumbUrl] = useState<string>(
-    () => thumbnailCache.get(video.id) || "",
+    () => (video.isYouTube && video.youtubeThumbnailUrl) || thumbnailCache.get(video.id) || "",
   );
   const [isVisible, setIsVisible] = useState(false);
 
   useEffect(() => {
     const sync = () => {
+      if (video.isYouTube && video.youtubeThumbnailUrl) {
+        if (thumbUrl !== video.youtubeThumbnailUrl) setThumbUrl(video.youtubeThumbnailUrl);
+        return;
+      }
       const cached = thumbnailCache.get(video.id);
       if (cached && cached !== thumbUrl) setThumbUrl(cached);
     };
@@ -326,7 +333,7 @@ const MediaThumbnail: React.FC<{
     };
     window.addEventListener("thumb-generated", onThumb);
     return () => window.removeEventListener("thumb-generated", onThumb);
-  }, [video.id, thumbUrl]);
+  }, [video.id, video.isYouTube, video.youtubeThumbnailUrl, thumbUrl]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -344,6 +351,7 @@ const MediaThumbnail: React.FC<{
   }, []);
 
   useEffect(() => {
+    if (video.isYouTube) return;
     if (!isVisible || !video.file) return;
     const existing = thumbnailCache.get(video.id);
     if (existing) {
@@ -359,7 +367,7 @@ const MediaThumbnail: React.FC<{
     return () => {
       cancelled = true;
     };
-  }, [isVisible, video.id, video.file, thumbUrl]);
+  }, [isVisible, video.id, video.isYouTube, video.file, thumbUrl]);
 
   const iconClass = compact ? "w-4 h-4" : "w-7 h-7";
   return (
@@ -398,9 +406,11 @@ const AlbumFilmstripBar: React.FC<AlbumFilmstripBarProps> = React.memo(
     const isPic = isPhoto(video.file as any) || isPhoto(video.name);
     const containerRef = useRef<HTMLDivElement>(null);
     const [stripUrl, setStripUrl] = useState<string>(() =>
-      isPic
-        ? thumbnailCache.get(video.id) || ""
-        : filmstripCache.get(video.id) || "",
+      video.isYouTube && video.youtubeThumbnailUrl
+        ? video.youtubeThumbnailUrl
+        : isPic
+          ? thumbnailCache.get(video.id) || ""
+          : filmstripCache.get(video.id) || "",
     );
     const [hoverFrac, setHoverFrac] = useState<number | null>(null);
     const [isInView, setIsInView] = useState(false);
@@ -408,6 +418,10 @@ const AlbumFilmstripBar: React.FC<AlbumFilmstripBarProps> = React.memo(
 
     useEffect(() => {
       const syncFromCache = () => {
+        if (video.isYouTube && video.youtubeThumbnailUrl) {
+          setStripUrl(video.youtubeThumbnailUrl);
+          return;
+        }
         const val = isPic
           ? thumbnailCache.get(video.id)
           : filmstripCache.get(video.id);
@@ -444,7 +458,7 @@ const AlbumFilmstripBar: React.FC<AlbumFilmstripBarProps> = React.memo(
           onPlaybackChange as EventListener,
         );
       };
-    }, [video.id, isPic]);
+    }, [video.id, video.isYouTube, video.youtubeThumbnailUrl, isPic]);
 
     useEffect(() => {
       const el = containerRef.current;
@@ -460,6 +474,7 @@ const AlbumFilmstripBar: React.FC<AlbumFilmstripBarProps> = React.memo(
     }, []);
 
     useEffect(() => {
+      if (video.isYouTube) return;
       if (!isInView || !video.file) return;
       const existing = isPic
         ? thumbnailCache.get(video.id)

@@ -9670,34 +9670,52 @@ export default function SettingsManager({
                       <div className="text-[10px] text-zinc-500 uppercase">Offline MP4 Cache Folder</div>
                       <div
                         className="text-zinc-200 truncate mt-0.5 select-all"
-                        title={ytBinaryStatus?.cacheDir || "%TEMP%\\stitchdvr-youtube-cache"}
+                        title={
+                          ytBinaryStatus?.cacheDir ||
+                          "%LOCALAPPDATA%\\com.ds867.stitchdvr\\youtube_cache"
+                        }
                       >
-                        {ytBinaryStatus?.cacheDir || "%TEMP%\\stitchdvr-youtube-cache"}
+                        {ytBinaryStatus?.cacheDir ||
+                          "%LOCALAPPDATA%\\com.ds867.stitchdvr\\youtube_cache"}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void handleCopyYtPath(
-                          "cache",
-                          ytBinaryStatus?.cacheDir || "%TEMP%\\stitchdvr-youtube-cache",
-                        )
-                      }
-                      title="Copy full cache folder path"
-                      className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] text-zinc-200 cursor-pointer transition-colors"
-                    >
-                      {ytCopiedField === "cache" ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
-                          <span className="text-emerald-300">Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5" />
-                          <span>Copy</span>
-                        </>
+                    <div className="shrink-0 flex items-center gap-1.5">
+                      {ytBinaryStatus?.cacheDir && (
+                        <button
+                          type="button"
+                          onClick={() => void revealInFileExplorer(ytBinaryStatus.cacheDir!)}
+                          title="Open YouTube cache folder in Explorer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] text-zinc-200 cursor-pointer transition-colors"
+                        >
+                          <FolderOpen className="w-3.5 h-3.5" />
+                          <span>Open</span>
+                        </button>
                       )}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopyYtPath(
+                            "cache",
+                            ytBinaryStatus?.cacheDir ||
+                              "%LOCALAPPDATA%\\com.ds867.stitchdvr\\youtube_cache",
+                          )
+                        }
+                        title="Copy full cache folder path"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] text-zinc-200 cursor-pointer transition-colors"
+                      >
+                        {ytCopiedField === "cache" ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                            <span className="text-emerald-300">Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Copy</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
                 </div>
                 {!ytBinaryStatus?.available && !ytBinaryStatus?.connecting && ytBinaryStatus?.error && (
@@ -9709,15 +9727,15 @@ export default function SettingsManager({
 
               {/* Playback & Streaming Quality */}
               <div className="bg-zinc-950 p-5 rounded-2xl border border-zinc-850 space-y-4">
-                <h3 className="text-sm font-bold text-white">Stream Quality &amp; Discovery</h3>
+                <h3 className="text-sm font-bold text-white">Stream &amp; Cache Quality</h3>
 
                 <div className="flex items-center justify-between gap-4 flex-wrap">
                   <div>
                     <div className="text-xs font-semibold text-zinc-200">
-                      Default Max Stream Resolution
+                      Streamed Resolution
                     </div>
                     <div className="text-[11px] text-zinc-500">
-                      Selects highest progressive MP4/WebM format up to this vertical resolution.
+                      Maximum vertical resolution used when streaming YouTube videos live.
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -9729,6 +9747,33 @@ export default function SettingsManager({
                         className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold border cursor-pointer transition-colors ${
                           ytSettings.defaultMaxResolution === res
                             ? "bg-red-600 text-white border-red-500"
+                            : "bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-white"
+                        }`}
+                      >
+                        {res === 2160 ? "4K (2160p)" : `${res}p`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-4 flex-wrap pt-3 border-t border-zinc-900">
+                  <div>
+                    <div className="text-xs font-semibold text-zinc-200">
+                      Cached Resolution
+                    </div>
+                    <div className="text-[11px] text-zinc-500">
+                      Resolution saved when downloading YouTube MP4 files for offline playback.
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {([720, 1080, 1440, 2160] as YouTubeMaxResolution[]).map((res) => (
+                      <button
+                        key={res}
+                        type="button"
+                        onClick={() => updateYtSetting({ defaultCacheResolution: res })}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold border cursor-pointer transition-colors ${
+                          ytSettings.defaultCacheResolution === res
+                            ? "bg-emerald-600 text-white border-emerald-500"
                             : "bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-white"
                         }`}
                       >

@@ -16,6 +16,7 @@ import {
 } from "./youtubeStore";
 import type {
   YouTubeBinaryStatus,
+  YouTubeCacheProgressEvent,
   YouTubeCacheStatusResult,
   YouTubeDiagnosticsSnapshot,
   YouTubeFetchedSubtitleTrack,
@@ -405,9 +406,46 @@ export async function fetchYouTubeSubtitlesAsTracks(
   }
 }
 
+export function formatYouTubeResolutionLabel(
+  res?: number | string | null,
+): string {
+  if (typeof res === "string") {
+    const trimmed = res.trim();
+    if (!trimmed) return "";
+    if (/^4k$/i.test(trimmed)) return "4K";
+    const num = Number(trimmed.replace(/p$/i, ""));
+    if (Number.isFinite(num) && num > 0) {
+      return num >= 2000 ? "4K" : `${Math.round(num)}p`;
+    }
+    return trimmed;
+  }
+  if (typeof res === "number" && Number.isFinite(res) && res > 0) {
+    return res >= 2000 ? "4K" : `${Math.round(res)}p`;
+  }
+  return "";
+}
+
+export async function subscribeYouTubeCacheProgress(
+  onProgress: (event: YouTubeCacheProgressEvent) => void,
+): Promise<() => void> {
+  if (!isTauriDesktop()) return () => {};
+  try {
+    const { listen } = await import("@tauri-apps/api/event");
+    const unlisten = await listen<YouTubeCacheProgressEvent>("yt-cache-progress", (evt) => {
+      if (evt?.payload?.videoId) {
+        onProgress(evt.payload);
+      }
+    });
+    return unlisten;
+  } catch {
+    return () => {};
+  }
+}
+
 export async function cacheYouTubeVideoLocally(
   videoId: string,
   maxResolution?: YouTubeMaxResolution,
+  forceRedownload?: boolean,
 ): Promise<YouTubeCacheStatusResult> {
   if (!isValidYouTubeId(videoId)) {
     throw new Error("Invalid YouTube video ID.");
@@ -416,12 +454,31 @@ export async function cacheYouTubeVideoLocally(
     throw new Error("Caching YouTube videos locally requires the StitchDVR desktop app.");
   }
   const invoke = await getTauriInvoke();
+  const targetRes = maxResolution || getYouTubeSettings().defaultCacheResolution;
   const res = await invoke<YouTubeCacheStatusResult>("yt_cache_video_locally", {
     videoId,
-    maxResolution: maxResolution || getYouTubeSettings().defaultMaxResolution,
+    maxResolution: targetRes,
+    forceRedownload: Boolean(forceRedownload),
   });
   void refreshYouTubeBackendDiagnosticsSnapshot();
   return res;
+}
+
+export async function deleteCachedYouTubeVideo(videoId: string): Promise<boolean> {
+  if (!isValidYouTubeId(videoId) || !isTauriDesktop()) return false;
+  const invoke = await getTauriInvoke();
+  const deleted = await invoke<boolean>("yt_delete_cached_video", { videoId });
+  void refreshYouTubeBackendDiagnosticsSnapshot();
+  return Boolean(deleted);
+}
+
+export async function deleteCachedYouTubeVideos(videoIds: string[]): Promise<string[]> {
+  const cleanIds = videoIds.filter((id) => isValidYouTubeId(id));
+  if (!isTauriDesktop() || cleanIds.length === 0) return [];
+  const invoke = await getTauriInvoke();
+  const deleted = await invoke<string[]>("yt_delete_cached_videos", { videoIds: cleanIds });
+  void refreshYouTubeBackendDiagnosticsSnapshot();
+  return Array.isArray(deleted) ? deleted : [];
 }
 
 export async function checkCachedYouTubeVideos(

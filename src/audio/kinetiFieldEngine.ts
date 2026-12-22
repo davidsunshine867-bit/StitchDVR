@@ -286,6 +286,17 @@ export class KinetiFieldEngine {
   private currentAzimuthRad = 0;
   private currentElevation = 0;
 
+  private warmthCurveCache = new Map<number, Float32Array<ArrayBuffer>>();
+  private lastWarmthCurvePct = -1;
+  private roomIRCache = new Map<SpatialRoomId, AudioBuffer>();
+  private isDspBranchConnected = false;
+  private dspDisconnectTimer: number | null = null;
+  private isConvolverConnected = false;
+  private convolverDisconnectTimer: number | null = null;
+  private lastPannerModel: PanningModelType = "equalpower";
+  private lastSmoothingApplied = -1;
+  private isPannerResetCenter = false;
+
   private ensureContext(): AudioContext | null {
     if (this.ctx) return this.ctx;
     if (typeof window === "undefined") return null;
@@ -352,8 +363,11 @@ export class KinetiFieldEngine {
     this.warmthDryGain = ctx.createGain();
     this.warmthWetGain = ctx.createGain();
     this.warmthShaper = ctx.createWaveShaper();
-    this.warmthShaper.oversample = "2x";
-    this.warmthShaper.curve = makeTubeWarmthCurve(0.2);
+    this.warmthShaper.oversample = "none";
+    const initCurve = makeTubeWarmthCurve(0.2);
+    this.warmthCurveCache.set(20, initCurve);
+    this.warmthShaper.curve = initCurve;
+    this.lastWarmthCurvePct = 20;
     this.warmthMerge = ctx.createGain();
 
     // Mid/Side Widener
@@ -364,15 +378,20 @@ export class KinetiFieldEngine {
     this.msRR = ctx.createGain();
     this.msMerger = ctx.createChannelMerger(2);
 
-    // 8D HRTF Panner
+    // 8D HRTF Panner (starts in lightweight equalpower mode; upgrades to HRTF only when 8D is active)
     this.panner8D = ctx.createPanner();
-    this.panner8D.panningModel = "HRTF";
+    this.panner8D.panningModel = "equalpower";
+    this.lastPannerModel = "equalpower";
     this.panner8D.distanceModel = "inverse";
     this.panner8D.refDistance = 1;
     this.panner8D.maxDistance = 1000;
     this.panner8D.rolloffFactor = 0.25;
     this.panner8D.coneInnerAngle = 360;
     this.panner8D.coneOuterAngle = 360;
+    this.panner8D.positionX.value = 0;
+    this.panner8D.positionY.value = 0;
+    this.panner8D.positionZ.value = -0.5;
+    this.isPannerResetCenter = true;
 
     // 3D Convolver Reverb + Dry/Wet
     this.convolver3D = ctx.createConvolver();
@@ -407,12 +426,12 @@ export class KinetiFieldEngine {
     this.leftTimeData = new Uint8Array(new ArrayBuffer(this.leftAnalyser.fftSize));
     this.rightTimeData = new Uint8Array(new ArrayBuffer(this.rightAnalyser.fftSize));
 
-    // Wire Bypass branch
+    // Wire Bypass branch (always connected for zero-glitch toggle & waveform monitoring)
     this.inputBus.connect(this.bypassGain);
     this.bypassGain.connect(this.masterAnalyser);
 
-    // Wire DSP branch
-    this.inputBus.connect(this.preampGain);
+    // Wire DSP branch internally; inputBus -> preampGain is gated by eqEnabled in applySettings()
+    this.isDspBranchConnected = false;
     this.preampGain.connect(this.nrHighPass);
     this.nrHighPass.connect(this.nrHumNotch60);
 
@@ -447,10 +466,10 @@ export class KinetiFieldEngine {
 
     this.msMerger.connect(this.panner8D);
 
-    // Room Convolver Wet/Dry
+    // Room Convolver Wet/Dry (convolver3D input is gated dynamically in applySettings())
     this.panner8D.connect(this.roomDryGain);
     this.roomDryGain.connect(this.roomMerge);
-    this.panner8D.connect(this.convolver3D);
+    this.isConvolverConnected = false;
     this.convolver3D.connect(this.roomWetGain);
     this.roomWetGain.connect(this.roomMerge);
 
@@ -504,17 +523,46 @@ export class KinetiFieldEngine {
     if (!ctx) return;
     const now = ctx.currentTime;
 
-    // Cross-switch smoothly between true bypass and DSP chain
+    // Cross-switch smoothly between true bypass and DSP chain, disconnecting DSP input when idle
     const dspOn = Boolean(settings.eqEnabled);
-    this.bypassGain?.gain.setTargetAtTime(dspOn ? 0 : 1, now, 0.018);
-    this.dspOutGain?.gain.setTargetAtTime(dspOn ? 1 : 0, now, 0.018);
+    if (dspOn) {
+      if (this.dspDisconnectTimer !== null) {
+        window.clearTimeout(this.dspDisconnectTimer);
+        this.dspDisconnectTimer = null;
+      }
+      if (!this.isDspBranchConnected && this.inputBus && this.preampGain) {
+        try {
+          this.inputBus.connect(this.preampGain);
+          this.isDspBranchConnected = true;
+        } catch {
+          // ignore if already connected
+        }
+      }
+      this.bypassGain?.gain.setTargetAtTime(0, now, 0.02);
+      this.dspOutGain?.gain.setTargetAtTime(1, now, 0.02);
+    } else {
+      this.bypassGain?.gain.setTargetAtTime(1, now, 0.02);
+      this.dspOutGain?.gain.setTargetAtTime(0, now, 0.02);
+      if (this.isDspBranchConnected && this.dspDisconnectTimer === null) {
+        this.dspDisconnectTimer = window.setTimeout(() => {
+          this.dspDisconnectTimer = null;
+          if (!this.currentSettings.eqEnabled && this.isDspBranchConnected && this.inputBus && this.preampGain) {
+            try {
+              this.inputBus.disconnect(this.preampGain);
+            } catch {
+              // ignore if already disconnected
+            }
+            this.isDspBranchConnected = false;
+          }
+        }, 150);
+      }
+    }
 
-    // Analyser smoothing
-    if (this.masterAnalyser) {
-      this.masterAnalyser.smoothingTimeConstant = Math.max(
-        0.1,
-        Math.min(0.95, settings.visualizerSmoothing),
-      );
+    // Analyser smoothing (only write when changed)
+    const nextSmoothing = Math.max(0.1, Math.min(0.95, settings.visualizerSmoothing));
+    if (this.masterAnalyser && Math.abs(this.lastSmoothingApplied - nextSmoothing) > 0.001) {
+      this.masterAnalyser.smoothingTimeConstant = nextSmoothing;
+      this.lastSmoothingApplied = nextSmoothing;
     }
 
     // Preamp & Balance
@@ -567,13 +615,22 @@ export class KinetiFieldEngine {
       0.025,
     );
 
-    // Tube Warmth Harmonic Exciter
+    // Tube Warmth Harmonic Exciter (cache curves & NEVER reassign live curve unless warmth actually changed)
     if (this.warmthShaper && this.warmthDryGain && this.warmthWetGain) {
-      const wAmt = settings.warmthEnabled
-        ? Math.max(0, Math.min(1, settings.warmthAmount / 100))
+      const wPct = settings.warmthEnabled
+        ? Math.max(0, Math.min(100, Math.round(settings.warmthAmount / 5) * 5))
         : 0;
-      if (wAmt > 0.01) {
-        this.warmthShaper.curve = makeTubeWarmthCurve(wAmt);
+      if (wPct > 0) {
+        const wAmt = wPct / 100;
+        if (this.lastWarmthCurvePct !== wPct) {
+          let cachedCurve = this.warmthCurveCache.get(wPct);
+          if (!cachedCurve) {
+            cachedCurve = makeTubeWarmthCurve(wAmt);
+            this.warmthCurveCache.set(wPct, cachedCurve);
+          }
+          this.warmthShaper.curve = cachedCurve;
+          this.lastWarmthCurvePct = wPct;
+        }
         this.warmthDryGain.gain.setTargetAtTime(1 - wAmt * 0.35, now, 0.025);
         this.warmthWetGain.gain.setTargetAtTime(wAmt * 0.48, now, 0.025);
       } else {
@@ -593,15 +650,57 @@ export class KinetiFieldEngine {
     this.msRL?.gain.setTargetAtTime(crossSide, now, 0.025);
     this.msRR?.gain.setTargetAtTime(sameSide, now, 0.025);
 
-    // Convolver Room Impulse (rebuilt only when room changes)
-    const roomWanted = settings.spatial3DEnabled || settings.audio8DEnabled;
-    if (roomWanted && this.convolver3D && this.currentRoomLoaded !== settings.spatial3DRoom) {
-      this.convolver3D.buffer = synthesizeSpatialRoomIR(ctx, settings.spatial3DRoom);
-      this.currentRoomLoaded = settings.spatial3DRoom;
+    // Only run heavy HRTF binaural panning when 8D is actually active
+    const desiredPannerModel: PanningModelType =
+      dspOn && settings.audio8DEnabled ? "HRTF" : "equalpower";
+    if (this.panner8D && this.lastPannerModel !== desiredPannerModel) {
+      this.panner8D.panningModel = desiredPannerModel;
+      this.lastPannerModel = desiredPannerModel;
     }
+
+    // Convolver Room Impulse (cached per room; disconnected when wet mix is zero or DSP is bypassed)
     const wetBase = settings.spatial3DEnabled ? settings.spatial3DWet / 100 : 0;
     const wet8DBoost = settings.audio8DEnabled ? Math.max(wetBase, 0.24) : wetBase;
-    const finalWet = Math.max(0, Math.min(0.65, wet8DBoost));
+    const finalWet = dspOn ? Math.max(0, Math.min(0.65, wet8DBoost)) : 0;
+    if (finalWet > 0.001 && this.convolver3D && this.panner8D) {
+      if (this.convolverDisconnectTimer !== null) {
+        window.clearTimeout(this.convolverDisconnectTimer);
+        this.convolverDisconnectTimer = null;
+      }
+      if (this.currentRoomLoaded !== settings.spatial3DRoom) {
+        let ir = this.roomIRCache.get(settings.spatial3DRoom);
+        if (!ir) {
+          ir = synthesizeSpatialRoomIR(ctx, settings.spatial3DRoom);
+          this.roomIRCache.set(settings.spatial3DRoom, ir);
+        }
+        this.convolver3D.buffer = ir;
+        this.currentRoomLoaded = settings.spatial3DRoom;
+      }
+      if (!this.isConvolverConnected) {
+        try {
+          this.panner8D.connect(this.convolver3D);
+          this.isConvolverConnected = true;
+        } catch {
+          // ignore if already connected
+        }
+      }
+    } else if (this.isConvolverConnected && this.convolverDisconnectTimer === null) {
+      this.convolverDisconnectTimer = window.setTimeout(() => {
+        this.convolverDisconnectTimer = null;
+        const cur = this.currentSettings;
+        const stillWet =
+          cur.eqEnabled &&
+          ((cur.spatial3DEnabled && cur.spatial3DWet > 0.1) || cur.audio8DEnabled);
+        if (!stillWet && this.isConvolverConnected && this.panner8D && this.convolver3D) {
+          try {
+            this.panner8D.disconnect(this.convolver3D);
+          } catch {
+            // ignore if already disconnected
+          }
+          this.isConvolverConnected = false;
+        }
+      }, 180);
+    }
     this.roomDryGain?.gain.setTargetAtTime(1 - finalWet * 0.25, now, 0.03);
     this.roomWetGain?.gain.setTargetAtTime(finalWet, now, 0.03);
 
@@ -634,15 +733,17 @@ export class KinetiFieldEngine {
         window.clearInterval(this.orbitTimer);
         this.orbitTimer = null;
       }
-      // Reset Panner cleanly to center-front (neutral no-offset position)
-      if (this.ctx && this.panner8D) {
+      // Reset Panner cleanly to center-front once (avoid spamming AudioParams on unrelated slider ticks)
+      if (this.ctx && this.panner8D && !this.isPannerResetCenter) {
         const now = this.ctx.currentTime;
         this.panner8D.positionX.setTargetAtTime(0, now, 0.04);
         this.panner8D.positionY.setTargetAtTime(0, now, 0.04);
         this.panner8D.positionZ.setTargetAtTime(-0.5, now, 0.04);
+        this.isPannerResetCenter = true;
       }
       return;
     }
+    this.isPannerResetCenter = false;
 
     if (this.orbitTimer !== null) return;
     this.lastOrbitTickMs = performance.now();

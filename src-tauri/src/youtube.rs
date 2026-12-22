@@ -1,13 +1,14 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
+use tauri::Emitter;
 
 const YT_PROXY_VIDEO_CHUNK_BYTES: u64 = 3 * 1024 * 1024;
 const YT_PROXY_AUDIO_CHUNK_BYTES: u64 = 1024 * 1024;
@@ -229,6 +230,32 @@ pub fn youtube_bin_dir() -> PathBuf {
 }
 
 pub fn youtube_cache_dir() -> PathBuf {
+  #[cfg(target_os = "windows")]
+  {
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+      return PathBuf::from(local)
+        .join("com.ds867.stitchdvr")
+        .join("youtube_cache");
+    }
+  }
+  #[cfg(not(target_os = "windows"))]
+  {
+    if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME") {
+      return PathBuf::from(xdg)
+        .join("com.ds867.stitchdvr")
+        .join("youtube_cache");
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+      return PathBuf::from(home)
+        .join(".cache")
+        .join("com.ds867.stitchdvr")
+        .join("youtube_cache");
+    }
+  }
+  std::env::temp_dir().join("stitchdvr-youtube-cache")
+}
+
+fn legacy_youtube_cache_dir() -> PathBuf {
   std::env::temp_dir().join("stitchdvr-youtube-cache")
 }
 
@@ -962,6 +989,18 @@ pub struct YouTubeFetchedSubtitleTrack {
   pub is_auto_generated: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct YouTubeCacheMeta {
+  video_id: String,
+  height: Option<u32>,
+  width: Option<u32>,
+  resolution_label: Option<String>,
+  requested_max_res: Option<u32>,
+  size_bytes: u64,
+  cached_at_ms: u64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct YouTubeCacheStatusResult {
@@ -969,6 +1008,24 @@ pub struct YouTubeCacheStatusResult {
   pub cached: bool,
   pub local_path: Option<String>,
   pub size_bytes: u64,
+  pub height: Option<u32>,
+  pub width: Option<u32>,
+  pub resolution_label: Option<String>,
+  pub requested_max_res: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YouTubeCacheProgressPayload {
+  pub video_id: String,
+  pub phase: String,
+  pub percent: f64,
+  pub speed_text: Option<String>,
+  pub eta_text: Option<String>,
+  pub downloaded_bytes: u64,
+  pub total_bytes: u64,
+  pub resolution_label: Option<String>,
+  pub error: Option<String>,
 }
 
 fn pick_thumbnail(val: &Value, video_id: &str) -> String {
@@ -2503,10 +2560,362 @@ fn find_ffmpeg_dir() -> Option<PathBuf> {
     .and_then(|p| p.parent().map(|d| d.to_path_buf()))
 }
 
+fn format_resolution_label(height: Option<u32>, width: Option<u32>) -> Option<String> {
+  let h = height.unwrap_or(0);
+  let w = width.unwrap_or(0);
+  if h >= 2000 || w >= 3600 {
+    Some("4K".to_string())
+  } else if h >= 1400 || w >= 2500 {
+    Some("1440p".to_string())
+  } else if h >= 1000 || w >= 1800 {
+    Some("1080p".to_string())
+  } else if h >= 680 || w >= 1200 {
+    Some("720p".to_string())
+  } else if h >= 450 {
+    Some("480p".to_string())
+  } else if h >= 320 {
+    Some("360p".to_string())
+  } else if h > 0 {
+    Some(format!("{h}p"))
+  } else {
+    None
+  }
+}
+
+fn format_speed_bps(bps: f64) -> Option<String> {
+  if !bps.is_finite() || bps <= 0.0 {
+    return None;
+  }
+  if bps >= 1024.0 * 1024.0 * 1024.0 {
+    Some(format!("{:.2} GB/s", bps / (1024.0 * 1024.0 * 1024.0)))
+  } else if bps >= 1024.0 * 1024.0 {
+    Some(format!("{:.1} MB/s", bps / (1024.0 * 1024.0)))
+  } else if bps >= 1024.0 {
+    Some(format!("{:.0} KB/s", bps / 1024.0))
+  } else {
+    Some(format!("{:.0} B/s", bps))
+  }
+}
+
+fn format_eta_secs(secs: f64) -> Option<String> {
+  if !secs.is_finite() || secs < 0.0 {
+    return None;
+  }
+  let total = secs.round() as u64;
+  let h = total / 3600;
+  let m = (total % 3600) / 60;
+  let s = total % 60;
+  if h > 0 {
+    Some(format!("{h}:{m:02}:{s:02}"))
+  } else {
+    Some(format!("{m:02}:{s:02}"))
+  }
+}
+
+fn parse_opt_f64(raw: &str) -> Option<f64> {
+  let clean = raw.trim().trim_end_matches('%').trim();
+  if clean.is_empty() || clean.eq_ignore_ascii_case("na") || clean.eq_ignore_ascii_case("none") || clean.eq_ignore_ascii_case("unknown") {
+    return None;
+  }
+  clean.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+fn parse_opt_u64(raw: &str) -> Option<u64> {
+  parse_opt_f64(raw).map(|v| v.max(0.0).round() as u64)
+}
+
+fn parse_opt_u32(raw: &str) -> Option<u32> {
+  parse_opt_f64(raw).and_then(|v| {
+    if v > 0.0 && v <= u32::MAX as f64 {
+      Some(v.round() as u32)
+    } else {
+      None
+    }
+  })
+}
+
+fn cache_meta_path(dir: &Path, video_id: &str) -> PathBuf {
+  dir.join(format!("{video_id}.meta.json"))
+}
+
+fn read_cache_meta(dir: &Path, video_id: &str) -> Option<YouTubeCacheMeta> {
+  let raw = fs::read_to_string(cache_meta_path(dir, video_id)).ok()?;
+  serde_json::from_str::<YouTubeCacheMeta>(&raw).ok()
+}
+
+fn write_cache_meta(dir: &Path, meta: &YouTubeCacheMeta) {
+  if let Ok(json) = serde_json::to_string_pretty(meta) {
+    let _ = fs::write(cache_meta_path(dir, &meta.video_id), json);
+  }
+}
+
+fn find_existing_cached_entry(video_id: &str) -> Option<(PathBuf, u64, Option<YouTubeCacheMeta>)> {
+  let durable = youtube_cache_dir();
+  let legacy = legacy_youtube_cache_dir();
+  let dirs = if durable == legacy {
+    vec![durable]
+  } else {
+    vec![durable, legacy]
+  };
+  for dir in dirs {
+    let mp4 = dir.join(format!("{video_id}.mp4"));
+    if let Ok(fs_meta) = fs::metadata(&mp4) {
+      if fs_meta.is_file() && fs_meta.len() > 10_240 {
+        let sidecar = read_cache_meta(&dir, video_id);
+        return Some((mp4, fs_meta.len(), sidecar));
+      }
+    }
+  }
+  None
+}
+
+fn build_cache_status_for_id(video_id: &str) -> YouTubeCacheStatusResult {
+  if let Some((path, size, sidecar)) = find_existing_cached_entry(video_id) {
+    let height = sidecar.as_ref().and_then(|m| m.height);
+    let width = sidecar.as_ref().and_then(|m| m.width);
+    let resolution_label = sidecar
+      .as_ref()
+      .and_then(|m| m.resolution_label.clone())
+      .or_else(|| format_resolution_label(height, width));
+    let requested_max_res = sidecar.as_ref().and_then(|m| m.requested_max_res);
+    YouTubeCacheStatusResult {
+      video_id: video_id.to_string(),
+      cached: true,
+      local_path: Some(path.to_string_lossy().to_string()),
+      size_bytes: size,
+      height,
+      width,
+      resolution_label,
+      requested_max_res,
+    }
+  } else {
+    YouTubeCacheStatusResult {
+      video_id: video_id.to_string(),
+      cached: false,
+      local_path: None,
+      size_bytes: 0,
+      height: None,
+      width: None,
+      resolution_label: None,
+      requested_max_res: None,
+    }
+  }
+}
+
+fn cleanup_partial_cache_files(dir: &Path, video_id: &str) {
+  let prefix = format!("{video_id}.part.");
+  if let Ok(entries) = fs::read_dir(dir) {
+    for entry in entries.flatten() {
+      let path = entry.path();
+      if path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with(&prefix))
+      {
+        let _ = fs::remove_file(path);
+      }
+    }
+  }
+}
+
+fn delete_cached_files_for_id(video_id: &str) -> bool {
+  let durable = youtube_cache_dir();
+  let legacy = legacy_youtube_cache_dir();
+  let dirs = if durable == legacy {
+    vec![durable]
+  } else {
+    vec![durable, legacy]
+  };
+  let mut removed_any = false;
+  for dir in dirs {
+    let mp4 = dir.join(format!("{video_id}.mp4"));
+    if mp4.is_file() && fs::remove_file(&mp4).is_ok() {
+      removed_any = true;
+    }
+    let meta = cache_meta_path(&dir, video_id);
+    if meta.is_file() {
+      let _ = fs::remove_file(&meta);
+    }
+    cleanup_partial_cache_files(&dir, video_id);
+  }
+  removed_any
+}
+
+fn emit_cache_progress(app: &tauri::AppHandle, payload: YouTubeCacheProgressPayload) {
+  let _ = app.emit("yt-cache-progress", payload);
+}
+
+fn run_cache_download_streaming(
+  app: &tauri::AppHandle,
+  bin: &Path,
+  fmt: &str,
+  ffmpeg_dir: Option<&Path>,
+  part_str: &str,
+  watch_url: &str,
+  video_id: &str,
+  extra: &[&str],
+) -> Result<(bool, String, Option<u32>, Option<u32>), String> {
+  let mut cmd = Command::new(bin);
+  cmd.args([
+    "--no-playlist",
+    "--no-warnings",
+    "--newline",
+    "--progress",
+    "--no-simulate",
+    "--progress-template",
+    "download:STITCH_PROG|%(progress._percent_str)s|%(progress.speed)s|%(progress.eta)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s",
+    "--print",
+    "after_move:STITCH_META|%(height)s|%(width)s",
+    "-f",
+    fmt,
+    "--merge-output-format",
+    "mp4",
+  ]);
+  if !extra.is_empty() {
+    cmd.args(extra);
+  }
+  if let Some(ff_dir) = ffmpeg_dir {
+    cmd.arg("--ffmpeg-location").arg(ff_dir);
+  }
+  cmd
+    .args(["-o", part_str, "--", watch_url])
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+  apply_no_window_flags_yt(&mut cmd);
+
+  let mut child = cmd
+    .spawn()
+    .map_err(|e| format!("Failed to start YouTube download: {e}"))?;
+
+  let stdout = child
+    .stdout
+    .take()
+    .ok_or_else(|| "Failed to capture download stdout.".to_string())?;
+  let stderr = child.stderr.take();
+
+  let stderr_handle = std::thread::spawn(move || {
+    let mut buf = String::new();
+    if let Some(err_pipe) = stderr {
+      let mut reader = BufReader::new(err_pipe);
+      let _ = reader.read_to_string(&mut buf);
+    }
+    buf
+  });
+
+  let mut detected_height: Option<u32> = None;
+  let mut detected_width: Option<u32> = None;
+  let mut stream_idx: u32 = 0;
+  let mut last_emit = Instant::now() - Duration::from_secs(1);
+  let has_ffmpeg = ffmpeg_dir.is_some();
+
+  let reader = BufReader::new(stdout);
+  for line_res in reader.lines() {
+    let Ok(line) = line_res else {
+      break;
+    };
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+      continue;
+    }
+
+    if let Some(rest) = trimmed.strip_prefix("STITCH_META|") {
+      let mut parts = rest.split('|');
+      if let Some(hs) = parts.next() {
+        if let Some(h) = parse_opt_u32(hs) {
+          detected_height = Some(h);
+        }
+      }
+      if let Some(ws) = parts.next() {
+        if let Some(w) = parse_opt_u32(ws) {
+          detected_width = Some(w);
+        }
+      }
+      continue;
+    }
+
+    if let Some(rest) = trimmed.strip_prefix("STITCH_PROG|") {
+      let parts: Vec<&str> = rest.split('|').collect();
+      if parts.len() >= 6 {
+        let raw_pct = parse_opt_f64(parts[0]).unwrap_or(0.0).clamp(0.0, 100.0);
+        let speed_bps = parse_opt_f64(parts[1]);
+        let eta_secs = parse_opt_f64(parts[2]);
+        let dl_bytes = parse_opt_u64(parts[3]).unwrap_or(0);
+        let total_bytes = parse_opt_u64(parts[4])
+          .or_else(|| parse_opt_u64(parts[5]))
+          .unwrap_or(0);
+
+        let overall_pct = if has_ffmpeg {
+          if stream_idx <= 1 {
+            raw_pct * 0.88
+          } else {
+            (88.0 + raw_pct * 0.10).min(98.5)
+          }
+        } else {
+          raw_pct.min(99.0)
+        };
+
+        if last_emit.elapsed() >= Duration::from_millis(120) || raw_pct >= 99.9 {
+          last_emit = Instant::now();
+          emit_cache_progress(
+            app,
+            YouTubeCacheProgressPayload {
+              video_id: video_id.to_string(),
+              phase: "downloading".to_string(),
+              percent: overall_pct,
+              speed_text: speed_bps.and_then(format_speed_bps),
+              eta_text: eta_secs.and_then(format_eta_secs),
+              downloaded_bytes: dl_bytes,
+              total_bytes,
+              resolution_label: format_resolution_label(detected_height, detected_width),
+              error: None,
+            },
+          );
+        }
+      }
+      continue;
+    }
+
+    if trimmed.contains("[download] Destination:") {
+      stream_idx = stream_idx.saturating_add(1);
+      continue;
+    }
+
+    if trimmed.contains("[Merger]")
+      || trimmed.contains("[ExtractAudio]")
+      || trimmed.contains("Merging formats into")
+    {
+      emit_cache_progress(
+        app,
+        YouTubeCacheProgressPayload {
+          video_id: video_id.to_string(),
+          phase: "merging".to_string(),
+          percent: 99.0,
+          speed_text: None,
+          eta_text: None,
+          downloaded_bytes: 0,
+          total_bytes: 0,
+          resolution_label: format_resolution_label(detected_height, detected_width),
+          error: None,
+        },
+      );
+    }
+  }
+
+  let status = child
+    .wait()
+    .map_err(|e| format!("Failed waiting for YouTube download: {e}"))?;
+  let stderr_text = stderr_handle.join().unwrap_or_default().trim().to_string();
+
+  Ok((status.success(), stderr_text, detected_height, detected_width))
+}
+
 #[tauri::command]
 pub async fn yt_cache_video_locally(
+  app: tauri::AppHandle,
   video_id: String,
   max_resolution: Option<u32>,
+  force_redownload: Option<bool>,
 ) -> Result<YouTubeCacheStatusResult, String> {
   tauri::async_runtime::spawn_blocking(move || {
     let clean_id = video_id.trim().to_string();
@@ -2514,6 +2923,35 @@ pub async fn yt_cache_video_locally(
       return Err("Invalid YouTube video ID.".to_string());
     }
     let max_res = normalize_max_resolution(max_resolution);
+    let force = force_redownload.unwrap_or(false);
+
+    if !force {
+      let existing = build_cache_status_for_id(&clean_id);
+      if existing.cached {
+        let same_target = match existing.requested_max_res {
+          Some(prev_res) => prev_res == max_res,
+          None => max_resolution.is_none(),
+        };
+        if same_target {
+          emit_cache_progress(
+            &app,
+            YouTubeCacheProgressPayload {
+              video_id: clean_id.clone(),
+              phase: "done".to_string(),
+              percent: 100.0,
+              speed_text: None,
+              eta_text: None,
+              downloaded_bytes: existing.size_bytes,
+              total_bytes: existing.size_bytes,
+              resolution_label: existing.resolution_label.clone(),
+              error: None,
+            },
+          );
+          return Ok(existing);
+        }
+      }
+    }
+
     let bin = find_ytdlp_binary().ok_or_else(|| {
       spawn_background_auto_setup();
       "YouTube integration is connecting in the background. Please try again in a moment."
@@ -2522,20 +2960,25 @@ pub async fn yt_cache_video_locally(
 
     let dir = youtube_cache_dir();
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create YouTube cache dir: {e}"))?;
+    cleanup_partial_cache_files(&dir, &clean_id);
+
+    let target_label = format_resolution_label(Some(max_res), None);
+    emit_cache_progress(
+      &app,
+      YouTubeCacheProgressPayload {
+        video_id: clean_id.clone(),
+        phase: "starting".to_string(),
+        percent: 0.0,
+        speed_text: None,
+        eta_text: None,
+        downloaded_bytes: 0,
+        total_bytes: 0,
+        resolution_label: target_label.clone(),
+        error: None,
+      },
+    );
 
     let final_path = dir.join(format!("{clean_id}.mp4"));
-    if final_path.is_file() {
-      let size = fs::metadata(&final_path).map(|m| m.len()).unwrap_or(0);
-      if size > 10_240 {
-        return Ok(YouTubeCacheStatusResult {
-          video_id: clean_id,
-          cached: true,
-          local_path: Some(final_path.to_string_lossy().to_string()),
-          size_bytes: size,
-        });
-      }
-    }
-
     let part_template = dir.join(format!("{clean_id}.part.%(ext)s"));
     let part_str = part_template.to_string_lossy().to_string();
     let watch_url = format!("https://www.youtube.com/watch?v={clean_id}");
@@ -2551,24 +2994,6 @@ pub async fn yt_cache_video_locally(
       )
     };
 
-    let run_cache_dl = |extra: &[&str]| {
-      let mut cmd = Command::new(&bin);
-      cmd.args(["--no-playlist", "--no-warnings", "-f", &fmt, "--merge-output-format", "mp4"]);
-      if !extra.is_empty() {
-        cmd.args(extra);
-      }
-      if let Some(ref ff_dir) = ffmpeg_dir {
-        cmd.arg("--ffmpeg-location").arg(ff_dir);
-      }
-      cmd
-        .args(["-o", &part_str, "--", &watch_url])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-      apply_no_window_flags_yt(&mut cmd);
-      cmd.output()
-    };
-
     let cache_strategies: &[&[&str]] = &[
       &["--force-ipv4"],
       &["--force-ipv4", "--extractor-args", "youtube:player_client=tv_simply"],
@@ -2576,36 +3001,63 @@ pub async fn yt_cache_video_locally(
       &["--force-ipv4", "--extractor-args", "youtube:player_client=android_vr"],
     ];
 
-    let mut last_out: Option<std::process::Output> = None;
+    let mut succeeded = false;
+    let mut last_stderr = String::new();
+    let mut detected_height: Option<u32> = None;
+    let mut detected_width: Option<u32> = None;
+
     for strat in cache_strategies {
-      match run_cache_dl(strat) {
-        Ok(o) => {
-          let ok = o.status.success();
-          last_out = Some(o);
+      cleanup_partial_cache_files(&dir, &clean_id);
+      match run_cache_download_streaming(
+        &app,
+        &bin,
+        &fmt,
+        ffmpeg_dir.as_deref(),
+        &part_str,
+        &watch_url,
+        &clean_id,
+        strat,
+      ) {
+        Ok((ok, stderr, h, w)) => {
+          last_stderr = stderr;
+          if h.is_some() {
+            detected_height = h;
+          }
+          if w.is_some() {
+            detected_width = w;
+          }
           if ok {
+            succeeded = true;
             break;
           }
         }
-        Err(e) if last_out.is_none() => {
-          let msg = format!("Failed to cache YouTube video: {e}");
-          push_yt_diag("cache", Some(&clean_id), false, &msg);
-          return Err(msg);
+        Err(e) => {
+          last_stderr = e;
         }
-        Err(_) => continue,
       }
     }
-    let out = last_out.ok_or_else(|| {
-      let msg = "Failed to download YouTube video for offline caching.".to_string();
-      push_yt_diag("cache", Some(&clean_id), false, &msg);
-      msg
-    })?;
-    if !out.status.success() {
-      let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-      let msg = if stderr.is_empty() {
+
+    if !succeeded {
+      cleanup_partial_cache_files(&dir, &clean_id);
+      let msg = if last_stderr.is_empty() {
         "YouTube offline download failed.".to_string()
       } else {
-        stderr
+        last_stderr
       };
+      emit_cache_progress(
+        &app,
+        YouTubeCacheProgressPayload {
+          video_id: clean_id.clone(),
+          phase: "error".to_string(),
+          percent: 0.0,
+          speed_text: None,
+          eta_text: None,
+          downloaded_bytes: 0,
+          total_bytes: 0,
+          resolution_label: None,
+          error: Some(msg.clone()),
+        },
+      );
       push_yt_diag("cache", Some(&clean_id), false, &msg);
       return Err(msg);
     }
@@ -2629,6 +3081,20 @@ pub async fn yt_cache_video_locally(
 
     let Some(dl_path) = source_dl else {
       let msg = "YouTube download finished but output MP4 was not found.".to_string();
+      emit_cache_progress(
+        &app,
+        YouTubeCacheProgressPayload {
+          video_id: clean_id.clone(),
+          phase: "error".to_string(),
+          percent: 0.0,
+          speed_text: None,
+          eta_text: None,
+          downloaded_bytes: 0,
+          total_bytes: 0,
+          resolution_label: None,
+          error: Some(msg.clone()),
+        },
+      );
       push_yt_diag("cache", Some(&clean_id), false, &msg);
       return Err(msg);
     };
@@ -2636,19 +3102,70 @@ pub async fn yt_cache_video_locally(
     let _ = fs::remove_file(&final_path);
     fs::rename(&dl_path, &final_path)
       .map_err(|e| format!("Failed to finalize cached YouTube MP4: {e}"))?;
+    cleanup_partial_cache_files(&dir, &clean_id);
+
+    // Clean up any stale legacy temp copy now that the durable copy is saved
+    let legacy_mp4 = legacy_youtube_cache_dir().join(format!("{clean_id}.mp4"));
+    if legacy_mp4 != final_path && legacy_mp4.is_file() {
+      let _ = fs::remove_file(&legacy_mp4);
+      let _ = fs::remove_file(cache_meta_path(&legacy_youtube_cache_dir(), &clean_id));
+    }
 
     let size = fs::metadata(&final_path).map(|m| m.len()).unwrap_or(0);
+    let final_height = detected_height;
+    let final_width = detected_width;
+    let res_label = format_resolution_label(final_height, final_width)
+      .or_else(|| format_resolution_label(Some(max_res), None));
+
+    write_cache_meta(
+      &dir,
+      &YouTubeCacheMeta {
+        video_id: clean_id.clone(),
+        height: final_height,
+        width: final_width,
+        resolution_label: res_label.clone(),
+        requested_max_res: Some(max_res),
+        size_bytes: size,
+        cached_at_ms: now_unix_ms(),
+      },
+    );
+
+    emit_cache_progress(
+      &app,
+      YouTubeCacheProgressPayload {
+        video_id: clean_id.clone(),
+        phase: "done".to_string(),
+        percent: 100.0,
+        speed_text: None,
+        eta_text: None,
+        downloaded_bytes: size,
+        total_bytes: size,
+        resolution_label: res_label.clone(),
+        error: None,
+      },
+    );
+
     push_yt_diag(
       "cache",
       Some(&clean_id),
       true,
-      format!("Cached locally: {} ({} bytes)", final_path.to_string_lossy(), size),
+      format!(
+        "Cached locally: {} ({} bytes, res={:?}, reqMax={}p)",
+        final_path.to_string_lossy(),
+        size,
+        res_label,
+        max_res
+      ),
     );
     Ok(YouTubeCacheStatusResult {
       video_id: clean_id,
       cached: true,
       local_path: Some(final_path.to_string_lossy().to_string()),
       size_bytes: size,
+      height: final_height,
+      width: final_width,
+      resolution_label: res_label,
+      requested_max_res: Some(max_res),
     })
   })
   .await
@@ -2656,35 +3173,62 @@ pub async fn yt_cache_video_locally(
 }
 
 #[tauri::command]
+pub async fn yt_delete_cached_video(video_id: String) -> Result<bool, String> {
+  tauri::async_runtime::spawn_blocking(move || {
+    let clean = video_id.trim().to_string();
+    if !is_valid_youtube_id(&clean) {
+      return Err("Invalid YouTube video ID.".to_string());
+    }
+    let deleted = delete_cached_files_for_id(&clean);
+    push_yt_diag(
+      "cache_delete",
+      Some(&clean),
+      true,
+      format!("deleted={deleted}"),
+    );
+    Ok(deleted)
+  })
+  .await
+  .map_err(|e| format!("yt_delete_cached_video task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn yt_delete_cached_videos(video_ids: Vec<String>) -> Result<Vec<String>, String> {
+  tauri::async_runtime::spawn_blocking(move || {
+    let mut deleted_ids = Vec::new();
+    for id in video_ids {
+      let clean = id.trim().to_string();
+      if !is_valid_youtube_id(&clean) {
+        continue;
+      }
+      if delete_cached_files_for_id(&clean) {
+        deleted_ids.push(clean);
+      }
+    }
+    push_yt_diag(
+      "cache_delete",
+      None,
+      true,
+      format!("bulk_deleted={}", deleted_ids.len()),
+    );
+    Ok(deleted_ids)
+  })
+  .await
+  .map_err(|e| format!("yt_delete_cached_videos task failed: {e}"))?
+}
+
+#[tauri::command]
 pub async fn yt_check_cached_videos(
   video_ids: Vec<String>,
 ) -> Result<Vec<YouTubeCacheStatusResult>, String> {
   tauri::async_runtime::spawn_blocking(move || {
-    let dir = youtube_cache_dir();
     let mut results = Vec::new();
     for id in video_ids {
       let clean = id.trim().to_string();
       if !is_valid_youtube_id(&clean) {
         continue;
       }
-      let p = dir.join(format!("{clean}.mp4"));
-      if let Ok(meta) = fs::metadata(&p) {
-        if meta.is_file() && meta.len() > 10_240 {
-          results.push(YouTubeCacheStatusResult {
-            video_id: clean,
-            cached: true,
-            local_path: Some(p.to_string_lossy().to_string()),
-            size_bytes: meta.len(),
-          });
-          continue;
-        }
-      }
-      results.push(YouTubeCacheStatusResult {
-        video_id: clean,
-        cached: false,
-        local_path: None,
-        size_bytes: 0,
-      });
+      results.push(build_cache_status_for_id(&clean));
     }
     Ok(results)
   })
