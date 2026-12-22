@@ -527,10 +527,15 @@ export default function DetailedListView({
   useEffect(() => {
     const onFsChange = () => {
       const container = previewContainerRef.current;
-      setIsPreviewFullscreen(Boolean(container && document.fullscreenElement === container));
+      const fsEl = document.fullscreenElement || (document as any).webkitFullscreenElement;
+      setIsPreviewFullscreen(Boolean(container && fsEl === container));
     };
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+    };
   }, []);
 
   useEffect(() => {

@@ -14,6 +14,7 @@ export interface YouTubeSettings {
 
 export interface YouTubeBinaryStatus {
   available: boolean;
+  connecting?: boolean;
   binaryPath: string | null;
   version: string | null;
   proxyPort: number | null;

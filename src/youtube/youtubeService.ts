@@ -90,11 +90,12 @@ export async function checkYouTubeBinaryStatus(): Promise<YouTubeBinaryStatus> {
   if (!isTauriDesktop()) {
     return {
       available: false,
+      connecting: false,
       binaryPath: null,
       version: null,
       proxyPort: null,
       cacheDir: null,
-      error: "yt-dlp backend runs only inside the StitchDVR Windows desktop app.",
+      error: "YouTube integration runs inside the StitchDVR desktop app.",
     };
   }
   try {
@@ -103,12 +104,33 @@ export async function checkYouTubeBinaryStatus(): Promise<YouTubeBinaryStatus> {
   } catch (err: any) {
     return {
       available: false,
+      connecting: false,
       binaryPath: null,
       version: null,
       proxyPort: null,
       cacheDir: null,
-      error: String(err?.message || err || "Failed to check yt-dlp status"),
+      error: String(err?.message || err || "Unable to reach YouTube integration status."),
     };
+  }
+}
+
+export async function ensureYouTubeReady(): Promise<YouTubeBinaryStatus> {
+  if (!isTauriDesktop()) {
+    return {
+      available: false,
+      connecting: false,
+      binaryPath: null,
+      version: null,
+      proxyPort: null,
+      cacheDir: null,
+      error: "YouTube integration runs inside the StitchDVR desktop app.",
+    };
+  }
+  try {
+    const invoke = await getTauriInvoke();
+    return await invoke<YouTubeBinaryStatus>("yt_ensure_ready");
+  } catch {
+    return checkYouTubeBinaryStatus();
   }
 }
 
@@ -149,7 +171,7 @@ export async function searchYouTubeVideos(
   const clean = String(query || "").trim();
   if (!clean) return [];
   if (!isTauriDesktop()) {
-    throw new Error("YouTube search via yt-dlp requires the StitchDVR desktop app.");
+    throw new Error("YouTube search requires the StitchDVR desktop app.");
   }
   const invoke = await getTauriInvoke();
   const clampedLimit = Math.max(1, Math.min(30, Math.round(limit)));
@@ -171,7 +193,7 @@ export async function fetchYouTubePlaylistOrChannel(
     throw new Error("Please enter a valid youtube.com or youtu.be playlist, channel, or video URL.");
   }
   if (!isTauriDesktop()) {
-    throw new Error("Playlist & channel sync via yt-dlp requires the StitchDVR desktop app.");
+    throw new Error("Playlist & channel sync requires the StitchDVR desktop app.");
   }
   const invoke = await getTauriInvoke();
   const res = await invoke<{
@@ -214,6 +236,7 @@ export async function resolveYouTubeStream(
   options?: {
     maxResolution?: YouTubeMaxResolution;
     forceRefresh?: boolean;
+    excludeStrategies?: string[];
   },
 ): Promise<YouTubeResolvedStream | null> {
   if (!isValidYouTubeId(videoId)) {
@@ -262,10 +285,13 @@ export async function resolveYouTubeStream(
       }>("yt_resolve_stream", {
         videoId,
         maxResolution: maxRes,
+        excludeStrategies: options?.excludeStrategies?.length
+          ? options.excludeStrategies
+          : undefined,
       });
 
       if (!res?.proxyUrl) {
-        throw new Error("yt-dlp did not return a playable YouTube proxy URL.");
+        throw new Error("YouTube did not return a playable stream URL.");
       }
       const chapters: YouTubeChapter[] = Array.isArray(res.chapters)
         ? res.chapters
