@@ -172,7 +172,7 @@ export const YouTubeSearchModal: React.FC<YouTubeSearchModalProps> = ({
                 YouTube Search & Quick-Add
               </h3>
               <p className="text-[11px] text-zinc-400 truncate">
-                Search YouTube or paste any YouTube video, playlist, or channel URL to play natively via yt-dlp.
+                Search YouTube or paste any YouTube video, playlist, or channel URL to stream natively.
               </p>
             </div>
           </div>
@@ -240,7 +240,7 @@ export const YouTubeSearchModal: React.FC<YouTubeSearchModalProps> = ({
           {isSearching ? (
             <div className="flex flex-col items-center justify-center h-64 gap-3 text-zinc-400">
               <Loader2 className="w-7 h-7 text-red-400 animate-spin" />
-              <span className="text-xs font-mono">Querying YouTube via yt-dlp...</span>
+              <span className="text-xs font-mono">Searching YouTube...</span>
             </div>
           ) : results.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-64 text-center text-zinc-500 gap-2">

@@ -30,6 +30,7 @@ import {
 } from "./youtube/youtubeStore";
 import {
   checkCachedYouTubeVideos,
+  ensureYouTubeReady,
   fetchYouTubePlaylistOrChannel,
   prefetchYouTubeStream,
 } from "./youtube/youtubeService";
@@ -346,6 +347,9 @@ export default function App() {
         syncStoredVersion(info.displayVersion);
       }
     });
+    if (isTauriDesktop()) {
+      void ensureYouTubeReady();
+    }
 
     const handleOpenUpdateModal = (e: Event) => {
       const detail = (e as CustomEvent<AvailableUpdateInfo>)?.detail;
@@ -614,24 +618,41 @@ export default function App() {
       }
     };
 
-    const handleFullscreenSync = async () => {
+    const handleFullscreenSync = async (e?: Event) => {
+      const detail = (e as CustomEvent | undefined)?.detail;
+      if (detail && typeof detail.isFullscreen === "boolean") {
+        setIsAppFullscreen(detail.isFullscreen);
+      }
       const active = await isFullscreenActive();
       setIsAppFullscreen(active);
+    };
+
+    let resizeSyncTimer: ReturnType<typeof setTimeout> | null = null;
+    const handleResizeSync = () => {
+      if (resizeSyncTimer) clearTimeout(resizeSyncTimer);
+      resizeSyncTimer = setTimeout(() => {
+        void handleFullscreenSync();
+      }, 120);
     };
 
     window.addEventListener("keydown", handleKey);
     document.addEventListener("fullscreenchange", handleFullscreenSync);
     document.addEventListener("webkitfullscreenchange", handleFullscreenSync);
     window.addEventListener("stitch-fullscreen-change", handleFullscreenSync);
+    window.addEventListener("resize", handleResizeSync);
+    window.addEventListener("focus", handleResizeSync);
 
     // Initial query on mount
     isFullscreenActive().then(setIsAppFullscreen).catch(() => {});
 
     return () => {
+      if (resizeSyncTimer) clearTimeout(resizeSyncTimer);
       window.removeEventListener("keydown", handleKey);
       document.removeEventListener("fullscreenchange", handleFullscreenSync);
       document.removeEventListener("webkitfullscreenchange", handleFullscreenSync);
       window.removeEventListener("stitch-fullscreen-change", handleFullscreenSync);
+      window.removeEventListener("resize", handleResizeSync);
+      window.removeEventListener("focus", handleResizeSync);
     };
   }, []);
 

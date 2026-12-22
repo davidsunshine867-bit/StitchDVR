@@ -6165,6 +6165,7 @@ pub fn run() {
       open_detached_captions_window,
       set_detached_captions_always_on_top,
       youtube::yt_check_status,
+      youtube::yt_ensure_ready,
       youtube::yt_update_binary,
       youtube::yt_install_binary,
       youtube::yt_search,
@@ -6187,6 +6188,7 @@ pub fn run() {
       app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
 
       let _ = youtube::start_youtube_proxy_server();
+      youtube::spawn_background_auto_setup();
 
       // Automatic startup cleanup of any leftover RIFE cache from previous crash or abrupt close
       let startup_app = app.handle().clone();

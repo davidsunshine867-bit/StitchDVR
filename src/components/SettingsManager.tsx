@@ -133,6 +133,7 @@ import {
   Gauge,
   FolderOpen,
   MapPin,
+  Copy,
 } from "lucide-react";
 import { getCurrentDisplayVersion, useAppVersion } from "../config/version";
 import {
@@ -201,8 +202,7 @@ import {
 } from "../youtube/youtubeStore";
 import {
   checkYouTubeBinaryStatus,
-  installYouTubeBinary,
-  updateYouTubeBinary,
+  ensureYouTubeReady,
 } from "../youtube/youtubeService";
 import { SPONSORBLOCK_CATEGORY_META } from "../youtube/sponsorBlock";
 import { showAppToast } from "../toastUtils";
@@ -732,9 +732,9 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
   {
     id: "yt_main",
     tabId: "youtube",
-    tabLabel: "YouTube (yt-dlp)",
-    title: "YouTube Engine, yt-dlp Binary & SponsorBlock",
-    keywords: "youtube yt-dlp download update proxy resolution 720p 1080p 1440p 4k 2160p clipboard watcher prefetch cache mp4 sponsorblock auto-skip",
+    tabLabel: "YouTube",
+    title: "YouTube Integration, Streaming & SponsorBlock",
+    keywords: "youtube connected disconnected status proxy resolution 720p 1080p 1440p 4k 2160p clipboard watcher prefetch cache mp4 sponsorblock auto-skip",
   },
   {
     id: "term_main",
@@ -1274,11 +1274,12 @@ export default function SettingsManager({
     return "ui";
   });
 
-  // YouTube (yt-dlp) Settings & Binary Status
+  // YouTube Integration Settings & Connection Status
   const [ytSettings, setYtSettings] = useState<YouTubeSettings>(() => getYouTubeSettings());
   const [ytBinaryStatus, setYtBinaryStatus] = useState<YouTubeBinaryStatus | null>(null);
   const [ytBinaryLoading, setYtBinaryLoading] = useState(false);
-  const [ytActionBusy, setYtActionBusy] = useState<"install" | "update" | null>(null);
+  const [ytCopiedField, setYtCopiedField] = useState<"binary" | "cache" | null>(null);
+  const ytCopiedTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const onYtChange = (e: Event) => {
@@ -1290,10 +1291,20 @@ export default function SettingsManager({
     return () => window.removeEventListener(YOUTUBE_SETTINGS_EVENT, onYtChange);
   }, []);
 
-  const refreshYtBinaryStatus = async () => {
+  useEffect(() => {
+    return () => {
+      if (ytCopiedTimerRef.current !== null) {
+        window.clearTimeout(ytCopiedTimerRef.current);
+      }
+    };
+  }, []);
+
+  const refreshYtBinaryStatus = async (triggerEnsure: boolean = false) => {
     setYtBinaryLoading(true);
     try {
-      const status = await checkYouTubeBinaryStatus();
+      const status = triggerEnsure
+        ? await ensureYouTubeReady()
+        : await checkYouTubeBinaryStatus();
       setYtBinaryStatus(status);
     } finally {
       setYtBinaryLoading(false);
@@ -1302,9 +1313,38 @@ export default function SettingsManager({
 
   useEffect(() => {
     if (activeTab === "youtube" || isSettingsSearching) {
-      void refreshYtBinaryStatus();
+      void refreshYtBinaryStatus(true);
     }
   }, [activeTab]);
+
+  useEffect(() => {
+    if (activeTab !== "youtube" || !ytBinaryStatus?.connecting) return;
+    const id = window.setInterval(() => {
+      void refreshYtBinaryStatus(false);
+    }, 2500);
+    return () => window.clearInterval(id);
+  }, [activeTab, ytBinaryStatus?.connecting]);
+
+  const handleCopyYtPath = async (field: "binary" | "cache", value: string) => {
+    if (!value) return;
+    const ok = await safeCopyToClipboard(value);
+    if (ok) {
+      setYtCopiedField(field);
+      showAppToast(
+        field === "binary" ? "Engine path copied." : "Cache folder path copied.",
+        "success",
+      );
+      if (ytCopiedTimerRef.current !== null) {
+        window.clearTimeout(ytCopiedTimerRef.current);
+      }
+      ytCopiedTimerRef.current = window.setTimeout(() => {
+        setYtCopiedField((prev) => (prev === field ? null : prev));
+        ytCopiedTimerRef.current = null;
+      }, 1800);
+    } else {
+      showAppToast("Unable to copy path to clipboard.", "error");
+    }
+  };
 
   const updateYtSetting = (patch: Partial<YouTubeSettings>) => {
     const next = saveYouTubeSettings(patch);
@@ -3652,7 +3692,7 @@ export default function SettingsManager({
         >
           <span className="flex items-center gap-3">
             <Youtube className="w-4 h-4 shrink-0 text-red-400" />
-            <span className="whitespace-nowrap">YouTube (yt-dlp)</span>
+            <span className="whitespace-nowrap">YouTube</span>
           </span>
           {isSettingsSearching && (matchCountByTab["youtube"] || 0) > 0 && (
             <span className="px-1.5 py-0.5 rounded bg-red-600/30 text-red-300 text-[10px] font-bold">
@@ -9516,7 +9556,7 @@ export default function SettingsManager({
           </div>
         )}
 
-        {/* TAB: YOUTUBE (YT-DLP) */}
+        {/* TAB: YOUTUBE */}
         {(activeTab === "youtube" || isSettingsSearching) && (
           <SearchableSettingCard
             sectionId="yt_main"
@@ -9530,15 +9570,15 @@ export default function SettingsManager({
                   <div>
                     <h2 className="text-lg font-bold text-white flex items-center gap-2">
                       <Youtube className="w-5 h-5 text-red-500" />
-                      <span>YouTube Integration &amp; yt-dlp Backend</span>
+                      <span>YouTube Integration</span>
                     </h2>
                     <p className="text-xs text-zinc-500 mt-1 font-mono">
-                      Native proxy streaming, multi-playlist sync, offline MP4 caching &amp; SponsorBlock.
+                      Native streaming, multi-playlist sync, offline MP4 caching &amp; SponsorBlock.
                     </p>
                   </div>
                   <button
                     type="button"
-                    onClick={() => void refreshYtBinaryStatus()}
+                    onClick={() => void refreshYtBinaryStatus(true)}
                     disabled={ytBinaryLoading}
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-mono text-zinc-200 cursor-pointer"
                   >
@@ -9548,103 +9588,120 @@ export default function SettingsManager({
                 </div>
               )}
 
-              {/* yt-dlp Status & Binary Manager */}
+              {/* YouTube Integration Connection Status */}
               <div className="bg-zinc-950 p-5 rounded-2xl border border-zinc-850 space-y-4">
                 <div className="flex items-center justify-between gap-3 flex-wrap">
-                  <div className="flex items-center gap-2.5">
-                    <span
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono font-bold border ${
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <div
+                      className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-mono font-bold border ${
                         ytBinaryStatus?.available
                           ? "bg-emerald-950/60 border-emerald-700/60 text-emerald-300"
-                          : "bg-amber-950/60 border-amber-700/60 text-amber-300"
+                          : ytBinaryStatus?.connecting
+                            ? "bg-amber-950/60 border-amber-700/60 text-amber-300"
+                            : "bg-red-950/60 border-red-700/60 text-red-300"
                       }`}
                     >
-                      {ytBinaryStatus?.available ? (
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                      ) : (
-                        <AlertTriangle className="w-3.5 h-3.5" />
-                      )}
+                      <span
+                        className={`w-2.5 h-2.5 rounded-full ${
+                          ytBinaryStatus?.available
+                            ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]"
+                            : ytBinaryStatus?.connecting
+                              ? "bg-amber-400 animate-pulse shadow-[0_0_8px_rgba(251,191,36,0.85)]"
+                              : "bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.8)]"
+                        }`}
+                      />
                       <span>
                         {ytBinaryStatus?.available
-                          ? `yt-dlp Ready (${ytBinaryStatus.version || "detected"})`
-                          : "yt-dlp Not Detected"}
+                          ? "Connected"
+                          : ytBinaryStatus?.connecting
+                            ? "Connecting…"
+                            : "Disconnected"}
                       </span>
-                    </span>
+                    </div>
                     {ytBinaryStatus?.proxyPort && (
                       <span className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[11px] font-mono text-zinc-300">
-                        Proxy: 127.0.0.1:{ytBinaryStatus.proxyPort}
+                        Stream Proxy: 127.0.0.1:{ytBinaryStatus.proxyPort}
                       </span>
                     )}
                   </div>
-
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <button
-                      type="button"
-                      disabled={ytActionBusy !== null}
-                      onClick={async () => {
-                        setYtActionBusy("install");
-                        try {
-                          const res = await installYouTubeBinary();
-                          showAppToast(res.message, res.ok ? "success" : "error");
-                          await refreshYtBinaryStatus();
-                        } finally {
-                          setYtActionBusy(null);
-                        }
-                      }}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
-                    >
-                      {ytActionBusy === "install" ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Download className="w-3.5 h-3.5" />
-                      )}
-                      <span>
-                        {ytBinaryStatus?.available ? "Reinstall yt-dlp" : "Download yt-dlp"}
-                      </span>
-                    </button>
-                    {ytBinaryStatus?.available && (
-                      <button
-                        type="button"
-                        disabled={ytActionBusy !== null}
-                        onClick={async () => {
-                          setYtActionBusy("update");
-                          try {
-                            const res = await updateYouTubeBinary();
-                            showAppToast(res.message, res.ok ? "success" : "warning");
-                            await refreshYtBinaryStatus();
-                          } finally {
-                            setYtActionBusy(null);
-                          }
-                        }}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 border border-zinc-700 text-zinc-100 text-xs font-semibold cursor-pointer"
-                      >
-                        {ytActionBusy === "update" ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <RefreshCw className="w-3.5 h-3.5" />
-                        )}
-                        <span>Update yt-dlp (-U)</span>
-                      </button>
-                    )}
-                  </div>
+                  <span className="text-[11px] font-mono text-zinc-500">
+                    Managed &amp; updated automatically in the background
+                  </span>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs font-mono">
-                  <div className="bg-zinc-900/70 border border-zinc-800 rounded-xl p-3">
-                    <div className="text-[10px] text-zinc-500 uppercase">Binary Path</div>
-                    <div className="text-zinc-200 truncate mt-0.5" title={ytBinaryStatus?.binaryPath || ""}>
-                      {ytBinaryStatus?.binaryPath || "Installs to %LOCALAPPDATA%\\StitchDVR\\bin\\yt-dlp.exe"}
+                  <div className="bg-zinc-900/70 border border-zinc-800 rounded-xl p-3 flex items-center justify-between gap-2.5">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[10px] text-zinc-500 uppercase">Binary Path</div>
+                      <div
+                        className="text-zinc-200 truncate mt-0.5 select-all"
+                        title={ytBinaryStatus?.binaryPath || "%LOCALAPPDATA%\\StitchDVR\\bin"}
+                      >
+                        {ytBinaryStatus?.binaryPath || "%LOCALAPPDATA%\\StitchDVR\\bin"}
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleCopyYtPath(
+                          "binary",
+                          ytBinaryStatus?.binaryPath || "%LOCALAPPDATA%\\StitchDVR\\bin",
+                        )
+                      }
+                      title="Copy full binary path"
+                      className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] text-zinc-200 cursor-pointer transition-colors"
+                    >
+                      {ytCopiedField === "binary" ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          <span className="text-emerald-300">Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy</span>
+                        </>
+                      )}
+                    </button>
                   </div>
-                  <div className="bg-zinc-900/70 border border-zinc-800 rounded-xl p-3">
-                    <div className="text-[10px] text-zinc-500 uppercase">Offline MP4 Cache Folder</div>
-                    <div className="text-zinc-200 truncate mt-0.5" title={ytBinaryStatus?.cacheDir || ""}>
-                      {ytBinaryStatus?.cacheDir || "%TEMP%\\stitchdvr-youtube-cache"}
+
+                  <div className="bg-zinc-900/70 border border-zinc-800 rounded-xl p-3 flex items-center justify-between gap-2.5">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[10px] text-zinc-500 uppercase">Offline MP4 Cache Folder</div>
+                      <div
+                        className="text-zinc-200 truncate mt-0.5 select-all"
+                        title={ytBinaryStatus?.cacheDir || "%TEMP%\\stitchdvr-youtube-cache"}
+                      >
+                        {ytBinaryStatus?.cacheDir || "%TEMP%\\stitchdvr-youtube-cache"}
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleCopyYtPath(
+                          "cache",
+                          ytBinaryStatus?.cacheDir || "%TEMP%\\stitchdvr-youtube-cache",
+                        )
+                      }
+                      title="Copy full cache folder path"
+                      className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] text-zinc-200 cursor-pointer transition-colors"
+                    >
+                      {ytCopiedField === "cache" ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          <span className="text-emerald-300">Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy</span>
+                        </>
+                      )}
+                    </button>
                   </div>
                 </div>
-                {ytBinaryStatus?.error && (
-                  <p className="text-xs text-amber-300 bg-amber-950/30 border border-amber-800/40 rounded-lg px-3 py-2 font-mono">
+                {!ytBinaryStatus?.available && !ytBinaryStatus?.connecting && ytBinaryStatus?.error && (
+                  <p className="text-xs text-red-300 bg-red-950/30 border border-red-800/40 rounded-lg px-3 py-2 font-mono">
                     {ytBinaryStatus.error}
                   </p>
                 )}

@@ -2361,6 +2361,7 @@ export default function UnifiedPlayer({
   const [ytIsCachingLocal, setYtIsCachingLocal] = useState(false);
   const [ytChapterMenuOpen, setYtChapterMenuOpen] = useState(false);
   const [ytRetryNonce, setYtRetryNonce] = useState(0);
+  const ytLastVideoIdRef = useRef<string | null>(null);
   const ytSkippedSegUuidsRef = useRef<Set<string>>(new Set());
   const ytResumeRestoredIdsRef = useRef<Set<string>>(new Set());
   const ytLastSavedPosRef = useRef<{ videoId: string; sec: number }>({ videoId: "", sec: -1 });
@@ -2642,32 +2643,50 @@ export default function UnifiedPlayer({
       reportAdvancedDiagnostic("ERROR", "STREAM", detailLog);
       void refreshYouTubeBackendDiagnosticsSnapshot();
 
-      if (el && !el.dataset.ytRefreshedOnce) {
+      const retryCount = Number(el?.dataset.ytRetryCount || "0");
+      if (el && retryCount < 2) {
+        el.dataset.ytRetryCount = String(retryCount + 1);
         el.dataset.ytRefreshedOnce = "1";
         delete (activeVideo.file as any).__youtubeProxyUrl;
         delete (activeVideo.file as any).__youtubeAudioProxyUrl;
         setYtErrorSynced(null);
         setYtResolvingSynced(true);
-        void resolveYouTubeStream(vidId, { forceRefresh: true })
-          .then((fresh) => {
-            if (!fresh || currentVideoIdRef.current !== activeVideo.id) return;
-            (activeVideo.file as any).__youtubeProxyUrl = fresh.proxyUrl;
-            (activeVideo.file as any).__youtubeAudioProxyUrl = fresh.audioProxyUrl || null;
-            setExtractedAudioUrl(fresh.audioProxyUrl || null);
-            delete el.dataset.corsFallback;
-            applyMediaCorsForUrl(el, fresh.proxyUrl);
-            el.src = fresh.proxyUrl;
-            el.muted = Boolean(fresh.audioProxyUrl) || volumeRef.current === 0;
-            el.load();
-            setYtResolvingSynced(false);
-          })
-          .catch((err: any) => {
-            setYtResolvingSynced(false);
-            setYtErrorSynced(
-              err?.message ||
-                "YouTube stream expired or failed to decode. Click Retry or check yt-dlp in Settings.",
-            );
-          });
+        const delayMs = retryCount === 0 ? 120 : 450;
+        window.setTimeout(() => {
+          if (currentVideoIdRef.current !== activeVideo.id) return;
+          void resolveYouTubeStream(vidId, { forceRefresh: true })
+            .then((fresh) => {
+              if (!fresh || currentVideoIdRef.current !== activeVideo.id) return;
+              (activeVideo.file as any).__youtubeProxyUrl = fresh.proxyUrl;
+              (activeVideo.file as any).__youtubeAudioProxyUrl = fresh.audioProxyUrl || null;
+              setExtractedAudioUrl(fresh.audioProxyUrl || null);
+              delete el.dataset.corsFallback;
+              applyMediaCorsForUrl(el, fresh.proxyUrl);
+              el.src = fresh.proxyUrl;
+              el.muted = Boolean(fresh.audioProxyUrl) || volumeRef.current === 0;
+              el.load();
+              if (isPlayingRef.current) {
+                el.addEventListener(
+                  "canplay",
+                  () => {
+                    if (isPlayingRef.current && currentVideoIdRef.current === activeVideo.id) {
+                      el.play().catch(() => {});
+                    }
+                  },
+                  { once: true },
+                );
+              }
+              setYtResolvingSynced(false);
+            })
+            .catch((err: any) => {
+              if (currentVideoIdRef.current !== activeVideo.id) return;
+              setYtResolvingSynced(false);
+              setYtErrorSynced(
+                err?.message ||
+                  "YouTube stream expired or failed to decode. Click Retry Stream to reconnect.",
+              );
+            });
+        }, delayMs);
         return;
       }
       delete (activeVideo.file as any).__youtubeProxyUrl;
@@ -2676,7 +2695,7 @@ export default function UnifiedPlayer({
       setYtErrorSynced(
         errMsg
           ? `YouTube playback error (code ${errCode ?? "?"}): ${errMsg}`
-          : `Unable to play YouTube stream (media error code ${errCode ?? "?"}). Check Diagnostics or yt-dlp in Settings → YouTube.`,
+          : `Unable to play YouTube stream (media error code ${errCode ?? "?"}). Click Retry Stream or check Diagnostics.`,
       );
       return;
     }
@@ -5161,31 +5180,51 @@ export default function UnifiedPlayer({
   }, []);
 
   useEffect(() => {
-    if (startFullscreen && playerContainerRef.current) {
-      const enterFs = () => {
-        if (!isDomFullscreenSupported()) {
-          setIsFullWindow(true);
-          if (onFullscreenHandled) onFullscreenHandled();
-          return;
+    if (!startFullscreen) return;
+    let cancelled = false;
+    const enterFs = async () => {
+      if (cancelled) return;
+      if (!preFullscreenStateRef.current?.active) {
+        preFullscreenStateRef.current = {
+          fullViewport: isFullViewport,
+          active: true,
+        };
+      }
+      suppressNextActivityRevealUntilRef.current = performance.now() + 650;
+      suppressMoveOriginRef.current = lastGlobalPointerPosRef.current;
+      if (mouseMoveTimeoutRef.current) {
+        clearTimeout(mouseMoveTimeoutRef.current);
+        mouseMoveTimeoutRef.current = null;
+      }
+      setIsMouseMovingFullscreen(false);
+      setIsFullWindow(true);
+      setIsFullViewport(true);
+
+      try {
+        const entered = await enterFullscreenNative();
+        if (!cancelled) {
+          fullscreenBlockedRef.current = !entered;
+          setIsFullscreen(entered);
         }
-        playerContainerRef.current
-          ?.requestFullscreen()
-          .then(() => {
-            if (onFullscreenHandled) onFullscreenHandled();
-          })
-          .catch((err) => {
-            console.warn(
-              "Fullscreen request failed via startFullscreen prop:",
-              err,
-            );
-            setIsFullWindow(true);
-            if (onFullscreenHandled) onFullscreenHandled();
-          });
-      };
-      const timer = setTimeout(enterFs, 200);
-      return () => clearTimeout(timer);
-    }
-  }, [startFullscreen, onFullscreenHandled]);
+      } catch (err) {
+        console.warn("Fullscreen request failed via startFullscreen prop:", err);
+        if (!cancelled) {
+          fullscreenBlockedRef.current = true;
+        }
+      } finally {
+        if (!cancelled && onFullscreenHandled) {
+          onFullscreenHandled();
+        }
+      }
+    };
+    const timer = setTimeout(() => {
+      void enterFs();
+    }, 120);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [startFullscreen, onFullscreenHandled, isFullViewport]);
 
   const speedSliderWrapperRef = useRef<HTMLDivElement>(null);
 
@@ -8177,6 +8216,7 @@ export default function UnifiedPlayer({
     if (nativeFs) {
       await exitFullscreenNative();
     }
+    setIsFullscreen(false);
     setIsFullWindow(false);
     if (saved) {
       setIsFullViewport(saved.fullViewport);
@@ -8187,16 +8227,14 @@ export default function UnifiedPlayer({
 
   const toggleFullscreen = useCallback(async () => {
     const nativeFs = await isFullscreenActive();
-    const isCompletelyFullscreen =
-      isFullWindow &&
-      isFullViewport &&
-      (nativeFs || fullscreenBlockedRef.current);
+    const isCurrentlyAnyFullscreen =
+      nativeFs || isFullWindow || (fullscreenBlockedRef.current && isFullViewport);
 
-    if (isPlayerLockedRef.current && isCompletelyFullscreen) {
+    if (isPlayerLockedRef.current && isCurrentlyAnyFullscreen) {
       return;
     }
 
-    if (!isCompletelyFullscreen) {
+    if (!isCurrentlyAnyFullscreen) {
       if (!preFullscreenStateRef.current?.active) {
         preFullscreenStateRef.current = {
           fullViewport: isFullViewport,
@@ -8213,16 +8251,13 @@ export default function UnifiedPlayer({
       setIsFullWindow(true);
       setIsFullViewport(true);
 
-      if (!nativeFs) {
-        const canNativeOrDom = isTauriEnvironment() || isDomFullscreenSupported();
-        if (canNativeOrDom) {
-          const entered = await toggleFullscreenNative();
-          fullscreenBlockedRef.current = !entered;
-        } else {
-          fullscreenBlockedRef.current = true;
-        }
+      const canNativeOrDom = isTauriEnvironment() || isDomFullscreenSupported();
+      if (canNativeOrDom) {
+        const entered = await enterFullscreenNative();
+        fullscreenBlockedRef.current = !entered;
+        setIsFullscreen(entered);
       } else {
-        fullscreenBlockedRef.current = false;
+        fullscreenBlockedRef.current = true;
       }
     } else {
       await exitCompleteFullscreen();
@@ -8640,8 +8675,16 @@ export default function UnifiedPlayer({
   }, [isMobileView, isScrubBarPinned, scrubBarMode, isExpandedMode, isFullscreen, isFullWindow, registerPlayerActivity]);
 
   useEffect(() => {
-    const onFullscreenChange = async () => {
+    let mounted = true;
+    let resizeSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const onFullscreenChange = async (e?: Event) => {
+      const detail = (e as CustomEvent | undefined)?.detail;
+      if (mounted && detail && typeof detail.isFullscreen === "boolean") {
+        setIsFullscreen(detail.isFullscreen);
+      }
       const active = await isFullscreenActive();
+      if (!mounted) return;
       setIsFullscreen(active);
       if (!active && isPlayerLockedRef.current) {
         // Keep full-window / full-viewport lock active so menus never appear while PIN-locked.
@@ -8656,21 +8699,40 @@ export default function UnifiedPlayer({
         setIsFullWindow(false);
         setIsFullViewport(saved.fullViewport);
       }
-      if (isMobileView) {
-        setIsMouseMovingFullscreen(true);
-      } else if (performance.now() >= suppressNextActivityRevealUntilRef.current) {
-        registerPlayerActivity();
+      if (e) {
+        if (isMobileView) {
+          setIsMouseMovingFullscreen(true);
+        } else if (performance.now() >= suppressNextActivityRevealUntilRef.current) {
+          registerPlayerActivity();
+        }
       }
     };
+
+    const onResizeOrFocusSync = () => {
+      if (resizeSyncTimer) clearTimeout(resizeSyncTimer);
+      resizeSyncTimer = setTimeout(() => {
+        void onFullscreenChange();
+      }, 120);
+    };
+
+    // Sync immediately on mount and whenever player becomes active
+    void onFullscreenChange();
+
     document.addEventListener("fullscreenchange", onFullscreenChange);
     document.addEventListener("webkitfullscreenchange", onFullscreenChange);
     window.addEventListener("stitch-fullscreen-change", onFullscreenChange);
+    window.addEventListener("resize", onResizeOrFocusSync);
+    window.addEventListener("focus", onResizeOrFocusSync);
     return () => {
+      mounted = false;
+      if (resizeSyncTimer) clearTimeout(resizeSyncTimer);
       document.removeEventListener("fullscreenchange", onFullscreenChange);
       document.removeEventListener("webkitfullscreenchange", onFullscreenChange);
       window.removeEventListener("stitch-fullscreen-change", onFullscreenChange);
+      window.removeEventListener("resize", onResizeOrFocusSync);
+      window.removeEventListener("focus", onResizeOrFocusSync);
     };
-  }, [isMobileView, registerPlayerActivity]);
+  }, [isActive, isMobileView, registerPlayerActivity]);
 
   const handleFullscreenMouseMove = useCallback(
     (e?: React.MouseEvent | MouseEvent) => {
@@ -9580,7 +9642,14 @@ export default function UnifiedPlayer({
     const alreadyAttachedProxy = (targetVideo.file as any)?.__youtubeProxyUrl as string | undefined;
     const alreadyAttachedAudioProxy =
       ((targetVideo.file as any)?.__youtubeAudioProxyUrl as string | undefined) || null;
-    if (alreadyAttachedProxy && ytRetryNonce === 0 && !hadElementErrorForItem) {
+    const isVideoSwitch = ytLastVideoIdRef.current !== activeVideo.id;
+    ytLastVideoIdRef.current = activeVideo.id;
+    const effectiveForceRefresh = !isVideoSwitch && (ytRetryNonce > 0 || hadElementErrorForItem);
+    if (isVideoSwitch && ytRetryNonce > 0) {
+      setYtRetryNonce(0);
+    }
+
+    if (alreadyAttachedProxy && !effectiveForceRefresh && !hadElementErrorForItem) {
       setYtResolvingSynced(false);
       setExtractedAudioUrl(alreadyAttachedAudioProxy);
       if (matchingEl) {
@@ -9591,13 +9660,13 @@ export default function UnifiedPlayer({
       }
     }
 
-    if (hadElementErrorForItem || ytRetryNonce > 0) {
+    if (hadElementErrorForItem || effectiveForceRefresh) {
       delete (targetVideo.file as any).__youtubeProxyUrl;
       delete (targetVideo.file as any).__youtubeAudioProxyUrl;
     }
 
     setYtResolvingSynced(true);
-    void resolveYouTubeStream(ytId, { forceRefresh: ytRetryNonce > 0 || hadElementErrorForItem })
+    void resolveYouTubeStream(ytId, { forceRefresh: effectiveForceRefresh || hadElementErrorForItem })
       .then((resolved) => {
         if (cancelled || currentVideoIdRef.current !== targetVideo.id) return;
         setYtResolvingSynced(false);
@@ -9632,6 +9701,7 @@ export default function UnifiedPlayer({
           activeEl.dataset.videoId = targetVideo.id;
           delete activeEl.dataset.corsFallback;
           delete activeEl.dataset.ytRefreshedOnce;
+          delete activeEl.dataset.ytRetryCount;
           applyMediaCorsForUrl(activeEl, resolved.proxyUrl);
           activeEl.preload = "auto";
           activeEl.src = resolved.proxyUrl;
@@ -14304,7 +14374,7 @@ export default function UnifiedPlayer({
           <div className="absolute inset-0 z-35 flex items-center justify-center pointer-events-none">
             <div className="flex items-center gap-2.5 bg-zinc-950/90 border border-red-700/60 text-zinc-100 px-4 py-2.5 rounded-xl shadow-2xl backdrop-blur-md">
               <Loader2 className="w-4 h-4 text-red-500 animate-spin" />
-              <span className="text-xs font-mono">Resolving YouTube stream via yt-dlp…</span>
+              <span className="text-xs font-mono">Connecting to YouTube stream…</span>
             </div>
           </div>
         )}
@@ -16482,10 +16552,18 @@ export default function UnifiedPlayer({
                   e.stopPropagation();
                   void toggleFullscreen();
                 }}
-                className="bg-black/60 hover:bg-black/80 text-white p-2 rounded backdrop-blur-sm border border-zinc-800 transition-colors cursor-pointer"
-                title="Toggle Fullscreen (Alt+Enter / Double-Click Video)"
+                className={`p-2 rounded backdrop-blur-sm border transition-colors cursor-pointer ${
+                  isFullscreen || isFullWindow
+                    ? "bg-blue-600/80 border-blue-400 text-white shadow-[0_0_10px_rgba(59,130,246,0.4)]"
+                    : "bg-black/60 hover:bg-black/80 text-white border-zinc-800"
+                }`}
+                title={
+                  isFullscreen || isFullWindow
+                    ? "Exit Fullscreen (Esc / Alt+Enter / Double-Click Video)"
+                    : "Enter Fullscreen (Alt+Enter / Double-Click Video)"
+                }
               >
-                {isFullscreen && isFullWindow && isFullViewport ? (
+                {isFullscreen || isFullWindow ? (
                   <Minimize className="w-4 h-4" />
                 ) : (
                   <Maximize className="w-4 h-4" />
