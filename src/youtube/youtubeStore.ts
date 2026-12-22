@@ -14,6 +14,7 @@ export const YOUTUBE_PROGRESS_EVENT = "stitch-youtube-progress-changed";
 
 export const DEFAULT_YOUTUBE_SETTINGS: YouTubeSettings = {
   defaultMaxResolution: 1080,
+  defaultCacheResolution: 1080,
   clipboardWatcherEnabled: true,
   sponsorBlockEnabled: true,
   sponsorBlockAutoSkip: true,
@@ -32,9 +33,13 @@ export function getYouTubeSettings(): YouTubeSettings {
     const maxRes = VALID_RESOLUTIONS.has(Number(parsed.defaultMaxResolution))
       ? (Number(parsed.defaultMaxResolution) as YouTubeSettings["defaultMaxResolution"])
       : DEFAULT_YOUTUBE_SETTINGS.defaultMaxResolution;
+    const cacheRes = VALID_RESOLUTIONS.has(Number(parsed.defaultCacheResolution))
+      ? (Number(parsed.defaultCacheResolution) as YouTubeSettings["defaultCacheResolution"])
+      : maxRes;
 
     return {
       defaultMaxResolution: maxRes,
+      defaultCacheResolution: cacheRes,
       clipboardWatcherEnabled:
         parsed.clipboardWatcherEnabled !== undefined
           ? Boolean(parsed.clipboardWatcherEnabled)
@@ -297,6 +302,7 @@ export function convertYouTubeItemToVideoFile(
   item: YouTubeVideoItem,
   startTimeMs: number,
   cachedLocalPath?: string | null,
+  cachedResolutionLabel?: string | null,
 ): VideoFile {
   const displayName = item.title || item.videoId;
   const virtualFile = new File([], sanitizeFilename(displayName, item.videoId), {
@@ -330,6 +336,7 @@ export function convertYouTubeItemToVideoFile(
     youtubeChannel: item.channelName,
     youtubeThumbnailUrl: item.thumbnailUrl || canonicalYouTubeThumbnailUrl(item.videoId),
     youtubeCachedPath: cachedLocalPath || undefined,
+    youtubeCachedResolution: cachedResolutionLabel || undefined,
     youtubePublishedAt: item.publishedAt,
   };
 }

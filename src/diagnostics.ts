@@ -259,6 +259,7 @@ export interface YouTubeDiagnosticsProviderPayload {
   } | null;
   settings?: {
     defaultMaxResolution: number;
+    defaultCacheResolution?: number;
     preferCachedLocal: boolean;
     autoPrefetchNext: boolean;
     sponsorBlockEnabled: boolean;
@@ -1083,7 +1084,7 @@ function formatRuntimeSnapshotSection(appContext?: AppInspectorContext): string 
     if (ytDiag && (ytDiag.backendSnapshot || ytDiag.settings)) {
       out += `### YOUTUBE SIDECAR, RESOLVER & PROXY DIAGNOSTICS:\n`;
       if (ytDiag.settings) {
-        out += `- Settings: defaultMaxResolution=${ytDiag.settings.defaultMaxResolution}p, preferCachedLocal=${ytDiag.settings.preferCachedLocal}, autoPrefetchNext=${ytDiag.settings.autoPrefetchNext}, sponsorBlockEnabled=${ytDiag.settings.sponsorBlockEnabled}\n`;
+        out += `- Settings: defaultMaxResolution=${ytDiag.settings.defaultMaxResolution}p, defaultCacheResolution=${ytDiag.settings.defaultCacheResolution ?? ytDiag.settings.defaultMaxResolution}p, preferCachedLocal=${ytDiag.settings.preferCachedLocal}, autoPrefetchNext=${ytDiag.settings.autoPrefetchNext}, sponsorBlockEnabled=${ytDiag.settings.sponsorBlockEnabled}\n`;
       }
       const bs = ytDiag.backendSnapshot;
       if (bs) {

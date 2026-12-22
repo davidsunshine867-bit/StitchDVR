@@ -63,6 +63,7 @@ import {
   AudioWaveform,
   Youtube,
   Download,
+  Trash2,
   ChevronDown,
 } from "lucide-react";
 import {
@@ -176,8 +177,13 @@ import {
   prefetchYouTubeStream,
   fetchYouTubeSubtitlesAsTracks,
   cacheYouTubeVideoLocally,
+  checkCachedYouTubeVideos,
+  deleteCachedYouTubeVideo,
+  formatYouTubeResolutionLabel,
+  subscribeYouTubeCacheProgress,
   refreshYouTubeBackendDiagnosticsSnapshot,
 } from "../youtube/youtubeService";
+import type { YouTubeCacheProgressEvent } from "../youtube/types";
 import {
   getYouTubeSettings,
   getYouTubeVideoProgress,
@@ -1505,17 +1511,54 @@ export default function UnifiedPlayer({
     loadAudioDspSettings(),
   );
   const [isAudioStudioOpen, setIsAudioStudioOpen] = useState(false);
+  const shouldAttachAudioDspRef = useRef(false);
+  shouldAttachAudioDspRef.current =
+    audioDspSettings.eqEnabled || audioDspSettings.waveformVisible || isAudioStudioOpen;
+  const audioDspSaveTimerRef = useRef<number | null>(null);
+  const pendingAudioDspSaveRef = useRef<AudioDspSettings | null>(null);
+  const audioDelayMsRef = useRef(subtitleSettings.audioDelayMs || 0);
+  audioDelayMsRef.current = subtitleSettings.audioDelayMs || 0;
+  const lastCompanionSeekAtRef = useRef(0);
+  const companionVideoStallRef = useRef<{ startMs: number; lastTime: number }>({
+    startMs: 0,
+    lastTime: -1,
+  });
 
   const updateAudioDspSettings = useCallback(
     (updater: AudioDspSettings | ((prev: AudioDspSettings) => AudioDspSettings)) => {
       setAudioDspSettings((prev) => {
         const next = typeof updater === "function" ? updater(prev) : updater;
-        saveAudioDspSettings(next);
+        // Apply DSP changes immediately for responsive audio, debounce synchronous localStorage writes
+        kinetiFieldEngine.applySettings(next);
+        pendingAudioDspSaveRef.current = next;
+        if (audioDspSaveTimerRef.current !== null) {
+          window.clearTimeout(audioDspSaveTimerRef.current);
+        }
+        audioDspSaveTimerRef.current = window.setTimeout(() => {
+          audioDspSaveTimerRef.current = null;
+          if (pendingAudioDspSaveRef.current) {
+            saveAudioDspSettings(pendingAudioDspSaveRef.current);
+            pendingAudioDspSaveRef.current = null;
+          }
+        }, 180);
         return next;
       });
     },
     [],
   );
+
+  useEffect(() => {
+    return () => {
+      if (audioDspSaveTimerRef.current !== null) {
+        window.clearTimeout(audioDspSaveTimerRef.current);
+        audioDspSaveTimerRef.current = null;
+      }
+      if (pendingAudioDspSaveRef.current) {
+        saveAudioDspSettings(pendingAudioDspSaveRef.current);
+        pendingAudioDspSaveRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     kinetiFieldEngine.applySettings(audioDspSettings);
@@ -1810,47 +1853,137 @@ export default function UnifiedPlayer({
     return () => window.clearTimeout(timer);
   }, [activeVideo?.id, isActive, subtitleSettings.autoDiscoverLocal, scanLocalSubtitlesForActiveVideo]);
 
-  // Keep extracted companion <audio> tightly synced with the active <video> element
+  // Keep adaptive/extracted companion <audio> smoothly synced with the active <video> element.
+  // Uses gentle playbackRate nudging for small drift and a stall grace window instead of
+  // aggressive 120ms hard-seeking, which caused choppy stuttering on YouTube adaptive streams.
   useEffect(() => {
     const audioEl = companionAudioRef.current;
     if (!extractedAudioUrl || !audioEl) return;
 
-    const syncCompanionAudio = () => {
-      const videoEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
-      if (!videoEl) return;
-      videoEl.muted = true;
-      audioEl.volume = volume;
-      audioEl.muted = volume === 0;
-      if (Math.abs(audioEl.playbackRate - videoEl.playbackRate) > 0.01) {
-        audioEl.playbackRate = videoEl.playbackRate;
-      }
-      const targetTime = Math.max(
-        0,
-        videoEl.currentTime - (subtitleSettings.audioDelayMs || 0) / 1000,
-      );
-      if (Number.isFinite(targetTime) && Math.abs(audioEl.currentTime - targetTime) > 0.14) {
-        try {
-          audioEl.currentTime = targetTime;
-        } catch {
-          // ignore seek errors before metadata is ready
-        }
-      }
-      if (!videoEl.paused && isPlaying && isActive) {
-        if (audioEl.paused) {
-          void audioEl.play().catch(() => {});
-        }
-      } else if (!audioEl.paused) {
-        audioEl.pause();
+    // Keep voice pitch natural during minor drift-correction rate nudges
+    try {
+      audioEl.preservesPitch = true;
+      (audioEl as HTMLAudioElement & { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true;
+    } catch {
+      // ignore if unsupported
+    }
+
+    const seekAudioSafely = (targetTime: number, nowMs: number, force = false) => {
+      if (!Number.isFinite(targetTime) || targetTime < 0) return;
+      if (!force && nowMs - lastCompanionSeekAtRef.current < 650) return;
+      if (audioEl.readyState < 1 || audioEl.seeking) return;
+      lastCompanionSeekAtRef.current = nowMs;
+      try {
+        audioEl.currentTime = targetTime;
+      } catch {
+        // ignore seek errors before metadata is ready
       }
     };
 
-    syncCompanionAudio();
-    const timer = window.setInterval(syncCompanionAudio, isPlaying ? 120 : 250);
+    const syncCompanionAudio = (fromSeeked = false) => {
+      const videoEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
+      if (!videoEl) return;
+      const nowMs = performance.now();
+      videoEl.muted = true;
+      const curVol = volumeRef.current;
+      audioEl.volume = curVol;
+      audioEl.muted = curVol === 0;
+
+      const baseRate = Number.isFinite(videoEl.playbackRate) && videoEl.playbackRate > 0 ? videoEl.playbackRate : 1;
+
+      if (videoEl.paused || videoEl.ended || !isPlaying || !isActive) {
+        companionVideoStallRef.current.startMs = 0;
+        if (!audioEl.paused) audioEl.pause();
+        if (Math.abs(audioEl.playbackRate - baseRate) > 0.005) {
+          audioEl.playbackRate = baseRate;
+        }
+        return;
+      }
+
+      const targetTime = Math.max(0, videoEl.currentTime - (audioDelayMsRef.current || 0) / 1000);
+
+      // While video is actively seeking, hold audio steady and do a single clean snap on seeked
+      if (videoEl.seeking) {
+        if (!audioEl.paused) audioEl.pause();
+        return;
+      }
+
+      // Grace window for transient readyState<=2 blips (e.g. 4K VP9 frame hitches):
+      // do not chop/pause audio immediately; only pause if video truly stops advancing for >= 700ms.
+      const vTime = videoEl.currentTime;
+      if (videoEl.readyState < 3) {
+        const st = companionVideoStallRef.current;
+        if (st.startMs === 0 || Math.abs(vTime - st.lastTime) > 0.02) {
+          st.startMs = nowMs;
+          st.lastTime = vTime;
+        } else if (nowMs - st.startMs >= 700) {
+          if (!audioEl.paused) audioEl.pause();
+          return;
+        }
+      } else {
+        companionVideoStallRef.current.startMs = 0;
+        companionVideoStallRef.current.lastTime = vTime;
+      }
+
+      const drift = Number.isFinite(targetTime) ? audioEl.currentTime - targetTime : 0;
+      const absDrift = Math.abs(drift);
+
+      if (fromSeeked && absDrift > 0.2) {
+        seekAudioSafely(targetTime, nowMs, true);
+        if (Math.abs(audioEl.playbackRate - baseRate) > 0.005) {
+          audioEl.playbackRate = baseRate;
+        }
+      } else if (absDrift > 0.7) {
+        // Large real desync: single rate-limited hard seek
+        seekAudioSafely(targetTime, nowMs, false);
+        if (Math.abs(audioEl.playbackRate - baseRate) > 0.005) {
+          audioEl.playbackRate = baseRate;
+        }
+      } else if (absDrift > 0.12) {
+        // Smooth drift convergence with zero audible clicks or cuts
+        const nudge = absDrift > 0.3 ? 0.045 : 0.02;
+        const desiredRate = Math.max(0.25, Math.min(4, baseRate * (drift > 0 ? 1 - nudge : 1 + nudge)));
+        if (Math.abs(audioEl.playbackRate - desiredRate) > 0.005) {
+          audioEl.playbackRate = desiredRate;
+        }
+      } else if (Math.abs(audioEl.playbackRate - baseRate) > 0.005) {
+        audioEl.playbackRate = baseRate;
+      }
+
+      if (audioEl.paused && !audioEl.seeking) {
+        void audioEl.play().catch(() => {});
+      }
+    };
+
+    const onVideoSeeked = () => syncCompanionAudio(true);
+    const onVideoPlayOrRate = () => syncCompanionAudio(false);
+    const onVideoPause = () => {
+      if (!audioEl.paused) audioEl.pause();
+    };
+
+    const v1 = videoRef1.current;
+    const v2 = videoRef2.current;
+    for (const v of [v1, v2]) {
+      if (!v) continue;
+      v.addEventListener("seeked", onVideoSeeked);
+      v.addEventListener("playing", onVideoPlayOrRate);
+      v.addEventListener("ratechange", onVideoPlayOrRate);
+      v.addEventListener("pause", onVideoPause);
+    }
+
+    syncCompanionAudio(false);
+    const timer = window.setInterval(() => syncCompanionAudio(false), isPlaying ? 250 : 400);
     return () => {
       window.clearInterval(timer);
-      if (audioEl) audioEl.pause();
+      for (const v of [v1, v2]) {
+        if (!v) continue;
+        v.removeEventListener("seeked", onVideoSeeked);
+        v.removeEventListener("playing", onVideoPlayOrRate);
+        v.removeEventListener("ratechange", onVideoPlayOrRate);
+        v.removeEventListener("pause", onVideoPause);
+      }
     };
-  }, [extractedAudioUrl, isPlaying, isActive, volume, subtitleSettings.audioDelayMs]);
+  }, [extractedAudioUrl, isPlaying, isActive, activeVideo?.id]);
 
   // Allow dragging and dropping local subtitle files directly onto the player
   useEffect(() => {
@@ -2122,7 +2255,7 @@ export default function UnifiedPlayer({
   const assignVideoRef1 = useCallback((el: HTMLVideoElement | null) => {
     const wasNull = !videoRef1.current;
     videoRef1.current = el;
-    if (el) {
+    if (el && shouldAttachAudioDspRef.current) {
       kinetiFieldEngine.attachMediaElement(el);
     }
     if (el && wasNull) setMediaMountTick((t) => t + 1);
@@ -2131,7 +2264,7 @@ export default function UnifiedPlayer({
   const assignVideoRef2 = useCallback((el: HTMLVideoElement | null) => {
     const wasNull = !videoRef2.current;
     videoRef2.current = el;
-    if (el) {
+    if (el && shouldAttachAudioDspRef.current) {
       kinetiFieldEngine.attachMediaElement(el);
     }
     if (el && wasNull) setMediaMountTick((t) => t + 1);
@@ -2359,12 +2492,67 @@ export default function UnifiedPlayer({
   const [ytChapters, setYtChapters] = useState<YouTubeChapter[]>([]);
   const [ytSponsorSegments, setYtSponsorSegments] = useState<SponsorBlockSegment[]>([]);
   const [ytIsCachingLocal, setYtIsCachingLocal] = useState(false);
+  const [ytCacheProgressById, setYtCacheProgressById] = useState<
+    Record<string, YouTubeCacheProgressEvent>
+  >({});
+  const [ytCachedResById, setYtCachedResById] = useState<Record<string, string>>({});
+  const [ytCachedPathOverrideById, setYtCachedPathOverrideById] = useState<
+    Record<string, string | null>
+  >({});
   const [ytChapterMenuOpen, setYtChapterMenuOpen] = useState(false);
   const [ytRetryNonce, setYtRetryNonce] = useState(0);
   const ytLastVideoIdRef = useRef<string | null>(null);
   const ytSkippedSegUuidsRef = useRef<Set<string>>(new Set());
   const ytResumeRestoredIdsRef = useRef<Set<string>>(new Set());
   const ytLastSavedPosRef = useRef<{ videoId: string; sec: number }>({ videoId: "", sec: -1 });
+
+  useEffect(() => {
+    let mounted = true;
+    let unlisten: (() => void) | null = null;
+    void subscribeYouTubeCacheProgress((evt) => {
+      if (!mounted) return;
+      setYtCacheProgressById((prev) => ({ ...prev, [evt.videoId]: evt }));
+      if (evt.phase === "done" && evt.resolutionLabel) {
+        const resLbl = formatYouTubeResolutionLabel(evt.resolutionLabel);
+        if (resLbl) {
+          setYtCachedResById((prev) => ({ ...prev, [evt.videoId]: resLbl }));
+        }
+      }
+    }).then((fn) => {
+      if (mounted) unlisten = fn;
+      else fn();
+    });
+    return () => {
+      mounted = false;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    const vidId = activeVideo?.isYouTube ? activeVideo.youtubeVideoId : undefined;
+    if (!vidId) return;
+    if (activeVideo?.youtubeCachedResolution || ytCachedResById[vidId]) return;
+    if (!activeVideo?.youtubeCachedPath) return;
+    let cancelled = false;
+    void checkCachedYouTubeVideos([vidId]).then((map) => {
+      if (cancelled) return;
+      const info = map[vidId];
+      if (!info?.cached) return;
+      const lbl =
+        formatYouTubeResolutionLabel(info.resolutionLabel) ||
+        formatYouTubeResolutionLabel(info.height) ||
+        formatYouTubeResolutionLabel(info.requestedMaxRes);
+      if (lbl) {
+        setYtCachedResById((prev) => ({ ...prev, [vidId]: lbl }));
+        if (activeVideo) {
+          activeVideo.youtubeCachedResolution = lbl;
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeVideo?.isYouTube, activeVideo?.youtubeVideoId, activeVideo?.youtubeCachedPath, activeVideo?.youtubeCachedResolution, ytCachedResById]);
 
   const handleIgnoreMissingFile = () => {
     if (missingFileError?.video && onToggleExclude) {
@@ -13586,9 +13774,9 @@ export default function UnifiedPlayer({
   const renderScrubSourceToggle = (variant: "overlay" | "panel") => {
     const containerClass =
       variant === "overlay"
-        ? "bg-black/65 border-white/20 backdrop-blur-md"
+        ? "bg-black/80 border-white/20"
         : isExpandedMode
-        ? "bg-black/65 border-white/15 backdrop-blur-md"
+        ? "bg-black/80 border-white/15"
         : "bg-zinc-950/90 border-zinc-700/80";
 
     const options: Array<{
@@ -13747,7 +13935,7 @@ export default function UnifiedPlayer({
     const isOverlay = variant === "overlay";
     const wrapperClass = isOverlay ? "flex-1 min-w-0 pointer-events-auto mb-1" : "flex-1 min-w-0";
     const boxClass = isOverlay
-      ? "w-full bg-zinc-900/90 rounded-lg relative cursor-pointer overflow-visible border border-white/20 shadow-2xl backdrop-blur-sm touch-none group"
+      ? "w-full bg-zinc-900/95 rounded-lg relative cursor-pointer overflow-visible border border-white/20 shadow-2xl touch-none group"
       : "w-full bg-zinc-800 rounded-lg relative cursor-pointer overflow-visible border border-zinc-700 shadow-inner touch-none group";
 
     if (!coreTimelineConstruction) {
@@ -14032,7 +14220,7 @@ export default function UnifiedPlayer({
         <div
           className={`select-none transition-all duration-300 z-[180] ${
             isExpandedMode
-              ? `absolute top-3 left-1/2 -translate-x-1/2 max-w-3xl w-[94%] bg-red-950/95 border-2 border-red-600 px-4 py-2 rounded-xl shadow-[0_12px_36px_rgba(0,0,0,0.85)] backdrop-blur-md flex items-center justify-between gap-3 text-white ${
+              ? `absolute top-3 left-1/2 -translate-x-1/2 max-w-3xl w-[94%] bg-red-950/95 border-2 border-red-600 px-4 py-2 rounded-xl shadow-[0_12px_36px_rgba(0,0,0,0.85)] flex items-center justify-between gap-3 text-white ${
                   isPlayerLocked || shouldAutoHideControls
                     ? "opacity-0 pointer-events-none -translate-y-2"
                     : "opacity-100 pointer-events-auto translate-y-0"
@@ -14299,7 +14487,7 @@ export default function UnifiedPlayer({
         )}
         {playbackIndicator && (
           <div className="absolute inset-0 z-40 flex items-center justify-center pointer-events-none">
-            <div className="bg-black/40 backdrop-blur-sm p-6 rounded-full flex items-center justify-center animate-pop">
+            <div className="bg-black/70 p-6 rounded-full flex items-center justify-center animate-pop">
               {playbackIndicator === "play" ? (
                 <Play className="w-16 h-16 text-white fill-current opacity-90" />
               ) : (
@@ -14364,7 +14552,7 @@ export default function UnifiedPlayer({
             className="absolute inset-0 z-30 flex items-center justify-center bg-black/40"
             style={{ pointerEvents: "none" }}
           >
-            <div className="w-16 h-16 bg-white/20 backdrop-blur-sm rounded-full flex items-center justify-center border border-white/30 shadow-[0_0_20px_rgba(0,0,0,0.5)]">
+            <div className="w-16 h-16 bg-white/25 rounded-full flex items-center justify-center border border-white/30 shadow-[0_0_20px_rgba(0,0,0,0.5)]">
                <Play className="w-8 h-8 text-white fill-current ml-1" />
             </div>
           </div>
@@ -14372,7 +14560,7 @@ export default function UnifiedPlayer({
 
         {activeVideo?.isYouTube && ytStreamResolving && (
           <div className="absolute inset-0 z-35 flex items-center justify-center pointer-events-none">
-            <div className="flex items-center gap-2.5 bg-zinc-950/90 border border-red-700/60 text-zinc-100 px-4 py-2.5 rounded-xl shadow-2xl backdrop-blur-md">
+            <div className="flex items-center gap-2.5 bg-zinc-950/95 border border-red-700/60 text-zinc-100 px-4 py-2.5 rounded-xl shadow-2xl">
               <Loader2 className="w-4 h-4 text-red-500 animate-spin" />
               <span className="text-xs font-mono">Connecting to YouTube stream…</span>
             </div>
@@ -15059,10 +15247,10 @@ export default function UnifiedPlayer({
         >
           <button
             onClick={() => handleToggleInfoPanel(!isInfoPanelOpen)}
-            className={`p-2 rounded backdrop-blur-sm border transition-colors flex items-center justify-center cursor-pointer ${
+            className={`p-2 rounded border transition-colors flex items-center justify-center cursor-pointer ${
               isInfoPanelOpen
-                ? "bg-blue-600/80 border-blue-400 text-white shadow-[0_0_10px_rgba(59,130,246,0.4)]"
-                : "bg-black/60 hover:bg-black/80 text-zinc-300 hover:text-white border-zinc-800"
+                ? "bg-blue-600/85 border-blue-400 text-white shadow-[0_0_10px_rgba(59,130,246,0.4)]"
+                : "bg-black/75 hover:bg-black/90 text-zinc-300 hover:text-white border-zinc-800"
             }`}
             title={isInfoPanelOpen ? "Hide Video Information Panel" : "Show Video Information & Pivot Controls"}
           >
@@ -15070,10 +15258,10 @@ export default function UnifiedPlayer({
           </button>
           <button
             onClick={() => setIsClockOverlayOpen((prev) => !prev)}
-            className={`p-2 rounded backdrop-blur-sm border transition-colors flex items-center justify-center cursor-pointer ${
+            className={`p-2 rounded border transition-colors flex items-center justify-center cursor-pointer ${
               isClockOverlayOpen
-                ? "bg-blue-600/80 border-blue-400 text-white shadow-[0_0_10px_rgba(59,130,246,0.4)]"
-                : "bg-black/60 hover:bg-black/80 text-zinc-300 hover:text-white border-zinc-800"
+                ? "bg-blue-600/85 border-blue-400 text-white shadow-[0_0_10px_rgba(59,130,246,0.4)]"
+                : "bg-black/75 hover:bg-black/90 text-zinc-300 hover:text-white border-zinc-800"
             }`}
             title={isClockOverlayOpen ? "Hide Date & Time Overlay" : "Show Elegant Date & Time Overlay"}
           >
@@ -15081,10 +15269,10 @@ export default function UnifiedPlayer({
           </button>
           <button
             onClick={() => setIsAgeClockOverlayOpen((prev) => !prev)}
-            className={`p-2 rounded backdrop-blur-sm border transition-colors flex items-center justify-center cursor-pointer ${
+            className={`p-2 rounded border transition-colors flex items-center justify-center cursor-pointer ${
               isAgeClockOverlayOpen
-                ? "bg-emerald-600/80 border-emerald-400 text-white shadow-[0_0_10px_rgba(16,185,129,0.4)]"
-                : "bg-black/60 hover:bg-black/80 text-zinc-300 hover:text-white border-zinc-800"
+                ? "bg-emerald-600/85 border-emerald-400 text-white shadow-[0_0_10px_rgba(16,185,129,0.4)]"
+                : "bg-black/75 hover:bg-black/90 text-zinc-300 hover:text-white border-zinc-800"
             }`}
             title={isAgeClockOverlayOpen ? "Hide Age Clock Overlay" : "Show Age Clock Overlay (Birthdays & Object Ages)"}
           >
@@ -15099,10 +15287,10 @@ export default function UnifiedPlayer({
                 waveformVisible: !prev.waveformVisible,
               }));
             }}
-            className={`p-2 rounded backdrop-blur-sm border transition-colors flex items-center justify-center cursor-pointer ${
+            className={`p-2 rounded border transition-colors flex items-center justify-center cursor-pointer ${
               audioDspSettings.waveformVisible
-                ? "bg-cyan-600/80 border-cyan-400 text-white shadow-[0_0_10px_rgba(34,211,238,0.4)]"
-                : "bg-black/60 hover:bg-black/80 text-zinc-300 hover:text-white border-zinc-800"
+                ? "bg-cyan-600/85 border-cyan-400 text-white shadow-[0_0_10px_rgba(34,211,238,0.4)]"
+                : "bg-black/75 hover:bg-black/90 text-zinc-300 hover:text-white border-zinc-800"
             }`}
             title={
               audioDspSettings.waveformVisible
@@ -15146,7 +15334,7 @@ export default function UnifiedPlayer({
                 window.dispatchEvent(new CustomEvent("stitch-growth-overlay-toggled", { detail: { open: false } }));
               }
             }}
-            className={`p-2 rounded backdrop-blur-sm border transition-colors flex items-center justify-center cursor-pointer ${
+            className={`p-2 rounded border transition-colors flex items-center justify-center cursor-pointer ${
               isGrowthChartOverlayOpen
                 ? "bg-pink-600/80 border-pink-400 text-white shadow-[0_0_10px_rgba(236,72,153,0.4)]"
                 : "bg-black/60 hover:bg-black/80 text-zinc-300 hover:text-white border-zinc-800"
@@ -15157,7 +15345,7 @@ export default function UnifiedPlayer({
           </button>
           <button
             onClick={() => setIsStopwatchOverlayOpen((prev) => !prev)}
-            className={`p-2 rounded backdrop-blur-sm border transition-colors flex items-center justify-center cursor-pointer ${
+            className={`p-2 rounded border transition-colors flex items-center justify-center cursor-pointer ${
               isStopwatchOverlayOpen
                 ? "bg-amber-500/80 border-amber-300 text-black font-bold shadow-[0_0_10px_rgba(245,158,11,0.4)]"
                 : "bg-black/60 hover:bg-black/80 text-zinc-300 hover:text-white border-zinc-800"
@@ -15170,7 +15358,7 @@ export default function UnifiedPlayer({
             <button
               type="button"
               onClick={() => setIsLiquidFlowMenuOpen((prev) => !prev)}
-              className={`px-2 py-2 rounded backdrop-blur-sm border transition-colors flex items-center gap-1.5 cursor-pointer ${
+              className={`px-2 py-2 rounded border transition-colors flex items-center gap-1.5 cursor-pointer ${
                 perfSettings.liquidFlowEnabled
                   ? "bg-blue-600/80 border-blue-400 text-white shadow-[0_0_10px_rgba(59,130,246,0.4)]"
                   : isLiquidFlowMenuOpen
@@ -15288,7 +15476,7 @@ export default function UnifiedPlayer({
             onClick={() =>
               savePerformanceSettings({ showRealFps: !perfSettings.showRealFps })
             }
-            className={`p-2 rounded backdrop-blur-sm border transition-colors flex items-center justify-center cursor-pointer ${
+            className={`p-2 rounded border transition-colors flex items-center justify-center cursor-pointer ${
               perfSettings.showRealFps
                 ? "bg-emerald-600/80 border-emerald-400 text-white shadow-[0_0_10px_rgba(16,185,129,0.4)]"
                 : "bg-black/60 hover:bg-black/80 text-zinc-300 hover:text-white border-zinc-800"
@@ -15424,7 +15612,7 @@ export default function UnifiedPlayer({
                 className={`flex flex-col relative select-text font-mono leading-relaxed group font-group-hover-highlight ${
                   shouldAutoHideControls && currentIsInfoPinned
                     ? "bg-transparent border-transparent pointer-events-none"
-                    : "bg-black/90 rounded-lg border border-zinc-800 backdrop-blur-md shadow-2xl"
+                    : "bg-black/92 rounded-lg border border-zinc-800 shadow-2xl"
                 }`}
                 style={{
                   width: "max-content",
@@ -15589,7 +15777,7 @@ export default function UnifiedPlayer({
             ) : (
               <div
                 data-font-group="hud_video_info"
-                className={`bg-black/90 text-zinc-300 rounded-lg border border-zinc-800 backdrop-blur-md flex flex-col shadow-2xl relative select-text font-mono leading-relaxed group font-group-hover-highlight ${
+                className={`bg-black/92 text-zinc-300 rounded-lg border border-zinc-800 flex flex-col shadow-2xl relative select-text font-mono leading-relaxed group font-group-hover-highlight ${
                   shouldAutoHideControls && currentIsInfoPinned
                     ? "bg-transparent border-transparent pointer-events-none"
                     : ""
@@ -16231,7 +16419,7 @@ export default function UnifiedPlayer({
         </div>
       )}
           {(scrubState || scrubHoldMessage) && (
-            <div className="bg-black/60 border border-blue-500/30 text-white px-3 py-2 rounded-xl text-xs font-mono backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.6)] font-bold flex flex-col items-center gap-2 shrink-0 select-none min-w-[200px]">
+            <div className="bg-black/80 border border-blue-500/30 text-white px-3 py-2 rounded-xl text-xs font-mono shadow-[0_8px_24px_rgba(0,0,0,0.6)] font-bold flex flex-col items-center gap-2 shrink-0 select-none min-w-[200px]">
               <div className="flex items-center gap-2 w-full px-1">
                 {scrubState && (
                   <span className="w-1.5 h-1.5 rounded-full bg-blue-500 shadow-[0_0_6px_rgba(59,130,246,0.8)] animate-pulse" />
@@ -16497,10 +16685,10 @@ export default function UnifiedPlayer({
                     e.stopPropagation();
                     setShowNonStitchedBrowser(!showNonStitchedBrowser);
                   }}
-                  className={`px-2.5 py-2 rounded backdrop-blur-sm border transition-colors flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`px-2.5 py-2 rounded border transition-colors flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
                     showNonStitchedBrowser
                       ? "bg-amber-500/30 border-amber-400 text-amber-200"
-                      : "bg-black/60 hover:bg-black/80 text-white border-zinc-800"
+                      : "bg-black/75 hover:bg-black/90 text-white border-zinc-800"
                   }`}
                   title="Browse Album Folders & Files (Unstitched Library)"
                 >
@@ -16514,7 +16702,7 @@ export default function UnifiedPlayer({
                   e.stopPropagation();
                   setShowLockSetupModal(true);
                 }}
-                className="bg-black/60 hover:bg-black/80 text-white hover:text-amber-400 p-2 rounded backdrop-blur-sm border border-zinc-800 transition-colors flex items-center justify-center cursor-pointer"
+                className="bg-black/75 hover:bg-black/90 text-white hover:text-amber-400 p-2 rounded border border-zinc-800 transition-colors flex items-center justify-center cursor-pointer"
                 title="Lock Player Controls (Double-Click or 'U' to Unlock)"
               >
                 <Lock className="w-4 h-4" />
@@ -16522,10 +16710,10 @@ export default function UnifiedPlayer({
               {/* Full Viewport Button */}
               <button
                 onClick={() => setIsFullViewport((prev) => !prev)}
-                className={`p-2 rounded backdrop-blur-sm border transition-colors flex items-center justify-center cursor-pointer ${
+                className={`p-2 rounded border transition-colors flex items-center justify-center cursor-pointer ${
                   isFullViewport
                     ? "bg-cyan-500/30 border-cyan-400 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.3)]"
-                    : "bg-black/60 hover:bg-black/80 text-white border-zinc-800"
+                    : "bg-black/75 hover:bg-black/90 text-white border-zinc-800"
                 }`}
                 title={isFullViewport ? "Exit Full Viewport (Esc)" : "Full Viewport (Overlay Translucent Controls on Video)"}
               >
@@ -16534,10 +16722,10 @@ export default function UnifiedPlayer({
               {/* Full Window Button */}
               <button
                 onClick={() => setIsFullWindow((prev) => !prev)}
-                className={`p-2 rounded backdrop-blur-sm border transition-colors flex items-center justify-center cursor-pointer ${
+                className={`p-2 rounded border transition-colors flex items-center justify-center cursor-pointer ${
                   isFullWindow
                     ? "bg-amber-500/30 border-amber-400 text-amber-300"
-                    : "bg-black/60 hover:bg-black/80 text-white border-zinc-800"
+                    : "bg-black/75 hover:bg-black/90 text-white border-zinc-800"
                 }`}
                 title={isFullWindow ? "Exit Full Window (Esc)" : "Full Window (Maximize to Browser Window)"}
               >
@@ -16552,10 +16740,10 @@ export default function UnifiedPlayer({
                   e.stopPropagation();
                   void toggleFullscreen();
                 }}
-                className={`p-2 rounded backdrop-blur-sm border transition-colors cursor-pointer ${
+                className={`p-2 rounded border transition-colors cursor-pointer ${
                   isFullscreen || isFullWindow
-                    ? "bg-blue-600/80 border-blue-400 text-white shadow-[0_0_10px_rgba(59,130,246,0.4)]"
-                    : "bg-black/60 hover:bg-black/80 text-white border-zinc-800"
+                    ? "bg-blue-600/85 border-blue-400 text-white shadow-[0_0_10px_rgba(59,130,246,0.4)]"
+                    : "bg-black/75 hover:bg-black/90 text-white border-zinc-800"
                 }`}
                 title={
                   isFullscreen || isFullWindow
@@ -16576,7 +16764,7 @@ export default function UnifiedPlayer({
                   e.stopPropagation();
                   setIsAdvancedZoomOpen((prev) => !prev);
                 }}
-                className={`p-2 rounded backdrop-blur-sm border transition-colors flex items-center gap-1 cursor-pointer ${
+                className={`p-2 rounded border transition-colors flex items-center gap-1 cursor-pointer ${
                   isAdvancedZoomOpen || hasAnyZoomModification
                     ? "bg-emerald-600/35 border-emerald-400 text-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.35)]"
                     : "bg-black/60 hover:bg-black/80 text-white border-zinc-800"
@@ -16599,7 +16787,7 @@ export default function UnifiedPlayer({
                   e.stopPropagation();
                   setIsPicturePopoverOpen((prev) => !prev);
                 }}
-                className={`p-2 rounded backdrop-blur-sm border transition-colors flex items-center gap-1 cursor-pointer ${
+                className={`p-2 rounded border transition-colors flex items-center gap-1 cursor-pointer ${
                   isPicturePopoverOpen || isAdvancedStudioOpen || isPictureAdjustmentActive || splitScreen.enabled
                     ? "bg-blue-600/35 border-blue-400 text-blue-200 shadow-[0_0_12px_rgba(59,130,246,0.35)]"
                     : "bg-black/60 hover:bg-black/80 text-white border-zinc-800"
@@ -16622,7 +16810,7 @@ export default function UnifiedPlayer({
                     setRotation((r) => (r + 90) % 360);
                   }
                 }}
-                className="bg-black/60 hover:bg-black/80 text-white p-2 rounded backdrop-blur-sm border border-zinc-800 transition-colors flex items-center gap-1 cursor-pointer"
+                className="bg-black/75 hover:bg-black/90 text-white p-2 rounded border border-zinc-800 transition-colors flex items-center gap-1 cursor-pointer"
                 title="Rotate Video/Photo (90°)"
               >
                 <RotateCw className="w-4 h-4" />
@@ -16704,7 +16892,7 @@ export default function UnifiedPlayer({
                   e.stopPropagation();
                   handlePlayPauseToggle();
                 }}
-                className="p-3.5 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/20 text-white shadow-2xl transition-all hover:scale-105 active:scale-95 flex items-center justify-center cursor-pointer"
+                className="p-3.5 rounded-full bg-black/75 hover:bg-black/90 border border-white/20 text-white shadow-2xl transition-all hover:scale-105 active:scale-95 flex items-center justify-center cursor-pointer"
                 title="Play / Pause (Space)"
               >
                 {isPlaying ? (
@@ -16719,7 +16907,7 @@ export default function UnifiedPlayer({
                   e.stopPropagation();
                   setScrubBarMode("compact");
                 }}
-                className="px-2.5 py-1 rounded bg-black/60 hover:bg-black/80 backdrop-blur-md border border-white/20 text-zinc-300 hover:text-white text-[10px] font-bold uppercase tracking-wider transition-all shadow-lg hover:scale-105 active:scale-95 cursor-pointer"
+                className="px-2.5 py-1 rounded bg-black/75 hover:bg-black/90 border border-white/20 text-zinc-300 hover:text-white text-[10px] font-bold uppercase tracking-wider transition-all shadow-lg hover:scale-105 active:scale-95 cursor-pointer"
                 title="Switch to Compact View"
               >
                 Compact
@@ -16920,7 +17108,7 @@ export default function UnifiedPlayer({
         {/* Wheel Action Overlays */}
         <div className="absolute bottom-full mb-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 pointer-events-none z-[100]">
           {wheelScrubOverlay.visible && wheelScrubOverlay.accumulatedMs !== 0 && (
-            <div className="bg-black/60 backdrop-blur-md px-4 py-2 rounded-full flex items-center gap-2 border border-white/10 shadow-xl animate-in fade-in zoom-in-95 duration-150">
+            <div className="bg-black/80 px-4 py-2 rounded-full flex items-center gap-2 border border-white/10 shadow-xl animate-in fade-in zoom-in-95 duration-150">
               {wheelScrubOverlay.accumulatedMs < 0 && <FastForward className="w-4 h-4 text-white fill-current transform rotate-180" />}
               <span className="text-white font-mono font-bold text-sm">
                 {(() => {
@@ -16941,7 +17129,7 @@ export default function UnifiedPlayer({
           )}
 
           {wheelZoomOverlay.visible && (
-            <div className="bg-black/60 backdrop-blur-md px-4 py-2 rounded-full flex items-center gap-2 border border-white/10 shadow-xl animate-in fade-in zoom-in-95 duration-150">
+            <div className="bg-black/80 px-4 py-2 rounded-full flex items-center gap-2 border border-white/10 shadow-xl animate-in fade-in zoom-in-95 duration-150">
               <span className="text-white font-mono font-bold text-sm">
                 {wheelZoomOverlay.dir > 0 ? "+" : "-"} Zoom: {wheelZoomOverlay.zoomLevel.toFixed(1)}x
               </span>
@@ -18000,45 +18188,154 @@ export default function UnifiedPlayer({
                             )}
                           </div>
                         )}
-                        {activeVideo.youtubeCachedPath ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-950/60 border border-emerald-700/60 text-[10px] font-mono text-emerald-300">
-                            <CheckCircle2 className="w-3 h-3" />
-                            <span>Cached MP4</span>
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={ytIsCachingLocal}
-                            onClick={() => {
-                              const vidId = activeVideo.youtubeVideoId!;
-                              setYtIsCachingLocal(true);
-                              showAppToast("Downloading YouTube MP4 to local cache…", "info");
-                              void cacheYouTubeVideoLocally(vidId)
-                                .then((res) => {
-                                  if (res.cached && res.localPath) {
-                                    (activeVideo.file as any).__tauriPath = res.localPath;
-                                    (activeVideo.file as any).absolutePath = res.localPath;
-                                    activeVideo.absolutePath = res.localPath;
-                                    activeVideo.youtubeCachedPath = res.localPath;
-                                    showAppToast("YouTube video cached locally as MP4.", "success");
-                                  }
-                                })
-                                .catch((err: any) => {
-                                  showAppToast(err?.message || "Failed to cache video locally.", "error");
-                                })
-                                .finally(() => setYtIsCachingLocal(false));
-                            }}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[10px] font-mono text-zinc-300 hover:text-white cursor-pointer disabled:opacity-50"
-                            title="Download and cache this YouTube video locally as an MP4"
-                          >
-                            {ytIsCachingLocal ? (
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                            ) : (
-                              <Download className="w-3 h-3 text-red-400" />
-                            )}
-                            <span>{ytIsCachingLocal ? "Caching…" : "Cache MP4"}</span>
-                          </button>
-                        )}
+                        {(() => {
+                          const vidId = activeVideo.youtubeVideoId;
+                          if (!vidId) return null;
+                          const overridePath = Object.prototype.hasOwnProperty.call(
+                            ytCachedPathOverrideById,
+                            vidId,
+                          )
+                            ? ytCachedPathOverrideById[vidId]
+                            : undefined;
+                          const effectiveCachedPath =
+                            overridePath !== undefined
+                              ? overridePath
+                              : activeVideo.youtubeCachedPath || null;
+                          const resLabel = formatYouTubeResolutionLabel(
+                            ytCachedResById[vidId] || activeVideo.youtubeCachedResolution || "",
+                          );
+                          const liveProg = ytCacheProgressById[vidId];
+                          const dlPct = Math.max(
+                            0,
+                            Math.min(100, Math.round(liveProg?.percent || 0)),
+                          );
+                          if (effectiveCachedPath && !ytIsCachingLocal) {
+                            return (
+                              <span className="inline-flex items-center gap-1">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-950/60 border border-emerald-700/60 text-[10px] font-mono text-emerald-300">
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  <span>
+                                    {resLabel ? `Cached MP4: ${resLabel}` : "Cached MP4"}
+                                  </span>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void deleteCachedYouTubeVideo(vidId).then((deleted) => {
+                                      setYtCachedPathOverrideById((prev) => ({
+                                        ...prev,
+                                        [vidId]: null,
+                                      }));
+                                      setYtCachedResById((prev) => {
+                                        const next = { ...prev };
+                                        delete next[vidId];
+                                        return next;
+                                      });
+                                      activeVideo.youtubeCachedPath = undefined;
+                                      activeVideo.youtubeCachedResolution = undefined;
+                                      if (deleted) {
+                                        showAppToast("Deleted cached YouTube MP4 file.", "success");
+                                      }
+                                    });
+                                  }}
+                                  className="p-0.5 rounded bg-zinc-900 hover:bg-red-950/70 border border-zinc-800 hover:border-red-700/60 text-zinc-400 hover:text-red-300 cursor-pointer"
+                                  title="Delete cached MP4 file"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </span>
+                            );
+                          }
+                          return (
+                            <button
+                              type="button"
+                              disabled={ytIsCachingLocal}
+                              onClick={() => {
+                                const targetRes = getYouTubeSettings().defaultCacheResolution;
+                                const targetLbl = formatYouTubeResolutionLabel(targetRes);
+                                setYtIsCachingLocal(true);
+                                setYtCacheProgressById((prev) => ({
+                                  ...prev,
+                                  [vidId]: {
+                                    videoId: vidId,
+                                    phase: "starting",
+                                    percent: 0,
+                                    resolutionLabel: targetLbl,
+                                  },
+                                }));
+                                showAppToast(
+                                  `Downloading YouTube MP4 (${targetLbl}) to local cache…`,
+                                  "info",
+                                );
+                                void cacheYouTubeVideoLocally(vidId, targetRes)
+                                  .then((res) => {
+                                    if (res.cached && res.localPath) {
+                                      const savedLbl =
+                                        formatYouTubeResolutionLabel(res.resolutionLabel) ||
+                                        formatYouTubeResolutionLabel(res.height) ||
+                                        targetLbl;
+                                      (activeVideo.file as any).__tauriPath = res.localPath;
+                                      (activeVideo.file as any).absolutePath = res.localPath;
+                                      activeVideo.absolutePath = res.localPath;
+                                      activeVideo.youtubeCachedPath = res.localPath;
+                                      activeVideo.youtubeCachedResolution = savedLbl || undefined;
+                                      setYtCachedPathOverrideById((prev) => ({
+                                        ...prev,
+                                        [vidId]: res.localPath,
+                                      }));
+                                      if (savedLbl) {
+                                        setYtCachedResById((prev) => ({
+                                          ...prev,
+                                          [vidId]: savedLbl,
+                                        }));
+                                      }
+                                      showAppToast(
+                                        `YouTube video cached locally (${savedLbl || "MP4"}).`,
+                                        "success",
+                                      );
+                                    }
+                                  })
+                                  .catch((err: any) => {
+                                    showAppToast(
+                                      err?.message || "Failed to cache video locally.",
+                                      "error",
+                                    );
+                                  })
+                                  .finally(() => {
+                                    setYtIsCachingLocal(false);
+                                    setYtCacheProgressById((prev) => {
+                                      const next = { ...prev };
+                                      delete next[vidId];
+                                      return next;
+                                    });
+                                  });
+                              }}
+                              className="relative overflow-hidden inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[10px] font-mono text-zinc-300 hover:text-white cursor-pointer disabled:opacity-90"
+                              title={`Download and cache this YouTube video locally (${formatYouTubeResolutionLabel(getYouTubeSettings().defaultCacheResolution)} MP4)`}
+                            >
+                              {ytIsCachingLocal && (
+                                <span
+                                  className="absolute inset-y-0 left-0 bg-blue-600/30 transition-all duration-150 pointer-events-none"
+                                  style={{ width: `${dlPct}%` }}
+                                />
+                              )}
+                              {ytIsCachingLocal ? (
+                                <Loader2 className="relative w-3 h-3 animate-spin text-blue-400" />
+                              ) : (
+                                <Download className="relative w-3 h-3 text-red-400" />
+                              )}
+                              <span className="relative whitespace-nowrap">
+                                {ytIsCachingLocal
+                                  ? liveProg?.phase === "merging"
+                                    ? "Merging MP4…"
+                                    : liveProg?.phase === "starting"
+                                      ? "Starting…"
+                                      : `${dlPct}%${liveProg?.speedText ? ` • ${liveProg.speedText}` : ""}${liveProg?.etaText ? ` • ETA ${liveProg.etaText}` : ""}`
+                                  : `Cache MP4 (${formatYouTubeResolutionLabel(getYouTubeSettings().defaultCacheResolution)})`}
+                              </span>
+                            </button>
+                          );
+                        })()}
                       </div>
                     )}
                     {getParentDirectory(activeVideo) && (
@@ -18417,7 +18714,7 @@ export default function UnifiedPlayer({
                   )}
                   {isRepeatingActiveVideo && (
                     <div
-                      className="absolute -bottom-7 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-amber-950/95 border border-amber-500/70 rounded-full px-2.5 py-0.5 z-30 shadow-lg backdrop-blur-sm cursor-default"
+                      className="absolute -bottom-7 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-amber-950/95 border border-amber-500/70 rounded-full px-2.5 py-0.5 z-30 shadow-lg cursor-default"
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => e.stopPropagation()}
                     >
@@ -19498,7 +19795,7 @@ export default function UnifiedPlayer({
             <div
               ref={contextMenuRef}
               id="footage-context-menu"
-              className="fixed z-[10051] w-60 bg-zinc-950/95 backdrop-blur-md border border-zinc-800 rounded-xl shadow-2xl p-1.5 font-sans text-xs select-none text-zinc-300"
+              className="fixed z-[10051] w-60 bg-zinc-950/95 border border-zinc-800 rounded-xl shadow-2xl p-1.5 font-sans text-xs select-none text-zinc-300"
               style={{
                 left: `${contextMenuPos.left}px`,
                 top: contextMenuPos.top !== undefined ? `${contextMenuPos.top}px` : undefined,

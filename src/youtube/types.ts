@@ -4,6 +4,7 @@ export type YouTubeMaxResolution = 720 | 1080 | 1440 | 2160;
 
 export interface YouTubeSettings {
   defaultMaxResolution: YouTubeMaxResolution;
+  defaultCacheResolution: YouTubeMaxResolution;
   clipboardWatcherEnabled: boolean;
   sponsorBlockEnabled: boolean;
   sponsorBlockAutoSkip: boolean;
@@ -71,6 +72,22 @@ export interface YouTubeCacheStatusResult {
   cached: boolean;
   localPath: string | null;
   sizeBytes: number;
+  height?: number | null;
+  width?: number | null;
+  resolutionLabel?: string | null;
+  requestedMaxRes?: number | null;
+}
+
+export interface YouTubeCacheProgressEvent {
+  videoId: string;
+  phase: "starting" | "downloading" | "merging" | "done" | "error";
+  percent: number;
+  speedText?: string | null;
+  etaText?: string | null;
+  downloadedBytes: number;
+  totalBytes: number;
+  resolutionLabel?: string | null;
+  error?: string | null;
 }
 
 export interface YouTubeBackendDiagEvent {

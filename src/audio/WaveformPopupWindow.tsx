@@ -63,6 +63,7 @@ function hexAlpha(hex: string, alpha: number): string {
 
 export const WaveformPopupWindow: React.FC<WaveformPopupWindowProps> = ({
   settings,
+  isPlaying,
   isLocked = false,
   onHide,
   onOpenSettings,
@@ -74,6 +75,8 @@ export const WaveformPopupWindow: React.FC<WaveformPopupWindowProps> = ({
   const telemetryRef = useRef<HTMLSpanElement | null>(null);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const isPlayingRef = useRef(isPlaying);
+  isPlayingRef.current = isPlaying;
 
   const [liveBounds, setLiveBounds] = useState<WaveformWindowBounds>(settings.waveformBounds);
   const liveBoundsRef = useRef<WaveformWindowBounds>(settings.waveformBounds);
@@ -110,7 +113,18 @@ export const WaveformPopupWindow: React.FC<WaveformPopupWindowProps> = ({
       }));
     }
 
+    let lastRenderMs = 0;
+    let lastTelemetryMs = 0;
+    let lastTelemetryText = "";
+
     const renderFrame = (nowMs: number) => {
+      const minIntervalMs = isPlayingRef.current ? 32 : 160;
+      if (nowMs - lastRenderMs < minIntervalMs) {
+        rafId = window.requestAnimationFrame(renderFrame);
+        return;
+      }
+      lastRenderMs = nowMs;
+
       const canvas = canvasRef.current;
       if (!canvas) {
         rafId = window.requestAnimationFrame(renderFrame);
@@ -143,9 +157,18 @@ export const WaveformPopupWindow: React.FC<WaveformPopupWindowProps> = ({
       const sens = s.visualizerSensitivity || 1.25;
       const { freq, time, telemetry } = kinetiFieldEngine.sampleVisualizerFrame();
 
-      if (telemetryRef.current && s.visualizerShowTelemetry) {
+      if (
+        telemetryRef.current &&
+        s.visualizerShowTelemetry &&
+        nowMs - lastTelemetryMs >= 125
+      ) {
+        lastTelemetryMs = nowMs;
         const dbStr = telemetry.peakDb <= -59 ? "-∞ dB" : `${telemetry.peakDb.toFixed(1)} dB`;
-        telemetryRef.current.textContent = `${dbStr} · ${(telemetry.sampleRate / 1000).toFixed(1)}kHz`;
+        const nextText = `${dbStr} · ${(telemetry.sampleRate / 1000).toFixed(1)}kHz`;
+        if (nextText !== lastTelemetryText) {
+          lastTelemetryText = nextText;
+          telemetryRef.current.textContent = nextText;
+        }
       }
 
       // Subtle horizon grid
@@ -166,12 +189,8 @@ export const WaveformPopupWindow: React.FC<WaveformPopupWindowProps> = ({
       horizGrad.addColorStop(0.5, palette.primary);
       horizGrad.addColorStop(1, palette.accent);
 
-      if (s.visualizerGlow) {
-        ctx.shadowColor = hexAlpha(palette.primary, 0.72);
-        ctx.shadowBlur = 10;
-      } else {
-        ctx.shadowBlur = 0;
-      }
+      // Avoid expensive per-primitive canvas shadowBlur over 4K D3D11 video layers
+      ctx.shadowBlur = 0;
 
       const styleId = s.visualizerStyle;
 
@@ -591,7 +610,7 @@ export const WaveformPopupWindow: React.FC<WaveformPopupWindowProps> = ({
       onMouseUp={stopBubble}
       onWheel={stopBubble}
       onContextMenu={stopBubble}
-      className={`absolute z-[42] rounded-2xl border backdrop-blur-md shadow-[0_18px_48px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden select-none ${
+      className={`absolute z-[42] rounded-2xl border shadow-[0_18px_48px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden select-none ${
         isLocked ? "pointer-events-none" : "pointer-events-auto"
       } ${
         isDragging || isResizing
@@ -603,7 +622,7 @@ export const WaveformPopupWindow: React.FC<WaveformPopupWindowProps> = ({
         top: `${liveBounds.yPct}%`,
         width: `${liveBounds.widthPx}px`,
         height: `${liveBounds.heightPx}px`,
-        backgroundColor: `rgba(9, 10, 15, ${settings.visualizerBgOpacity})`,
+        backgroundColor: `rgba(9, 10, 15, ${Math.max(0.72, settings.visualizerBgOpacity)})`,
       }}
     >
       {/* Header Bar (Drag Handle + Status Badges + Style Cycle + Settings + X) */}

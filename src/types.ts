@@ -51,6 +51,7 @@ export interface VideoFile {
   youtubeThumbnailUrl?: string;
   youtubeChapters?: YouTubeChapter[];
   youtubeCachedPath?: string;
+  youtubeCachedResolution?: string;
   youtubeProxyUrl?: string;
   youtubePublishedAt?: string;
 }
