@@ -95,17 +95,24 @@ import {
 } from "../mediaDetailsCache";
 import {
   CALCULATED_GPS_SETTINGS_EVENT,
+  CalculatedGpsDiagnosis,
   CalculatedGpsSettings,
   GpsCoordinates,
   computeCalculatedGpsForItem,
+  diagnoseCalculatedGpsForItem,
   formatGpsForGoogleMaps,
   formatTimeDeltaShort,
   getActiveAlbumVideosForCalculatedGps,
   getCalculatedGpsSettings,
   getGoogleMapsSearchUrl,
+  requestOpenCalculatedGpsSettings,
   requestOpenLocationOnMap,
   reverseGeocodeCoords,
 } from "../gpsUtils";
+import {
+  ALBUM_GPS_PROGRESS_EVENT,
+  getAnyCachedGpsCoordsForVideo,
+} from "../gpsIndexStore";
 import {
   formatDuration,
   formatInfoDuration,
@@ -4137,15 +4144,27 @@ export default function UnifiedPlayer({
         setActiveVideoGpsProbeTick((n) => n + 1);
       }
     };
+    const onGpsProgress = () => {
+      setActiveVideoGpsProbeTick((n) => n + 1);
+    };
     window.addEventListener(MEDIA_DETAILS_UPDATED_EVENT, onDetails);
-    return () =>
+    window.addEventListener(ALBUM_GPS_PROGRESS_EVENT, onGpsProgress);
+    return () => {
       window.removeEventListener(MEDIA_DETAILS_UPDATED_EVENT, onDetails);
+      window.removeEventListener(ALBUM_GPS_PROGRESS_EVENT, onGpsProgress);
+    };
   }, [activeVideo?.id]);
 
   const [calcGpsSettings, setCalcGpsSettings] = useState<CalculatedGpsSettings>(() =>
     getCalculatedGpsSettings(),
   );
   const [gpsCopiedKey, setGpsCopiedKey] = useState<string | null>(null);
+  const [calcGpsCalculating, setCalcGpsCalculating] = useState(false);
+  const [calcGpsFailedMap, setCalcGpsFailedMap] = useState<Record<string, CalculatedGpsDiagnosis>>({});
+  const [calcGpsFailureModal, setCalcGpsFailureModal] = useState<{
+    videoName: string;
+    diagnosis: CalculatedGpsDiagnosis;
+  } | null>(null);
 
   useEffect(() => {
     const onCalcChange = (e: Event) => {
@@ -4155,6 +4174,25 @@ export default function UnifiedPlayer({
     window.addEventListener(CALCULATED_GPS_SETTINGS_EVENT, onCalcChange);
     return () =>
       window.removeEventListener(CALCULATED_GPS_SETTINGS_EVENT, onCalcChange);
+  }, []);
+
+  useEffect(() => {
+    if (!calcGpsFailureModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setCalcGpsFailureModal(null);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [calcGpsFailureModal]);
+
+  const resolveRealGpsForPoolItem = useCallback((item: any): GpsCoordinates | null => {
+    const eff = getEffectiveGpsCoords(item as VideoFile);
+    if (eff) return eff;
+    const cached = getAnyCachedGpsCoordsForVideo(item as VideoFile);
+    return cached?.coords || null;
   }, []);
 
   const activeVideoGpsInfo = useMemo(() => {
@@ -4168,7 +4206,8 @@ export default function UnifiedPlayer({
       };
     }
     const det = getCachedMediaDetails(activeVideo);
-    const coords = getEffectiveGpsCoords(activeVideo, det);
+    const cachedIndex = getAnyCachedGpsCoordsForVideo(activeVideo);
+    const coords = getEffectiveGpsCoords(activeVideo, det) || cachedIndex?.coords || null;
     if (!coords) {
       return {
         coords: null,
@@ -4183,7 +4222,11 @@ export default function UnifiedPlayer({
     const mapsUrl = getGoogleMapsSearchUrl(coords);
     const text = geo.isOcean
       ? `${geo.label} (${coordStr})`
-      : getEffectiveLocationText(activeVideo, det) || coordStr || "N/A";
+      : getEffectiveLocationText(activeVideo, det) ||
+        cachedIndex?.loc ||
+        geo.label ||
+        coordStr ||
+        "N/A";
     return {
       coords,
       coordStr,
@@ -4208,10 +4251,91 @@ export default function UnifiedPlayer({
       activeVideo,
       pool,
       calcGpsSettings,
-      (item) => getEffectiveGpsCoords(item as VideoFile),
+      resolveRealGpsForPoolItem,
       pool === sortedPool,
     );
-  }, [activeVideo, activeVideoGpsInfo.coords, calcGpsSettings, allVideosIndex.sorted, activeVideoGpsProbeTick]);
+  }, [
+    activeVideo,
+    activeVideoGpsInfo.coords,
+    calcGpsSettings,
+    allVideosIndex.sorted,
+    activeVideoGpsProbeTick,
+    resolveRealGpsForPoolItem,
+  ]);
+
+  const activeCalcAttemptKey = useMemo(() => {
+    if (!activeVideo) return "";
+    return `${activeVideo.id}::${calcGpsSettings.enabled ? 1 : 0}::${calcGpsSettings.maxHours}::${calcGpsSettings.maxFolderSteps}`;
+  }, [activeVideo, calcGpsSettings.enabled, calcGpsSettings.maxHours, calcGpsSettings.maxFolderSteps]);
+
+  const activeCalcFailure = activeCalcAttemptKey ? calcGpsFailedMap[activeCalcAttemptKey] || null : null;
+
+  const handleForceCalculateGps = useCallback(async () => {
+    if (!activeVideo || !calcGpsSettings.enabled || calcGpsCalculating) return;
+    const attemptKey = `${activeVideo.id}::${calcGpsSettings.enabled ? 1 : 0}::${calcGpsSettings.maxHours}::${calcGpsSettings.maxFolderSteps}`;
+    setCalcGpsCalculating(true);
+    try {
+      // First make sure embedded GPS metadata for this specific file has been probed
+      let det = getCachedMediaDetails(activeVideo);
+      if (!det) {
+        det = await Promise.race([
+          requestMediaFileDetails(activeVideo, true).catch(() => null),
+          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 3500)),
+        ]);
+      }
+      const realNow =
+        getEffectiveGpsCoords(activeVideo, det) ||
+        getAnyCachedGpsCoordsForVideo(activeVideo)?.coords ||
+        null;
+      if (realNow) {
+        setCalcGpsFailedMap((prev) => {
+          if (!prev[attemptKey]) return prev;
+          const next = { ...prev };
+          delete next[attemptKey];
+          return next;
+        });
+        setActiveVideoGpsProbeTick((n) => n + 1);
+        return;
+      }
+
+      const sortedPool = allVideosIndex.sorted;
+      const pool =
+        sortedPool && sortedPool.length > 0
+          ? sortedPool
+          : getActiveAlbumVideosForCalculatedGps() || [];
+      const diagnosis = diagnoseCalculatedGpsForItem(
+        activeVideo,
+        pool,
+        calcGpsSettings,
+        resolveRealGpsForPoolItem,
+      );
+
+      if (diagnosis.match) {
+        setCalcGpsFailedMap((prev) => {
+          if (!prev[attemptKey]) return prev;
+          const next = { ...prev };
+          delete next[attemptKey];
+          return next;
+        });
+        setActiveVideoGpsProbeTick((n) => n + 1);
+        return;
+      }
+
+      setCalcGpsFailedMap((prev) => ({ ...prev, [attemptKey]: diagnosis }));
+      setCalcGpsFailureModal({
+        videoName: activeVideo.name,
+        diagnosis,
+      });
+    } finally {
+      setCalcGpsCalculating(false);
+    }
+  }, [
+    activeVideo,
+    calcGpsSettings,
+    calcGpsCalculating,
+    allVideosIndex.sorted,
+    resolveRealGpsForPoolItem,
+  ]);
 
   const handleCopyGpsForMaps = useCallback((coords: GpsCoordinates, key: string) => {
     const str = formatGpsForGoogleMaps(coords);
@@ -16566,23 +16690,79 @@ export default function UnifiedPlayer({
                       >
                         GPS Coordinates / City
                       </span>
-                      <span
-                        className={`flex items-start gap-1 ${
-                          activeVideoGpsDisplay === "N/A"
-                            ? "text-zinc-500"
-                            : activeVideoGpsInfo.geo?.isOcean
+                      {activeVideoGpsInfo.coords ? (
+                        <span
+                          className={`flex items-start gap-1 ${
+                            activeVideoGpsInfo.geo?.isOcean
                               ? "text-cyan-300"
                               : "text-emerald-300"
-                        }`}
-                        style={{
-                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                        }}
-                      >
-                        {activeVideoGpsInfo.geo?.isOcean && (
-                          <Waves className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
-                        )}
-                        <span className="break-words">{activeVideoGpsDisplay}</span>
-                      </span>
+                          }`}
+                          style={{
+                            fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                          }}
+                        >
+                          {activeVideoGpsInfo.geo?.isOcean && (
+                            <Waves className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
+                          )}
+                          <span className="break-words">{activeVideoGpsDisplay}</span>
+                        </span>
+                      ) : !calcGpsSettings.enabled ? (
+                        <span
+                          className="flex items-start gap-1 text-zinc-500"
+                          style={{
+                            fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                          }}
+                        >
+                          <span>N/A</span>
+                        </span>
+                      ) : activeVideoCalculatedGps ? (
+                        <span
+                          className="flex items-start gap-1 text-amber-300/90"
+                          style={{
+                            fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9.5 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                          }}
+                        >
+                          <span>No Embedded GPS · Calculated</span>
+                        </span>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`break-words ${
+                              activeCalcFailure
+                                ? "text-rose-400 font-medium"
+                                : "text-amber-300/85"
+                            }`}
+                            style={{
+                              fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+                            }}
+                          >
+                            {activeCalcFailure ? "Calculation Failed" : "Pending Calculation"}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleForceCalculateGps()}
+                            disabled={calcGpsCalculating}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-mono font-semibold transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait ${
+                              activeCalcFailure
+                                ? "bg-rose-950/60 hover:bg-rose-900/70 border-rose-700/70 text-rose-200"
+                                : "bg-amber-950/60 hover:bg-amber-900/75 border-amber-600/60 text-amber-200"
+                            }`}
+                            title="Force GPS location calculation using your Calculated GPS settings"
+                          >
+                            {calcGpsCalculating ? (
+                              <>
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                                <span>Calculating…</span>
+                              </>
+                            ) : (
+                              <>
+                                <MapPin className="w-3 h-3" />
+                                <span>{activeCalcFailure ? "Retry Calculate" : "Calculate"}</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      )}
 
                       {activeVideoGpsInfo.coords && (
                         <div className="flex flex-wrap items-center gap-1 pt-0.5">
@@ -20919,6 +21099,110 @@ export default function UnifiedPlayer({
         settings={audioDspSettings}
         onChange={(next) => updateAudioDspSettings(next)}
       />
+
+      {/* Could Not Calculate GPS Diagnostic Modal */}
+      {calcGpsFailureModal &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[10050] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+            onClick={() => setCalcGpsFailureModal(null)}
+          >
+            <div
+              className="w-full max-w-md rounded-2xl border border-rose-500/40 bg-zinc-950 shadow-2xl overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-zinc-800 bg-rose-950/25">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-bold text-white leading-tight">
+                      Could Not Calculate
+                    </h3>
+                    <p className="text-[11px] font-mono text-rose-300/90 mt-0.5 truncate">
+                      {calcGpsFailureModal.diagnosis.title}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCalcGpsFailureModal(null)}
+                  className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors cursor-pointer"
+                  title="Close"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="px-5 py-4 space-y-3.5 text-xs">
+                <div className="rounded-lg bg-zinc-900/70 border border-zinc-800 px-3 py-2 font-mono text-[11px] text-zinc-300 break-words">
+                  File: <span className="text-white font-semibold">{calcGpsFailureModal.videoName}</span>
+                </div>
+
+                <div className="space-y-1">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500 font-semibold">
+                    Reason
+                  </span>
+                  <p className="text-zinc-200 leading-relaxed">
+                    {calcGpsFailureModal.diagnosis.reason}
+                  </p>
+                </div>
+
+                <div className="space-y-1 rounded-xl bg-amber-950/30 border border-amber-700/45 p-3">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-amber-400 font-semibold">
+                    How To Fix
+                  </span>
+                  <p className="text-amber-100/95 leading-relaxed">
+                    {calcGpsFailureModal.diagnosis.suggestion}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 pt-0.5 text-center font-mono">
+                  <div className="rounded-lg bg-zinc-900/80 border border-zinc-800 px-2 py-1.5">
+                    <div className="text-[9px] uppercase text-zinc-500">Time Limit</div>
+                    <div className="text-[11px] text-zinc-200 font-semibold">
+                      ±{calcGpsFailureModal.diagnosis.details.maxHours}h
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-zinc-900/80 border border-zinc-800 px-2 py-1.5">
+                    <div className="text-[9px] uppercase text-zinc-500">Folder Steps</div>
+                    <div className="text-[11px] text-zinc-200 font-semibold">
+                      {calcGpsFailureModal.diagnosis.details.maxFolderSteps} step
+                      {calcGpsFailureModal.diagnosis.details.maxFolderSteps === 1 ? "" : "s"}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-zinc-900/80 border border-zinc-800 px-2 py-1.5">
+                    <div className="text-[9px] uppercase text-zinc-500">Geotagged</div>
+                    <div className="text-[11px] text-zinc-200 font-semibold">
+                      {calcGpsFailureModal.diagnosis.details.donorCount.toLocaleString()}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-zinc-800 bg-zinc-900/50">
+                <button
+                  type="button"
+                  onClick={() => setCalcGpsFailureModal(null)}
+                  className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium cursor-pointer transition-colors"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCalcGpsFailureModal(null);
+                    requestOpenCalculatedGpsSettings();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-black text-xs font-bold cursor-pointer transition-colors"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>Open GPS Settings</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
