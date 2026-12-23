@@ -224,6 +224,13 @@ import {
 } from "./tauriWindowUtils";
 import { motion, AnimatePresence } from "motion/react";
 import { get, set, keys, del } from "idb-keyval";
+import {
+  CachedAlbumMediaRecord,
+  loadAlbumMediaCache,
+  rehydrateCachedVideos,
+  saveAlbumMediaCacheNow,
+  scheduleAlbumMediaCacheSave,
+} from "./albumMediaCache";
 import DiagnosticsModal from "./components/DiagnosticsModal";
 import ScanGeekMetricsModal, { ScanTelemetrySample } from "./components/ScanGeekMetricsModal";
 import TimelineBuildingOverlay, { TimelineBuildProgressState } from "./components/TimelineBuildingOverlay";
@@ -1377,10 +1384,26 @@ export default function App() {
   const targetTimeRef = useRef<number>(Date.now());
 
   const [activeAlbum, setActiveAlbum] = useState<Album | null>(null);
+  const activeAlbumRef = useRef<Album | null>(null);
   const activeAlbumIdRef = useRef<string | null>(null);
   const activeAlbumNameRef = useRef<string>("None");
   const currentAlbumScanIdRef = useRef<number>(0);
+  const albumRescanTokenRef = useRef<number>(0);
+  const [albumRescanBanner, setAlbumRescanBanner] = useState<{
+    phase: "scanning" | "updated";
+    albumId: string;
+    albumName: string;
+    addedCount: number;
+    addedPhotos: number;
+    addedVideos: number;
+    removedCount: number;
+    futureAdded: number;
+    pastAdded: number;
+    checkedFiles: number;
+    dismissed: boolean;
+  } | null>(null);
   useEffect(() => {
+    activeAlbumRef.current = activeAlbum;
     activeAlbumIdRef.current = activeAlbum?.id || null;
     activeAlbumNameRef.current = activeAlbum?.name || "None";
     ThumbnailPrioritization.activeLoadedAlbumId = activeAlbum?.id || null;
@@ -3274,6 +3297,7 @@ export default function App() {
           videosRef.current = newVideos;
           if (activeAlbumIdRef.current) {
             albumVideosCacheRef.current[activeAlbumIdRef.current] = newVideos;
+            scheduleAlbumMediaCacheSave(activeAlbumRef.current, newVideos);
           }
         }
         const nowFlush = Date.now();
@@ -3292,6 +3316,7 @@ export default function App() {
           videosRef.current = payload;
           if (activeAlbumIdRef.current) {
             albumVideosCacheRef.current[activeAlbumIdRef.current] = payload;
+            scheduleAlbumMediaCacheSave(activeAlbumRef.current, payload);
           }
           setVideos(payload);
           lastVideoStateUpdateTime = nowFlush;
@@ -3400,8 +3425,10 @@ export default function App() {
     });
     logTerminal(`[UNLOAD] Unloading album "${prevName}"...`);
 
-    // 1. Instantly signal cancellation to any in-flight scan
+    // 1. Instantly signal cancellation to any in-flight scan or background Album Rescan
     cancelScanRef.current = true;
+    albumRescanTokenRef.current += 1;
+    setAlbumRescanBanner(null);
     setIsScanningDirs(false);
     setIsScanningDirsMinimized(false);
 
@@ -3471,6 +3498,376 @@ export default function App() {
 
     setUnloadingAlbumInfo(null);
     logTerminal(`[UNLOAD] Album "${prevName}" unloaded cleanly.`);
+  };
+
+  // Silent background Album Rescan: checks folders after an instant cached load,
+  // seamlessly splices any new future/past media into the live gapless timeline
+  // without interrupting playback, and reports "Album Updated" in the top title bar.
+  const runBackgroundAlbumRescan = async (
+    targetAlbum: Album,
+    rescanIncludePhotos: boolean,
+    rescanIncludeVideos: boolean,
+  ): Promise<void> => {
+    if (!targetAlbum || isYouTubeAlbum(targetAlbum)) return;
+    const dirs = Array.from(new Set(targetAlbum.directories || [])).sort((a, b) => b.localeCompare(a));
+    if (dirs.length === 0) return;
+
+    albumRescanTokenRef.current += 1;
+    const myToken = albumRescanTokenRef.current;
+    const isStale = () =>
+      myToken !== albumRescanTokenRef.current || activeAlbumIdRef.current !== targetAlbum.id;
+
+    setAlbumRescanBanner({
+      phase: "scanning",
+      albumId: targetAlbum.id,
+      albumName: targetAlbum.name,
+      addedCount: 0,
+      addedPhotos: 0,
+      addedVideos: 0,
+      removedCount: 0,
+      futureAdded: 0,
+      pastAdded: 0,
+      checkedFiles: 0,
+      dismissed: false,
+    });
+
+    const scanStartedAt = Date.now();
+    const native = isTauriDesktop();
+    const getNormalizedFileKey = (absOrRel: string, size?: number, mod?: number) => {
+      const norm = (absOrRel || "").replace(/\\/g, "/").toLowerCase();
+      return norm ? norm : `f_${size || 0}_${mod || 0}`;
+    };
+
+    const existingList = videosRef.current;
+    const existingAbsKeys = new Set<string>();
+    const existingRelKeys = new Set<string>();
+    for (let i = 0; i < existingList.length; i++) {
+      const v = existingList[i];
+      const abs = v.absolutePath || (v.file as any)?.__tauriPath || (v.file as any)?.absolutePath || "";
+      if (abs) existingAbsKeys.add(getNormalizedFileKey(abs));
+      const rel = v.relativePath || v.file?.webkitRelativePath || v.name || "";
+      if (rel) existingRelKeys.add(`${getNormalizedFileKey(rel)}_${v.size || 0}_${v.lastModified || 0}`);
+    }
+
+    const diskAbsKeys = new Set<string>();
+    const diskRelKeys = new Set<string>();
+    const newFiles: File[] = [];
+    let totalCheckedFiles = 0;
+    let totalCheckedVideos = 0;
+    let totalCheckedPhotos = 0;
+    let totalCheckedBytes = 0;
+    let scanHadErrors = false;
+    let verifiedFolders = 0;
+
+    try {
+      if (native) {
+        const nativeEntries = await scanNativePaths(
+          dirs,
+          rescanIncludePhotos,
+          rescanIncludeVideos,
+          targetAlbum.includeSubfolders !== false,
+        );
+        if (isStale()) return;
+        verifiedFolders = dirs.length;
+        for (let i = 0; i < nativeEntries.length; i++) {
+          const entry = nativeEntries[i];
+          totalCheckedFiles += 1;
+          totalCheckedBytes += entry.size || 0;
+          if (FAST_PHOTO_EXT_RE.test(entry.name)) totalCheckedPhotos += 1;
+          else totalCheckedVideos += 1;
+
+          const absKey = getNormalizedFileKey(entry.path);
+          diskAbsKeys.add(absKey);
+          const relKey = `${getNormalizedFileKey(entry.relativePath || entry.name)}_${entry.size || 0}_${entry.modifiedMs || 0}`;
+          diskRelKeys.add(relKey);
+
+          if (!existingAbsKeys.has(absKey) && !existingRelKeys.has(relKey)) {
+            newFiles.push(createNativeFileProxy(entry));
+          }
+          if ((i + 1) % 2000 === 0) {
+            setAlbumRescanBanner((prev) =>
+              prev && prev.albumId === targetAlbum.id && prev.phase === "scanning"
+                ? { ...prev, checkedFiles: totalCheckedFiles }
+                : prev
+            );
+            await yieldToEventLoop();
+            if (isStale()) return;
+          }
+        }
+      } else {
+        for (let d = 0; d < dirs.length; d++) {
+          if (isStale()) return;
+          const dir = dirs[d];
+          let handle: any = null;
+          const driveMatch = dir.trim().match(/^([A-Za-z]):/);
+          try {
+            if (driveMatch) {
+              handle = await resolveAbsoluteFolderHandle(dir, {
+                promptIfNeeded: false,
+                timeoutMs: 4500,
+              });
+            } else {
+              handle = await findDirectoryHandle(dir);
+              if (handle) {
+                const perm = await queryHandlePermissionSafe(handle, 800);
+                if (perm !== "granted") handle = null;
+              }
+            }
+          } catch {
+            handle = null;
+          }
+          if (!handle) {
+            scanHadErrors = true;
+            continue;
+          }
+          let dirErr = false;
+          const foundFiles = await scanDirHandle(
+            handle,
+            (stats) => {
+              totalCheckedFiles += stats.count;
+              totalCheckedVideos += stats.videos;
+              totalCheckedPhotos += stats.photos;
+              totalCheckedBytes += stats.bytes || 0;
+            },
+            rescanIncludePhotos,
+            rescanIncludeVideos,
+            () => {},
+            dir,
+            () => isStale(),
+            async (batch) => {
+              if (isStale()) return;
+              for (let bi = 0; bi < batch.length; bi++) {
+                const f = batch[bi];
+                const rel = f.webkitRelativePath || f.name;
+                const abs = (f as any).absolutePath || (f as any).__tauriPath || "";
+                const absKey = abs ? getNormalizedFileKey(abs) : "";
+                const relKey = `${getNormalizedFileKey(rel)}_${f.size || 0}_${f.lastModified || 0}`;
+                if (absKey) diskAbsKeys.add(absKey);
+                diskRelKeys.add(relKey);
+                if (!(absKey && existingAbsKeys.has(absKey)) && !existingRelKeys.has(relKey)) {
+                  newFiles.push(f);
+                }
+              }
+            },
+            undefined,
+            () => {
+              dirErr = true;
+              scanHadErrors = true;
+            }
+          );
+          if (!dirErr && foundFiles) verifiedFolders += 1;
+          setAlbumRescanBanner((prev) =>
+            prev && prev.albumId === targetAlbum.id && prev.phase === "scanning"
+              ? { ...prev, checkedFiles: totalCheckedFiles }
+              : prev
+          );
+          await yieldToEventLoop();
+        }
+      }
+    } catch (err) {
+      scanHadErrors = true;
+      logTerminal(`[ALBUM RESCAN] Background check encountered an error for "${targetAlbum.name}": ${String(err)}`);
+    }
+
+    if (isStale()) return;
+
+    // Index newly discovered files in small non-blocking chunks so live playback never stutters
+    const newlyIndexed: VideoFile[] = [];
+    const CHUNK = 200;
+    for (let i = 0; i < newFiles.length; i += CHUNK) {
+      if (isStale()) return;
+      const chunk = newFiles.slice(i, i + CHUNK);
+      const indexed = await scanFiles(
+        chunk,
+        () => {},
+        rescanIncludePhotos,
+        undefined,
+        pictureDuration,
+        rescanIncludeVideos,
+        undefined,
+        false,
+      );
+      if (isStale()) return;
+      for (let j = 0; j < indexed.length; j++) {
+        newlyIndexed.push(indexed[j]);
+      }
+      await yieldToEventLoop();
+    }
+
+    if (isStale()) return;
+
+    // Determine if any cached items were deleted on disk (ONLY when all folders scanned cleanly with zero errors!)
+    const canPruneRemoved = !scanHadErrors && verifiedFolders === dirs.length;
+    const curPlaying = activePlayingVideoRef.current;
+    const curList = videosRef.current;
+    const compiledMatcher = compileAlbumEntryMatcher(dirs);
+
+    let removedCount = 0;
+    const keptExisting: VideoFile[] = [];
+    if (canPruneRemoved) {
+      for (let i = 0; i < curList.length; i++) {
+        const v = curList[i];
+        if (curPlaying && v.id === curPlaying.id) {
+          keptExisting.push(v);
+          continue;
+        }
+        const abs = v.absolutePath || (v.file as any)?.__tauriPath || (v.file as any)?.absolutePath || "";
+        const rel = v.relativePath || v.file?.webkitRelativePath || v.name || "";
+        const absKey = abs ? getNormalizedFileKey(abs) : "";
+        const relKey = `${getNormalizedFileKey(rel)}_${v.size || 0}_${v.lastModified || 0}`;
+        const matchesConfiguredDirs = doesVideoMatchCompiledEntries(v, compiledMatcher);
+        const stillOnDisk =
+          (absKey && diskAbsKeys.has(absKey)) || diskRelKeys.has(relKey);
+        if (matchesConfiguredDirs && stillOnDisk) {
+          keptExisting.push(v);
+        } else {
+          removedCount += 1;
+        }
+      }
+    } else {
+      for (let i = 0; i < curList.length; i++) {
+        keptExisting.push(curList[i]);
+      }
+    }
+
+    let addedPhotos = 0;
+    let addedVideos = 0;
+    let futureAdded = 0;
+    let pastAdded = 0;
+    let addedMin = Infinity;
+    let addedMax = -Infinity;
+
+    const playheadMs = curPlaying
+      ? curPlaying.startTime
+      : getGlobalFocusTime() || 0;
+
+    if (newlyIndexed.length > 0 || removedCount > 0) {
+      const seen = new Set<string>();
+      const merged: VideoFile[] = [];
+      for (let i = 0; i < keptExisting.length; i++) {
+        const v = keptExisting[i];
+        const k = getVideoDedupeKey(v);
+        if (!seen.has(k)) {
+          seen.add(k);
+          merged.push(v);
+        }
+      }
+      for (let i = 0; i < newlyIndexed.length; i++) {
+        const v = newlyIndexed[i];
+        const k = getVideoDedupeKey(v);
+        if (!seen.has(k)) {
+          seen.add(k);
+          merged.push(v);
+          if (FAST_PHOTO_EXT_RE.test(v.file?.name || v.name || "")) addedPhotos += 1;
+          else addedVideos += 1;
+          if (playheadMs > 0 && v.startTime > playheadMs) futureAdded += 1;
+          else if (playheadMs > 0) pastAdded += 1;
+          if (v.startTime > 0 && v.startTime < addedMin) addedMin = v.startTime;
+          const endMs = v.startTime + getMediaDurationMs(v);
+          if (endMs > addedMax) addedMax = endMs;
+        }
+      }
+
+      merged.sort(fastCompareVideos);
+
+      // Seamless gapless splice: update videos list and gently expand timeRange WITHOUT
+      // touching jumpToTime, activePlayingVideo, or playback state!
+      videosRef.current = merged;
+      albumVideosCacheRef.current[targetAlbum.id] = merged;
+      cacheAlbumLru(targetAlbum.id, merged);
+      setVideos(merged);
+
+      if (isFinite(addedMin) && isFinite(addedMax)) {
+        setTimeRange((prev) => {
+          const next = prev
+            ? { start: Math.min(prev.start, addedMin), end: Math.max(prev.end, addedMax) }
+            : { start: addedMin, end: addedMax };
+          timeRangeRef.current = next;
+          return next;
+        });
+      }
+
+      let totalDurationSec = 0;
+      let earliestTs: number | undefined;
+      let latestTs: number | undefined;
+      for (let i = 0; i < merged.length; i++) {
+        const mv = merged[i];
+        totalDurationSec += mv.duration || 0;
+        if (mv.startTime > 0) {
+          if (earliestTs === undefined || mv.startTime < earliestTs) earliestTs = mv.startTime;
+          if (latestTs === undefined || mv.startTime > latestTs) latestTs = mv.startTime;
+        }
+      }
+      const updatedStats: AlbumScanStats = {
+        totalFiles: totalCheckedFiles || merged.length,
+        totalVideos: totalCheckedVideos,
+        totalPhotos: totalCheckedPhotos,
+        totalFolders: verifiedFolders || dirs.length,
+        totalBytes: totalCheckedBytes,
+        totalDurationSec: Math.round(totalDurationSec),
+        earliestTimestamp: earliestTs,
+        latestTimestamp: latestTs,
+        scanDurationMs: Math.max(50, Date.now() - scanStartedAt),
+        lastScannedTimestamp: Date.now(),
+      };
+      setAlbums((prev) =>
+        prev.map((a) => (a.id === targetAlbum.id ? { ...a, scanStats: updatedStats } : a))
+      );
+      void saveAlbumMediaCacheNow(targetAlbum, merged, updatedStats);
+
+      const totalAddedNow = addedPhotos + addedVideos;
+      logTerminal(
+        `[ALBUM RESCAN] "${targetAlbum.name}" updated seamlessly (+${totalAddedNow}: ${futureAdded} ahead, ${pastAdded} earlier, -${removedCount} removed).`
+      );
+
+      // Softly refine newly added clips if the background refiner isn't already running
+      if (totalAddedNow > 0 && !refinerRef.current.isRunning) {
+        refinerRef.current.isCancelled = false;
+        window.setTimeout(() => {
+          if (!isStale()) {
+            startBackgroundRefiner(videosRef.current);
+          }
+        }, 450);
+      }
+
+      setAlbumRescanBanner({
+        phase: "updated",
+        albumId: targetAlbum.id,
+        albumName: targetAlbum.name,
+        addedCount: totalAddedNow,
+        addedPhotos,
+        addedVideos,
+        removedCount,
+        futureAdded,
+        pastAdded,
+        checkedFiles: totalCheckedFiles,
+        dismissed: false,
+      });
+    } else {
+      const updatedStats: AlbumScanStats = {
+        ...(targetAlbum.scanStats || {}),
+        totalFiles: canPruneRemoved ? totalCheckedFiles : targetAlbum.scanStats?.totalFiles,
+        lastScannedTimestamp: Date.now(),
+        scanDurationMs: Math.max(50, Date.now() - scanStartedAt),
+      };
+      setAlbums((prev) =>
+        prev.map((a) => (a.id === targetAlbum.id ? { ...a, scanStats: updatedStats } : a))
+      );
+      logTerminal(`[ALBUM RESCAN] "${targetAlbum.name}" is up to date (${totalCheckedFiles} files checked).`);
+      setAlbumRescanBanner((prev) => ({
+        phase: "updated",
+        albumId: targetAlbum.id,
+        albumName: targetAlbum.name,
+        addedCount: 0,
+        addedPhotos: 0,
+        addedVideos: 0,
+        removedCount: 0,
+        futureAdded: 0,
+        pastAdded: 0,
+        checkedFiles: totalCheckedFiles,
+        dismissed: prev?.albumId === targetAlbum.id ? prev.dismissed : false,
+      }));
+    }
   };
 
   // Direct Playback / Open of an Album's timeline (stays paused on Open Album unless options.autoPlay is true)
@@ -3956,39 +4353,74 @@ export default function App() {
       setTimeRange(null);
     }
     
-    // Check if we have this album cached
-    const hasCache = albumVideosCacheRef.current[album.id] && albumVideosCacheRef.current[album.id].length > 0;
-    const cached = hasCache ? albumVideosCacheRef.current[album.id] : [];
+    // Check RAM cache first, then permanent IndexedDB album cache (for instant reload after restart!)
+    let cached: VideoFile[] =
+      albumVideosCacheRef.current[album.id] && albumVideosCacheRef.current[album.id].length > 0
+        ? albumVideosCacheRef.current[album.id]
+        : [];
+    let persistedRecord: CachedAlbumMediaRecord | null = null;
+    if (cached.length === 0 && nativeDesktop) {
+      persistedRecord = await loadAlbumMediaCache(album.id);
+      if (thisScanId !== currentAlbumScanIdRef.current) return false;
+      if (persistedRecord && persistedRecord.entries.length > 0) {
+        const rehydrated = rehydrateCachedVideos(persistedRecord.entries);
+        if (rehydrated.length > 0) {
+          cached = rehydrated;
+          albumVideosCacheRef.current[album.id] = rehydrated;
+          cacheAlbumLru(album.id, rehydrated);
+          logTerminal(
+            `[CACHE] Instant load: restored ${rehydrated.length.toLocaleString()} cached media item(s) for "${cleanAlbum.name}" from permanent cache.`
+          );
+        }
+      }
+    }
+
+    const hasCache = cached.length > 0;
     setLiveScannedMedia(hasCache ? sampleMediaForScanModal(cached, 600) : []);
 
-    const hasPhotosInCache = cached.some((v) => v.file.name.match(/\.(jpg|jpeg|png|heic|gif)$/i));
-    const hasVideosInCache = cached.some((v) => !v.file.name.match(/\.(jpg|jpeg|png|heic|gif)$/i));
+    const hasPhotosInCache = cached.some((v) => FAST_PHOTO_EXT_RE.test(v.file?.name || v.name || ""));
+    const hasVideosInCache = cached.some((v) => !FAST_PHOTO_EXT_RE.test(v.file?.name || v.name || ""));
+    const cachedCoveredPhotos = persistedRecord ? persistedRecord.includePhotos : hasPhotosInCache;
+    const cachedCoveredVideos = persistedRecord ? persistedRecord.includeVideos : hasVideosInCache;
 
-    const missingPhotosScan = albumIncludePhotos && !hasPhotosInCache;
-    const missingVideosScan = albumIncludeVideos && !hasVideosInCache;
+    const missingPhotosScan = albumIncludePhotos && !hasPhotosInCache && !cachedCoveredPhotos;
+    const missingVideosScan = albumIncludeVideos && !hasVideosInCache && !cachedCoveredVideos;
 
     if (hasCache) {
       logTerminal(`[SCAN] Loading ${cached.length} cached media files for album: "${album.name}"`);
-      appendScannedVideos(cached);
-      
-      const albumVids = cached.filter((v) => {
-        const isPic = v.file.name.match(/\.(jpg|jpeg|png|heic|gif)$/i);
-        if (isPic && !albumIncludePhotos) return false;
-        if (!isPic && !albumIncludeVideos) return false;
+      const compiledInstantMatcher = compileAlbumEntryMatcher(cleanedDirs);
+      const albumVids: VideoFile[] = [];
+      let minTime = Infinity;
+      let maxTime = -Infinity;
+      for (let i = 0; i < cached.length; i++) {
+        const v = cached[i];
+        const isPic = FAST_PHOTO_EXT_RE.test(v.file?.name || v.name || "");
+        if (isPic && !albumIncludePhotos) continue;
+        if (!isPic && !albumIncludeVideos) continue;
+        if (!doesVideoMatchCompiledEntries(v, compiledInstantMatcher)) continue;
+        albumVids.push(v);
+        if (v.startTime < minTime) minTime = v.startTime;
+        const endMs = v.startTime + getMediaDurationMs(v);
+        if (endMs > maxTime) maxTime = endMs;
+      }
 
-        return album.directories.some((dir) => doesMediaMatchAlbumEntry(v, dir));
-      });
+      if (albumVids.length > 0 && !missingPhotosScan && !missingVideosScan) {
+        // Check sorted once (cache is already saved sorted)
+        let isSorted = true;
+        for (let i = 1; i < albumVids.length; i++) {
+          if (fastCompareVideos(albumVids[i - 1], albumVids[i]) > 0) {
+            isSorted = false;
+            break;
+          }
+        }
+        if (!isSorted) albumVids.sort(fastCompareVideos);
 
-      if (albumVids.length > 0) {
-        albumVids.sort((a, b) => a.startTime - b.startTime);
-        const earliest = albumVids[0];
-        const latest = albumVids[albumVids.length - 1];
-        const minTime = earliest.startTime;
-        let targetStart = minTime;
-        let targetEnd = latest.startTime + getMediaDurationMs(latest);
-        
+        videosRef.current = albumVids;
+        setVideos(albumVids);
+        cacheAlbumLru(album.id, albumVids);
+
         setFolderFilterContext(null);
-        const newTimeRange = { start: targetStart, end: targetEnd };
+        const newTimeRange = { start: minTime, end: maxTime };
         setTimeRange(newTimeRange);
         timeRangeRef.current = newTimeRange;
 
@@ -4013,12 +4445,52 @@ export default function App() {
         }
         setForceContinuousPlay(false);
         setStartPaused(!shouldAutoPlay);
+
+        // Ensure loading modal stays closed for instant cached loads!
+        isScanningDirsRef.current = false;
+        setIsScanningDirs(false);
+        setIsScanningDirsMinimized(false);
+        if (autoCloseLoading) setIsGeekMetricsOpen(false);
+
+        window.setTimeout(() => {
+          if (thisScanId === currentAlbumScanIdRef.current) {
+            refinerRef.current.isCancelled = false;
+            startBackgroundRefiner(videosRef.current);
+          }
+        }, 300);
+
+        // Launch non-blocking background "Album Rescan" to detect newly added/removed files
+        // and splice them seamlessly without interrupting playback!
+        window.setTimeout(() => {
+          if (thisScanId === currentAlbumScanIdRef.current && activeAlbumIdRef.current === cleanAlbum.id) {
+            void runBackgroundAlbumRescan(cleanAlbum, albumIncludePhotos, albumIncludeVideos);
+          }
+        }, 180);
+        return true;
+      }
+
+      appendScannedVideos(cached);
+      if (albumVids.length > 0) {
+        albumVids.sort(fastCompareVideos);
+        const newTimeRange = { start: minTime, end: maxTime };
+        setFolderFilterContext(null);
+        setTimeRange(newTimeRange);
+        timeRangeRef.current = newTimeRange;
+        const shouldAutoPlay = Boolean(options?.autoPlay);
+        if (!options?.deferJump) {
+          setJumpToTime({
+            timestamp: (preservePos !== undefined && preservePos !== null) ? preservePos : minTime,
+            reqId: Date.now() + Math.random(),
+            autoPlay: shouldAutoPlay,
+            fromSearch: false,
+          });
+        }
+        setForceContinuousPlay(false);
+        setStartPaused(!shouldAutoPlay);
       } else {
         setFolderFilterContext(null);
         if (!isSameAlbum) setTimeRange(null);
       }
-      
-      startBackgroundRefiner(cached);
 
       const shouldPresentAlbumLoading =
         missingPhotosScan || missingVideosScan || !isSameAlbum || wasInAlbumsTab;
@@ -4026,8 +4498,8 @@ export default function App() {
         albumLoadOpenedAtRef.current = Date.now();
         setTotalFoldersCount(cleanedDirs.length);
         setScannedFilesCount(cached.length);
-        setScannedVideosCount(cached.filter((v) => !v.file.name.match(/\.(jpg|jpeg|png|heic|gif)$/i)).length);
-        setScannedPhotosCount(cached.filter((v) => Boolean(v.file.name.match(/\.(jpg|jpeg|png|heic|gif)$/i))).length);
+        setScannedVideosCount(cached.filter((v) => !FAST_PHOTO_EXT_RE.test(v.file?.name || v.name || "")).length);
+        setScannedPhotosCount(cached.filter((v) => FAST_PHOTO_EXT_RE.test(v.file?.name || v.name || "")).length);
         setScannedBytesCount(cached.reduce((acc, v) => acc + (v.file?.size || 0), 0));
         setIsScanningDirs(true);
         setIsGeekMetricsOpen(true);
@@ -4040,7 +4512,7 @@ export default function App() {
           setScanningStatusText(`Loading album "${cleanAlbum.name}"...`);
         }
       }
-      // We do NOT return here, we proceed to do a scan for new/missing media files
+      // Fall through to full scan when newly selected media type isn't cached yet
     } else {
       // Open unified album loading screen
       albumLoadOpenedAtRef.current = Date.now();
@@ -4696,8 +5168,15 @@ export default function App() {
       setTimeRange(null); // No videos currently loaded, player will show idle
     }
 
-    // Save to LRU cache (reuse sorted reference instead of cloning 114k+ array!)
+    // Save to LRU RAM cache AND persist forever in IndexedDB (unless the album is deleted!)
     cacheAlbumLru(album.id, finalized);
+    if (!cancelScanRef.current && finalized.length > 0) {
+      void saveAlbumMediaCacheNow(
+        { ...cleanAlbum, includePhotos: albumIncludePhotos, includeVideos: albumIncludeVideos },
+        finalized,
+        album.scanStats,
+      );
+    }
 
     // NOW open up the player view once all folders are scanned, indexed, and timelines built
     isScanningDirsRef.current = false;
@@ -9471,6 +9950,59 @@ export default function App() {
                 <div className="flex items-center gap-2 text-xs font-mono text-amber-500 bg-zinc-900 border border-zinc-850 px-2.5 py-0.5 rounded-full animate-pulse shrink-0">
                   <Loader2 className="w-3 h-3 animate-spin text-amber-500" />
                   <span>Scanning Folder...</span>
+                </div>
+              )}
+              {albumRescanBanner && !albumRescanBanner.dismissed && albumRescanBanner.albumId === activeAlbum?.id && (
+                <div
+                  className={`flex items-center gap-1.5 text-xs font-mono px-2.5 py-0.5 rounded-lg border shrink-0 transition-colors ${
+                    albumRescanBanner.phase === "scanning"
+                      ? "bg-sky-950/50 border-sky-700/50 text-sky-300"
+                      : "bg-emerald-950/50 border-emerald-700/50 text-emerald-300"
+                  }`}
+                  title={
+                    albumRescanBanner.phase === "scanning"
+                      ? `Checking folders for new or updated photos & videos in "${albumRescanBanner.albumName}"...`
+                      : albumRescanBanner.addedCount > 0 || albumRescanBanner.removedCount > 0
+                        ? `"${albumRescanBanner.albumName}" rescanned: +${albumRescanBanner.addedCount} added` +
+                          (albumRescanBanner.futureAdded > 0 || albumRescanBanner.pastAdded > 0
+                            ? ` (${albumRescanBanner.futureAdded} ahead, ${albumRescanBanner.pastAdded} earlier)`
+                            : "") +
+                          (albumRescanBanner.removedCount > 0 ? `, -${albumRescanBanner.removedCount} removed` : "")
+                        : `"${albumRescanBanner.albumName}" rescanned (${albumRescanBanner.checkedFiles.toLocaleString()} files checked — up to date)`
+                  }
+                >
+                  {albumRescanBanner.phase === "scanning" ? (
+                    <>
+                      <Loader2 className="w-3 h-3 animate-spin text-sky-400 shrink-0" />
+                      <span>Album Rescan</span>
+                      {albumRescanBanner.checkedFiles > 0 && (
+                        <span className="text-[10px] text-sky-400/80 tabular-nums">
+                          ({albumRescanBanner.checkedFiles.toLocaleString()})
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                      <span>Album Updated</span>
+                      {albumRescanBanner.addedCount > 0 && (
+                        <span className="text-[10px] text-emerald-200/90 tabular-nums">
+                          (+{albumRescanBanner.addedCount})
+                        </span>
+                      )}
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAlbumRescanBanner((prev) => (prev ? { ...prev, dismissed: true } : null))
+                    }
+                    className="ml-0.5 p-0.5 rounded hover:bg-white/10 text-current opacity-75 hover:opacity-100 transition-opacity cursor-pointer"
+                    title="Dismiss notification"
+                    aria-label="Dismiss Album Updated notification"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
                 </div>
               )}
               {liveLiquidFlowStatus.job && liveLiquidFlowStatus.dismissed && (
