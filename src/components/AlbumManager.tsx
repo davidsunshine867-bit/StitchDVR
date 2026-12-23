@@ -16,13 +16,16 @@ import { ensurePictureModesPersisted } from '../videoAdjustments';
 import { useAppVersion } from '../config/version';
 import { SystemDriveInfo, isTauriDesktop, scanPathMediaSummary, scanNativePaths, createNativeFileProxy } from '../platformFs';
 import {
-  MAX_ALBUM_SCRUB_SAMPLES,
+  DEFAULT_ALBUM_SCRUB_MAX_STOPS,
+  ALBUM_SCRUB_MAX_STOPS_EVENT,
+  ALBUM_SCRUB_MAX_STOPS_STORAGE_KEY,
   MAX_ALBUM_STRIP_THUMBS,
   AlbumScrubSample,
   appendAlbumPersistedThumb,
   deleteAlbumThumbRecord,
   downsampleChronologicalItems,
   flushAllPendingAlbumThumbWrites,
+  getAlbumScrubMaxStops,
   getCachedAlbumThumbRecord,
   isAlbumThumbsComplete,
   loadAllAlbumThumbRecords,
@@ -383,7 +386,8 @@ export default function AlbumManager({
   const [filmstripCache, setFilmstripCache] = useState<Record<string, string[]>>({});
   // Persistent per-video thumbnails (albumId -> { videoId: thumbUrl }) for timeline scrubber rendering
   const [albumVideoThumbCache, setAlbumVideoThumbCache] = useState<Record<string, Record<string, string>>>({});
-  // Persistent downsampled chronological scrub index (max 300 stops per album) so all albums scrub fast even at 1M+ files
+  // Persistent downsampled chronological scrub index (default 300 stops per album, configurable in Settings) so all albums scrub fast even at 1M+ files
+  const [albumScrubMaxStops, setAlbumScrubMaxStopsState] = useState<number>(() => getAlbumScrubMaxStops());
   const [albumScrubIndexCache, setAlbumScrubIndexCache] = useState<
     Record<string, { samples: AlbumScrubSample[]; totalCount: number }>
   >({});
@@ -391,6 +395,43 @@ export default function AlbumManager({
   const hoverThumbTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hoverThumbFailedRef = useRef<Set<string>>(new Set());
   const [thumbsHydrated, setThumbsHydrated] = useState(false);
+
+  useEffect(() => {
+    const syncMaxStops = () => {
+      const next = getAlbumScrubMaxStops();
+      setAlbumScrubMaxStopsState(next);
+      setAlbumScrubIndexCache((prev) => {
+        let changed = false;
+        const entries = Object.entries(prev) as [
+          string,
+          { samples: AlbumScrubSample[]; totalCount: number }
+        ][];
+        const nextMap: Record<string, { samples: AlbumScrubSample[]; totalCount: number }> = { ...prev };
+        for (const [id, entry] of entries) {
+          if (next === 0 && entry.samples.length > 0) {
+            nextMap[id] = { samples: [], totalCount: entry.totalCount };
+            changed = true;
+          } else if (next > 0 && entry.samples.length > next) {
+            nextMap[id] = {
+              samples: downsampleChronologicalItems<AlbumScrubSample>(entry.samples, next),
+              totalCount: entry.totalCount,
+            };
+            changed = true;
+          }
+        }
+        return changed ? nextMap : prev;
+      });
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === ALBUM_SCRUB_MAX_STOPS_STORAGE_KEY) syncMaxStops();
+    };
+    window.addEventListener(ALBUM_SCRUB_MAX_STOPS_EVENT, syncMaxStops);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(ALBUM_SCRUB_MAX_STOPS_EVENT, syncMaxStops);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
 
   // Low-priority idle background album scanner & thumbnail populator state
   const [idleScanPaused, setIdleScanPaused] = useState<boolean>(() => {
@@ -938,7 +979,11 @@ export default function AlbumManager({
       const videoThumbsMap = albumVideoThumbCache[album.id];
 
       if (albumVids.length === 0) {
-        const scrubEntries = indexed?.samples || [];
+        const rawIndexedSamples: AlbumScrubSample[] = indexed?.samples || [];
+        const scrubEntries: AlbumScrubSample[] =
+          albumScrubMaxStops === 0
+            ? []
+            : downsampleChronologicalItems<AlbumScrubSample>(rawIndexedSamples, albumScrubMaxStops);
         const scrubTotalCount = indexed?.totalCount || scrubEntries.length;
         const earliest = scrubEntries.length > 0 ? scrubEntries[0].startTime : null;
         const latest = scrubEntries.length > 0 ? scrubEntries[scrubEntries.length - 1].startTime : null;
@@ -970,7 +1015,7 @@ export default function AlbumManager({
           photoCount++;
         }
       }
-      const downsampled = downsampleChronologicalItems(sortedVids, MAX_ALBUM_SCRUB_SAMPLES);
+      const downsampled = downsampleChronologicalItems(sortedVids, albumScrubMaxStops);
       const scrubEntries = downsampled.map((v) => videoFileToScrubSample(v, videoThumbsMap));
       map[album.id] = {
         albumVids,
@@ -988,40 +1033,39 @@ export default function AlbumManager({
     }
 
     return map;
-  }, [albums, getAlbumVideos, albumScrubIndexCache, albumVideoThumbCache, videoFileToScrubSample]);
+  }, [albums, getAlbumVideos, albumScrubIndexCache, albumVideoThumbCache, videoFileToScrubSample, albumScrubMaxStops]);
 
-  // Persist downsampled <=300 scrub index whenever live/cached/YouTube album media is available
+  // Persist downsampled chronological scrub index whenever live/cached/YouTube album media is available
   useEffect(() => {
     if (isMobileView || !thumbsHydrated) return;
     const updates: Record<string, { samples: AlbumScrubSample[]; totalCount: number }> = {};
     for (const album of albums) {
       const m = albumMetricsById[album.id];
-      if (!m || m.scrubSource !== 'live' || m.scrubEntries.length === 0) continue;
+      if (!m || m.scrubSource !== 'live') continue;
+      if (m.scrubEntries.length === 0 && albumScrubMaxStops > 0) continue;
       const first = m.scrubEntries[0];
       const last = m.scrubEntries[m.scrubEntries.length - 1];
-      const sig = `${m.scrubTotalCount}:${first.id}:${last.id}:${first.startTime}:${last.startTime}`;
+      const sig = `${albumScrubMaxStops}:${m.scrubTotalCount}:${first?.id || ''}:${last?.id || ''}:${first?.startTime || 0}:${last?.startTime || 0}`;
       const existingIdx = albumScrubIndexCache[album.id];
       if (
         syncedScrubSigRef.current.get(album.id) === sig &&
         existingIdx &&
-        existingIdx.samples.length > 0 &&
+        existingIdx.samples.length === m.scrubEntries.length &&
         existingIdx.totalCount === m.scrubTotalCount
       ) {
         continue;
       }
       syncedScrubSigRef.current.set(album.id, sig);
       const saved = setAlbumScrubSamples(album.id, m.scrubEntries, m.scrubTotalCount);
-      if (saved.scrubSamples && saved.scrubSamples.length > 0) {
-        updates[album.id] = {
-          samples: saved.scrubSamples,
-          totalCount: saved.scrubTotalCount || m.scrubTotalCount,
-        };
-      }
+      updates[album.id] = {
+        samples: saved.scrubSamples || [],
+        totalCount: saved.scrubTotalCount || m.scrubTotalCount,
+      };
     }
     if (Object.keys(updates).length > 0) {
       setAlbumScrubIndexCache((prev) => ({ ...prev, ...updates }));
     }
-  }, [isMobileView, thumbsHydrated, albums, albumMetricsById, albumScrubIndexCache]);
+  }, [isMobileView, thumbsHydrated, albums, albumMetricsById, albumScrubIndexCache, albumScrubMaxStops]);
 
   // Album metrics lookup helper
   const getAlbumMetrics = useCallback((album: Album) => {
@@ -1491,21 +1535,20 @@ export default function AlbumManager({
           bgLoadedAlbumVideosRef.current[album.id] = builtVideos;
           bgLoadedOrderRef.current = [album.id, ...bgLoadedOrderRef.current.filter((id) => id !== album.id)];
 
-          // Persist downsampled <=300 chronological scrub index so Album View scrubs instantaneously even for 1M+ files
+          // Persist downsampled chronological scrub index (default 300, configurable in Settings) so Album View scrubs instantaneously even for 1M+ files
           const existingRec = getCachedAlbumThumbRecord(album.id);
-          const downsampled = downsampleChronologicalItems(builtVideos, MAX_ALBUM_SCRUB_SAMPLES).map((v) =>
+          const maxStopsLimit = getAlbumScrubMaxStops();
+          const downsampled = downsampleChronologicalItems(builtVideos, maxStopsLimit).map((v) =>
             videoFileToScrubSample(v, existingRec?.videoThumbs)
           );
           const savedRec = setAlbumScrubSamples(album.id, downsampled, builtVideos.length);
-          if (savedRec.scrubSamples && savedRec.scrubSamples.length > 0) {
-            setAlbumScrubIndexCache((prev) => ({
-              ...prev,
-              [album.id]: {
-                samples: savedRec.scrubSamples!,
-                totalCount: savedRec.scrubTotalCount || builtVideos.length,
-              },
-            }));
-          }
+          setAlbumScrubIndexCache((prev) => ({
+            ...prev,
+            [album.id]: {
+              samples: savedRec.scrubSamples || [],
+              totalCount: savedRec.scrubTotalCount || builtVideos.length,
+            },
+          }));
         } else {
           // Confirmed empty folder — mark complete so we don't keep re-scanning endlessly
           markAlbumThumbsComplete(album.id, getDirSignature(album), 0);
@@ -1552,10 +1595,17 @@ export default function AlbumManager({
       if (nowMs < cd) return false;
       const sig = getDirSignature(album);
       const rec = getCachedAlbumThumbRecord(album.id);
-      const hasScrubIndex = Boolean(rec?.scrubSamples && rec.scrubSamples.length > 0);
+      const targetMaxStops = getAlbumScrubMaxStops();
+      const hasScrubIndex =
+        targetMaxStops === 0 ||
+        Boolean(
+          rec?.scrubSamples &&
+            rec.scrubSamples.length > 0 &&
+            (rec.scrubSamples.length >= targetMaxStops ||
+              (rec.scrubTotalCount !== undefined && rec.scrubTotalCount <= rec.scrubSamples.length))
+        );
       const isKnownEmpty = Boolean(album.scanStats && album.scanStats.totalFiles === 0);
-      // Fast persistent completion check (survives close/open/updates!), but still allow
-      // pre-v1.0.83 albums to build their downsampled <=300 scrub index once.
+      // Fast persistent completion check (survives close/open/updates!), and rebuild if the user raises the scrub stop cap.
       if (isAlbumThumbsComplete(album.id, sig) && (hasScrubIndex || isKnownEmpty)) return false;
 
       const stripCount = rec?.stripThumbs.length || 0;
@@ -1771,7 +1821,7 @@ export default function AlbumManager({
       }
 
       const getSampleKey = (v: VideoFile) => `${v.id || v.relativePath || v.name}_${v.size || 0}`;
-      // Prefer populating thumbnails for the <=300 chronological scrub index stops first
+      // Prefer populating thumbnails for the downsampled chronological scrub index stops first
       // so hovering across any part of the scrubber shows real thumbnails across the whole album.
       let scrubPool: VideoFile[] = [];
       if (rec?.scrubSamples && rec.scrubSamples.length > 0) {
@@ -2764,7 +2814,7 @@ export default function AlbumManager({
     if (importFileRef.current) importFileRef.current.value = '';
   };
 
-  // Scrub timeline calculations over the <=300 downsampled chronological scrub index
+  // Scrub timeline calculations over the downsampled chronological scrub index
   const handleScrubMove = (
     e: React.MouseEvent<HTMLDivElement>,
     albumId: string,
@@ -4635,7 +4685,9 @@ export default function AlbumManager({
                                 ))}
                               </div>
                               <div className="absolute bottom-2 right-2 bg-black/75 border border-zinc-700/60 text-zinc-200 text-[9px] font-mono px-2 py-0.5 rounded pointer-events-none">
-                                {persistedStrip.length} saved preview{persistedStrip.length === 1 ? '' : 's'} • indexing scrub bar...
+                                {albumScrubMaxStops === 0
+                                  ? `${persistedStrip.length} saved preview${persistedStrip.length === 1 ? '' : 's'} • scrub stops set to 0`
+                                  : `${persistedStrip.length} saved preview${persistedStrip.length === 1 ? '' : 's'} • indexing scrub bar...`}
                               </div>
                             </div>
                           );
@@ -4650,6 +4702,8 @@ export default function AlbumManager({
                             <span className="font-semibold text-zinc-400">
                               {album.directories.length === 0
                                 ? 'Timeline Is Empty'
+                                : albumScrubMaxStops === 0
+                                ? `Album Scrub Stops Set to 0 (Default: ${DEFAULT_ALBUM_SCRUB_MAX_STOPS})`
                                 : idleScanStatus.state === 'working' && idleScanStatus.albumId === album.id
                                 ? 'Loading & Caching Album Scrub Index...'
                                 : 'Queued For Filmstrip Preview'}
@@ -4657,6 +4711,8 @@ export default function AlbumManager({
                             <p className="text-[10px] text-zinc-650 mt-1 max-w-[280px]">
                               {album.directories.length === 0
                                 ? "Provide filter paths on this Album under 'Source Folder Manager' to map media."
+                                : albumScrubMaxStops === 0
+                                ? `Increase Album Scrub Chronological Stops in Settings (default: ${DEFAULT_ALBUM_SCRUB_MAX_STOPS}) to show scrub stops on album cards.`
                                 : album.scanStats && (album.scanStats.totalFiles || 0) > 0
                                 ? `${album.scanStats.totalFiles!.toLocaleString()} files indexed — waiting for idle slot to build scrub bar & thumbnails.`
                                 : "Hover this area for 5s or remain idle to scan and cache permanent scrub bar previews."}
@@ -4778,7 +4834,7 @@ export default function AlbumManager({
                           })()}
                         </div>
 
-                        {/* Visual Flags on Album View Scrub Bar (O(<=300) fast lookup even for 1M+ file albums) */}
+                        {/* Visual Flags on Album View Scrub Bar (fast lookup over downsampled chronological stops) */}
                         {(() => {
                           if (!flags || flags.length === 0 || scrubEntries.length === 0) return null;
                           const sampleCount = scrubEntries.length;

@@ -213,6 +213,12 @@ import {
 } from "../youtube/youtubeService";
 import { SPONSORBLOCK_CATEGORY_META } from "../youtube/sponsorBlock";
 import { showAppToast } from "../toastUtils";
+import {
+  DEFAULT_ALBUM_SCRUB_MAX_STOPS,
+  ALBUM_SCRUB_MAX_STOPS_EVENT,
+  getAlbumScrubMaxStops,
+  setAlbumScrubMaxStops,
+} from "../albumThumbStore";
 
 // V3.46: Draggable & Resizable Floating Window component
 interface FloatingWindowProps {
@@ -558,8 +564,8 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     id: "ui_scrub_heights",
     tabId: "ui",
     tabLabel: "Appearance & Settings",
-    title: "Timeline Scrub Bar Heights, Thumbnail Floor & Rows",
-    keywords: "scrub bar height current footage gaps removed album scrub px scale minimum scrub thumbnail size width rows experimental multi-row",
+    title: "Timeline Scrub Bar Heights, Album Scrub Stops, Thumbnail Floor & Rows",
+    keywords: "scrub bar height current footage gaps removed album scrub px scale minimum scrub thumbnail size width rows experimental multi-row chronological stops 300 downsample limit million slow performance",
   },
   {
     id: "ui_hover_thumb",
@@ -952,7 +958,16 @@ export default function SettingsManager({
   });
 
   const [currentThumbnailCount, setCurrentThumbnailCount] = useState(() => getTotalGeneratedThumbnailCount());
+  const [albumScrubMaxStopsInput, setAlbumScrubMaxStopsInput] = useState<string>(() =>
+    String(getAlbumScrubMaxStops())
+  );
   const [showUpdateDetailsModal, setShowUpdateDetailsModal] = useState(false);
+
+  useEffect(() => {
+    const syncScrubStops = () => setAlbumScrubMaxStopsInput(String(getAlbumScrubMaxStops()));
+    window.addEventListener(ALBUM_SCRUB_MAX_STOPS_EVENT, syncScrubStops);
+    return () => window.removeEventListener(ALBUM_SCRUB_MAX_STOPS_EVENT, syncScrubStops);
+  }, []);
 
   const [updaterPrefs, setUpdaterPrefs] = useState<UpdaterPrefs>(() => getUpdaterPrefs());
   const [manualUpdateStatus, setManualUpdateStatus] = useState<
@@ -5749,6 +5764,74 @@ export default function SettingsManager({
                     <span className="text-[10px] font-mono text-zinc-500">
                       10
                     </span>
+                  </div>
+                </div>
+
+                {/* Album Scrub Bar Chronological Stops Limit */}
+                <div className="mt-5 pt-4 border-t border-zinc-800/50 space-y-2.5">
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                    <div className="pr-2">
+                      <h3 className="text-sm font-semibold text-zinc-200 leading-tight flex items-center">
+                        Album Scrub Chronological Stops
+                        <SettingInfoTooltip
+                          title="Album Scrub Chronological Stops"
+                          description="Sets the cap on chronological stops stored in each Album card's downsampled timeline scrubber (open, cached, YouTube, and unloaded albums). Accepts 0 to 1,000,000 or higher; increasing above 300 may slow album loading and increase memory usage."
+                          defaultValue="300 stops"
+                        />
+                      </h3>
+                      <p className="text-xs text-zinc-400 mt-1 leading-snug">
+                        Default is <span className="font-mono text-zinc-200">{DEFAULT_ALBUM_SCRUB_MAX_STOPS}</span> chronological stops so huge libraries load fast. Set any number from <span className="font-mono text-zinc-200">0</span> to <span className="font-mono text-zinc-200">1,000,000</span> or higher.
+                      </p>
+                      <p className="text-[11px] text-amber-400/90 mt-1 leading-snug">
+                        Note: Increasing this above {DEFAULT_ALBUM_SCRUB_MAX_STOPS} may result in slow performance and higher memory usage.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center bg-zinc-900 border border-zinc-700/80 rounded-lg px-2.5 py-1 gap-1.5 shadow-inner hover:border-zinc-600 focus-within:border-blue-500 transition-colors">
+                        <input
+                          type="number"
+                          min={0}
+                          step={1}
+                          value={albumScrubMaxStopsInput}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            setAlbumScrubMaxStopsInput(raw);
+                            const trimmed = raw.trim();
+                            if (trimmed === "") return;
+                            const parsed = Math.floor(Number(trimmed));
+                            if (Number.isFinite(parsed) && parsed >= 0) {
+                              setAlbumScrubMaxStops(parsed);
+                            }
+                          }}
+                          onBlur={() => {
+                            const trimmed = albumScrubMaxStopsInput.trim();
+                            const parsed = trimmed === "" ? NaN : Math.floor(Number(trimmed));
+                            if (Number.isFinite(parsed) && parsed >= 0) {
+                              const saved = setAlbumScrubMaxStops(parsed);
+                              setAlbumScrubMaxStopsInput(String(saved));
+                            } else {
+                              setAlbumScrubMaxStopsInput(String(getAlbumScrubMaxStops()));
+                            }
+                          }}
+                          className="w-28 bg-transparent text-xs text-blue-400 font-mono font-bold outline-none text-right placeholder-zinc-600"
+                          placeholder={String(DEFAULT_ALBUM_SCRUB_MAX_STOPS)}
+                          title="Enter any number of chronological stops (0 to 1,000,000+)"
+                        />
+                        <span className="text-[11px] text-zinc-400 font-mono">Stops</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const resetVal = setAlbumScrubMaxStops(DEFAULT_ALBUM_SCRUB_MAX_STOPS);
+                          setAlbumScrubMaxStopsInput(String(resetVal));
+                        }}
+                        className="px-2.5 py-1.5 bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 hover:text-white rounded-lg text-xs font-mono transition-all cursor-pointer active:scale-95 border border-blue-500/40 shadow-sm flex items-center gap-1.5"
+                        title={`Reset to default (${DEFAULT_ALBUM_SCRUB_MAX_STOPS})`}
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Reset ({DEFAULT_ALBUM_SCRUB_MAX_STOPS})</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
