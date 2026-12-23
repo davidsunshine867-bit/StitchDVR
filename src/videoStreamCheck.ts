@@ -308,7 +308,17 @@ function probeEbmlMatroska(
     } else if (findAsciiIndex(bytes, "V_VP8") !== -1) {
       hasVideoTrack = true;
       videoCodec = "VP8";
+    } else if (/x265|h\.?265|hevc/i.test(fileName)) {
+      hasVideoTrack = true;
+      videoCodec = "HEVC / H.265";
+      isHevc = true;
     }
+  }
+  if (!isHevc && /x265|h\.?265|hevc/i.test(fileName)) {
+    isHevc = true;
+  }
+  if (!bitDepth && /\b10[-_. ]?bits?\b|hi10|p010/i.test(fileName)) {
+    bitDepth = 10;
   }
 
   if (!audioCodec) {
@@ -467,7 +477,12 @@ export async function probeVideoStreamInfo(
       headBuf[3] === 0xa3
     ) {
       const extLabel = /\.webm$/i.test(file.name) ? "WebM" : "MKV (Matroska)";
-      return probeEbmlMatroska(headBuf, extLabel, file.name);
+      let probeBuf = headBuf;
+      if (findBytesIndex(headBuf, [0x16, 0x54, 0xae, 0x6b]) === -1 && file.size > headLen) {
+        const deepLen = Math.min(file.size, 2 * 1024 * 1024);
+        probeBuf = new Uint8Array(await file.slice(0, deepLen).arrayBuffer());
+      }
+      return probeEbmlMatroska(probeBuf, extLabel, file.name);
     }
 
     // ISO BMFF (MP4 / MOV / M4V): ftyp / moov

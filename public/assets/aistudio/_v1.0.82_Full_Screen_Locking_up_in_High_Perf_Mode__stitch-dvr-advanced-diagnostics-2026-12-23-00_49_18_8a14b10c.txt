@@ -1,0 +1,1110 @@
+================================================================================
+ STITCH DVR - ADVANCED PERFORMANCE, CLICK LATENCY & PLAYBACK TRACE
+ Generated At : 2026-12-23T07:49:18.361Z (12/23/2026, 12:49:18 AM)
+ App Version  : V1.0.82
+ Log Buffer   : 142 Events captured (133.4 KB / 1.00 MB max)
+ Auto-Stopped : NO (Actively recording)
+ User Agent   : Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0
+================================================================================
+
+--------------------------------------------------------------------------------
+ 1. ACTIVE PLAYER CONTEXT, MEMORY & CACHE TELEMETRY
+--------------------------------------------------------------------------------
+Active Album Name        : Download
+Total Media Items        : 26
+Active Time Range        : 9/24/2024, 11:12:59 PM -> 12/21/2026, 12:10:56 AM (19608.97 hours total)
+Current Playhead Time    : 12/20/2026, 10:55:28 PM (1797832528244.8398)
+Active Playing Video ID  : How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513
+Active Search Query      : ""
+
+### LIVE RUNTIME, MEMORY, DOM & CACHE SNAPSHOT:
+- Current View Mode: settings
+- Active Album: Download
+- Loaded Videos (in active state): 26 (All Album Scope: 26)
+- Retained Album LRU Cache: 3 album(s), 1865 retained VideoFile objects
+- Background Engine Paused: NO | Scanning Dirs: NO | Refiner Running: YES
+- Background Status Banner: Step 3P: Priority Filmstrip Generation (Active Media) - 7.1% complete - Time Remaining: 10m 13s
+- Input / Activity State: isPlaying=false, isScrubbing=false, isUiBusy=true, isMouseMoving=true (idleWait=425ms)
+- Window / Visibility State: visibilityState=visible, hidden=false, hasFocus=true, domFullscreen=false, appFullscreen=false, fullscreenPriorityActive=false, scrubBarMode=compact
+- OS Power / Priority Guard: supported=true, active=false, fullscreen=false, priorityClass=ABOVE_NORMAL_PRIORITY_CLASS, ecoQosDisabled=true, displayWakeLock=false
+- Windows Power & Throttling Probe: supported=true, winBuild=19045, ac=AC, battery=no-battery, saver=false, scheme="Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)", prio=ABOVE_NORMAL_PRIORITY_CLASS, ecoQosDisabled=true, wakeLock=false
+- Live Media Engine: activeIdx=2, clip="How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv", isPlaying=false, anyFS=false, fsPrio=false, controlsHidden=true(1585ms), cursorHidden=false(0ms), lastMouseAgo=4089ms, keepalive=canvas4x4-rgb-flip(flips=13030), viewport=3440x1377@1.00 (outer=3440x1377), screenWakeLock=false
+  -> Loop / Playback Mode: repeatActive=false, nativeLoop=false, zoomPlaybackMode=continuous, forceContinuousPlay=false, hasFlagTrim=false, nonStitched=true, autoplayDelaySec=0
+  -> Watchdog Counters: stalls=3, recoveries=5, slowdowns=12, dropBursts=8, earlyDroopWakeups=29, hardReloadsSuppressed=0, hardReloadsExecuted=0
+  -> Display / Color / Monitor: screen=3440x1440@24bit, multiMonitor=true, hdrHigh=false, gamutP3=false, reducedMotion=true
+  -> WebGL2 Presenter Guard: active=false, passthroughOnly=false, backoff=false, forceNative=false, surfaceBypassed=false, canvas=1924x1040, texUploads=612(vfc=601/fb=2/upS=0/sub=true/flipY=false), uploadMs(p50=0.2/p95=0.3/max=0.3/n=120), passthroughDraws=616, heartbeatDraws=0, skippedNeutral=191, vfcCallbacks=603, rafDraws=4, contextLost=0/restored=0, lastUploadAgo=72788ms, lastDrawAgo=72788ms(vfc)
+  -> Live Frame Pacing: raf=133Hz(maxGap=56ms), vfc=23fps(maxGap=76ms), decFps=24, drop/s=0, corrupt/s=0, speedRatio=1.00x, expectedFps=30
+  -> rVFC Timing (last 25): interval avg=43.34ms max=76.3ms | decode/proc avg=262.5ms max=423.8ms | presentDelta avg=6.88ms max=7ms
+  -> rVFC Samples (t|dt|proc|disp): t=568.50s dt=41.8ms proc=226.00ms pd=6.9ms ; t=568.54s dt=41.5ms proc=382.00ms pd=6.9ms ; t=568.58s dt=41.7ms proc=173.60ms pd=6.9ms ; t=568.63s dt=41.7ms proc=257.00ms pd=6.9ms ; t=568.67s dt=41.7ms proc=215.40ms pd=6.9ms ; t=568.71s dt=41.7ms proc=382.00ms pd=6.9ms ; t=568.75s dt=41.6ms proc=173.70ms pd=6.9ms ; t=568.79s dt=41.7ms proc=257.00ms pd=6.9ms
+  -> Last State Transition: [STATE-TRANSITION:effect] controlsHidden:false->true | locked=false, lastMouseAgo=2504ms, isPlaying=false, keepaliveFlips=13030
+  -> Video1[id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, 640x360, src=http:, url=http://asset.localhost/E%3A%5CDOWNLOAD%5CAudrey%20Baby%20Sleeping%20Song.mp4, t=18.12/5139.97s, paused=true, ready=4, net=1, bufAhead=83.99s, ranges=0.0-102.1s, frames=457/drop=1/corrupt=0, rate=1, muted=true, vol=0.79] | Video2[id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, 1924x1040, src=http:, url=http://asset.localhost/E%3A%5CDOWNLOAD%5CMOVIES%5CHow.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv, t=568.86/7547.16s, paused=true, ready=4, net=1, bufAhead=301.59s, ranges=0.0-870.4s, frames=18739/drop=176/corrupt=0, rate=1, muted=false, vol=0.79]
+  -> Last Stall Event: attempt=#2 stalledFor=4404ms seekingFor=0ms at 523.52s (ready=2, seeking=false, net=1, bufAhead=296.07s, ranges=0.0-819.6s, frames=17642/115/corrupt=0, decoding=true, q=v0/a0,p0/a0,f2/a0, vis=visible, focus=true, cursorHidden=true)
+  -> Last Playback Anomaly: [PLAYBACK-ANOMALY:DROP-BURST] "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" t=544.64s | ratio=1.00x, decFps=33(exp=30), drop+=4, cor+=0, vfc=20fps(gap=104ms,procAvg=182.42ms), raf=137Hz(gap=56ms) | ready=4, net=1, loop=off, seek=false, buf=304.01s(d=-1s) | queues(vid=0[d+0]/act=0, pho=0[d+0]/act=0, fs=2[d+0]/act=0) | locked=false, fsPrio=true, controlsHidden=true(9612ms), cursorHidden=true(9612ms), lastMouseAgo=12120ms, keepalive=canvas4x4(flips=12584), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=28, reloadsSup=0/Exec=0, vis=visible, focus=true, win=3440x1440@1.00 | slice5s=[[00:48:45] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=27 drop+=0 cor+=0 vfc=24(proc=310.51) r=4 b=301.7s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:46] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=22 drop+=0 cor+=0 vfc=24(proc=241.91) r=4 b=300.7s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:47] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=22 drop+=0 cor+=0 vfc=24(proc=317.02) r=4 b=299.7s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:48] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=22 drop+=0 cor+=0 vfc=24(proc=310.59) r=4 b=306.0s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:49] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=21 drop+=0 cor+=0 vfc=23(proc=324.48) r=4 b=305.0s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:50] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=33 drop+=4 cor+=0 vfc=20(proc=182.42) r=4 b=304.0s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible]
+  -> 5s Root-Cause Slice (latest 3):
+     [00:49:12] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=24 drop+=0 cor+=0 vfc=24(proc=257.09) r=4 b=296.5s fs=1 lk=0 ch=0 cuh=0 foc=1 vis=visible
+     [00:49:13] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=24 drop+=0 cor+=0 vfc=24(proc=253.73) r=4 b=302.8s fs=1 lk=0 ch=0 cuh=0 foc=1 vis=visible
+     [00:49:14] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=24 drop+=0 cor+=0 vfc=23(proc=262.5) r=4 b=301.8s fs=0 lk=0 ch=0 cuh=0 foc=1 vis=visible
+- Caches: thumbnailCache=1 (valid=1), filmstripCache=1 (valid=1), stageMap=1, metadataCache=35408
+- Queues & Workers: videoThumbQueue=0 (active=0), photoThumbQueue=0 (active=0), filmstripQueue=2 (active=0)
+- Prioritization Tracking: visibleVideos=0, userPriorityIds=0, activeVideoId=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513
+- DOM Footprint: 3737 total nodes | <video>=2 | <img>=1 | <canvas>=2
+- JS Heap Memory: 95 MB used / 160.9 MB allocated (limit 4192 MB)
+
+### LIQUIDFLOW MOTION ENGINE & RIFE EXPORT STATE:
+- Environment: Windows Desktop (.exe / WebView2) | HW Accel: HARDWARE (Hardware Accelerated (WebGL2 · NVIDIA GeForce / RTX)) | Native FS Bypass: neutral
+- WebView2 Compositor Preset: configured=win10-auto, persisted=none, effective=native-dcomp, winBuild=19045
+- WebView2 GPU Flags: --ignore-gpu-blocklist --use-angle=d3d11 --enable-gpu-rasterization --enable-features=D3D11VideoDecoder,PlatformHEVCDecoderSupport,CanvasOopRasterization --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess
+- GPU Adapter: NVIDIA GeForce RTX 3090 (ANGLE (NVIDIA, NVIDIA GeForce RTX 3090 (0x00002204) Direct3D11 vs_5_0 ps_5_0, D3D11))
+- LiquidFlow Enabled: NO | Method: Fast Optical Flow | Target: 144 FPS (144 Hz) | Display Hz: 144 Hz | GPU Index: 0
+- Playback Synthesis: Disabled (Native Playback) | Clip="How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv"
+- RIFE Video Export Status: None
+- Real FPS Telemetry Overlay: Hidden
+
+### BOOKMARKS SYSTEM STATE:
+- Total Bookmarks: 2 (Drives=0, Folders=2, Videos=0, Photos=0)
+- Categories Defined: 7 | Cached Offline/Unavailable Paths: 0
+- Distribution by Category: General=1, Resident Alien=1
+
+### YOUTUBE SIDECAR, RESOLVER & PROXY DIAGNOSTICS:
+- Settings: defaultMaxResolution=2160p, defaultCacheResolution=2160p, preferCachedLocal=true, autoPrefetchNext=true, sponsorBlockEnabled=true
+- yt-dlp Binary: available=true, version=2026.12.12, path=C:\Users\david\AppData\Local\stitchdvr\yt-dlp.exe
+- Local HTTP Range Proxy: port=60623, activeTargets=6, totalProxyRequests=13, cacheDir=C:\Users\david\AppData\Local\com.ds867.stitchdvr\youtube_cache
+- Backend Stream & Proxy Trace (18 events, oldest -> newest):
+  [1] [07:30:04.072] [FAIL] [subtitles] vid=E9LVKL2pGmo | tracks_found=0 | stderr=ERROR: [youtube] E9LVKL2pGmo: Sign in to confirm you�re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies
+  [2] [07:30:04.274] [OK] [resolve] vid=E9LVKL2pGmo | OK strategy=default-ipv4 (2920ms) ytdlp=2026.12.12 maxRes=2160 excluded=[] | video=[313:webm:2160p:v=vp9:a=none:p=https:7530k] host=rr6---sn-uxa0n-t8gee.googlevideo.com probe=[HTTP 206 ct=video/webm cr=bytes 0-16383/579429332 len=16384 read=16384B] | audio=[140:m4a:audio:v=none:a=mp4a.40.2:p=https:129k host=rr6---sn-uxa0n-t8gee.googlevideo.com] aProbe=[HTTP 206 ct=audio/mp4 cr=bytes 0-16383/9965890 len=16384 read=16384B] | total=48 prog=0[] adaptV=22[271:webm:1440p:v=vp9:a=none:p=https:2237k, 400:mp4:1440p:v=av01.0.12M.08:a=none:p=https:1052k, 313:webm:2160p:v=vp9:a=none:p=https:7530k, 401:mp4:2160p:v=av01.0.12M.08:a=none:p=https:2266k] adaptA=5[249:webm:audio:v=none:a=opus:p=https:47k, 250:webm:audio:v=none:a=opus:p=https:61k, 140:m4a:audio:v=none:a=mp4a.40.2:p=https:129k, 251:webm:audio:v=none:a=opus:p=https:116k] nonDirect=17 mhtml=4
+  [3] [07:30:04.328] [OK] [proxy] vid=E9LVKL2pGmo | #1 GET (adaptive-audio) strat=default-ipv4 host=rr6---sn-uxa0n-t8gee.googlevideo.com range=bytes=0- upRange=bytes=0-1048575 capped=true -> HTTP 206 ct=audio/mp4 cr=bytes 0-1048575/9965890 len=Some(1048576)
+  [4] [07:30:04.329] [OK] [proxy] vid=E9LVKL2pGmo | #2 GET (adaptive-video) strat=default-ipv4 host=rr6---sn-uxa0n-t8gee.googlevideo.com range=bytes=0- upRange=bytes=0-3145727 capped=true -> HTTP 206 ct=video/webm cr=bytes 0-3145727/579429332 len=Some(3145728)
+  [5] [07:30:04.439] [OK] [proxy] vid=E9LVKL2pGmo | #3 GET (adaptive-audio) strat=default-ipv4 host=rr6---sn-uxa0n-t8gee.googlevideo.com range=bytes=1048576- upRange=bytes=1048576-2097151 capped=true -> HTTP 206 ct=audio/mp4 cr=bytes 1048576-2097151/9965890 len=Some(1048576)
+  [6] [07:30:04.941] [OK] [proxy] vid=E9LVKL2pGmo | #4 GET (adaptive-audio) strat=default-ipv4 host=rr6---sn-uxa0n-t8gee.googlevideo.com range=bytes=2097152- upRange=bytes=2097152-3145727 capped=true -> HTTP 206 ct=audio/mp4 cr=bytes 2097152-3145727/9965890 len=Some(1048576)
+  [7] [07:30:05.096] [OK] [proxy] vid=E9LVKL2pGmo | #6 GET (adaptive-audio) strat=default-ipv4 host=rr6---sn-uxa0n-t8gee.googlevideo.com range=bytes=3145728- upRange=bytes=3145728-4194303 capped=true -> HTTP 206 ct=audio/mp4 cr=bytes 3145728-4194303/9965890 len=Some(1048576)
+  [8] [07:30:05.218] [OK] [proxy] vid=E9LVKL2pGmo | #5 GET (adaptive-video) strat=default-ipv4 host=rr6---sn-uxa0n-t8gee.googlevideo.com range=bytes=3145728- upRange=bytes=3145728-6291455 capped=true -> HTTP 206 ct=video/webm cr=bytes 3145728-6291455/579429332 len=Some(3145728)
+  [9] [07:30:05.407] [OK] [proxy] vid=E9LVKL2pGmo | #7 GET (adaptive-video) strat=default-ipv4 host=rr6---sn-uxa0n-t8gee.googlevideo.com range=bytes=6291456- upRange=bytes=6291456-9437183 capped=true -> HTTP 206 ct=video/webm cr=bytes 6291456-9437183/579429332 len=Some(3145728)
+  [10] [07:30:05.416] [FAIL] [subtitles] vid=Zh8-x3BdVK4 | tracks_found=0 | stderr=ERROR: Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests
+  [11] [07:30:05.597] [OK] [resolve] vid=Zh8-x3BdVK4 | OK strategy=default-ipv4 (4724ms) ytdlp=2026.12.12 maxRes=2160 excluded=[] | video=[313:webm:2160p:v=vp9:a=none:p=https:8433k] host=rr2---sn-uxa0n-t8gy.googlevideo.com probe=[HTTP 206 ct=video/webm cr=bytes 0-16383/1876058150 len=16384 read=16384B] | audio=[140-19:m4a:audio:v=none:a=mp4a.40.2:p=https:129k host=rr2---sn-uxa0n-t8gy.googlevideo.com] aProbe=[HTTP 206 ct=audio/mp4 cr=bytes 0-16383/28805446 len=16384 read=16384B] | total=180 prog=0[] adaptV=22[271:webm:1440p:v=vp9:a=none:p=https:4714k, 400:mp4:1440p:v=av01.0.12M.08:a=none:p=https:2776k, 313:webm:2160p:v=vp9:a=none:p=https:8433k, 401:mp4:2160p:v=av01.0.12M.08:a=none:p=https:5221k] adaptA=100[251-16:webm:audio:v=none:a=opus:p=https:118k, 251-17:webm:audio:v=none:a=opus:p=https:118k, 251-18:webm:audio:v=none:a=opus:p=https:119k, 251-19:webm:audio:v=none:a=opus:p=https:111k] nonDirect=55 mhtml=3
+  [12] [07:30:05.606] [OK] [proxy] vid=E9LVKL2pGmo | #8 GET (adaptive-video) strat=default-ipv4 host=rr6---sn-uxa0n-t8gee.googlevideo.com range=bytes=9437184- upRange=bytes=9437184-12582911 capped=true -> HTTP 206 ct=video/webm cr=bytes 9437184-12582911/579429332 len=Some(3145728)
+  [13] [07:30:05.701] [OK] [resolve] vid=J9vO90gnNTA | OK strategy=default-ipv4 (4785ms) ytdlp=2026.12.12 maxRes=2160 excluded=[] | video=[137:mp4:1080p:v=avc1.640028:a=none:p=https:582k] host=rr2---sn-uxa0n-t8gee.googlevideo.com probe=[HTTP 206 ct=video/mp4 cr=bytes 0-16383/44927024 len=16384 read=16384B] | audio=[140-20:m4a:audio:v=none:a=mp4a.40.2:p=https:129k host=rr2---sn-uxa0n-t8gee.googlevideo.com] aProbe=[HTTP 206 ct=audio/mp4 cr=bytes 0-16383/9991460 len=16384 read=16384B] | total=158 prog=0[] adaptV=5[134:mp4:360p:v=avc1.4D401E:a=none:p=https:105k, 243:webm:360p:v=vp9:a=none:p=https:95k, 136:mp4:720p:v=avc1.4D401F:a=none:p=https:219k, 137:mp4:1080p:v=avc1.640028:a=none:p=https:582k] adaptA=103[251-17:webm:audio:v=none:a=opus:p=https:131k, 251-18:webm:audio:v=none:a=opus:p=https:131k, 251-19:webm:audio:v=none:a=opus:p=https:133k, 251-20:webm:audio:v=none:a=opus:p=https:140k] nonDirect=47 mhtml=3
+  [14] [07:30:05.853] [OK] [proxy] vid=E9LVKL2pGmo | #9 GET (adaptive-video) strat=default-ipv4 host=rr6---sn-uxa0n-t8gee.googlevideo.com range=bytes=12582912- upRange=bytes=12582912-15728639 capped=true -> HTTP 206 ct=video/webm cr=bytes 12582912-15728639/579429332 len=Some(3145728)
+  [15] [07:30:07.485] [OK] [proxy] vid=E9LVKL2pGmo | #10 GET (adaptive-video) strat=default-ipv4 host=rr6---sn-uxa0n-t8gee.googlevideo.com range=bytes=15728640- upRange=bytes=15728640-18874367 capped=true -> HTTP 206 ct=video/webm cr=bytes 15728640-18874367/579429332 len=Some(3145728)
+  [16] [07:30:10.017] [OK] [proxy] vid=E9LVKL2pGmo | #11 GET (adaptive-video) strat=default-ipv4 host=rr6---sn-uxa0n-t8gee.googlevideo.com range=bytes=18874368- upRange=bytes=18874368-22020095 capped=true -> HTTP 206 ct=video/webm cr=bytes 18874368-22020095/579429332 len=Some(3145728)
+  [17] [07:30:13.318] [OK] [proxy] vid=E9LVKL2pGmo | #12 GET (adaptive-video) strat=default-ipv4 host=rr6---sn-uxa0n-t8gee.googlevideo.com range=bytes=31784960- upRange=bytes=31784960-34930687 capped=true -> HTTP 206 ct=video/webm cr=bytes 31784960-34930687/579429332 len=Some(3145728)
+  [18] [07:30:14.038] [OK] [proxy] vid=E9LVKL2pGmo | #13 GET (adaptive-video) strat=default-ipv4 host=rr6---sn-uxa0n-t8gee.googlevideo.com range=bytes=34930688- upRange=bytes=34930688-38076415 capped=true -> HTTP 206 ct=video/webm cr=bytes 34930688-38076415/579429332 len=Some(3145728)
+
+### RECENT INTERACTION LATENCY BENCHMARKS (Click -> Paint, latest 26):
+  [1] [00:49:18.277] button ("Save diagnostics text file to disk") @ settings => paint=10.7ms (rAF=3.7ms, longTasks=0/0ms)
+  [2] [00:49:16.402] button ("System Diagnostics & Error Logs") @ settings => paint=22.5ms (rAF=19.1ms, longTasks=0/0ms)
+  [3] [00:49:16.325] button ("System Diagnostics & Error Logs") @ settings => paint=11.2ms (rAF=4.2ms, longTasks=0/0ms)
+  [4] [00:49:14.701] button ("Settings") @ player -> settings => paint=24.4ms (rAF=22ms, longTasks=0/0ms)
+       -> +1ms [UI] Switched view -> settings (from player)
+  [5] [00:49:14.618] button ("Settings") @ player => paint=9.8ms (rAF=2.7ms, longTasks=0/0ms)
+  [6] [00:49:13.881] video @ player => paint=10.3ms (rAF=3ms, longTasks=0/0ms)
+  [7] [00:49:13.781] video @ player => paint=12.6ms (rAF=5.2ms, longTasks=0/0ms)
+  [8] [00:49:13.730] video @ player => paint=8.3ms (rAF=1.3ms, longTasks=0/0ms)
+  [9] [00:49:13.661] video @ player => paint=7.3ms (rAF=1ms, longTasks=0/0ms)
+  [10] [00:49:01.684] div ("Hold & drag to move • Drag left/right edges to resize width • Scroll wheel to scale text") @ player => paint=4.8ms (rAF=0.8ms, longTasks=0/0ms)
+  [11] [00:49:01.231] span ("Thirty million unique viewers in the US under 30") @ player => paint=11.4ms (rAF=4.7ms, longTasks=0/0ms)
+  [12] [00:48:58.381] div ("Hold & drag to move • Drag left/right edges to resize width • Scroll wheel to scale text") @ player => paint=5.2ms (rAF=1.1ms, longTasks=0/0ms)
+  [13] [00:48:57.828] span ("Join the pack and share with a friend.") @ player => paint=11.4ms (rAF=4.6ms, longTasks=0/0ms)
+  [14] [00:48:06.510] video @ player => paint=20.8ms (rAF=1ms, longTasks=0/0ms)
+  [15] [00:48:06.444] video @ player => paint=11.9ms (rAF=4.9ms, longTasks=0/0ms)
+  [16] [00:48:06.357] video @ player => paint=8.4ms (rAF=1.3ms, longTasks=0/0ms)
+  [17] [00:48:06.278] video @ player => paint=11.5ms (rAF=4.2ms, longTasks=0/0ms)
+  [18] [00:48:05.451] button ("Player") @ settings -> player => paint=27ms (rAF=24.9ms, longTasks=0/0ms)
+       -> +0ms [UI] Switched view -> player (from settings)
+  [19] [00:48:05.406] button ("Player") @ settings => paint=7.9ms (rAF=0.9ms, longTasks=0/0ms)
+  [20] [00:48:04.409] button @ settings => paint=11.9ms (rAF=7.9ms, longTasks=0/0ms)
+
+### RECENT MAIN-THREAD LONG TASKS (>=20ms, latest 1):
+  [1] [00:49:16.480] 50ms (unknown:main)
+
+--------------------------------------------------------------------------------
+ 2. CHRONOLOGICAL HIGH-RESOLUTION EVENT LOG (142 events)
+--------------------------------------------------------------------------------
+[00001] [00:48:01.504] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Clear all logged events") in [settings] took 8ms (rAF=2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Clear all logged events\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 2,
+           "paintComplete": 8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2734,
+           "nodesAfter": 2724,
+           "diff": -10,
+           "videosAfter": 2,
+           "imgsAfter": 1,
+           "heapUsedMB": 111.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 2,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 1865
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00002] [00:48:02.421] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Toggle high-frequency playback & transition telemetry (Records up to configured limit)") in [settings] took 11.8ms (rAF=4.6ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Toggle high-frequency playback & transition telemetry (Records up to configured limit)\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 4.6,
+           "paintComplete": 11.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2726,
+           "nodesAfter": 2726,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 1,
+           "heapUsedMB": 111.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 2,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 1865
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00003] [00:48:03.416] [INFO   ] [ADVANCED  ] [ADVANCED DIAGNOSTICS] Enabled click-to-paint & performance trace (max 1.00 MB). Capturing mouse clicks, menu/tab open latency, main-thread Long Tasks, React renders, queues & cache sizes.
+       DATA: {
+         "app": {
+           "version": "V1.0.82",
+           "viewMode": "settings",
+           "activeAlbum": "Download",
+           "totalVideos": 26,
+           "allAlbumVideosCount": 26,
+           "albumVideosCacheCount": 3,
+           "albumVideosCacheTotalItems": 1865,
+           "corruptFilesCount": 0,
+           "editedVideosCount": 0,
+           "isScanningDirs": false,
+           "backgroundRunning": true,
+           "backgroundMessage": "Step 3P: Priority Filmstrip Generation (Active Media) - 7.1% complete - Time Remaining: 10m 13s",
+           "timeRange": {
+             "start": 1727244779153,
+             "end": 1797837056495
+           },
+           "currentTimestamp": 1797832468085.605,
+           "activeVideoId": "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513",
+           "searchQuery": "",
+           "isTimelineFiltered": false,
+           "isAppFullscreen": false,
+           "isFullscreenPriorityActive": false,
+           "scrubBarMode": "compact"
+         },
+         "resources": {
+           "thumbnailCacheSize": 1,
+           "validThumbnailCount": 1,
+           "filmstripCacheSize": 1,
+           "validFilmstripCount": 1,
+           "thumbnailStageSize": 1,
+           "thumbnailFailCountSize": 0,
+           "metadataCacheSize": 35408,
+           "videoThumbQueueLen": 0,
+           "photoThumbQueueLen": 0,
+           "filmstripQueueLen": 2,
+           "videoThumbInFlightSize": 0,
+           "filmstripInFlightSize": 2,
+           "activeVideoThumbDecoders": 0,
+           "activePhotoThumbDecoders": 0,
+           "activeFilmstripWorkers": 0,
+           "isBackgroundPaused": false,
+           "isUiBusy": true,
+           "isMouseMoving": true,
+           "mouseIdleRemainingMs": 372,
+           "isPlaying": false,
+           "isScrubbing": false,
+           "visibleVideosCount": 0,
+           "userPriorityIdsCount": 0,
+           "activeVideoId": "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513"
+         },
+         "domMem": {
+           "domNodes": 2691,
+           "videoElements": 2,
+           "imgElements": 1,
+           "canvasElements": 2,
+           "jsHeapUsedMB": 112.5,
+           "jsHeapTotalMB": 164.2,
+           "jsHeapLimitMB": 4192
+         },
+         "recentLongTasksCount": 0,
+         "recentClicksCount": 4
+       }
+[00004] [00:48:03.428] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Toggle high-frequency playback & transition telemetry (Records up to configured limit)") in [settings] took 12.2ms (rAF=6ms, inBetween=1, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Toggle high-frequency playback & transition telemetry (Records up to configured limit)\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 6,
+           "paintComplete": 12.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2691,
+           "nodesAfter": 2742,
+           "diff": 51,
+           "videosAfter": 2,
+           "imgsAfter": 1,
+           "heapUsedMB": 112.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 2,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 1865
+         },
+         "processesInBetween": [
+           "+1ms [ADVANCED] [ADVANCED DIAGNOSTICS] Enabled click-to-paint & performance trace (max 1.00 MB). Capturing mouse clicks, menu/tab open latency, main-thread Long Tasks, React renders, queues & cache sizes."
+         ],
+         "longTasksInWindow": []
+       }
+[00005] [00:48:04.351] [INFO   ] [UI        ] [CLICK -> PAINT] button in [settings] took 8.3ms (rAF=1.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 1.3,
+           "paintComplete": 8.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2750,
+           "nodesAfter": 2750,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 1,
+           "heapUsedMB": 113.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 2,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 1865
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00006] [00:48:04.421] [INFO   ] [UI        ] [CLICK -> PAINT] button in [settings] took 11.9ms (rAF=7.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 7.9,
+           "paintComplete": 11.9,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2758,
+           "nodesAfter": 2595,
+           "diff": -163,
+           "videosAfter": 2,
+           "imgsAfter": 1,
+           "heapUsedMB": 113.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 2,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 1865
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00007] [00:48:05.414] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Player") in [settings] took 7.9ms (rAF=0.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Player\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 0.9,
+           "paintComplete": 7.9,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2595,
+           "nodesAfter": 2595,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 1,
+           "heapUsedMB": 114.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 2,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 1865
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00008] [00:48:05.478] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Player") in [settings -> player] took 27ms (rAF=24.9ms, inBetween=1, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Player\")",
+         "view": "settings -> player",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 24.9,
+           "paintComplete": 27,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2595,
+           "nodesAfter": 2454,
+           "diff": -141,
+           "videosAfter": 2,
+           "imgsAfter": 1,
+           "heapUsedMB": 115.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 2,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 1865
+         },
+         "processesInBetween": [
+           "+0ms [UI] Switched view -> player (from settings)"
+         ],
+         "longTasksInWindow": []
+       }
+[00009] [00:48:05.491] [INFO   ] [PERF      ] [PLAYBACK-BACKPRESSURE] Engaged for "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (hevcOr4k=false, procAvg=215.3ms, drop+=0, dec=0.5/30, ready=4, prebuf=false)
+[00010] [00:48:05.491] [WARN   ] [WEBGL     ] [WEBGL-PRESENTER-STALL] "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" WebGL2 presenter active but last texture upload was 469656ms ago! wgl=on:pass:up=608(vfc=598/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, src=vfc, canvas=1924x1040, loop=off
+[00011] [00:48:05.491] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:SLOWDOWN+RAF-STALL] "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" t=508.78s | ratio=0.03x, decFps=0.5(exp=30), drop+=0, cor+=0, vfc=0.6fps(gap=49ms,procAvg=215.3ms), raf=3Hz(gap=12433ms) | ready=4, net=1, loop=off, seek=false, buf=281.74s(d=-0.35s) | queues(vid=0[d+0]/act=0, pho=0[d+0]/act=0, fs=2[d+0]/act=0) | locked=false, fsPrio=false, controlsHidden=true(10761ms), cursorHidden=false(0ms), lastMouseAgo=13266ms, keepalive=canvas4x4(flips=11436), wgl=on:pass:up=608(vfc=598/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=10, reloadsSup=0/Exec=0, vis=visible, focus=true, win=3440x1377@1.00 | slice5s=[[00:48:05] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=on:u0:p95=0.3 dec=0.5 drop+=0 cor+=0 vfc=0.6(proc=215.3) r=4 b=281.7s fs=0 lk=0 ch=1 cuh=0 foc=1 vis=visible]
+[00012] [00:48:05.491] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:28 PM (1797832468092.689ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=508.78s, paused=false, state=4, net=1, loop=false, seek=false, buf=281.74s, q=17294/49/c=0]. ActiveIndex=2 | raf=3Hz(gap=12433ms), vfc=0.6fps(procAvg=215.3ms), dec=0.5fps(exp=30), drop+=0, cor+=0, ratio=0.03x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=false, controlsHidden=true(10761ms), cursorHidden=false(0ms), lastMouseAgo=13266ms, keepalive=canvas4x4(flips=11436), wgl=on:pass:up=608(vfc=598/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=10, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00013] [00:48:05.594] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] controlsHidden:true->false | locked=false, lastMouseAgo=12ms, isPlaying=true, keepaliveFlips=11439
+[00014] [00:48:06.289] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 11.5ms (rAF=4.2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 4.2,
+           "paintComplete": 11.5,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2455,
+           "nodesAfter": 2455,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 1,
+           "heapUsedMB": 109.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 2,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 1865
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00015] [00:48:06.365] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 8.4ms (rAF=1.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 1.3,
+           "paintComplete": 8.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2455,
+           "nodesAfter": 2455,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 1,
+           "heapUsedMB": 112.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 2,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 1865
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00016] [00:48:06.456] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 11.9ms (rAF=4.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.2,
+           "nextFrame": 4.9,
+           "paintComplete": 11.9,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2455,
+           "nodesAfter": 2455,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 1,
+           "heapUsedMB": 114.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 2,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 1865
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00017] [00:48:06.490] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:29 PM (1797832469158.691ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=509.75s, paused=false, state=4, net=1, loop=false, seek=false, buf=280.77s, q=17319/49/c=0]. ActiveIndex=2 | raf=143Hz(gap=14ms), vfc=23fps(procAvg=2789.9ms), dec=25fps(exp=30), drop+=0, cor+=0, ratio=0.97x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=46ms, keepalive=canvas4x4(flips=11440), wgl=off:up=612(vfc=601/fb=2/upS=4)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=11, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00018] [00:48:06.517] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] controlsHidden:false->true, cursorHidden:false->true, anyFS:false->true | locked=false, lastMouseAgo=73ms, isPlaying=true, keepaliveFlips=11440
+[00019] [00:48:06.531] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 20.8ms (rAF=1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.2,
+           "nextFrame": 1,
+           "paintComplete": 20.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2455,
+           "nodesAfter": 2451,
+           "diff": -4,
+           "videosAfter": 2,
+           "imgsAfter": 1,
+           "heapUsedMB": 116.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 2,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 1865
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00020] [00:48:06.759] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef2 (ACTIVE, id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513): t=510.02s, paused=false, ready=4, net=1, err=none, bufAhead=287.77s, ranges=0.0-797.8s, frames=17325/49/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=true(242ms), cursorHidden=true(242ms), wgl=off:bypass, keepaliveFlips=11446
+[00021] [00:48:07.490] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:30 PM (1797832470158.7449ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=510.75s, paused=false, state=4, net=1, loop=false, seek=false, buf=287.04s, q=17343/49/c=0]. ActiveIndex=2 | raf=132Hz(gap=42ms), vfc=24fps(procAvg=218.8ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(973ms), cursorHidden=true(973ms), lastMouseAgo=902ms, keepalive=canvas4x4(flips=11468), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=11, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00022] [00:48:08.491] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:31 PM (1797832471158.9ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=511.75s, paused=false, state=4, net=1, loop=false, seek=false, buf=286.04s, q=17367/49/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=25fps(procAvg=227.84ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(1974ms), cursorHidden=true(1974ms), lastMouseAgo=1902ms, keepalive=canvas4x4(flips=11498), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=11, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00023] [00:48:09.491] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:32 PM (1797832472160.6118ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=512.75s, paused=false, state=4, net=2, loop=false, seek=false, buf=288.67s, q=17391/49/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=250.92ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(2974ms), cursorHidden=true(2974ms), lastMouseAgo=2902ms, keepalive=canvas4x4(flips=11527), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=11, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00024] [00:48:10.491] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:33 PM (1797832473159.328ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=513.75s, paused=false, state=4, net=1, loop=false, seek=false, buf=291.30s, q=17415/49/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=253.62ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(3974ms), cursorHidden=true(3974ms), lastMouseAgo=3902ms, keepalive=canvas4x4(flips=11557), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=11, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00025] [00:48:11.491] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:34 PM (1797832474159.441ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=514.75s, paused=false, state=4, net=1, loop=false, seek=false, buf=290.30s, q=17439/49/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=251.46ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(4974ms), cursorHidden=true(4974ms), lastMouseAgo=4902ms, keepalive=canvas4x4(flips=11587), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=11, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00026] [00:48:12.188] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef2 (ACTIVE, id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513): t=515.45s, paused=false, ready=4, net=1, err=none, bufAhead=296.87s, ranges=0.0-812.3s, frames=17455/49/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=true(5671ms), cursorHidden=true(5671ms), wgl=off:bypass, keepaliveFlips=11608
+[00027] [00:48:12.491] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" t=515.75s | decFps=22 (expected=30), drop+=0, cor+=0, vfcGap=42ms, procAvg=289.22ms, buf=296.57s, loop=off, locked=false, controlsHidden=true(5974ms), cursorHidden=true(5974ms), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, wakeups=12
+[00028] [00:48:12.492] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:35 PM (1797832475159.703ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=515.75s, paused=false, state=4, net=1, loop=false, seek=false, buf=296.57s, q=17461/49/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=289.22ms), dec=22fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(5974ms), cursorHidden=true(5974ms), lastMouseAgo=5903ms, keepalive=canvas4x4(flips=11618), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=12, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00029] [00:48:13.492] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:36 PM (1797832476159.8428ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=516.75s, paused=false, state=4, net=1, loop=false, seek=false, buf=295.57s, q=17483/49/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=325.86ms), dec=22fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(6974ms), cursorHidden=true(6974ms), lastMouseAgo=6903ms, keepalive=canvas4x4(flips=11647), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=13, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00030] [00:48:14.492] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:37 PM (1797832477160.095ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=517.75s, paused=false, state=4, net=1, loop=false, seek=false, buf=294.57s, q=17504/49/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=23fps(procAvg=328.98ms), dec=21fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(7974ms), cursorHidden=true(7974ms), lastMouseAgo=7903ms, keepalive=canvas4x4(flips=11678), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=14, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00031] [00:48:15.492] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" t=518.75s | decFps=18 (expected=30), drop+=0, cor+=0, vfcGap=125ms, procAvg=350.99ms, buf=293.57s, loop=off, locked=false, controlsHidden=true(8975ms), cursorHidden=true(8975ms), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, wakeups=15
+[00032] [00:48:15.492] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:38 PM (1797832478160.1948ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=518.75s, paused=false, state=4, net=1, loop=false, seek=false, buf=293.57s, q=17522/49/c=0]. ActiveIndex=2 | raf=143Hz(gap=14ms), vfc=18fps(procAvg=350.99ms), dec=18fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(8975ms), cursorHidden=true(8975ms), lastMouseAgo=8903ms, keepalive=canvas4x4(flips=11707), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=15, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00033] [00:48:16.492] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:39 PM (1797832479160.3188ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=519.75s, paused=false, state=4, net=1, loop=false, seek=false, buf=292.57s, q=17538/49/c=0]. ActiveIndex=2 | raf=143Hz(gap=14ms), vfc=16fps(procAvg=417.82ms), dec=16fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(9975ms), cursorHidden=true(9975ms), lastMouseAgo=9903ms, keepalive=canvas4x4(flips=11736), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=16, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00034] [00:48:16.825] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef2 (ACTIVE, id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513): t=520.09s, paused=false, ready=2, net=1, err=none, bufAhead=292.23s, ranges=0.0-812.3s, frames=17542/49/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=true(10308ms), cursorHidden=true(10308ms), wgl=off:bypass, keepaliveFlips=11745
+[00035] [00:48:17.492] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:SLOWDOWN+DROP-BURST] "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" t=520.09s | ratio=0.33x, decFps=13(exp=30), drop+=10, cor+=0, vfc=3fps(gap=209ms,procAvg=416.36ms), raf=144Hz(gap=7ms) | ready=2, net=2, loop=off, seek=false, buf=295.87s(d=3.3s) | queues(vid=0[d+0]/act=0, pho=0[d+0]/act=0, fs=2[d+0]/act=0) | locked=false, fsPrio=true, controlsHidden=true(10975ms), cursorHidden=true(10975ms), lastMouseAgo=10904ms, keepalive=canvas4x4(flips=11766), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=16, reloadsSup=0/Exec=0, vis=visible, focus=true, win=3440x1440@1.00 | slice5s=[[00:48:12] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=22 drop+=0 cor+=0 vfc=24(proc=289.22) r=4 b=296.6s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:13] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=22 drop+=0 cor+=0 vfc=24(proc=325.86) r=4 b=295.6s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:14] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=21 drop+=0 cor+=0 vfc=23(proc=328.98) r=4 b=294.6s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:15] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=18 drop+=0 cor+=0 vfc=18(proc=350.99) r=4 b=293.6s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:16] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=16 drop+=0 cor+=0 vfc=16(proc=417.82) r=4 b=292.6s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:17] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=13 drop+=10 cor+=0 vfc=3(proc=416.36) r=2 b=295.9s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible]
+[00036] [00:48:17.492] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:39 PM (1797832479500.354ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=520.09s, paused=false, state=2, net=2, loop=false, seek=false, buf=295.87s, q=17551/59/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=3fps(procAvg=416.36ms), dec=13fps(exp=30), drop+=10, cor+=0, ratio=0.33x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(10975ms), cursorHidden=true(10975ms), lastMouseAgo=10904ms, keepalive=canvas4x4(flips=11766), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=16, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00037] [00:48:17.510] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef2 (ACTIVE, id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513): t=520.09s, paused=false, ready=2, net=1, err=none, bufAhead=299.50s, ranges=0.0-819.6s, frames=17552/60/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=true(10993ms), cursorHidden=true(10993ms), wgl=off:bypass, keepaliveFlips=11766
+[00038] [00:48:18.492] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:39 PM (1797832479500.354ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=520.09s, paused=false, state=2, net=1, loop=false, seek=false, buf=299.50s, q=17565/70/c=0]. ActiveIndex=2 | raf=143Hz(gap=14ms), vfc=1fps(procAvg=422.76ms), dec=14fps(exp=30), drop+=11, cor+=0, ratio=0.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(11975ms), cursorHidden=true(11975ms), lastMouseAgo=11904ms, keepalive=canvas4x4(flips=11796), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=16, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00039] [00:48:18.826] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv": attempt=#1 stalledFor=2000ms seekingFor=0ms at 520.09s (ready=2, seeking=false, net=1, bufAhead=299.50s, ranges=0.0-819.6s, frames=17568/70/corrupt=0, decoding=false, q=v0/a0,p0/a0,f2/a0, vis=visible, focus=true, cursorHidden=true) | slice5s=[[00:48:13] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=22 drop+=0 cor+=0 vfc=24(proc=325.86) r=4 b=295.6s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:14] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=21 drop+=0 cor+=0 vfc=23(proc=328.98) r=4 b=294.6s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:15] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=18 drop+=0 cor+=0 vfc=18(proc=350.99) r=4 b=293.6s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:16] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=16 drop+=0 cor+=0 vfc=16(proc=417.82) r=4 b=292.6s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:17] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=13 drop+=10 cor+=0 vfc=3(proc=416.36) r=2 b=295.9s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:18] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=14 drop+=11 cor+=0 vfc=1(proc=422.76) r=2 b=299.5s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible]. Triggering auto-recovery.
+[00040] [00:48:18.873] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" resumed advancing after 2035ms (1 recovery step(s)) at 520.15s (ready=4).
+[00041] [00:48:19.492] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:40 PM (1797832480120.9678ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=520.71s, paused=false, state=4, net=1, loop=false, seek=false, buf=298.87s, q=17572/70/c=0]. ActiveIndex=2 | raf=142Hz(gap=14ms), vfc=9fps(procAvg=498.73ms), dec=7fps(exp=30), drop+=0, cor+=0, ratio=0.63x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(12975ms), cursorHidden=true(12975ms), lastMouseAgo=12904ms, keepalive=canvas4x4(flips=11826), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=16, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00042] [00:48:20.493] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" t=521.71s | decFps=9 (expected=30), drop+=0, cor+=0, vfcGap=458ms, procAvg=625.82ms, buf=297.87s, loop=off, locked=false, controlsHidden=true(13976ms), cursorHidden=true(13976ms), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, wakeups=17
+[00043] [00:48:20.493] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:41 PM (1797832481121.0278ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=521.71s, paused=false, state=4, net=1, loop=false, seek=false, buf=297.87s, q=17581/70/c=0]. ActiveIndex=2 | raf=143Hz(gap=14ms), vfc=9fps(procAvg=625.82ms), dec=9fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(13976ms), cursorHidden=true(13976ms), lastMouseAgo=13904ms, keepalive=canvas4x4(flips=11856), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=17, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00044] [00:48:21.493] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:42 PM (1797832482121.2178ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=522.71s, paused=false, state=4, net=1, loop=false, seek=false, buf=296.87s, q=17593/72/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=10fps(procAvg=712.41ms), dec=12fps(exp=30), drop+=2, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(14976ms), cursorHidden=true(14976ms), lastMouseAgo=14904ms, keepalive=canvas4x4(flips=11887), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=18, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00045] [00:48:22.298] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef2 (ACTIVE, id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513): t=523.52s, paused=false, ready=2, net=1, err=none, bufAhead=296.07s, ranges=0.0-819.6s, frames=17600/72/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=true(15781ms), cursorHidden=true(15781ms), wgl=off:bypass, keepaliveFlips=11911
+[00046] [00:48:22.494] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:DROP-BURST] "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" t=523.52s | ratio=0.81x, decFps=11(exp=30), drop+=5, cor+=0, vfc=7fps(gap=459ms,procAvg=706.02ms), raf=143Hz(gap=14ms) | ready=2, net=1, loop=off, seek=false, buf=296.07s(d=-0.81s) | queues(vid=0[d+0]/act=0, pho=0[d+0]/act=0, fs=2[d+0]/act=0) | locked=false, fsPrio=true, controlsHidden=true(15976ms), cursorHidden=true(15976ms), lastMouseAgo=15904ms, keepalive=canvas4x4(flips=11916), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=18, reloadsSup=0/Exec=0, vis=visible, focus=true, win=3440x1440@1.00 | slice5s=[[00:48:17] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=13 drop+=10 cor+=0 vfc=3(proc=416.36) r=2 b=295.9s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:18] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=14 drop+=11 cor+=0 vfc=1(proc=422.76) r=2 b=299.5s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:19] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=7 drop+=0 cor+=0 vfc=9(proc=498.73) r=4 b=298.9s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:20] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=9 drop+=0 cor+=0 vfc=9(proc=625.82) r=4 b=297.9s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:21] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=12 drop+=2 cor+=0 vfc=10(proc=712.41) r=4 b=296.9s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:22] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=11 drop+=5 cor+=0 vfc=7(proc=706.02) r=2 b=296.1s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible]
+[00047] [00:48:22.494] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:42 PM (1797832482933.369ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=523.52s, paused=false, state=2, net=1, loop=false, seek=false, buf=296.07s, q=17604/77/c=0]. ActiveIndex=2 | raf=143Hz(gap=14ms), vfc=7fps(procAvg=706.02ms), dec=11fps(exp=30), drop+=5, cor+=0, ratio=0.81x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(15976ms), cursorHidden=true(15976ms), lastMouseAgo=15904ms, keepalive=canvas4x4(flips=11916), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=18, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00048] [00:48:23.493] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:42 PM (1797832482933.369ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=523.52s, paused=false, state=2, net=1, loop=false, seek=false, buf=296.07s, q=17614/87/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=0fps(procAvg=706.02ms), dec=10fps(exp=30), drop+=10, cor+=0, ratio=0.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(16976ms), cursorHidden=true(16976ms), lastMouseAgo=16905ms, keepalive=canvas4x4(flips=11947), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=18, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00049] [00:48:24.299] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv": attempt=#1 stalledFor=2000ms seekingFor=0ms at 523.52s (ready=2, seeking=false, net=1, bufAhead=296.07s, ranges=0.0-819.6s, frames=17620/93/corrupt=0, decoding=false, q=v0/a0,p0/a0,f2/a0, vis=visible, focus=true, cursorHidden=true) | slice5s=[[00:48:18] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=14 drop+=11 cor+=0 vfc=1(proc=422.76) r=2 b=299.5s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:19] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=7 drop+=0 cor+=0 vfc=9(proc=498.73) r=4 b=298.9s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:20] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=9 drop+=0 cor+=0 vfc=9(proc=625.82) r=4 b=297.9s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:21] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=12 drop+=2 cor+=0 vfc=10(proc=712.41) r=4 b=296.9s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:22] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=11 drop+=5 cor+=0 vfc=7(proc=706.02) r=2 b=296.1s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:23] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=10 drop+=10 cor+=0 vfc=0(proc=706.02) r=2 b=296.1s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible]. Triggering auto-recovery.
+[00050] [00:48:24.493] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:42 PM (1797832482933.369ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=523.52s, paused=false, state=2, net=1, loop=false, seek=false, buf=296.07s, q=17623/96/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=0fps(procAvg=706.02ms), dec=9fps(exp=30), drop+=9, cor+=0, ratio=0.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(17976ms), cursorHidden=true(17976ms), lastMouseAgo=17905ms, keepalive=canvas4x4(flips=11979), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=18, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00051] [00:48:25.493] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:SLOWDOWN+DROP-BURST+VFC-FREEZE] "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" t=523.52s | ratio=0.00x, decFps=8(exp=30), drop+=8, cor+=0, vfc=0fps(gap=0ms,procAvg=706.02ms), raf=143Hz(gap=14ms) | ready=2, net=1, loop=off, seek=false, buf=296.07s(d=0s) | queues(vid=0[d+0]/act=0, pho=0[d+0]/act=0, fs=2[d+0]/act=0) | locked=false, fsPrio=true, controlsHidden=true(18976ms), cursorHidden=true(18976ms), lastMouseAgo=18905ms, keepalive=canvas4x4(flips=12009), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=18, reloadsSup=0/Exec=0, vis=visible, focus=true, win=3440x1440@1.00 | slice5s=[[00:48:20] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=9 drop+=0 cor+=0 vfc=9(proc=625.82) r=4 b=297.9s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:21] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=12 drop+=2 cor+=0 vfc=10(proc=712.41) r=4 b=296.9s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:22] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=11 drop+=5 cor+=0 vfc=7(proc=706.02) r=2 b=296.1s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:23] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=10 drop+=10 cor+=0 vfc=0(proc=706.02) r=2 b=296.1s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:24] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=9 drop+=9 cor+=0 vfc=0(proc=706.02) r=2 b=296.1s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:25] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=8 drop+=8 cor+=0 vfc=0(proc=706.02) r=2 b=296.1s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible]
+[00052] [00:48:25.494] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:42 PM (1797832482933.369ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=523.52s, paused=false, state=2, net=1, loop=false, seek=false, buf=296.07s, q=17631/104/c=0]. ActiveIndex=2 | raf=143Hz(gap=14ms), vfc=0fps(procAvg=706.02ms), dec=8fps(exp=30), drop+=8, cor+=0, ratio=0.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(18976ms), cursorHidden=true(18976ms), lastMouseAgo=18905ms, keepalive=canvas4x4(flips=12009), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=18, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00053] [00:48:26.494] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:42 PM (1797832482933.369ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=523.52s, paused=false, state=2, net=1, loop=false, seek=false, buf=296.07s, q=17639/112/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=0fps(procAvg=706.02ms), dec=8fps(exp=30), drop+=8, cor+=0, ratio=0.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(19977ms), cursorHidden=true(19977ms), lastMouseAgo=19905ms, keepalive=canvas4x4(flips=12041), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=18, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00054] [00:48:26.702] [WARN   ] [BUFFER    ] [PLAYBACK-STALL-DETECTED] "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv": attempt=#2 stalledFor=4404ms seekingFor=0ms at 523.52s (ready=2, seeking=false, net=1, bufAhead=296.07s, ranges=0.0-819.6s, frames=17642/115/corrupt=0, decoding=true, q=v0/a0,p0/a0,f2/a0, vis=visible, focus=true, cursorHidden=true) | slice5s=[[00:48:21] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=12 drop+=2 cor+=0 vfc=10(proc=712.41) r=4 b=296.9s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:22] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=11 drop+=5 cor+=0 vfc=7(proc=706.02) r=2 b=296.1s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:23] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=10 drop+=10 cor+=0 vfc=0(proc=706.02) r=2 b=296.1s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:24] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=9 drop+=9 cor+=0 vfc=0(proc=706.02) r=2 b=296.1s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:25] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=8 drop+=8 cor+=0 vfc=0(proc=706.02) r=2 b=296.1s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:26] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=8 drop+=8 cor+=0 vfc=0(proc=706.02) r=2 b=296.1s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible]. Triggering auto-recovery.
+[00055] [00:48:27.494] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:42 PM (1797832482933.369ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=523.52s, paused=false, state=2, net=1, loop=false, seek=false, buf=296.07s, q=17647/117/c=0]. ActiveIndex=2 | raf=143Hz(gap=14ms), vfc=1fps(procAvg=691.57ms), dec=8fps(exp=30), drop+=5, cor+=0, ratio=0.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(20977ms), cursorHidden=true(20977ms), lastMouseAgo=20905ms, keepalive=canvas4x4(flips=12071), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=18, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00056] [00:48:28.049] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" resumed advancing after 5751ms (2 recovery step(s)) at 523.58s (ready=4).
+[00057] [00:48:28.494] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:SLOWDOWN] "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" t=523.97s | ratio=0.46x, decFps=6(exp=30), drop+=0, cor+=0, vfc=8fps(gap=722ms,procAvg=724.68ms), raf=143Hz(gap=14ms) | ready=4, net=1, loop=off, seek=false, buf=295.61s(d=-0.46s) | queues(vid=0[d+0]/act=0, pho=0[d+0]/act=0, fs=2[d+0]/act=0) | locked=false, fsPrio=true, controlsHidden=true(21977ms), cursorHidden=true(21977ms), lastMouseAgo=21905ms, keepalive=canvas4x4(flips=12102), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=18, reloadsSup=0/Exec=0, vis=visible, focus=true, win=3440x1440@1.00 | slice5s=[[00:48:23] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=10 drop+=10 cor+=0 vfc=0(proc=706.02) r=2 b=296.1s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:24] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=9 drop+=9 cor+=0 vfc=0(proc=706.02) r=2 b=296.1s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:25] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=8 drop+=8 cor+=0 vfc=0(proc=706.02) r=2 b=296.1s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:26] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=8 drop+=8 cor+=0 vfc=0(proc=706.02) r=2 b=296.1s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:27] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=8 drop+=5 cor+=0 vfc=1(proc=691.57) r=2 b=296.1s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:28] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=6 drop+=0 cor+=0 vfc=8(proc=724.68) r=4 b=295.6s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible]
+[00058] [00:48:28.494] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:43 PM (1797832483382.4739ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=523.97s, paused=false, state=4, net=1, loop=false, seek=false, buf=295.61s, q=17653/117/c=0]. ActiveIndex=2 | raf=143Hz(gap=14ms), vfc=8fps(procAvg=724.68ms), dec=6fps(exp=30), drop+=0, cor+=0, ratio=0.46x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(21977ms), cursorHidden=true(21977ms), lastMouseAgo=21905ms, keepalive=canvas4x4(flips=12102), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=18, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00059] [00:48:29.105] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef2 (ACTIVE, id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513): t=524.59s, paused=false, ready=4, net=1, err=none, bufAhead=302.27s, ranges=0.0-826.9s, frames=17654/117/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=true(22588ms), cursorHidden=true(22588ms), wgl=off:bypass, keepaliveFlips=12119
+[00060] [00:48:29.494] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" t=524.98s | decFps=6 (expected=30), drop+=0, cor+=0, vfcGap=750ms, procAvg=931.7ms, buf=301.88s, loop=off, locked=false, controlsHidden=true(22977ms), cursorHidden=true(22977ms), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, wakeups=19
+[00061] [00:48:29.494] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:44 PM (1797832484382.6199ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=524.98s, paused=false, state=4, net=1, loop=false, seek=false, buf=301.88s, q=17659/117/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=6fps(procAvg=931.7ms), dec=6fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(22977ms), cursorHidden=true(22977ms), lastMouseAgo=22906ms, keepalive=canvas4x4(flips=12131), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=19, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00062] [00:48:30.494] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:45 PM (1797832485382.8499ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=525.98s, paused=false, state=4, net=1, loop=false, seek=false, buf=300.88s, q=17663/117/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=4fps(procAvg=953.91ms), dec=4fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(23977ms), cursorHidden=true(23977ms), lastMouseAgo=23906ms, keepalive=canvas4x4(flips=12162), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=20, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00063] [00:48:31.413] [WARN   ] [BUFFER    ] [MEDIA-EVENT:WAITING] videoRef2 (ACTIVE, id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513): t=526.89s, paused=false, ready=2, net=1, err=none, bufAhead=299.96s, ranges=0.0-826.9s, frames=17672/117/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=true(24896ms), cursorHidden=true(24896ms), wgl=off:bypass, keepaliveFlips=12189
+[00064] [00:48:31.497] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:46 PM (1797832486306.681ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=526.89s, paused=false, state=2, net=1, loop=false, seek=false, buf=299.96s, q=17672/117/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=9fps(procAvg=1050.8ms), dec=9fps(exp=30), drop+=0, cor+=0, ratio=0.92x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(24977ms), cursorHidden=true(24977ms), lastMouseAgo=24906ms, keepalive=canvas4x4(flips=12193), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=21, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00065] [00:48:32.495] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:SLOWDOWN+DROP-BURST+VFC-FREEZE] "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" t=526.89s | ratio=0.00x, decFps=9(exp=30), drop+=10, cor+=0, vfc=0fps(gap=0ms,procAvg=1050.8ms), raf=144Hz(gap=7ms) | ready=2, net=1, loop=off, seek=false, buf=299.96s(d=0s) | queues(vid=0[d+0]/act=0, pho=0[d+0]/act=0, fs=2[d+0]/act=0) | locked=false, fsPrio=true, controlsHidden=true(25978ms), cursorHidden=true(25978ms), lastMouseAgo=25906ms, keepalive=canvas4x4(flips=12223), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=21, reloadsSup=0/Exec=0, vis=visible, focus=true, win=3440x1440@1.00 | slice5s=[[00:48:27] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=8 drop+=5 cor+=0 vfc=1(proc=691.57) r=2 b=296.1s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:28] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=6 drop+=0 cor+=0 vfc=8(proc=724.68) r=4 b=295.6s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:29] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=6 drop+=0 cor+=0 vfc=6(proc=931.7) r=4 b=301.9s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:30] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=4 drop+=0 cor+=0 vfc=4(proc=953.91) r=4 b=300.9s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:31] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=9 drop+=0 cor+=0 vfc=9(proc=1050.8) r=2 b=300.0s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:32] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=9 drop+=10 cor+=0 vfc=0(proc=1050.8) r=2 b=300.0s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible]
+[00066] [00:48:32.495] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:46 PM (1797832486306.681ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=526.89s, paused=false, state=2, net=1, loop=false, seek=false, buf=299.96s, q=17681/127/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=0fps(procAvg=1050.8ms), dec=9fps(exp=30), drop+=10, cor+=0, ratio=0.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(25978ms), cursorHidden=true(25978ms), lastMouseAgo=25906ms, keepalive=canvas4x4(flips=12223), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=21, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00067] [00:48:32.519] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] controlsHidden:true->false, cursorHidden:true->false | locked=false, lastMouseAgo=4ms, isPlaying=true, keepaliveFlips=12224
+[00068] [00:48:32.773] [INFO   ] [PLAYER    ] [PLAYBACK-STALL-RECOVERED] "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" resumed advancing after 1361ms (0 recovery step(s)) at 526.97s (ready=4).
+[00069] [00:48:33.495] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:47 PM (1797832487043.627ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=527.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=299.22s, q=17750/172/c=0]. ActiveIndex=2 | raf=119Hz(gap=167ms), vfc=16fps(procAvg=411.59ms), dec=69fps(exp=30), drop+=45, cor+=0, ratio=0.74x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=12232), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=21, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00070] [00:48:34.496] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:48 PM (1797832488043.802ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=528.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=298.22s, q=17774/172/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=273.5ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=12240), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=21, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00071] [00:48:35.141] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef2 (ACTIVE, id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513): t=529.28s, paused=false, ready=4, net=1, err=none, bufAhead=304.84s, ranges=0.0-834.1s, frames=17790/172/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=off:bypass, keepaliveFlips=12246
+[00072] [00:48:35.498] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:49 PM (1797832489049.2478ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=529.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=304.48s, q=17798/172/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=270.08ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=12249), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=21, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00073] [00:48:36.496] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:50 PM (1797832490044.2268ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=530.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=303.48s, q=17822/172/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=265.67ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=12257), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=21, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00074] [00:48:37.496] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:51 PM (1797832491044.16ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=531.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=302.48s, q=17846/172/c=0]. ActiveIndex=2 | raf=143Hz(gap=14ms), vfc=24fps(procAvg=264.82ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=12266), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=21, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00075] [00:48:38.496] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:52 PM (1797832492044.5269ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=532.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=301.48s, q=17870/172/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=269.81ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=118ms, keepalive=canvas4x4(flips=12274), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=21, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00076] [00:48:39.496] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:53 PM (1797832493044.338ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=533.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=300.48s, q=17894/172/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=269.26ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=1118ms, keepalive=canvas4x4(flips=12283), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=21, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00077] [00:48:40.496] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:54 PM (1797832494044.7278ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=534.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=299.48s, q=17918/172/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=273.73ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=2118ms, keepalive=canvas4x4(flips=12292), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=21, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00078] [00:48:40.805] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef2 (ACTIVE, id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513): t=534.95s, paused=false, ready=4, net=1, err=none, bufAhead=306.44s, ranges=0.0-841.4s, frames=17926/172/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=off:bypass, keepaliveFlips=12294
+[00079] [00:48:40.886] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] controlsHidden:false->true, cursorHidden:false->true | locked=false, lastMouseAgo=2508ms, isPlaying=true, keepaliveFlips=12296
+[00080] [00:48:41.496] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:55 PM (1797832495044.681ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=535.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=305.75s, q=17942/172/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=270.66ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(610ms), cursorHidden=true(610ms), lastMouseAgo=3118ms, keepalive=canvas4x4(flips=12313), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=21, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00081] [00:48:42.497] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" t=536.64s | decFps=24 (expected=30), drop+=0, cor+=0, vfcGap=42ms, procAvg=313.83ms, buf=304.75s, loop=off, locked=false, controlsHidden=true(1610ms), cursorHidden=true(1610ms), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, wakeups=22
+[00082] [00:48:42.497] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:56 PM (1797832496044.835ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=536.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=304.75s, q=17966/172/c=0]. ActiveIndex=2 | raf=142Hz(gap=14ms), vfc=24fps(procAvg=313.83ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(1610ms), cursorHidden=true(1610ms), lastMouseAgo=4118ms, keepalive=canvas4x4(flips=12345), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=22, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00083] [00:48:43.497] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:57 PM (1797832497045.032ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=537.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=303.75s, q=17989/172/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=271.21ms), dec=23fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(2610ms), cursorHidden=true(2610ms), lastMouseAgo=5118ms, keepalive=canvas4x4(flips=12374), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=22, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00084] [00:48:44.497] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:58 PM (1797832498045.22ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=538.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=302.75s, q=18011/172/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=309.72ms), dec=22fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(3611ms), cursorHidden=true(3611ms), lastMouseAgo=6119ms, keepalive=canvas4x4(flips=12406), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=23, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00085] [00:48:45.497] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" t=539.64s | decFps=27 (expected=30), drop+=0, cor+=0, vfcGap=56ms, procAvg=310.51ms, buf=301.75s, loop=off, locked=false, controlsHidden=true(4611ms), cursorHidden=true(4611ms), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, wakeups=24
+[00086] [00:48:45.497] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:54:59 PM (1797832499045.3909ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=539.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=301.75s, q=18038/172/c=0]. ActiveIndex=2 | raf=140Hz(gap=28ms), vfc=24fps(procAvg=310.51ms), dec=27fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(4611ms), cursorHidden=true(4611ms), lastMouseAgo=7119ms, keepalive=canvas4x4(flips=12436), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=24, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00087] [00:48:46.497] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:00 PM (1797832500045.594ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=540.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=300.75s, q=18060/172/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=241.91ms), dec=22fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(5611ms), cursorHidden=true(5611ms), lastMouseAgo=8119ms, keepalive=canvas4x4(flips=12465), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=24, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00088] [00:48:47.497] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:01 PM (1797832501045.7148ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=541.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=299.74s, q=18082/172/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=317.02ms), dec=22fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(6611ms), cursorHidden=true(6611ms), lastMouseAgo=9119ms, keepalive=canvas4x4(flips=12496), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=25, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00089] [00:48:48.065] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef2 (ACTIVE, id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513): t=542.21s, paused=false, ready=4, net=1, err=none, bufAhead=306.44s, ranges=0.0-848.6s, frames=18095/172/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=true(7179ms), cursorHidden=true(7179ms), wgl=off:bypass, keepaliveFlips=12512
+[00090] [00:48:48.499] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" t=542.64s | decFps=22 (expected=30), drop+=0, cor+=0, vfcGap=42ms, procAvg=310.59ms, buf=306.01s, loop=off, locked=false, controlsHidden=true(7611ms), cursorHidden=true(7611ms), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, wakeups=26
+[00091] [00:48:48.499] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:02 PM (1797832502046.411ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=542.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=306.01s, q=18104/172/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=310.59ms), dec=22fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(7611ms), cursorHidden=true(7611ms), lastMouseAgo=10119ms, keepalive=canvas4x4(flips=12525), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=26, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00092] [00:48:49.498] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:03 PM (1797832503046.1428ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=543.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=305.01s, q=18125/172/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=23fps(procAvg=324.48ms), dec=21fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(8611ms), cursorHidden=true(8611ms), lastMouseAgo=11119ms, keepalive=canvas4x4(flips=12556), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=27, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00093] [00:48:50.498] [WARN   ] [PERF      ] [PLAYBACK-ANOMALY:DROP-BURST] "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" t=544.64s | ratio=1.00x, decFps=33(exp=30), drop+=4, cor+=0, vfc=20fps(gap=104ms,procAvg=182.42ms), raf=137Hz(gap=56ms) | ready=4, net=1, loop=off, seek=false, buf=304.01s(d=-1s) | queues(vid=0[d+0]/act=0, pho=0[d+0]/act=0, fs=2[d+0]/act=0) | locked=false, fsPrio=true, controlsHidden=true(9612ms), cursorHidden=true(9612ms), lastMouseAgo=12120ms, keepalive=canvas4x4(flips=12584), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=28, reloadsSup=0/Exec=0, vis=visible, focus=true, win=3440x1440@1.00 | slice5s=[[00:48:45] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=27 drop+=0 cor+=0 vfc=24(proc=310.51) r=4 b=301.7s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:46] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=22 drop+=0 cor+=0 vfc=24(proc=241.91) r=4 b=300.7s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:47] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=22 drop+=0 cor+=0 vfc=24(proc=317.02) r=4 b=299.7s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:48] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=22 drop+=0 cor+=0 vfc=24(proc=310.59) r=4 b=306.0s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:49] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=21 drop+=0 cor+=0 vfc=23(proc=324.48) r=4 b=305.0s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible | [00:48:50] q(v=0[d+0]/a0,p=0[d+0]/a0,f=2[d+0]/a0) wgl=off:u0:p95=0.3 dec=33 drop+=4 cor+=0 vfc=20(proc=182.42) r=4 b=304.0s fs=1 lk=0 ch=1 cuh=1 foc=1 vis=visible]
+[00094] [00:48:50.498] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:04 PM (1797832504046.2078ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=544.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=304.01s, q=18158/176/c=0]. ActiveIndex=2 | raf=137Hz(gap=56ms), vfc=20fps(procAvg=182.42ms), dec=33fps(exp=30), drop+=4, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(9612ms), cursorHidden=true(9612ms), lastMouseAgo=12120ms, keepalive=canvas4x4(flips=12584), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=28, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00095] [00:48:51.498] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:05 PM (1797832505046.5168ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=545.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=303.01s, q=18182/176/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=254.21ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(10612ms), cursorHidden=true(10612ms), lastMouseAgo=13120ms, keepalive=canvas4x4(flips=12613), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=28, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00096] [00:48:52.498] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:06 PM (1797832506047.2778ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=546.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=302.01s, q=18206/176/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=257.02ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(11612ms), cursorHidden=true(11612ms), lastMouseAgo=14120ms, keepalive=canvas4x4(flips=12642), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=28, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00097] [00:48:53.498] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:07 PM (1797832507046.7688ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=547.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=301.01s, q=18230/176/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=265.4ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(12612ms), cursorHidden=true(12612ms), lastMouseAgo=15120ms, keepalive=canvas4x4(flips=12672), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=28, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00098] [00:48:54.498] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:08 PM (1797832508046.901ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=548.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=300.01s, q=18254/176/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=25fps(procAvg=271.2ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(13612ms), cursorHidden=true(13612ms), lastMouseAgo=16120ms, keepalive=canvas4x4(flips=12702), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=28, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00099] [00:48:55.176] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] controlsHidden:true->false, cursorHidden:true->false | locked=false, lastMouseAgo=4ms, isPlaying=true, keepaliveFlips=12722
+[00100] [00:48:55.499] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:09 PM (1797832509047.5198ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=549.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=299.01s, q=18278/176/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=269.52ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=12725), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=28, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00101] [00:48:56.502] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:10 PM (1797832510050.367ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=550.64s, paused=false, state=4, net=2, loop=false, seek=false, buf=301.64s, q=18302/176/c=0]. ActiveIndex=2 | raf=143Hz(gap=14ms), vfc=24fps(procAvg=268.96ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=12734), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=28, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00102] [00:48:56.512] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef2 (ACTIVE, id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513): t=550.65s, paused=false, ready=4, net=1, err=none, bufAhead=305.26s, ranges=0.0-855.9s, frames=18302/176/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=off:bypass, keepaliveFlips=12734
+[00103] [00:48:57.509] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:11 PM (1797832511047.734ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=551.65s, paused=false, state=4, net=1, loop=false, seek=false, buf=304.26s, q=18326/176/c=0]. ActiveIndex=2 | raf=120Hz(gap=21ms), vfc=24fps(procAvg=265.7ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.01x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=72ms, keepalive=canvas4x4(flips=12742), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=28, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00104] [00:48:57.840] [INFO   ] [UI        ] [CLICK -> PAINT] span ("Join the pack and share with a friend.") in [player] took 11.4ms (rAF=4.6ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "span (\"Join the pack and share with a friend.\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 4.6,
+           "paintComplete": 11.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2465,
+           "nodesAfter": 2466,
+           "diff": 1,
+           "videosAfter": 2,
+           "imgsAfter": 1,
+           "heapUsedMB": 113.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 2,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 1865
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00105] [00:48:58.386] [INFO   ] [UI        ] [CLICK -> PAINT] div ("Hold & drag to move • Drag left/right edges to resize width • Scroll wheel to scale text") in [player] took 5.2ms (rAF=1.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div (\"Hold & drag to move • Drag left/right edges to resize width • Scroll wheel to scale text\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 1.1,
+           "paintComplete": 5.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2465,
+           "nodesAfter": 2465,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 1,
+           "heapUsedMB": 122.1
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 2,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 1865
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00106] [00:48:58.499] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:12 PM (1797832512047.897ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=552.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=303.27s, q=18350/176/c=0]. ActiveIndex=2 | raf=134Hz(gap=14ms), vfc=24fps(procAvg=260.14ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=0.99x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=12751), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=28, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00107] [00:48:59.499] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:13 PM (1797832513047.743ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=553.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=302.27s, q=18374/176/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=252.04ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=555ms, keepalive=canvas4x4(flips=12759), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=28, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00108] [00:49:00.500] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:14 PM (1797832514048.2068ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=554.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=301.27s, q=18398/176/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=257.03ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=12768), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=28, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00109] [00:49:01.243] [INFO   ] [UI        ] [CLICK -> PAINT] span ("Thirty million unique viewers in the US under 30") in [player] took 11.4ms (rAF=4.7ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "span (\"Thirty million unique viewers in the US under 30\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 4.7,
+           "paintComplete": 11.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2465,
+           "nodesAfter": 2465,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 1,
+           "heapUsedMB": 110.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 2,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 1865
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00110] [00:49:01.502] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:15 PM (1797832515048.3699ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=555.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=300.27s, q=18422/176/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=23fps(procAvg=262.06ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=268ms, keepalive=canvas4x4(flips=12777), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=28, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00111] [00:49:01.689] [INFO   ] [UI        ] [CLICK -> PAINT] div ("Hold & drag to move • Drag left/right edges to resize width • Scroll wheel to scale text") in [player] took 4.8ms (rAF=0.8ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div (\"Hold & drag to move • Drag left/right edges to resize width • Scroll wheel to scale text\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.2,
+           "nextFrame": 0.8,
+           "paintComplete": 4.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2465,
+           "nodesAfter": 2465,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 1,
+           "heapUsedMB": 110.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 2,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 1865
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00112] [00:49:02.500] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:16 PM (1797832516048.575ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=556.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=299.27s, q=18446/176/c=0]. ActiveIndex=2 | raf=121Hz(gap=21ms), vfc=25fps(procAvg=252.53ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=12785), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=28, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00113] [00:49:03.500] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:17 PM (1797832517048.6658ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=557.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=298.27s, q=18470/176/c=0]. ActiveIndex=2 | raf=143Hz(gap=14ms), vfc=24fps(procAvg=257.34ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=640ms, keepalive=canvas4x4(flips=12794), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=28, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00114] [00:49:04.144] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef2 (ACTIVE, id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513): t=558.29s, paused=false, ready=4, net=1, err=none, bufAhead=304.90s, ranges=0.0-863.2s, frames=18485/176/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=off:bypass, keepaliveFlips=12799
+[00115] [00:49:04.500] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:18 PM (1797832518048.709ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=558.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=304.54s, q=18494/176/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=253.84ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=1640ms, keepalive=canvas4x4(flips=12802), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=28, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00116] [00:49:05.368] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] controlsHidden:false->true, cursorHidden:false->true | locked=false, lastMouseAgo=2508ms, isPlaying=true, keepaliveFlips=12810
+[00117] [00:49:05.501] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:19 PM (1797832519053.074ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=559.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=303.54s, q=18518/176/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=252.02ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(132ms), cursorHidden=true(132ms), lastMouseAgo=2640ms, keepalive=canvas4x4(flips=12814), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=28, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00118] [00:49:06.501] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:20 PM (1797832520049.118ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=560.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=302.54s, q=18542/176/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=255.45ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(1132ms), cursorHidden=true(1132ms), lastMouseAgo=3640ms, keepalive=canvas4x4(flips=12843), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=28, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00119] [00:49:07.501] [WARN   ] [PERF      ] [EARLY-DROOP-GUARD] "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" t=561.64s | decFps=24 (expected=30), drop+=0, cor+=0, vfcGap=42ms, procAvg=289.1ms, buf=301.54s, loop=off, locked=false, controlsHidden=true(2132ms), cursorHidden=true(2132ms), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, wakeups=29
+[00120] [00:49:07.501] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:21 PM (1797832521049.219ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=561.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=301.54s, q=18566/176/c=0]. ActiveIndex=2 | raf=143Hz(gap=14ms), vfc=24fps(procAvg=289.1ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(2132ms), cursorHidden=true(2132ms), lastMouseAgo=4640ms, keepalive=canvas4x4(flips=12873), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=29, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00121] [00:49:08.501] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:22 PM (1797832522049.359ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=562.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=300.54s, q=18590/176/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=259.6ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(3132ms), cursorHidden=true(3132ms), lastMouseAgo=5640ms, keepalive=canvas4x4(flips=12902), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=29, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00122] [00:49:09.501] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:23 PM (1797832523049.596ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=563.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=299.54s, q=18614/176/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=262.04ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(4132ms), cursorHidden=true(4132ms), lastMouseAgo=6641ms, keepalive=canvas4x4(flips=12931), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=29, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00123] [00:49:10.501] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:24 PM (1797832524049.657ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=564.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=298.54s, q=18638/176/c=0]. ActiveIndex=2 | raf=143Hz(gap=14ms), vfc=24fps(procAvg=266.44ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(5132ms), cursorHidden=true(5132ms), lastMouseAgo=7641ms, keepalive=canvas4x4(flips=12961), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=29, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00124] [00:49:11.501] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:25 PM (1797832525049.866ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=565.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=297.54s, q=18662/176/c=0]. ActiveIndex=2 | raf=144Hz(gap=7ms), vfc=24fps(procAvg=257.06ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=true(6133ms), cursorHidden=true(6133ms), lastMouseAgo=8641ms, keepalive=canvas4x4(flips=12990), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=29, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00125] [00:49:12.422] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] controlsHidden:true->false, cursorHidden:true->false | locked=false, lastMouseAgo=4ms, isPlaying=true, keepaliveFlips=13017
+[00126] [00:49:12.503] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:26 PM (1797832526050.222ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=566.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=296.54s, q=18686/176/c=0]. ActiveIndex=2 | raf=143Hz(gap=14ms), vfc=24fps(procAvg=257.09ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=13017), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=29, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00127] [00:49:12.643] [INFO   ] [BUFFER    ] [MEDIA-EVENT:SUSPEND] videoRef2 (ACTIVE, id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513): t=566.78s, paused=false, ready=4, net=1, err=none, bufAhead=303.66s, ranges=0.0-870.4s, frames=18689/176/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=off:bypass, keepaliveFlips=13018
+[00128] [00:49:13.502] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:27 PM (1797832527050.432ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=567.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=302.80s, q=18710/176/c=0]. ActiveIndex=2 | raf=143Hz(gap=14ms), vfc=24fps(procAvg=253.73ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=true, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=0ms, keepalive=canvas4x4(flips=13026), wgl=off:native:bypass(neutral-fullscreen-native):up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=29, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)/ecoOff=true
+[00129] [00:49:13.668] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 7.3ms (rAF=1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 1,
+           "paintComplete": 7.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2450,
+           "nodesAfter": 2450,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 1,
+           "heapUsedMB": 104.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 2,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 1865
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00130] [00:49:13.738] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 8.3ms (rAF=1.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 1.3,
+           "paintComplete": 8.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2450,
+           "nodesAfter": 2450,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 1,
+           "heapUsedMB": 105.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 2,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 1865
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00131] [00:49:13.794] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 12.6ms (rAF=5.2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.2,
+           "nextFrame": 5.2,
+           "paintComplete": 12.6,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2450,
+           "nodesAfter": 2450,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 1,
+           "heapUsedMB": 106.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 2,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 1865
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00132] [00:49:13.891] [INFO   ] [UI        ] [CLICK -> PAINT] video in [player] took 10.3ms (rAF=3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "video",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 3,
+           "paintComplete": 10.3,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2450,
+           "nodesAfter": 2450,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 1,
+           "heapUsedMB": 109.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 2,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 1865
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00133] [00:49:13.957] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] anyFS:true->false | locked=false, lastMouseAgo=7ms, isPlaying=true, keepaliveFlips=13030
+[00134] [00:49:14.502] [INFO   ] [PLAYER    ] [PLAYBACK-TICK] Playhead: 10:55:28 PM (1797832528050.5378ms). Active: "How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv" (How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, isPhoto=false, dur=7547.157s). Video1: [id=Audrey Baby Sleeping Song.mp4-309269728-1727249919122, time=18.12s, paused=true, state=4, net=1, loop=false, seek=false, buf=83.99s, q=457/1/c=0]. Video2: [id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513, time=568.64s, paused=false, state=4, net=1, loop=false, seek=false, buf=301.80s, q=18734/176/c=0]. ActiveIndex=2 | raf=133Hz(gap=56ms), vfc=23fps(procAvg=262.5ms), dec=24fps(exp=30), drop+=0, cor+=0, ratio=1.00x | queues(v=0/a0,p=0/a0,f=2/a0) | loop=off, locked=false, vis=visible, focus=true, fsPrio=false, controlsHidden=false(0ms), cursorHidden=false(0ms), lastMouseAgo=229ms, keepalive=canvas4x4(flips=13030), wgl=off:up=612(vfc=601/fb=2/upS=0)/upMs(0.2/0.3/0.3)/hb=0/skip=190/sub=1/flipY=0/lost=0/rst=0, droopWakeups=29, reloadsSup=0/Exec=0, winPrio=ABOVE_NORMAL_PRIORITY_CLASS/ecoOff=true
+[00135] [00:49:14.627] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Settings") in [player] took 9.8ms (rAF=2.7ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Settings\")",
+         "view": "player",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 2.7,
+           "paintComplete": 9.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2454,
+           "nodesAfter": 2454,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 1,
+           "heapUsedMB": 111.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 2,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 1865
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00136] [00:49:14.725] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Settings") in [player -> settings] took 24.4ms (rAF=22ms, inBetween=1, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Settings\")",
+         "view": "player -> settings",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 22,
+           "paintComplete": 24.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2454,
+           "nodesAfter": 2595,
+           "diff": 141,
+           "videosAfter": 2,
+           "imgsAfter": 1,
+           "heapUsedMB": 114.2
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 2,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 1865
+         },
+         "processesInBetween": [
+           "+1ms [UI] Switched view -> settings (from player)"
+         ],
+         "longTasksInWindow": []
+       }
+[00137] [00:49:14.730] [INFO   ] [BUFFER    ] [MEDIA-EVENT:PAUSE] videoRef2 (ACTIVE, id=How.to.Rob.a.Bank.2026.1080p.WEBRip.AAC5.1.10bits.x265-Rapta.mkv-2127295110-1797832668513): t=568.86s, paused=true, ready=4, net=1, err=none, bufAhead=301.59s, ranges=0.0-870.4s, frames=18739/176/corrupt=0, src=http:, vis=visible, focus=true, controlsHidden=false(0ms), cursorHidden=false(0ms), wgl=off, keepaliveFlips=13030
+[00138] [00:49:16.335] [INFO   ] [UI        ] [CLICK -> PAINT] button ("System Diagnostics & Error Logs") in [settings] took 11.2ms (rAF=4.2ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"System Diagnostics & Error Logs\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 4.2,
+           "paintComplete": 11.2,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2594,
+           "nodesAfter": 2594,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 1,
+           "heapUsedMB": 118.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 2,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 1865
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00139] [00:49:16.424] [INFO   ] [UI        ] [CLICK -> PAINT] button ("System Diagnostics & Error Logs") in [settings] took 22.5ms (rAF=19.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"System Diagnostics & Error Logs\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.5,
+           "nextFrame": 19.1,
+           "paintComplete": 22.5,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2594,
+           "nodesAfter": 2710,
+           "diff": 116,
+           "videosAfter": 2,
+           "imgsAfter": 1,
+           "heapUsedMB": 118.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 2,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 1865
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00140] [00:49:16.480] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 50ms (unknown:main)
+       DATA: {
+         "durationMs": 50,
+         "startTime": 1227646,
+         "attribution": "unknown:main"
+       }
+[00141] [00:49:16.777] [INFO   ] [PLAYER    ] [STATE-TRANSITION:effect] controlsHidden:false->true | locked=false, lastMouseAgo=2504ms, isPlaying=false, keepaliveFlips=13030
+[00142] [00:49:18.287] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Save diagnostics text file to disk") in [settings] took 10.7ms (rAF=3.7ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Save diagnostics text file to disk\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 3.7,
+           "paintComplete": 10.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 3729,
+           "nodesAfter": 3729,
+           "diff": 0,
+           "videosAfter": 2,
+           "imgsAfter": 1,
+           "heapUsedMB": 94.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 2,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "1 -> 1",
+           "filmstrips": "1 -> 1",
+           "albumCacheItems": 1865
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+
+================================================================================
+ END OF ADVANCED DIAGNOSTIC TRACE
+================================================================================

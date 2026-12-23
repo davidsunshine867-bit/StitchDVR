@@ -207,6 +207,8 @@ import {
   Bookmark,
   MapPin,
   Youtube,
+  Database,
+  ChevronRight,
 } from "lucide-react";
 import {
   isWheelFontZoomEnabled,
@@ -556,6 +558,18 @@ export default function App() {
       const next = !prev;
       safeLocalStorage.setItem("stitch_dvr_panel_pinned", next.toString());
       return next;
+    });
+  }, []);
+
+  const [isLeftPanelHidden, setIsLeftPanelHidden] = useState<boolean>(() => {
+    return safeLocalStorage.getItem("stitch_dvr_left_panel_hidden") === "true";
+  });
+
+  const handleToggleLeftPanelHidden = useCallback((next?: boolean) => {
+    setIsLeftPanelHidden((prev) => {
+      const resolved = typeof next === "boolean" ? next : !prev;
+      safeLocalStorage.setItem("stitch_dvr_left_panel_hidden", resolved ? "true" : "false");
+      return resolved;
     });
   }, []);
 
@@ -1400,7 +1414,12 @@ export default function App() {
   );
 
   const [nonStitchedBrowserOpen, setNonStitchedBrowserOpen] = useState<boolean>(false);
+  const suppressAutoNonStitchedBrowserRef = useRef<boolean>(false);
   useEffect(() => {
+    if (suppressAutoNonStitchedBrowserRef.current) {
+      suppressAutoNonStitchedBrowserRef.current = false;
+      return;
+    }
     if (isNonStitchedMode) {
       setNonStitchedBrowserOpen(true);
     } else {
@@ -3454,9 +3473,13 @@ export default function App() {
     logTerminal(`[UNLOAD] Album "${prevName}" unloaded cleanly.`);
   };
 
-  // Direct Playback of an Album's sub-timeline
+  // Direct Playback / Open of an Album's timeline (stays paused on Open Album unless options.autoPlay is true)
   const handleOpenAlbum = async (album: Album, preservePos?: number | null, options?: { autoPlay?: boolean; deferJump?: boolean }): Promise<boolean> => {
     const wasInAlbumsTab = viewMode === "albums";
+    const requestedAutoPlay = Boolean(options?.autoPlay);
+    if (!requestedAutoPlay && !options?.deferJump) {
+      setStartPaused(true);
+    }
     resetBackgroundProcessingPaused();
     setIsBackgroundPaused(false);
     // Clear any prior 500ms drive-access watchdog or error popup
@@ -3756,6 +3779,11 @@ export default function App() {
           setTimeRange({ start: minTime, end: maxTime });
           const focusPos = preservePos !== undefined && preservePos !== null ? preservePos : (activePlayingVideo?.startTime ?? getGlobalFocusTime());
           const shouldAutoPlay = Boolean(options?.autoPlay);
+          const isAlbumNonStitched = cleanAlbum.includeVideos !== false && cleanAlbum.stitch === false;
+          if (!shouldAutoPlay) {
+            suppressAutoNonStitchedBrowserRef.current = false;
+            setNonStitchedBrowserOpen(isAlbumNonStitched);
+          }
           if (!options?.deferJump) {
             if (focusPos !== null && focusPos !== undefined && (activeAlbumIdRef.current === cleanAlbum.id || preservePos !== undefined)) {
               setJumpToTime({
@@ -3765,11 +3793,22 @@ export default function App() {
                 fromSearch: false,
               });
             } else {
-              setJumpToTime(minTime);
+              setJumpToTime({
+                timestamp: minTime,
+                reqId: Date.now() + Math.random(),
+                autoPlay: shouldAutoPlay,
+                fromSearch: false,
+              });
             }
           }
           setForceContinuousPlay(false);
           setStartPaused(!shouldAutoPlay);
+        } else {
+          const isAlbumNonStitched = cleanAlbum.includeVideos !== false && cleanAlbum.stitch === false;
+          if (!Boolean(options?.autoPlay)) {
+            setNonStitchedBrowserOpen(isAlbumNonStitched);
+          }
+          setStartPaused(!Boolean(options?.autoPlay));
         }
         return true;
       } else {
@@ -3889,6 +3928,13 @@ export default function App() {
       setAlbums(prev => prev.map(a => a.id === album.id ? cleanAlbum : a));
     }
     
+    const isAlbumNonStitched = cleanAlbum.includeVideos !== false && cleanAlbum.stitch === false;
+    if (!requestedAutoPlay) {
+      suppressAutoNonStitchedBrowserRef.current = false;
+      setNonStitchedBrowserOpen(isAlbumNonStitched);
+      setStartPaused(true);
+    }
+
     setActiveAlbum(cleanAlbum);
     activeAlbumIdRef.current = cleanAlbum.id;
     setViewMode("player");
@@ -3957,7 +4003,12 @@ export default function App() {
             });
             if (isSameAlbum && currentActiveVid) setActivePlayingVideo(currentActiveVid);
           } else {
-            setJumpToTime(minTime);
+            setJumpToTime({
+              timestamp: minTime,
+              reqId: Date.now() + Math.random(),
+              autoPlay: shouldAutoPlay,
+              fromSearch: false,
+            });
           }
         }
         setForceContinuousPlay(false);
@@ -4631,7 +4682,12 @@ export default function App() {
             fromSearch: false,
           });
         } else {
-          setJumpToTime(minTime);
+          setJumpToTime({
+            timestamp: minTime,
+            reqId: Date.now() + Math.random(),
+            autoPlay: shouldAutoPlay,
+            fromSearch: false,
+          });
         }
         setForceContinuousPlay(false);
         setStartPaused(!shouldAutoPlay);
@@ -4777,6 +4833,7 @@ export default function App() {
         const albumIncludeVideos = album.includeVideos !== undefined ? album.includeVideos : true;
         setIncludePhotos(sample.isPhoto ? true : albumIncludePhotos);
         setIncludeVideos(!sample.isPhoto ? true : albumIncludeVideos);
+        suppressAutoNonStitchedBrowserRef.current = true;
         setActiveAlbum(album);
         activeAlbumIdRef.current = album.id;
         if (!hasOpenTargetAlbum) {
@@ -4818,8 +4875,12 @@ export default function App() {
 
     // Full album load: wait until album scanning & timeline construction complete 100% before jumping!
     setViewMode("player");
+    suppressAutoNonStitchedBrowserRef.current = true;
     const opened = await handleOpenAlbum(album, sample.startTime, { autoPlay: true, deferJump: true });
-    if (!opened) return;
+    if (!opened) {
+      suppressAutoNonStitchedBrowserRef.current = false;
+      return;
+    }
 
     const albumIncludePhotos = album.includePhotos !== undefined ? album.includePhotos : false;
     const albumIncludeVideos = album.includeVideos !== undefined ? album.includeVideos : true;
@@ -4901,9 +4962,15 @@ export default function App() {
       return;
     }
     if (activeAlbumIdRef.current !== album.id || videosRef.current.length === 0) {
-      const opened = await handleOpenAlbum(album);
-      if (!opened) return;
+      suppressAutoNonStitchedBrowserRef.current = true;
+      const opened = await handleOpenAlbum(album, undefined, { autoPlay: true, deferJump: true });
+      if (!opened) {
+        suppressAutoNonStitchedBrowserRef.current = false;
+        return;
+      }
     }
+    suppressAutoNonStitchedBrowserRef.current = true;
+    setNonStitchedBrowserOpen(false);
     setActiveAlbum(album);
     activeAlbumIdRef.current = album.id;
     const albumIncludePhotos =
@@ -8830,6 +8897,17 @@ export default function App() {
       <div className="flex flex-1 min-h-0 overflow-hidden relative">
 
       {!isMobileView && (
+        isLeftPanelHidden ? (
+          <button
+            type="button"
+            onClick={() => handleToggleLeftPanelHidden(false)}
+            className="w-5 shrink-0 h-full bg-zinc-950 border-r border-zinc-800/90 hover:bg-zinc-900 hover:border-zinc-700 transition-colors flex flex-col items-center pt-2.5 cursor-pointer group select-none"
+            title="Show Left Panel"
+            aria-label="Show Left Panel"
+          >
+            <ChevronRight className="w-3.5 h-3.5 text-zinc-500 group-hover:text-zinc-100 transition-colors shrink-0" />
+          </button>
+        ) : (
         <div className="font-group-ui font-group-hover-highlight h-full flex flex-col shrink-0 min-w-0">
           <Profiler id="CalendarSidebar" onRender={onReactProfileRender}>
             <CalendarSidebar
@@ -8837,6 +8915,7 @@ export default function App() {
             activeViewMode={viewMode}
             activeAlbumName={activeAlbum?.name}
             onOpenScanDetails={activeAlbum ? handleOpenScanDetails : undefined}
+            onHidePanel={() => handleToggleLeftPanelHidden(true)}
             searchQuery={searchQuery}
             onSearchQueryChange={handleSearchQueryChange}
             searchScope={searchScope}
@@ -8933,9 +9012,27 @@ export default function App() {
           />
           </Profiler>
         </div>
+        )
       )}
 
       <main className="flex-grow min-w-0 p-3 flex flex-col h-screen overflow-hidden bg-black">
+        {!isMobileView && isLeftPanelHidden && (
+          <div
+            data-font-group="sidebar_album_title"
+            className="mb-1.5 flex items-center gap-2 min-w-0 shrink-0 font-group-hover-highlight"
+          >
+            <Database className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+            <span
+              onClick={activeAlbum ? handleOpenScanDetails : undefined}
+              className={`text-sm font-bold text-zinc-100 truncate ${
+                activeAlbum ? "cursor-pointer hover:text-white" : ""
+              }`}
+              title={activeAlbum ? `Album: ${activeAlbum.name} — Click for scan details` : "No album loaded"}
+            >
+              Album: {activeAlbum?.name || "None Loaded"}
+            </span>
+          </div>
+        )}
         <header className="mb-2 flex items-center justify-between gap-3 shrink-0 flex-wrap relative z-10 font-group-header font-group-hover-highlight">
           <div className="flex items-center flex-wrap gap-2 min-w-0 flex-1 relative z-20">
             {/* View Selectors: Albums, Player, List, Settings */}

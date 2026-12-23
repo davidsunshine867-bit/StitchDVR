@@ -1399,13 +1399,15 @@ export default function UnifiedPlayer({
           }
         }
       }
-      if (wasPlayingRef.current) {
+      if (wasPlayingRef.current && !pendingJumpRef.current && !startPaused) {
         setIsPlaying(true);
         wasPlayingRef.current = false;
         const activeEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
         if (activeEl && activeEl.dataset.videoId === activeVideo?.id) {
           activeEl.play().catch(() => {});
         }
+      } else {
+        wasPlayingRef.current = false;
       }
     }
   }, [isActive]);
@@ -4779,6 +4781,16 @@ export default function UnifiedPlayer({
       processFilmstripQueue();
       pumpVideoThumbQueue();
     }
+    if (!isPlaying || !isActive) return;
+    // Periodically refresh Windows process priority & EcoQoS opt-out so late-spawned WebView2
+    // MediaFoundation/GPU utility child processes never fall back into background throttling.
+    const refreshId = window.setInterval(() => {
+      void syncPlaybackPowerPriorityToTauri(
+        Boolean(isPlaying && isActive),
+        Boolean(isFullscreenPriorityMode),
+      );
+    }, 10000);
+    return () => window.clearInterval(refreshId);
   }, [isPlaying, isActive, isFullscreenPriorityMode, perfSettings.prioritizeFullscreenPlayback]);
 
   // Keep OS screen/media pipeline awake while video is actively playing even when controls/cursor hide
@@ -4915,18 +4927,22 @@ export default function UnifiedPlayer({
     tickState.flips += 1;
     tickState.lastMs = typeof performance !== "undefined" ? performance.now() : Date.now();
     try {
-      const ctx = canvas.getContext("2d", { alpha: false });
+      // Paint an imperceptibly alpha-blended 4x4 GPU-composited rect at viewport center so it intersects
+      // the active <video> quad even on ultrawide monitors (defeating Win10 DComp MPO plane isolation).
+      const ctx = canvas.getContext("2d", { alpha: true });
       if (ctx) {
-        // Alternate genuinely distinct 8-bit RGB values so Chromium/Viz commits a real GPU damage rect
-        ctx.fillStyle = tickState.flip ? "rgb(1,1,1)" : "rgb(3,3,3)";
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = tickState.flip
+          ? "rgba(128,128,128,0.012)"
+          : "rgba(128,128,128,0.02)";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
       }
     } catch {
       // ignore canvas context errors
     }
     canvas.style.transform = tickState.flip
-      ? "translate3d(1px, 1px, 0px)"
-      : "translate3d(0px, 0px, 0px)";
+      ? "translate3d(-50%, -50%, 0px) translate3d(0.5px, 0.5px, 0px)"
+      : "translate3d(-50%, -50%, 0px) translate3d(0px, 0px, 0px)";
   }, []);
 
   // Attach requestVideoFrameCallback tracer on the active video element to verify actual presented compositor frames
@@ -7607,6 +7623,9 @@ export default function UnifiedPlayer({
       }
       lastHandledJumpReqIdRef.current = jumpReqId;
 
+      if (jumpAutoPlay === false) {
+        wasPlayingRef.current = false;
+      }
       pendingJumpRef.current = {
         timestamp: jumpTimestamp,
         videoId: jumpVideoId,
@@ -12439,11 +12458,21 @@ export default function UnifiedPlayer({
             activeStreamProbeRef.current?.videoId === curActiveVideo?.id
               ? activeStreamProbeRef.current.probe
               : null;
+          const isNameOrContainerHevcOr10Bit = Boolean(
+            curActiveVideo?.name &&
+              /x265|h\.?265|hevc|10[-_. ]?bits?|hi10|hdr10|dovi|\.mkv$/i.test(
+                curActiveVideo.name,
+              ),
+          );
           const isHevcOr4kNow = Boolean(
             isVideoPlayingNow &&
               ((activeRawEl?.videoWidth ?? 0) >= 2560 ||
+                (activeRawEl?.videoHeight ?? 0) >= 1440 ||
                 (activeProbe?.codedWidth ?? 0) >= 2560 ||
-                activeProbe?.isHevc),
+                (activeProbe?.codedHeight ?? 0) >= 1440 ||
+                (activeProbe?.bitDepth ?? 0) >= 10 ||
+                activeProbe?.isHevc ||
+                isNameOrContainerHevcOr10Bit),
           );
           ThumbnailPrioritization.isActiveVideoHevcOr4k = isHevcOr4kNow;
 
@@ -12797,7 +12826,10 @@ export default function UnifiedPlayer({
         // to match video frame cadence so Windows DWM/DirectComposition never downclocks into idle overlay throttling.
         const keepaliveIntervalMs =
           (shouldAutoHideControlsRef.current || shouldHideCursorRef.current) &&
-          (ThumbnailPrioritization.isActiveVideoHevcOr4k || isPlaybackPressureActive())
+          (ThumbnailPrioritization.isActiveVideoHevcOr4k ||
+            isPlaybackPressureActive() ||
+            isAnyFullscreenRef.current ||
+            isFullscreenPriorityRef.current)
             ? 32
             : 120;
         if (
@@ -15273,7 +15305,7 @@ export default function UnifiedPlayer({
               </div>
             )}
 
-            {/* Real 4x4 2D Canvas Compositor Keepalive Layer (zIndex: 19) emitting distinct RGB pixel flips so Chromium/Viz commits real GPU damage rects */}
+            {/* Centered alpha-composited 4x4 GPU keepalive intersecting the video quad so Windows DirectComposition cannot isolate 10-bit HEVC/4K into a stalling MPO overlay plane */}
             <canvas
               ref={compositorKeepaliveRef}
               width={4}
@@ -15281,10 +15313,11 @@ export default function UnifiedPlayer({
               aria-hidden="true"
               style={{
                 position: "absolute",
-                top: 0,
-                left: 0,
+                top: "50%",
+                left: "50%",
                 width: "4px",
                 height: "4px",
+                transform: "translate3d(-50%, -50%, 0px)",
                 willChange: "transform",
                 pointerEvents: "none",
                 zIndex: 19,

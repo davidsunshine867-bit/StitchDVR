@@ -870,13 +870,10 @@ fn resolve_effective_webview2_preset(persisted: Option<&str>) -> String {
     "native-dcomp" => "native-dcomp".to_string(),
     "compat-no-dcomp" => "compat-no-dcomp".to_string(),
     _ => {
-      // On Windows 10 (build < 22000), default to native DirectComposition overlays so RTX/144Hz
-      // multi-monitor setups avoid unnecessary full-frame copy overhead; users can A/B toggle back
-      // to compat-no-dcomp in Settings without rebuilding.
-      match detect_windows_build_number() {
-        Some(build) if build < 22000 => "native-dcomp".to_string(),
-        _ => "compat-no-dcomp".to_string(),
-      }
+      // Default Windows 10/11 to compat-no-dcomp so DirectComposition Video Overlays / DCompPresenter
+      // cannot promote 10-bit HEVC/4K streams into an isolated Windows MPO plane that stalls when controls
+      // and cursor auto-hide in fullscreen. Users can still explicitly A/B test native-dcomp in Settings.
+      "compat-no-dcomp".to_string()
     }
   }
 }
@@ -1347,9 +1344,33 @@ fn apply_native_playback_power_state(active: bool, fullscreen: bool) -> Playback
       state_mask: u32,
     }
 
+    #[repr(C)]
+    struct ProcessEntry32W {
+      dw_size: u32,
+      cnt_usage: u32,
+      th32_process_id: u32,
+      th32_default_heap_id: usize,
+      th32_module_id: u32,
+      cnt_threads: u32,
+      th32_parent_process_id: u32,
+      pc_pri_class_base: i32,
+      dw_flags: u32,
+      sz_exe_file: [u16; 260],
+    }
+
     #[link(name = "kernel32")]
     unsafe extern "system" {
       fn GetCurrentProcess() -> *mut std::ffi::c_void;
+      fn GetCurrentProcessId() -> u32;
+      fn OpenProcess(
+        dw_desired_access: u32,
+        b_inherit_handle: i32,
+        dw_process_id: u32,
+      ) -> *mut std::ffi::c_void;
+      fn CloseHandle(h_object: *mut std::ffi::c_void) -> i32;
+      fn CreateToolhelp32Snapshot(dw_flags: u32, th32_process_id: u32) -> *mut std::ffi::c_void;
+      fn Process32FirstW(h_snapshot: *mut std::ffi::c_void, lppe: *mut ProcessEntry32W) -> i32;
+      fn Process32NextW(h_snapshot: *mut std::ffi::c_void, lppe: *mut ProcessEntry32W) -> i32;
       fn SetPriorityClass(h_process: *mut std::ffi::c_void, dw_priority_class: u32) -> i32;
       fn SetProcessInformation(
         h_process: *mut std::ffi::c_void,
@@ -1362,14 +1383,22 @@ fn apply_native_playback_power_state(active: bool, fullscreen: bool) -> Playback
     const PROCESS_POWER_THROTTLING: i32 = 4;
     const PROCESS_POWER_THROTTLING_CURRENT_VERSION: u32 = 1;
     const PROCESS_POWER_THROTTLING_EXECUTION_SPEED: u32 = 0x1;
+    const NORMAL_PRIORITY_CLASS: u32 = 0x0000_0020;
     const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x0000_8000;
+    const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+    const PROCESS_SET_INFORMATION: u32 = 0x0200;
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    let invalid_handle_value = (-1isize) as *mut std::ffi::c_void;
 
-    // Keep host process above normal with EcoQoS disabled without exceeding or starving
-    // WebView2's child GPU/MediaFoundation decoder threads (which run at NORMAL priority).
     let _ = fullscreen;
-    let priority_flag = ABOVE_NORMAL_PRIORITY_CLASS;
+    let host_priority_flag = ABOVE_NORMAL_PRIORITY_CLASS;
+    let child_priority_flag = if active {
+      ABOVE_NORMAL_PRIORITY_CLASS
+    } else {
+      NORMAL_PRIORITY_CLASS
+    };
     let priority_label = if active && fullscreen {
-      "ABOVE_NORMAL_PRIORITY_CLASS (Fullscreen Balanced)".to_string()
+      "ABOVE_NORMAL_PRIORITY_CLASS (Host + WebView2 EcoQoS Off)".to_string()
     } else {
       "ABOVE_NORMAL_PRIORITY_CLASS".to_string()
     };
@@ -1383,13 +1412,78 @@ fn apply_native_playback_power_state(active: bool, fullscreen: bool) -> Playback
 
     let eco_disabled = unsafe {
       let proc_handle = GetCurrentProcess();
-      let _ = SetPriorityClass(proc_handle, priority_flag);
-      SetProcessInformation(
+      let _ = SetPriorityClass(proc_handle, host_priority_flag);
+      let self_ok = SetProcessInformation(
         proc_handle,
         PROCESS_POWER_THROTTLING,
         (&throttling as *const ProcessPowerThrottlingState).cast::<std::ffi::c_void>(),
         std::mem::size_of::<ProcessPowerThrottlingState>() as u32,
-      ) != 0
+      ) != 0;
+
+      // Also opt all descendant WebView2 processes (GPU, Renderer, MediaFoundation utility decoders)
+      // out of Windows Efficiency Mode (EcoQoS) and elevate them during active playback so fullscreen
+      // idle cursor/controls never cause OS background throttling of child decoder processes.
+      let root_pid = GetCurrentProcessId();
+      let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+      if !snap.is_null() && snap != invalid_handle_value {
+        let mut edges: Vec<(u32, u32)> = Vec::new();
+        let mut entry: ProcessEntry32W = std::mem::zeroed();
+        entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
+        if Process32FirstW(snap, &mut entry) != 0 {
+          loop {
+            if entry.th32_process_id != 0 {
+              edges.push((entry.th32_process_id, entry.th32_parent_process_id));
+            }
+            entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
+            if Process32NextW(snap, &mut entry) == 0 {
+              break;
+            }
+          }
+        }
+        CloseHandle(snap);
+
+        let mut descendant_pids: Vec<u32> = Vec::new();
+        let mut frontier: Vec<u32> = vec![root_pid];
+        let mut seen: HashSet<u32> = HashSet::new();
+        seen.insert(root_pid);
+        while let Some(parent_pid) = frontier.pop() {
+          for &(pid, ppid) in &edges {
+            if ppid == parent_pid && seen.insert(pid) {
+              descendant_pids.push(pid);
+              frontier.push(pid);
+              if descendant_pids.len() >= 128 {
+                break;
+              }
+            }
+          }
+          if descendant_pids.len() >= 128 {
+            break;
+          }
+        }
+
+        for child_pid in descendant_pids {
+          let mut child_h = OpenProcess(
+            PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION,
+            0,
+            child_pid,
+          );
+          if child_h.is_null() {
+            child_h = OpenProcess(PROCESS_SET_INFORMATION, 0, child_pid);
+          }
+          if !child_h.is_null() {
+            let _ = SetPriorityClass(child_h, child_priority_flag);
+            let _ = SetProcessInformation(
+              child_h,
+              PROCESS_POWER_THROTTLING,
+              (&throttling as *const ProcessPowerThrottlingState).cast::<std::ffi::c_void>(),
+              std::mem::size_of::<ProcessPowerThrottlingState>() as u32,
+            );
+            CloseHandle(child_h);
+          }
+        }
+      }
+
+      self_ok
     };
 
     ensure_windows_execution_state_thread(active);

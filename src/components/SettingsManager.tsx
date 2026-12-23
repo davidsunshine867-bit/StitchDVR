@@ -8190,7 +8190,7 @@ export default function SettingsManager({
                           WebView2 DirectComposition Preset (Desktop)
                         </span>
                         <span className="text-[11px] text-zinc-400 block mt-0.5 leading-snug">
-                          A/B test hardware video overlays on Windows 10/11 multi-monitor 144Hz setups without rebuilding.
+                          Controls DirectComposition overlay scanout on Windows. Auto defaults to Compat mode to prevent fullscreen x265/MKV MPO overlay lockups.
                         </span>
                       </div>
                       {perfCaps?.webview2PresetEffective && (
@@ -8202,7 +8202,7 @@ export default function SettingsManager({
                     <div className="grid grid-cols-3 gap-1.5">
                       {(
                         [
-                          { id: "win10-auto", label: "Win10 Auto" },
+                          { id: "win10-auto", label: "Auto (Compat)" },
                           { id: "native-dcomp", label: "Native DComp" },
                           { id: "compat-no-dcomp", label: "Compat (Legacy)" },
                         ] as Array<{ id: WebView2CompositorPreset; label: string }>

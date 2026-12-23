@@ -1,4 +1,4 @@
-import { Calendar, HardDrive, Database, Clock, ChevronRight, Search, X, ChevronLeft, Folder, FileText, List, History as HistoryIcon, Layers, HelpCircle, Info, Activity, FolderTree, Sun, Moon, Sunrise, Sunset, Sparkles, SlidersHorizontal, Filter, Star, Plus, Hourglass, Square, Sliders } from 'lucide-react';
+import { Calendar, HardDrive, Database, Clock, ChevronRight, Search, X, ChevronLeft, Folder, FileText, List, History as HistoryIcon, Layers, HelpCircle, Info, Activity, FolderTree, Sun, Moon, Sunrise, Sunset, Sparkles, SlidersHorizontal, Filter, Star, Plus, Hourglass, Square, Sliders, PanelLeftClose } from 'lucide-react';
 import { Album, VideoFile } from '../types';
 import { formatBytes, formatDuration, formatWindowsPath, formatFolderDisplay, getStartOfDay, getEndOfDay, getStartOfWeek, getEndOfWeek, getStartOfMonth, getEndOfMonth, getStartOfYear, getEndOfYear, getGlobalFocusTime, safeLocalStorage, DaypartFilter, isHourMatchingDaypart, isVideoMatchingDaypart, getDaypartMeta } from '../utils';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
@@ -57,6 +57,7 @@ interface CalendarSidebarProps {
   onRemoveFolder?: (key: string) => void;
   activeAlbumName?: string;
   onOpenScanDetails?: () => void;
+  onHidePanel?: () => void;
   searchQuery?: string;
   onSearchQueryChange?: (query: string) => void;
   searchScope?: SearchScope;
@@ -104,6 +105,7 @@ export default function CalendarSidebar({
   onRemoveFolder,
   activeAlbumName,
   onOpenScanDetails,
+  onHidePanel,
   searchQuery = "",
   onSearchQueryChange,
   searchScope,
@@ -1266,12 +1268,23 @@ export default function CalendarSidebar({
       <div className="flex flex-col flex-1 min-h-0 min-w-0 overflow-hidden">
       
       {/* Header */}
-      <div data-font-group="app_title" className="px-3.5 py-2.5 border-b border-zinc-800 flex items-center justify-between shrink-0 bg-zinc-950 font-group-hover-highlight min-w-0">
+      <div data-font-group="app_title" className="px-3.5 py-2.5 border-b border-zinc-800 flex items-center justify-between gap-2 shrink-0 bg-zinc-950 font-group-hover-highlight min-w-0">
         <div className="flex items-center gap-2 min-w-0">
           <h1 className="text-xl font-bold tracking-tight text-white flex items-center gap-2 truncate">
             Stitch DVR Player
           </h1>
         </div>
+        {onHidePanel && (
+          <button
+            type="button"
+            onClick={onHidePanel}
+            className="p-1.5 rounded-md text-zinc-400 hover:text-white hover:bg-zinc-800/80 transition-colors cursor-pointer shrink-0 active:scale-95"
+            title="Hide Left Panel"
+            aria-label="Hide Left Panel"
+          >
+            <PanelLeftClose className="w-4 h-4" />
+          </button>
+        )}
       </div>
 
       {/* Album Row with Storage, Footage, and Items stats on the same row */}
