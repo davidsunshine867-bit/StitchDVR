@@ -40,6 +40,14 @@ export interface OfflineMapLayerOptions {
   showGrid: boolean;
 }
 
+export interface OfflineMapBounds {
+  minLat: number;
+  maxLat: number;
+  minLng: number;
+  maxLng: number;
+  zoom: number;
+}
+
 interface OfflineVectorMapCanvasProps {
   theme: OfflineMapTheme;
   layerOptions: OfflineMapLayerOptions;
@@ -49,6 +57,7 @@ interface OfflineVectorMapCanvasProps {
   cameraTarget?: OfflineMapCameraTarget | null;
   fitTarget?: OfflineMapFitTarget | null;
   onBundleStatusChange?: (bundle: OfflineMapBundle) => void;
+  onBoundsChange?: (bounds: OfflineMapBounds) => void;
   renderSelectedPopup?: (screenPos: { x: number; y: number; width: number; height: number }) => React.ReactNode;
 }
 
@@ -359,8 +368,18 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   cameraTarget,
   fitTarget,
   onBundleStatusChange,
+  onBoundsChange,
   renderSelectedPopup,
 }) => {
+  const onBoundsChangeRef = useRef(onBoundsChange);
+  onBoundsChangeRef.current = onBoundsChange;
+  const boundsEmitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastBoundsKeyRef = useRef<string>("");
+  useEffect(() => {
+    return () => {
+      if (boundsEmitTimerRef.current) clearTimeout(boundsEmitTimerRef.current);
+    };
+  }, []);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -477,6 +496,28 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
 
     const minVisLat = mercYToLat(viewBotMy);
     const maxVisLat = mercYToLat(viewTopMy);
+    const spanMx = viewRightMx - viewLeftMx;
+    const minVisLng = spanMx >= 1 ? -180 : viewLeftMx * 360 - 180;
+    const maxVisLng = spanMx >= 1 ? 180 : viewRightMx * 360 - 180;
+
+    if (onBoundsChangeRef.current) {
+      const bKey = `${minVisLat.toFixed(3)},${maxVisLat.toFixed(3)},${minVisLng.toFixed(3)},${maxVisLng.toFixed(3)},${cam.zoom.toFixed(2)}`;
+      if (bKey !== lastBoundsKeyRef.current) {
+        lastBoundsKeyRef.current = bKey;
+        if (boundsEmitTimerRef.current) clearTimeout(boundsEmitTimerRef.current);
+        const snap: OfflineMapBounds = {
+          minLat: minVisLat,
+          maxLat: maxVisLat,
+          minLng: minVisLng,
+          maxLng: maxVisLng,
+          zoom: cam.zoom,
+        };
+        boundsEmitTimerRef.current = setTimeout(() => {
+          boundsEmitTimerRef.current = null;
+          onBoundsChangeRef.current?.(snap);
+        }, 180);
+      }
+    }
 
     // Wrapped world offsets (-1, 0, +1) visible inside viewport
     const startWrap = Math.floor(viewLeftMx);

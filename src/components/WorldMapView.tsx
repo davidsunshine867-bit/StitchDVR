@@ -13,13 +13,23 @@ import {
   SlidersHorizontal,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
   Globe,
   Compass,
   PanelLeftClose,
   PanelLeftOpen,
   X,
+  Film,
+  List as ListIcon,
+  LayoutGrid,
+  FolderOpen,
+  HelpCircle,
+  Hourglass,
+  Layers,
+  Crosshair,
 } from "lucide-react";
-import { VideoFile } from "../types";
+import { Album, VideoFile, isYouTubeAlbum } from "../types";
 import {
   CalculatedGpsMatch,
   CalculatedGpsSettings,
@@ -37,7 +47,40 @@ import {
   getCachedMediaDetails,
   getEffectiveGpsCoords,
 } from "../mediaDetailsCache";
-import { isPhoto, thumbnailCache, safeLocalStorage } from "../utils";
+import {
+  ALBUM_GPS_PROGRESS_EVENT,
+  ensureAlbumGpsItemsLoaded,
+  getActiveGpsScanAlbumId,
+  getAlbumGpsRecord,
+  getAlbumGpsSummary,
+  getAnyCachedGpsCoordsForVideo,
+  getGpsFileKey,
+  startBackgroundGpsScanner,
+} from "../gpsIndexStore";
+import { loadAlbumMediaCache, rehydrateCachedVideos } from "../albumMediaCache";
+import {
+  isPhoto,
+  thumbnailCache,
+  filmstripCache,
+  generateFilmstrip,
+  createPlayableMediaUrl,
+  revokePlayableMediaUrl,
+  doesMediaMatchAlbumEntry,
+  safeLocalStorage,
+  formatDuration,
+  isBackgroundProcessingPaused,
+} from "../utils";
+import { isVideoMatchingSearch } from "../searchUtils";
+import {
+  AgeSearchConfig,
+  evaluateAgeSearchForTimestamp,
+  getAgeSearchConfig,
+  getStoredAgeClockSubjects,
+  saveAgeSearchConfig,
+} from "../ageSearchUtils";
+import SearchHelpModal from "./SearchHelpModal";
+import { AgeSearchModal } from "./AgeSearchModal";
+import { MapMediaPopupModal } from "./MapMediaPopupModal";
 import {
   OfflineCity,
   OfflineMapBundle,
@@ -45,6 +88,7 @@ import {
   searchOfflineCities,
 } from "../map/offlineMapData";
 import OfflineVectorMapCanvas, {
+  OfflineMapBounds,
   OfflineMapCameraTarget,
   OfflineMapFitTarget,
   OfflineMapLayerOptions,
@@ -61,6 +105,7 @@ export interface PlottedMediaPoint {
   locationLabel: string;
   folderPath: string;
   timestampMs: number;
+  albumIds: string[];
   calcMatch?: CalculatedGpsMatch;
 }
 
@@ -74,17 +119,22 @@ interface MarkerClusterGroup {
 
 interface WorldMapViewProps {
   videos: VideoFile[];
+  albums?: Album[];
+  albumVideosCache?: Record<string, VideoFile[]>;
   calculatedGpsSettings: CalculatedGpsSettings;
   focusedVideoId?: string | null;
   focusedCoords?: GpsCoordinates | null;
   focusRequestId?: number;
   onOpenInPlayer: (video: VideoFile) => void;
+  onOpenInAlbum?: (album: Album, video: VideoFile, startOffsetSec?: number) => void;
   onOpenCalculatedGpsSettings?: () => void;
   activeAlbumName?: string | null;
 }
 
 const THEME_STORAGE_KEY = "stitch_dvr_offline_map_theme";
 const LAYERS_STORAGE_KEY = "stitch_dvr_offline_map_layers";
+const MAP_SHOW_FILMSTRIP_KEY = "stitch_dvr_map_show_filmstrip";
+const MAP_LIST_VIEW_MODE_KEY = "stitch_dvr_map_list_view_mode";
 
 function loadSavedTheme(): OfflineMapTheme {
   const raw = safeLocalStorage.getItem(THEME_STORAGE_KEY);
@@ -110,21 +160,314 @@ function loadSavedLayers(): OfflineMapLayerOptions {
   return { showRoads: true, showUrban: true, showLabels: true, showGrid: true };
 }
 
+function haversineKmFast(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLng = ((lng2 - lng1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLng / 2) *
+      Math.sin(dLng / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function isPointInBounds(coords: GpsCoordinates, bounds: OfflineMapBounds): boolean {
+  if (coords.lat < bounds.minLat || coords.lat > bounds.maxLat) return false;
+  if (bounds.maxLng - bounds.minLng >= 360) return true;
+  if (bounds.minLng >= -180 && bounds.maxLng <= 180) {
+    return coords.lng >= bounds.minLng && coords.lng <= bounds.maxLng;
+  }
+  // Handle antimeridian wrap
+  const shifted =
+    coords.lng < bounds.minLng
+      ? coords.lng + 360
+      : coords.lng > bounds.maxLng
+        ? coords.lng - 360
+        : coords.lng;
+  return shifted >= bounds.minLng && shifted <= bounds.maxLng;
+}
+
+// ============================================================================
+// Lazy Filmstrip Strip Component for Map Area Media List
+// Clicking the filmstrip opens the local pop-up viewer and plays the video!
+// ============================================================================
+const pendingMapFilmstrips = new Set<string>();
+
+interface MapItemFilmstripProps {
+  video: VideoFile;
+  isPhotoItem: boolean;
+  onPlayOffset: (offsetSec: number) => void;
+}
+
+const MapItemFilmstrip: React.FC<MapItemFilmstripProps> = ({
+  video,
+  isPhotoItem,
+  onPlayOffset,
+}) => {
+  const ref = useRef<HTMLDivElement>(null);
+  const [inView, setInView] = useState(false);
+  const [stripUrl, setStripUrl] = useState<string>(() => {
+    if (isPhotoItem) return thumbnailCache.get(video.id) || "";
+    return filmstripCache.get(video.id) || "";
+  });
+  const [hoverFrac, setHoverFrac] = useState<number | null>(null);
+  const blobUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setInView(true);
+        }
+      },
+      { rootMargin: "200px" },
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const cached = isPhotoItem ? thumbnailCache.get(video.id) : filmstripCache.get(video.id);
+    if (cached) {
+      setStripUrl(cached);
+      return;
+    }
+    if (!inView || !video.file) return;
+
+    if (isPhotoItem) {
+      const url = createPlayableMediaUrl(video.file);
+      if (url) {
+        if (url.startsWith("blob:")) blobUrlRef.current = url;
+        setStripUrl(url);
+      }
+      return () => {
+        if (blobUrlRef.current) {
+          revokePlayableMediaUrl(blobUrlRef.current);
+          blobUrlRef.current = null;
+        }
+      };
+    }
+
+    if (isBackgroundProcessingPaused() || pendingMapFilmstrips.has(video.id)) return;
+    let active = true;
+    pendingMapFilmstrips.add(video.id);
+    void generateFilmstrip(video.file, 6, video.startTime || 0, undefined, undefined, false)
+      .then((url) => {
+        if (url) {
+          filmstripCache.set(video.id, url);
+          if (active) setStripUrl(url);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        pendingMapFilmstrips.delete(video.id);
+      });
+    return () => {
+      active = false;
+    };
+  }, [inView, video.id, video.file, video.startTime, isPhotoItem]);
+
+  return (
+    <div
+      ref={ref}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (isPhotoItem || !video.duration) {
+          onPlayOffset(0);
+          return;
+        }
+        const rect = e.currentTarget.getBoundingClientRect();
+        const frac = Math.max(0, Math.min(0.99, (e.clientX - rect.left) / Math.max(1, rect.width)));
+        onPlayOffset(video.duration * frac);
+      }}
+      onMouseMove={(e) => {
+        if (isPhotoItem) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        setHoverFrac(Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width))));
+      }}
+      onMouseLeave={() => setHoverFrac(null)}
+      title={
+        isPhotoItem
+          ? "Click to open photo in popup viewer"
+          : "Click filmstrip to play video in popup viewer at this timestamp"
+      }
+      className="relative mt-1.5 h-10 w-full rounded-md overflow-hidden bg-zinc-900 border border-zinc-800/90 hover:border-blue-500/60 cursor-pointer group/strip"
+    >
+      {stripUrl ? (
+        <img
+          src={stripUrl}
+          alt={video.name}
+          loading="lazy"
+          decoding="async"
+          className="w-full h-full object-cover opacity-90 group-hover/strip:opacity-100 transition-opacity"
+        />
+      ) : (
+        <div className="w-full h-full flex items-center justify-center gap-1 text-[9.5px] text-zinc-500 font-mono">
+          <Film className="w-3 h-3 opacity-60" />
+          <span>{isPhotoItem ? "Preview..." : "Filmstrip..."}</span>
+        </div>
+      )}
+      {!isPhotoItem && hoverFrac !== null && (
+        <>
+          <div
+            className="absolute top-0 bottom-0 w-0.5 bg-blue-400 pointer-events-none"
+            style={{ left: `${hoverFrac * 100}%` }}
+          />
+          {video.duration > 0 && (
+            <span className="absolute bottom-0.5 right-1 bg-black/85 text-blue-200 text-[9px] font-mono px-1 rounded pointer-events-none">
+              {formatDuration(video.duration * hoverFrac)}
+            </span>
+          )}
+        </>
+      )}
+      <div className="absolute inset-0 bg-black/0 group-hover/strip:bg-black/20 flex items-center justify-center transition-colors pointer-events-none">
+        <Play className="w-3.5 h-3.5 text-white opacity-0 group-hover/strip:opacity-90 drop-shadow" />
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
+// Reusable Open in Album Button with Multi-Album Dropdown
+// ============================================================================
+interface OpenInAlbumButtonProps {
+  matchingAlbums: Album[];
+  onPickAlbum: (album: Album) => void;
+  compact?: boolean;
+}
+
+const OpenInAlbumButton: React.FC<OpenInAlbumButtonProps> = ({
+  matchingAlbums,
+  onPickAlbum,
+  compact = false,
+}) => {
+  const [open, setOpen] = useState(false);
+
+  if (matchingAlbums.length === 0) return null;
+
+  return (
+    <div className="relative" onClick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        onClick={() => {
+          if (matchingAlbums.length === 1) {
+            onPickAlbum(matchingAlbums[0]);
+          } else {
+            setOpen((o) => !o);
+          }
+        }}
+        className={`inline-flex items-center justify-center gap-1 rounded-md bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-200 font-medium cursor-pointer transition-colors ${
+          compact ? "px-2 py-1 text-[10px]" : "px-2.5 py-1.5 text-[11px]"
+        }`}
+        title={
+          matchingAlbums.length > 1
+            ? `In ${matchingAlbums.length} albums — click to choose`
+            : `Open in album: ${matchingAlbums[0].name}`
+        }
+      >
+        <FolderOpen className={compact ? "w-2.5 h-2.5" : "w-3 h-3"} />
+        <span>
+          {compact
+            ? matchingAlbums.length > 1
+              ? `Album (${matchingAlbums.length})`
+              : "Open in Album"
+            : matchingAlbums.length > 1
+              ? `Open in Album (${matchingAlbums.length})`
+              : "Open in Album"}
+        </span>
+        {matchingAlbums.length > 1 && (
+          <ChevronDown className={compact ? "w-2.5 h-2.5" : "w-3 h-3"} />
+        )}
+      </button>
+
+      {open && matchingAlbums.length > 1 && (
+        <div
+          className="absolute right-0 bottom-full mb-1 w-52 bg-zinc-950 border border-zinc-700 rounded-lg shadow-2xl overflow-hidden z-50"
+          onMouseLeave={() => setOpen(false)}
+        >
+          <div className="px-2.5 py-1 text-[9.5px] font-mono uppercase tracking-wider text-zinc-400 border-b border-zinc-800">
+            Select Album
+          </div>
+          <div className="max-h-40 overflow-y-auto divide-y divide-zinc-800/70">
+            {matchingAlbums.map((alb) => (
+              <button
+                key={alb.id}
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  onPickAlbum(alb);
+                }}
+                className="w-full text-left px-2.5 py-1.5 text-[11px] text-zinc-100 hover:bg-emerald-600/20 hover:text-emerald-200 flex items-center gap-1.5 cursor-pointer"
+              >
+                <FolderOpen className="w-3 h-3 text-emerald-400 shrink-0" />
+                <span className="truncate">{alb.name}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// ============================================================================
+// Main WorldMapView
+// ============================================================================
 const WorldMapView: React.FC<WorldMapViewProps> = ({
   videos,
+  albums = [],
+  albumVideosCache,
   calculatedGpsSettings,
   focusedVideoId,
   focusedCoords,
   focusRequestId = 0,
   onOpenInPlayer,
+  onOpenInAlbum,
   onOpenCalculatedGpsSettings,
   activeAlbumName,
 }) => {
   const [detailsTick, setDetailsTick] = useState(0);
+  const [gpsTick, setGpsTick] = useState(0);
   const [citiesVersion, setCitiesVersion] = useState(0);
+
+  // Filters
   const [sourceFilter, setSourceFilter] = useState<"all" | "real" | "calculated">("all");
   const [mediaFilter, setMediaFilter] = useState<"all" | "video" | "photo">("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [cityQuery, setCityQuery] = useState("");
+  const [filterToViewport, setFilterToViewport] = useState(false);
+  const [currentBounds, setCurrentBounds] = useState<OfflineMapBounds | null>(null);
+
+  // Album Filter (null = ALL albums shown by default)
+  const [selectedAlbumIds, setSelectedAlbumIds] = useState<Set<string> | null>(null);
+  const [albumsDrawerOpen, setAlbumsDrawerOpen] = useState(false);
+
+  // Search Help & Age Search
+  const [showSearchHelp, setShowSearchHelp] = useState(false);
+  const [showAgeSearch, setShowAgeSearch] = useState(false);
+  const [ageSearchConfig, setAgeSearchConfig] = useState<AgeSearchConfig>(() =>
+    getAgeSearchConfig(),
+  );
+  const ageSubjects = useMemo(() => {
+    void showAgeSearch;
+    return getStoredAgeClockSubjects();
+  }, [showAgeSearch]);
+
+  // Left List View Options: Filmstrip & List/Thumbnail toggle
+  const [showFilmstrip, setShowFilmstrip] = useState<boolean>(() => {
+    return safeLocalStorage.getItem(MAP_SHOW_FILMSTRIP_KEY) === "true";
+  });
+  const [listViewMode, setListViewMode] = useState<"list" | "thumbnail">(() => {
+    return safeLocalStorage.getItem(MAP_LIST_VIEW_MODE_KEY) === "thumbnail"
+      ? "thumbnail"
+      : "list";
+  });
+
+  // Map appearance & UI state
   const [mapTheme, setMapTheme] = useState<OfflineMapTheme>(loadSavedTheme);
   const [layerOptions, setLayerOptions] = useState<OfflineMapLayerOptions>(loadSavedLayers);
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -134,15 +477,54 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const [cameraTarget, setCameraTarget] = useState<OfflineMapCameraTarget | null>(null);
   const [fitTarget, setFitTarget] = useState<OfflineMapFitTarget | null>(null);
   const [cityCount, setCityCount] = useState(0);
+  const [popupTarget, setPopupTarget] = useState<{
+    point: PlottedMediaPoint;
+    offsetSec: number;
+  } | null>(null);
+
+  // All albums media hydrated from RAM cache + permanent IndexedDB album cache
+  const [hydratedAlbumVideos, setHydratedAlbumVideos] = useState<Record<string, VideoFile[]>>({});
   const cameraSeqRef = useRef(0);
   const fitSeqRef = useRef(0);
+  const albumsRef = useRef(albums);
+  albumsRef.current = albums;
+  const cacheRef = useRef(albumVideosCache);
+  cacheRef.current = albumVideosCache;
+  const hydratedRef = useRef(hydratedAlbumVideos);
+  hydratedRef.current = hydratedAlbumVideos;
 
+  const localAlbums = useMemo(
+    () => albums.filter((a) => !isYouTubeAlbum(a)),
+    [albums],
+  );
+
+  // Persist view prefs
+  useEffect(() => {
+    safeLocalStorage.setItem(THEME_STORAGE_KEY, mapTheme);
+  }, [mapTheme]);
+  useEffect(() => {
+    safeLocalStorage.setItem(LAYERS_STORAGE_KEY, JSON.stringify(layerOptions));
+  }, [layerOptions]);
+  useEffect(() => {
+    safeLocalStorage.setItem(MAP_SHOW_FILMSTRIP_KEY, String(showFilmstrip));
+  }, [showFilmstrip]);
+  useEffect(() => {
+    safeLocalStorage.setItem(MAP_LIST_VIEW_MODE_KEY, listViewMode);
+  }, [listViewMode]);
+
+  // Listen to GPS & details updates
   useEffect(() => {
     const onDetails = () => setDetailsTick((t) => t + 1);
+    const onGps = () => setGpsTick((t) => t + 1);
     window.addEventListener(MEDIA_DETAILS_UPDATED_EVENT, onDetails);
-    return () => window.removeEventListener(MEDIA_DETAILS_UPDATED_EVENT, onDetails);
+    window.addEventListener(ALBUM_GPS_PROGRESS_EVENT, onGps);
+    return () => {
+      window.removeEventListener(MEDIA_DETAILS_UPDATED_EVENT, onDetails);
+      window.removeEventListener(ALBUM_GPS_PROGRESS_EVENT, onGps);
+    };
   }, []);
 
+  // Ensure offline city database is loaded
   useEffect(() => {
     let active = true;
     ensureOfflineCitiesLoaded().then((list) => {
@@ -156,13 +538,42 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     };
   }, []);
 
+  // Hydrate ALL local albums' media & GPS records from permanent IndexedDB caches
   useEffect(() => {
-    safeLocalStorage.setItem(THEME_STORAGE_KEY, mapTheme);
-  }, [mapTheme]);
-
-  useEffect(() => {
-    safeLocalStorage.setItem(LAYERS_STORAGE_KEY, JSON.stringify(layerOptions));
-  }, [layerOptions]);
+    if (localAlbums.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      const additions: Record<string, VideoFile[]> = {};
+      for (const alb of localAlbums) {
+        if (cancelled) return;
+        await ensureAlbumGpsItemsLoaded(alb.id);
+        const ram = cacheRef.current?.[alb.id];
+        if (ram && ram.length > 0) {
+          additions[alb.id] = ram;
+          continue;
+        }
+        const rec = await loadAlbumMediaCache(alb.id);
+        if (rec && rec.entries.length > 0) {
+          additions[alb.id] = rehydrateCachedVideos(rec.entries);
+        }
+      }
+      if (!cancelled) {
+        setHydratedAlbumVideos((prev) => ({ ...prev, ...additions }));
+        setGpsTick((t) => t + 1);
+        startBackgroundGpsScanner(
+          () => albumsRef.current,
+          (alb) => {
+            const ram = cacheRef.current?.[alb.id];
+            if (ram && ram.length > 0) return ram;
+            return hydratedRef.current[alb.id] || [];
+          },
+        );
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [localAlbums]);
 
   const handleBundleStatus = useCallback((bundle: OfflineMapBundle) => {
     if (bundle.cities.length > 0) {
@@ -176,21 +587,126 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     }
   }, []);
 
-  // Build real + calculated GPS plotted points (recomputes once offline 7,342-city DB loads)
-  const { allPoints, realCount, calcCount, missingCount } = useMemo(() => {
+  // Helper: map any video to all matching albums
+  const resolveMatchingAlbums = useCallback(
+    (pt: PlottedMediaPoint): Album[] => {
+      if (localAlbums.length === 0) return [];
+      const byId = new Set<string>(pt.albumIds);
+      for (const alb of localAlbums) {
+        if (byId.has(alb.id)) continue;
+        if (alb.directories?.some((dir) => doesMediaMatchAlbumEntry(pt.video, dir))) {
+          byId.add(alb.id);
+        }
+      }
+      return localAlbums.filter((a) => byId.has(a.id));
+    },
+    [localAlbums],
+  );
+
+  // Merge all albums' media into a deduplicated pool while respecting selectedAlbumIds
+  const activePool = useMemo(() => {
+    const byKey = new Map<string, { video: VideoFile; albumIds: Set<string> }>();
+    const addVideo = (v: VideoFile, albumId?: string) => {
+      const key = getGpsFileKey(v);
+      const existing = byKey.get(key);
+      if (existing) {
+        if (albumId) existing.albumIds.add(albumId);
+        if (!existing.video.gps && v.gps) existing.video.gps = v.gps;
+      } else {
+        const set = new Set<string>();
+        if (albumId) set.add(albumId);
+        byKey.set(key, { video: v, albumIds: set });
+      }
+    };
+
+    if (localAlbums.length > 0) {
+      const allowedAlbums =
+        selectedAlbumIds === null
+          ? localAlbums
+          : localAlbums.filter((a) => selectedAlbumIds.has(a.id));
+
+      for (const alb of allowedAlbums) {
+        const list =
+          (albumVideosCache?.[alb.id]?.length ? albumVideosCache[alb.id] : undefined) ||
+          hydratedAlbumVideos[alb.id] ||
+          [];
+        for (let i = 0; i < list.length; i++) {
+          addVideo(list[i], alb.id);
+        }
+      }
+
+      // Also include currently loaded `videos` if they belong to an allowed album (or no albums match)
+      for (let i = 0; i < videos.length; i++) {
+        const v = videos[i];
+        const matchingIds: string[] = [];
+        for (const alb of localAlbums) {
+          if (alb.directories?.some((dir) => doesMediaMatchAlbumEntry(v, dir))) {
+            matchingIds.push(alb.id);
+          }
+        }
+        if (selectedAlbumIds === null) {
+          if (matchingIds.length > 0) {
+            matchingIds.forEach((aid) => addVideo(v, aid));
+          } else {
+            addVideo(v);
+          }
+        } else {
+          matchingIds
+            .filter((aid) => selectedAlbumIds.has(aid))
+            .forEach((aid) => addVideo(v, aid));
+        }
+      }
+    } else {
+      for (let i = 0; i < videos.length; i++) {
+        addVideo(videos[i]);
+      }
+    }
+
+    return Array.from(byKey.values()).map((entry) => ({
+      video: entry.video,
+      albumIds: Array.from(entry.albumIds),
+    }));
+  }, [localAlbums, selectedAlbumIds, albumVideosCache, hydratedAlbumVideos, videos]);
+
+  // Build real + calculated GPS plotted points
+  const { allPoints, realCount, calcCount, missingCount, totalGpsSummary } = useMemo(() => {
     void detailsTick;
+    void gpsTick;
     void citiesVersion;
+
     const realPoints: PlottedMediaPoint[] = [];
     const realMap: Record<string, GpsCoordinates | null> = {};
+    const poolVideos: VideoFile[] = [];
 
-    for (const v of videos) {
+    for (const item of activePool) {
+      const v = item.video;
+      poolVideos.push(v);
       const det = getCachedMediaDetails(v);
-      const coords = getEffectiveGpsCoords(v, det);
+      let coords = getEffectiveGpsCoords(v, det);
+      let storedLoc: string | undefined;
+      if (!coords) {
+        for (const aid of item.albumIds) {
+          const rec = getAlbumGpsRecord(aid, v);
+          if (rec && rec.s === "real" && typeof rec.lat === "number" && typeof rec.lng === "number") {
+            coords = { lat: rec.lat, lng: rec.lng };
+            storedLoc = rec.loc;
+            break;
+          }
+        }
+      }
+      if (!coords) {
+        const shared = getAnyCachedGpsCoordsForVideo(v);
+        if (shared) {
+          coords = shared.coords;
+          storedLoc = shared.loc;
+        }
+      }
+
       realMap[v.id] = coords;
       if (coords) {
         const geo = reverseGeocodeCoords(coords);
         const locationLabel =
-          (geo.isOcean ? geo.label : v.locationName?.trim() || geo.label) ||
+          (geo.isOcean ? geo.label : v.locationName?.trim() || storedLoc || geo.label) ||
           formatGpsForGoogleMaps(coords) ||
           "";
         realPoints.push({
@@ -202,6 +718,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           locationLabel,
           folderPath: getItemFolderPath(v),
           timestampMs: v.startTime > 0 ? v.startTime : v.lastModified || 0,
+          albumIds: item.albumIds,
         });
       }
     }
@@ -209,11 +726,12 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     const calcPoints: PlottedMediaPoint[] = [];
     if (calculatedGpsSettings.enabled && realPoints.length > 0) {
       const calcLookup = computeCalculatedGpsLookup(
-        videos,
+        poolVideos,
         calculatedGpsSettings,
-        (item) => realMap[item.id] || null,
+        (it) => realMap[it.id] || null,
       );
-      for (const v of videos) {
+      for (const item of activePool) {
+        const v = item.video;
         if (realMap[v.id]) continue;
         const match = calcLookup[v.id];
         if (!match) continue;
@@ -226,6 +744,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           locationLabel: match.locationLabel,
           folderPath: getItemFolderPath(v),
           timestampMs: v.startTime > 0 ? v.startTime : v.lastModified || 0,
+          albumIds: item.albumIds,
           calcMatch: match,
         });
       }
@@ -234,37 +753,101 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     const combined = [...realPoints, ...calcPoints].sort(
       (a, b) => a.timestampMs - b.timestampMs,
     );
+
+    // Total GPS processing status across the ENTIRE library
+    let libTotal = 0;
+    let libChecked = 0;
+    let libReal = 0;
+    let libNa = 0;
+    for (const alb of localAlbums) {
+      const sum = getAlbumGpsSummary(alb.id);
+      const t = Math.max(alb.scanStats?.totalFiles ?? 0, sum.total, sum.checked);
+      libTotal += t;
+      libChecked += Math.min(sum.checked, t);
+      libReal += sum.realCount;
+      libNa += sum.naCount;
+    }
+
     return {
       allPoints: combined,
       realCount: realPoints.length,
       calcCount: calcPoints.length,
-      missingCount: Math.max(0, videos.length - combined.length),
+      missingCount: Math.max(0, activePool.length - combined.length),
+      totalGpsSummary: {
+        total: libTotal,
+        checked: libChecked,
+        realCount: libReal,
+        naCount: libNa,
+        isScanning: Boolean(getActiveGpsScanAlbumId()),
+      },
     };
-  }, [videos, calculatedGpsSettings, detailsTick, citiesVersion]);
+  }, [activePool, localAlbums, calculatedGpsSettings, detailsTick, gpsTick, citiesVersion]);
 
-  // Apply user filters
+  const isAgeSearchActive = ageSearchConfig.enabled && ageSearchConfig.ranges.length > 0;
+
+  // Powerful Windows Explorer + folder + file + Age search filtering
   const filteredPoints = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = searchQuery.trim();
+    const qLow = q.toLowerCase();
     return allPoints.filter((pt) => {
       if (sourceFilter === "real" && pt.isCalculated) return false;
       if (sourceFilter === "calculated" && !pt.isCalculated) return false;
       if (mediaFilter === "video" && pt.isPhotoItem) return false;
       if (mediaFilter === "photo" && !pt.isPhotoItem) return false;
+
+      if (isAgeSearchActive && ageSubjects.length > 0) {
+        const ageRes = evaluateAgeSearchForTimestamp(
+          pt.timestampMs || pt.video.startTime,
+          ageSubjects,
+          ageSearchConfig,
+          pt.video.duration || 0,
+        );
+        if (!ageRes.isMatch) return false;
+      }
+
       if (q) {
-        const hay = `${pt.video.name} ${pt.locationLabel} ${pt.folderPath} ${pt.geo.oceanName || ""} ${pt.geo.nearestCity || ""} ${pt.calcMatch?.sourceVideoName || ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+        const searchRes = isVideoMatchingSearch(pt.video, q, {
+          includeFolders: true,
+          includeFiles: true,
+        });
+        if (!searchRes.matches) {
+          // Also allow simple location/city text match when no Explorer operator prefix is used
+          const hasOperator = /[:*?"()|]|(\bAND\b|\bOR\b|\bNOT\b)/i.test(q);
+          if (hasOperator) return false;
+          const locHay =
+            `${pt.locationLabel} ${pt.folderPath} ${pt.geo.oceanName || ""} ${pt.geo.nearestCity || ""}`.toLowerCase();
+          if (!locHay.includes(qLow)) return false;
+        }
       }
       return true;
     });
-  }, [allPoints, sourceFilter, mediaFilter, searchQuery]);
+  }, [allPoints, sourceFilter, mediaFilter, searchQuery, isAgeSearchActive, ageSearchConfig, ageSubjects]);
 
-  // Instant offline city search matches for jumping anywhere in the world
-  const cityMatches = useMemo<OfflineCity[]>(() => {
+  // Points shown in the left list (optionally restricted to current visible map viewport!)
+  const listPoints = useMemo(() => {
+    if (!filterToViewport || !currentBounds) return filteredPoints;
+    return filteredPoints.filter((pt) => isPointInBounds(pt.coords, currentBounds));
+  }, [filteredPoints, filterToViewport, currentBounds]);
+
+  // Dedicated offline city search results (with nearby media count!)
+  const cityMatches = useMemo<Array<{ city: OfflineCity; nearbyCount: number }>>(() => {
     void citiesVersion;
-    const q = searchQuery.trim();
+    const q = cityQuery.trim();
     if (q.length < 2) return [];
-    return searchOfflineCities(q, 6);
-  }, [searchQuery, citiesVersion]);
+    const found = searchOfflineCities(q, 8);
+    return found.map((city) => {
+      let nearbyCount = 0;
+      for (let i = 0; i < filteredPoints.length; i++) {
+        const pt = filteredPoints[i];
+        if (Math.abs(pt.coords.lat - city.lat) <= 0.7 && Math.abs(pt.coords.lng - city.lng) <= 1.0) {
+          if (haversineKmFast(city.lat, city.lng, pt.coords.lat, pt.coords.lng) <= 65) {
+            nearbyCount++;
+          }
+        }
+      }
+      return { city, nearbyCount };
+    });
+  }, [cityQuery, citiesVersion, filteredPoints]);
 
   // Group identical/near-identical coords (~1m) so pins never hide each other
   const clusters = useMemo<MarkerClusterGroup[]>(() => {
@@ -326,6 +909,27 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     setFitTarget({ points: clusters.map((c) => c.coords), seq: fitSeqRef.current });
   }, [clusters]);
 
+  // Auto-zoom to city match when user presses Enter or types an unambiguous city (e.g. "Vancouver BC", "Paris")
+  const handleJumpToCity = useCallback(
+    (city: OfflineCity) => {
+      setSelectedClusterKey(null);
+      const targetZoom = city.pop >= 2_000_000 ? 9.5 : city.pop >= 300_000 ? 10.5 : 11.2;
+      flyTo({ lat: city.lat, lng: city.lng }, targetZoom);
+      setFilterToViewport(true);
+    },
+    [flyTo],
+  );
+
+  // Auto-zoom smoothly when there is a single exact city match after short pause
+  useEffect(() => {
+    const q = cityQuery.trim();
+    if (q.length < 3 || cityMatches.length !== 1) return;
+    const timer = setTimeout(() => {
+      handleJumpToCity(cityMatches[0].city);
+    }, 550);
+    return () => clearTimeout(timer);
+  }, [cityQuery, cityMatches, handleJumpToCity]);
+
   // Auto-select & fly to item when opened from Advanced Info / Media Info modal
   const lastHandledFocusRef = useRef<number>(0);
   useEffect(() => {
@@ -338,6 +942,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         setSourceFilter("all");
         setMediaFilter("all");
         setSearchQuery("");
+        setFilterToViewport(false);
         const key = `${found.coords.lat.toFixed(5)},${found.coords.lng.toFixed(5)}`;
         setSelectedClusterKey(key);
         const clusterItems = allPoints.filter(
@@ -389,18 +994,50 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     [clusters, flyTo],
   );
 
-  const handleJumpToCity = useCallback(
-    (city: OfflineCity) => {
-      setSelectedClusterKey(null);
-      const targetZoom = city.pop >= 2_000_000 ? 8.5 : city.pop >= 300_000 ? 9.5 : 10.5;
-      flyTo({ lat: city.lat, lng: city.lng }, targetZoom);
+  const handleOpenPopup = useCallback((pt: PlottedMediaPoint, offsetSec: number = 0) => {
+    setPopupTarget({ point: pt, offsetSec });
+  }, []);
+
+  const handleOpenInAlbumAction = useCallback(
+    (album: Album, video: VideoFile, startOffsetSec: number = 0) => {
+      if (onOpenInAlbum) {
+        onOpenInAlbum(album, video, startOffsetSec);
+      } else {
+        onOpenInPlayer(video);
+      }
     },
-    [flyTo],
+    [onOpenInAlbum, onOpenInPlayer],
+  );
+
+  const toggleAlbumSelection = useCallback(
+    (albumId: string) => {
+      setSelectedAlbumIds((prev) => {
+        if (prev === null) {
+          // Switching from "All" to toggling off this one album
+          const next = new Set(localAlbums.map((a) => a.id));
+          next.delete(albumId);
+          return next;
+        }
+        const next = new Set(prev);
+        if (next.has(albumId)) next.delete(albumId);
+        else next.add(albumId);
+        // If all albums are checked again, return to null ("All")
+        if (next.size === localAlbums.length) return null;
+        return next;
+      });
+    },
+    [localAlbums],
   );
 
   const toggleLayer = useCallback((key: keyof OfflineMapLayerOptions) => {
     setLayerOptions((prev) => ({ ...prev, [key]: !prev[key] }));
   }, []);
+
+  const selectedAlbumCount =
+    selectedAlbumIds === null ? localAlbums.length : selectedAlbumIds.size;
+
+  const isTotalGpsDone =
+    totalGpsSummary.total > 0 && totalGpsSummary.checked >= totalGpsSummary.total;
 
   return (
     <div className="flex flex-col flex-1 h-full min-h-0 w-full bg-zinc-950 overflow-hidden">
@@ -422,21 +1059,48 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           <Globe className="w-4 h-4 text-emerald-400 shrink-0" />
           <div className="min-w-0">
             <h2 className="text-xs font-bold text-white tracking-wide truncate">
-              Offline World Map{activeAlbumName ? ` — ${activeAlbumName}` : ""}
+              Offline World Map{" "}
+              <span className="text-zinc-400 font-normal">
+                —{" "}
+                {selectedAlbumIds === null
+                  ? `All Albums (${localAlbums.length})`
+                  : `${selectedAlbumCount} of ${localAlbums.length} Album${localAlbums.length === 1 ? "" : "s"}`}
+                {activeAlbumName && localAlbums.length === 0 ? ` — ${activeAlbumName}` : ""}
+              </span>
             </h2>
-            <div className="flex items-center gap-1.5 text-[10px] font-mono text-zinc-400">
-              <span className="text-emerald-400">{realCount} Real GPS</span>
+            <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-zinc-400">
+              <span className="text-emerald-400">{realCount.toLocaleString()} Real GPS</span>
               <span aria-hidden="true">·</span>
               <span className={calculatedGpsSettings.enabled ? "text-amber-400" : "text-zinc-500"}>
-                {calculatedGpsSettings.enabled ? `${calcCount} Calculated` : "Calculated Off"}
+                {calculatedGpsSettings.enabled
+                  ? `${calcCount.toLocaleString()} Calculated`
+                  : "Calculated Off"}
               </span>
               <span aria-hidden="true">·</span>
-              <span className="text-zinc-500">{missingCount} Unlocated</span>
+              <span className="text-zinc-500">{missingCount.toLocaleString()} Unlocated</span>
+              {totalGpsSummary.total > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span
+                    className={`cursor-help font-semibold ${
+                      isTotalGpsDone
+                        ? "text-emerald-400"
+                        : totalGpsSummary.isScanning
+                          ? "text-cyan-300 animate-pulse"
+                          : "text-amber-300"
+                    }`}
+                    title={`Total library GPS check status:\n• Checked: ${totalGpsSummary.checked.toLocaleString()}/${totalGpsSummary.total.toLocaleString()}\n• Real GPS found: ${totalGpsSummary.realCount.toLocaleString()}\n• N/A (no GPS): ${totalGpsSummary.naCount.toLocaleString()}`}
+                  >
+                    Total GPS: {totalGpsSummary.checked.toLocaleString()}/
+                    {totalGpsSummary.total.toLocaleString()}
+                  </span>
+                </>
+              )}
               {cityCount > 0 && (
                 <>
-                  <span aria-hidden="true" className="hidden md:inline">·</span>
-                  <span className="text-zinc-500 hidden md:inline">
-                    {cityCount.toLocaleString()} cities built in
+                  <span aria-hidden="true" className="hidden xl:inline">·</span>
+                  <span className="text-zinc-500 hidden xl:inline">
+                    {cityCount.toLocaleString()} cities
                   </span>
                 </>
               )}
@@ -571,34 +1235,322 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
       {/* Main Split Area */}
       <div className="flex flex-1 min-h-0 overflow-hidden relative">
-        {/* Sidebar List + Offline City Jump */}
+        {/* Sidebar: City Jump + Album Filter Checkboxes + Explorer/Age Search + Filmstrip/Thumb List */}
         {sidebarOpen && (
-          <div className="w-72 sm:w-80 shrink-0 bg-zinc-900/95 border-r border-zinc-800 flex flex-col min-h-0">
-            <div className="p-2.5 border-b border-zinc-800">
+          <div className="w-80 sm:w-[340px] shrink-0 bg-zinc-900/95 border-r border-zinc-800 flex flex-col min-h-0">
+            <div className="p-2.5 border-b border-zinc-800 space-y-2 shrink-0">
+              {/* 1. Dedicated City Search with Auto-Zoom */}
               <div className="relative">
-                <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <MapPin className="w-3.5 h-3.5 text-blue-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search media or jump to any city..."
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-8 pr-7 py-1.5 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500/60"
+                  value={cityQuery}
+                  onChange={(e) => setCityQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && cityMatches.length > 0) {
+                      e.preventDefault();
+                      handleJumpToCity(cityMatches[0].city);
+                    }
+                  }}
+                  placeholder="Jump to city (e.g. Vancouver BC, Paris)..."
+                  className="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-8 pr-7 py-1.5 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500/70"
                 />
-                {searchQuery && (
+                {cityQuery && (
                   <button
                     type="button"
-                    onClick={() => setSearchQuery("")}
+                    onClick={() => setCityQuery("")}
                     className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200 cursor-pointer"
-                    title="Clear search"
+                    title="Clear city search"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
                 )}
               </div>
-              <div className="mt-2 flex items-center justify-between text-[10px] font-mono text-zinc-500">
+
+              {/* Instant City Search Results Dropdown */}
+              {cityMatches.length > 0 && (
+                <div className="bg-zinc-950 border border-zinc-800 rounded-lg overflow-hidden max-h-44 overflow-y-auto divide-y divide-zinc-800/70">
+                  {cityMatches.map(({ city, nearbyCount }, idx) => (
+                    <button
+                      key={`${city.name}-${city.lng}-${city.lat}-${idx}`}
+                      type="button"
+                      onClick={() => handleJumpToCity(city)}
+                      className="w-full text-left px-2.5 py-1.5 hover:bg-blue-950/40 transition-colors cursor-pointer flex items-center justify-between gap-2"
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <Crosshair className="w-3 h-3 text-blue-400 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="text-[11.5px] font-medium text-zinc-100 truncate">
+                            {city.name}
+                          </div>
+                          <div className="text-[9.5px] text-zinc-500 truncate">
+                            {city.state && city.state !== city.name
+                              ? `${city.state}, ${city.country}`
+                              : city.country}
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        className={`text-[9.5px] font-mono shrink-0 tabular-nums px-1.5 py-0.5 rounded ${
+                          nearbyCount > 0
+                            ? "bg-emerald-500/20 text-emerald-300"
+                            : "text-zinc-500"
+                        }`}
+                      >
+                        {nearbyCount > 0 ? `${nearbyCount} pin${nearbyCount === 1 ? "" : "s"}` : `${city.lat.toFixed(1)},${city.lng.toFixed(1)}`}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* 2. Powerful Media / Folder Search + File Search Guide + Age Search */}
+              <div className="flex items-center gap-1.5">
+                <div className="relative flex-1 min-w-0">
+                  <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Filter media/folders (e.g. pizza, ext:mp4)..."
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-8 pr-6 py-1.5 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-emerald-500/60"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery("")}
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200 cursor-pointer"
+                      title="Clear filter"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAgeSearch(true)}
+                  className={`px-2 py-1.5 rounded-lg border text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors shrink-0 ${
+                    isAgeSearchActive
+                      ? "bg-amber-600/30 border-amber-500/60 text-amber-200"
+                      : "bg-zinc-950 border-zinc-800 text-zinc-300 hover:bg-zinc-800"
+                  }`}
+                  title="Age Search filter"
+                >
+                  <Hourglass className="w-3 h-3" />
+                  <span>Age</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSearchHelp(true)}
+                  className="p-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer transition-colors shrink-0"
+                  title="File Search Guide & Windows Explorer Operators"
+                >
+                  <HelpCircle className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {isAgeSearchActive && (
+                <div className="flex items-center justify-between gap-2 px-2 py-1 rounded-md bg-amber-950/40 border border-amber-500/30 text-[10px] text-amber-200">
+                  <span className="truncate">
+                    Age Filter ON ({ageSearchConfig.ranges.length} range
+                    {ageSearchConfig.ranges.length === 1 ? "" : "s"})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = { ...ageSearchConfig, enabled: false };
+                      setAgeSearchConfig(next);
+                      saveAgeSearchConfig(next);
+                    }}
+                    className="text-amber-300 hover:text-white cursor-pointer shrink-0"
+                    title="Clear Age filter"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              )}
+
+              {/* 3. Albums Checkbox Filter + Per-Album GPS Status */}
+              {localAlbums.length > 0 && (
+                <div className="border border-zinc-800 rounded-lg bg-zinc-950/70 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setAlbumsDrawerOpen((o) => !o)}
+                    className="w-full px-2.5 py-1.5 flex items-center justify-between text-[11px] text-zinc-200 hover:bg-zinc-900 cursor-pointer transition-colors"
+                  >
+                    <span className="flex items-center gap-1.5 font-medium truncate">
+                      <Layers className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span>
+                        Albums:{" "}
+                        {selectedAlbumIds === null
+                          ? `All (${localAlbums.length})`
+                          : `${selectedAlbumCount}/${localAlbums.length}`}
+                      </span>
+                    </span>
+                    <span className="flex items-center gap-2 text-[10px] font-mono text-zinc-400 shrink-0">
+                      <span>
+                        GPS {totalGpsSummary.checked.toLocaleString()}/
+                        {totalGpsSummary.total.toLocaleString()}
+                      </span>
+                      {albumsDrawerOpen ? (
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      )}
+                    </span>
+                  </button>
+
+                  {albumsDrawerOpen && (
+                    <div className="border-t border-zinc-800 max-h-52 overflow-y-auto p-1.5 space-y-1">
+                      <div className="flex items-center justify-between px-1.5 pb-1 border-b border-zinc-800/70 text-[10px]">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedAlbumIds(null)}
+                          className="text-emerald-400 hover:text-emerald-300 font-medium cursor-pointer"
+                        >
+                          Select All
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedAlbumIds(new Set())}
+                          className="text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                        >
+                          Clear All
+                        </button>
+                      </div>
+                      {localAlbums.map((alb) => {
+                        const checked =
+                          selectedAlbumIds === null || selectedAlbumIds.has(alb.id);
+                        const sum = getAlbumGpsSummary(alb.id);
+                        const tot = Math.max(
+                          alb.scanStats?.totalFiles ?? 0,
+                          sum.total,
+                          sum.checked,
+                        );
+                        const chk = Math.min(sum.checked, tot);
+                        const pct = tot > 0 ? Math.min(100, (chk / tot) * 100) : 0;
+                        const done = tot > 0 && chk >= tot;
+                        const scanning = getActiveGpsScanAlbumId() === alb.id;
+                        return (
+                          <label
+                            key={alb.id}
+                            className="flex flex-col gap-0.5 px-1.5 py-1 rounded hover:bg-zinc-900 cursor-pointer"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleAlbumSelection(alb.id)}
+                                  className="rounded border-zinc-600 bg-zinc-900 text-emerald-500 focus:ring-0 cursor-pointer"
+                                />
+                                <span className="text-[11px] text-zinc-200 truncate">
+                                  {alb.name}
+                                </span>
+                              </div>
+                              <span
+                                className={`text-[9.5px] font-mono shrink-0 tabular-nums ${
+                                  done
+                                    ? "text-emerald-400"
+                                    : scanning
+                                      ? "text-cyan-300"
+                                      : "text-zinc-500"
+                                }`}
+                              >
+                                {chk.toLocaleString()}/{tot.toLocaleString()}
+                              </span>
+                            </div>
+                            {tot > 0 && (
+                              <div className="h-1 w-full bg-zinc-800 rounded-full overflow-hidden">
+                                <div
+                                  className={`h-full transition-all ${
+                                    done
+                                      ? "bg-emerald-500"
+                                      : scanning
+                                        ? "bg-cyan-400"
+                                        : "bg-amber-500/80"
+                                  }`}
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                            )}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 4. Area Toggle + Filmstrip + List/Thumbnail Toggles */}
+              <div className="flex items-center justify-between gap-1.5 pt-0.5">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setFilterToViewport((v) => !v)}
+                    className={`px-2 py-1 rounded-md border text-[10px] font-medium cursor-pointer transition-colors ${
+                      filterToViewport
+                        ? "bg-blue-600/30 border-blue-500/60 text-blue-200"
+                        : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                    }`}
+                    title="Show only media located inside the visible map area"
+                  >
+                    This Area
+                  </button>
+                  <label
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[10px] font-medium cursor-pointer transition-colors ${
+                      showFilmstrip
+                        ? "bg-emerald-600/25 border-emerald-500/50 text-emerald-200"
+                        : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                    }`}
+                    title="Toggle filmstrip previews (click filmstrip to play in popup viewer)"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={showFilmstrip}
+                      onChange={(e) => setShowFilmstrip(e.target.checked)}
+                      className="sr-only"
+                    />
+                    <Film className="w-3 h-3" />
+                    <span>Filmstrip</span>
+                  </label>
+                </div>
+
+                <div className="flex items-center bg-zinc-950 border border-zinc-800 rounded-md p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setListViewMode("list")}
+                    className={`p-1 rounded cursor-pointer ${
+                      listViewMode === "list"
+                        ? "bg-zinc-800 text-white"
+                        : "text-zinc-500 hover:text-zinc-200"
+                    }`}
+                    title="List view"
+                  >
+                    <ListIcon className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setListViewMode("thumbnail")}
+                    className={`p-1 rounded cursor-pointer ${
+                      listViewMode === "thumbnail"
+                        ? "bg-zinc-800 text-white"
+                        : "text-zinc-500 hover:text-zinc-200"
+                    }`}
+                    title="Thumbnail view"
+                  >
+                    <LayoutGrid className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between text-[10px] font-mono text-zinc-500">
                 <span>
-                  {filteredPoints.length} item{filteredPoints.length === 1 ? "" : "s"} ·{" "}
-                  {clusters.length} pin{clusters.length === 1 ? "" : "s"}
+                  {listPoints.length.toLocaleString()} shown
+                  {filterToViewport && listPoints.length !== filteredPoints.length
+                    ? ` of ${filteredPoints.length.toLocaleString()}`
+                    : ""}{" "}
+                  · {clusters.length.toLocaleString()} pin{clusters.length === 1 ? "" : "s"}
                 </span>
                 <span className="flex items-center gap-2">
                   <span className="inline-flex items-center gap-1 text-emerald-400">
@@ -613,63 +1565,107 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               </div>
             </div>
 
+            {/* Area Media List */}
             <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
-              {/* Instant offline city matches for jumping straight to any global city */}
-              {cityMatches.length > 0 && (
-                <div className="pb-2 mb-2 border-b border-zinc-800/80 space-y-1">
-                  <div className="px-1 text-[10px] font-medium text-zinc-400">
-                    Jump to City
-                  </div>
-                  {cityMatches.map((city, idx) => (
-                    <button
-                      key={`${city.name}-${city.lng}-${city.lat}-${idx}`}
-                      type="button"
-                      onClick={() => handleJumpToCity(city)}
-                      className="w-full text-left px-2.5 py-1.5 rounded-lg bg-zinc-950/70 hover:bg-blue-950/40 border border-zinc-800/80 hover:border-blue-500/40 transition-colors cursor-pointer flex items-center justify-between gap-2"
-                    >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <MapPin className="w-3 h-3 text-blue-400 shrink-0" />
-                        <div className="min-w-0">
-                          <div className="text-xs font-medium text-zinc-100 truncate">
-                            {city.name}
-                          </div>
-                          <div className="text-[10px] text-zinc-500 truncate">
-                            {city.state && city.state !== city.name
-                              ? `${city.state}, ${city.country}`
-                              : city.country}
-                          </div>
-                        </div>
-                      </div>
-                      <span className="text-[9.5px] font-mono text-zinc-500 shrink-0 tabular-nums">
-                        {city.lat.toFixed(2)}, {city.lng.toFixed(2)}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {filteredPoints.length === 0 ? (
+              {listPoints.length === 0 ? (
                 <div className="text-center py-8 px-4 text-xs text-zinc-500 space-y-2">
                   <Compass className="w-7 h-7 mx-auto text-zinc-600" />
                   <p className="font-medium text-zinc-400">No plotted media match.</p>
                   <p className="text-[11px] leading-relaxed">
-                    {videos.length === 0
-                      ? "Load an album with photos or videos to pin their GPS locations on the built-in world map, or search any city above to explore."
-                      : !calculatedGpsSettings.enabled && realCount === 0
-                        ? "No embedded GPS metadata was found in this album. Turn on Calculated GPS in Settings to estimate nearby items."
-                        : realCount === 0
-                          ? "No embedded GPS metadata was found in any file in this album."
-                          : "Adjust the filters or search query above."}
+                    {filterToViewport
+                      ? "No geotagged media found in the current map area. Zoom out or turn off 'This Area'."
+                      : activePool.length === 0
+                        ? "Select at least one album above or open an album so GPS data can load."
+                        : !calculatedGpsSettings.enabled && realCount === 0
+                          ? "No embedded GPS metadata found yet. Background GPS scanning is checking your albums."
+                          : "Adjust your album filter, search query, or Age filter above."}
                   </p>
                 </div>
+              ) : listViewMode === "thumbnail" ? (
+                <div className="grid grid-cols-2 gap-1.5">
+                  {listPoints.slice(0, 240).map((pt) => {
+                    const isSelected = selectedPoint?.video.id === pt.video.id;
+                    const thumbUrl = thumbnailCache.get(pt.video.id);
+                    const matchingAlbums = resolveMatchingAlbums(pt);
+                    return (
+                      <div
+                        key={pt.video.id}
+                        onClick={() => handleSelectPoint(pt)}
+                        className={`rounded-lg border overflow-hidden cursor-pointer transition-colors flex flex-col ${
+                          isSelected
+                            ? pt.isCalculated
+                              ? "bg-amber-950/40 border-amber-500/70"
+                              : "bg-emerald-950/40 border-emerald-500/70"
+                            : "bg-zinc-950/80 border-zinc-800/90 hover:border-zinc-700"
+                        }`}
+                      >
+                        <div
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenPopup(pt, 0);
+                          }}
+                          className="relative h-20 bg-zinc-900 flex items-center justify-center overflow-hidden group/th"
+                          title="Click to open in popup viewer"
+                        >
+                          {thumbUrl ? (
+                            <img
+                              src={thumbUrl}
+                              alt={pt.video.name}
+                              loading="lazy"
+                              decoding="async"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : pt.isPhotoItem ? (
+                            <ImageIcon className="w-5 h-5 text-emerald-400/70" />
+                          ) : (
+                            <VideoIcon className="w-5 h-5 text-blue-400/70" />
+                          )}
+                          <span
+                            className={`absolute top-1 right-1 text-[8.5px] font-mono px-1 rounded bg-black/80 ${
+                              pt.isCalculated ? "text-amber-300" : "text-emerald-300"
+                            }`}
+                          >
+                            {pt.isCalculated ? "Calc" : "Real"}
+                          </span>
+                          <div className="absolute inset-0 bg-black/0 group-hover/th:bg-black/35 flex items-center justify-center transition-colors">
+                            <Play className="w-5 h-5 text-white opacity-0 group-hover/th:opacity-100" />
+                          </div>
+                        </div>
+                        <div className="p-1.5 space-y-1 flex-1 flex flex-col justify-between">
+                          <div className="text-[10.5px] font-semibold text-zinc-100 truncate" title={pt.video.name}>
+                            {pt.video.name}
+                          </div>
+                          <div className="flex items-center gap-1 pt-0.5">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenPopup(pt, 0);
+                              }}
+                              className="flex-1 inline-flex items-center justify-center gap-1 px-1.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white text-[9.5px] font-semibold cursor-pointer"
+                            >
+                              <Play className="w-2.5 h-2.5" />
+                              <span>Play</span>
+                            </button>
+                            <OpenInAlbumButton
+                              matchingAlbums={matchingAlbums}
+                              onPickAlbum={(alb) => handleOpenInAlbumAction(alb, pt.video, 0)}
+                              compact
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               ) : (
-                filteredPoints.slice(0, 300).map((pt) => {
+                listPoints.slice(0, 300).map((pt) => {
                   const isSelected = selectedPoint?.video.id === pt.video.id;
                   const coordText = formatGpsForGoogleMaps(pt.coords) || "";
+                  const matchingAlbums = resolveMatchingAlbums(pt);
                   return (
-                    <button
+                    <div
                       key={pt.video.id}
-                      type="button"
                       onClick={() => handleSelectPoint(pt)}
                       className={`w-full text-left p-2 rounded-xl border transition-colors cursor-pointer ${
                         isSelected
@@ -717,13 +1713,42 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                           </span>
                         )}
                       </div>
-                    </button>
+
+                      {showFilmstrip && (
+                        <MapItemFilmstrip
+                          video={pt.video}
+                          isPhotoItem={pt.isPhotoItem}
+                          onPlayOffset={(offsetSec) => handleOpenPopup(pt, offsetSec)}
+                        />
+                      )}
+
+                      <div className="mt-1.5 flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenPopup(pt, 0);
+                          }}
+                          className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-semibold cursor-pointer"
+                          title="Open in local popup viewer"
+                        >
+                          <Play className="w-2.5 h-2.5" />
+                          <span>Play</span>
+                        </button>
+                        <OpenInAlbumButton
+                          matchingAlbums={matchingAlbums}
+                          onPickAlbum={(alb) => handleOpenInAlbumAction(alb, pt.video, 0)}
+                          compact
+                        />
+                      </div>
+                    </div>
                   );
                 })
               )}
-              {filteredPoints.length > 300 && (
+              {listPoints.length > (listViewMode === "thumbnail" ? 240 : 300) && (
                 <div className="text-center text-[10px] font-mono text-zinc-500 py-2">
-                  Showing first 300 of {filteredPoints.length} items in list (all pins are on the map).
+                  Showing first {listViewMode === "thumbnail" ? 240 : 300} of{" "}
+                  {listPoints.length.toLocaleString()} items in list (all pins are on the map).
                 </div>
               )}
             </div>
@@ -744,10 +1769,11 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             cameraTarget={cameraTarget}
             fitTarget={fitTarget}
             onBundleStatusChange={handleBundleStatus}
+            onBoundsChange={setCurrentBounds}
             renderSelectedPopup={({ x, y, width, height }) => {
               if (!selectedCluster || !selectedPoint) return null;
-              const cardW = 280;
-              const cardH = 260;
+              const cardW = 300;
+              const cardH = 290;
               const left = Math.max(12, Math.min(width - cardW - 12, x - cardW / 2));
               const showAbove = y > cardH + 24;
               const top = showAbove
@@ -755,6 +1781,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 : Math.min(height - 12, y + 22);
               const thumbUrl = thumbnailCache.get(selectedPoint.video.id);
               const gmUrl = getGoogleMapsSearchUrl(selectedPoint.coords);
+              const matchingAlbums = resolveMatchingAlbums(selectedPoint);
 
               return (
                 <div
@@ -834,12 +1861,19 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   )}
 
                   {thumbUrl && (
-                    <div className="w-full h-24 rounded-lg overflow-hidden bg-zinc-900 border border-zinc-800">
+                    <div
+                      onClick={() => handleOpenPopup(selectedPoint, 0)}
+                      className="w-full h-24 rounded-lg overflow-hidden bg-zinc-900 border border-zinc-800 cursor-pointer relative group/popth"
+                      title="Click to open in popup viewer"
+                    >
                       <img
                         src={thumbUrl}
                         alt={selectedPoint.video.name}
                         className="w-full h-full object-cover"
                       />
+                      <div className="absolute inset-0 bg-black/0 group-hover/popth:bg-black/30 flex items-center justify-center transition-colors">
+                        <Play className="w-6 h-6 text-white opacity-0 group-hover/popth:opacity-100" />
+                      </div>
                     </div>
                   )}
 
@@ -870,33 +1904,34 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => onOpenInPlayer(selectedPoint.video)}
+                      onClick={() => handleOpenPopup(selectedPoint, 0)}
                       className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold cursor-pointer"
+                      title="Play/view in local popup window"
                     >
                       <Play className="w-3 h-3" />
                       <span>Play</span>
                     </button>
+                    <OpenInAlbumButton
+                      matchingAlbums={matchingAlbums}
+                      onPickAlbum={(alb) =>
+                        handleOpenInAlbumAction(alb, selectedPoint.video, 0)
+                      }
+                    />
                     <button
                       type="button"
                       onClick={() =>
                         handleCopyCoords(selectedPoint.coords, selectedPoint.video.id)
                       }
-                      className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-[11px] font-medium cursor-pointer"
+                      className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-[11px] font-medium cursor-pointer"
                       title="Copy coordinates"
                     >
                       {copiedId === selectedPoint.video.id ? (
-                        <>
-                          <Check className="w-3 h-3 text-emerald-400" />
-                          <span>Copied</span>
-                        </>
+                        <Check className="w-3 h-3 text-emerald-400" />
                       ) : (
-                        <>
-                          <Copy className="w-3 h-3" />
-                          <span>Copy</span>
-                        </>
+                        <Copy className="w-3 h-3" />
                       )}
                     </button>
                     {gmUrl && (
@@ -917,6 +1952,47 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           />
         </div>
       </div>
+
+      {/* Local Popup Media Viewer Modal */}
+      {popupTarget && (
+        <MapMediaPopupModal
+          video={popupTarget.point.video}
+          isPhotoItem={popupTarget.point.isPhotoItem}
+          coords={popupTarget.point.coords}
+          locationLabel={popupTarget.point.locationLabel}
+          isOcean={popupTarget.point.geo.isOcean}
+          isCalculated={popupTarget.point.isCalculated}
+          timestampMs={popupTarget.point.timestampMs}
+          startOffsetSec={popupTarget.offsetSec}
+          matchingAlbums={resolveMatchingAlbums(popupTarget.point)}
+          onClose={() => setPopupTarget(null)}
+          onOpenInAlbum={handleOpenInAlbumAction}
+        />
+      )}
+
+      {/* Reused File Search Guide & Windows Explorer Operators Modal */}
+      <SearchHelpModal
+        isOpen={showSearchHelp}
+        onClose={() => setShowSearchHelp(false)}
+        onSelectQuery={(q) => setSearchQuery(q)}
+      />
+
+      {/* Reused Age Search Modal */}
+      <AgeSearchModal
+        isOpen={showAgeSearch}
+        onClose={() => setShowAgeSearch(false)}
+        onApply={(cfg) => {
+          setAgeSearchConfig(cfg);
+          saveAgeSearchConfig(cfg);
+          setShowAgeSearch(false);
+        }}
+        onClear={() => {
+          const next = { ...ageSearchConfig, enabled: false };
+          setAgeSearchConfig(next);
+          saveAgeSearchConfig(next);
+          setShowAgeSearch(false);
+        }}
+      />
     </div>
   );
 };

@@ -5852,12 +5852,12 @@ export default function SettingsManager({
                         Silent Auto-Adjust Stops
                         <SettingInfoTooltip
                           title="Silent Auto-Adjust Stops"
-                          description="Automatically adjusts Album Scrub Chronological Stops based on how long Album View takes to load (targets ~2.5s: scales up below 2s and scales down above 3s using load-time deviance). Manually changing the stops input automatically disables this; re-enabling starts adjusting from your current stop count."
+                          description="Automatically adjusts Album Scrub Chronological Stops based on how long Album View takes to load (targets ~750ms: scales up below 600ms up to a safe max of 300 stops, and scales down above 900ms). Manually changing the stops input automatically disables this; re-enabling starts adjusting from your current stop count."
                           defaultValue="Enabled"
                         />
                       </div>
                       <p className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
-                        Targets ~2.5s Album view load time automatically. Turns off if stops are edited manually; re-enable to tune from the current value.
+                        Targets ~750ms Album view load time automatically (max 300 stops). Turns off if stops are edited manually; re-enable to tune from the current value.
                       </p>
                     </div>
                     <button

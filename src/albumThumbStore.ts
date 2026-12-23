@@ -12,11 +12,11 @@ export const ALBUM_SCRUB_AUTO_ADJUST_EVENT = 'stitch-album-scrub-auto-adjust-cha
 export const ALBUM_SCRUB_AUTO_STATE_STORAGE_KEY = 'stitch_dvr_album_scrub_auto_state';
 export const DEFAULT_ALBUM_SCRUB_AUTO_ADJUST = true;
 
-export const AUTO_STOP_TARGET_MIN_MS = 2000;
-export const AUTO_STOP_TARGET_MAX_MS = 3000;
+export const AUTO_STOP_TARGET_MIN_MS = 600;
+export const AUTO_STOP_TARGET_MAX_MS = 900;
 export const AUTO_STOP_MIN_STEP = 50;
 export const AUTO_STOP_MIN_FLOOR = 50;
-export const AUTO_STOP_MAX_CEILING = 10_000_000;
+export const AUTO_STOP_MAX_CEILING = 300;
 
 export interface AlbumScrubAutoState {
   fastBound: number | null;
@@ -169,9 +169,9 @@ export function setAlbumScrubMaxStops(
 
 /**
  * Computes and silently applies the next album scrub stops cap based on Album view load time.
- * Target window: 2.0s - 3.0s (~2.5s equilibrium).
- * - >3s: scales down proportionally by excess latency (e.g. 6s -> 50%, 4s -> 75%) and at least 50 stops.
- * - <2s: scales up by headroom ratio (~6 loads to reach capacity), narrowing smoothly once bracketed.
+ * Target window: 600ms - 900ms (~750ms equilibrium), safely capped at 300 stops max.
+ * - >900ms: scales down proportionally by excess latency (e.g. 1800ms -> 50%, 1200ms -> 75%) and at least 50 stops.
+ * - <600ms: scales up by headroom ratio up to AUTO_STOP_MAX_CEILING (300 stops).
  */
 export function applyAutoAdjustAlbumStops(
   loadTimeMs: number,
@@ -183,15 +183,29 @@ export function applyAutoAdjustAlbumStops(
   }
 
   const state = getAlbumScrubAutoState();
-  const maxUseful =
+
+  // Safely clamp previously auto-ramped counts above the 300-stop ceiling back down to 300
+  if (prevStops > AUTO_STOP_MAX_CEILING) {
+    const nextStops = AUTO_STOP_MAX_CEILING;
+    state.lastDirection = 'down';
+    state.lastLoadMs = Math.round(loadTimeMs);
+    state.adjustCount += 1;
+    saveAlbumScrubAutoState(state);
+    setAlbumScrubMaxStops(nextStops, { source: 'auto' });
+    return { changed: true, prevStops, nextStops, loadTimeMs };
+  }
+
+  const maxUsefulRaw =
     options?.maxUsefulStops !== null &&
     options?.maxUsefulStops !== undefined &&
     Number.isFinite(options.maxUsefulStops) &&
     options.maxUsefulStops > 0
       ? Math.floor(options.maxUsefulStops)
       : null;
+  const maxUseful =
+    maxUsefulRaw !== null ? Math.min(maxUsefulRaw, AUTO_STOP_MAX_CEILING) : AUTO_STOP_MAX_CEILING;
 
-  // Settled near 2.5s (within 2.0s - 3.0s window) -> stop changing
+  // Settled near 750ms (within 600ms - 900ms window) -> stop changing
   if (loadTimeMs >= AUTO_STOP_TARGET_MIN_MS && loadTimeMs <= AUTO_STOP_TARGET_MAX_MS) {
     state.lastDirection = 'settled';
     state.lastLoadMs = Math.round(loadTimeMs);
@@ -202,7 +216,7 @@ export function applyAutoAdjustAlbumStops(
   let nextStops = prevStops;
 
   if (loadTimeMs > AUTO_STOP_TARGET_MAX_MS) {
-    // Too slow (> 3.0s): decrease stops proportional to latency excess
+    // Too slow (> 900ms): decrease stops proportional to latency excess
     if (prevStops <= AUTO_STOP_MIN_FLOOR) {
       state.lastDirection = 'settled';
       state.lastLoadMs = Math.round(loadTimeMs);
@@ -219,9 +233,10 @@ export function applyAutoAdjustAlbumStops(
     }
 
     const loadSec = loadTimeMs / 1000;
-    const excessSec = loadSec - 3.0;
-    // Matches 6s -> 50% (3/6), 4s -> 75% (3/4), tapering smoothly toward 1.0 near 3s
-    const rawRatio = Math.max(0.15, Math.min(0.985, 3.0 / loadSec));
+    const targetMaxSec = AUTO_STOP_TARGET_MAX_MS / 1000;
+    const excessSec = loadSec - targetMaxSec;
+    // Matches 1800ms -> 50% (0.9/1.8), 1200ms -> 75% (0.9/1.2), tapering smoothly near 900ms
+    const rawRatio = Math.max(0.15, Math.min(0.985, targetMaxSec / loadSec));
     let targetStops = Math.round(prevStops * rawRatio);
 
     if (state.fastBound !== null && state.fastBound < prevStops) {
@@ -229,7 +244,7 @@ export function applyAutoAdjustAlbumStops(
       const rawDrop = prevStops - targetStops;
       const dampedDrop = Math.round(rawDrop * damping);
       targetStops = prevStops - dampedDrop;
-      if (excessSec < 1.5 && targetStops < state.fastBound) {
+      if (excessSec < 0.6 && targetStops < state.fastBound) {
         const bracketGap = prevStops - state.fastBound;
         const minSafe = state.fastBound + Math.min(AUTO_STOP_MIN_STEP, Math.floor(bracketGap / 2));
         targetStops = Math.max(targetStops, minSafe);
@@ -241,8 +256,8 @@ export function applyAutoAdjustAlbumStops(
     nextStops = Math.max(AUTO_STOP_MIN_FLOOR, prevStops - roundedDrop);
     state.lastDirection = 'down';
   } else {
-    // Fast (< 2.0s): room for higher accuracy — increase stops
-    if (maxUseful !== null && prevStops >= maxUseful) {
+    // Fast (< 600ms): room for higher accuracy up to the 300-stop ceiling
+    if (prevStops >= maxUseful) {
       state.lastDirection = 'settled';
       state.lastLoadMs = Math.round(loadTimeMs);
       saveAlbumScrubAutoState(state);
@@ -258,12 +273,12 @@ export function applyAutoAdjustAlbumStops(
     }
 
     const loadSec = Math.max(0.05, loadTimeMs / 1000);
-    const headroomRatio = Math.max(0, Math.min(1, (2.0 - loadSec) / 2.0));
+    const targetMinSec = AUTO_STOP_TARGET_MIN_MS / 1000;
+    const headroomRatio = Math.max(0, Math.min(1, (targetMinSec - loadSec) / targetMinSec));
 
     if (state.slowBound !== null && state.slowBound > prevStops) {
       const gap = state.slowBound - prevStops;
       if (gap <= AUTO_STOP_MIN_STEP) {
-        // Bracket has narrowed within 50 stops of the slow ceiling; settle cleanly
         state.lastDirection = 'settled';
         state.lastLoadMs = Math.round(loadTimeMs);
         saveAlbumScrubAutoState(state);
@@ -277,17 +292,11 @@ export function applyAutoAdjustAlbumStops(
         nextStops = Math.min(prevStops + AUTO_STOP_MIN_STEP, state.slowBound - Math.floor(gap / 2));
       }
     } else {
-      // Unbracketed ramp-up: ~3.8x at instant loads, tapering smoothly to +50 near 2.0s (~6 loads to max)
-      const multiplier = 1 + 3.0 * Math.pow(headroomRatio, 1.35);
-      const rawIncrease = prevStops === 0 ? AUTO_STOP_MIN_STEP : Math.round(prevStops * (multiplier - 1));
-      const stepUp = Math.max(AUTO_STOP_MIN_STEP, Math.round(rawIncrease / 50) * 50);
-      nextStops = prevStops + stepUp;
+      const rawIncrease = Math.max(AUTO_STOP_MIN_STEP, Math.round((50 + 100 * headroomRatio) / 50) * 50);
+      nextStops = prevStops + rawIncrease;
     }
 
-    if (maxUseful !== null) {
-      nextStops = Math.min(nextStops, Math.max(prevStops, maxUseful));
-    }
-    nextStops = Math.min(AUTO_STOP_MAX_CEILING, nextStops);
+    nextStops = Math.min(nextStops, Math.max(prevStops, maxUseful), AUTO_STOP_MAX_CEILING);
     state.lastDirection = 'up';
   }
 

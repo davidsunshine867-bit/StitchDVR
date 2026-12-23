@@ -5210,7 +5210,17 @@ export default function App() {
 
   // Flag-grade jump from any Album Timeline Scrubber (loaded, cached, or unloaded / 100k-1M+ files)
   // straight into that album's gapless scrub bar at the selected clip/moment.
-  const handlePlayAlbumAtSample = useCallback(async (album: Album, sample: AlbumScrubSample) => {
+  const handlePlayAlbumAtSample = useCallback(async (album: Album, sample: AlbumScrubSample, offsetFraction: number = 0) => {
+    const safeFraction = Number.isFinite(offsetFraction) ? Math.min(0.995, Math.max(0, offsetFraction)) : 0;
+    const getTargetJumpTiming = (vid: VideoFile) => {
+      const isVid = !isPhoto(vid.file) && !sample.isPhoto;
+      const targetDurSec = isVid ? getMediaDurationMs(vid, pictureDuration) / 1000 : 0;
+      const offsetSec =
+        isVid && targetDurSec > 0
+          ? Math.min(Math.max(0, targetDurSec - 0.1), targetDurSec * safeFraction)
+          : 0;
+      return { offsetSec, targetTs: vid.startTime + offsetSec * 1000 };
+    };
     resetBackgroundProcessingPaused();
     setIsBackgroundPaused(false);
     // Clear any isolated flag playback state so the full album timeline opens cleanly
@@ -5337,12 +5347,13 @@ export default function App() {
         setLastPlayedVideoName(targetVid.name);
         setStartPaused(false);
         setNonStitchedBrowserOpen(false);
-        setGlobalFocusTime(targetVid.startTime);
+        const { offsetSec, targetTs } = getTargetJumpTiming(targetVid);
+        setGlobalFocusTime(targetTs);
         setJumpToTime({
-          timestamp: targetVid.startTime,
+          timestamp: targetTs,
           videoId: targetVid.id,
           videoName: targetVid.name,
-          offsetSec: 0,
+          offsetSec,
           reqId: Date.now() + Math.random(),
           autoPlay: true,
           fromSearch: false,
@@ -5388,15 +5399,16 @@ export default function App() {
     setStartPaused(false);
     setNonStitchedBrowserOpen(false);
     if (targetVid) {
+      const { offsetSec, targetTs } = getTargetJumpTiming(targetVid);
       setActivePlayingVideo(targetVid);
       setLastViewedVideoId(targetVid.id);
       setLastPlayedVideoName(targetVid.name);
-      setGlobalFocusTime(targetVid.startTime);
+      setGlobalFocusTime(targetTs);
       setJumpToTime({
-        timestamp: targetVid.startTime,
+        timestamp: targetTs,
         videoId: targetVid.id,
         videoName: targetVid.name,
-        offsetSec: 0,
+        offsetSec,
         reqId: Date.now() + Math.random(),
         autoPlay: true,
         fromSearch: false,
@@ -10302,11 +10314,37 @@ export default function App() {
                 <Profiler id="WorldMapView" onRender={onReactProfileRender}>
                   <WorldMapView
                     videos={activeAlbum ? allAlbumVideos : videos}
+                    albums={albums}
+                    albumVideosCache={albumVideosCacheRef.current}
                     calculatedGpsSettings={calculatedGpsSettings}
                     focusedVideoId={mapFocusState.videoId}
                     focusedCoords={mapFocusState.coords}
                     focusRequestId={mapFocusState.reqId}
                     activeAlbumName={activeAlbum?.name || null}
+                    onOpenInAlbum={(album, video, startOffsetSec = 0) => {
+                      const isPhotoItem = !video.isYouTube && isPhoto(video.file as unknown as File);
+                      const dur = video.duration || 0;
+                      const offsetFraction =
+                        !isPhotoItem && dur > 0
+                          ? Math.min(0.995, Math.max(0, startOffsetSec / dur))
+                          : 0;
+                      void handlePlayAlbumAtSample(
+                        album,
+                        {
+                          id: video.id,
+                          name: video.name,
+                          startTime: video.startTime,
+                          duration: dur,
+                          size: video.size || 0,
+                          isPhoto: isPhotoItem,
+                          relativePath: video.relativePath || video.file?.webkitRelativePath,
+                          absolutePath: video.absolutePath || (video.file as any)?.absolutePath,
+                          youtubeVideoId: video.youtubeVideoId,
+                          youtubeChannel: video.youtubeChannel,
+                        },
+                        offsetFraction
+                      );
+                    }}
                     onOpenInPlayer={(v) => {
                       const targetTime = v.startTime;
                       if (isTimelineFiltered) {
