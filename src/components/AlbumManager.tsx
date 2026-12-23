@@ -15,6 +15,7 @@ import { isPhoto, isSteamDashFragmentName, createPlayableMediaUrl, doesMediaMatc
 import { ensurePictureModesPersisted } from '../videoAdjustments';
 import { useAppVersion } from '../config/version';
 import { SystemDriveInfo, isTauriDesktop, scanPathMediaSummary, scanNativePaths, createNativeFileProxy } from '../platformFs';
+import { deleteAlbumMediaCache } from '../albumMediaCache';
 import {
   DEFAULT_ALBUM_SCRUB_MAX_STOPS,
   ALBUM_SCRUB_MAX_STOPS_EVENT,
@@ -396,7 +397,36 @@ export default function AlbumManager({
   const syncedScrubSigRef = useRef<Map<string, string>>(new Map());
   const hoverThumbTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hoverThumbFailedRef = useRef<Set<string>>(new Set());
+  const scrubSlotFailCountRef = useRef<Map<string, number>>(new Map());
+  const [scrubSlotFailTick, setScrubSlotFailTick] = useState(0);
   const [thumbsHydrated, setThumbsHydrated] = useState(false);
+
+  const SCRUB_STRIP_CELL_COUNT = 12;
+  const MAX_SCRUB_SLOT_RETRIES = 2;
+
+  const getMissingVisibleScrubStops = useCallback(
+    (
+      albumId: string,
+      samples: readonly AlbumScrubSample[] | undefined,
+      videoThumbsMap: Record<string, string> | undefined,
+    ): AlbumScrubSample[] => {
+      if (!samples || samples.length === 0) return [];
+      const maxStops = getAlbumScrubMaxStops();
+      if (maxStops === 0) return [];
+      const capped = downsampleChronologicalItems<AlbumScrubSample>(samples, maxStops);
+      const visible = downsampleChronologicalItems<AlbumScrubSample>(capped, SCRUB_STRIP_CELL_COUNT);
+      const missing: AlbumScrubSample[] = [];
+      for (const s of visible) {
+        if (s.youtubeVideoId) continue;
+        if (videoThumbsMap?.[s.id] || s.thumbUrl) continue;
+        const failKey = `${albumId}:${s.id}`;
+        if ((scrubSlotFailCountRef.current.get(failKey) || 0) >= MAX_SCRUB_SLOT_RETRIES) continue;
+        missing.push(s);
+      }
+      return missing;
+    },
+    [],
+  );
 
   useEffect(() => {
     const syncMaxStops = () => {
@@ -1672,8 +1702,19 @@ export default function AlbumManager({
               (rec.scrubTotalCount !== undefined && rec.scrubTotalCount <= rec.scrubSamples.length))
         );
       const isKnownEmpty = Boolean(album.scanStats && album.scanStats.totalFiles === 0);
-      // Fast persistent completion check (survives close/open/updates!), and rebuild if the user raises the scrub stop cap.
-      if (isAlbumThumbsComplete(album.id, sig) && (hasScrubIndex || isKnownEmpty)) return false;
+      const missingVisibleStops = isYouTubeAlbum(album)
+        ? []
+        : getMissingVisibleScrubStops(album.id, rec?.scrubSamples, rec?.videoThumbs);
+      const hasMissingVisibleThumbs = missingVisibleStops.length > 0;
+      // Fast persistent completion check (survives close/open/updates!), but NEVER treat an album
+      // as done if any of its visible scrubber cells are empty or if the user raised the scrub stop cap.
+      if (
+        isAlbumThumbsComplete(album.id, sig) &&
+        (hasScrubIndex || isKnownEmpty) &&
+        !hasMissingVisibleThumbs
+      ) {
+        return false;
+      }
 
       const stripCount = rec?.stripThumbs.length || 0;
       const hasCover = Boolean(
@@ -1708,7 +1749,7 @@ export default function AlbumManager({
       }
 
       const target = Math.min(MAX_ALBUM_STRIP_THUMBS, vids.length);
-      if (hasCover && stripCount >= target) {
+      if (hasCover && stripCount >= target && hasScrubIndex && !hasMissingVisibleThumbs) {
         markAlbumThumbsComplete(album.id, sig, target);
         return false;
       }
@@ -1888,18 +1929,47 @@ export default function AlbumManager({
       }
 
       const getSampleKey = (v: VideoFile) => `${v.id || v.relativePath || v.name}_${v.size || 0}`;
-      // Prefer populating thumbnails for the downsampled chronological scrub index stops first
-      // so hovering across any part of the scrubber shows real thumbnails across the whole album.
-      let scrubPool: VideoFile[] = [];
-      if (rec?.scrubSamples && rec.scrubSamples.length > 0) {
-        const scrubIdSet = new Set(rec.scrubSamples.map((s) => s.id));
-        scrubPool = vids.filter(
-          (v) => scrubIdSet.has(v.id) && !rec.videoThumbs[v.id] && !sampledSet.has(getSampleKey(v))
-        );
+      // Priority 1: Fill the exact 12 visible chronological scrubber cells (photos AND videos) FIRST
+      // so no album card shows blank dark gaps while claiming to be ready.
+      const missingVisible = getMissingVisibleScrubStops(album.id, rec?.scrubSamples, rec?.videoThumbs);
+      let target: VideoFile | null = null;
+      let targetingVisibleSlot = false;
+
+      if (missingVisible.length > 0) {
+        const vidsById = new Map<string, VideoFile>();
+        for (const v of vids) vidsById.set(v.id, v);
+        for (const ms of missingVisible) {
+          const matched = vidsById.get(ms.id);
+          if (matched && matched.file) {
+            target = matched;
+            targetingVisibleSlot = true;
+            break;
+          } else {
+            // Sample ID is no longer present in RAM file list — mark failed after retries so it never stalls
+            const fk = `${album.id}:${ms.id}`;
+            const nextFails = (scrubSlotFailCountRef.current.get(fk) || 0) + 1;
+            scrubSlotFailCountRef.current.set(fk, nextFails);
+            if (nextFails >= MAX_SCRUB_SLOT_RETRIES) {
+              setScrubSlotFailTick((t) => t + 1);
+            }
+          }
+        }
       }
-      const unsampled = scrubPool.length > 0 ? scrubPool : vids.filter((v) => !sampledSet.has(getSampleKey(v)));
-      const pool = unsampled.length > 0 ? unsampled : vids;
-      const target = pool.length > 0 ? pool[Math.floor(Math.random() * pool.length)] : null;
+
+      // Priority 2: Fill thumbnails for the remaining downsampled chronological scrub index stops
+      if (!target) {
+        let scrubPool: VideoFile[] = [];
+        if (rec?.scrubSamples && rec.scrubSamples.length > 0) {
+          const scrubIdSet = new Set(rec.scrubSamples.map((s) => s.id));
+          scrubPool = vids.filter(
+            (v) => scrubIdSet.has(v.id) && !rec.videoThumbs[v.id] && !sampledSet.has(getSampleKey(v))
+          );
+        }
+        const unsampled = scrubPool.length > 0 ? scrubPool : vids.filter((v) => !sampledSet.has(getSampleKey(v)));
+        const pool = unsampled.length > 0 ? unsampled : vids;
+        target = pool.length > 0 ? pool[Math.floor(Math.random() * pool.length)] : null;
+      }
+
       if (!target || !target.file) {
         albumThumbCooldownRef.current.set(album.id, performance.now() + 5000);
         return false;
@@ -1924,6 +1994,7 @@ export default function AlbumManager({
         }
         if (cancelled) return false;
         if (thumb && thumb.startsWith('data:')) {
+          scrubSlotFailCountRef.current.delete(`${album.id}:${target.id}`);
           const updated = appendAlbumPersistedThumb(album.id, thumb, {
             sampleKey: getSampleKey(target),
             videoId: target.id,
@@ -1944,7 +2015,17 @@ export default function AlbumManager({
           }
           const localTarget = Math.min(MAX_ALBUM_STRIP_THUMBS, vids.length);
           const hasScrubIndex = Boolean(updated.scrubSamples && updated.scrubSamples.length > 0);
-          if (updated.coverThumb && updated.stripThumbs.length >= localTarget && hasScrubIndex) {
+          const stillMissingVisible = getMissingVisibleScrubStops(
+            album.id,
+            updated.scrubSamples,
+            updated.videoThumbs,
+          );
+          if (
+            updated.coverThumb &&
+            updated.stripThumbs.length >= localTarget &&
+            hasScrubIndex &&
+            stillMissingVisible.length === 0
+          ) {
             markAlbumThumbsComplete(album.id, getDirSignature(album), localTarget);
           }
           return true;
@@ -1952,8 +2033,16 @@ export default function AlbumManager({
       } catch {
         // Ignore single-file decode failure
       }
+      if (targetingVisibleSlot) {
+        const fk = `${album.id}:${target.id}`;
+        const nextFails = (scrubSlotFailCountRef.current.get(fk) || 0) + 1;
+        scrubSlotFailCountRef.current.set(fk, nextFails);
+        if (nextFails >= MAX_SCRUB_SLOT_RETRIES) {
+          setScrubSlotFailTick((t) => t + 1);
+        }
+      }
       // Cooldown briefly so repeated failures don't thrash
-      albumThumbCooldownRef.current.set(album.id, performance.now() + 3000);
+      albumThumbCooldownRef.current.set(album.id, performance.now() + 2500);
       return false;
     };
 
@@ -2476,6 +2565,7 @@ export default function AlbumManager({
     if (safeConfirm(`Are you sure you want to delete the Album "${name}"?`)) {
       setAlbums(albums.filter(a => a.id !== id));
       void deleteAlbumThumbRecord(id);
+      void deleteAlbumMediaCache(id);
       safeLocalStorage.removeItem(`stitch_album_thumb_${id}`);
       setAlbumCoverCache((prev) => {
         if (!(id in prev)) return prev;
@@ -3249,6 +3339,8 @@ export default function AlbumManager({
 
                 {/* Subtle Low-Priority Idle Indexer Status Chip with Pause/Resume */}
                 {albums.length > 0 && (() => {
+                  void scrubSlotFailTick;
+                  let totalMissingCells = 0;
                   const thumbReadyCount = albums.filter((a) => {
                     if (isYouTubeAlbum(a)) {
                       const ytCount = (a.videos || []).filter((v) => Boolean(v.thumbnailUrl)).length;
@@ -3257,11 +3349,26 @@ export default function AlbumManager({
                     }
                     if (!a.directories || a.directories.length === 0) return true;
                     if (a.scanStats && a.scanStats.totalFiles === 0) return true;
-                    return (filmstripCache[a.id]?.length || 0) > 0;
+                    if ((filmstripCache[a.id]?.length || 0) === 0) return false;
+                    const idxSamples = albumMetricsById[a.id]?.scrubEntries || albumScrubIndexCache[a.id]?.samples;
+                    if (albumScrubMaxStops > 0 && (!idxSamples || idxSamples.length === 0)) {
+                      return false;
+                    }
+                    const missingCells = getMissingVisibleScrubStops(
+                      a.id,
+                      idxSamples,
+                      albumVideoThumbCache[a.id],
+                    );
+                    if (missingCells.length > 0) {
+                      totalMissingCells += missingCells.length;
+                      return false;
+                    }
+                    return true;
                   }).length;
                   const isWorking = idleScanStatus.state === 'working';
                   const isUserPaused = idleScanStatus.state === 'paused_user' || idleScanPaused;
                   const isInteractionPaused = idleScanStatus.state === 'paused_interaction';
+                  const allActuallyReady = thumbReadyCount >= albums.length && totalMissingCells === 0;
                   const tierLabel =
                     idleScanStatus.tier === 'loaded'
                       ? 'Loaded'
@@ -3276,26 +3383,30 @@ export default function AlbumManager({
                       onClick={() => {
                         setIdleScanPaused((p) => {
                           if (p) {
-                            // Resume fresh without stale cooldowns
+                            // Resume fresh without stale cooldowns or failure latches
                             albumScanCooldownRef.current.clear();
                             albumThumbCooldownRef.current.clear();
+                            scrubSlotFailCountRef.current.clear();
+                            setScrubSlotFailTick((t) => t + 1);
                           }
                           return !p;
                         });
                       }}
-                      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[10px] font-mono shrink-0 transition-colors cursor-pointer max-w-[260px] ${
+                      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[10px] font-mono shrink-0 transition-colors cursor-pointer max-w-[290px] ${
                         isUserPaused
                           ? 'bg-zinc-950/70 border-zinc-800 text-zinc-500 hover:text-zinc-300'
                           : isWorking
                           ? 'bg-emerald-950/40 border-emerald-700/40 text-emerald-300 hover:bg-emerald-950/60'
                           : isInteractionPaused
                           ? 'bg-amber-950/30 border-amber-800/40 text-amber-300/90 hover:bg-amber-950/50'
-                          : 'bg-zinc-950/70 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                          : allActuallyReady
+                          ? 'bg-zinc-950/70 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                          : 'bg-amber-950/30 border-amber-700/40 text-amber-200 hover:bg-amber-950/50'
                       }`}
                       title={
                         isUserPaused
-                          ? 'Background album indexing & random thumbnail caching is paused. Click to resume.'
-                          : `Album thumbnail priority: Loaded album → Filmstrip hover (5s dwell) → Visible → Off-screen, then Player thumbnails. Preloads into RAM (keeps >=1GB free) and saves filmstrips permanently until you delete the album (${thumbReadyCount}/${albums.length} with thumbnails). Click to pause.`
+                          ? 'Background album indexing & thumbnail caching is paused. Click to resume and re-check any missing thumbnails.'
+                          : `Album thumbnail priority: missing visible scrubber slots first (Loaded → Focus → Visible → Off-screen), then remaining scrub stops. ${thumbReadyCount}/${albums.length} albums complete${totalMissingCells > 0 ? `, ${totalMissingCells} empty cell${totalMissingCells === 1 ? '' : 's'} remaining` : ''}. Click to pause.`
                       }
                     >
                       {isUserPaused ? (
@@ -3312,8 +3423,10 @@ export default function AlbumManager({
                           ? `${tierLabel}: ${idleScanStatus.albumName}`
                           : isInteractionPaused
                           ? `Paused (${thumbReadyCount}/${albums.length})`
-                          : idleScanStatus.state === 'done' && thumbReadyCount >= albums.length
+                          : idleScanStatus.state === 'done' && allActuallyReady
                           ? `All Ready (${thumbReadyCount}/${albums.length})`
+                          : totalMissingCells > 0
+                          ? `Filling Thumbs (${thumbReadyCount}/${albums.length} · ${totalMissingCells} empty)`
                           : `Thumbs ${thumbReadyCount}/${albums.length}`}
                       </span>
                     </button>
@@ -3576,6 +3689,7 @@ export default function AlbumManager({
                   if (safeConfirm(`Delete album "${album.name}"?`)) {
                     setAlbums(albums.filter((a) => a.id !== album.id));
                     void deleteAlbumThumbRecord(album.id);
+                    void deleteAlbumMediaCache(album.id);
                     safeLocalStorage.removeItem(`stitch_album_thumb_${album.id}`);
                   }
                 }}
@@ -4179,6 +4293,7 @@ export default function AlbumManager({
                       if (safeConfirm(`Delete album "${album.name}"?`)) {
                         setAlbums(albums.filter((a) => a.id !== album.id));
                         void deleteAlbumThumbRecord(album.id);
+                        void deleteAlbumMediaCache(album.id);
                         safeLocalStorage.removeItem(`stitch_album_thumb_${album.id}`);
                       }
                     }}
@@ -4824,27 +4939,23 @@ export default function AlbumManager({
                         {/* Filmstrip representation of timeline cells — works for ALL albums (open, cached, YouTube, and indexed/unloaded) */}
                         <div className="absolute inset-0 flex items-stretch divide-x divide-zinc-900/60 pointer-events-none">
                           {(() => {
-                            const maxThumbs = 12;
-                            const sampledStops = downsampleChronologicalItems<AlbumScrubSample>(scrubEntries, maxThumbs);
+                            const sampledStops = downsampleChronologicalItems<AlbumScrubSample>(scrubEntries, SCRUB_STRIP_CELL_COUNT);
                             const videoThumbsMap = albumVideoThumbCache[album.id] || {};
-                            const stripThumbsArr = filmstripCache[album.id] || [];
                             return sampledStops.map((s, cellIdx) => {
                               const isYt = Boolean(s.youtubeVideoId);
                               const isPic = !isYt && s.isPhoto;
                               const ytThumb = isYt
                                 ? s.thumbUrl || `https://i.ytimg.com/vi/${s.youtubeVideoId}/hqdefault.jpg`
                                 : undefined;
-                              const persistedThumb =
-                                videoThumbsMap[s.id] ||
-                                s.thumbUrl ||
-                                (!isPic && stripThumbsArr.length > 0
-                                  ? stripThumbsArr[cellIdx % stripThumbsArr.length]
-                                  : undefined);
+                              const persistedThumb = videoThumbsMap[s.id] || s.thumbUrl;
                               let livePhotoUrl: string | undefined;
                               if (!persistedThumb && isPic && sortedVids.length > 0) {
                                 const lv = sortedVids.find((v) => v.id === s.id);
                                 if (lv?.file) livePhotoUrl = createPlayableMediaUrl(lv.file as unknown as File) || undefined;
                               }
+                              const slotFailed =
+                                (scrubSlotFailCountRef.current.get(`${album.id}:${s.id}`) || 0) >=
+                                MAX_SCRUB_SLOT_RETRIES;
                               return (
                                 <div 
                                   key={`${s.id}_${cellIdx}`} 
@@ -4883,12 +4994,16 @@ export default function AlbumManager({
                                       className="absolute inset-0 w-full h-full object-cover opacity-70 group-hover/cell:opacity-100 transition-all duration-350 scale-100 group-hover/cell:scale-110"
                                     />
                                   ) : (
-                                    <div className="absolute inset-0 bg-gradient-to-br from-blue-950/30 to-zinc-950/80 flex flex-col items-center justify-center p-2 text-center">
-                                      <div className="w-6 h-6 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center shadow-lg">
-                                        <Play className="w-2.5 h-2.5 text-blue-400 fill-current opacity-70" />
+                                    <div className={`absolute inset-0 flex flex-col items-center justify-center p-2 text-center ${isPic ? 'bg-gradient-to-br from-amber-950/25 to-zinc-950/85' : 'bg-gradient-to-br from-blue-950/30 to-zinc-950/85'}`}>
+                                      <div className={`w-6 h-6 rounded-lg border flex items-center justify-center shadow-lg ${isPic ? 'bg-amber-500/10 border-amber-500/20' : 'bg-blue-500/10 border-blue-500/20'}`}>
+                                        {isPic ? (
+                                          <ImageIcon className={`w-3 h-3 text-amber-400/75 ${slotFailed ? 'opacity-40' : 'animate-pulse'}`} />
+                                        ) : (
+                                          <Play className={`w-2.5 h-2.5 text-blue-400 fill-current ${slotFailed ? 'opacity-40' : 'opacity-70 animate-pulse'}`} />
+                                        )}
                                       </div>
-                                      <span className="text-[7.5px] text-zinc-550 font-mono mt-1 w-full truncate px-1">
-                                        {formatDuration(s.duration)}
+                                      <span className="text-[7.5px] text-zinc-500 font-mono mt-1 w-full truncate px-1">
+                                        {slotFailed ? 'No thumb' : isPic ? 'Photo' : formatDuration(s.duration)}
                                       </span>
                                     </div>
                                   )}
