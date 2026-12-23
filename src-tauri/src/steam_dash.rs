@@ -247,7 +247,7 @@ fn parse_mpd_metadata(mpd_path: &Path) -> (Option<f64>, Option<f64>, Option<u64>
     return (None, None, None);
   };
   let mut buf = Vec::new();
-  let _ = file.by_ref().take(MAX_CHUNK_SCAN_BYTES).read_to_end(&mut buf);
+  let _ = Read::by_ref(&mut file).take(MAX_CHUNK_SCAN_BYTES).read_to_end(&mut buf);
   let xml = String::from_utf8_lossy(&buf);
 
   let mpd_duration = extract_xml_attr(&xml, "mediaPresentationDuration")
