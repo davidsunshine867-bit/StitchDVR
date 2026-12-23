@@ -37,7 +37,6 @@ export default defineConfig(() => {
             ) {
               return 'vendor-react';
             }
-            if (id.includes('/@vis.gl/') || id.includes('/@googlemaps/')) return 'vendor-maps';
             if (id.includes('/lucide-react/')) return 'vendor-icons';
             if (id.includes('/chart.js/')) return 'vendor-charts';
             if (id.includes('/motion/') || id.includes('/framer-motion/')) return 'vendor-motion';

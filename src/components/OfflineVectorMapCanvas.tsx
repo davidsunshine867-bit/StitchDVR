@@ -1,0 +1,1587 @@
+import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
+import { Plus, Minus, Globe, Layers } from "lucide-react";
+import {
+  OfflineCity,
+  OfflineMapBundle,
+  SvecLayer,
+  getOfflineMapBundle,
+  subscribeOfflineMapBundle,
+} from "../map/offlineMapData";
+import { GpsCoordinates } from "../gpsUtils";
+
+export type OfflineMapTheme = "dark" | "atlas" | "blueprint";
+
+export interface OfflineMapPinCluster {
+  key: string;
+  coords: GpsCoordinates;
+  itemCount: number;
+  hasReal: boolean;
+  hasCalculated: boolean;
+  isOcean: boolean;
+  primaryLabel: string;
+  primarySubLabel: string;
+}
+
+export interface OfflineMapCameraTarget {
+  coords: GpsCoordinates;
+  zoom?: number;
+  seq: number;
+}
+
+export interface OfflineMapFitTarget {
+  points: GpsCoordinates[];
+  seq: number;
+}
+
+export interface OfflineMapLayerOptions {
+  showRoads: boolean;
+  showUrban: boolean;
+  showLabels: boolean;
+  showGrid: boolean;
+}
+
+interface OfflineVectorMapCanvasProps {
+  theme: OfflineMapTheme;
+  layerOptions: OfflineMapLayerOptions;
+  clusters: OfflineMapPinCluster[];
+  selectedClusterKey: string | null;
+  onSelectCluster: (clusterKey: string | null) => void;
+  cameraTarget?: OfflineMapCameraTarget | null;
+  fitTarget?: OfflineMapFitTarget | null;
+  onBundleStatusChange?: (bundle: OfflineMapBundle) => void;
+  renderSelectedPopup?: (screenPos: { x: number; y: number; width: number; height: number }) => React.ReactNode;
+}
+
+interface ThemePalette {
+  ocean: string;
+  oceanGrid: string;
+  landBase: string;
+  landTints: string[];
+  coastline: string;
+  countryBorder: string;
+  stateBorder: string;
+  urbanFill: string;
+  urbanStroke: string;
+  lakeFill: string;
+  lakeStroke: string;
+  riverStroke: string;
+  roadMajor: string;
+  roadMajorCasing: string;
+  roadSecondary: string;
+  roadBeltway: string;
+  roadLocal: string;
+  roadFerry: string;
+  countryLabel: string;
+  countryHalo: string;
+  oceanLabel: string;
+  cityLabel: string;
+  cityCapLabel: string;
+  cityHalo: string;
+  cityDot: string;
+  cityCapDot: string;
+  airportColor: string;
+  roadShieldBg: string;
+  roadShieldBorder: string;
+  roadShieldText: string;
+  uiBg: string;
+  uiBorder: string;
+  uiText: string;
+}
+
+const THEMES: Record<OfflineMapTheme, ThemePalette> = {
+  dark: {
+    ocean: "#0a1322",
+    oceanGrid: "rgba(148, 163, 184, 0.08)",
+    landBase: "#162133",
+    landTints: [
+      "#172235",
+      "#192539",
+      "#162334",
+      "#1a263b",
+      "#182233",
+      "#1b283d",
+      "#172438",
+      "#192336",
+      "#162030",
+    ],
+    coastline: "#334c70",
+    countryBorder: "#40587c",
+    stateBorder: "rgba(100, 128, 168, 0.38)",
+    urbanFill: "rgba(56, 78, 112, 0.55)",
+    urbanStroke: "rgba(96, 125, 168, 0.3)",
+    lakeFill: "#0c1c31",
+    lakeStroke: "#2c4b75",
+    riverStroke: "rgba(56, 146, 214, 0.48)",
+    roadMajor: "#f5b041",
+    roadMajorCasing: "rgba(10, 19, 34, 0.85)",
+    roadSecondary: "#d9822b",
+    roadBeltway: "#f7c96e",
+    roadLocal: "rgba(148, 163, 184, 0.48)",
+    roadFerry: "rgba(56, 189, 248, 0.52)",
+    countryLabel: "rgba(186, 204, 228, 0.72)",
+    countryHalo: "rgba(10, 19, 34, 0.9)",
+    oceanLabel: "rgba(96, 165, 250, 0.34)",
+    cityLabel: "#dbeafe",
+    cityCapLabel: "#ffffff",
+    cityHalo: "rgba(9, 15, 26, 0.92)",
+    cityDot: "#93c5fd",
+    cityCapDot: "#f8fafc",
+    airportColor: "#7dd3fc",
+    roadShieldBg: "#1e293b",
+    roadShieldBorder: "#d9822b",
+    roadShieldText: "#fde68a",
+    uiBg: "rgba(15, 23, 42, 0.88)",
+    uiBorder: "rgba(71, 85, 105, 0.65)",
+    uiText: "#e2e8f0",
+  },
+  atlas: {
+    ocean: "#c8e0f4",
+    oceanGrid: "rgba(30, 64, 115, 0.1)",
+    landBase: "#efeadd",
+    landTints: [
+      "#f2eee2",
+      "#ebe6d8",
+      "#eef0e2",
+      "#f5ede1",
+      "#e8eee3",
+      "#f3ece4",
+      "#eaefe8",
+      "#f0ebe0",
+      "#e9ecf0",
+    ],
+    coastline: "#6990b5",
+    countryBorder: "#9e9887",
+    stateBorder: "rgba(130, 124, 110, 0.45)",
+    urbanFill: "rgba(218, 204, 186, 0.72)",
+    urbanStroke: "rgba(176, 160, 138, 0.45)",
+    lakeFill: "#b7d6f0",
+    lakeStroke: "#6d98bf",
+    riverStroke: "rgba(76, 138, 194, 0.68)",
+    roadMajor: "#ea7f2e",
+    roadMajorCasing: "rgba(255, 252, 245, 0.9)",
+    roadSecondary: "#e0a54e",
+    roadBeltway: "#d45d2a",
+    roadLocal: "rgba(125, 119, 106, 0.52)",
+    roadFerry: "rgba(42, 117, 173, 0.55)",
+    countryLabel: "rgba(74, 68, 56, 0.78)",
+    countryHalo: "rgba(248, 245, 236, 0.88)",
+    oceanLabel: "rgba(37, 89, 140, 0.52)",
+    cityLabel: "#2d2a24",
+    cityCapLabel: "#11100d",
+    cityHalo: "rgba(247, 244, 236, 0.92)",
+    cityDot: "#524c41",
+    cityCapDot: "#b91c1c",
+    airportColor: "#1d4ed8",
+    roadShieldBg: "#fffbeb",
+    roadShieldBorder: "#b45309",
+    roadShieldText: "#78350f",
+    uiBg: "rgba(250, 247, 240, 0.92)",
+    uiBorder: "rgba(148, 140, 124, 0.65)",
+    uiText: "#1e293b",
+  },
+  blueprint: {
+    ocean: "#071a33",
+    oceanGrid: "rgba(56, 189, 248, 0.14)",
+    landBase: "#0c274a",
+    landTints: [
+      "#0d294d",
+      "#0c2547",
+      "#0e2b52",
+      "#0b2444",
+      "#0d2a4f",
+      "#0c2649",
+      "#0e2d54",
+      "#0c274a",
+      "#0b2342",
+    ],
+    coastline: "#38bdf8",
+    countryBorder: "rgba(56, 189, 248, 0.75)",
+    stateBorder: "rgba(125, 211, 252, 0.36)",
+    urbanFill: "rgba(14, 116, 144, 0.32)",
+    urbanStroke: "rgba(56, 189, 248, 0.35)",
+    lakeFill: "#06172d",
+    lakeStroke: "#0ea5e9",
+    riverStroke: "rgba(56, 189, 248, 0.55)",
+    roadMajor: "#e0f2fe",
+    roadMajorCasing: "rgba(7, 26, 51, 0.9)",
+    roadSecondary: "rgba(125, 211, 252, 0.8)",
+    roadBeltway: "#7dd3fc",
+    roadLocal: "rgba(56, 189, 248, 0.38)",
+    roadFerry: "rgba(34, 211, 238, 0.55)",
+    countryLabel: "rgba(186, 230, 253, 0.82)",
+    countryHalo: "rgba(7, 26, 51, 0.9)",
+    oceanLabel: "rgba(56, 189, 248, 0.38)",
+    cityLabel: "#bae6fd",
+    cityCapLabel: "#ffffff",
+    cityHalo: "rgba(7, 26, 51, 0.95)",
+    cityDot: "#38bdf8",
+    cityCapDot: "#f0f9ff",
+    airportColor: "#22d3ee",
+    roadShieldBg: "#082f49",
+    roadShieldBorder: "#38bdf8",
+    roadShieldText: "#e0f2fe",
+    uiBg: "rgba(7, 26, 51, 0.9)",
+    uiBorder: "rgba(56, 189, 248, 0.45)",
+    uiText: "#e0f2fe",
+  },
+};
+
+const MAX_LAT = 85.05112878;
+const MIN_ZOOM = 1.15;
+const MAX_ZOOM = 19;
+const TILE_SIZE = 256;
+
+function clampLat(lat: number): number {
+  return Math.max(-MAX_LAT, Math.min(MAX_LAT, lat));
+}
+
+function wrapLng(lng: number): number {
+  let x = ((lng + 180) % 360 + 360) % 360 - 180;
+  if (x === -180 && lng > 0) x = 180;
+  return x;
+}
+
+/** Projects longitude [-180, 180] -> normalized Web Mercator X [0, 1]. */
+function lngToMercX(lng: number): number {
+  return (lng + 180) / 360;
+}
+
+/** Projects latitude [-85.05, 85.05] -> normalized Web Mercator Y [0, 1]. */
+function latToMercY(lat: number): number {
+  const clamped = clampLat(lat);
+  const rad = (clamped * Math.PI) / 180;
+  return (1 - Math.log(Math.tan(Math.PI / 4 + rad / 2)) / Math.PI) / 2;
+}
+
+function mercXToLng(mx: number): number {
+  return mx * 360 - 180;
+}
+
+function mercYToLat(my: number): number {
+  const n = Math.PI - 2 * Math.PI * my;
+  return (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+}
+
+function formatScaleBar(metersPerPx: number): { label: string; widthPx: number; imperialLabel: string; imperialWidthPx: number } {
+  const niceStepsM = [
+    10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000,
+    200000, 500000, 1000000, 2000000, 5000000,
+  ];
+  const targetPx = 100;
+  const rawM = metersPerPx * targetPx;
+  let chosenM = niceStepsM[niceStepsM.length - 1];
+  for (const s of niceStepsM) {
+    if (s >= rawM * 0.6) {
+      chosenM = s;
+      break;
+    }
+  }
+  const widthPx = Math.max(36, Math.min(150, chosenM / metersPerPx));
+  const label = chosenM >= 1000 ? `${chosenM / 1000} km` : `${chosenM} m`;
+
+  // Imperial companion
+  const feetPerPx = metersPerPx * 3.28084;
+  const milesPerPx = metersPerPx / 1609.344;
+  let imperialLabel = "";
+  let imperialWidthPx = widthPx;
+  if (milesPerPx * targetPx >= 0.4) {
+    const niceMi = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
+    const rawMi = milesPerPx * targetPx;
+    let chosenMi = niceMi[niceMi.length - 1];
+    for (const s of niceMi) {
+      if (s >= rawMi * 0.6) {
+        chosenMi = s;
+        break;
+      }
+    }
+    imperialWidthPx = Math.max(36, Math.min(150, chosenMi / milesPerPx));
+    imperialLabel = `${chosenMi} mi`;
+  } else {
+    const niceFt = [25, 50, 100, 200, 500, 1000, 2000];
+    const rawFt = feetPerPx * targetPx;
+    let chosenFt = niceFt[niceFt.length - 1];
+    for (const s of niceFt) {
+      if (s >= rawFt * 0.6) {
+        chosenFt = s;
+        break;
+      }
+    }
+    imperialWidthPx = Math.max(36, Math.min(150, chosenFt / feetPerPx));
+    imperialLabel = `${chosenFt} ft`;
+  }
+
+  return { label, widthPx, imperialLabel, imperialWidthPx };
+}
+
+function chooseGridStepDeg(zoom: number): number {
+  if (zoom >= 15) return 0.002;
+  if (zoom >= 13.5) return 0.01;
+  if (zoom >= 11.5) return 0.05;
+  if (zoom >= 9.5) return 0.25;
+  if (zoom >= 7.5) return 1;
+  if (zoom >= 5.5) return 2;
+  if (zoom >= 4) return 5;
+  if (zoom >= 2.5) return 15;
+  return 30;
+}
+
+interface ScreenCluster {
+  key: string;
+  x: number;
+  y: number;
+  coords: GpsCoordinates;
+  itemCount: number;
+  hasReal: boolean;
+  hasCalculated: boolean;
+  isOcean: boolean;
+  primaryLabel: string;
+  primarySubLabel: string;
+  members: OfflineMapPinCluster[];
+}
+
+interface Box2D {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+function boxesOverlap(a: Box2D, b: Box2D): boolean {
+  return !(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2);
+}
+
+const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
+  theme,
+  layerOptions,
+  clusters,
+  selectedClusterKey,
+  onSelectCluster,
+  cameraTarget,
+  fitTarget,
+  onBundleStatusChange,
+  renderSelectedPopup,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const [bundle, setBundle] = useState<OfflineMapBundle>(() => getOfflineMapBundle());
+  const [size, setSize] = useState<{ width: number; height: number }>({ width: 800, height: 500 });
+  const [cursorCoords, setCursorCoords] = useState<GpsCoordinates | null>(null);
+  const [hoveredCluster, setHoveredCluster] = useState<ScreenCluster | null>(null);
+  const [hudZoom, setHudZoom] = useState(2.2);
+  const [selectedScreenPos, setSelectedScreenPos] = useState<{ x: number; y: number } | null>(null);
+
+  // Live camera stored in ref for buttery 60fps pan/zoom with zero React re-render overhead
+  const camRef = useRef({
+    mx: lngToMercX(0),
+    my: latToMercY(20),
+    zoom: 2.2,
+  });
+  const animRef = useRef<{
+    rafId: number;
+    startTime: number;
+    duration: number;
+    fromMx: number;
+    fromMy: number;
+    fromZoom: number;
+    toMx: number;
+    toMy: number;
+    toZoom: number;
+  } | null>(null);
+
+  const renderRafRef = useRef<number>(0);
+  const screenClustersRef = useRef<ScreenCluster[]>([]);
+  const dragRef = useRef<{
+    active: boolean;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startMx: number;
+    startMy: number;
+    moved: boolean;
+  }>({ active: false, pointerId: -1, startX: 0, startY: 0, startMx: 0, startMy: 0, moved: false });
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchDistRef = useRef<number | null>(null);
+
+  const lastCameraSeqRef = useRef<number>(-1);
+  const lastFitSeqRef = useRef<number>(-1);
+
+  const palette = THEMES[theme];
+
+  // Subscribe to progressive offline vector bundle
+  useEffect(() => {
+    const unsub = subscribeOfflineMapBundle((next) => {
+      setBundle(next);
+      onBundleStatusChange?.(next);
+    });
+    return unsub;
+  }, [onBundleStatusChange]);
+
+  // Observe container resize
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      const w = Math.max(100, Math.round(rect.width));
+      const h = Math.max(100, Math.round(rect.height));
+      setSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Build worldToScreen and cluster projection helper
+  const projectPoint = useCallback(
+    (lng: number, lat: number, cam = camRef.current, w = size.width, h = size.height) => {
+      const worldPx = TILE_SIZE * Math.pow(2, cam.zoom);
+      let dx = lngToMercX(lng) - cam.mx;
+      // Pick closest wrapped copy
+      if (dx > 0.5) dx -= 1;
+      else if (dx < -0.5) dx += 1;
+      const x = w / 2 + dx * worldPx;
+      const y = h / 2 + (latToMercY(lat) - cam.my) * worldPx;
+      return { x, y };
+    },
+    [size.width, size.height],
+  );
+
+  // Main Canvas draw function
+  const draw = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const w = size.width;
+    const h = size.height;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const cam = camRef.current;
+    const worldPx = TILE_SIZE * Math.pow(2, cam.zoom);
+    const invWorldPx = 1 / worldPx;
+
+    // Viewport bounds in Mercator [0..1]
+    const viewLeftMx = cam.mx - (w / 2) * invWorldPx;
+    const viewRightMx = cam.mx + (w / 2) * invWorldPx;
+    const viewTopMy = Math.max(0, cam.my - (h / 2) * invWorldPx);
+    const viewBotMy = Math.min(1, cam.my + (h / 2) * invWorldPx);
+
+    const minVisLat = mercYToLat(viewBotMy);
+    const maxVisLat = mercYToLat(viewTopMy);
+
+    // Wrapped world offsets (-1, 0, +1) visible inside viewport
+    const startWrap = Math.floor(viewLeftMx);
+    const endWrap = Math.floor(viewRightMx);
+    const wraps: number[] = [];
+    for (let wr = startWrap; wr <= endWrap; wr++) {
+      wraps.push(wr);
+    }
+
+    // Helper: check if a feature bbox overlaps any visible wrap
+    const isBboxVisible = (
+      fMinLng: number,
+      fMinLat: number,
+      fMaxLng: number,
+      fMaxLat: number,
+      wrapOffset: number,
+    ): boolean => {
+      if (fMaxLat < minVisLat || fMinLat > maxVisLat) return false;
+      const fx1 = lngToMercX(fMinLng) + wrapOffset;
+      const fx2 = lngToMercX(fMaxLng) + wrapOffset;
+      return fx2 >= viewLeftMx && fx1 <= viewRightMx;
+    };
+
+    const drawPolygons = (
+      layer: SvecLayer | null,
+      getFill: (rank: number, subtype: number) => string | null,
+      strokeStyle: string | null,
+      lineWidth: number,
+      minFeaturePx: number = 0,
+      maxRank: number = 255,
+    ) => {
+      if (!layer) return;
+      const invS = layer.invScale;
+      const features = layer.features;
+      const halfW = w / 2;
+      const halfH = h / 2;
+      const camMx = cam.mx;
+      const camMy = cam.my;
+      // Pixel stride skip for ultra-fast drawing when zoomed far out
+      const minStepPx = cam.zoom < 5 ? 0.6 : 0.45;
+
+      for (let wrIdx = 0; wrIdx < wraps.length; wrIdx++) {
+        const wrapOff = wraps[wrIdx];
+        for (let fi = 0; fi < features.length; fi++) {
+          const ft = features[fi];
+          if (ft.rank > maxRank) continue;
+          if (!isBboxVisible(ft.minLng, ft.minLat, ft.maxLng, ft.maxLat, wrapOff)) continue;
+          if (minFeaturePx > 0) {
+            const fw = (lngToMercX(ft.maxLng) - lngToMercX(ft.minLng)) * worldPx;
+            const fh = Math.abs(latToMercY(ft.minLat) - latToMercY(ft.maxLat)) * worldPx;
+            if (fw < minFeaturePx && fh < minFeaturePx) continue;
+          }
+          const fill = getFill(ft.rank, ft.subtype);
+          ctx.beginPath();
+          for (let pi = 0; pi < ft.parts.length; pi++) {
+            const pts = ft.parts[pi];
+            const len = pts.length;
+            if (len < 6) continue;
+            let lastX = -1e9;
+            let lastY = -1e9;
+            let started = false;
+            for (let k = 0; k < len; k += 2) {
+              const lng = pts[k] * invS;
+              const lat = pts[k + 1] * invS;
+              const sx = halfW + (lngToMercX(lng) + wrapOff - camMx) * worldPx;
+              const sy = halfH + (latToMercY(lat) - camMy) * worldPx;
+              if (!started) {
+                ctx.moveTo(sx, sy);
+                lastX = sx;
+                lastY = sy;
+                started = true;
+              } else {
+                const isLast = k + 2 >= len;
+                if (isLast || Math.abs(sx - lastX) >= minStepPx || Math.abs(sy - lastY) >= minStepPx) {
+                  ctx.lineTo(sx, sy);
+                  lastX = sx;
+                  lastY = sy;
+                }
+              }
+            }
+            ctx.closePath();
+          }
+          if (fill) {
+            ctx.fillStyle = fill;
+            ctx.fill("evenodd");
+          }
+          if (strokeStyle) {
+            ctx.strokeStyle = strokeStyle;
+            ctx.lineWidth = lineWidth;
+            ctx.stroke();
+          }
+        }
+      }
+    };
+
+    const drawLines = (
+      layer: SvecLayer | null,
+      strokeStyle: string,
+      lineWidth: number,
+      maxRank: number = 255,
+      filterFn?: (rank: number, subtype: number) => boolean,
+      dash?: number[],
+    ) => {
+      if (!layer) return;
+      const invS = layer.invScale;
+      const features = layer.features;
+      const halfW = w / 2;
+      const halfH = h / 2;
+      const camMx = cam.mx;
+      const camMy = cam.my;
+      const minStepPx = cam.zoom < 6 ? 0.8 : 0.45;
+
+      ctx.beginPath();
+      for (let wrIdx = 0; wrIdx < wraps.length; wrIdx++) {
+        const wrapOff = wraps[wrIdx];
+        for (let fi = 0; fi < features.length; fi++) {
+          const ft = features[fi];
+          if (ft.rank > maxRank) continue;
+          if (filterFn && !filterFn(ft.rank, ft.subtype)) continue;
+          if (!isBboxVisible(ft.minLng, ft.minLat, ft.maxLng, ft.maxLat, wrapOff)) continue;
+          for (let pi = 0; pi < ft.parts.length; pi++) {
+            const pts = ft.parts[pi];
+            const len = pts.length;
+            if (len < 4) continue;
+            let lastX = -1e9;
+            let lastY = -1e9;
+            for (let k = 0; k < len; k += 2) {
+              const lng = pts[k] * invS;
+              const lat = pts[k + 1] * invS;
+              const sx = halfW + (lngToMercX(lng) + wrapOff - camMx) * worldPx;
+              const sy = halfH + (latToMercY(lat) - camMy) * worldPx;
+              if (k === 0) {
+                ctx.moveTo(sx, sy);
+                lastX = sx;
+                lastY = sy;
+              } else {
+                const isLast = k + 2 >= len;
+                if (isLast || Math.abs(sx - lastX) >= minStepPx || Math.abs(sy - lastY) >= minStepPx) {
+                  ctx.lineTo(sx, sy);
+                  lastX = sx;
+                  lastY = sy;
+                }
+              }
+            }
+          }
+        }
+      }
+      ctx.save();
+      if (dash) ctx.setLineDash(dash);
+      ctx.strokeStyle = strokeStyle;
+      ctx.lineWidth = lineWidth;
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    // 1. Ocean background
+    ctx.fillStyle = palette.ocean;
+    ctx.fillRect(0, 0, w, h);
+
+    // 2. Graticule / Coordinate reference grid (subtle diagrammatic backdrop)
+    if (layerOptions.showGrid) {
+      const step = chooseGridStepDeg(cam.zoom);
+      const minVisLng = mercXToLng(viewLeftMx);
+      const maxVisLng = mercXToLng(viewRightMx);
+      ctx.save();
+      ctx.strokeStyle = palette.oceanGrid;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      const firstLng = Math.floor(minVisLng / step) * step;
+      for (let lng = firstLng; lng <= maxVisLng + step; lng += step) {
+        const sx = w / 2 + (lngToMercX(lng) - cam.mx) * worldPx;
+        if (sx >= -1 && sx <= w + 1) {
+          ctx.moveTo(sx, 0);
+          ctx.lineTo(sx, h);
+        }
+      }
+      const firstLat = Math.max(-80, Math.floor(minVisLat / step) * step);
+      const endLat = Math.min(80, Math.ceil(maxVisLat / step) * step);
+      for (let lat = firstLat; lat <= endLat; lat += step) {
+        const sy = h / 2 + (latToMercY(lat) - cam.my) * worldPx;
+        if (sy >= -1 && sy <= h + 1) {
+          ctx.moveTo(0, sy);
+          ctx.lineTo(w, sy);
+        }
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Use 1:10m layers once loaded and zoomed in (>= 4.2), fast 50m below
+    const useDetail = bundle.detailReady && cam.zoom >= 4.0;
+    const countriesLayer = useDetail ? bundle.countries10m : bundle.countries50m || bundle.countries10m;
+    const statesLayer = useDetail ? bundle.states10m : bundle.states50m || bundle.states10m;
+    const lakesLayer = useDetail ? bundle.lakes10m : bundle.lakes50m || bundle.lakes10m;
+    const riversLayer = useDetail ? bundle.rivers10m : bundle.rivers50m || bundle.rivers10m;
+
+    // 3. Countries land fill + coastline/borders
+    drawPolygons(
+      countriesLayer,
+      (_rank, subtype) => {
+        const idx = subtype > 0 ? (subtype - 1) % palette.landTints.length : 0;
+        return palette.landTints[idx] || palette.landBase;
+      },
+      palette.countryBorder,
+      cam.zoom >= 6 ? 1.15 : 0.85,
+      0,
+    );
+
+    // 4. Urban areas (city metropolitan footprints at zoom >= 5.2)
+    if (layerOptions.showUrban && bundle.urban10m && cam.zoom >= 5.2) {
+      drawPolygons(
+        bundle.urban10m,
+        () => palette.urbanFill,
+        cam.zoom >= 7 ? palette.urbanStroke : null,
+        0.65,
+        cam.zoom < 7 ? 2.5 : 1.0,
+      );
+    }
+
+    // 5. Lakes & Inland Seas
+    drawPolygons(
+      lakesLayer,
+      () => palette.lakeFill,
+      palette.lakeStroke,
+      cam.zoom >= 6 ? 0.9 : 0.5,
+      cam.zoom < 5 ? 2 : 0.8,
+      cam.zoom < 4.5 ? 4 : 255,
+    );
+
+    // 6. Rivers
+    const riverMaxRank = cam.zoom >= 8 ? 12 : cam.zoom >= 6 ? 8 : cam.zoom >= 4 ? 5 : 2;
+    drawLines(
+      riversLayer,
+      palette.riverStroke,
+      cam.zoom >= 8 ? 1.35 : cam.zoom >= 5.5 ? 1.0 : 0.65,
+      riverMaxRank,
+    );
+
+    // 7. State / Province borders
+    if (cam.zoom >= 3.2) {
+      drawLines(
+        statesLayer,
+        palette.stateBorder,
+        cam.zoom >= 7 ? 1.05 : 0.7,
+        cam.zoom >= 6 ? 255 : 6,
+        undefined,
+        cam.zoom >= 6 ? [4, 3] : undefined,
+      );
+    }
+
+    // 8. Global Major Highways, Beltways, Arterial Roads & Ferries
+    if (layerOptions.showRoads && bundle.roads10m && cam.zoom >= 4.0) {
+      // Ferry routes
+      if (cam.zoom >= 6.0) {
+        drawLines(
+          bundle.roads10m,
+          palette.roadFerry,
+          0.9,
+          255,
+          (_r, s) => s === 5,
+          [4, 4],
+        );
+      }
+      // Minor/Local/Unknown arterial roads at higher zoom
+      if (cam.zoom >= 7.0) {
+        drawLines(
+          bundle.roads10m,
+          palette.roadLocal,
+          cam.zoom >= 10 ? 1.3 : 0.75,
+          cam.zoom >= 8.5 ? 255 : 8,
+          (_r, s) => s === 0 || s === 4 || s === 6,
+        );
+      }
+      // Secondary highways
+      if (cam.zoom >= 5.5) {
+        drawLines(
+          bundle.roads10m,
+          palette.roadSecondary,
+          cam.zoom >= 10 ? 2.0 : cam.zoom >= 7.5 ? 1.35 : 0.85,
+          cam.zoom >= 7 ? 255 : 7,
+          (_r, s) => s === 2,
+        );
+      }
+      // Beltways & Major Highways (drawn on top with subtle casing for crisp readability)
+      const majorWidth = cam.zoom >= 12 ? 3.2 : cam.zoom >= 9 ? 2.4 : cam.zoom >= 6.5 ? 1.7 : 1.05;
+      const majorRankCap = cam.zoom >= 6.5 ? 255 : cam.zoom >= 5.0 ? 6 : 4;
+      if (cam.zoom >= 6.5) {
+        drawLines(
+          bundle.roads10m,
+          palette.roadMajorCasing,
+          majorWidth + 1.5,
+          majorRankCap,
+          (_r, s) => s === 1 || s === 3,
+        );
+      }
+      drawLines(
+        bundle.roads10m,
+        palette.roadMajor,
+        majorWidth,
+        majorRankCap,
+        (_r, s) => s === 1 || s === 3,
+      );
+    }
+
+    // 9. Fine coordinate grid overlay on land when zoomed to street-block scale (zoom >= 11.5)
+    if (layerOptions.showGrid && cam.zoom >= 11.5) {
+      const fineStep = chooseGridStepDeg(cam.zoom);
+      const minVisLng = mercXToLng(viewLeftMx);
+      const maxVisLng = mercXToLng(viewRightMx);
+      ctx.save();
+      ctx.strokeStyle = theme === "atlas" ? "rgba(71, 85, 105, 0.14)" : "rgba(148, 163, 184, 0.14)";
+      ctx.lineWidth = 0.75;
+      ctx.beginPath();
+      const firstLng = Math.floor(minVisLng / fineStep) * fineStep;
+      for (let lng = firstLng; lng <= maxVisLng + fineStep; lng += fineStep) {
+        const sx = w / 2 + (lngToMercX(lng) - cam.mx) * worldPx;
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx, h);
+      }
+      const firstLat = Math.max(-80, Math.floor(minVisLat / fineStep) * fineStep);
+      const endLat = Math.min(80, Math.ceil(maxVisLat / fineStep) * fineStep);
+      for (let lat = firstLat; lat <= endLat; lat += fineStep) {
+        const sy = h / 2 + (latToMercY(lat) - cam.my) * worldPx;
+        ctx.moveTo(0, sy);
+        ctx.lineTo(w, sy);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 10. Crisp Typography Labels with Collision Decluttering
+    if (layerOptions.showLabels) {
+      const placedBoxes: Box2D[] = [];
+      const tryPlaceBox = (box: Box2D): boolean => {
+        for (let i = 0; i < placedBoxes.length; i++) {
+          if (boxesOverlap(box, placedBoxes[i])) return false;
+        }
+        placedBoxes.push(box);
+        return true;
+      };
+
+      const drawHaloText = (
+        text: string,
+        x: number,
+        y: number,
+        fill: string,
+        halo: string,
+        haloW: number,
+        align: CanvasTextAlign = "center",
+      ) => {
+        ctx.textAlign = align;
+        ctx.lineWidth = haloW;
+        ctx.strokeStyle = halo;
+        ctx.lineJoin = "round";
+        ctx.strokeText(text, x, y);
+        ctx.fillStyle = fill;
+        ctx.fillText(text, x, y);
+      };
+
+      ctx.textBaseline = "middle";
+
+      // 10a. Ocean & Sea labels
+      if (cam.zoom <= 7.5 && bundle.marineLabels.length > 0) {
+        const maxMarineRank = cam.zoom >= 4.5 ? 5 : cam.zoom >= 3 ? 2 : 0;
+        ctx.font = `italic 600 ${Math.round(cam.zoom >= 4 ? 12 : 10.5)}px system-ui, -apple-system, sans-serif`;
+        for (const m of bundle.marineLabels) {
+          if (m.rank > maxMarineRank) continue;
+          const p = projectPoint(m.lng, m.lat, cam, w, h);
+          if (p.x < -80 || p.x > w + 80 || p.y < -20 || p.y > h + 20) continue;
+          const text = m.name.toUpperCase();
+          const tw = ctx.measureText(text).width;
+          if (!tryPlaceBox({ x1: p.x - tw / 2 - 4, y1: p.y - 8, x2: p.x + tw / 2 + 4, y2: p.y + 8 })) {
+            continue;
+          }
+          ctx.fillStyle = palette.oceanLabel;
+          ctx.textAlign = "center";
+          ctx.fillText(text, p.x, p.y);
+        }
+      }
+
+      // 10b. Country labels
+      if (cam.zoom >= 1.5 && cam.zoom <= 8.5 && bundle.countryLabels.length > 0) {
+        const maxCountryRank = cam.zoom >= 5 ? 9 : cam.zoom >= 3.2 ? 5 : 3;
+        const sizePx = cam.zoom >= 5 ? 12.5 : cam.zoom >= 3 ? 11 : 9.5;
+        ctx.font = `700 ${sizePx}px system-ui, -apple-system, sans-serif`;
+        for (const cl of bundle.countryLabels) {
+          if (cl.rank > maxCountryRank) continue;
+          const p = projectPoint(cl.lng, cl.lat, cam, w, h);
+          if (p.x < -60 || p.x > w + 60 || p.y < -20 || p.y > h + 20) continue;
+          const text = cl.name.toUpperCase();
+          const tw = ctx.measureText(text).width;
+          if (!tryPlaceBox({ x1: p.x - tw / 2 - 6, y1: p.y - 9, x2: p.x + tw / 2 + 6, y2: p.y + 9 })) {
+            continue;
+          }
+          drawHaloText(text, p.x, p.y, palette.countryLabel, palette.countryHalo, 3);
+        }
+      }
+
+      // 10c. Cities (from our 7,342-city global offline database, pre-sorted by population!)
+      if (bundle.cities.length > 0) {
+        const minPop =
+          cam.zoom >= 9.5
+            ? 0
+            : cam.zoom >= 7.5
+              ? 15000
+              : cam.zoom >= 6
+                ? 80000
+                : cam.zoom >= 4.5
+                  ? 350000
+                  : cam.zoom >= 3
+                    ? 1200000
+                    : 4000000;
+        const maxLabels = cam.zoom >= 8 ? 140 : cam.zoom >= 5 ? 90 : 42;
+        let drawn = 0;
+
+        for (let i = 0; i < bundle.cities.length && drawn < maxLabels; i++) {
+          const c: OfflineCity = bundle.cities[i];
+          if (c.pop < minPop && c.capType !== 1 && !(cam.zoom >= 6 && c.capType === 2)) continue;
+          const p = projectPoint(c.lng, c.lat, cam, w, h);
+          if (p.x < -60 || p.x > w + 60 || p.y < -20 || p.y > h + 20) continue;
+
+          const isCap = c.capType === 1;
+          const isMajor = isCap || c.pop >= 1_500_000;
+          const fontSize = isMajor ? 11.5 : cam.zoom >= 8 ? 11 : 10;
+          ctx.font = `${isMajor ? "700" : "500"} ${fontSize}px system-ui, -apple-system, sans-serif`;
+          const tw = ctx.measureText(c.name).width;
+          const box: Box2D = {
+            x1: p.x - tw / 2 - 5,
+            y1: p.y - 16,
+            x2: p.x + tw / 2 + 5,
+            y2: p.y + 4,
+          };
+          if (!tryPlaceBox(box)) continue;
+
+          // City dot
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, isCap ? 3.2 : isMajor ? 2.5 : 2.0, 0, Math.PI * 2);
+          ctx.fillStyle = isCap ? palette.cityCapDot : palette.cityDot;
+          ctx.fill();
+          ctx.lineWidth = 1;
+          ctx.strokeStyle = palette.cityHalo;
+          ctx.stroke();
+
+          drawHaloText(
+            c.name,
+            p.x,
+            p.y - 9,
+            isCap || isMajor ? palette.cityCapLabel : palette.cityLabel,
+            palette.cityHalo,
+            3,
+          );
+          drawn++;
+        }
+      }
+
+      // 10d. Highway Route Shields (when zoomed into road network)
+      if (layerOptions.showRoads && cam.zoom >= 7.2 && bundle.roadLabels.length > 0) {
+        ctx.font = "700 9px ui-monospace, SFMono-Regular, monospace";
+        let drawnShields = 0;
+        const maxShields = 45;
+        for (let i = 0; i < bundle.roadLabels.length && drawnShields < maxShields; i++) {
+          const rl = bundle.roadLabels[i];
+          if (cam.zoom < 9 && rl.subtype !== 1) continue;
+          const p = projectPoint(rl.lng, rl.lat, cam, w, h);
+          if (p.x < 10 || p.x > w - 10 || p.y < 10 || p.y > h - 10) continue;
+          const tw = ctx.measureText(rl.name).width;
+          const bw = tw + 8;
+          const bh = 14;
+          const box: Box2D = { x1: p.x - bw / 2 - 4, y1: p.y - bh / 2 - 4, x2: p.x + bw / 2 + 4, y2: p.y + bh / 2 + 4 };
+          if (!tryPlaceBox(box)) continue;
+
+          ctx.fillStyle = palette.roadShieldBg;
+          ctx.strokeStyle = palette.roadShieldBorder;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(p.x - bw / 2, p.y - bh / 2, bw, bh, 3);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = palette.roadShieldText;
+          ctx.textAlign = "center";
+          ctx.fillText(rl.name, p.x, p.y + 0.5);
+          drawnShields++;
+        }
+      }
+
+      // 10e. Airports (IATA codes at zoom >= 7.5)
+      if (cam.zoom >= 7.5 && bundle.airports.length > 0) {
+        ctx.font = "600 9px ui-monospace, SFMono-Regular, monospace";
+        let drawnAp = 0;
+        for (let i = 0; i < bundle.airports.length && drawnAp < 30; i++) {
+          const ap = bundle.airports[i];
+          if (!ap.iata) continue;
+          const p = projectPoint(ap.lng, ap.lat, cam, w, h);
+          if (p.x < 0 || p.x > w || p.y < 0 || p.y > h) continue;
+          const label = `✈ ${ap.iata}`;
+          const tw = ctx.measureText(label).width;
+          if (!tryPlaceBox({ x1: p.x - tw / 2 - 3, y1: p.y - 7, x2: p.x + tw / 2 + 3, y2: p.y + 7 })) continue;
+          drawHaloText(label, p.x, p.y, palette.airportColor, palette.cityHalo, 2.5);
+          drawnAp++;
+        }
+      }
+    }
+
+    // 11. Screen-space clustering & rendering of media GPS pins
+    const clusterRadiusPx = cam.zoom >= 15.5 ? 0 : cam.zoom >= 12 ? 18 : 26;
+    const screenClusters: ScreenCluster[] = [];
+
+    for (let i = 0; i < clusters.length; i++) {
+      const c = clusters[i];
+      const p = projectPoint(c.coords.lng, c.coords.lat, cam, w, h);
+      if (p.x < -40 || p.x > w + 40 || p.y < -40 || p.y > h + 40) continue;
+
+      if (clusterRadiusPx > 0 && c.key !== selectedClusterKey) {
+        let merged = false;
+        for (let j = 0; j < screenClusters.length; j++) {
+          const sc = screenClusters[j];
+          if (sc.key === selectedClusterKey) continue;
+          const dx = p.x - sc.x;
+          const dy = p.y - sc.y;
+          if (dx * dx + dy * dy <= clusterRadiusPx * clusterRadiusPx) {
+            const total = sc.itemCount + c.itemCount;
+            sc.x = (sc.x * sc.itemCount + p.x * c.itemCount) / total;
+            sc.y = (sc.y * sc.itemCount + p.y * c.itemCount) / total;
+            sc.itemCount = total;
+            sc.hasReal = sc.hasReal || c.hasReal;
+            sc.hasCalculated = sc.hasCalculated || c.hasCalculated;
+            sc.isOcean = sc.isOcean && c.isOcean;
+            sc.members.push(c);
+            merged = true;
+            break;
+          }
+        }
+        if (merged) continue;
+      }
+
+      screenClusters.push({
+        key: c.key,
+        x: p.x,
+        y: p.y,
+        coords: c.coords,
+        itemCount: c.itemCount,
+        hasReal: c.hasReal,
+        hasCalculated: c.hasCalculated,
+        isOcean: c.isOcean,
+        primaryLabel: c.primaryLabel,
+        primarySubLabel: c.primarySubLabel,
+        members: [c],
+      });
+    }
+
+    // Sort so selected pin always draws on top
+    screenClusters.sort((a, b) => {
+      if (a.key === selectedClusterKey) return 1;
+      if (b.key === selectedClusterKey) return -1;
+      if (a.hasReal !== b.hasReal) return a.hasReal ? 1 : -1;
+      return a.itemCount - b.itemCount;
+    });
+
+    screenClustersRef.current = screenClusters;
+
+    let foundSelectedPos: { x: number; y: number } | null = null;
+
+    for (const sc of screenClusters) {
+      const isSelected = sc.key === selectedClusterKey || (selectedClusterKey !== null && sc.members.some((m) => m.key === selectedClusterKey));
+      if (isSelected) {
+        foundSelectedPos = { x: sc.x, y: sc.y };
+      }
+
+      const r = sc.itemCount > 1 ? Math.min(18, 12 + Math.log2(sc.itemCount) * 2.2) : isSelected ? 10 : 8;
+      const fill = sc.hasReal
+        ? isSelected
+          ? "#059669"
+          : "#10b981"
+        : isSelected
+          ? "#d97706"
+          : "#f59e0b";
+      const ring = isSelected ? "#ffffff" : sc.hasReal ? "#064e3b" : "#78350f";
+
+      // Soft outer glow on selected or real GPS pins
+      if (isSelected) {
+        ctx.beginPath();
+        ctx.arc(sc.x, sc.y, r + 6, 0, Math.PI * 2);
+        ctx.fillStyle = sc.hasReal ? "rgba(16, 185, 129, 0.35)" : "rgba(245, 158, 11, 0.35)";
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.arc(sc.x, sc.y + 1.5, r, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
+        ctx.fill();
+      }
+
+      ctx.beginPath();
+      ctx.arc(sc.x, sc.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.lineWidth = isSelected ? 2.5 : 1.75;
+      ctx.strokeStyle = ring;
+      ctx.stroke();
+
+      if (sc.itemCount > 1) {
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `700 ${sc.itemCount > 99 ? 9.5 : 10.5}px ui-monospace, SFMono-Regular, monospace`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(sc.itemCount > 999 ? "999+" : String(sc.itemCount), sc.x, sc.y + 0.5);
+      } else {
+        ctx.beginPath();
+        ctx.arc(sc.x, sc.y, 2.75, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+      }
+    }
+
+    // Only update React popup anchor when selected key actually exists
+    if (selectedClusterKey && foundSelectedPos) {
+      setSelectedScreenPos((prev) => {
+        if (prev && Math.abs(prev.x - foundSelectedPos!.x) < 0.5 && Math.abs(prev.y - foundSelectedPos!.y) < 0.5) {
+          return prev;
+        }
+        return foundSelectedPos;
+      });
+    } else if (selectedClusterKey && !foundSelectedPos) {
+      const exact = clusters.find((c) => c.key === selectedClusterKey);
+      if (exact) {
+        const p = projectPoint(exact.coords.lng, exact.coords.lat, cam, w, h);
+        setSelectedScreenPos({ x: p.x, y: p.y });
+      } else {
+        setSelectedScreenPos(null);
+      }
+    } else {
+      setSelectedScreenPos((prev) => (prev === null ? prev : null));
+    }
+  }, [bundle, size.width, size.height, palette, theme, layerOptions, clusters, selectedClusterKey, projectPoint]);
+
+  const scheduleDraw = useCallback(() => {
+    if (renderRafRef.current) return;
+    renderRafRef.current = requestAnimationFrame(() => {
+      renderRafRef.current = 0;
+      draw();
+    });
+  }, [draw]);
+
+  useEffect(() => {
+    scheduleDraw();
+  }, [scheduleDraw]);
+
+  useEffect(() => {
+    return () => {
+      if (renderRafRef.current) cancelAnimationFrame(renderRafRef.current);
+      if (animRef.current) cancelAnimationFrame(animRef.current.rafId);
+    };
+  }, []);
+
+  // Smooth camera fly animation
+  const animateCameraTo = useCallback(
+    (targetLng: number, targetLat: number, targetZoom: number, durationMs: number = 380) => {
+      if (animRef.current) {
+        cancelAnimationFrame(animRef.current.rafId);
+        animRef.current = null;
+      }
+      const fromMx = camRef.current.mx;
+      const fromMy = camRef.current.my;
+      const fromZoom = camRef.current.zoom;
+      let toMx = lngToMercX(wrapLng(targetLng));
+      // Take shortest horizontal path across antimeridian
+      let dx = toMx - fromMx;
+      if (dx > 0.5) toMx -= 1;
+      else if (dx < -0.5) toMx += 1;
+      const toMy = Math.max(0.05, Math.min(0.95, latToMercY(targetLat)));
+      const toZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, targetZoom));
+
+      const startTime = performance.now();
+      const step = (now: number) => {
+        const t = Math.min(1, (now - startTime) / durationMs);
+        const ease = 1 - Math.pow(1 - t, 3);
+        camRef.current.mx = (((fromMx + (toMx - fromMx) * ease) % 1) + 1) % 1;
+        camRef.current.my = fromMy + (toMy - fromMy) * ease;
+        camRef.current.zoom = fromZoom + (toZoom - fromZoom) * ease;
+        draw();
+        if (t < 1) {
+          animRef.current = {
+            rafId: requestAnimationFrame(step),
+            startTime,
+            duration: durationMs,
+            fromMx,
+            fromMy,
+            fromZoom,
+            toMx,
+            toMy,
+            toZoom,
+          };
+        } else {
+          animRef.current = null;
+          setHudZoom(camRef.current.zoom);
+        }
+      };
+      animRef.current = {
+        rafId: requestAnimationFrame(step),
+        startTime,
+        duration: durationMs,
+        fromMx,
+        fromMy,
+        fromZoom,
+        toMx,
+        toMy,
+        toZoom,
+      };
+    },
+    [draw],
+  );
+
+  // External camera focus requests (selecting a pin or jumping to a searched city)
+  useEffect(() => {
+    if (!cameraTarget || cameraTarget.seq === lastCameraSeqRef.current) return;
+    lastCameraSeqRef.current = cameraTarget.seq;
+    const z = cameraTarget.zoom ?? Math.max(camRef.current.zoom, 10.5);
+    animateCameraTo(cameraTarget.coords.lng, cameraTarget.coords.lat, z, 420);
+  }, [cameraTarget, animateCameraTo]);
+
+  // External fit-bounds requests
+  useEffect(() => {
+    if (!fitTarget || fitTarget.seq === lastFitSeqRef.current) return;
+    lastFitSeqRef.current = fitTarget.seq;
+    const pts = fitTarget.points;
+    if (!pts || pts.length === 0) return;
+    if (pts.length === 1) {
+      animateCameraTo(pts[0].lng, pts[0].lat, 12.5, 420);
+      return;
+    }
+    let minMx = Infinity;
+    let maxMx = -Infinity;
+    let minMy = Infinity;
+    let maxMy = -Infinity;
+    for (const p of pts) {
+      const mx = lngToMercX(p.lng);
+      const my = latToMercY(p.lat);
+      if (mx < minMx) minMx = mx;
+      if (mx > maxMx) maxMx = mx;
+      if (my < minMy) minMy = my;
+      if (my > maxMy) maxMy = my;
+    }
+    const spanX = Math.max(0.0005, maxMx - minMx);
+    const spanY = Math.max(0.0005, maxMy - minMy);
+    const padW = Math.max(80, size.width - 140);
+    const padH = Math.max(80, size.height - 140);
+    const zx = Math.log2(padW / (TILE_SIZE * spanX));
+    const zy = Math.log2(padH / (TILE_SIZE * spanY));
+    const targetZoom = Math.max(MIN_ZOOM, Math.min(15, Math.min(zx, zy)));
+    const centerLng = mercXToLng((minMx + maxMx) / 2);
+    const centerLat = mercYToLat((minMy + maxMy) / 2);
+    animateCameraTo(centerLng, centerLat, targetZoom, 460);
+  }, [fitTarget, size.width, size.height, animateCameraTo]);
+
+  // Wheel zoom centered cleanly on pointer
+  const handleWheel = useCallback(
+    (e: React.WheelEvent<HTMLCanvasElement>) => {
+      e.preventDefault();
+      if (animRef.current) {
+        cancelAnimationFrame(animRef.current.rafId);
+        animRef.current = null;
+      }
+      const rect = e.currentTarget.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+
+      const cam = camRef.current;
+      const worldBefore = TILE_SIZE * Math.pow(2, cam.zoom);
+      const anchorMx = cam.mx + (px - size.width / 2) / worldBefore;
+      const anchorMy = cam.my + (py - size.height / 2) / worldBefore;
+
+      const delta = -e.deltaY * (e.deltaMode === 1 ? 0.06 : 0.0022);
+      const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, cam.zoom + delta));
+      const worldAfter = TILE_SIZE * Math.pow(2, nextZoom);
+
+      cam.zoom = nextZoom;
+      cam.mx = (((anchorMx - (px - size.width / 2) / worldAfter) % 1) + 1) % 1;
+      cam.my = Math.max(0.05, Math.min(0.95, anchorMy - (py - size.height / 2) / worldAfter));
+      setHudZoom(nextZoom);
+      scheduleDraw();
+    },
+    [size.width, size.height, scheduleDraw],
+  );
+
+  const findHitCluster = useCallback((px: number, py: number): ScreenCluster | null => {
+    const arr = screenClustersRef.current;
+    // Search top-down (selected drawn last)
+    for (let i = arr.length - 1; i >= 0; i--) {
+      const sc = arr[i];
+      const r = sc.itemCount > 1 ? Math.min(18, 12 + Math.log2(sc.itemCount) * 2.2) + 5 : 14;
+      const dx = px - sc.x;
+      const dy = py - sc.y;
+      if (dx * dx + dy * dy <= r * r) {
+        return sc;
+      }
+    }
+    return null;
+  }, []);
+
+  const handlePointerDown = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    if (animRef.current) {
+      cancelAnimationFrame(animRef.current.rafId);
+      animRef.current = null;
+    }
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const rect = e.currentTarget.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    activePointersRef.current.set(e.pointerId, { x: px, y: py });
+
+    if (activePointersRef.current.size === 2) {
+      const pts = Array.from(activePointersRef.current.values()) as Array<{ x: number; y: number }>;
+      pinchDistRef.current = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      dragRef.current.active = false;
+      return;
+    }
+
+    dragRef.current = {
+      active: true,
+      pointerId: e.pointerId,
+      startX: px,
+      startY: py,
+      startMx: camRef.current.mx,
+      startMy: camRef.current.my,
+      moved: false,
+    };
+  }, []);
+
+  const handlePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+
+      // Update live cursor lat/lng
+      const worldPx = TILE_SIZE * Math.pow(2, camRef.current.zoom);
+      const mx = camRef.current.mx + (px - size.width / 2) / worldPx;
+      const my = Math.max(0, Math.min(1, camRef.current.my + (py - size.height / 2) / worldPx));
+      setCursorCoords({ lat: mercYToLat(my), lng: wrapLng(mercXToLng(mx)) });
+
+      if (activePointersRef.current.has(e.pointerId)) {
+        activePointersRef.current.set(e.pointerId, { x: px, y: py });
+      }
+
+      // Pinch zoom (touch)
+      if (activePointersRef.current.size === 2 && pinchDistRef.current !== null) {
+        const pts = Array.from(activePointersRef.current.values()) as Array<{ x: number; y: number }>;
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        if (pinchDistRef.current > 10 && dist > 10) {
+          const factor = dist / pinchDistRef.current;
+          const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, camRef.current.zoom + Math.log2(factor)));
+          camRef.current.zoom = nextZoom;
+          setHudZoom(nextZoom);
+          pinchDistRef.current = dist;
+          scheduleDraw();
+        }
+        return;
+      }
+
+      if (dragRef.current.active && dragRef.current.pointerId === e.pointerId) {
+        const dx = px - dragRef.current.startX;
+        const dy = py - dragRef.current.startY;
+        if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+          dragRef.current.moved = true;
+        }
+        const curWorld = TILE_SIZE * Math.pow(2, camRef.current.zoom);
+        camRef.current.mx = (((dragRef.current.startMx - dx / curWorld) % 1) + 1) % 1;
+        camRef.current.my = Math.max(0.05, Math.min(0.95, dragRef.current.startMy - dy / curWorld));
+        setHoveredCluster(null);
+        scheduleDraw();
+        return;
+      }
+
+      // Hover hit-test
+      const hit = findHitCluster(px, py);
+      setHoveredCluster((prev) => (prev?.key === hit?.key && prev?.itemCount === hit?.itemCount ? prev : hit));
+    },
+    [size.width, size.height, scheduleDraw, findHitCluster],
+  );
+
+  const handlePointerUp = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      activePointersRef.current.delete(e.pointerId);
+      if (activePointersRef.current.size < 2) {
+        pinchDistRef.current = null;
+      }
+      if (!dragRef.current.active || dragRef.current.pointerId !== e.pointerId) return;
+      const wasClick = !dragRef.current.moved;
+      dragRef.current.active = false;
+      dragRef.current.pointerId = -1;
+
+      if (!wasClick) return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      const hit = findHitCluster(px, py);
+      if (!hit) {
+        onSelectCluster(null);
+        return;
+      }
+      if (hit.members.length > 1) {
+        // Multi-location cluster: smoothly zoom in so individual locations separate
+        animateCameraTo(hit.coords.lng, hit.coords.lat, Math.min(MAX_ZOOM, camRef.current.zoom + 2.6), 360);
+      } else {
+        onSelectCluster(hit.members[0].key);
+      }
+    },
+    [findHitCluster, onSelectCluster, animateCameraTo],
+  );
+
+  const handleDoubleClick = useCallback(
+    (e: React.MouseEvent<HTMLCanvasElement>) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      const worldPx = TILE_SIZE * Math.pow(2, camRef.current.zoom);
+      const mx = camRef.current.mx + (px - size.width / 2) / worldPx;
+      const my = Math.max(0.05, Math.min(0.95, camRef.current.my + (py - size.height / 2) / worldPx));
+      animateCameraTo(wrapLng(mercXToLng(mx)), mercYToLat(my), camRef.current.zoom + 1.8, 300);
+    },
+    [size.width, size.height, animateCameraTo],
+  );
+
+  // Accurate scale bar at current viewport center latitude
+  const scaleInfo = useMemo(() => {
+    const centerLat = mercYToLat(camRef.current.my);
+    const metersPerPx =
+      (156543.03392 * Math.cos((centerLat * Math.PI) / 180)) / Math.pow(2, hudZoom);
+    return formatScaleBar(Math.max(0.01, metersPerPx));
+  }, [hudZoom]);
+
+  const loadingStageText = !bundle.baseReady
+    ? "Loading offline world map..."
+    : !bundle.detailReady
+      ? "Loading 1:10m coastlines, cities & borders..."
+      : !bundle.roadsReady
+        ? "Loading global highways..."
+        : null;
+
+  return (
+    <div
+      ref={containerRef}
+      className="relative w-full h-full overflow-hidden select-none touch-none"
+      style={{ backgroundColor: palette.ocean }}
+    >
+      <canvas
+        ref={canvasRef}
+        onWheel={handleWheel}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onPointerLeave={() => {
+          setHoveredCluster(null);
+          setCursorCoords(null);
+        }}
+        onDoubleClick={handleDoubleClick}
+        className={`w-full h-full block ${hoveredCluster ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"}`}
+      />
+
+      {/* Lightweight progressive load indicator (disappears once complete) */}
+      {loadingStageText && (
+        <div
+          className="absolute top-3 left-3 px-2.5 py-1 rounded-md text-[11px] font-mono backdrop-blur-sm pointer-events-none"
+          style={{
+            backgroundColor: palette.uiBg,
+            border: `1px solid ${palette.uiBorder}`,
+            color: palette.uiText,
+          }}
+        >
+          {loadingStageText}
+        </div>
+      )}
+
+      {/* Hover tooltip */}
+      {hoveredCluster && !selectedClusterKey && (
+        <div
+          className="absolute z-20 pointer-events-none px-2.5 py-1.5 rounded-lg shadow-xl max-w-[230px]"
+          style={{
+            left: Math.min(size.width - 240, Math.max(8, hoveredCluster.x + 14)),
+            top: Math.max(8, hoveredCluster.y - 46),
+            backgroundColor: palette.uiBg,
+            border: `1px solid ${palette.uiBorder}`,
+            color: palette.uiText,
+          }}
+        >
+          <div className="text-[11px] font-semibold truncate">
+            {hoveredCluster.members.length > 1
+              ? `${hoveredCluster.itemCount} items in ${hoveredCluster.members.length} spots`
+              : hoveredCluster.primaryLabel}
+          </div>
+          <div className="text-[10px] opacity-75 font-mono truncate">
+            {hoveredCluster.members.length > 1
+              ? "Click to zoom in"
+              : hoveredCluster.primarySubLabel}
+          </div>
+        </div>
+      )}
+
+      {/* Selected pin floating popup */}
+      {selectedClusterKey &&
+        selectedScreenPos &&
+        renderSelectedPopup &&
+        renderSelectedPopup({
+          x: selectedScreenPos.x,
+          y: selectedScreenPos.y,
+          width: size.width,
+          height: size.height,
+        })}
+
+      {/* Zoom Controls (Right Side) */}
+      <div className="absolute right-3 top-3 z-10 flex flex-col gap-1.5">
+        <button
+          type="button"
+          onClick={() =>
+            animateCameraTo(
+              mercXToLng(camRef.current.mx),
+              mercYToLat(camRef.current.my),
+              camRef.current.zoom + 1.2,
+              260,
+            )
+          }
+          className="w-8 h-8 rounded-lg flex items-center justify-center shadow-lg cursor-pointer transition-opacity hover:opacity-100 opacity-90"
+          style={{
+            backgroundColor: palette.uiBg,
+            border: `1px solid ${palette.uiBorder}`,
+            color: palette.uiText,
+          }}
+          title="Zoom in"
+        >
+          <Plus className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            animateCameraTo(
+              mercXToLng(camRef.current.mx),
+              mercYToLat(camRef.current.my),
+              camRef.current.zoom - 1.2,
+              260,
+            )
+          }
+          className="w-8 h-8 rounded-lg flex items-center justify-center shadow-lg cursor-pointer transition-opacity hover:opacity-100 opacity-90"
+          style={{
+            backgroundColor: palette.uiBg,
+            border: `1px solid ${palette.uiBorder}`,
+            color: palette.uiText,
+          }}
+          title="Zoom out"
+        >
+          <Minus className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => animateCameraTo(0, 20, 2.0, 420)}
+          className="w-8 h-8 rounded-lg flex items-center justify-center shadow-lg cursor-pointer transition-opacity hover:opacity-100 opacity-90"
+          style={{
+            backgroundColor: palette.uiBg,
+            border: `1px solid ${palette.uiBorder}`,
+            color: palette.uiText,
+          }}
+          title="Reset to whole world"
+        >
+          <Globe className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      {/* Bottom Bar: Live Coordinates + Scale Bar + Layer Zoom readout */}
+      <div
+        className="absolute bottom-3 right-3 z-10 flex items-center gap-3 px-2.5 py-1.5 rounded-lg text-[10px] font-mono backdrop-blur-sm pointer-events-none"
+        style={{
+          backgroundColor: palette.uiBg,
+          border: `1px solid ${palette.uiBorder}`,
+          color: palette.uiText,
+        }}
+      >
+        {cursorCoords && (
+          <span className="tabular-nums opacity-85 hidden sm:inline">
+            {cursorCoords.lat.toFixed(5)}, {cursorCoords.lng.toFixed(5)}
+          </span>
+        )}
+        <span className="opacity-65 tabular-nums flex items-center gap-1">
+          <Layers className="w-3 h-3" />Z{hudZoom.toFixed(1)}
+        </span>
+        <div className="flex flex-col items-end gap-0.5 leading-none">
+          <div className="flex items-center gap-1.5">
+            <span className="opacity-90">{scaleInfo.label}</span>
+            <span
+              className="block h-1.5 border-x border-b"
+              style={{ width: scaleInfo.widthPx, borderColor: palette.uiText }}
+            />
+          </div>
+          <div className="flex items-center gap-1.5 opacity-65 text-[9px]">
+            <span>{scaleInfo.imperialLabel}</span>
+            <span
+              className="block h-1 border-x border-t"
+              style={{ width: scaleInfo.imperialWidthPx, borderColor: palette.uiText }}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default OfflineVectorMapCanvas;

@@ -1,5 +1,6 @@
 import { getMediaFileDetails, isTauriDesktop, readNativeFileSlice } from "./platformFs";
 import { isPhoto } from "./utils";
+import { findNearestOfflineCity } from "./map/offlineMapData";
 
 export interface GpsCoordinates {
   lat: number;
@@ -606,10 +607,34 @@ function computeCompassBearing(lat1: number, lng1: number, lat2: number, lng2: n
   return COMPASS_16[Math.round(deg / 22.5) % 16];
 }
 
+function getOfflineCityRadiusKm(pop: number): number {
+  if (pop >= 5_000_000) return 55;
+  if (pop >= 1_000_000) return 42;
+  if (pop >= 250_000) return 28;
+  if (pop >= 50_000) return 20;
+  return 14;
+}
+
 function findNearestCity(
   lat: number,
   lng: number,
 ): { city: CityEntry; distanceKm: number; bearing: string } {
+  const offline = findNearestOfflineCity(lat, lng);
+  if (offline) {
+    const cityName =
+      offline.city.state && offline.city.state !== offline.city.name
+        ? `${offline.city.name}, ${offline.city.state}`
+        : offline.city.name;
+    const entry: CityEntry = {
+      city: cityName,
+      country: offline.city.country === "United States of America" ? "United States" : offline.city.country,
+      lat: offline.city.lat,
+      lng: offline.city.lng,
+      radiusKm: getOfflineCityRadiusKm(offline.city.pop),
+    };
+    const bearing = computeCompassBearing(entry.lat, entry.lng, lat, lng);
+    return { city: entry, distanceKm: offline.distanceKm, bearing };
+  }
   let nearest = WORLD_CITIES[0];
   let bestDist = Infinity;
   for (const entry of WORLD_CITIES) {
@@ -652,6 +677,19 @@ export function reverseGeocodeCoords(
   const valid = coords ? validateGpsCoords(coords.lat, coords.lng) : null;
   if (!valid) {
     return { city: null, country: null, label: null };
+  }
+
+  // Prefer the built-in 7,342-city global offline database when hydrated
+  const offlineNearest = findNearestOfflineCity(valid.lat, valid.lng);
+  if (offlineNearest) {
+    const matchRadius = getOfflineCityRadiusKm(offlineNearest.city.pop);
+    if (offlineNearest.distanceKm <= matchRadius) {
+      const c = offlineNearest.city;
+      const country = c.country === "United States of America" ? "United States" : c.country;
+      const city = c.state && c.state !== c.name ? `${c.name}, ${c.state}` : c.name;
+      const label = country ? `${city}, ${country}` : city;
+      return { city, country: country || null, label, isOcean: false };
+    }
   }
 
   let bestCity: CityEntry | null = null;
