@@ -10,6 +10,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::{Emitter, Manager};
 
+mod steam_dash;
 mod youtube;
 
 #[derive(Debug, Clone, Serialize)]
@@ -42,6 +43,26 @@ pub struct NativeMediaEntry {
   pub name: String,
   pub size: u64,
   pub modified_ms: u64,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub entry_type: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub steam_dash_folder: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub steam_dash_duration_sec: Option<f64>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub steam_dash_min_chunk: Option<u64>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub steam_dash_max_chunk: Option<u64>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub steam_dash_chunk_count: Option<u64>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub steam_dash_has_audio: Option<bool>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub steam_dash_app_id: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub steam_dash_kind: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub steam_dash_nominal_seg_sec: Option<f64>,
 }
 
 static ACTIVE_LIQUIDFLOW_JOB_GEN: AtomicU64 = AtomicU64::new(0);
@@ -432,15 +453,23 @@ fn list_directory_entries(path: String) -> Result<Vec<DirEntryInfo>, String> {
 
     let is_dir = meta.is_dir();
     if is_dir {
+      let media_type = if steam_dash::detect_steam_dash_folder(&entry_path).is_some() {
+        "steam_dash".to_string()
+      } else {
+        "folder".to_string()
+      };
       entries.push(DirEntryInfo {
         name,
         path: entry_path.to_string_lossy().to_string(),
         is_dir: true,
         size: 0,
         modified_ms: modified_ms_from_meta(&meta),
-        media_type: "folder".to_string(),
+        media_type,
       });
     } else if meta.is_file() {
+      if steam_dash::is_steam_dash_fragment_name(&name) {
+        continue;
+      }
       let ext = extension_lower(&entry_path);
       let media_type = if is_photo_ext(&ext) {
         "photo"
@@ -489,31 +518,75 @@ fn scan_native_paths(
     };
 
     if root_meta.is_file() {
+      let file_name = root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file")
+        .to_string();
+      // Never index raw Steam DASH fragment files (.m4s) as standalone items
+      if steam_dash::is_steam_dash_fragment_name(&file_name) {
+        continue;
+      }
+      // If user explicitly picked session.mpd inside a Steam recording folder, emit the bundle entry
+      if file_name.eq_ignore_ascii_case("session.mpd") && include_videos {
+        if let Some(parent) = root.parent() {
+          if let Some(info) = steam_dash::detect_steam_dash_folder(parent) {
+            let rel_name = parent
+              .file_name()
+              .and_then(|n| n.to_str())
+              .unwrap_or("session")
+              .to_string();
+            results.push(NativeMediaEntry {
+              path: info.mpd_path.clone(),
+              relative_path: format!("{rel_name}/session.mpd"),
+              name: info.display_name,
+              size: info.total_bytes,
+              modified_ms: info.start_timestamp_ms,
+              entry_type: Some("steam_dash".to_string()),
+              steam_dash_folder: Some(info.folder_path),
+              steam_dash_duration_sec: Some(info.duration_sec),
+              steam_dash_min_chunk: Some(info.min_chunk),
+              steam_dash_max_chunk: Some(info.max_chunk),
+              steam_dash_chunk_count: Some(info.video_chunk_count),
+              steam_dash_has_audio: Some(info.has_audio),
+              steam_dash_app_id: info.app_id,
+              steam_dash_kind: Some(info.kind),
+              steam_dash_nominal_seg_sec: Some(info.nominal_segment_sec),
+            });
+            continue;
+          }
+        }
+      }
       let ext = extension_lower(&root);
       let is_pic = include_photos && is_photo_ext(&ext);
       let is_vid = include_videos && is_video_ext(&ext);
       if is_pic || is_vid {
-        let name = root
-          .file_name()
-          .and_then(|n| n.to_str())
-          .unwrap_or("file")
-          .to_string();
         let parent_name = root
           .parent()
           .and_then(|p| p.file_name())
           .and_then(|n| n.to_str())
           .unwrap_or("");
         let relative_path = if parent_name.is_empty() {
-          name.clone()
+          file_name.clone()
         } else {
-          format!("{}/{}", parent_name, name)
+          format!("{}/{}", parent_name, file_name)
         };
         results.push(NativeMediaEntry {
           path: root.to_string_lossy().to_string(),
           relative_path,
-          name,
+          name: file_name,
           size: root_meta.len(),
           modified_ms: modified_ms_from_meta(&root_meta),
+          entry_type: None,
+          steam_dash_folder: None,
+          steam_dash_duration_sec: None,
+          steam_dash_min_chunk: None,
+          steam_dash_max_chunk: None,
+          steam_dash_chunk_count: None,
+          steam_dash_has_audio: None,
+          steam_dash_app_id: None,
+          steam_dash_kind: None,
+          steam_dash_nominal_seg_sec: None,
         });
       }
       continue;
@@ -536,7 +609,44 @@ fn scan_native_paths(
 
     // Stack of (directory_path, is_root_dir)
     let mut stack: Vec<(PathBuf, bool)> = vec![(root.clone(), true)];
-    while let Some((dir_path, is_root)) = stack.pop() {
+    while let Some((dir_path, _is_root)) = stack.pop() {
+      // Detect Steam Game Recording MPEG-DASH bundle folders (session.mpd + init-stream0.m4s)
+      if let Some(info) = steam_dash::detect_steam_dash_folder(&dir_path) {
+        if include_videos {
+          let rel_from_root = dir_path
+            .strip_prefix(&root)
+            .ok()
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+          let relative_path = if rel_from_root.is_empty() {
+            format!("{}/session.mpd", root_folder_name)
+          } else if root_folder_name.is_empty() {
+            format!("{}/session.mpd", rel_from_root)
+          } else {
+            format!("{}/{}/session.mpd", root_folder_name, rel_from_root)
+          };
+          results.push(NativeMediaEntry {
+            path: info.mpd_path.clone(),
+            relative_path,
+            name: info.display_name,
+            size: info.total_bytes,
+            modified_ms: info.start_timestamp_ms,
+            entry_type: Some("steam_dash".to_string()),
+            steam_dash_folder: Some(info.folder_path),
+            steam_dash_duration_sec: Some(info.duration_sec),
+            steam_dash_min_chunk: Some(info.min_chunk),
+            steam_dash_max_chunk: Some(info.max_chunk),
+            steam_dash_chunk_count: Some(info.video_chunk_count),
+            steam_dash_has_audio: Some(info.has_audio),
+            steam_dash_app_id: info.app_id,
+            steam_dash_kind: Some(info.kind),
+            steam_dash_nominal_seg_sec: Some(info.nominal_segment_sec),
+          });
+        }
+        // Never emit raw .m4s fragments from inside a Steam DASH bundle
+        continue;
+      }
+
       let Ok(rd) = fs::read_dir(&dir_path) else {
         continue;
       };
@@ -550,12 +660,13 @@ fn scan_native_paths(
           continue;
         };
         if meta.is_dir() {
-          if include_subfolders || is_root {
-            if include_subfolders {
-              stack.push((entry_path, false));
-            }
+          if include_subfolders {
+            stack.push((entry_path, false));
           }
         } else if meta.is_file() {
+          if steam_dash::is_steam_dash_fragment_name(&file_name) {
+            continue;
+          }
           let ext = extension_lower(&entry_path);
           let is_pic = include_photos && is_photo_ext(&ext);
           let is_vid = include_videos && is_video_ext(&ext);
@@ -581,6 +692,16 @@ fn scan_native_paths(
             name: file_name,
             size: meta.len(),
             modified_ms: modified_ms_from_meta(&meta),
+            entry_type: None,
+            steam_dash_folder: None,
+            steam_dash_duration_sec: None,
+            steam_dash_min_chunk: None,
+            steam_dash_max_chunk: None,
+            steam_dash_chunk_count: None,
+            steam_dash_has_audio: None,
+            steam_dash_app_id: None,
+            steam_dash_kind: None,
+            steam_dash_nominal_seg_sec: None,
           });
         }
       }
@@ -3880,6 +4001,11 @@ async fn scan_path_media_summary(
       if dirs_visited > 25000 {
         break;
       }
+      if let Some(info) = steam_dash::detect_steam_dash_folder(&dir) {
+        video_count += 1;
+        total_bytes = total_bytes.saturating_add(info.total_bytes);
+        continue;
+      }
       let Ok(rd) = fs::read_dir(&dir) else {
         continue;
       };
@@ -3897,6 +4023,9 @@ async fn scan_path_media_summary(
             stack.push((entry.path(), false));
           }
         } else if meta.is_file() {
+          if steam_dash::is_steam_dash_fragment_name(&name) {
+            continue;
+          }
           let ext = extension_lower(&entry.path());
           if is_photo_ext(&ext) {
             photo_count += 1;
@@ -6216,7 +6345,13 @@ pub fn run() {
       youtube::yt_delete_cached_video,
       youtube::yt_delete_cached_videos,
       youtube::yt_check_cached_videos,
-      youtube::yt_get_diagnostics_snapshot
+      youtube::yt_get_diagnostics_snapshot,
+      steam_dash::inspect_steam_dash_folder,
+      steam_dash::remux_steam_dash_segment,
+      steam_dash::extract_steam_dash_thumbnail,
+      steam_dash::get_steam_dash_cache_stats,
+      steam_dash::clear_steam_dash_cache,
+      steam_dash::set_steam_dash_cache_limit_gb
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {

@@ -54,7 +54,22 @@ export interface VideoFile {
   youtubeCachedResolution?: string;
   youtubeProxyUrl?: string;
   youtubePublishedAt?: string;
+  type?: 'steam_dash' | 'standard' | string;
+  steamDashFolderPath?: string;
+  steamDashDurationSec?: number;
+  steamDashMinChunk?: number;
+  steamDashMaxChunk?: number;
+  steamDashChunkCount?: number;
+  steamDashHasAudio?: boolean;
+  steamDashAppId?: string;
+  steamDashKind?: 'bg' | 'clip' | 'session' | string;
+  steamDashNominalSegSec?: number;
+  steamDashCachedPath?: string;
 }
+
+export const isSteamDashVideo = (video?: VideoFile | null): boolean => {
+  return Boolean(video && (video.type === 'steam_dash' || video.steamDashFolderPath || (video.file as any)?.__isSteamDash));
+};
 
 export interface ScanProgress {
   loaded: number;

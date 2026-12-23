@@ -1,6 +1,6 @@
 import { VideoFile, ScanProgress, AlbumScanStats } from './types';
 import { formatDisplayVersion, getCurrentDisplayVersion } from './config/version';
-import { convertNativeFileSrc, readNativeFileSlice } from './platformFs';
+import { convertNativeFileSrc, readNativeFileSlice, extractSteamDashThumbnail } from './platformFs';
 
 export const safeSessionStorage = {
   getItem: (key: string): string | null => {
@@ -545,6 +545,41 @@ export const isCurrentVideoFilmstripPlayingPriorityReady = (): boolean => {
   return getActiveVideoUpDurationMs() >= ACTIVE_VIDEO_FILMSTRIP_PLAYING_DWELL_MS;
 };
 
+export const isActiveVideoFilmstripDoneForPlayback = (): boolean => {
+  if (!ThumbnailPrioritization.isPlaying) return false;
+  if (isBackgroundProcessingPaused()) return false;
+  if (ThumbnailPrioritization.isScrubbing || isActiveVideoFilmstripHeldOff()) return false;
+  if (getActiveVideoUpDurationMs() < ACTIVE_VIDEO_FILMSTRIP_PLAYING_DWELL_MS) return false;
+  if (activeFilmstripWorkers > 0) return false;
+
+  const activeVid = ThumbnailPrioritization.activeVideo;
+  if (!activeVid) return false;
+
+  // If the current video filmstrip isn't shown or the active item is a photo, it doesn't block gapless thumbs
+  if (ThumbnailPrioritization.activeFilmstripVisible === false || isPhoto(activeVid.file)) {
+    return true;
+  }
+
+  const activeFile = activeVid.file;
+  const activeKey = activeFile ? getFileDedupeKey(activeFile) : '';
+  const activeStillQueued = Boolean(
+    activeFile &&
+    filmstripQueue.some((item) => item.file === activeFile || item.fileKey === activeKey)
+  );
+  if (activeStillQueued) return false;
+
+  const activeOrigId = (activeVid as any).originalId as string | undefined;
+  const candidates = [activeVid.id, activeOrigId];
+  for (const cid of candidates) {
+    if (!cid) continue;
+    const val = filmstripCache.get(cid);
+    if (val && (val === "error" || val.length > 20)) {
+      return true;
+    }
+  }
+  return false;
+};
+
 export const notifyPlaybackTransition = (settleMs: number = 650) => {
   const target = performance.now() + settleMs;
   if (target > playbackSettlingUntil) playbackSettlingUntil = target;
@@ -958,6 +993,9 @@ export const scanDirHandle = async (
           if (maxFilesPerDir && countInThisDir + fileEntries.length >= maxFilesPerDir) {
             continue;
           }
+          if (isSteamDashFragmentName(entry.name)) {
+            continue;
+          }
           if (extMatch.test(entry.name) || (!entry.name.includes('.') && entry.name !== '.DS_Store')) {
             fileEntries.push(entry);
           }
@@ -994,6 +1032,7 @@ export const scanDirHandle = async (
           const file = resolvedFiles[k];
           if (!file) continue;
 
+          if (isSteamDashFragmentName(file.name)) continue;
           const isPic = /\.(jpg|jpeg|png|heic|gif)$/i.test(file.name) || (file.type ? file.type.startsWith('image/') : false);
           const isVid = /\.(mp4|webm|mov|avi|mkv|m4s)$/i.test(file.name) || (file.type ? file.type.startsWith('video/') : false);
 
@@ -1260,7 +1299,7 @@ const attemptVideoThumbDecode = (
     const video = document.createElement('video');
     video.muted = true;
     video.playsInline = true;
-    video.preload = 'auto';
+    video.preload = ThumbnailPrioritization.isPlaying ? 'metadata' : 'auto';
     applyMediaCorsForUrl(video, url);
     video.src = url;
 
@@ -1287,32 +1326,60 @@ const attemptVideoThumbDecode = (
 
     const doCapture = () => {
       if (hasFinished) return;
-      try {
-        const canvas = document.createElement('canvas');
-        const vw = video.videoWidth || 640;
-        const vh = video.videoHeight || 360;
-        const { width, height, quality } = getStageThumbDimensions(stage, vw, vh);
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (ctx && vw > 0) {
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = stage <= 1 ? 'medium' : 'high';
-          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          const dataUrl = canvas.toDataURL('image/jpeg', quality);
+      const runDrawAndExport = () => {
+        if (hasFinished) return;
+        try {
+          const canvas = document.createElement('canvas');
+          const vw = video.videoWidth || 640;
+          const vh = video.videoHeight || 360;
+          const { width, height, quality } = getStageThumbDimensions(stage, vw, vh);
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (ctx && vw > 0) {
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = ThumbnailPrioritization.isPlaying
+              ? 'low'
+              : (stage <= 1 ? 'medium' : 'high');
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            const dataUrl = canvas.toDataURL('image/jpeg', ThumbnailPrioritization.isPlaying ? Math.min(quality, 0.78) : quality);
+            cleanup();
+            resolve({ dataUrl, shouldRetryBlob: false });
+          } else {
+            cleanup();
+            resolve({ dataUrl: '', shouldRetryBlob: false });
+          }
+        } catch (err) {
+          const secErr = isCanvasSecurityError(err);
+          if (secErr) {
+            emitPerfSpan("ERROR", `videoThumb SecurityError on cross-origin canvas export`);
+          }
           cleanup();
-          resolve({ dataUrl, shouldRetryBlob: false });
+          resolve({ dataUrl: '', shouldRetryBlob: secErr && !url.startsWith('blob:') });
+        }
+      };
+
+      if (!ThumbnailPrioritization.isPlaying) {
+        runDrawAndExport();
+        return;
+      }
+
+      // Yield a paint frame and idle slice so active playback never drops frames during thumbnail canvas export
+      let ran = false;
+      const runOnce = () => {
+        if (ran || hasFinished) return;
+        ran = true;
+        if (typeof (window as any).requestIdleCallback === "function") {
+          (window as any).requestIdleCallback(runDrawAndExport, { timeout: 250 });
         } else {
-          cleanup();
-          resolve({ dataUrl: '', shouldRetryBlob: false });
+          setTimeout(runDrawAndExport, 0);
         }
-      } catch (err) {
-        const secErr = isCanvasSecurityError(err);
-        if (secErr) {
-          emitPerfSpan("ERROR", `videoThumb SecurityError on cross-origin canvas export`);
-        }
-        cleanup();
-        resolve({ dataUrl: '', shouldRetryBlob: secErr && !url.startsWith('blob:') });
+      };
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => setTimeout(runOnce, 0));
+        setTimeout(runOnce, 80);
+      } else {
+        setTimeout(runOnce, 16);
       }
     };
 
@@ -1373,6 +1440,17 @@ const attemptVideoThumbDecode = (
 };
 
 const runVideoThumbDecode = async (file: File, stage: number, seekTimeSeconds?: number): Promise<string> => {
+  // Fast single-chunk FFmpeg thumbnail extraction for unremuxed Steam DASH recordings
+  const steamFolder = (file as any)?.__steamDashFolderPath as string | undefined;
+  const steamCached = (file as any)?.__steamDashCachedPath as string | undefined;
+  if ((file as any)?.__isSteamDash && steamFolder && !steamCached) {
+    try {
+      const dataUrl = await extractSteamDashThumbnail(steamFolder, undefined, seekTimeSeconds);
+      if (dataUrl && dataUrl.length > 20) return dataUrl;
+    } catch {}
+    return '';
+  }
+
   let url = '';
   try {
     url = createPlayableMediaUrl(file) || '';
@@ -1559,15 +1637,30 @@ export const pumpVideoThumbQueue = () => {
   const mouseMoving = idleCfg.mouseIdleHaltEnabled && isMouseMoving(idleCfg.mouseIdleDelayMs);
   const hasImmediate = videoThumbQueue.some((q) => q.priorityTier === 'immediate');
   const hasVisible = videoThumbQueue.some((q) => q.priorityTier === 'visible');
+  const rawPlaybackPrio = safeLocalStorage.getItem("stitch_dvr_playback_priority");
+  const isExclusivePlayback =
+    isPlaying && (rawPlaybackPrio === "ultra" || ThumbnailPrioritization.isFullscreenPriorityActive);
+  const canTrickleVisibleDuringPlayback =
+    isPlaying &&
+    hasVisible &&
+    !uiBusy &&
+    !ThumbnailPrioritization.isScrubbing &&
+    isActiveVideoFilmstripDoneForPlayback();
 
-  if (isPlaying && ThumbnailPrioritization.isFullscreenPriorityActive) {
-    scheduleVideoThumbPump(350);
+  if (isPlaying && !canTrickleVisibleDuringPlayback && (ThumbnailPrioritization.isFullscreenPriorityActive || !hasImmediate)) {
+    scheduleVideoThumbPump(activeFilmstripWorkers > 0 ? 450 : 380);
+    return;
+  }
+
+  // Never overlap video thumbnail decode with an active filmstrip worker during playback
+  if (isPlaying && activeFilmstripWorkers > 0) {
+    scheduleVideoThumbPump(400);
     return;
   }
 
   // Immediate hover previews bypass idle waits (outside active fullscreen playback). Visible thumbnails wait cleanly
   // during mouse movement when pauseVisibleDuringMouseMove is enabled, then burst immediately once idle.
-  if (!hasImmediate) {
+  if (!hasImmediate && !canTrickleVisibleDuringPlayback) {
     if (uiBusy) {
       scheduleVideoThumbPump(160);
       return;
@@ -1587,7 +1680,10 @@ export const pumpVideoThumbQueue = () => {
   }
 
   const visibleLimit = Math.max(1, Math.min(4, idleCfg.visibleThumbConcurrency || 2));
-  const maxWorkers = hasImmediate ? Math.max(2, visibleLimit) : hasVisible ? (mouseMoving ? 1 : visibleLimit) : 1;
+  // During active playback, strictly cap gapless thumbnail decoding to 1 gentle worker at a time
+  const maxWorkers = isPlaying
+    ? 1
+    : hasImmediate ? Math.max(2, visibleLimit) : hasVisible ? (mouseMoving ? 1 : visibleLimit) : 1;
 
   while (activeVideoThumbDecoders < maxWorkers && videoThumbQueue.length > 0) {
     // Pick highest priority (immediate -> visible -> background)
@@ -1601,15 +1697,25 @@ export const pumpVideoThumbQueue = () => {
       }
     }
 
-    if (bestWeight >= 1 && (uiBusy || isPlaying)) {
+    if (bestWeight >= 1 && uiBusy) {
       scheduleVideoThumbPump(220);
       break;
     }
-    if (bestWeight === 1 && mouseMoving && idleCfg.pauseVisibleDuringMouseMove) {
+    // During playback, allow strictly 'visible' gapless scrub bar thumbs ONLY after the active filmstrip is done;
+    // keep all off-screen 'background' thumbs paused.
+    if (isPlaying && bestWeight >= 2) {
+      scheduleVideoThumbPump(400);
+      break;
+    }
+    if (isPlaying && bestWeight === 1 && !canTrickleVisibleDuringPlayback) {
+      scheduleVideoThumbPump(350);
+      break;
+    }
+    if (!isPlaying && bestWeight === 1 && mouseMoving && idleCfg.pauseVisibleDuringMouseMove) {
       scheduleVideoThumbPump(Math.max(40, getMouseIdleRemainingMs(idleCfg.mouseIdleDelayMs) + 15));
       break;
     }
-    if (bestWeight >= 2 && mouseMoving) {
+    if (!isPlaying && bestWeight >= 2 && mouseMoving) {
       scheduleVideoThumbPump(Math.max(50, getMouseIdleRemainingMs(idleCfg.mouseIdleDelayMs) + 20));
       break;
     }
@@ -1640,8 +1746,9 @@ export const pumpVideoThumbQueue = () => {
         activeVideoThumbDecoders = Math.max(0, activeVideoThumbDecoders - 1);
         videoThumbInFlight.delete(task.dedupeKey);
         if (videoThumbQueue.length > 0) {
+          // Slower, gentler spacing between thumbnails during active playback (especially fullscreen/ultra)
           const nextDelay = ThumbnailPrioritization.isPlaying
-            ? 160
+            ? (isExclusivePlayback ? 950 : 650)
             : task.priorityTier === 'background'
               ? 35
               : 8;
@@ -1665,8 +1772,24 @@ const pumpPhotoThumbQueue = () => {
   const hasVisible = photoThumbQueue.some((q) => q.priorityTier === 'visible');
   const hasPriorityPhoto = hasImmediate || hasVisible;
 
-  if (ThumbnailPrioritization.isPlaying && ThumbnailPrioritization.isFullscreenPriorityActive) {
-    schedulePhotoThumbPump(350);
+  const isPlaying = ThumbnailPrioritization.isPlaying;
+  const rawPlaybackPrio = safeLocalStorage.getItem("stitch_dvr_playback_priority");
+  const isExclusivePlayback =
+    isPlaying && (rawPlaybackPrio === "ultra" || ThumbnailPrioritization.isFullscreenPriorityActive);
+  const canTricklePhotoDuringPlayback =
+    isPlaying &&
+    hasPriorityPhoto &&
+    !uiBusy &&
+    !ThumbnailPrioritization.isScrubbing &&
+    isActiveVideoFilmstripDoneForPlayback();
+
+  if (isPlaying && ThumbnailPrioritization.isFullscreenPriorityActive && !canTricklePhotoDuringPlayback) {
+    schedulePhotoThumbPump(380);
+    return;
+  }
+
+  if (isPlaying && activeFilmstripWorkers > 0) {
+    schedulePhotoThumbPump(400);
     return;
   }
 
@@ -1674,7 +1797,7 @@ const pumpPhotoThumbQueue = () => {
     schedulePhotoThumbPump(140);
     return;
   }
-  if (!hasImmediate && hasVisible && mouseMoving && idleCfg.pauseVisibleDuringMouseMove) {
+  if (!isPlaying && !hasImmediate && hasVisible && mouseMoving && idleCfg.pauseVisibleDuringMouseMove) {
     schedulePhotoThumbPump(Math.max(40, getMouseIdleRemainingMs(idleCfg.mouseIdleDelayMs) + 15));
     return;
   }
@@ -1684,7 +1807,7 @@ const pumpPhotoThumbQueue = () => {
   }
 
   const visibleLimit = Math.max(1, Math.min(4, idleCfg.visibleThumbConcurrency || 2));
-  const maxWorkers = hasPriorityPhoto && !mouseMoving ? visibleLimit : 1;
+  const maxWorkers = isPlaying ? 1 : (hasPriorityPhoto && !mouseMoving ? visibleLimit : 1);
 
   while (activePhotoThumbDecoders < maxWorkers && photoThumbQueue.length > 0) {
     let bestIdx = 0;
@@ -1697,11 +1820,11 @@ const pumpPhotoThumbQueue = () => {
       }
     }
 
-    if (bestWeight === 1 && mouseMoving && idleCfg.pauseVisibleDuringMouseMove) {
+    if (!isPlaying && bestWeight === 1 && mouseMoving && idleCfg.pauseVisibleDuringMouseMove) {
       schedulePhotoThumbPump(Math.max(40, getMouseIdleRemainingMs(idleCfg.mouseIdleDelayMs) + 15));
       break;
     }
-    if (bestWeight >= 2 && (mouseMoving || uiBusy || ThumbnailPrioritization.isPlaying)) {
+    if (bestWeight >= 2 && (mouseMoving || uiBusy || isPlaying)) {
       schedulePhotoThumbPump(Math.max(50, getMouseIdleRemainingMs(idleCfg.mouseIdleDelayMs) + 20));
       break;
     }
@@ -1723,7 +1846,10 @@ const pumpPhotoThumbQueue = () => {
       .finally(() => {
         activePhotoThumbDecoders = Math.max(0, activePhotoThumbDecoders - 1);
         if (photoThumbQueue.length > 0) {
-          schedulePhotoThumbPump(task.priorityTier === 'background' ? 24 : 4);
+          const nextDelay = isPlaying
+            ? (isExclusivePlayback ? 900 : 550)
+            : (task.priorityTier === 'background' ? 24 : 4);
+          schedulePhotoThumbPump(nextDelay);
         }
       });
   }
@@ -2214,6 +2340,10 @@ export const processFilmstripQueue = async () => {
           ? Math.max(120, getActiveVideoFilmstripDwellRemainingMs() + 30)
           : ThumbnailPrioritization.isPlaying ? 250 : 120;
       scheduleFilmstripQueueRetry(waitMs);
+    } else if (ThumbnailPrioritization.isPlaying && !isBackgroundProcessingPaused() && filmstripQueue.length === 0) {
+      // Gently wake low-priority gapless scrub bar thumbnail trickle once the current filmstrip finishes
+      if (videoThumbQueue.length > 0) scheduleVideoThumbPump(300);
+      if (photoThumbQueue.length > 0) schedulePhotoThumbPump(300);
     }
   }
 };
@@ -2683,6 +2813,62 @@ const doGenerateFilmstrip = async (
     return '';
   }
 
+  // Fast multi-chunk stitched preview for unremuxed Steam DASH recordings (never triggers full-session remux)
+  const steamFolder = (file as any)?.__steamDashFolderPath as string | undefined;
+  const steamCached = (file as any)?.__steamDashCachedPath as string | undefined;
+  if ((file as any)?.__isSteamDash && steamFolder && !steamCached) {
+    try {
+      const minC = Number((file as any)?.__steamDashMinChunk ?? 0);
+      const maxC = Number((file as any)?.__steamDashMaxChunk ?? minC);
+      const count = Math.min(4, Math.max(1, frames || 4));
+      const targets: number[] = [];
+      if (maxC <= minC || count === 1) {
+        targets.push(minC);
+      } else {
+        for (let i = 0; i < count; i++) {
+          targets.push(Math.round(minC + ((maxC - minC) * (i + 0.5)) / count));
+        }
+      }
+      const urls: string[] = [];
+      for (const ci of targets) {
+        if (shouldAbort && shouldAbort()) {
+          onPreempted?.();
+          return '';
+        }
+        const dUrl = await extractSteamDashThumbnail(steamFolder, ci, undefined);
+        if (dUrl && dUrl.length > 20) urls.push(dUrl);
+      }
+      if (urls.length === 0) return '';
+      if (urls.length === 1) return urls[0];
+      const loadedImgs = await Promise.all(
+        urls.map(
+          (u) =>
+            new Promise<HTMLImageElement | null>((res) => {
+              const im = new Image();
+              im.onload = () => res(im);
+              im.onerror = () => res(null);
+              im.src = u;
+            })
+        )
+      );
+      const valid = loadedImgs.filter((im): im is HTMLImageElement => Boolean(im));
+      if (valid.length === 0) return '';
+      const fw = 280;
+      const fh = Math.round(((valid[0].naturalHeight || 180) / (valid[0].naturalWidth || 320)) * fw) || 158;
+      const canvas = document.createElement('canvas');
+      canvas.width = fw * valid.length;
+      canvas.height = fh;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return urls[0];
+      valid.forEach((im, idx) => {
+        ctx.drawImage(im, idx * fw, 0, fw, fh);
+      });
+      return canvas.toDataURL('image/jpeg', 0.82);
+    } catch {
+      return '';
+    }
+  }
+
   let url = '';
   try {
     url = createPlayableMediaUrl(file) || '';
@@ -2947,42 +3133,20 @@ export const scanFiles = async (
 
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
-    const isVid = includeVideos && (f.type.startsWith('video/') || /\.(mp4|webm|mov|avi|mkv|m4s)$/i.test(f.name));
-    const isPic = includePhotos && isPhoto(f);
+    const isSteamDash = Boolean((f as any)?.__isSteamDash);
+    if (!isSteamDash && isSteamDashFragmentName(f.name)) {
+      continue;
+    }
+    const isVid = includeVideos && (isSteamDash || f.type.startsWith('video/') || /\.(mp4|webm|mov|avi|mkv|m4s)$/i.test(f.name));
+    const isPic = includePhotos && !isSteamDash && isPhoto(f);
 
     if (isVid || isPic) {
-      if (/^init-.*\.m4s$/i.test(f.name)) {
-        const path = (f as any).relativePath || f.webkitRelativePath || f.name;
-        const dirPath = path.substring(0, path.lastIndexOf('/'));
-        const streamMatch = f.name.match(/^init-(.*?)\.m4s$/i);
-        if (streamMatch) {
-          initSegments.set(dirPath + '/' + streamMatch[1], f);
-        }
-      } else {
-        fileArray.push(f);
-        totalSize += f.size;
-      }
+      fileArray.push(f);
+      totalSize += f.size;
     }
     if (i > 0 && i % 2000 === 0) await new Promise(r => setTimeout(r, 0));
   }
-
-  // Assign init segments to chunk files
-  if (initSegments.size > 0) {
-    for (let i = 0; i < fileArray.length; i++) {
-      const f = fileArray[i];
-      if (/^chunk-.*\.m4s$/i.test(f.name)) {
-        const path = (f as any).relativePath || f.webkitRelativePath || f.name;
-        const dirPath = path.substring(0, path.lastIndexOf('/'));
-        const streamMatch = f.name.match(/^chunk-(.*?)-.*\.m4s$/i);
-        if (streamMatch) {
-          const initFile = initSegments.get(dirPath + '/' + streamMatch[1]);
-          if (initFile) {
-            (f as any).initSegment = initFile;
-          }
-        }
-      }
-    }
-  }
+  void initSegments;
 
   const total = fileArray.length;
   if (total === 0) return [];
@@ -3002,13 +3166,19 @@ export const scanFiles = async (
     const id = `${file.name}-${file.size}-${file.lastModified}`;
     const cachedMeta = getCachedMetadata(id, file);
 
-    const isPic = isPhoto(file);
-    let duration = photoDuration;
+    const isSteamDash = Boolean((file as any)?.__isSteamDash);
+    const isPic = !isSteamDash && isPhoto(file);
+    let duration = isSteamDash
+      ? Math.max(1, Number((file as any)?.__steamDashDurationSec || 10))
+      : photoDuration;
     let fps: number | undefined = cachedMeta?.fps;
-    let isRefined = false;
-    let mediaCreationTime: number | undefined = undefined;
+    let isRefined = isSteamDash;
+    let mediaCreationTime: number | undefined = isSteamDash && file.lastModified > 0 ? file.lastModified : undefined;
 
-    if (isPic) {
+    if (isSteamDash) {
+      duration = Math.max(1, Number((file as any)?.__steamDashDurationSec || 10));
+      isRefined = true;
+    } else if (isPic) {
       duration = photoDuration;
       isRefined = true;
       if (cachedMeta?.startTime) {
@@ -3154,6 +3324,20 @@ export const scanFiles = async (
       needsTimeCalibration: needsTimeCalibration || undefined,
       timeOffsetHours: cachedMeta?.timeOffsetHours,
       excluded: cachedMeta?.excluded || false,
+      ...(isSteamDash
+        ? {
+            type: 'steam_dash' as const,
+            steamDashFolderPath: (file as any).__steamDashFolderPath,
+            steamDashDurationSec: Number((file as any).__steamDashDurationSec || duration),
+            steamDashMinChunk: Number((file as any).__steamDashMinChunk ?? 0),
+            steamDashMaxChunk: Number((file as any).__steamDashMaxChunk ?? 0),
+            steamDashChunkCount: Number((file as any).__steamDashChunkCount ?? 0),
+            steamDashHasAudio: Boolean((file as any).__steamDashHasAudio),
+            steamDashAppId: (file as any).__steamDashAppId,
+            steamDashKind: (file as any).__steamDashKind,
+            steamDashNominalSegSec: Number((file as any).__steamDashNominalSegSec || 2),
+          }
+        : {}),
     };
 
     if (isCorrupt && onCorruptFile) {
@@ -3218,13 +3402,22 @@ export const isPhoto = (file?: File | { name?: string; type?: string } | string 
   return /\.(jpe?g|png|heic|gif|webp|bmp|tiff|avif|svg)$/i.test(fileName);
 };
 
+export const isSteamDashFragmentName = (name?: string | null): boolean => {
+  if (!name) return false;
+  const base = name.split(/[/\\]/).pop() || name;
+  return /^(chunk|init)-stream.*\.m4s$/i.test(base);
+};
+
 export const isVideo = (file?: File | { name?: string; type?: string } | string | null): boolean => {
   if (!file) return false;
   if (typeof file === 'string') {
+    if (isSteamDashFragmentName(file)) return false;
     return /\.(mp4|webm|mov|avi|mkv|m4s|m4v|3gp|mts|m2ts)$/i.test(file);
   }
-  if (file.type && file.type.startsWith('video/')) return true;
+  if ((file as any)?.__isSteamDash || (file as any)?.type === 'steam_dash') return true;
   const fileName = file.name || (file as any)?.file?.name || '';
+  if (isSteamDashFragmentName(fileName)) return false;
+  if (file.type && file.type.startsWith('video/')) return true;
   return /\.(mp4|webm|mov|avi|mkv|m4s|m4v|3gp|mts|m2ts)$/i.test(fileName);
 };
 
@@ -3384,6 +3577,14 @@ export const createPlayableMediaUrl = (file?: File | null): string | null => {
   if (initSeg) {
     const merged = getPlayableFile(file);
     return merged ? URL.createObjectURL(merged) : null;
+  }
+  const steamCachedPath = (file as any)?.__steamDashCachedPath;
+  if (typeof steamCachedPath === 'string' && steamCachedPath.length > 0) {
+    return convertNativeFileSrc(steamCachedPath);
+  }
+  if ((file as any)?.__isSteamDash) {
+    // Lazy materialization: must be remuxed on demand via Tauri FFmpeg sidecar before playback
+    return null;
   }
   const tauriPath = (file as any)?.__tauriPath || (file as any)?.absolutePath;
   if (typeof tauriPath === 'string' && tauriPath.length > 0) {

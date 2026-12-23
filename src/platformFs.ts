@@ -25,6 +25,16 @@ export interface NativeMediaEntry {
   name: string;
   size: number;
   modifiedMs: number;
+  entryType?: "steam_dash" | string;
+  steamDashFolder?: string;
+  steamDashDurationSec?: number;
+  steamDashMinChunk?: number;
+  steamDashMaxChunk?: number;
+  steamDashChunkCount?: number;
+  steamDashHasAudio?: boolean;
+  steamDashAppId?: string;
+  steamDashKind?: string;
+  steamDashNominalSegSec?: number;
 }
 
 export const isTauriDesktop = (): boolean => {
@@ -168,6 +178,19 @@ export const createNativeFileProxy = (entry: NativeMediaEntry): File => {
   (file as any).__tauriPath = entry.path;
   (file as any).absolutePath = entry.path;
   (file as any).relativePath = entry.relativePath || entry.name;
+
+  if (entry.entryType === "steam_dash" && entry.steamDashFolder) {
+    (file as any).__isSteamDash = true;
+    (file as any).__steamDashFolderPath = entry.steamDashFolder;
+    (file as any).__steamDashDurationSec = entry.steamDashDurationSec;
+    (file as any).__steamDashMinChunk = entry.steamDashMinChunk;
+    (file as any).__steamDashMaxChunk = entry.steamDashMaxChunk;
+    (file as any).__steamDashChunkCount = entry.steamDashChunkCount;
+    (file as any).__steamDashHasAudio = entry.steamDashHasAudio;
+    (file as any).__steamDashAppId = entry.steamDashAppId;
+    (file as any).__steamDashKind = entry.steamDashKind;
+    (file as any).__steamDashNominalSegSec = entry.steamDashNominalSegSec;
+  }
 
   return file;
 };
@@ -353,4 +376,97 @@ export const openMediaInNewWindow = async (
   const { invoke } = await getTauriCore();
   await invoke("open_media_window", { mediaPath, title: title ?? null });
 };
+
+export interface SteamDashFolderInfo {
+  folderPath: string;
+  mpdPath: string;
+  displayName: string;
+  appId?: string | null;
+  kind: string;
+  hasAudio: boolean;
+  videoChunkCount: number;
+  audioChunkCount: number;
+  minChunk: number;
+  maxChunk: number;
+  totalBytes: number;
+  durationSec: number;
+  nominalSegmentSec: number;
+  startTimestampMs: number;
+  modifiedMs: number;
+}
+
+export interface SteamDashRemuxResult {
+  cachedPath: string;
+  fromCache: boolean;
+  startChunk: number;
+  endChunk: number;
+  hasAudio: boolean;
+  durationSec: number;
+  sizeBytes: number;
+  strategy: string;
+}
+
+export interface SteamDashCacheStats {
+  cacheDir: string;
+  totalBytes: number;
+  fileCount: number;
+  limitGb: number;
+}
+
+export const inspectSteamDashFolder = async (folderPath: string): Promise<SteamDashFolderInfo | null> => {
+  if (!isTauriDesktop() || !folderPath) return null;
+  const { invoke } = await getTauriCore();
+  return await invoke<SteamDashFolderInfo>("inspect_steam_dash_folder", { folderPath });
+};
+
+export const remuxSteamDashSegment = async (params: {
+  folderPath: string;
+  startChunk?: number;
+  endChunk?: number;
+  fullSession?: boolean;
+}): Promise<SteamDashRemuxResult> => {
+  if (!isTauriDesktop()) {
+    throw new Error("Steam Game Recording remuxing requires the StitchDVR desktop app (bundled FFmpeg sidecar).");
+  }
+  const { invoke } = await getTauriCore();
+  return await invoke<SteamDashRemuxResult>("remux_steam_dash_segment", {
+    folderPath: params.folderPath,
+    startChunk: params.startChunk ?? null,
+    endChunk: params.endChunk ?? null,
+    fullSession: params.fullSession ?? (params.startChunk === undefined && params.endChunk === undefined),
+  });
+};
+
+export const extractSteamDashThumbnail = async (
+  folderPath: string,
+  chunkIndex?: number,
+  targetSec?: number,
+): Promise<string> => {
+  if (!isTauriDesktop() || !folderPath) return "";
+  const { invoke } = await getTauriCore();
+  return await invoke<string>("extract_steam_dash_thumbnail", {
+    folderPath,
+    chunkIndex: chunkIndex ?? null,
+    targetSec: targetSec ?? null,
+  });
+};
+
+export const getSteamDashCacheStats = async (): Promise<SteamDashCacheStats | null> => {
+  if (!isTauriDesktop()) return null;
+  const { invoke } = await getTauriCore();
+  return await invoke<SteamDashCacheStats>("get_steam_dash_cache_stats");
+};
+
+export const clearSteamDashCache = async (): Promise<SteamDashCacheStats | null> => {
+  if (!isTauriDesktop()) return null;
+  const { invoke } = await getTauriCore();
+  return await invoke<SteamDashCacheStats>("clear_steam_dash_cache");
+};
+
+export const setSteamDashCacheLimitGb = async (limitGb: number): Promise<SteamDashCacheStats | null> => {
+  if (!isTauriDesktop()) return null;
+  const { invoke } = await getTauriCore();
+  return await invoke<SteamDashCacheStats>("set_steam_dash_cache_limit_gb", { limitGb });
+};
+
 
