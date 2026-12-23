@@ -133,7 +133,13 @@ export default function FlagManager({
   const [selectedTypeFilter, setSelectedTypeFilter] = useState<'all' | 'point' | 'range'>('all');
   const [sortBy, setSortBy] = useState<
     'created-desc' | 'created-asc' | 'time-asc' | 'time-desc' | 'duration-desc' | 'duration-asc' | 'title-asc' | 'album-asc'
-  >('time-asc');
+  >(() => {
+    const saved = safeLocalStorage.getItem('stitch_dvr_flag_sort_by');
+    if (saved && ['created-desc', 'created-asc', 'time-asc', 'time-desc', 'duration-desc', 'duration-asc', 'title-asc', 'album-asc'].includes(saved)) {
+      return saved as any;
+    }
+    return 'time-asc';
+  });
 
   // Categories
   const [categories, setCategories] = useState<string[]>(() => getFlagCategories());

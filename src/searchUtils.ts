@@ -34,6 +34,7 @@ export interface WatchHistoryItem {
   videoStartTimeMs?: number;
   isPhoto?: boolean;
   rotation?: number;
+  directoryPath?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -1157,7 +1158,8 @@ export function addWatchHistoryPoint(
       const top = list[0];
       if (
         top.videoId === item.videoId &&
-        Math.abs(top.timestamp - item.timestamp) < 10000
+        Math.abs(top.timestamp - item.timestamp) < 10000 &&
+        (!item.albumId || !top.albumId || top.albumId === item.albumId)
       ) {
         top.timestamp = item.timestamp;
         top.dateFormatted = item.dateFormatted;
@@ -1172,6 +1174,7 @@ export function addWatchHistoryPoint(
         if (item.albumName) top.albumName = item.albumName;
         if (item.absolutePath) top.absolutePath = item.absolutePath;
         if (item.relativePath) top.relativePath = item.relativePath;
+        if (item.directoryPath) top.directoryPath = item.directoryPath;
         if (item.fileSize !== undefined) top.fileSize = item.fileSize;
         if (item.lastModified !== undefined) top.lastModified = item.lastModified;
         if (item.videoStartTimeMs !== undefined) top.videoStartTimeMs = item.videoStartTimeMs;
@@ -1231,23 +1234,37 @@ export function resolveHistoryItemAlbum(
 ): Album | null {
   if (!albums || albums.length === 0) return null;
 
+  // 1. Exact album ID match (most reliable, mirrors resolveFlagParentAlbum)
   if (item.albumId) {
     const byId = albums.find((a) => a.id === item.albumId);
     if (byId) return byId;
   }
 
+  // 2. Exact album name match (case-insensitive, trimmed)
   if (item.albumName) {
-    const byName = albums.find((a) => a.name === item.albumName);
+    const targetName = item.albumName.trim().toLowerCase();
+    const byName = albums.find((a) => a.name.trim().toLowerCase() === targetName);
     if (byName) return byName;
   }
 
+  const absDir = item.absolutePath
+    ? normPathSegs(item.absolutePath.replace(/[\\/][^\\/]+$/, ""))
+    : "";
   const candidates = [
     normPathSegs(item.absolutePath),
+    absDir,
+    normPathSegs(item.directoryPath),
     normPathSegs(item.relativePath),
     normPathSegs(item.folderPath),
   ].filter(Boolean);
 
   if (candidates.length === 0) return null;
+
+  // 3. Score every (album, dir) pair so the most specific / longest path match wins
+  // instead of falsely returning the first album with a shorter parent or generic basename.
+  let bestAlbum: Album | null = null;
+  let bestScore = 0;
+  let bestLen = 0;
 
   for (const album of albums) {
     for (const dir of album.directories || []) {
@@ -1256,17 +1273,34 @@ export function resolveHistoryItemAlbum(
       const dirBase = normDir.split("/").pop() || normDir;
 
       for (const cand of candidates) {
-        if (cand === normDir || cand.startsWith(`${normDir}/`)) {
-          return album;
+        let score = 0;
+        if (cand === normDir) {
+          score = 4;
+        } else if (cand.startsWith(`${normDir}/`)) {
+          score = 3;
+        } else if (cand.includes(`/${normDir}/`) || cand.endsWith(`/${normDir}`)) {
+          score = 2;
+        } else if (
+          dirBase &&
+          dirBase.length >= 3 &&
+          (cand === dirBase ||
+            cand.startsWith(`${dirBase}/`) ||
+            cand.includes(`/${dirBase}/`) ||
+            cand.endsWith(`/${dirBase}`))
+        ) {
+          score = 1;
         }
-        if (dirBase && (cand === dirBase || cand.startsWith(`${dirBase}/`))) {
-          return album;
+
+        if (score > bestScore || (score === bestScore && score > 0 && normDir.length > bestLen)) {
+          bestScore = score;
+          bestLen = normDir.length;
+          bestAlbum = album;
         }
       }
     }
   }
 
-  return null;
+  return bestAlbum;
 }
 
 // ---------------------------------------------------------------------------

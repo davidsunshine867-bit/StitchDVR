@@ -5325,7 +5325,8 @@ export default function App() {
     }
   }, [albums, isMobileView, pictureDuration]);
 
-  // "Open in Album" from History: loads the full parent album (or uses cache/open album) and plays back from history timestamp
+  // "Open in Album" from History: mirrors Flag's "Open in Album" resolution & deferred jump,
+  // opening the exact parent album and jumping right to the recorded video timestamp to keep playing freely.
   const handleOpenHistoryInAlbum = useCallback(async (item: WatchHistoryItem) => {
     const targetAlbum = resolveHistoryItemAlbum(item, albums);
     if (!targetAlbum) {
@@ -5335,112 +5336,220 @@ export default function App() {
       return;
     }
 
+    // Clear isolated flag state before jumping into full album context (no 3s/range limit)
     setActiveFlagPlayback(null);
     setRealtimeFlagState(null);
     previousViewStateRef.current = null;
     setForceContinuousPlay(false);
 
-    if (item.isPhoto && targetAlbum.includePhotos === false) {
-      setIncludePhotos(true);
+    const findBestVideoInPool = (pool: VideoFile[]): VideoFile | undefined => {
+      if (pool.length === 0) return undefined;
+      // 1. Exact ID match
+      const byId = pool.find((v) => v.id === item.videoId);
+      if (byId) return byId;
+      // 2. Exact absolute path match
+      if (item.absolutePath) {
+        const targetAbs = item.absolutePath.toLowerCase();
+        const byAbs = pool.find((v) => {
+          const vAbs = (v.absolutePath || (v.file as any)?.absolutePath || "").toLowerCase();
+          return Boolean(vAbs && vAbs === targetAbs);
+        });
+        if (byAbs) return byAbs;
+      }
+      // 3. Exact relative path match
+      if (item.relativePath) {
+        const targetRel = item.relativePath.replace(/\\/g, "/").toLowerCase();
+        const byRel = pool.find((v) => {
+          const vRel = (v.relativePath || v.file?.webkitRelativePath || "").replace(/\\/g, "/").toLowerCase();
+          return Boolean(vRel && vRel === targetRel);
+        });
+        if (byRel) return byRel;
+      }
+      // 4. Same filename + file size + timestamp containment (or close startTime)
+      const byNameAndMeta = pool.find((v) => {
+        if (v.name !== item.videoName) return false;
+        if (item.fileSize && v.size && v.size !== item.fileSize) return false;
+        const durMs = getMediaDurationMs(v, pictureDuration);
+        const containsTs = item.timestamp >= v.startTime - 2000 && item.timestamp <= v.startTime + durMs + 2000;
+        const closeStart = typeof item.videoStartTimeMs === "number" && Math.abs(v.startTime - item.videoStartTimeMs) < 5000;
+        return containsTs || closeStart;
+      });
+      if (byNameAndMeta) return byNameAndMeta;
+      // 5. Timestamp containment across any file in the pool
+      const byTs = pool.find((v) => {
+        const durMs = getMediaDurationMs(v, pictureDuration);
+        return item.timestamp >= v.startTime && item.timestamp < v.startTime + Math.max(durMs, 1000);
+      });
+      if (byTs && byTs.name === item.videoName) return byTs;
+      // 6. Same filename + matching file size
+      if (item.fileSize) {
+        const byNameSize = pool.find((v) => v.name === item.videoName && v.size === item.fileSize);
+        if (byNameSize) return byNameSize;
+      }
+      // 7. Same filename (closest startTime if multiple share name)
+      const sameName = pool.filter((v) => v.name === item.videoName);
+      if (sameName.length > 0) {
+        const refTs = typeof item.videoStartTimeMs === "number" ? item.videoStartTimeMs : item.timestamp;
+        return sameName.sort((a, b) => Math.abs(a.startTime - refTs) - Math.abs(b.startTime - refTs))[0];
+      }
+      // 8. Final timestamp containment fallback
+      return byTs || pool.find((v) => Math.abs(v.startTime - item.timestamp) < 15000);
+    };
+
+    const computeJumpTarget = (targetVid: VideoFile) => {
+      const durMs = getMediaDurationMs(targetVid, pictureDuration);
+      const maxOffsetSec = Math.max(0, Math.max(targetVid.duration || 0, durMs / 1000) - 0.05);
+      let offsetSec = 0;
+      if (item.timestamp >= targetVid.startTime && item.timestamp <= targetVid.startTime + durMs) {
+        offsetSec = Math.max(0, Math.min(maxOffsetSec, (item.timestamp - targetVid.startTime) / 1000));
+      } else if (typeof item.videoStartTimeMs === "number") {
+        const rawOffset = (item.timestamp - item.videoStartTimeMs) / 1000;
+        offsetSec = rawOffset >= 0 && rawOffset <= maxOffsetSec ? rawOffset : 0;
+      }
+      const targetTs = targetVid.startTime + offsetSec * 1000;
+      return { targetTs, offsetSec };
+    };
+
+    const buildAlbumPool = (sourceList: VideoFile[]) => {
+      const albumIncludePhotos = targetAlbum.includePhotos !== undefined ? targetAlbum.includePhotos : false;
+      const albumIncludeVideos = targetAlbum.includeVideos !== undefined ? targetAlbum.includeVideos : true;
+      const matchingVids = sourceList
+        .filter((v) => {
+          if ((v as any)?.flagId) return false;
+          const isPic = isPhoto(v.file);
+          if (isPic && !albumIncludePhotos && !item.isPhoto) return false;
+          if (!isPic && !albumIncludeVideos && item.isPhoto) return false;
+          return isMobileView
+            ? (v as any).albumId === targetAlbum.id
+            : targetAlbum.directories.some((dir) => doesMediaMatchAlbumEntry(v, dir));
+        })
+        .sort((a, b) => a.startTime - b.startTime);
+      return matchingVids.length > 0
+        ? matchingVids
+        : sourceList.filter((v) => !(v as any)?.flagId).sort((a, b) => a.startTime - b.startTime);
+    };
+
+    // Fast path: mirror Flag's cache/open-album fast restore when the exact target video is already available
+    const isCurrentlyStitched = Boolean((videosRef.current[0] as any)?.flagId);
+    const cachedForTarget = albumVideosCacheRef.current[targetAlbum.id];
+    const hasOpenTargetAlbum =
+      !isCurrentlyStitched &&
+      activeAlbum?.id === targetAlbum.id &&
+      videosRef.current.length > 0;
+    const canFastRestoreFromCache =
+      !hasOpenTargetAlbum &&
+      Boolean(cachedForTarget && cachedForTarget.length > 0) &&
+      (targetAlbum.includePhotos === true || item.isPhoto
+        ? cachedForTarget!.some((v) => isPhoto(v.file))
+        : true);
+
+    if (hasOpenTargetAlbum || canFastRestoreFromCache) {
+      const sourceList = hasOpenTargetAlbum ? videosRef.current : cachedForTarget!;
+      const pool = buildAlbumPool(sourceList);
+      const targetVid = findBestVideoInPool(pool);
+
+      if (targetVid) {
+        const albumIncludePhotos = targetAlbum.includePhotos !== undefined ? targetAlbum.includePhotos : false;
+        const albumIncludeVideos = targetAlbum.includeVideos !== undefined ? targetAlbum.includeVideos : true;
+        setIncludePhotos(item.isPhoto ? true : albumIncludePhotos);
+        setIncludeVideos(!item.isPhoto ? true : albumIncludeVideos);
+        setActiveAlbum(targetAlbum);
+        activeAlbumIdRef.current = targetAlbum.id;
+        if (!hasOpenTargetAlbum) {
+          setVideos(sourceList);
+          videosRef.current = sourceList;
+        }
+
+        const { targetTs, offsetSec } = computeJumpTarget(targetVid);
+        const minTime = pool[0]?.startTime ?? targetTs;
+        const lastV = pool[pool.length - 1];
+        const maxTime = lastV ? lastV.startTime + getMediaDurationMs(lastV, pictureDuration) : targetTs + 60000;
+        const baseRange = hasOpenTargetAlbum && timeRangeRef.current ? timeRangeRef.current : { start: minTime, end: maxTime };
+        const nextRange =
+          targetTs < baseRange.start || targetTs > baseRange.end
+            ? { start: Math.min(baseRange.start, minTime, targetTs), end: Math.max(baseRange.end, maxTime, targetTs + 60000) }
+            : baseRange;
+
+        setFolderFilterContext(null);
+        setTimeRange(nextRange);
+        timeRangeRef.current = nextRange;
+        setActivePlayingVideo(targetVid);
+        setLastViewedVideoId(targetVid.id);
+        setLastPlayedVideoName(targetVid.name);
+        setStartPaused(false);
+        setNonStitchedBrowserOpen(false);
+        setGlobalFocusTime(targetTs);
+        setJumpToTime({
+          timestamp: targetTs,
+          videoId: targetVid.id,
+          videoName: targetVid.name,
+          offsetSec,
+          reqId: Date.now() + Math.random(),
+          autoPlay: true,
+          fromSearch: false,
+        });
+        setViewMode("player");
+        return;
+      }
     }
 
-    // Fast path if the full target album is already loaded cleanly
-    const isAlreadyFullAlbumOpen =
-      activeAlbum?.id === targetAlbum.id &&
-      videosRef.current.length > 0 &&
-      !((videosRef.current[0] as any)?.flagId) &&
-      videosRef.current.some(
-        (v) =>
-          v.id === item.videoId ||
-          (item.absolutePath &&
-            v.absolutePath &&
-            v.absolutePath.toLowerCase() === item.absolutePath.toLowerCase()) ||
-          v.name === item.videoName
-      );
+    // Full album load: wait until album scanning & timeline construction complete 100% before jumping!
+    setViewMode("player");
+    const opened = await handleOpenAlbum(targetAlbum, item.timestamp, { autoPlay: true, deferJump: true });
+    if (opened) {
+      const albumIncludePhotos = targetAlbum.includePhotos !== undefined ? targetAlbum.includePhotos : false;
+      const albumIncludeVideos = targetAlbum.includeVideos !== undefined ? targetAlbum.includeVideos : true;
+      if (item.isPhoto && !albumIncludePhotos) {
+        setIncludePhotos(true);
+      } else if (!item.isPhoto && !albumIncludeVideos) {
+        setIncludeVideos(true);
+      }
 
-    if (isAlreadyFullAlbumOpen) {
-      const targetVid =
-        videosRef.current.find(
-          (v) =>
-            v.id === item.videoId ||
-            (item.absolutePath &&
-              v.absolutePath &&
-              v.absolutePath.toLowerCase() === item.absolutePath.toLowerCase()) ||
-            v.name === item.videoName
-        ) || videosRef.current[0];
-      const durMs = getMediaDurationMs(targetVid, pictureDuration);
-      const targetTs =
-        item.timestamp >= targetVid.startTime &&
-        item.timestamp <= targetVid.startTime + durMs
-          ? item.timestamp
-          : targetVid.startTime;
-      const curRange = timeRangeRef.current;
-      if (!curRange || targetTs < curRange.start || targetTs > curRange.end) {
-        const nextRange = {
-          start: curRange ? Math.min(curRange.start, getStartOfDay(targetTs)) : getStartOfDay(targetTs),
-          end: curRange ? Math.max(curRange.end, getEndOfDay(targetTs)) : getEndOfDay(targetTs),
-        };
+      const pool = buildAlbumPool(videosRef.current);
+      const targetVid = findBestVideoInPool(pool) || pool[0];
+
+      if (pool.length > 0) {
+        const minTime = Math.min(pool[0].startTime, item.timestamp);
+        const lastV = pool[pool.length - 1];
+        const maxTime = Math.max(
+          lastV.startTime + getMediaDurationMs(lastV, pictureDuration),
+          item.timestamp + 60000
+        );
+        const nextRange = { start: minTime, end: maxTime };
+        setFolderFilterContext(null);
         setTimeRange(nextRange);
         timeRangeRef.current = nextRange;
       }
-      setFolderFilterContext(null);
-      setActivePlayingVideo(targetVid);
-      setLastViewedVideoId(targetVid.id);
-      setLastPlayedVideoName(targetVid.name);
-      setGlobalFocusTime(targetTs);
-      setStartPaused(false);
-      setJumpToTime({
-        timestamp: targetTs,
-        videoId: targetVid.id,
-        videoName: targetVid.name,
-        offsetSec: Math.max(0, (targetTs - targetVid.startTime) / 1000),
-        reqId: Date.now() + Math.random(),
-        autoPlay: true,
-        fromSearch: false,
-      });
-      setViewMode("player");
-      return;
-    }
 
-    const opened = await handleOpenAlbum(targetAlbum, item.timestamp, { autoPlay: true });
-    if (opened) {
-      if (item.isPhoto && targetAlbum.includePhotos === false) {
-        setIncludePhotos(true);
-      }
-      const matchedVid =
-        videosRef.current.find(
-          (v) =>
-            v.id === item.videoId ||
-            (item.absolutePath &&
-              v.absolutePath &&
-              v.absolutePath.toLowerCase() === item.absolutePath.toLowerCase()) ||
-            v.name === item.videoName
-        ) || videosRef.current[0];
-      const targetTs = matchedVid
-        ? item.timestamp >= matchedVid.startTime &&
-          item.timestamp <= matchedVid.startTime + getMediaDurationMs(matchedVid, pictureDuration)
-          ? item.timestamp
-          : matchedVid.startTime
-        : item.timestamp;
-      if (matchedVid) {
-        setActivePlayingVideo(matchedVid);
-        setLastViewedVideoId(matchedVid.id);
-        setLastPlayedVideoName(matchedVid.name);
-      }
-      setGlobalFocusTime(targetTs);
       setStartPaused(false);
-      setJumpToTime({
-        timestamp: targetTs,
-        videoId: matchedVid?.id || item.videoId,
-        videoName: matchedVid?.name || item.videoName,
-        offsetSec: matchedVid ? Math.max(0, (targetTs - matchedVid.startTime) / 1000) : 0,
-        reqId: Date.now() + Math.random(),
-        autoPlay: true,
-        fromSearch: false,
-      });
+      setNonStitchedBrowserOpen(false);
+      if (targetVid) {
+        const { targetTs, offsetSec } = computeJumpTarget(targetVid);
+        setActivePlayingVideo(targetVid);
+        setLastViewedVideoId(targetVid.id);
+        setLastPlayedVideoName(targetVid.name);
+        setGlobalFocusTime(targetTs);
+        setJumpToTime({
+          timestamp: targetTs,
+          videoId: targetVid.id,
+          videoName: targetVid.name,
+          offsetSec,
+          reqId: Date.now() + Math.random(),
+          autoPlay: true,
+          fromSearch: false,
+        });
+      } else {
+        setGlobalFocusTime(item.timestamp);
+        setJumpToTime({
+          timestamp: item.timestamp,
+          reqId: Date.now() + Math.random(),
+          autoPlay: true,
+          fromSearch: false,
+        });
+      }
       setViewMode("player");
     }
-  }, [albums, activeAlbum, pictureDuration]);
+  }, [albums, activeAlbum, isMobileView, pictureDuration, handleOpenAlbum]);
 
   // Automatically create separate albums for each subdirectory in memory
   const performAlbumsSplit = (

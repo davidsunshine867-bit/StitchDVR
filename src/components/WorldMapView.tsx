@@ -44,7 +44,7 @@ import {
   getCachedMediaDetails,
   getEffectiveGpsCoords,
 } from "../mediaDetailsCache";
-import { isPhoto, thumbnailCache } from "../utils";
+import { isPhoto, thumbnailCache, safeLocalStorage } from "../utils";
 
 export interface PlottedMediaPoint {
   video: VideoFile;
@@ -144,7 +144,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   onOpenCalculatedGpsSettings,
   activeAlbumName,
 }) => {
-  const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || "";
+  const EMBEDDED_GMAPS_KEY = "AIzaSyAwXx_yn8p4bhpU2bc9NcXmzbDvvwS1P6g";
+  const [savedKeyTick, setSavedKeyTick] = useState(0);
+  const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || safeLocalStorage.getItem("stitch_dvr_gmaps_api_key") || EMBEDDED_GMAPS_KEY;
+  const [inputApiKey, setInputApiKey] = useState("");
   const [detailsTick, setDetailsTick] = useState(0);
   const [sourceFilter, setSourceFilter] = useState<"all" | "real" | "calculated">("all");
   const [mediaFilter, setMediaFilter] = useState<"all" | "video" | "photo">("all");
@@ -335,10 +338,30 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       <div className="flex flex-col flex-1 h-full min-h-0 bg-zinc-950 items-center justify-center p-8 text-center">
         <AlertTriangle className="w-10 h-10 text-amber-400 mb-3" />
         <h2 className="text-lg font-bold text-white mb-1">Google Maps Key Unavailable</h2>
-        <p className="text-xs text-zinc-400 max-w-md font-mono">
-          Configure <span className="text-zinc-200">VITE_GOOGLE_MAPS_API_KEY</span> to display
-          the interactive world map.
+        <p className="text-xs text-zinc-400 max-w-md font-mono mb-4">
+          Configure <span className="text-zinc-200">VITE_GOOGLE_MAPS_API_KEY</span> in environment variables or enter your Google Maps API key below:
         </p>
+        <div className="flex items-center gap-2 max-w-md w-full">
+          <input
+            type="password"
+            placeholder="AIzaSy..."
+            value={inputApiKey}
+            onChange={(e) => setInputApiKey(e.target.value)}
+            className="flex-1 px-3 py-2 bg-zinc-900 border border-zinc-700 rounded text-xs text-white focus:outline-none focus:border-blue-500"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              if (inputApiKey.trim()) {
+                safeLocalStorage.setItem("stitch_dvr_gmaps_api_key", inputApiKey.trim());
+                setSavedKeyTick((t) => t + 1);
+              }
+            }}
+            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded text-xs font-semibold cursor-pointer"
+          >
+            Save Key
+          </button>
+        </div>
       </div>
     );
   }
