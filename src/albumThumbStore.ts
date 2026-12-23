@@ -2,7 +2,22 @@ import { get, set, del } from 'idb-keyval';
 
 export const ALBUM_THUMB_STORE_PREFIX = 'stitch_album_persist_v1:';
 export const MAX_ALBUM_STRIP_THUMBS = 24;
-export const MAX_ALBUM_SAMPLED_KEYS = 250;
+export const MAX_ALBUM_SCRUB_SAMPLES = 300;
+export const MAX_ALBUM_SAMPLED_KEYS = 350;
+
+export interface AlbumScrubSample {
+  id: string;
+  name: string;
+  startTime: number;
+  duration: number;
+  size: number;
+  isPhoto: boolean;
+  relativePath?: string;
+  absolutePath?: string;
+  thumbUrl?: string;
+  youtubeVideoId?: string;
+  youtubeChannel?: string;
+}
 
 export interface PersistedAlbumThumbRecord {
   albumId: string;
@@ -12,11 +27,37 @@ export interface PersistedAlbumThumbRecord {
   sampledKeys: string[];
   /** Map from media/video id to thumbnail data URL (or YT thumbnail URL) for exact slot rendering */
   videoThumbs: Record<string, string>;
+  /** Downsampled chronological timeline anchor index (max 300 items) for fast scrubbing on all albums, including 100k-1M+ file libraries */
+  scrubSamples?: AlbumScrubSample[];
+  /** True total item count represented by scrubSamples before downsampling */
+  scrubTotalCount?: number;
   /** Permanently marks album thumbnailing/filmstrip as complete for the given directory/media signature */
   complete?: boolean;
   completeDirSig?: string;
   completeTargetCount?: number;
   updatedAt: number;
+}
+
+/**
+ * Uniformly downsamples any chronologically sorted array down to at most `maxCount` entries
+ * in O(maxCount) time, always preserving the very first and very last items.
+ */
+export function downsampleChronologicalItems<T>(
+  items: readonly T[],
+  maxCount: number = MAX_ALBUM_SCRUB_SAMPLES
+): T[] {
+  const n = items.length;
+  if (n <= maxCount || maxCount <= 0) {
+    return n <= 0 ? [] : items.slice();
+  }
+  if (maxCount === 1) return [items[0]];
+  const out: T[] = new Array(maxCount);
+  const denom = maxCount - 1;
+  const lastIdx = n - 1;
+  for (let i = 0; i < maxCount; i++) {
+    out[i] = items[Math.round((i * lastIdx) / denom)];
+  }
+  return out;
 }
 
 const memoryCache = new Map<string, PersistedAlbumThumbRecord>();
@@ -29,12 +70,37 @@ const createEmptyRecord = (albumId: string): PersistedAlbumThumbRecord => ({
   stripThumbs: [],
   sampledKeys: [],
   videoThumbs: {},
+  scrubSamples: [],
+  scrubTotalCount: 0,
   updatedAt: Date.now(),
 });
+
+const sanitizeScrubSample = (raw: unknown): AlbumScrubSample | null => {
+  if (!raw || typeof raw !== 'object') return null;
+  const s = raw as Partial<AlbumScrubSample>;
+  if (typeof s.id !== 'string' || !s.id || typeof s.name !== 'string' || !s.name) return null;
+  return {
+    id: s.id,
+    name: s.name,
+    startTime: typeof s.startTime === 'number' && Number.isFinite(s.startTime) ? s.startTime : 0,
+    duration: typeof s.duration === 'number' && Number.isFinite(s.duration) ? s.duration : 0,
+    size: typeof s.size === 'number' && Number.isFinite(s.size) ? s.size : 0,
+    isPhoto: Boolean(s.isPhoto),
+    relativePath: typeof s.relativePath === 'string' && s.relativePath ? s.relativePath : undefined,
+    absolutePath: typeof s.absolutePath === 'string' && s.absolutePath ? s.absolutePath : undefined,
+    thumbUrl: typeof s.thumbUrl === 'string' && s.thumbUrl ? s.thumbUrl : undefined,
+    youtubeVideoId: typeof s.youtubeVideoId === 'string' && s.youtubeVideoId ? s.youtubeVideoId : undefined,
+    youtubeChannel: typeof s.youtubeChannel === 'string' && s.youtubeChannel ? s.youtubeChannel : undefined,
+  };
+};
 
 const sanitizeRecord = (albumId: string, raw: unknown): PersistedAlbumThumbRecord => {
   if (!raw || typeof raw !== 'object') return createEmptyRecord(albumId);
   const obj = raw as Partial<PersistedAlbumThumbRecord>;
+  const rawSamples = Array.isArray(obj.scrubSamples)
+    ? obj.scrubSamples.map(sanitizeScrubSample).filter((s): s is AlbumScrubSample => Boolean(s))
+    : [];
+  const scrubSamples = downsampleChronologicalItems(rawSamples, MAX_ALBUM_SCRUB_SAMPLES);
   return {
     albumId,
     coverThumb: typeof obj.coverThumb === 'string' && obj.coverThumb ? obj.coverThumb : undefined,
@@ -52,6 +118,10 @@ const sanitizeRecord = (albumId: string, raw: unknown): PersistedAlbumThumbRecor
             )
           )
         : {},
+    scrubSamples,
+    scrubTotalCount: typeof obj.scrubTotalCount === 'number' && Number.isFinite(obj.scrubTotalCount)
+      ? Math.max(scrubSamples.length, obj.scrubTotalCount)
+      : scrubSamples.length,
     complete: Boolean(obj.complete),
     completeDirSig: typeof obj.completeDirSig === 'string' ? obj.completeDirSig : undefined,
     completeTargetCount: typeof obj.completeTargetCount === 'number' ? obj.completeTargetCount : undefined,
@@ -132,6 +202,45 @@ export const setAlbumPersistedCover = (albumId: string, dataUrl: string): Persis
   return next;
 };
 
+export const setAlbumScrubSamples = (
+  albumId: string,
+  samples: AlbumScrubSample[],
+  totalCount: number
+): PersistedAlbumThumbRecord => {
+  const existing = memoryCache.get(albumId) || createEmptyRecord(albumId);
+  const prevThumbByKey = new Map<string, string>();
+  if (existing.scrubSamples) {
+    for (const ps of existing.scrubSamples) {
+      if (ps.thumbUrl) {
+        prevThumbByKey.set(ps.id, ps.thumbUrl);
+        if (ps.absolutePath) prevThumbByKey.set(`abs:${ps.absolutePath.toLowerCase()}`, ps.thumbUrl);
+        if (ps.relativePath) prevThumbByKey.set(`rel:${ps.relativePath.toLowerCase()}`, ps.thumbUrl);
+        prevThumbByKey.set(`nm:${ps.name}_${ps.size}`, ps.thumbUrl);
+      }
+    }
+  }
+  const capped = downsampleChronologicalItems(samples, MAX_ALBUM_SCRUB_SAMPLES).map((s) => {
+    if (s.thumbUrl) return s;
+    const restored =
+      existing.videoThumbs[s.id] ||
+      prevThumbByKey.get(s.id) ||
+      (s.absolutePath ? prevThumbByKey.get(`abs:${s.absolutePath.toLowerCase()}`) : undefined) ||
+      (s.relativePath ? prevThumbByKey.get(`rel:${s.relativePath.toLowerCase()}`) : undefined) ||
+      prevThumbByKey.get(`nm:${s.name}_${s.size}`);
+    return restored ? { ...s, thumbUrl: restored } : s;
+  });
+
+  const next: PersistedAlbumThumbRecord = {
+    ...existing,
+    scrubSamples: capped,
+    scrubTotalCount: Math.max(capped.length, totalCount),
+    updatedAt: Date.now(),
+  };
+  memoryCache.set(albumId, next);
+  scheduleWrite(albumId, 500);
+  return next;
+};
+
 export const appendAlbumPersistedThumb = (
   albumId: string,
   thumbUrl: string,
@@ -159,6 +268,15 @@ export const appendAlbumPersistedThumb = (
       ? { ...existing.videoThumbs, [options.videoId]: thumbUrl }
       : existing.videoThumbs;
 
+  let nextScrubSamples = existing.scrubSamples;
+  if (options.videoId && existing.scrubSamples && existing.scrubSamples.length > 0) {
+    const matchIdx = existing.scrubSamples.findIndex((s) => s.id === options.videoId);
+    if (matchIdx !== -1 && !existing.scrubSamples[matchIdx].thumbUrl) {
+      nextScrubSamples = existing.scrubSamples.slice();
+      nextScrubSamples[matchIdx] = { ...nextScrubSamples[matchIdx], thumbUrl };
+    }
+  }
+
   // Keep coverThumb populated automatically if none exists yet
   const nextCover = existing.coverThumb || thumbUrl;
 
@@ -168,6 +286,8 @@ export const appendAlbumPersistedThumb = (
     stripThumbs: nextStrip,
     sampledKeys: nextSampled,
     videoThumbs: nextVideoThumbs,
+    scrubSamples: nextScrubSamples,
+    scrubTotalCount: existing.scrubTotalCount,
     complete: existing.complete,
     completeDirSig: existing.completeDirSig,
     completeTargetCount: existing.completeTargetCount,
