@@ -23,6 +23,13 @@ import {
   formatBytes,
 } from "../utils";
 import { isTauriEnvironment } from "../tauriWindowUtils";
+import {
+  isTauriDesktop,
+  SteamDashCacheStats,
+  getSteamDashCacheStats,
+  clearSteamDashCache,
+  setSteamDashCacheLimitGb,
+} from "../platformFs";
 import { ensurePictureModesPersisted } from "../videoAdjustments";
 import {
   VideoPerformanceSettings,
@@ -721,6 +728,13 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     tabLabel: "Drive & Storage Caches",
     title: "Clear Local Storage & Caches",
     keywords: "clear local storage caches indexeddb filmstrips flush erase purge memory",
+  },
+  {
+    id: "st_steam_remux_cache",
+    tabId: "storage",
+    tabLabel: "Drive & Storage Caches",
+    title: "Steam Recordings Remux Cache",
+    keywords: "steam recordings game recording m4s mpd dash ffmpeg remux cache limit cap clear",
   },
   {
     id: "st_reset",
@@ -2101,7 +2115,23 @@ export default function SettingsManager({
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [steamCacheStats, setSteamCacheStats] = useState<SteamDashCacheStats | null>(null);
+  const [steamCacheBusy, setSteamCacheBusy] = useState(false);
+  const [steamCacheCopied, setSteamCacheCopied] = useState(false);
   const importFileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
+    let cancelled = false;
+    void getSteamDashCacheStats()
+      .then((stats) => {
+        if (!cancelled && stats) setSteamCacheStats(stats);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Export Settings Manager Config to TXT
   const handleExportConfig = () => {
@@ -8090,7 +8120,7 @@ export default function SettingsManager({
                         Prioritize Smooth Fullscreen Playback (100% Exclusive)
                       </span>
                       <span className="text-[11px] text-zinc-400 block mt-0.5 leading-snug">
-                        Suspends background thumbnail and adjacent filmstrip decoders during fullscreen playback so GPU decode bandwidth never stutters. The current video&apos;s own filmstrip still loads gently after 3 seconds if displayed.
+                        Suspends off-screen background decoders during fullscreen playback so GPU decode bandwidth never stutters. The current video&apos;s filmstrip loads gently after 3 seconds if displayed, followed slowly by visible gapless scrub bar thumbnails.
                       </span>
                     </div>
                   </label>
@@ -9495,6 +9525,135 @@ export default function SettingsManager({
                   </button>
                 )}
               </div>
+            </div>
+            </SearchableSettingCard>
+
+            {/* Steam Recordings Remux Cache */}
+            <SearchableSettingCard sectionId="st_steam_remux_cache" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("st_steam_remux_cache")} onOpenTab={handleSelectSettingsTab}>
+            <div className="bg-zinc-900 border border-zinc-800 p-5 rounded-2xl space-y-4">
+              <div>
+                <h4 className="text-xs font-bold text-white font-mono uppercase tracking-wider flex items-center gap-1.5">
+                  Steam Recordings Remux Cache
+                  <SettingInfoTooltip
+                    title="Steam Recordings Remux Cache"
+                    description="Manages temporary MP4 files created by FFmpeg when playing Steam Game Recording (.m4s / session.mpd) folders. Clearing this cache never modifies or deletes your original Steam recordings."
+                    defaultValue="4 GB Max"
+                    recommendation="Increase the cap if you frequently replay large background game sessions."
+                  />
+                </h4>
+                <p className="text-[11px] text-zinc-500 mt-1">
+                  On-demand FFmpeg remuxes are cached locally for instant replay and scrubbing. Original Steam recording folders are never modified or deleted.
+                </p>
+              </div>
+
+              {isTauriDesktop() ? (
+                <div className="space-y-3 bg-zinc-950 p-4 rounded-xl border border-zinc-800">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <span className="text-[10px] text-zinc-500 font-mono uppercase block">
+                        Cache Folder
+                      </span>
+                      <span className="text-[11px] text-zinc-300 font-mono break-all block mt-0.5">
+                        {steamCacheStats?.cacheDir || "Loading..."}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!steamCacheStats?.cacheDir}
+                      onClick={() => {
+                        if (!steamCacheStats?.cacheDir) return;
+                        void safeCopyToClipboard(steamCacheStats.cacheDir).then((ok) => {
+                          if (ok) {
+                            setSteamCacheCopied(true);
+                            window.setTimeout(() => setSteamCacheCopied(false), 1800);
+                          }
+                        });
+                      }}
+                      className="shrink-0 inline-flex items-center gap-1.5 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 text-zinc-300 font-mono text-[10px] font-bold px-2.5 py-1.5 rounded-lg border border-zinc-800 cursor-pointer"
+                    >
+                      {steamCacheCopied ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-400" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Copy Path</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-zinc-800/80">
+                    <div className="flex flex-wrap items-center gap-4 text-[11px] font-mono">
+                      <div>
+                        <span className="text-zinc-500 mr-1.5">Used:</span>
+                        <span className="text-zinc-200 font-bold">
+                          {formatBytes(steamCacheStats?.totalBytes ?? 0)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-zinc-500 mr-1.5">Files:</span>
+                        <span className="text-zinc-200 font-bold">
+                          {steamCacheStats?.fileCount ?? 0}
+                        </span>
+                      </div>
+                      <label className="inline-flex items-center gap-1.5 text-zinc-400">
+                        <span className="text-zinc-500">Cap:</span>
+                        <select
+                          value={steamCacheStats?.limitGb ?? 4}
+                          disabled={steamCacheBusy}
+                          onChange={(e) => {
+                            const nextGb = Number(e.target.value);
+                            setSteamCacheBusy(true);
+                            void setSteamDashCacheLimitGb(nextGb)
+                              .then((stats) => {
+                                if (stats) setSteamCacheStats(stats);
+                              })
+                              .catch(() => {})
+                              .finally(() => setSteamCacheBusy(false));
+                          }}
+                          className="bg-zinc-900 text-zinc-200 border border-zinc-700 rounded-md px-2 py-1 text-[10px] font-mono focus:outline-none focus:border-emerald-500"
+                        >
+                          {[1, 2, 4, 8, 16, 32].map((gb) => (
+                            <option key={gb} value={gb}>
+                              {gb} GB
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={steamCacheBusy || (steamCacheStats?.fileCount ?? 0) === 0}
+                      onClick={() => {
+                        setSteamCacheBusy(true);
+                        void clearSteamDashCache()
+                          .then((stats) => {
+                            if (stats) setSteamCacheStats(stats);
+                            showAppToast("Steam Remux Cache cleared.", "success");
+                          })
+                          .catch((err: any) => {
+                            showAppToast(
+                              err?.message || "Failed to clear Steam Remux Cache.",
+                              "error",
+                            );
+                          })
+                          .finally(() => setSteamCacheBusy(false));
+                      }}
+                      className="bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 text-amber-500 hover:text-amber-400 font-mono text-[10px] font-bold px-3 py-1.5 rounded-lg border border-zinc-800 cursor-pointer hover:border-zinc-700 active:scale-95 transition-all"
+                    >
+                      {steamCacheBusy ? "Working..." : "Clear Steam Remux Cache"}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="bg-zinc-950 p-3.5 rounded-xl border border-zinc-800 text-[11px] font-mono text-zinc-500">
+                  Available in the desktop app (uses the bundled FFmpeg sidecar).
+                </div>
+              )}
             </div>
             </SearchableSettingCard>
 

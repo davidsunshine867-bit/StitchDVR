@@ -72,6 +72,7 @@ import {
   PlayerUiStateSnapshot,
   YouTubeChapter,
   SponsorBlockSegment,
+  isSteamDashVideo,
 } from "../types";
 import AlbumDirectoryBrowser from "./AlbumDirectoryBrowser";
 import React, {
@@ -159,6 +160,7 @@ import {
   syncActiveVideoDwell,
   getActiveVideoUpDurationMs,
   getActiveVideoFilmstripDwellRemainingMs,
+  isActiveVideoFilmstripDoneForPlayback,
   pumpVideoThumbQueue,
   syncQueuedVisibleThumbTiers,
   invalidateThumbnailCount,
@@ -287,7 +289,7 @@ import {
   refreshOsPowerThrottlingProbe,
   InterpolationProgressEvent,
 } from "../performanceSettings";
-import { convertNativeFileSrc, isTauriDesktop, openInExplorer } from "../platformFs";
+import { convertNativeFileSrc, isTauriDesktop, openInExplorer, remuxSteamDashSegment } from "../platformFs";
 import { showAppToast } from "../toastUtils";
 import {
   RealFpsTelemetryHud,
@@ -2558,6 +2560,8 @@ export default function UnifiedPlayer({
     };
   }, [activeVideo?.isYouTube, activeVideo?.youtubeVideoId, activeVideo?.youtubeCachedPath, activeVideo?.youtubeCachedResolution, ytCachedResById]);
 
+  const [steamDashRemuxing, setSteamDashRemuxing] = useState(false);
+
   const handleIgnoreMissingFile = () => {
     if (missingFileError?.video && onToggleExclude) {
       onToggleExclude(missingFileError.video);
@@ -2889,6 +2893,21 @@ export default function UnifiedPlayer({
           ? `YouTube playback error (code ${errCode ?? "?"}): ${errMsg}`
           : `Unable to play YouTube stream (media error code ${errCode ?? "?"}). Click Retry Stream or check Diagnostics.`,
       );
+      return;
+    }
+
+    if (isSteamDashVideo(activeVideo)) {
+      const errCode = el?.error?.code ?? null;
+      const errMsg = el?.error?.message || "";
+      setSteamDashRemuxing(false);
+      setMissingFileError({
+        video: activeVideo,
+        message: errMsg
+          ? `Steam Recording failed to play (${errMsg}). The recording folder may have been moved, or older rolling chunks were rotated by Steam.`
+          : `Steam Recording could not be decoded or remuxed${errCode ? ` (media error code ${errCode})` : ""}. Check that the recording folder still exists and that FFmpeg is available.`,
+      });
+      setCodecWarning(false);
+      setStreamHealthWarning(null);
       return;
     }
 
@@ -5879,31 +5898,37 @@ export default function UnifiedPlayer({
 
   const lastImmediateHoverReqRef = useRef<{ id: string; at: number }>({ id: "", at: 0 });
 
-  const ensureBlockThumbnail = useCallback((b: any) => {
-    if (!b) return;
+  const ensureBlockThumbnail = useCallback((b: any, allowDuringPlayback: boolean = false) => {
+    if (!b) return false;
     const currentThumb = getBlockThumbnail(b);
-    if (currentThumb) return;
+    if (currentThumb) return false;
 
     const targetId = b.id || b.originalId;
-    if (!targetId || generatingThumbIdsRef.current.has(targetId) || (b.id && generatingThumbIdsRef.current.has(b.id))) return;
+    if (!targetId || generatingThumbIdsRef.current.has(targetId) || (b.id && generatingThumbIdsRef.current.has(b.id))) return false;
 
     const resolved = resolveVideoFile(b);
     const targetFile = b.file || b.originalVideo?.file || (b.clusterVideos && b.clusterVideos.find((cv: any) => cv?.file)?.file) || resolved?.file;
-    if (!targetFile) return;
+    if (!targetFile) return false;
 
-    // Playback and UI interactions take strict priority over background block thumbnails
-    if ((isPlayingRef.current || scrubStateRef.current !== null) && !isPhoto(targetFile)) {
-      return;
+    // Playback and UI interactions take strict priority over background block thumbnails,
+    // except for the gentle single-block gapless scrub bar trickle once the current video filmstrip is done.
+    if (scrubStateRef.current !== null && !isPhoto(targetFile)) {
+      return false;
+    }
+    if (isPlayingRef.current && !isPhoto(targetFile) && !allowDuringPlayback) {
+      return false;
     }
 
-    // Defer starting queued visible decode while actively moving mouse if configured
-    const idleCfg = getThumbIdleConfig();
-    if (
-      idleCfg.mouseIdleHaltEnabled &&
-      idleCfg.pauseVisibleDuringMouseMove &&
-      isMouseMoving(idleCfg.mouseIdleDelayMs)
-    ) {
-      return;
+    // Defer starting queued visible decode while actively moving mouse if configured (outside gentle playback trickle)
+    if (!allowDuringPlayback) {
+      const idleCfg = getThumbIdleConfig();
+      if (
+        idleCfg.mouseIdleHaltEnabled &&
+        idleCfg.pauseVisibleDuringMouseMove &&
+        isMouseMoving(idleCfg.mouseIdleDelayMs)
+      ) {
+        return false;
+      }
     }
 
     generatingThumbIdsRef.current.add(targetId);
@@ -5953,6 +5978,7 @@ export default function UnifiedPlayer({
         generatingThumbIdsRef.current.delete(targetId);
         if (b.id) generatingThumbIdsRef.current.delete(b.id);
       });
+    return true;
   }, [getBlockThumbnail, resolveVideoFile, queueThumbStateUpdate]);
 
   const requestImmediateHoverThumbnail = useCallback((b: any, offsetSec?: number) => {
@@ -6269,6 +6295,132 @@ export default function UnifiedPlayer({
     scrubBarMode,
     compactScrubSource,
     continuousMap.totalContig,
+  ]);
+
+  // Low-priority gapless scrub bar thumbnail trickle during playback:
+  // Once the current video has been up >= 3s AND its own filmstrip is finished,
+  // slowly populate ONE missing visible gapless scrub bar thumbnail at a time
+  // with generous breathing room so playback never stutters.
+  useEffect(() => {
+    const isGaplessBarShown =
+      isActive &&
+      coreTimelineConstruction &&
+      !isPlayerLocked &&
+      (scrubBarMode === "detailed" || scrubBarMode === "advanced" || compactScrubSource === "gapless") &&
+      continuousMap.totalContig > 0;
+    if (!isPlaying || !isGaplessBarShown) return;
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleNext = (delayMs: number) => {
+      if (cancelled) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(tick, delayMs);
+    };
+
+    const tick = () => {
+      if (cancelled) return;
+      if (!isPlayingRef.current || !isActiveRef.current || isBackgroundProcessingPaused()) {
+        scheduleNext(600);
+        return;
+      }
+      if (
+        scrubStateRef.current !== null ||
+        isWheelScrubbingActiveRef.current ||
+        isUiBusy() ||
+        !isActiveVideoFilmstripDoneForPlayback()
+      ) {
+        scheduleNext(450);
+        return;
+      }
+
+      const blocks = renderableContinuousBlocksRef.current || [];
+      if (blocks.length === 0) {
+        scheduleNext(600);
+        return;
+      }
+
+      // Avoid queuing a backlog while playing: wait until the previous gapless block finishes
+      const hasAnyBlockInFlight = blocks.some((b: any) => {
+        if (!b) return false;
+        const tid = b.id || b.originalId;
+        return Boolean((tid && generatingThumbIdsRef.current.has(tid)) || (b.id && generatingThumbIdsRef.current.has(b.id)));
+      });
+      if (hasAnyBlockInFlight) {
+        scheduleNext(350);
+        return;
+      }
+
+      const curActiveId = activeVideoRef.current?.id;
+      const curActiveOrigId = (activeVideoRef.current as any)?.originalId;
+      let activeBlockIdx = blocks.findIndex(
+        (b: any) =>
+          b &&
+          (b.id === curActiveId ||
+            b.originalId === curActiveId ||
+            (curActiveOrigId && (b.id === curActiveOrigId || b.originalId === curActiveOrigId)))
+      );
+      if (activeBlockIdx < 0) activeBlockIdx = Math.floor(blocks.length / 2);
+
+      // Prefer missing blocks closest to the currently playing clip first
+      let chosen: any = null;
+      let bestDist = Infinity;
+      for (let i = 0; i < blocks.length; i++) {
+        const b = blocks[i];
+        if (!b) continue;
+        const targetId = b.id || b.originalId;
+        if (!targetId) continue;
+        if (getBlockThumbnail(b)) continue;
+        if (generatingThumbIdsRef.current.has(targetId) || (b.id && generatingThumbIdsRef.current.has(b.id))) continue;
+        const resolved = resolveVideoFile(b);
+        const f = b.file || b.originalVideo?.file || (b.clusterVideos && b.clusterVideos.find((cv: any) => cv?.file)?.file) || resolved?.file;
+        if (!f) continue;
+        const dist = Math.abs(i - activeBlockIdx);
+        if (dist < bestDist) {
+          bestDist = dist;
+          chosen = b;
+        }
+      }
+
+      const rawPrio = safeLocalStorage.getItem("stitch_dvr_playback_priority");
+      const isExclusive = rawPrio === "ultra" || isFullscreenPriorityRef.current;
+      const paceMs = isExclusive ? 950 : 650;
+
+      if (chosen) {
+        ensureBlockThumbnail(chosen, true);
+        scheduleNext(paceMs);
+      } else {
+        // Re-check occasionally in case the user pans/zooms or a new block becomes visible
+        scheduleNext(1500);
+      }
+    };
+
+    const handleFilmstripDone = () => {
+      scheduleNext(350);
+    };
+
+    window.addEventListener("filmstrip-generated", handleFilmstripDone as EventListener);
+    scheduleNext(450);
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      window.removeEventListener("filmstrip-generated", handleFilmstripDone as EventListener);
+    };
+  }, [
+    isPlaying,
+    isActive,
+    coreTimelineConstruction,
+    isPlayerLocked,
+    scrubBarMode,
+    compactScrubSource,
+    continuousMap.totalContig,
+    activeVideo?.id,
+    activeFilmstrip,
+    getBlockThumbnail,
+    resolveVideoFile,
+    ensureBlockThumbnail,
   ]);
 
   const navigationTargets = useMemo(() => {
@@ -9551,6 +9703,13 @@ export default function UnifiedPlayer({
               if (activeVideo.isYouTube && !activeVideo.youtubeCachedPath) {
                 return;
               }
+              if (
+                isSteamDashVideo(activeVideo) &&
+                !activeVideo.steamDashCachedPath &&
+                !(activeVideo.file as any)?.__steamDashCachedPath
+              ) {
+                return;
+              }
               probeVideoStreamInfo(probeFile)
                 .then((probe) => {
                   if (currentVideoIdRef.current !== probeVidId) return;
@@ -9608,8 +9767,8 @@ export default function UnifiedPlayer({
             } else {
               const newUrl = createPlayableMediaUrl(activeVideo.file);
               if (!newUrl) {
-                if (activeVideo.isYouTube) {
-                  // Clear any previous clip's stale/errored <video> source so it cannot trigger false err=4 skips while resolving
+                if (activeVideo.isYouTube || isSteamDashVideo(activeVideo)) {
+                  // Clear any previous clip's stale/errored <video> source so it cannot trigger false err=4 skips while resolving/remuxing
                   for (const staleEl of [el1, el2]) {
                     if (staleEl && (staleEl.dataset.videoId !== activeVideo.id || staleEl.error)) {
                       staleEl.pause();
@@ -9619,7 +9778,9 @@ export default function UnifiedPlayer({
                       staleEl.load();
                     }
                   }
-                  setExtractedAudioUrl(null);
+                  if (activeVideo.isYouTube) {
+                    setExtractedAudioUrl(null);
+                  }
                   setMissingFileError(null);
                   return;
                 }
@@ -9936,6 +10097,111 @@ export default function UnifiedPlayer({
     activeVideo?.youtubeCachedPath,
     ytRetryNonce,
     subtitleSettings.preferredLanguage,
+  ]);
+
+  // Lazy on-demand FFmpeg remux for Steam Game Recording (MPEG-DASH .m4s / session.mpd) bundles
+  useEffect(() => {
+    if (!isActive || !activeVideo || !isSteamDashVideo(activeVideo)) {
+      setSteamDashRemuxing(false);
+      return;
+    }
+
+    const targetVideo = activeVideo;
+    const cachedPath =
+      targetVideo.steamDashCachedPath ||
+      ((targetVideo.file as any)?.__steamDashCachedPath as string | undefined);
+    if (cachedPath) {
+      setSteamDashRemuxing(false);
+      return;
+    }
+
+    const folderPath =
+      targetVideo.steamDashFolderPath ||
+      ((targetVideo.file as any)?.__steamDashFolderPath as string | undefined) ||
+      ((targetVideo.file as any)?.__tauriPath as string | undefined);
+
+    if (!folderPath || !isTauriDesktop()) {
+      setSteamDashRemuxing(false);
+      setMissingFileError({
+        video: targetVideo,
+        message: "Steam Game Recordings require the desktop app (FFmpeg sidecar) to remux MPEG-DASH chunks for playback.",
+      });
+      return;
+    }
+
+    let cancelled = false;
+    setMissingFileError(null);
+    setSteamDashRemuxing(true);
+
+    void remuxSteamDashSegment({ folderPath, fullSession: true })
+      .then((res) => {
+        if (cancelled || currentVideoIdRef.current !== targetVideo.id) return;
+        setSteamDashRemuxing(false);
+        if (!res?.cachedPath) {
+          setMissingFileError({
+            video: targetVideo,
+            message: "FFmpeg did not produce a playable MP4 from this Steam Recording folder.",
+          });
+          return;
+        }
+
+        targetVideo.steamDashCachedPath = res.cachedPath;
+        (targetVideo.file as any).__steamDashCachedPath = res.cachedPath;
+        if (res.durationSec > 0 && (!targetVideo.refined || Math.abs((targetVideo.duration || 0) - res.durationSec) > 1)) {
+          targetVideo.duration = res.durationSec;
+          targetVideo.refined = true;
+          window.dispatchEvent(
+            new CustomEvent("duration-refined", {
+              detail: { id: targetVideo.id, duration: res.durationSec, video: targetVideo },
+            }),
+          );
+        }
+
+        const playableUrl = convertNativeFileSrc(res.cachedPath);
+        const activeEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
+        if (activeEl) {
+          setMissingFileError(null);
+          activeEl.dataset.videoId = targetVideo.id;
+          delete activeEl.dataset.corsFallback;
+          applyMediaCorsForUrl(activeEl, playableUrl);
+          activeEl.preload = "auto";
+          activeEl.src = playableUrl;
+          activeEl.volume = volumeRef.current;
+          activeEl.muted = volumeRef.current === 0;
+          activeEl.playbackRate = playbackRateRef.current;
+          activeEl.load();
+          if (isPlayingRef.current) {
+            activeEl.addEventListener(
+              "canplay",
+              () => {
+                if (!cancelled && isPlayingRef.current && currentVideoIdRef.current === targetVideo.id) {
+                  activeEl.play().catch(() => {});
+                }
+              },
+              { once: true },
+            );
+          }
+        }
+      })
+      .catch((err: any) => {
+        if (cancelled || currentVideoIdRef.current !== targetVideo.id) return;
+        setSteamDashRemuxing(false);
+        setMissingFileError({
+          video: targetVideo,
+          message:
+            err?.message ||
+            "Unable to remux this Steam Recording. The folder may have been moved or older background chunks may have been rotated by Steam.",
+        });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isActive,
+    activeVideo?.id,
+    activeVideo?.steamDashFolderPath,
+    activeVideo?.steamDashCachedPath,
   ]);
 
   // YouTube Watch Progress Auto-Save + SponsorBlock Auto-Skip Loop
@@ -14958,6 +15224,14 @@ export default function UnifiedPlayer({
               className="hidden"
             />
 
+            {/* Subtle non-blocking status badge while FFmpeg remuxes a Steam Recording */}
+            {steamDashRemuxing && !missingFileError && (
+              <div className="absolute top-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3.5 py-2 rounded-xl bg-zinc-950/90 border border-emerald-500/35 text-emerald-200 text-xs font-mono shadow-lg pointer-events-none">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+                <span>Remuxing Steam Recording via FFmpeg...</span>
+              </div>
+            )}
+
             {/* Missing or Renamed File Not Found Error Overlay */}
             {missingFileError && (
               <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-zinc-950/90 z-30 select-none animate-fadeIn pointer-events-auto">
@@ -14965,7 +15239,9 @@ export default function UnifiedPlayer({
                   <FileQuestion className="w-8 h-8" />
                 </div>
                 <h3 className="text-white text-lg font-semibold mb-1">
-                  File Not Found or Renamed
+                  {isSteamDashVideo(missingFileError.video)
+                    ? "Steam Recording Unavailable"
+                    : "File Not Found or Renamed"}
                 </h3>
                 <p className="text-amber-200/90 text-xs font-mono mb-2 max-w-md bg-zinc-900/90 px-3 py-1.5 rounded-lg border border-zinc-800 break-all">
                   {missingFileError.video.name}

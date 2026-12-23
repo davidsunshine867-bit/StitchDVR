@@ -11,7 +11,7 @@ import {
   Dices, ArrowUpDown, Eye, Film, Youtube, Link2, Pause, Database
 } from 'lucide-react';
 import { VideoFile, Album, AlbumScanStats, Flag, AlbumGroup, isYouTubeAlbum, YouTubeAlbum, YouTubeVideoItem, YouTubeWatchFilter } from '../types';
-import { isPhoto, createPlayableMediaUrl, doesMediaMatchAlbumEntry, formatBytes, formatDuration, safeLocalStorage, safePrompt, safeConfirm, safeAlert, getMobileFiles, saveMobileFiles, getMediaRotations, setMediaRotation, ThumbnailPrioritization, generateConfigExportFilename, exportMediaDatabaseLines, importMediaDatabaseEntry, generateThumb, isThumbDecoderBusy } from '../utils';
+import { isPhoto, isSteamDashFragmentName, createPlayableMediaUrl, doesMediaMatchAlbumEntry, formatBytes, formatDuration, safeLocalStorage, safePrompt, safeConfirm, safeAlert, getMobileFiles, saveMobileFiles, getMediaRotations, setMediaRotation, ThumbnailPrioritization, generateConfigExportFilename, exportMediaDatabaseLines, importMediaDatabaseEntry, generateThumb, isThumbDecoderBusy } from '../utils';
 import { ensurePictureModesPersisted } from '../videoAdjustments';
 import { useAppVersion } from '../config/version';
 import { SystemDriveInfo, isTauriDesktop, scanPathMediaSummary, scanNativePaths, createNativeFileProxy } from '../platformFs';
@@ -1304,8 +1304,10 @@ export default function AlbumManager({
 
         for (let i = 0; i < nativeEntries.length; i++) {
           const entry = nativeEntries[i];
+          if (isSteamDashFragmentName(entry.name)) continue;
+          const isSteamDash = entry.entryType === 'steam_dash' || Boolean(entry.steamDashFolder);
           const f = createNativeFileProxy(entry);
-          const isPic = isPhoto(f);
+          const isPic = !isSteamDash && isPhoto(f);
           if (isPic) totalPhotos++;
           else totalVideos++;
           totalBytes += entry.size || 0;
@@ -1319,6 +1321,9 @@ export default function AlbumManager({
           if (slash > 0) folderSet.add(normPath.slice(0, slash));
 
           if ((isPic && includePhotos) || (!isPic && includeVideos) || (!includePhotos && !includeVideos)) {
+            const steamDur = isSteamDash && entry.steamDashDurationSec && entry.steamDashDurationSec > 0
+              ? entry.steamDashDurationSec
+              : 10;
             builtVideos.push({
               id: `bg_${album.id}_${i}_${entry.size}_${ts}`,
               file: f,
@@ -1326,8 +1331,23 @@ export default function AlbumManager({
               size: entry.size || 0,
               startTime: ts || Date.now(),
               lastModified: ts || Date.now(),
-              duration: isPic ? 3 : 10,
+              duration: isPic ? 3 : steamDur,
               relativePath: entry.relativePath || entry.path,
+              ...(isSteamDash
+                ? {
+                    type: 'steam_dash' as const,
+                    refined: steamDur > 0,
+                    steamDashFolderPath: entry.steamDashFolder || entry.path,
+                    steamDashDurationSec: entry.steamDashDurationSec,
+                    steamDashMinChunk: entry.steamDashMinChunk,
+                    steamDashMaxChunk: entry.steamDashMaxChunk,
+                    steamDashChunkCount: entry.steamDashChunkCount,
+                    steamDashHasAudio: entry.steamDashHasAudio,
+                    steamDashAppId: entry.steamDashAppId,
+                    steamDashKind: entry.steamDashKind,
+                    steamDashNominalSegSec: entry.steamDashNominalSegSec,
+                  }
+                : {}),
             });
           }
         }
