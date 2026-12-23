@@ -1,0 +1,538 @@
+================================================================================
+ STITCH DVR - ADVANCED PERFORMANCE, CLICK LATENCY & PLAYBACK TRACE
+ Generated At : 2026-12-22T23:51:05.032Z (12/22/2026, 4:51:05 PM)
+ App Version  : V1.0.72
+ Log Buffer   : 16 Events captured (9.5 KB / 1.00 MB max)
+ Auto-Stopped : NO (Actively recording)
+ User Agent   : Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0
+================================================================================
+
+--------------------------------------------------------------------------------
+ 1. ACTIVE PLAYER CONTEXT, MEMORY & CACHE TELEMETRY
+--------------------------------------------------------------------------------
+Active Album Name        : None (Loose Files / Unloaded)
+Total Media Items        : 0
+Active Time Range        : Unrestricted Full Timeline
+Current Playhead Time    : 12/22/2026, 4:39:46 PM (1797982786594)
+Active Playing Video ID  : None
+Active Search Query      : ""
+
+### LIVE RUNTIME, MEMORY, DOM & CACHE SNAPSHOT:
+- Current View Mode: settings
+- Active Album: None (Unloaded)
+- Loaded Videos (in active state): 0 (All Album Scope: 0)
+- Retained Album LRU Cache: 0 album(s), 0 retained VideoFile objects
+- Background Engine Paused: NO | Scanning Dirs: NO | Refiner Running: NO
+- Input / Activity State: isPlaying=false, isScrubbing=false, isUiBusy=true, isMouseMoving=true (idleWait=426ms)
+- Window / Visibility State: visibilityState=visible, hidden=false, hasFocus=true, domFullscreen=false, appFullscreen=false, fullscreenPriorityActive=false, scrubBarMode=detailed
+- Caches: thumbnailCache=0 (valid=0), filmstripCache=0 (valid=0), stageMap=0, metadataCache=35000
+- Queues & Workers: videoThumbQueue=0 (active=0), photoThumbQueue=0 (active=0), filmstripQueue=0 (active=0)
+- Prioritization Tracking: visibleVideos=0, userPriorityIds=13, activeVideoId=None
+- DOM Footprint: 752 total nodes | <video>=0 | <img>=0 | <canvas>=0
+- JS Heap Memory: 34.9 MB used / 43.9 MB allocated (limit 4192 MB)
+
+### LIQUIDFLOW MOTION ENGINE & RIFE EXPORT STATE:
+- Environment: Windows Desktop (.exe / WebView2) | HW Accel: HARDWARE (Hardware Accelerated (WebGL2 · NVIDIA GeForce / RTX)) | Native FS Bypass: neutral
+- WebView2 Compositor Preset: configured=win10-auto, persisted=none, effective=native-dcomp, winBuild=19045
+- WebView2 GPU Flags: --ignore-gpu-blocklist --use-angle=d3d11 --enable-gpu-rasterization --enable-features=D3D11VideoDecoder,PlatformHEVCDecoderSupport,CanvasOopRasterization --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess
+- GPU Adapter: NVIDIA GeForce RTX 3090 (ANGLE (NVIDIA, NVIDIA GeForce RTX 3090 (0x00002204) Direct3D11 vs_5_0 ps_5_0, D3D11))
+- LiquidFlow Enabled: NO | Method: Fast Optical Flow | Target: 144 FPS (144 Hz) | Display Hz: 144 Hz | GPU Index: 0
+- Playback Synthesis: Idle
+- RIFE Video Export Status: None
+- Real FPS Telemetry Overlay: Hidden
+
+### BOOKMARKS SYSTEM STATE:
+- Total Bookmarks: 2 (Drives=0, Folders=2, Videos=0, Photos=0)
+- Categories Defined: 7 | Cached Offline/Unavailable Paths: 0
+- Distribution by Category: General=1, Resident Alien=1
+
+### YOUTUBE SIDECAR, RESOLVER & PROXY DIAGNOSTICS:
+- Settings: defaultMaxResolution=2160p, defaultCacheResolution=2160p, preferCachedLocal=true, autoPrefetchNext=true, sponsorBlockEnabled=true
+- yt-dlp Binary: available=true, version=2026.12.12, path=C:\Users\david\AppData\Local\stitchdvr\yt-dlp.exe
+- Local HTTP Range Proxy: port=53550, activeTargets=0, totalProxyRequests=0, cacheDir=C:\Users\david\AppData\Local\com.ds867.stitchdvr\youtube_cache
+- Backend Stream & Proxy Trace: (No YouTube resolve/proxy events recorded in backend yet)
+
+### RECENT INTERACTION LATENCY BENCHMARKS (Click -> Paint, latest 13):
+  [1] [16:51:05.023] button ("Save diagnostics text file to disk") @ settings => paint=5.8ms (rAF=2.4ms, longTasks=0/0ms)
+  [2] [16:51:04.967] button ("Save diagnostics text file to disk") @ settings => paint=16.4ms (rAF=4.8ms, longTasks=0/0ms)
+  [3] [16:51:03.840] button ("System Diagnostics & Error Logs") @ settings => paint=44.7ms (rAF=35.3ms, longTasks=0/0ms)
+  [4] [16:51:03.777] button ("System Diagnostics & Error Logs") @ settings => paint=7.9ms (rAF=3.9ms, longTasks=0/0ms)
+  [5] [16:51:02.318] button ("Settings") @ albums -> settings => paint=40.1ms (rAF=36ms, longTasks=0/0ms)
+       -> +1ms [UI] Switched view -> settings (from albums)
+  [6] [16:51:02.247] button ("Settings") @ albums => paint=9.9ms (rAF=3ms, longTasks=0/0ms)
+  [7] [16:45:43.116] div ("Technology - DavidSunshine867 YOUTUBE Stitch Hid") @ albums => paint=12.1ms (rAF=2.3ms, longTasks=0/0ms)
+  [8] [16:45:41.191] div ("Technology - DavidSunshine867 YOUTUBE Stitch Hid") @ albums => paint=14ms (rAF=4.1ms, longTasks=0/0ms)
+  [9] [16:45:37.225] button ("Albums") @ settings -> albums => paint=102.4ms (rAF=82.9ms, longTasks=1/81ms)
+       -> +1ms [UI] Switched view -> albums (from settings)
+       -> +100ms [LONGTASK] Main-thread LongTask (unknown:main) [81ms]
+  [10] [16:45:37.164] button ("Albums") @ settings => paint=9.5ms (rAF=2.3ms, longTasks=0/0ms)
+  [11] [16:45:36.096] window/non-element @ settings => paint=7ms (rAF=4ms, longTasks=0/0ms)
+  [12] [16:45:36.018] window/non-element @ settings => paint=8.9ms (rAF=2.3ms, longTasks=0/0ms)
+  [13] [16:45:35.075] button ("Clear all logged events") @ settings => paint=15ms (rAF=7.9ms, longTasks=0/0ms)
+
+### RECENT MAIN-THREAD LONG TASKS (>=20ms, latest 3):
+  [1] [16:51:04.957] 72ms (unknown:main)
+  [2] [16:51:04.736] 72ms (unknown:main)
+  [3] [16:45:37.325] 81ms (unknown:main)
+
+--------------------------------------------------------------------------------
+ 2. CHRONOLOGICAL HIGH-RESOLUTION EVENT LOG (16 events)
+--------------------------------------------------------------------------------
+[00001] [16:45:35.089] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Clear all logged events") in [settings] took 15ms (rAF=7.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Clear all logged events\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.8,
+           "nextFrame": 7.9,
+           "paintComplete": 15,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 648,
+           "nodesAfter": 630,
+           "diff": -18,
+           "videosAfter": 0,
+           "imgsAfter": 0,
+           "heapUsedMB": 38.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 0
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00002] [16:45:36.027] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [settings] took 8.9ms (rAF=2.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.2,
+           "nextFrame": 2.3,
+           "paintComplete": 8.9,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 632,
+           "nodesAfter": 632,
+           "diff": 0,
+           "videosAfter": 0,
+           "imgsAfter": 0,
+           "heapUsedMB": 30.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 0
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00003] [16:45:36.104] [INFO   ] [UI        ] [CLICK -> PAINT] window/non-element in [settings] took 7ms (rAF=4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "window/non-element",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.3,
+           "nextFrame": 4,
+           "paintComplete": 7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 640,
+           "nodesAfter": 501,
+           "diff": -139,
+           "videosAfter": 0,
+           "imgsAfter": 0,
+           "heapUsedMB": 30.7
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 0
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00004] [16:45:37.173] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Albums") in [settings] took 9.5ms (rAF=2.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Albums\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 0.4,
+           "nextFrame": 2.3,
+           "paintComplete": 9.5,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 501,
+           "nodesAfter": 501,
+           "diff": 0,
+           "videosAfter": 0,
+           "imgsAfter": 0,
+           "heapUsedMB": 31.3
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 0
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00005] [16:45:37.325] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 81ms (unknown:main)
+       DATA: {
+         "durationMs": 81,
+         "startTime": 350837,
+         "attribution": "unknown:main"
+       }
+[00006] [16:45:37.327] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Albums") in [settings -> albums] took 102.4ms (rAF=82.9ms, inBetween=2, longTasks=1/81ms)
+       DATA: {
+         "target": "button (\"Albums\")",
+         "view": "settings -> albums",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 82.9,
+           "paintComplete": 102.4,
+           "longTasksTotal": 81
+         },
+         "domDelta": {
+           "nodesBefore": 501,
+           "nodesAfter": 2930,
+           "diff": 2429,
+           "videosAfter": 0,
+           "imgsAfter": 12,
+           "heapUsedMB": 33.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 0
+         },
+         "processesInBetween": [
+           "+1ms [UI] Switched view -> albums (from settings)",
+           "+100ms [LONGTASK] Main-thread LongTask (unknown:main) [81ms]"
+         ],
+         "longTasksInWindow": [
+           "81ms (unknown:main)"
+         ]
+       }
+[00007] [16:45:41.204] [INFO   ] [UI        ] [CLICK -> PAINT] div ("Technology - DavidSunshine867 YOUTUBE Stitch Hid") in [albums] took 14ms (rAF=4.1ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div (\"Technology - DavidSunshine867 YOUTUBE Stitch Hid\")",
+         "view": "albums",
+         "timingsMs": {
+           "microtask": 1.3,
+           "nextFrame": 4.1,
+           "paintComplete": 14,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2930,
+           "nodesAfter": 2930,
+           "diff": 0,
+           "videosAfter": 0,
+           "imgsAfter": 12,
+           "heapUsedMB": 38
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 0
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00008] [16:45:43.128] [INFO   ] [UI        ] [CLICK -> PAINT] div ("Technology - DavidSunshine867 YOUTUBE Stitch Hid") in [albums] took 12.1ms (rAF=2.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "div (\"Technology - DavidSunshine867 YOUTUBE Stitch Hid\")",
+         "view": "albums",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 2.3,
+           "paintComplete": 12.1,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2930,
+           "nodesAfter": 2930,
+           "diff": 0,
+           "videosAfter": 0,
+           "imgsAfter": 12,
+           "heapUsedMB": 34.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 0
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00009] [16:51:02.256] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Settings") in [albums] took 9.9ms (rAF=3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Settings\")",
+         "view": "albums",
+         "timingsMs": {
+           "microtask": 0.7,
+           "nextFrame": 3,
+           "paintComplete": 9.9,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2930,
+           "nodesAfter": 2930,
+           "diff": 0,
+           "videosAfter": 0,
+           "imgsAfter": 12,
+           "heapUsedMB": 32.4
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 0
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00010] [16:51:02.358] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Settings") in [albums -> settings] took 40.1ms (rAF=36ms, inBetween=1, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Settings\")",
+         "view": "albums -> settings",
+         "timingsMs": {
+           "microtask": 0.6,
+           "nextFrame": 36,
+           "paintComplete": 40.1,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 2930,
+           "nodesAfter": 501,
+           "diff": -2429,
+           "videosAfter": 0,
+           "imgsAfter": 0,
+           "heapUsedMB": 32.5
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 0
+         },
+         "processesInBetween": [
+           "+1ms [UI] Switched view -> settings (from albums)"
+         ],
+         "longTasksInWindow": []
+       }
+[00011] [16:51:03.785] [INFO   ] [UI        ] [CLICK -> PAINT] button ("System Diagnostics & Error Logs") in [settings] took 7.9ms (rAF=3.9ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"System Diagnostics & Error Logs\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 1.3,
+           "nextFrame": 3.9,
+           "paintComplete": 7.9,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 501,
+           "nodesAfter": 501,
+           "diff": 0,
+           "videosAfter": 0,
+           "imgsAfter": 0,
+           "heapUsedMB": 34
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 0
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00012] [16:51:03.884] [INFO   ] [UI        ] [CLICK -> PAINT] button ("System Diagnostics & Error Logs") in [settings] took 44.7ms (rAF=35.3ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"System Diagnostics & Error Logs\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 1.3,
+           "nextFrame": 35.3,
+           "paintComplete": 44.7,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 501,
+           "nodesAfter": 712,
+           "diff": 211,
+           "videosAfter": 0,
+           "imgsAfter": 0,
+           "heapUsedMB": 34
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 0
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00013] [16:51:04.736] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 72ms (unknown:main)
+       DATA: {
+         "durationMs": 72,
+         "startTime": 678276,
+         "attribution": "unknown:main"
+       }
+[00014] [16:51:04.957] [INFO   ] [PERF      ] [LONGTASK] Main thread blocked for 72ms (unknown:main)
+       DATA: {
+         "durationMs": 72,
+         "startTime": 678458,
+         "attribution": "unknown:main"
+       }
+[00015] [16:51:04.982] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Save diagnostics text file to disk") in [settings] took 16.4ms (rAF=4.8ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Save diagnostics text file to disk\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 1.4,
+           "nextFrame": 4.8,
+           "paintComplete": 16.4,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 728,
+           "nodesAfter": 736,
+           "diff": 8,
+           "videosAfter": 0,
+           "imgsAfter": 0,
+           "heapUsedMB": 34.8
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 0
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+[00016] [16:51:05.028] [INFO   ] [UI        ] [CLICK -> PAINT] button ("Save diagnostics text file to disk") in [settings] took 5.8ms (rAF=2.4ms, inBetween=0, longTasks=0/0ms)
+       DATA: {
+         "target": "button (\"Save diagnostics text file to disk\")",
+         "view": "settings",
+         "timingsMs": {
+           "microtask": 1.6,
+           "nextFrame": 2.4,
+           "paintComplete": 5.8,
+           "longTasksTotal": 0
+         },
+         "domDelta": {
+           "nodesBefore": 744,
+           "nodesAfter": 744,
+           "diff": 0,
+           "videosAfter": 0,
+           "imgsAfter": 0,
+           "heapUsedMB": 34.9
+         },
+         "queuesAfter": {
+           "videoThumbQueue": 0,
+           "photoThumbQueue": 0,
+           "filmstripQueue": 0,
+           "activeDecoders": 0,
+           "paused": false
+         },
+         "cachesDelta": {
+           "thumbs": "0 -> 0",
+           "filmstrips": "0 -> 0",
+           "albumCacheItems": 0
+         },
+         "processesInBetween": [],
+         "longTasksInWindow": []
+       }
+
+================================================================================
+ END OF ADVANCED DIAGNOSTIC TRACE
+================================================================================

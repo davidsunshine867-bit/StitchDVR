@@ -414,6 +414,9 @@ let lastMouseMoveAt = 0;
 let lastMouseClientX = -1;
 let lastMouseClientY = -1;
 let activeVideoFilmstripHoldUntil = 0;
+export const ACTIVE_VIDEO_FILMSTRIP_PLAYING_DWELL_MS = 3000;
+let activeVideoDwellId: string | null = null;
+let activeVideoShownAt = 0;
 let mouseIdleDispatchTimer: ReturnType<typeof setTimeout> | null = null;
 let uiListenersInstalled = false;
 
@@ -515,6 +518,31 @@ export const getActiveVideoFilmstripHoldRemainingMs = (): number => {
 
 export const isActiveVideoFilmstripHeldOff = (): boolean => {
   return performance.now() < activeVideoFilmstripHoldUntil;
+};
+
+export const syncActiveVideoDwell = (videoId?: string | null) => {
+  const nextId = videoId || null;
+  if (nextId !== activeVideoDwellId) {
+    activeVideoDwellId = nextId;
+    activeVideoShownAt = nextId ? performance.now() : 0;
+  }
+};
+
+export const getActiveVideoUpDurationMs = (): number => {
+  if (!activeVideoDwellId || activeVideoShownAt <= 0) return 0;
+  return Math.max(0, performance.now() - activeVideoShownAt);
+};
+
+export const getActiveVideoFilmstripDwellRemainingMs = (): number => {
+  return Math.max(0, ACTIVE_VIDEO_FILMSTRIP_PLAYING_DWELL_MS - getActiveVideoUpDurationMs());
+};
+
+export const isCurrentVideoFilmstripPlayingPriorityReady = (): boolean => {
+  if (isBackgroundProcessingPaused()) return false;
+  if (ThumbnailPrioritization.activeFilmstripVisible === false) return false;
+  if (!ThumbnailPrioritization.activeVideo?.file) return false;
+  if (ThumbnailPrioritization.isScrubbing || isActiveVideoFilmstripHeldOff()) return false;
+  return getActiveVideoUpDurationMs() >= ACTIVE_VIDEO_FILMSTRIP_PLAYING_DWELL_MS;
 };
 
 export const notifyPlaybackTransition = (settleMs: number = 650) => {
@@ -2016,9 +2044,38 @@ export const processFilmstripQueue = async () => {
     return;
   }
 
-  // Enforce Ultra (100%) or Fullscreen Exclusive playback priority: pause ALL background filmstrip decoders while playing
-  if (isPlaying && (playbackPriority === "ultra" || ThumbnailPrioritization.isFullscreenPriorityActive)) {
-    scheduleFilmstripQueueRetry(400);
+  // Check if the currently visible active video still needs its filmstrip (Priority 2)
+  const activeFile = ThumbnailPrioritization.activeVideo?.file;
+  const activeFileKey = activeFile ? getFileDedupeKey(activeFile) : '';
+  const activePlayingDwellReady = !isPlaying || getActiveVideoUpDurationMs() >= ACTIVE_VIDEO_FILMSTRIP_PLAYING_DWELL_MS;
+  const canRunActiveFilmstrip =
+    ThumbnailPrioritization.activeFilmstripVisible !== false &&
+    Boolean(activeFile) &&
+    !isActiveVideoFilmstripHeldOff() &&
+    activePlayingDwellReady;
+
+  const isMatchesActiveItem = (item: FilmstripQueueItem) =>
+    Boolean(activeFile) && (item.file === activeFile || item.fileKey === activeFileKey);
+
+  const hasActiveVideoQueued =
+    ThumbnailPrioritization.activeFilmstripVisible !== false &&
+    Boolean(activeFile) &&
+    filmstripQueue.some((item) => isMatchesActiveItem(item));
+
+  const hasActiveVideoWaiting = canRunActiveFilmstrip &&
+    filmstripQueue.some((item) => isMatchesActiveItem(item));
+
+  const isExclusivePlaybackPriority =
+    isPlaying && (playbackPriority === "ultra" || ThumbnailPrioritization.isFullscreenPriorityActive);
+
+  // Enforce Ultra (100%) or Fullscreen Exclusive playback priority for all background/non-active filmstrips,
+  // while still allowing the CURRENT video's own filmstrip smoothly once it has been up for >= 3 seconds.
+  if (isExclusivePlaybackPriority && !hasActiveVideoWaiting) {
+    if (hasActiveVideoQueued && !activePlayingDwellReady) {
+      scheduleFilmstripQueueRetry(Math.max(120, getActiveVideoFilmstripDwellRemainingMs() + 30));
+    } else {
+      scheduleFilmstripQueueRetry(400);
+    }
     return;
   }
 
@@ -2028,23 +2085,13 @@ export const processFilmstripQueue = async () => {
     return;
   }
 
-  // Check if the currently visible active video still needs its filmstrip (Priority 2)
-  const activeFile = ThumbnailPrioritization.activeVideo?.file;
-  const activeFileKey = activeFile ? getFileDedupeKey(activeFile) : '';
-  const canRunActiveFilmstrip =
-    ThumbnailPrioritization.activeFilmstripVisible !== false &&
-    Boolean(activeFile) &&
-    !isActiveVideoFilmstripHeldOff();
-
-  const isMatchesActiveItem = (item: FilmstripQueueItem) =>
-    Boolean(activeFile) && (item.file === activeFile || item.fileKey === activeFileKey);
-
-  const hasActiveVideoWaiting = canRunActiveFilmstrip &&
-    filmstripQueue.some((item) => isMatchesActiveItem(item));
-
   // Stop non-active/adjacent filmstrips whenever user moves mouse (< 500ms idle), hovers, plays, or holds off
   if (!hasActiveVideoWaiting && shouldPauseNonActiveFilmstrips()) {
-    scheduleFilmstripQueueRetry(getNonActiveFilmstripWaitMs());
+    if (isPlaying && hasActiveVideoQueued && !activePlayingDwellReady) {
+      scheduleFilmstripQueueRetry(Math.max(120, getActiveVideoFilmstripDwellRemainingMs() + 30));
+    } else {
+      scheduleFilmstripQueueRetry(getNonActiveFilmstripWaitMs());
+    }
     return;
   }
 
@@ -2055,7 +2102,7 @@ export const processFilmstripQueue = async () => {
   }
 
   // Give active <video> playback a short startup/seek grace window so playback itself never stutters
-  if (isPlaying && isPlaybackSettling()) {
+  if (isPlaying && !hasActiveVideoWaiting && isPlaybackSettling()) {
     scheduleFilmstripQueueRetry(160);
     return;
   }
@@ -2070,10 +2117,6 @@ export const processFilmstripQueue = async () => {
       const curPrio = rawP && rawP !== "default" ? rawP : "high";
 
       if (isBackgroundProcessingPaused()) {
-        scheduleFilmstripQueueRetry(400);
-        break;
-      }
-      if (playingNow && (curPrio === "ultra" || ThumbnailPrioritization.isFullscreenPriorityActive)) {
         scheduleFilmstripQueueRetry(400);
         break;
       }
@@ -2097,12 +2140,20 @@ export const processFilmstripQueue = async () => {
       const nextCandidate = filmstripQueue[0];
       if (!nextCandidate) break;
       const nextIsActive = activeBarVisible && activeVidFile ? (nextCandidate.file === activeVidFile || nextCandidate.fileKey === activeVidFileKey) : false;
+      const exclusiveNow = playingNow && (curPrio === "ultra" || ThumbnailPrioritization.isFullscreenPriorityActive);
 
       if (nextIsActive) {
         if (isActiveVideoFilmstripHeldOff()) {
           scheduleFilmstripQueueRetry(Math.max(100, getActiveVideoFilmstripHoldRemainingMs() + 15));
           break;
         }
+        if (playingNow && getActiveVideoUpDurationMs() < ACTIVE_VIDEO_FILMSTRIP_PLAYING_DWELL_MS) {
+          scheduleFilmstripQueueRetry(Math.max(120, getActiveVideoFilmstripDwellRemainingMs() + 30));
+          break;
+        }
+      } else if (exclusiveNow) {
+        scheduleFilmstripQueueRetry(400);
+        break;
       } else if (shouldPauseNonActiveFilmstrips()) {
         scheduleFilmstripQueueRetry(getNonActiveFilmstripWaitMs());
         break;
@@ -2149,8 +2200,20 @@ export const processFilmstripQueue = async () => {
     activeFilmstripWorkers--;
     const rawP = safeLocalStorage.getItem("stitch_dvr_playback_priority");
     const curPrio = rawP && rawP !== "default" ? rawP : "high";
-    if (filmstripQueue.length > 0 && !(ThumbnailPrioritization.isPlaying && (curPrio === "ultra" || ThumbnailPrioritization.isFullscreenPriorityActive)) && !isBackgroundProcessingPaused()) {
-      scheduleFilmstripQueueRetry(ThumbnailPrioritization.isPlaying ? 250 : 120);
+    const activeFileLeft = ThumbnailPrioritization.activeVideo?.file;
+    const activeKeyLeft = activeFileLeft ? getFileDedupeKey(activeFileLeft) : '';
+    const activeStillQueued = Boolean(
+      activeFileLeft &&
+      ThumbnailPrioritization.activeFilmstripVisible !== false &&
+      filmstripQueue.some((q) => q.file === activeFileLeft || q.fileKey === activeKeyLeft)
+    );
+    const exclusiveLeft = ThumbnailPrioritization.isPlaying && (curPrio === "ultra" || ThumbnailPrioritization.isFullscreenPriorityActive);
+    if (filmstripQueue.length > 0 && (!exclusiveLeft || activeStillQueued) && !isBackgroundProcessingPaused()) {
+      const waitMs =
+        activeStillQueued && ThumbnailPrioritization.isPlaying && getActiveVideoUpDurationMs() < ACTIVE_VIDEO_FILMSTRIP_PLAYING_DWELL_MS
+          ? Math.max(120, getActiveVideoFilmstripDwellRemainingMs() + 30)
+          : ThumbnailPrioritization.isPlaying ? 250 : 120;
+      scheduleFilmstripQueueRetry(waitMs);
     }
   }
 };
@@ -2285,6 +2348,8 @@ export const clearAllBackgroundMediaQueuesAndCaches = (options?: { clearCaches?:
   ThumbnailPrioritization.isPlaying = false;
   ThumbnailPrioritization.isFullscreenPriorityActive = false;
   ThumbnailPrioritization.isScrubbing = false;
+  activeVideoDwellId = null;
+  activeVideoShownAt = 0;
 
   if (clearCaches) {
     for (const url of thumbnailCache.values()) {
@@ -2407,7 +2472,7 @@ const attemptGenerateFilmstrip = (
       reportError?.("Filmstrip generation timed out");
       cleanup();
       resolve({ dataUrl: '', shouldRetryBlob: false });
-    }, 15000);
+    }, ThumbnailPrioritization.isPlaying ? 26000 : 15000);
 
     const resetSeekTimer = (frameIdx: number, targetTime: number) => {
       if (seekTimer) clearTimeout(seekTimer);
@@ -2470,20 +2535,43 @@ const attemptGenerateFilmstrip = (
       actualFrames = Math.max(4, actualFrames);
 
       const canvas = document.createElement('canvas');
-      // 320px per frame balances crisp scrub-bar detail with fast CPU/GPU decode & JPEG encode
-      const frameWidth = 320;
-      const frameHeight = Math.round(((video.videoHeight || 360) / (video.videoWidth || 640)) * frameWidth) || 180;
+      const isGentlePlaybackMode =
+        ThumbnailPrioritization.isPlaying &&
+        (ThumbnailPrioritization.isFullscreenPriorityActive ||
+          safeLocalStorage.getItem("stitch_dvr_playback_priority") === "ultra");
+      // Slightly lighter frame dimensions during active fullscreen/ultra playback keep GPU compositing effortless
+      const frameWidth = isGentlePlaybackMode ? 256 : 320;
+      const frameHeight = Math.round(((video.videoHeight || 360) / (video.videoWidth || 640)) * frameWidth) || (isGentlePlaybackMode ? 144 : 180);
 
       canvas.width = frameWidth * actualFrames;
       canvas.height = frameHeight;
       const ctx = canvas.getContext('2d');
       if (ctx) {
         ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'medium';
+        ctx.imageSmoothingQuality = isGentlePlaybackMode ? 'low' : 'medium';
       }
 
       let currentFrame = 0;
       const timestamps = Array.from({ length: actualFrames }, (_, i) => (video.duration / actualFrames) * (i + 0.5));
+
+      const yieldFrameIfPlaying = (cb: () => void) => {
+        if (!ThumbnailPrioritization.isPlaying) {
+          cb();
+          return;
+        }
+        let ran = false;
+        const runOnce = () => {
+          if (ran || isCleanedUp) return;
+          ran = true;
+          cb();
+        };
+        if (typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(() => setTimeout(runOnce, 0));
+          setTimeout(runOnce, 60);
+        } else {
+          setTimeout(runOnce, 16);
+        }
+      };
 
       const advanceSeek = () => {
         if (isCleanedUp) return;
@@ -2494,8 +2582,18 @@ const attemptGenerateFilmstrip = (
           resolve({ dataUrl: '', shouldRetryBlob: false });
           return;
         }
-        // Cooperative pause while user is dragging/clicking so playback & UI remain responsive
-        const delayMs = isUiBusy() ? 120 : (ThumbnailPrioritization.isPlaying ? 38 : 8);
+        // Cooperative breathing room between seeks so active video playback stays silky-smooth without frame drops
+        const rawPrio = safeLocalStorage.getItem("stitch_dvr_playback_priority");
+        const isHighContentionPlayback =
+          ThumbnailPrioritization.isPlaying &&
+          (ThumbnailPrioritization.isFullscreenPriorityActive || rawPrio === "ultra");
+        const delayMs = isUiBusy()
+          ? 180
+          : isHighContentionPlayback
+            ? 240
+            : ThumbnailPrioritization.isPlaying
+              ? 180
+              : 8;
         nextSeekTimer = setTimeout(() => {
           if (isCleanedUp) return;
           if (shouldAbort && shouldAbort()) {
@@ -2509,41 +2607,55 @@ const attemptGenerateFilmstrip = (
             advanceSeek();
             return;
           }
-          resetSeekTimer(currentFrame, timestamps[currentFrame]);
-          video.currentTime = timestamps[currentFrame];
+          yieldFrameIfPlaying(() => {
+            if (isCleanedUp) return;
+            resetSeekTimer(currentFrame, timestamps[currentFrame]);
+            video.currentTime = timestamps[currentFrame];
+          });
         }, delayMs);
       };
 
       video.onseeked = () => {
         if (isCleanedUp) return;
         if (seekTimer) clearTimeout(seekTimer);
-        if (ctx) {
-          try {
-            ctx.drawImage(video, currentFrame * frameWidth, 0, frameWidth, frameHeight);
-          } catch {}
-        }
-        currentFrame++;
-
-        if (currentFrame < actualFrames) {
-          advanceSeek();
-        } else {
-          clearTimeout(overallTimeout);
-          try {
-            const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-            cleanup();
-            resolve({ dataUrl, shouldRetryBlob: false });
-          } catch (err: any) {
-            const secErr = isCanvasSecurityError(err);
-            if (secErr) {
-              emitPerfSpan("ERROR", `filmstrip SecurityError on cross-origin canvas export`);
-            }
-            if (!secErr || url.startsWith('blob:')) {
-              reportError?.(err?.message || "Failed to export filmstrip canvas");
-            }
-            cleanup();
-            resolve({ dataUrl: '', shouldRetryBlob: secErr && !url.startsWith('blob:') });
+        yieldFrameIfPlaying(() => {
+          if (isCleanedUp) return;
+          if (ctx) {
+            try {
+              ctx.drawImage(video, currentFrame * frameWidth, 0, frameWidth, frameHeight);
+            } catch {}
           }
-        }
+          currentFrame++;
+
+          if (currentFrame < actualFrames) {
+            advanceSeek();
+          } else {
+            clearTimeout(overallTimeout);
+            const exportStrip = () => {
+              if (isCleanedUp) return;
+              try {
+                const dataUrl = canvas.toDataURL('image/jpeg', isGentlePlaybackMode ? 0.8 : 0.85);
+                cleanup();
+                resolve({ dataUrl, shouldRetryBlob: false });
+              } catch (err: any) {
+                const secErr = isCanvasSecurityError(err);
+                if (secErr) {
+                  emitPerfSpan("ERROR", `filmstrip SecurityError on cross-origin canvas export`);
+                }
+                if (!secErr || url.startsWith('blob:')) {
+                  reportError?.(err?.message || "Failed to export filmstrip canvas");
+                }
+                cleanup();
+                resolve({ dataUrl: '', shouldRetryBlob: secErr && !url.startsWith('blob:') });
+              }
+            };
+            if (ThumbnailPrioritization.isPlaying && typeof (window as any).requestIdleCallback === "function") {
+              (window as any).requestIdleCallback(exportStrip, { timeout: 250 });
+            } else {
+              exportStrip();
+            }
+          }
+        });
       };
 
       resetSeekTimer(0, timestamps[0]);

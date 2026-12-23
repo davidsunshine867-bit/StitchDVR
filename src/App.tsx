@@ -114,6 +114,7 @@ import {
   getThumbIdleConfig,
   MOUSE_IDLE_EVENT,
   isActiveVideoFilmstripHeldOff,
+  isCurrentVideoFilmstripPlayingPriorityReady,
   wasLastFilmstripPreempted,
   isPlaybackSettling,
   invalidateThumbnailCount,
@@ -2383,11 +2384,6 @@ export default function App() {
       const playbackPriority = (rawPlaybackPriority && rawPlaybackPriority !== "default" ? rawPlaybackPriority : "high") as "off" | "default" | "med" | "high" | "ultra";
       const isPlayerPlaying = ThumbnailPrioritization.isPlaying;
 
-      if (isPlayerPlaying && (playbackPriority === "ultra" || ThumbnailPrioritization.isFullscreenPriorityActive)) {
-        await new Promise((r) => setTimeout(r, 400));
-        continue;
-      }
-
       const isFilmstripEn =
         safeLocalStorage.getItem("stitch_dvr_filmstrip_en") !== "false" &&
         safeLocalStorage.getItem("engine_task_filmstrip_enabled") !== "false" &&
@@ -2410,13 +2406,15 @@ export default function App() {
         !hasValidActiveFs &&
         (filmstripFailCountMap.get(activeVid.id) || 0) < 2
       );
+      const activeFilmstripReadyWhilePlaying =
+        activeNeedsFilmstrip && isCurrentVideoFilmstripPlayingPriorityReady();
 
-      // Priority 1 & 2 during playback:
+      // Priority 1 & 2 during playback (including Fullscreen / Ultra):
       // Defer background durations, thumbnails, GPS, and neighbor filmstrips while playing.
-      // Only run the active video's filmstrip (Priority 2) once playback startup & 500ms hold-off settle.
+      // Still allow the SINGLE active visible video's filmstrip smoothly once it has been up for >= 3 seconds.
       if (isPlayerPlaying) {
-        if (!activeNeedsFilmstrip) {
-          await new Promise((r) => setTimeout(r, 350));
+        if (!activeFilmstripReadyWhilePlaying) {
+          await new Promise((r) => setTimeout(r, activeNeedsFilmstrip ? 250 : 380));
           continue;
         }
         if (isPlaybackSettling()) {
@@ -4394,11 +4392,26 @@ export default function App() {
 
     if (!cancelScanRef.current && thisScanId === currentAlbumScanIdRef.current) {
       const scanDurationMs = Math.max(50, Date.now() - scanStartTimestamp);
+      let totalDurationSec = 0;
+      let earliestTs: number | undefined;
+      let latestTs: number | undefined;
+      for (let i = 0; i < videosRef.current.length; i++) {
+        const mv = videosRef.current[i];
+        totalDurationSec += mv.duration || 0;
+        if (mv.startTime > 0) {
+          if (earliestTs === undefined || mv.startTime < earliestTs) earliestTs = mv.startTime;
+          if (latestTs === undefined || mv.startTime > latestTs) latestTs = mv.startTime;
+        }
+      }
       const updatedScanStats: AlbumScanStats = {
         totalFiles: totalFilesAcc,
         totalVideos: totalVideosAcc,
         totalPhotos: totalPhotosAcc,
         totalFolders: scannedSourceCount,
+        totalBytes: totalBytesAcc,
+        totalDurationSec: Math.round(totalDurationSec),
+        earliestTimestamp: earliestTs,
+        latestTimestamp: latestTs,
         scanDurationMs,
         lastScannedTimestamp: Date.now(),
       };

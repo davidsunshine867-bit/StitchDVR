@@ -71,6 +71,10 @@ export interface AlbumScanStats {
   totalVideos?: number;
   totalPhotos?: number;
   totalFolders?: number;
+  totalBytes?: number;
+  totalDurationSec?: number;
+  earliestTimestamp?: number;
+  latestTimestamp?: number;
   scanDurationMs?: number;
   lastScannedTimestamp?: number;
 }
