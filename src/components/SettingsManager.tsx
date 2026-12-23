@@ -216,6 +216,9 @@ import { showAppToast } from "../toastUtils";
 import {
   DEFAULT_ALBUM_SCRUB_MAX_STOPS,
   ALBUM_SCRUB_MAX_STOPS_EVENT,
+  ALBUM_SCRUB_AUTO_ADJUST_EVENT,
+  getAlbumScrubAutoAdjust,
+  setAlbumScrubAutoAdjust,
   getAlbumScrubMaxStops,
   setAlbumScrubMaxStops,
 } from "../albumThumbStore";
@@ -565,7 +568,7 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     tabId: "ui",
     tabLabel: "Appearance & Settings",
     title: "Timeline Scrub Bar Heights, Album Scrub Stops, Thumbnail Floor & Rows",
-    keywords: "scrub bar height current footage gaps removed album scrub px scale minimum scrub thumbnail size width rows experimental multi-row chronological stops 300 downsample limit million slow performance",
+    keywords: "scrub bar height current footage gaps removed album scrub px scale minimum scrub thumbnail size width rows experimental multi-row chronological stops 300 downsample limit million slow performance auto adjust automatic",
   },
   {
     id: "ui_hover_thumb",
@@ -961,12 +964,20 @@ export default function SettingsManager({
   const [albumScrubMaxStopsInput, setAlbumScrubMaxStopsInput] = useState<string>(() =>
     String(getAlbumScrubMaxStops())
   );
+  const [albumScrubAutoAdjust, setAlbumScrubAutoAdjustState] = useState<boolean>(() =>
+    getAlbumScrubAutoAdjust()
+  );
   const [showUpdateDetailsModal, setShowUpdateDetailsModal] = useState(false);
 
   useEffect(() => {
     const syncScrubStops = () => setAlbumScrubMaxStopsInput(String(getAlbumScrubMaxStops()));
+    const syncAutoAdjust = () => setAlbumScrubAutoAdjustState(getAlbumScrubAutoAdjust());
     window.addEventListener(ALBUM_SCRUB_MAX_STOPS_EVENT, syncScrubStops);
-    return () => window.removeEventListener(ALBUM_SCRUB_MAX_STOPS_EVENT, syncScrubStops);
+    window.addEventListener(ALBUM_SCRUB_AUTO_ADJUST_EVENT, syncAutoAdjust);
+    return () => {
+      window.removeEventListener(ALBUM_SCRUB_MAX_STOPS_EVENT, syncScrubStops);
+      window.removeEventListener(ALBUM_SCRUB_AUTO_ADJUST_EVENT, syncAutoAdjust);
+    };
   }, []);
 
   const [updaterPrefs, setUpdaterPrefs] = useState<UpdaterPrefs>(() => getUpdaterPrefs());
@@ -5768,7 +5779,7 @@ export default function SettingsManager({
                 </div>
 
                 {/* Album Scrub Bar Chronological Stops Limit */}
-                <div className="mt-5 pt-4 border-t border-zinc-800/50 space-y-2.5">
+                <div className="mt-5 pt-4 border-t border-zinc-800/50 space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                     <div className="pr-2">
                       <h3 className="text-sm font-semibold text-zinc-200 leading-tight flex items-center">
@@ -5800,14 +5811,14 @@ export default function SettingsManager({
                             if (trimmed === "") return;
                             const parsed = Math.floor(Number(trimmed));
                             if (Number.isFinite(parsed) && parsed >= 0) {
-                              setAlbumScrubMaxStops(parsed);
+                              setAlbumScrubMaxStops(parsed, { source: "manual" });
                             }
                           }}
                           onBlur={() => {
                             const trimmed = albumScrubMaxStopsInput.trim();
                             const parsed = trimmed === "" ? NaN : Math.floor(Number(trimmed));
                             if (Number.isFinite(parsed) && parsed >= 0) {
-                              const saved = setAlbumScrubMaxStops(parsed);
+                              const saved = setAlbumScrubMaxStops(parsed, { source: "manual" });
                               setAlbumScrubMaxStopsInput(String(saved));
                             } else {
                               setAlbumScrubMaxStopsInput(String(getAlbumScrubMaxStops()));
@@ -5822,7 +5833,7 @@ export default function SettingsManager({
                       <button
                         type="button"
                         onClick={() => {
-                          const resetVal = setAlbumScrubMaxStops(DEFAULT_ALBUM_SCRUB_MAX_STOPS);
+                          const resetVal = setAlbumScrubMaxStops(DEFAULT_ALBUM_SCRUB_MAX_STOPS, { source: "reset" });
                           setAlbumScrubMaxStopsInput(String(resetVal));
                         }}
                         className="px-2.5 py-1.5 bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 hover:text-white rounded-lg text-xs font-mono transition-all cursor-pointer active:scale-95 border border-blue-500/40 shadow-sm flex items-center gap-1.5"
@@ -5832,6 +5843,40 @@ export default function SettingsManager({
                         <span>Reset ({DEFAULT_ALBUM_SCRUB_MAX_STOPS})</span>
                       </button>
                     </div>
+                  </div>
+
+                  {/* Silent Auto-Adjust Stops Setting */}
+                  <div className="flex items-center justify-between gap-3 bg-zinc-950/50 p-3 rounded-xl border border-zinc-850">
+                    <div className="pr-2">
+                      <div className="text-xs font-semibold text-zinc-200 flex items-center">
+                        Silent Auto-Adjust Stops
+                        <SettingInfoTooltip
+                          title="Silent Auto-Adjust Stops"
+                          description="Automatically adjusts Album Scrub Chronological Stops based on how long Album View takes to load (targets ~2.5s: scales up below 2s and scales down above 3s using load-time deviance). Manually changing the stops input automatically disables this; re-enabling starts adjusting from your current stop count."
+                          defaultValue="Enabled"
+                        />
+                      </div>
+                      <p className="text-[11px] text-zinc-500 mt-0.5 leading-snug">
+                        Targets ~2.5s Album view load time automatically. Turns off if stops are edited manually; re-enable to tune from the current value.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={albumScrubAutoAdjust}
+                      onClick={() => {
+                        const next = !albumScrubAutoAdjust;
+                        setAlbumScrubAutoAdjust(next, { resetConvergence: true });
+                        setAlbumScrubAutoAdjustState(next);
+                      }}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer active:scale-95 border shrink-0 ${
+                        albumScrubAutoAdjust
+                          ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/60 shadow-sm"
+                          : "bg-zinc-900 text-zinc-400 border-zinc-700/70 hover:text-zinc-200"
+                      }`}
+                    >
+                      {albumScrubAutoAdjust ? "AUTO ON" : "MANUAL (OFF)"}
+                    </button>
                   </div>
                 </div>
               </div>

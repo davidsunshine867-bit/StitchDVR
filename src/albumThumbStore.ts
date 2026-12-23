@@ -7,6 +7,110 @@ export const MAX_ALBUM_SCRUB_SAMPLES = DEFAULT_ALBUM_SCRUB_MAX_STOPS;
 export const MAX_ALBUM_SAMPLED_KEYS = 350;
 export const ALBUM_SCRUB_MAX_STOPS_STORAGE_KEY = 'stitch_dvr_album_scrub_max_stops';
 export const ALBUM_SCRUB_MAX_STOPS_EVENT = 'stitch-album-scrub-max-stops-changed';
+export const ALBUM_SCRUB_AUTO_ADJUST_STORAGE_KEY = 'stitch_dvr_album_scrub_auto_adjust';
+export const ALBUM_SCRUB_AUTO_ADJUST_EVENT = 'stitch-album-scrub-auto-adjust-changed';
+export const ALBUM_SCRUB_AUTO_STATE_STORAGE_KEY = 'stitch_dvr_album_scrub_auto_state';
+export const DEFAULT_ALBUM_SCRUB_AUTO_ADJUST = true;
+
+export const AUTO_STOP_TARGET_MIN_MS = 2000;
+export const AUTO_STOP_TARGET_MAX_MS = 3000;
+export const AUTO_STOP_MIN_STEP = 50;
+export const AUTO_STOP_MIN_FLOOR = 50;
+export const AUTO_STOP_MAX_CEILING = 10_000_000;
+
+export interface AlbumScrubAutoState {
+  fastBound: number | null;
+  slowBound: number | null;
+  oscillations: number;
+  lastDirection: 'up' | 'down' | 'settled' | null;
+  lastLoadMs: number | null;
+  adjustCount: number;
+}
+
+const createEmptyAutoState = (): AlbumScrubAutoState => ({
+  fastBound: null,
+  slowBound: null,
+  oscillations: 0,
+  lastDirection: null,
+  lastLoadMs: null,
+  adjustCount: 0,
+});
+
+export function getAlbumScrubAutoState(): AlbumScrubAutoState {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(ALBUM_SCRUB_AUTO_STATE_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<AlbumScrubAutoState>;
+        return {
+          fastBound: typeof parsed.fastBound === 'number' && Number.isFinite(parsed.fastBound) ? parsed.fastBound : null,
+          slowBound: typeof parsed.slowBound === 'number' && Number.isFinite(parsed.slowBound) ? parsed.slowBound : null,
+          oscillations: typeof parsed.oscillations === 'number' && Number.isFinite(parsed.oscillations) ? Math.max(0, Math.floor(parsed.oscillations)) : 0,
+          lastDirection:
+            parsed.lastDirection === 'up' || parsed.lastDirection === 'down' || parsed.lastDirection === 'settled'
+              ? parsed.lastDirection
+              : null,
+          lastLoadMs: typeof parsed.lastLoadMs === 'number' && Number.isFinite(parsed.lastLoadMs) ? parsed.lastLoadMs : null,
+          adjustCount: typeof parsed.adjustCount === 'number' && Number.isFinite(parsed.adjustCount) ? Math.max(0, Math.floor(parsed.adjustCount)) : 0,
+        };
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return createEmptyAutoState();
+}
+
+const saveAlbumScrubAutoState = (state: AlbumScrubAutoState): void => {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(ALBUM_SCRUB_AUTO_STATE_STORAGE_KEY, JSON.stringify(state));
+    }
+  } catch {
+    // ignore storage errors
+  }
+};
+
+export function resetAlbumScrubAutoState(): void {
+  saveAlbumScrubAutoState(createEmptyAutoState());
+}
+
+export function getAlbumScrubAutoAdjust(): boolean {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(ALBUM_SCRUB_AUTO_ADJUST_STORAGE_KEY);
+      if (raw === 'false') return false;
+      if (raw === 'true') return true;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_ALBUM_SCRUB_AUTO_ADJUST;
+}
+
+export function setAlbumScrubAutoAdjust(
+  enabled: boolean,
+  options?: { resetConvergence?: boolean }
+): boolean {
+  const next = Boolean(enabled);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(ALBUM_SCRUB_AUTO_ADJUST_STORAGE_KEY, next ? 'true' : 'false');
+    }
+    if (options?.resetConvergence ?? next) {
+      // Re-enabling auto adjustment keeps the user's current stop value intact and starts fresh from there
+      resetAlbumScrubAutoState();
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent(ALBUM_SCRUB_AUTO_ADJUST_EVENT, { detail: next })
+      );
+    }
+  } catch {
+    // ignore storage/dispatch errors
+  }
+  return next;
+}
 
 export function getAlbumScrubMaxStops(): number {
   try {
@@ -25,7 +129,11 @@ export function getAlbumScrubMaxStops(): number {
   return DEFAULT_ALBUM_SCRUB_MAX_STOPS;
 }
 
-export function setAlbumScrubMaxStops(val: number): number {
+export function setAlbumScrubMaxStops(
+  val: number,
+  options?: { source?: 'manual' | 'auto' | 'reset' }
+): number {
+  const prev = getAlbumScrubMaxStops();
   const normalized =
     Number.isFinite(val) && val >= 0
       ? Math.floor(val)
@@ -34,15 +142,165 @@ export function setAlbumScrubMaxStops(val: number): number {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.setItem(ALBUM_SCRUB_MAX_STOPS_STORAGE_KEY, String(normalized));
     }
+    if (options?.source === 'manual') {
+      if (getAlbumScrubAutoAdjust()) {
+        setAlbumScrubAutoAdjust(false, { resetConvergence: true });
+      } else {
+        resetAlbumScrubAutoState();
+      }
+    } else if (options?.source === 'reset') {
+      resetAlbumScrubAutoState();
+    }
+    if (normalized > 0 && normalized < prev) {
+      shrinkCachedScrubSamplesToCap(normalized);
+    }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(
-        new CustomEvent(ALBUM_SCRUB_MAX_STOPS_EVENT, { detail: normalized })
+        new CustomEvent(ALBUM_SCRUB_MAX_STOPS_EVENT, {
+          detail: { value: normalized, source: options?.source || 'manual' },
+        })
       );
     }
   } catch {
     // ignore storage/dispatch errors
   }
   return normalized;
+}
+
+/**
+ * Computes and silently applies the next album scrub stops cap based on Album view load time.
+ * Target window: 2.0s - 3.0s (~2.5s equilibrium).
+ * - >3s: scales down proportionally by excess latency (e.g. 6s -> 50%, 4s -> 75%) and at least 50 stops.
+ * - <2s: scales up by headroom ratio (~6 loads to reach capacity), narrowing smoothly once bracketed.
+ */
+export function applyAutoAdjustAlbumStops(
+  loadTimeMs: number,
+  options?: { maxUsefulStops?: number | null }
+): { changed: boolean; prevStops: number; nextStops: number; loadTimeMs: number } {
+  const prevStops = getAlbumScrubMaxStops();
+  if (!getAlbumScrubAutoAdjust() || !Number.isFinite(loadTimeMs) || loadTimeMs < 0) {
+    return { changed: false, prevStops, nextStops: prevStops, loadTimeMs };
+  }
+
+  const state = getAlbumScrubAutoState();
+  const maxUseful =
+    options?.maxUsefulStops !== null &&
+    options?.maxUsefulStops !== undefined &&
+    Number.isFinite(options.maxUsefulStops) &&
+    options.maxUsefulStops > 0
+      ? Math.floor(options.maxUsefulStops)
+      : null;
+
+  // Settled near 2.5s (within 2.0s - 3.0s window) -> stop changing
+  if (loadTimeMs >= AUTO_STOP_TARGET_MIN_MS && loadTimeMs <= AUTO_STOP_TARGET_MAX_MS) {
+    state.lastDirection = 'settled';
+    state.lastLoadMs = Math.round(loadTimeMs);
+    saveAlbumScrubAutoState(state);
+    return { changed: false, prevStops, nextStops: prevStops, loadTimeMs };
+  }
+
+  let nextStops = prevStops;
+
+  if (loadTimeMs > AUTO_STOP_TARGET_MAX_MS) {
+    // Too slow (> 3.0s): decrease stops proportional to latency excess
+    if (prevStops <= AUTO_STOP_MIN_FLOOR) {
+      state.lastDirection = 'settled';
+      state.lastLoadMs = Math.round(loadTimeMs);
+      saveAlbumScrubAutoState(state);
+      return { changed: false, prevStops, nextStops: prevStops, loadTimeMs };
+    }
+
+    if (state.lastDirection === 'up') {
+      state.oscillations += 1;
+    }
+    state.slowBound = state.slowBound !== null ? Math.min(state.slowBound, prevStops) : prevStops;
+    if (state.fastBound !== null && prevStops <= state.fastBound) {
+      state.fastBound = null;
+    }
+
+    const loadSec = loadTimeMs / 1000;
+    const excessSec = loadSec - 3.0;
+    // Matches 6s -> 50% (3/6), 4s -> 75% (3/4), tapering smoothly toward 1.0 near 3s
+    const rawRatio = Math.max(0.15, Math.min(0.985, 3.0 / loadSec));
+    let targetStops = Math.round(prevStops * rawRatio);
+
+    if (state.fastBound !== null && state.fastBound < prevStops) {
+      const damping = 1 / (1 + 0.35 * state.oscillations);
+      const rawDrop = prevStops - targetStops;
+      const dampedDrop = Math.round(rawDrop * damping);
+      targetStops = prevStops - dampedDrop;
+      if (excessSec < 1.5 && targetStops < state.fastBound) {
+        const bracketGap = prevStops - state.fastBound;
+        const minSafe = state.fastBound + Math.min(AUTO_STOP_MIN_STEP, Math.floor(bracketGap / 2));
+        targetStops = Math.max(targetStops, minSafe);
+      }
+    }
+
+    const rawDelta = Math.max(0, prevStops - targetStops);
+    const roundedDrop = Math.max(AUTO_STOP_MIN_STEP, Math.round(rawDelta / 50) * 50);
+    nextStops = Math.max(AUTO_STOP_MIN_FLOOR, prevStops - roundedDrop);
+    state.lastDirection = 'down';
+  } else {
+    // Fast (< 2.0s): room for higher accuracy — increase stops
+    if (maxUseful !== null && prevStops >= maxUseful) {
+      state.lastDirection = 'settled';
+      state.lastLoadMs = Math.round(loadTimeMs);
+      saveAlbumScrubAutoState(state);
+      return { changed: false, prevStops, nextStops: prevStops, loadTimeMs };
+    }
+
+    if (state.lastDirection === 'down') {
+      state.oscillations += 1;
+    }
+    state.fastBound = state.fastBound !== null ? Math.max(state.fastBound, prevStops) : prevStops;
+    if (state.slowBound !== null && prevStops >= state.slowBound) {
+      state.slowBound = null;
+    }
+
+    const loadSec = Math.max(0.05, loadTimeMs / 1000);
+    const headroomRatio = Math.max(0, Math.min(1, (2.0 - loadSec) / 2.0));
+
+    if (state.slowBound !== null && state.slowBound > prevStops) {
+      const gap = state.slowBound - prevStops;
+      if (gap <= AUTO_STOP_MIN_STEP) {
+        // Bracket has narrowed within 50 stops of the slow ceiling; settle cleanly
+        state.lastDirection = 'settled';
+        state.lastLoadMs = Math.round(loadTimeMs);
+        saveAlbumScrubAutoState(state);
+        return { changed: false, prevStops, nextStops: prevStops, loadTimeMs };
+      }
+      const damping = 1 / (1 + 0.3 * state.oscillations);
+      const fraction = Math.max(0.15, Math.min(0.65, (0.25 + 0.4 * headroomRatio) * damping));
+      const stepUp = Math.max(AUTO_STOP_MIN_STEP, Math.round((gap * fraction) / 50) * 50);
+      nextStops = Math.min(prevStops + stepUp, state.slowBound - AUTO_STOP_MIN_STEP);
+      if (nextStops <= prevStops) {
+        nextStops = Math.min(prevStops + AUTO_STOP_MIN_STEP, state.slowBound - Math.floor(gap / 2));
+      }
+    } else {
+      // Unbracketed ramp-up: ~3.8x at instant loads, tapering smoothly to +50 near 2.0s (~6 loads to max)
+      const multiplier = 1 + 3.0 * Math.pow(headroomRatio, 1.35);
+      const rawIncrease = prevStops === 0 ? AUTO_STOP_MIN_STEP : Math.round(prevStops * (multiplier - 1));
+      const stepUp = Math.max(AUTO_STOP_MIN_STEP, Math.round(rawIncrease / 50) * 50);
+      nextStops = prevStops + stepUp;
+    }
+
+    if (maxUseful !== null) {
+      nextStops = Math.min(nextStops, Math.max(prevStops, maxUseful));
+    }
+    nextStops = Math.min(AUTO_STOP_MAX_CEILING, nextStops);
+    state.lastDirection = 'up';
+  }
+
+  state.lastLoadMs = Math.round(loadTimeMs);
+  if (nextStops !== prevStops) {
+    state.adjustCount += 1;
+    saveAlbumScrubAutoState(state);
+    setAlbumScrubMaxStops(nextStops, { source: 'auto' });
+    return { changed: true, prevStops, nextStops, loadTimeMs };
+  }
+
+  saveAlbumScrubAutoState(state);
+  return { changed: false, prevStops, nextStops: prevStops, loadTimeMs };
 }
 
 export interface AlbumScrubSample {
@@ -198,6 +456,22 @@ const scheduleWrite = (albumId: string, delayMs: number = 650): void => {
   }, delayMs);
   pendingWriteTimers.set(albumId, timer);
 };
+
+export function shrinkCachedScrubSamplesToCap(maxStops: number): void {
+  if (!Number.isFinite(maxStops) || maxStops <= 0) return;
+  const cap = Math.floor(maxStops);
+  for (const [albumId, rec] of memoryCache.entries()) {
+    if (rec.scrubSamples && rec.scrubSamples.length > cap) {
+      const trimmed = downsampleChronologicalItems(rec.scrubSamples, cap);
+      memoryCache.set(albumId, {
+        ...rec,
+        scrubSamples: trimmed,
+        updatedAt: Date.now(),
+      });
+      scheduleWrite(albumId, 500);
+    }
+  }
+}
 
 export const flushAllPendingAlbumThumbWrites = async (): Promise<void> => {
   const ids = Array.from(pendingWriteTimers.keys());
