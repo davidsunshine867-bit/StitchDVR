@@ -155,6 +155,10 @@ import {
   notifyActiveVideoInteraction,
   isActiveVideoFilmstripHeldOff,
   getActiveVideoFilmstripHoldRemainingMs,
+  ACTIVE_VIDEO_FILMSTRIP_PLAYING_DWELL_MS,
+  syncActiveVideoDwell,
+  getActiveVideoUpDurationMs,
+  getActiveVideoFilmstripDwellRemainingMs,
   pumpVideoThumbQueue,
   syncQueuedVisibleThumbTiers,
   invalidateThumbnailCount,
@@ -6099,6 +6103,7 @@ export default function UnifiedPlayer({
       ThumbnailPrioritization.syncVisiblePriorityIds([]);
       syncQueuedVisibleThumbTiers([], null, null);
       ThumbnailPrioritization.activeVideo = activeVideo;
+      syncActiveVideoDwell(activeVideo?.id ?? null);
       if (zoomRebuildTimerRef.current) {
         clearTimeout(zoomRebuildTimerRef.current);
         zoomRebuildTimerRef.current = null;
@@ -6178,6 +6183,7 @@ export default function UnifiedPlayer({
     ThumbnailPrioritization.syncVisiblePriorityIds(visiblePriorityIds);
     syncQueuedVisibleThumbTiers(visibleFiles, activeFileForTier, hoveredFileForTier);
     ThumbnailPrioritization.activeVideo = activeVideo;
+    syncActiveVideoDwell(activeVideo?.id ?? null);
 
     // Clear any previous debounce timer for zoom slices
     if (zoomRebuildTimerRef.current) {
@@ -8993,11 +8999,7 @@ export default function UnifiedPlayer({
       return;
     }
 
-    const rawPlaybackPrio = safeLocalStorage.getItem("stitch_dvr_playback_priority");
-    const playbackPrio = rawPlaybackPrio && rawPlaybackPrio !== "default" ? rawPlaybackPrio : "high";
-    if (isPlaying && (playbackPrio === "ultra" || (isFullscreenPriorityMode && perfSettings.prioritizeFullscreenPlayback))) {
-      return;
-    }
+    syncActiveVideoDwell(activeVideo.id);
 
     const isVideoSwitch = lastWarmedVideoIdRef.current !== activeVideo.id;
     lastWarmedVideoIdRef.current = activeVideo.id;
@@ -9017,9 +9019,14 @@ export default function UnifiedPlayer({
       if (cancelled) return;
       timer = setTimeout(() => {
         if (cancelled) return;
-        const currentPrio = safeLocalStorage.getItem("stitch_dvr_playback_priority") || "high";
-        if (isPlayingRef.current && currentPrio === "ultra") return;
         if (ThumbnailPrioritization.activeFilmstripVisible === false) return;
+
+        // When playing, wait until the current video has been up for at least 3 seconds so startup & rapid skips stay instant.
+        // Once up >= 3s, smoothly prioritize ONLY this active video's filmstrip (even in fullscreen or ultra priority mode).
+        if (isPlayingRef.current && getActiveVideoUpDurationMs() < ACTIVE_VIDEO_FILMSTRIP_PLAYING_DWELL_MS) {
+          scheduleActiveStrip(Math.max(100, getActiveVideoFilmstripDwellRemainingMs() + 25));
+          return;
+        }
 
         // Re-check 500ms hold-off in case user recently clicked/scrubbed/jumped inside this video
         if (isActiveVideoFilmstripHeldOff() || scrubStateRef.current !== null || isWheelScrubbingActiveRef.current) {
@@ -9066,11 +9073,13 @@ export default function UnifiedPlayer({
               }
             }
           }).catch(() => {});
+          processFilmstripQueue();
         }
       }, delayMs);
     };
 
-    const initialWait = Math.max(500, isVideoSwitch ? 500 : getActiveVideoFilmstripHoldRemainingMs());
+    const dwellWait = isPlaying ? getActiveVideoFilmstripDwellRemainingMs() + 25 : 0;
+    const initialWait = Math.max(500, isVideoSwitch ? 500 : getActiveVideoFilmstripHoldRemainingMs(), dwellWait);
     scheduleActiveStrip(initialWait);
 
     return () => {

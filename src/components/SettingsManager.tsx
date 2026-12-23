@@ -8090,7 +8090,7 @@ export default function SettingsManager({
                         Prioritize Smooth Fullscreen Playback (100% Exclusive)
                       </span>
                       <span className="text-[11px] text-zinc-400 block mt-0.5 leading-snug">
-                        Suspends all background thumbnail and filmstrip decoders whenever fullscreen video playback is active so GPU decode bandwidth never stutters.
+                        Suspends background thumbnail and adjacent filmstrip decoders during fullscreen playback so GPU decode bandwidth never stutters. The current video&apos;s own filmstrip still loads gently after 3 seconds if displayed.
                       </span>
                     </div>
                   </label>

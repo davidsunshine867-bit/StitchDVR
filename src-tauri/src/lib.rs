@@ -1071,6 +1071,45 @@ fn cleanup_rife_cache_dir(cache_root: &Path, preserve_active: bool) -> (u64, u64
   (deleted_files, freed_bytes, skipped_active)
 }
 
+/// Safely deletes leftover StitchDVR-owned temp files/folders from the OS temp directory
+/// (e.g. C:\Users\<user>\AppData\Local\Temp) while ignoring non-StitchDVR files and any
+/// files currently locked by an active process or installer.
+fn cleanup_stitch_temp_dir_files() {
+  let temp_root = std::env::temp_dir();
+  let Ok(entries) = fs::read_dir(&temp_root) else {
+    return;
+  };
+  for entry in entries.flatten() {
+    let raw_name = entry.file_name().to_string_lossy().to_string();
+    let lower = raw_name.to_ascii_lowercase();
+    let is_stitch_temp =
+      lower.starts_with("stitchdvr") ||
+      lower.starts_with("stitch-dvr") ||
+      lower.starts_with("stitch_dvr") ||
+      lower.starts_with("stitch_rife") ||
+      lower.starts_with("liquidflow");
+    if !is_stitch_temp {
+      continue;
+    }
+    let path = entry.path();
+    // Skip very recent files (< 60s old) so an in-flight download or active updater installer isn't disrupted
+    if let Ok(meta) = entry.metadata() {
+      if let Ok(modified) = meta.modified() {
+        if let Ok(age) = modified.elapsed() {
+          if age < std::time::Duration::from_secs(60) {
+            continue;
+          }
+        }
+      }
+      if meta.is_file() {
+        let _ = fs::remove_file(&path);
+      } else if meta.is_dir() {
+        let _ = fs::remove_dir_all(&path);
+      }
+    }
+  }
+}
+
 fn cleanup_all_rife_caches_lifecycle(app: &tauri::AppHandle) {
   let mut dirs: Vec<PathBuf> = Vec::new();
   if let Ok(def_dir) = default_rife_cache_dir(app) {
@@ -1090,6 +1129,7 @@ fn cleanup_all_rife_caches_lifecycle(app: &tauri::AppHandle) {
   for dir in dirs {
     let _ = cleanup_rife_cache_dir(&dir, false);
   }
+  cleanup_stitch_temp_dir_files();
 }
 
 fn build_cache_stats_snapshot(app: &tauri::AppHandle) -> Result<LiquidFlowCacheStats, String> {
