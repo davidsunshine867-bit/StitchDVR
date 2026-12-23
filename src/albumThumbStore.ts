@@ -2,8 +2,48 @@ import { get, set, del } from 'idb-keyval';
 
 export const ALBUM_THUMB_STORE_PREFIX = 'stitch_album_persist_v1:';
 export const MAX_ALBUM_STRIP_THUMBS = 24;
-export const MAX_ALBUM_SCRUB_SAMPLES = 300;
+export const DEFAULT_ALBUM_SCRUB_MAX_STOPS = 300;
+export const MAX_ALBUM_SCRUB_SAMPLES = DEFAULT_ALBUM_SCRUB_MAX_STOPS;
 export const MAX_ALBUM_SAMPLED_KEYS = 350;
+export const ALBUM_SCRUB_MAX_STOPS_STORAGE_KEY = 'stitch_dvr_album_scrub_max_stops';
+export const ALBUM_SCRUB_MAX_STOPS_EVENT = 'stitch-album-scrub-max-stops-changed';
+
+export function getAlbumScrubMaxStops(): number {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(ALBUM_SCRUB_MAX_STOPS_STORAGE_KEY);
+      if (raw !== null && raw.trim() !== '') {
+        const parsed = Math.floor(Number(raw));
+        if (Number.isFinite(parsed) && parsed >= 0) {
+          return parsed;
+        }
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_ALBUM_SCRUB_MAX_STOPS;
+}
+
+export function setAlbumScrubMaxStops(val: number): number {
+  const normalized =
+    Number.isFinite(val) && val >= 0
+      ? Math.floor(val)
+      : DEFAULT_ALBUM_SCRUB_MAX_STOPS;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(ALBUM_SCRUB_MAX_STOPS_STORAGE_KEY, String(normalized));
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent(ALBUM_SCRUB_MAX_STOPS_EVENT, { detail: normalized })
+      );
+    }
+  } catch {
+    // ignore storage/dispatch errors
+  }
+  return normalized;
+}
 
 export interface AlbumScrubSample {
   id: string;
@@ -44,11 +84,14 @@ export interface PersistedAlbumThumbRecord {
  */
 export function downsampleChronologicalItems<T>(
   items: readonly T[],
-  maxCount: number = MAX_ALBUM_SCRUB_SAMPLES
+  maxCount: number = getAlbumScrubMaxStops()
 ): T[] {
   const n = items.length;
-  if (n <= maxCount || maxCount <= 0) {
-    return n <= 0 ? [] : items.slice();
+  if (n <= 0 || maxCount <= 0) {
+    return [];
+  }
+  if (n <= maxCount) {
+    return items.slice();
   }
   if (maxCount === 1) return [items[0]];
   const out: T[] = new Array(maxCount);
@@ -100,7 +143,7 @@ const sanitizeRecord = (albumId: string, raw: unknown): PersistedAlbumThumbRecor
   const rawSamples = Array.isArray(obj.scrubSamples)
     ? obj.scrubSamples.map(sanitizeScrubSample).filter((s): s is AlbumScrubSample => Boolean(s))
     : [];
-  const scrubSamples = downsampleChronologicalItems(rawSamples, MAX_ALBUM_SCRUB_SAMPLES);
+  const scrubSamples = downsampleChronologicalItems(rawSamples, getAlbumScrubMaxStops());
   return {
     albumId,
     coverThumb: typeof obj.coverThumb === 'string' && obj.coverThumb ? obj.coverThumb : undefined,
@@ -219,7 +262,7 @@ export const setAlbumScrubSamples = (
       }
     }
   }
-  const capped = downsampleChronologicalItems(samples, MAX_ALBUM_SCRUB_SAMPLES).map((s) => {
+  const capped = downsampleChronologicalItems(samples, getAlbumScrubMaxStops()).map((s) => {
     if (s.thumbUrl) return s;
     const restored =
       existing.videoThumbs[s.id] ||
