@@ -117,6 +117,7 @@ import {
   isCurrentVideoFilmstripPlayingPriorityReady,
   wasLastFilmstripPreempted,
   isPlaybackSettling,
+  shouldSuppressSecondaryDecodersDuringPlayback,
   invalidateThumbnailCount,
   BACKGROUND_PROCESSING_PAUSE_EVENT,
   isBackgroundProcessingPaused,
@@ -2413,6 +2414,10 @@ export default function App() {
       // Defer background durations, thumbnails, GPS, and neighbor filmstrips while playing.
       // Still allow the SINGLE active visible video's filmstrip smoothly once it has been up for >= 3 seconds.
       if (isPlayerPlaying) {
+        if (shouldSuppressSecondaryDecodersDuringPlayback()) {
+          await new Promise((r) => setTimeout(r, 600));
+          continue;
+        }
         if (!activeFilmstripReadyWhilePlaying) {
           await new Promise((r) => setTimeout(r, activeNeedsFilmstrip ? 250 : 380));
           continue;

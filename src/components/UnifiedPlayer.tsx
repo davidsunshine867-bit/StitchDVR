@@ -161,6 +161,9 @@ import {
   getActiveVideoUpDurationMs,
   getActiveVideoFilmstripDwellRemainingMs,
   isActiveVideoFilmstripDoneForPlayback,
+  reportPlaybackDecodePressure,
+  isPlaybackPressureActive,
+  shouldSuppressSecondaryDecodersDuringPlayback,
   pumpVideoThumbQueue,
   syncQueuedVisibleThumbTiers,
   invalidateThumbnailCount,
@@ -4762,6 +4765,11 @@ export default function UnifiedPlayer({
     );
     isFullscreenPriorityRef.current = active;
     ThumbnailPrioritization.isFullscreenPriorityActive = active;
+    if (!isPlaying || !isActive) {
+      ThumbnailPrioritization.controlsHiddenDuringPlayback = false;
+      ThumbnailPrioritization.isActiveVideoHevcOr4k = false;
+      ThumbnailPrioritization.prebufferInFlight = false;
+    }
     void syncPlaybackPowerPriorityToTauri(
       Boolean(isPlaying && isActive),
       Boolean(isFullscreenPriorityMode),
@@ -6117,10 +6125,12 @@ export default function UnifiedPlayer({
     }
 
     const isDetailedOrAdvanced = scrubBarMode === "detailed" || scrubBarMode === "advanced";
-    // Keep Current Video filmstrip active in Detailed/Advanced mode or when Current Video is selected in Basic/Compact/Minimal
+    // Keep Current Video filmstrip active in Detailed/Advanced mode or when Current Video is selected in Basic/Compact/Minimal,
+    // except do not burn a secondary hardware decoder while controls are auto-hidden during active playback.
     const activeFilmstripShown =
       timelineActive &&
       !isPlayerLocked &&
+      !(isPlaying && scrubBarsHiddenNow) &&
       (isDetailedOrAdvanced || compactScrubSource === "current");
     ThumbnailPrioritization.activeFilmstripVisible = activeFilmstripShown;
 
@@ -6329,9 +6339,12 @@ export default function UnifiedPlayer({
         scrubStateRef.current !== null ||
         isWheelScrubbingActiveRef.current ||
         isUiBusy() ||
+        shouldAutoHideControlsRef.current ||
+        shouldSuppressSecondaryDecodersDuringPlayback() ||
+        isFullscreenPriorityRef.current ||
         !isActiveVideoFilmstripDoneForPlayback()
       ) {
-        scheduleNext(450);
+        scheduleNext(600);
         return;
       }
 
@@ -8888,6 +8901,9 @@ export default function UnifiedPlayer({
   shouldAutoHideControlsRef.current = shouldAutoHideControls;
   shouldHideCursorRef.current = shouldHideCursor;
   isAnyFullscreenRef.current = isAnyFullscreen;
+  ThumbnailPrioritization.controlsHiddenDuringPlayback = Boolean(
+    isPlaying && isActive && shouldAutoHideControls,
+  );
 
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -11866,6 +11882,7 @@ export default function UnifiedPlayer({
     applyMediaCorsForUrl(inactiveEl, nextUrl);
     inactiveEl.src = nextUrl;
     inactiveEl.load();
+    ThumbnailPrioritization.prebufferInFlight = true;
     reportAdvancedDiagnostic("INFO", "BUFFER", `[PREBUFFER-START] Pre-loading next clip "${nextVid.name}" (${nextVid.id}) onto videoRef${inactiveIndex} (buffer=${preloadBufferRef.current}).`);
   }, [isActive, forceContinuousPlay, getPreloadLeadSec, getFileUrl]);
 
@@ -12324,6 +12341,60 @@ export default function UnifiedPlayer({
           const lastMouseAgo =
             td.lastMouseMoveWallMs > 0 ? Math.max(0, Math.round(now - td.lastMouseMoveWallMs)) : -1;
           const vfcStatsForGuards = getVfcFrameStatsSnapshot();
+          const inactiveRawEl = curActiveVideoIndex === 1 ? el2 : el1;
+          const isPrebufferingNow = Boolean(
+            isVideoPlayingNow &&
+              inactiveRawEl &&
+              inactiveRawEl.dataset.videoId &&
+              inactiveRawEl.src &&
+              inactiveRawEl.readyState < 4 &&
+              inactiveRawEl.networkState === 2,
+          );
+          ThumbnailPrioritization.prebufferInFlight = isPrebufferingNow;
+          const activeProbe =
+            activeStreamProbeRef.current?.videoId === curActiveVideo?.id
+              ? activeStreamProbeRef.current.probe
+              : null;
+          const isHevcOr4kNow = Boolean(
+            isVideoPlayingNow &&
+              ((activeRawEl?.videoWidth ?? 0) >= 2560 ||
+                (activeProbe?.codedWidth ?? 0) >= 2560 ||
+                activeProbe?.isHevc),
+          );
+          ThumbnailPrioritization.isActiveVideoHevcOr4k = isHevcOr4kNow;
+
+          // Closed-loop hardware decode backpressure: immediately pause/abort secondary filmstrips & thumbnails
+          // if the active video experiences rising rVFC decode latency, drops, low readyState, or FPS droop.
+          if (
+            isVideoPlayingNow &&
+            settledPlayback &&
+            activeRawEl &&
+            !activeRawEl.seeking &&
+            !pendingJumpRef.current
+          ) {
+            const avgProcPressure = vfcStatsForGuards?.avgProcMs ?? 0;
+            const procThreshold = isHevcOr4kNow ? 110 : 160;
+            const fpsLagging =
+              expectedFpsNow !== null &&
+              decodedFps !== null &&
+              decodedFps < expectedFpsNow * 0.85;
+            if (
+              avgProcPressure >= procThreshold ||
+              (droppedPerSec ?? 0) >= 1 ||
+              activeRawEl.readyState < 3 ||
+              fpsLagging
+            ) {
+              const wasUnderPressure = isPlaybackPressureActive();
+              reportPlaybackDecodePressure(isHevcOr4kNow ? 6500 : 4000);
+              if (!wasUnderPressure) {
+                reportAdvancedDiagnostic(
+                  "INFO",
+                  "PERF",
+                  `[PLAYBACK-BACKPRESSURE] Engaged for "${curActiveVideo?.name}" (hevcOr4k=${isHevcOr4kNow}, procAvg=${avgProcPressure.toFixed(1)}ms, drop+=${droppedPerSec ?? 0}, dec=${decodedFps ?? "?"}/${expectedFpsNow ?? "?"}, ready=${activeRawEl.readyState}, prebuf=${isPrebufferingNow})`,
+                );
+              }
+            }
+          }
           const loopModeTag = isRepeatingActiveVideoRef.current
             ? activeRawEl?.loop
               ? "native"
@@ -12461,7 +12532,7 @@ export default function UnifiedPlayer({
               decodedFps < expectedFpsNow * 0.65 &&
               (dropsActive || avgProcGuard >= 140);
             const vfcGapDroop = vfcMaxGapMs !== null && vfcMaxGapMs >= 240;
-            const procSpike = avgProcGuard >= 280;
+            const procSpike = avgProcGuard >= (ThumbnailPrioritization.isActiveVideoHevcOr4k ? 180 : 280);
             if ((fpsDroop || vfcGapDroop || procSpike || dropsActive) && now - wc.lastEarlyDroopWakeupMs >= 900) {
               wc.lastEarlyDroopWakeupMs = now;
               wc.earlyDroopWakeups += 1;
@@ -12637,7 +12708,14 @@ export default function UnifiedPlayer({
           }
         }
 
-        // Maintain genuine GPU compositor damage rect in rAF when fullscreen or controls/cursor are hidden
+        // Maintain genuine GPU compositor damage rect in rAF when fullscreen or controls/cursor are hidden.
+        // For 4K/HEVC (or when decode pressure/droop was detected) with hidden controls/cursor, pulse at ~30Hz (32ms)
+        // to match video frame cadence so Windows DWM/DirectComposition never downclocks into idle overlay throttling.
+        const keepaliveIntervalMs =
+          (shouldAutoHideControlsRef.current || shouldHideCursorRef.current) &&
+          (ThumbnailPrioritization.isActiveVideoHevcOr4k || isPlaybackPressureActive())
+            ? 32
+            : 120;
         if (
           !isPhotoMode &&
           curActiveVideo &&
@@ -12645,7 +12723,7 @@ export default function UnifiedPlayer({
           !activeEl.paused &&
           (isFullscreenPriorityRef.current || shouldAutoHideControlsRef.current || shouldHideCursorRef.current || isPlayerLockedRef.current) &&
           compositorKeepaliveRef.current &&
-          now - compositorTickRef.current.lastMs >= 120
+          now - compositorTickRef.current.lastMs >= keepaliveIntervalMs
         ) {
           pulseCompositorKeepalive("raf");
         }

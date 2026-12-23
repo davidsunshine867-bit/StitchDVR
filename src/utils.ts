@@ -410,6 +410,7 @@ export const getMouseIdleHaltMs = (): number => {
 
 let uiBusyUntil = 0;
 let playbackSettlingUntil = 0;
+let playbackUnderPressureUntil = 0;
 let lastMouseMoveAt = 0;
 let lastMouseClientX = -1;
 let lastMouseClientY = -1;
@@ -537,8 +538,36 @@ export const getActiveVideoFilmstripDwellRemainingMs = (): number => {
   return Math.max(0, ACTIVE_VIDEO_FILMSTRIP_PLAYING_DWELL_MS - getActiveVideoUpDurationMs());
 };
 
+export const reportPlaybackDecodePressure = (holdMs: number = 5500) => {
+  const target = performance.now() + holdMs;
+  if (target > playbackUnderPressureUntil) playbackUnderPressureUntil = target;
+};
+
+export const clearPlaybackDecodePressure = () => {
+  playbackUnderPressureUntil = 0;
+};
+
+export const isPlaybackPressureActive = (): boolean => {
+  return performance.now() < playbackUnderPressureUntil;
+};
+
+export const shouldSuppressSecondaryDecodersDuringPlayback = (): boolean => {
+  if (!ThumbnailPrioritization.isPlaying) return false;
+  if (isPlaybackPressureActive()) return true;
+  if (ThumbnailPrioritization.prebufferInFlight) return true;
+  if (ThumbnailPrioritization.controlsHiddenDuringPlayback) return true;
+  const rawPlaybackPrio = safeLocalStorage.getItem("stitch_dvr_playback_priority");
+  const isExclusive =
+    rawPlaybackPrio === "ultra" || ThumbnailPrioritization.isFullscreenPriorityActive;
+  if (isExclusive && ThumbnailPrioritization.isActiveVideoHevcOr4k) {
+    return true;
+  }
+  return false;
+};
+
 export const isCurrentVideoFilmstripPlayingPriorityReady = (): boolean => {
   if (isBackgroundProcessingPaused()) return false;
+  if (shouldSuppressSecondaryDecodersDuringPlayback()) return false;
   if (ThumbnailPrioritization.activeFilmstripVisible === false) return false;
   if (!ThumbnailPrioritization.activeVideo?.file) return false;
   if (ThumbnailPrioritization.isScrubbing || isActiveVideoFilmstripHeldOff()) return false;
@@ -548,6 +577,7 @@ export const isCurrentVideoFilmstripPlayingPriorityReady = (): boolean => {
 export const isActiveVideoFilmstripDoneForPlayback = (): boolean => {
   if (!ThumbnailPrioritization.isPlaying) return false;
   if (isBackgroundProcessingPaused()) return false;
+  if (shouldSuppressSecondaryDecodersDuringPlayback()) return false;
   if (ThumbnailPrioritization.isScrubbing || isActiveVideoFilmstripHeldOff()) return false;
   if (getActiveVideoUpDurationMs() < ACTIVE_VIDEO_FILMSTRIP_PLAYING_DWELL_MS) return false;
   if (activeFilmstripWorkers > 0) return false;
@@ -618,6 +648,9 @@ export const ThumbnailPrioritization = {
   isScrubbing: false,
   isPlaying: false,
   isFullscreenPriorityActive: false,
+  controlsHiddenDuringPlayback: false,
+  isActiveVideoHevcOr4k: false,
+  prebufferInFlight: false,
   albumViewThumbPriorityActive: false,
   activeLoadedAlbumId: null as string | null,
   userPriorityIds: new Set<string>(),
@@ -1640,15 +1673,18 @@ export const pumpVideoThumbQueue = () => {
   const rawPlaybackPrio = safeLocalStorage.getItem("stitch_dvr_playback_priority");
   const isExclusivePlayback =
     isPlaying && (rawPlaybackPrio === "ultra" || ThumbnailPrioritization.isFullscreenPriorityActive);
+  const suppressDuringPlayback = shouldSuppressSecondaryDecodersDuringPlayback();
   const canTrickleVisibleDuringPlayback =
     isPlaying &&
     hasVisible &&
     !uiBusy &&
+    !suppressDuringPlayback &&
+    !isExclusivePlayback &&
     !ThumbnailPrioritization.isScrubbing &&
     isActiveVideoFilmstripDoneForPlayback();
 
-  if (isPlaying && !canTrickleVisibleDuringPlayback && (ThumbnailPrioritization.isFullscreenPriorityActive || !hasImmediate)) {
-    scheduleVideoThumbPump(activeFilmstripWorkers > 0 ? 450 : 380);
+  if (isPlaying && !canTrickleVisibleDuringPlayback && (suppressDuringPlayback || isExclusivePlayback || !hasImmediate)) {
+    scheduleVideoThumbPump(suppressDuringPlayback ? 750 : activeFilmstripWorkers > 0 ? 450 : 380);
     return;
   }
 
@@ -1776,15 +1812,18 @@ const pumpPhotoThumbQueue = () => {
   const rawPlaybackPrio = safeLocalStorage.getItem("stitch_dvr_playback_priority");
   const isExclusivePlayback =
     isPlaying && (rawPlaybackPrio === "ultra" || ThumbnailPrioritization.isFullscreenPriorityActive);
+  const suppressDuringPlayback = shouldSuppressSecondaryDecodersDuringPlayback();
   const canTricklePhotoDuringPlayback =
     isPlaying &&
     hasPriorityPhoto &&
     !uiBusy &&
+    !suppressDuringPlayback &&
+    !isExclusivePlayback &&
     !ThumbnailPrioritization.isScrubbing &&
     isActiveVideoFilmstripDoneForPlayback();
 
-  if (isPlaying && ThumbnailPrioritization.isFullscreenPriorityActive && !canTricklePhotoDuringPlayback) {
-    schedulePhotoThumbPump(380);
+  if (isPlaying && (suppressDuringPlayback || isExclusivePlayback) && !canTricklePhotoDuringPlayback) {
+    schedulePhotoThumbPump(suppressDuringPlayback ? 750 : 380);
     return;
   }
 
@@ -2178,7 +2217,8 @@ export const processFilmstripQueue = async () => {
     ThumbnailPrioritization.activeFilmstripVisible !== false &&
     Boolean(activeFile) &&
     !isActiveVideoFilmstripHeldOff() &&
-    activePlayingDwellReady;
+    activePlayingDwellReady &&
+    (!isPlaying || !shouldSuppressSecondaryDecodersDuringPlayback());
 
   const isMatchesActiveItem = (item: FilmstripQueueItem) =>
     Boolean(activeFile) && (item.file === activeFile || item.fileKey === activeFileKey);
@@ -2299,7 +2339,11 @@ export const processFilmstripQueue = async () => {
           const curActiveKey = curActiveFile ? getFileDedupeKey(curActiveFile) : '';
           const isCurActive = ThumbnailPrioritization.activeFilmstripVisible !== false && curActiveFile && (file === curActiveFile || fileKey === curActiveKey);
           if (isCurActive) {
-            return isActiveVideoFilmstripHeldOff() || ThumbnailPrioritization.isScrubbing;
+            return (
+              isActiveVideoFilmstripHeldOff() ||
+              ThumbnailPrioritization.isScrubbing ||
+              (ThumbnailPrioritization.isPlaying && shouldSuppressSecondaryDecodersDuringPlayback())
+            );
           }
           return shouldPauseNonActiveFilmstrips();
         };
