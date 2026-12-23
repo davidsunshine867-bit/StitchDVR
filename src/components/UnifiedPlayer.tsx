@@ -8164,40 +8164,122 @@ export default function UnifiedPlayer({
     }
   }, [activeVideo, isPlaying, continuousMap, findContigBlockBinarySearch, getCurrentContigTimeMs, setLastManualScrubTime, scrubSpeedMode, scrubFrameCount, performFastVideoSeek, clearGapHold, scheduleWheelSeekFlush]);
 
-  const handleSkip = (dir: 1 | -1) => {
+  const handleSkip = useCallback((dir: 1 | -1) => {
     if (!activeVideo) return;
-    clearGapHold();
-    notifyActiveVideoInteraction(600);
-    const currentIndex = videos.findIndex((v) => v.id === activeVideo.id);
+    const timelineList = sortedVideos.length > 0 ? sortedVideos : videos;
+    const currentIndex = timelineList.findIndex((v) => v.id === activeVideo.id);
     if (currentIndex === -1) return;
 
-    let nextActiveId = activeVideo.id;
-    let targetTime = 0;
+    clearGapHold();
+    notifyActiveVideoInteraction(600);
+    const keepPlaying = isPlayingRef.current;
+
+    let targetVideo = activeVideo;
+    let targetTime = activeVideo.startTime;
+    let targetOffsetSec = 0;
+
     if (dir === 1) {
-      if (currentIndex < videos.length - 1) {
-        const nextV = videos[currentIndex + 1];
-        nextActiveId = nextV.id;
-        setActiveVideoId(nextV.id);
+      if (currentIndex < timelineList.length - 1) {
+        const nextV = timelineList[currentIndex + 1];
+        targetVideo = nextV;
         targetTime = nextV.startTime;
+        targetOffsetSec = 0;
       } else {
-        targetTime = videos[currentIndex].startTime + videos[currentIndex].duration * 1000 - 1;
+        const lastV = timelineList[currentIndex];
+        const effDurSec = Math.max(0, getEffectiveDurationSec(lastV) || lastV.duration || 0);
+        targetVideo = lastV;
+        targetOffsetSec = Math.max(0, effDurSec - 0.05);
+        targetTime = lastV.startTime + targetOffsetSec * 1000;
       }
     } else {
-      if (currentTimestamp > activeVideo.startTime + 2000) {
+      // Read the freshest playback offset inside the active clip (live video element > ref > state)
+      const activeEl = videoRef.current;
+      const baseOffset = (activeVideo as any)?.flagStartOffsetSec || 0;
+      let currentOffsetMs = Math.max(0, (currentTimestampRef.current || currentTimestamp) - activeVideo.startTime);
+      if (
+        !isPhoto(activeVideo.file as unknown as File) &&
+        activeEl &&
+        activeEl.dataset.videoId === activeVideo.id &&
+        Number.isFinite(activeEl.currentTime)
+      ) {
+        currentOffsetMs = Math.max(0, (activeEl.currentTime - baseOffset) * 1000);
+      }
+
+      if (currentOffsetMs > 5000) {
+        // More than 5s into current video: jump back to 0s (beginning of current video)
+        targetVideo = activeVideo;
+        targetOffsetSec = 0;
         targetTime = activeVideo.startTime;
       } else if (currentIndex > 0) {
-        const prevVideo = videos[currentIndex - 1];
-        nextActiveId = prevVideo.id;
-        setActiveVideoId(prevVideo.id);
-        targetTime = Math.max(prevVideo.startTime, prevVideo.startTime + prevVideo.duration * 1000 - 10000);
+        // Within 5s of beginning: jump back to ~10s from the end of the previous video
+        const prevVideo = timelineList[currentIndex - 1];
+        const prevDurSec = Math.max(0, getEffectiveDurationSec(prevVideo) || prevVideo.duration || 0);
+        targetVideo = prevVideo;
+        targetOffsetSec = Math.max(0, prevDurSec - 10);
+        targetTime = Math.max(prevVideo.startTime, prevVideo.startTime + targetOffsetSec * 1000);
       } else {
-        targetTime = videos[0].startTime;
+        // Already on the very first video: jump to its start
+        targetVideo = timelineList[0];
+        targetOffsetSec = 0;
+        targetTime = timelineList[0].startTime;
       }
     }
+
+    const isSameVideo = targetVideo.id === activeVideo.id;
+    currentTimestampRef.current = targetTime;
+    setLastManualScrubTime(targetTime);
     setCurrentTimestamp(targetTime);
+    setGlobalFocusTime(targetTime);
+
+    // Reset watch history candidate when skipping to a new position/video
+    currentWatchCandidateRef.current = {
+      video: targetVideo,
+      timestamp: targetTime,
+      fromSearch: false,
+    };
+    watchPlaybackMsRef.current = 0;
+    watchRecordedRef.current = false;
+
+    if (isSameVideo && !isPhoto(targetVideo.file as unknown as File)) {
+      const baseOffset = (targetVideo as any)?.flagStartOffsetSec || 0;
+      const activeEl = videoRef.current;
+      if (activeEl && activeEl.dataset.videoId === targetVideo.id && activeEl.readyState >= 1) {
+        performFastVideoSeek(baseOffset + targetOffsetSec, targetVideo.id, dir);
+        if (keepPlaying && activeEl.paused) {
+          activeEl.play().catch(() => {});
+        }
+      } else {
+        pendingJumpRef.current = {
+          timestamp: targetTime,
+          videoId: targetVideo.id,
+          videoName: targetVideo.name,
+          offsetSec: targetOffsetSec,
+          reqId: Date.now() + Math.random(),
+          requestedAt: Date.now(),
+          autoPlay: keepPlaying,
+          fromSearch: false,
+        };
+        lastJumpTimeRef.current = performance.now();
+        executeJumpRef.current(dir === -1 ? "skip-back-start" : "skip-forward-same");
+      }
+    } else {
+      setActiveVideoId(targetVideo.id);
+      pendingJumpRef.current = {
+        timestamp: targetTime,
+        videoId: targetVideo.id,
+        videoName: targetVideo.name,
+        offsetSec: targetOffsetSec,
+        reqId: Date.now() + Math.random(),
+        requestedAt: Date.now(),
+        autoPlay: keepPlaying,
+        fromSearch: false,
+      };
+      lastJumpTimeRef.current = performance.now();
+      executeJumpRef.current(dir === -1 ? "skip-back-prev" : "skip-forward-next");
+    }
 
     if (continuousZoomStateRef.current) {
-      const block = continuousMap.blockById.get(nextActiveId);
+      const block = continuousMap.blockById.get(targetVideo.id);
       if (block) {
         const offset = Math.max(0, Math.min(targetTime - block.startTime, block.duration * 1000));
         const newContig = block.contigStart + offset;
@@ -8209,7 +8291,7 @@ export default function UnifiedPlayer({
         continuousZoomStateRef.current = updated;
       }
     }
-  };
+  }, [activeVideo, sortedVideos, videos, currentTimestamp, clearGapHold, setLastManualScrubTime, performFastVideoSeek, continuousMap]);
 
   const handleVideoMouseDown = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
@@ -8752,18 +8834,20 @@ export default function UnifiedPlayer({
       } else if (e.key === "." || e.key === ">") {
         e.preventDefault();
         stepFrame(1);
-      } else if (e.key === "ArrowLeft" && !isPlaying) {
-        e.preventDefault();
+      } else if (e.key === "ArrowLeft") {
         if (e.shiftKey) {
+          e.preventDefault();
           handleSkip(-1);
-        } else {
+        } else if (!isPlaying) {
+          e.preventDefault();
           stepFrame(-1);
         }
-      } else if (e.key === "ArrowRight" && !isPlaying) {
-        e.preventDefault();
+      } else if (e.key === "ArrowRight") {
         if (e.shiftKey) {
+          e.preventDefault();
           handleSkip(1);
-        } else {
+        } else if (!isPlaying) {
+          e.preventDefault();
           stepFrame(1);
         }
       }
@@ -13214,17 +13298,42 @@ export default function UnifiedPlayer({
               watchPlaybackMsRef.current = 0;
               watchRecordedRef.current = false;
             } else if (!watchRecordedRef.current) {
+              // If the user scrubbed/jumped significantly within the same clip before recording, track the new position
+              if (Math.abs(videoTimeMs - currentWatchCandidateRef.current.timestamp) > 10000) {
+                currentWatchCandidateRef.current.timestamp = videoTimeMs;
+                watchPlaybackMsRef.current = 0;
+              }
               watchPlaybackMsRef.current += Math.min(dt, 200);
               if (watchPlaybackMsRef.current >= 2000) {
                 watchRecordedRef.current = true;
                 const cand = currentWatchCandidateRef.current;
+                const candAny = cand.video as any;
+                const isStitchedFlag = Boolean(candAny.flagId);
+                const resolvedAlbumId = isStitchedFlag
+                  ? candAny.albumId || activeAlbumRef.current?.id
+                  : activeAlbumRef.current?.id || candAny.albumId;
+                const resolvedAlbumName = isStitchedFlag
+                  ? candAny.albumName || activeAlbumRef.current?.name
+                  : activeAlbumRef.current?.name || candAny.albumName;
+                const resolvedAbsPath =
+                  cand.video.absolutePath ||
+                  (cand.video.file as any)?.absolutePath ||
+                  candAny.originalAbsolutePath;
+                const resolvedRelPath =
+                  cand.video.relativePath || cand.video.file?.webkitRelativePath;
+                const resolvedDirPath =
+                  candAny.directoryPath ||
+                  (resolvedAbsPath ? resolvedAbsPath.replace(/[\\/][^\\/]+$/, "") : "") ||
+                  getCleanFolderPath(cand.video) ||
+                  "";
                 addWatchHistoryPoint({
-                  videoId: cand.video.id,
+                  videoId: candAny.originalVideoId || cand.video.id,
                   videoName: cand.video.name,
                   folderPath:
                     getCleanFolderPath(cand.video) ||
                     (cand.video.file as any)?.webkitRelativePath ||
                     "",
+                  directoryPath: resolvedDirPath || undefined,
                   timestamp: cand.timestamp,
                   dateFormatted: new Date(
                     cand.video.startTime,
@@ -13235,10 +13344,10 @@ export default function UnifiedPlayer({
                   }),
                   durationSec: Math.round(cand.video.duration || 0),
                   thumbnailUrl: thumbnailCache.get(cand.video.id) || undefined,
-                  albumId: activeAlbumRef.current?.id,
-                  albumName: activeAlbumRef.current?.name,
-                  absolutePath: cand.video.absolutePath || (cand.video.file as any)?.absolutePath,
-                  relativePath: cand.video.relativePath || cand.video.file?.webkitRelativePath,
+                  albumId: resolvedAlbumId,
+                  albumName: resolvedAlbumName,
+                  absolutePath: resolvedAbsPath,
+                  relativePath: resolvedRelPath,
                   fileSize: cand.video.size,
                   lastModified: cand.video.lastModified,
                   videoStartTimeMs: cand.video.startTime,
@@ -13423,40 +13532,60 @@ export default function UnifiedPlayer({
                      };
                      watchPlaybackMsRef.current = 0;
                      watchRecordedRef.current = false;
-                   } else if (!watchRecordedRef.current) {
-                     watchPlaybackMsRef.current += Math.min(dt, 200);
-                     if (watchPlaybackMsRef.current >= 2000) {
-                       watchRecordedRef.current = true;
-                       const cand = currentWatchCandidateRef.current;
-                       addWatchHistoryPoint({
-                         videoId: cand.video.id,
-                         videoName: cand.video.name,
-                         folderPath:
+                     } else if (!watchRecordedRef.current) {
+                       watchPlaybackMsRef.current += Math.min(dt, 200);
+                       if (watchPlaybackMsRef.current >= 2000) {
+                         watchRecordedRef.current = true;
+                         const cand = currentWatchCandidateRef.current;
+                         const candAny = cand.video as any;
+                         const isStitchedFlag = Boolean(candAny.flagId);
+                         const resolvedAlbumId = isStitchedFlag
+                           ? candAny.albumId || activeAlbumRef.current?.id
+                           : activeAlbumRef.current?.id || candAny.albumId;
+                         const resolvedAlbumName = isStitchedFlag
+                           ? candAny.albumName || activeAlbumRef.current?.name
+                           : activeAlbumRef.current?.name || candAny.albumName;
+                         const resolvedAbsPath =
+                           cand.video.absolutePath ||
+                           (cand.video.file as any)?.absolutePath ||
+                           candAny.originalAbsolutePath;
+                         const resolvedRelPath =
+                           cand.video.relativePath || cand.video.file?.webkitRelativePath;
+                         const resolvedDirPath =
+                           candAny.directoryPath ||
+                           (resolvedAbsPath ? resolvedAbsPath.replace(/[\\/][^\\/]+$/, "") : "") ||
                            getCleanFolderPath(cand.video) ||
-                           (cand.video.file as any)?.webkitRelativePath ||
-                           "",
-                         timestamp: cand.timestamp,
-                         dateFormatted: new Date(
-                           cand.video.startTime,
-                         ).toLocaleDateString(undefined, {
-                           month: "short",
-                           day: "numeric",
-                           year: "numeric",
-                         }),
-                         durationSec: Math.round(cand.video.duration || 0),
-                         thumbnailUrl: thumbnailCache.get(cand.video.id) || undefined,
-                         albumId: activeAlbumRef.current?.id,
-                         albumName: activeAlbumRef.current?.name,
-                         absolutePath: cand.video.absolutePath || (cand.video.file as any)?.absolutePath,
-                         relativePath: cand.video.relativePath || cand.video.file?.webkitRelativePath,
-                         fileSize: cand.video.size,
-                         lastModified: cand.video.lastModified,
-                         videoStartTimeMs: cand.video.startTime,
-                         isPhoto: isPhoto(cand.video.file as unknown as File),
-                         rotation: cand.video.rotation,
-                       });
+                           "";
+                         addWatchHistoryPoint({
+                           videoId: candAny.originalVideoId || cand.video.id,
+                           videoName: cand.video.name,
+                           folderPath:
+                             getCleanFolderPath(cand.video) ||
+                             (cand.video.file as any)?.webkitRelativePath ||
+                             "",
+                           directoryPath: resolvedDirPath || undefined,
+                           timestamp: cand.timestamp,
+                           dateFormatted: new Date(
+                             cand.video.startTime,
+                           ).toLocaleDateString(undefined, {
+                             month: "short",
+                             day: "numeric",
+                             year: "numeric",
+                           }),
+                           durationSec: Math.round(cand.video.duration || 0),
+                           thumbnailUrl: thumbnailCache.get(cand.video.id) || undefined,
+                           albumId: resolvedAlbumId,
+                           albumName: resolvedAlbumName,
+                           absolutePath: resolvedAbsPath,
+                           relativePath: resolvedRelPath,
+                           fileSize: cand.video.size,
+                           lastModified: cand.video.lastModified,
+                           videoStartTimeMs: cand.video.startTime,
+                           isPhoto: isPhoto(cand.video.file as unknown as File),
+                           rotation: cand.video.rotation,
+                         });
+                       }
                      }
-                   }
                  }
               }
 
@@ -17640,7 +17769,7 @@ export default function UnifiedPlayer({
                 <button
                   onClick={() => handleSkip(-1)}
                   className="p-1.5 bg-zinc-900 border border-zinc-800 text-white rounded-full hover:bg-zinc-800 transition-colors cursor-pointer"
-                  title="Rewind / Skip Back (Shift + Left Arrow)"
+                  title="Rewind / Skip Back (Shift + Left Arrow): >5s to start, ≤5s to previous clip (-10s from end)"
                 >
                   <Rewind className="w-3.5 h-3.5" />
                 </button>
