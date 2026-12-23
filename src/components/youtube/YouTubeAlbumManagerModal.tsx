@@ -998,6 +998,30 @@ export const YouTubeAlbumManagerModal: React.FC<YouTubeAlbumManagerModalProps> =
                 <span>Hide Shorts (≤ 60s)</span>
               </label>
 
+              <label
+                className="flex items-center gap-1.5 text-xs text-zinc-300 bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1.5"
+                title="Number of thumbnails shown along this album's Detailed View scrub bar (default: 12)"
+              >
+                <span className="text-[11px] font-mono text-zinc-400">Thumbnails:</span>
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={
+                    typeof album.scrubThumbCount === "number" && Number.isFinite(album.scrubThumbCount) && album.scrubThumbCount >= 1
+                      ? Math.floor(album.scrubThumbCount)
+                      : 12
+                  }
+                  onChange={(e) => {
+                    const parsed = Math.floor(Number(e.target.value));
+                    if (Number.isFinite(parsed) && parsed >= 1) {
+                      onUpdateAlbum({ ...album, scrubThumbCount: parsed });
+                    }
+                  }}
+                  className="w-12 bg-transparent text-xs font-mono font-bold text-blue-400 text-right focus:outline-none"
+                />
+              </label>
+
               <select
                 value={album.watchFilter || "all"}
                 onChange={(e) =>

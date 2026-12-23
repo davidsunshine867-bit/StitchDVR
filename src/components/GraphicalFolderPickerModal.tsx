@@ -16,7 +16,7 @@ export interface GraphicalFolderPickerModalProps {
   album: Album;
   isOpen: boolean;
   onClose: () => void;
-  onSave: (albumId: string, newName: string, newDirectories: string[]) => void;
+  onSave: (albumId: string, newName: string, newDirectories: string[], extra?: { scrubThumbCount?: number }) => void;
   authorizedDrives?: string[];
   onAuthorizeDrive?: (letter: string) => void;
   onOpenSourceFolderManager?: () => void;
@@ -80,6 +80,13 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
 }) => {
   const { displayVersion: appDisplayVersion } = useAppVersion();
   const [albumName, setAlbumName] = useState(album.name);
+  const [scrubThumbCountInput, setScrubThumbCountInput] = useState<string>(() =>
+    String(
+      typeof album.scrubThumbCount === 'number' && Number.isFinite(album.scrubThumbCount) && album.scrubThumbCount >= 1
+        ? Math.floor(album.scrubThumbCount)
+        : 12
+    )
+  );
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => {
     return new Set(album.directories.map(normPath));
   });
@@ -1148,7 +1155,13 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
       .filter(Boolean)
       .sort((a: string, b: string) => b.localeCompare(a));
 
-    onSave(album.id, albumName.trim() || album.name, finalDirectories);
+    const parsedThumbCount = Math.floor(Number(scrubThumbCountInput.trim()));
+    const validThumbCount =
+      Number.isFinite(parsedThumbCount) && parsedThumbCount >= 1 ? parsedThumbCount : 12;
+
+    onSave(album.id, albumName.trim() || album.name, finalDirectories, {
+      scrubThumbCount: validThumbCount,
+    });
     onClose();
   };
 
@@ -1251,6 +1264,32 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
               className="flex-1 bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-1.5 text-sm font-semibold text-white focus:outline-none focus:border-blue-500 transition-colors"
               placeholder="Album Title..."
             />
+            <div className="flex items-center gap-2 shrink-0 bg-zinc-950 border border-zinc-700/80 rounded-xl px-2.5 py-1">
+              <label
+                htmlFor="album-scrub-thumb-count"
+                className="text-[10px] font-bold text-zinc-400 font-mono uppercase tracking-wider whitespace-nowrap"
+                title="Number of thumbnails shown along this album's Detailed View scrub bar (default: 12)"
+              >
+                Thumbnails:
+              </label>
+              <input
+                id="album-scrub-thumb-count"
+                type="number"
+                min={1}
+                step={1}
+                value={scrubThumbCountInput}
+                onChange={(e) => setScrubThumbCountInput(e.target.value)}
+                onBlur={() => {
+                  const parsed = Math.floor(Number(scrubThumbCountInput.trim()));
+                  setScrubThumbCountInput(
+                    Number.isFinite(parsed) && parsed >= 1 ? String(parsed) : '12'
+                  );
+                }}
+                className="w-16 bg-transparent text-xs text-blue-400 font-mono font-bold text-right focus:outline-none"
+                placeholder="12"
+                title="Number of thumbnails on this album's scrub bar (default: 12)"
+              />
+            </div>
           </div>
 
           {/* Drive Authorization Row */}

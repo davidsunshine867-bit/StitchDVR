@@ -332,31 +332,195 @@ export function findNearestOfflineCity(
   return bestCity ? { city: bestCity, distanceKm: bestDist } : null;
 }
 
+const REGION_ALIASES: Record<string, string[]> = {
+  // Canada provinces/territories
+  bc: ["british columbia"],
+  ab: ["alberta"],
+  sk: ["saskatchewan"],
+  mb: ["manitoba"],
+  on: ["ontario"],
+  qc: ["quebec", "québec"],
+  nb: ["new brunswick"],
+  ns: ["nova scotia"],
+  pe: ["prince edward island"],
+  nl: ["newfoundland and labrador", "newfoundland"],
+  nt: ["northwest territories"],
+  yt: ["yukon"],
+  nu: ["nunavut"],
+  // US states (common abbreviations)
+  al: ["alabama"],
+  ak: ["alaska"],
+  az: ["arizona"],
+  ar: ["arkansas"],
+  ca: ["california", "canada"],
+  co: ["colorado"],
+  ct: ["connecticut"],
+  de: ["delaware", "germany"],
+  fl: ["florida"],
+  ga: ["georgia"],
+  hi: ["hawaii"],
+  id: ["idaho"],
+  il: ["illinois"],
+  in: ["indiana"],
+  ia: ["iowa"],
+  ks: ["kansas"],
+  ky: ["kentucky"],
+  la: ["louisiana"],
+  me: ["maine"],
+  md: ["maryland"],
+  ma: ["massachusetts"],
+  mi: ["michigan"],
+  mn: ["minnesota"],
+  ms: ["mississippi"],
+  mo: ["missouri"],
+  mt: ["montana"],
+  ne: ["nebraska"],
+  nv: ["nevada"],
+  nh: ["new hampshire"],
+  nj: ["new jersey"],
+  nm: ["new mexico"],
+  ny: ["new york"],
+  nc: ["north carolina"],
+  nd: ["north dakota"],
+  oh: ["ohio"],
+  ok: ["oklahoma"],
+  or: ["oregon"],
+  pa: ["pennsylvania"],
+  ri: ["rhode island"],
+  sc: ["south carolina"],
+  sd: ["south dakota"],
+  tn: ["tennessee"],
+  tx: ["texas"],
+  ut: ["utah"],
+  vt: ["vermont"],
+  va: ["virginia"],
+  wa: ["washington"],
+  wv: ["west virginia"],
+  wi: ["wisconsin"],
+  wy: ["wyoming"],
+  dc: ["district of columbia"],
+  // Countries
+  us: ["united states", "united states of america"],
+  usa: ["united states", "united states of america"],
+  uk: ["united kingdom"],
+  gb: ["united kingdom"],
+  can: ["canada"],
+  fr: ["france"],
+  jp: ["japan"],
+  jpn: ["japan"],
+  ger: ["germany"],
+  it: ["italy"],
+  es: ["spain"],
+  mx: ["mexico"],
+  au: ["australia"],
+  nz: ["new zealand"],
+  kr: ["south korea", "korea"],
+  cn: ["china"],
+  hk: ["hong kong"],
+  sg: ["singapore"],
+  th: ["thailand"],
+  vn: ["vietnam"],
+  nl_c: ["netherlands"],
+  ch: ["switzerland"],
+  at: ["austria"],
+  pt: ["portugal"],
+  gr: ["greece"],
+  se: ["sweden"],
+  no: ["norway"],
+  fi: ["finland"],
+  dk: ["denmark"],
+  ie: ["ireland"],
+  pl: ["poland"],
+  tr: ["turkey"],
+  ae: ["united arab emirates"],
+  uae: ["united arab emirates"],
+  br: ["brazil"],
+  ar_c: ["argentina"],
+  cl: ["chile"],
+  pe_c: ["peru"],
+  co_c: ["colombia"],
+  za: ["south africa"],
+  eg: ["egypt"],
+  in_c: ["india"],
+};
+
+function normalizeGeoToken(str: string): string {
+  return str
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
 export function searchOfflineCities(query: string, limit: number = 12): OfflineCity[] {
-  const q = query.trim().toLowerCase();
-  if (!q || currentBundle.cities.length === 0) return [];
-  const prefixMatches: OfflineCity[] = [];
-  const substringMatches: OfflineCity[] = [];
+  const cleaned = normalizeGeoToken(query).replace(/[,]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!cleaned || currentBundle.cities.length === 0) return [];
+  const tokens = cleaned.split(" ").filter(Boolean);
+  if (tokens.length === 0) return [];
+
+  const scored: { city: OfflineCity; score: number }[] = [];
 
   for (const c of currentBundle.cities) {
-    const nameLow = c.name.toLowerCase();
-    const stateLow = c.state.toLowerCase();
-    const countryLow = c.country.toLowerCase();
-    if (nameLow.startsWith(q)) {
-      prefixMatches.push(c);
-      if (prefixMatches.length >= limit * 2) continue;
-    } else if (
-      nameLow.includes(q) ||
-      `${nameLow}, ${stateLow}`.includes(q) ||
-      `${nameLow}, ${countryLow}`.includes(q) ||
-      (q.length >= 3 && (stateLow.includes(q) || countryLow.includes(q)))
-    ) {
-      if (substringMatches.length < limit * 2) {
-        substringMatches.push(c);
+    const nameLow = normalizeGeoToken(c.name);
+    const stateLow = normalizeGeoToken(c.state);
+    const countryLow = normalizeGeoToken(c.country);
+    const fullHay = `${nameLow} ${stateLow} ${countryLow}`;
+
+    let allMatch = true;
+    let score = 0;
+
+    for (let tIdx = 0; tIdx < tokens.length; tIdx++) {
+      const tok = tokens[tIdx];
+      const aliases = REGION_ALIASES[tok];
+      let matched = false;
+
+      if (nameLow === tok) {
+        score += tIdx === 0 ? 120 : 60;
+        matched = true;
+      } else if (nameLow.startsWith(tok)) {
+        score += tIdx === 0 ? 90 : 40;
+        matched = true;
+      } else if (nameLow.includes(tok)) {
+        score += tIdx === 0 ? 55 : 25;
+        matched = true;
+      } else if (stateLow && (stateLow === tok || stateLow.startsWith(tok) || stateLow.includes(tok))) {
+        score += 45;
+        matched = true;
+      } else if (countryLow && (countryLow === tok || countryLow.startsWith(tok) || countryLow.includes(tok))) {
+        score += 35;
+        matched = true;
+      } else if (aliases) {
+        if (aliases.some((al) => stateLow === al || stateLow.includes(al))) {
+          score += 50;
+          matched = true;
+        } else if (aliases.some((al) => countryLow === al || countryLow.includes(al))) {
+          score += 40;
+          matched = true;
+        }
+      } else if (tok.length >= 2 && fullHay.includes(tok)) {
+        score += 20;
+        matched = true;
+      }
+
+      if (!matched) {
+        allMatch = false;
+        break;
       }
     }
+
+    if (!allMatch) continue;
+
+    // Bonus for full query matching exact city name, plus population tie-breaker
+    if (nameLow === cleaned) score += 80;
+    else if (nameLow.startsWith(cleaned)) score += 45;
+    if (c.capType === 1) score += 12;
+    score += Math.min(20, Math.log10(Math.max(10, c.pop || 10)) * 2.5);
+
+    scored.push({ city: c, score });
   }
-  return [...prefixMatches, ...substringMatches].slice(0, limit);
+
+  scored.sort((a, b) => b.score - a.score || (b.city.pop || 0) - (a.city.pop || 0));
+  return scored.slice(0, limit).map((s) => s.city);
 }
 
 export function subscribeOfflineMapBundle(

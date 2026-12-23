@@ -134,6 +134,8 @@ export interface LocalAlbum {
   customThumbnail?: string;
   groupId?: string;
   order?: number;
+  scrubThumbCount?: number;
+  scrubBarHeight?: number;
 }
 
 export interface YouTubeAlbum {
@@ -155,6 +157,8 @@ export interface YouTubeAlbum {
   videos: YouTubeVideoItem[];
   hideShorts?: boolean;
   watchFilter?: YouTubeWatchFilter;
+  scrubThumbCount?: number;
+  scrubBarHeight?: number;
 }
 
 export type Album = LocalAlbum | YouTubeAlbum;
