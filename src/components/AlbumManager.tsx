@@ -16,15 +16,19 @@ import { ensurePictureModesPersisted } from '../videoAdjustments';
 import { useAppVersion } from '../config/version';
 import { SystemDriveInfo, isTauriDesktop, scanPathMediaSummary, scanNativePaths, createNativeFileProxy } from '../platformFs';
 import {
+  MAX_ALBUM_SCRUB_SAMPLES,
   MAX_ALBUM_STRIP_THUMBS,
+  AlbumScrubSample,
   appendAlbumPersistedThumb,
   deleteAlbumThumbRecord,
+  downsampleChronologicalItems,
   flushAllPendingAlbumThumbWrites,
   getCachedAlbumThumbRecord,
   isAlbumThumbsComplete,
   loadAllAlbumThumbRecords,
   markAlbumThumbsComplete,
   setAlbumPersistedCover,
+  setAlbumScrubSamples,
 } from '../albumThumbStore';
 import { useContextMenu } from '../context/ContextMenuContext';
 import { normalizeContextPathForDisplay } from '../contextMenuTypes';
@@ -43,6 +47,7 @@ interface AlbumManagerProps {
   setFlags?: React.Dispatch<React.SetStateAction<Flag[]>>;
   albumVideosCache?: Record<string, VideoFile[]>;
   onPlayAlbum: (album: Album, startVideo?: VideoFile) => void;
+  onOpenAlbumAtSample?: (album: Album, sample: AlbumScrubSample) => void;
   onOpenAlbum: (album: Album) => void;
   authorizedDrives?: string[];
   expiredDrives?: string[];
@@ -212,6 +217,7 @@ export default function AlbumManager({
   videos, 
   albumVideosCache = {},
   onPlayAlbum,
+  onOpenAlbumAtSample,
   onOpenAlbum,
   authorizedDrives = [],
   expiredDrives = [],
@@ -377,6 +383,13 @@ export default function AlbumManager({
   const [filmstripCache, setFilmstripCache] = useState<Record<string, string[]>>({});
   // Persistent per-video thumbnails (albumId -> { videoId: thumbUrl }) for timeline scrubber rendering
   const [albumVideoThumbCache, setAlbumVideoThumbCache] = useState<Record<string, Record<string, string>>>({});
+  // Persistent downsampled chronological scrub index (max 300 stops per album) so all albums scrub fast even at 1M+ files
+  const [albumScrubIndexCache, setAlbumScrubIndexCache] = useState<
+    Record<string, { samples: AlbumScrubSample[]; totalCount: number }>
+  >({});
+  const syncedScrubSigRef = useRef<Map<string, string>>(new Map());
+  const hoverThumbTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoverThumbFailedRef = useRef<Set<string>>(new Set());
   const [thumbsHydrated, setThumbsHydrated] = useState(false);
 
   // Low-priority idle background album scanner & thumbnail populator state
@@ -431,10 +444,17 @@ export default function AlbumManager({
         const nextCovers: Record<string, string> = {};
         const nextStrips: Record<string, string[]> = {};
         const nextVideoThumbs: Record<string, Record<string, string>> = {};
+        const nextScrubIndexes: Record<string, { samples: AlbumScrubSample[]; totalCount: number }> = {};
         for (const [id, rec] of Object.entries(records)) {
           if (rec.coverThumb) nextCovers[id] = rec.coverThumb;
           if (rec.stripThumbs.length > 0) nextStrips[id] = rec.stripThumbs;
           if (Object.keys(rec.videoThumbs).length > 0) nextVideoThumbs[id] = rec.videoThumbs;
+          if (rec.scrubSamples && rec.scrubSamples.length > 0) {
+            nextScrubIndexes[id] = {
+              samples: rec.scrubSamples,
+              totalCount: rec.scrubTotalCount || rec.scrubSamples.length,
+            };
+          }
         }
         if (Object.keys(nextCovers).length > 0) {
           setAlbumCoverCache((prev) => ({ ...nextCovers, ...prev }));
@@ -453,6 +473,17 @@ export default function AlbumManager({
             const merged = { ...prev };
             for (const [id, map] of Object.entries(nextVideoThumbs)) {
               merged[id] = { ...map, ...(merged[id] || {}) };
+            }
+            return merged;
+          });
+        }
+        if (Object.keys(nextScrubIndexes).length > 0) {
+          setAlbumScrubIndexCache((prev) => {
+            const merged = { ...prev };
+            for (const [id, idx] of Object.entries(nextScrubIndexes)) {
+              if (!merged[id] || idx.samples.length > merged[id].samples.length) {
+                merged[id] = idx;
+              }
             }
             return merged;
           });
@@ -728,6 +759,13 @@ export default function AlbumManager({
   const [scrubPercent, setScrubPercent] = useState<number>(0);
   const [hoverPosition, setHoverPosition] = useState<{ x: number; y: number } | null>(null);
   const [hoverValueRef, setHoverValueRef] = useState<VideoFile | null>(null);
+  const [hoverSampleMeta, setHoverSampleMeta] = useState<{
+    albumId: string;
+    sample: AlbumScrubSample;
+    index: number;
+    total: number;
+    liveFile?: File | null;
+  } | null>(null);
 
   const importFileRef = useRef<HTMLInputElement>(null);
   const mobileFileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
@@ -853,11 +891,39 @@ export default function AlbumManager({
     });
   }, [albums, albumCategoryTab, isAlbumMatchSearch]);
 
+  const videoFileToScrubSample = useCallback((
+    v: VideoFile,
+    existingThumbs?: Record<string, string>
+  ): AlbumScrubSample => {
+    const isPic = !v.isYouTube && isPhoto(v.file as unknown as File);
+    const absPath =
+      v.absolutePath ||
+      (v.file && typeof (v.file as unknown as { path?: string }).path === 'string'
+        ? (v.file as unknown as { path?: string }).path
+        : undefined);
+    return {
+      id: v.id,
+      name: v.name,
+      startTime: Number.isFinite(v.startTime) ? v.startTime : 0,
+      duration: Number.isFinite(v.duration) ? v.duration : isPic ? 3 : 0,
+      size: Number.isFinite(v.size) ? v.size : 0,
+      isPhoto: isPic,
+      relativePath: v.relativePath,
+      absolutePath: absPath,
+      thumbUrl: v.isYouTube ? v.youtubeThumbnailUrl : existingThumbs?.[v.id],
+      youtubeVideoId: v.youtubeVideoId,
+      youtubeChannel: v.youtubeChannel,
+    };
+  }, []);
+
   // Pre-compute metrics once per album so sorting and cards do O(1) lookups instead of O(N log N) rescans per frame
   const albumMetricsById = useMemo(() => {
     const map: Record<string, {
       albumVids: VideoFile[];
       sortedVids: VideoFile[];
+      scrubEntries: AlbumScrubSample[];
+      scrubTotalCount: number;
+      scrubSource: 'live' | 'index' | 'none';
       durationTotal: number;
       sizeTotal: number;
       photoCount: number;
@@ -868,16 +934,26 @@ export default function AlbumManager({
 
     for (const album of albums) {
       const albumVids = getAlbumVideos(album);
+      const indexed = albumScrubIndexCache[album.id];
+      const videoThumbsMap = albumVideoThumbCache[album.id];
+
       if (albumVids.length === 0) {
+        const scrubEntries = indexed?.samples || [];
+        const scrubTotalCount = indexed?.totalCount || scrubEntries.length;
+        const earliest = scrubEntries.length > 0 ? scrubEntries[0].startTime : null;
+        const latest = scrubEntries.length > 0 ? scrubEntries[scrubEntries.length - 1].startTime : null;
         map[album.id] = {
           albumVids,
           sortedVids: albumVids,
+          scrubEntries,
+          scrubTotalCount,
+          scrubSource: scrubEntries.length > 0 ? 'index' : 'none',
           durationTotal: 0,
           sizeTotal: 0,
           photoCount: 0,
           videoCount: 0,
-          earliest: null,
-          latest: null,
+          earliest,
+          latest,
         };
         continue;
       }
@@ -894,9 +970,14 @@ export default function AlbumManager({
           photoCount++;
         }
       }
+      const downsampled = downsampleChronologicalItems(sortedVids, MAX_ALBUM_SCRUB_SAMPLES);
+      const scrubEntries = downsampled.map((v) => videoFileToScrubSample(v, videoThumbsMap));
       map[album.id] = {
         albumVids,
         sortedVids,
+        scrubEntries,
+        scrubTotalCount: sortedVids.length,
+        scrubSource: 'live',
         durationTotal,
         sizeTotal,
         photoCount,
@@ -907,13 +988,49 @@ export default function AlbumManager({
     }
 
     return map;
-  }, [albums, getAlbumVideos]);
+  }, [albums, getAlbumVideos, albumScrubIndexCache, albumVideoThumbCache, videoFileToScrubSample]);
+
+  // Persist downsampled <=300 scrub index whenever live/cached/YouTube album media is available
+  useEffect(() => {
+    if (isMobileView || !thumbsHydrated) return;
+    const updates: Record<string, { samples: AlbumScrubSample[]; totalCount: number }> = {};
+    for (const album of albums) {
+      const m = albumMetricsById[album.id];
+      if (!m || m.scrubSource !== 'live' || m.scrubEntries.length === 0) continue;
+      const first = m.scrubEntries[0];
+      const last = m.scrubEntries[m.scrubEntries.length - 1];
+      const sig = `${m.scrubTotalCount}:${first.id}:${last.id}:${first.startTime}:${last.startTime}`;
+      const existingIdx = albumScrubIndexCache[album.id];
+      if (
+        syncedScrubSigRef.current.get(album.id) === sig &&
+        existingIdx &&
+        existingIdx.samples.length > 0 &&
+        existingIdx.totalCount === m.scrubTotalCount
+      ) {
+        continue;
+      }
+      syncedScrubSigRef.current.set(album.id, sig);
+      const saved = setAlbumScrubSamples(album.id, m.scrubEntries, m.scrubTotalCount);
+      if (saved.scrubSamples && saved.scrubSamples.length > 0) {
+        updates[album.id] = {
+          samples: saved.scrubSamples,
+          totalCount: saved.scrubTotalCount || m.scrubTotalCount,
+        };
+      }
+    }
+    if (Object.keys(updates).length > 0) {
+      setAlbumScrubIndexCache((prev) => ({ ...prev, ...updates }));
+    }
+  }, [isMobileView, thumbsHydrated, albums, albumMetricsById, albumScrubIndexCache]);
 
   // Album metrics lookup helper
   const getAlbumMetrics = useCallback((album: Album) => {
     return albumMetricsById[album.id] || {
       albumVids: [],
       sortedVids: [],
+      scrubEntries: [] as AlbumScrubSample[],
+      scrubTotalCount: 0,
+      scrubSource: 'none' as const,
       durationTotal: 0,
       sizeTotal: 0,
       photoCount: 0,
@@ -1370,8 +1487,25 @@ export default function AlbumManager({
         );
 
         if (builtVideos.length > 0) {
+          builtVideos.sort((a, b) => a.startTime - b.startTime);
           bgLoadedAlbumVideosRef.current[album.id] = builtVideos;
           bgLoadedOrderRef.current = [album.id, ...bgLoadedOrderRef.current.filter((id) => id !== album.id)];
+
+          // Persist downsampled <=300 chronological scrub index so Album View scrubs instantaneously even for 1M+ files
+          const existingRec = getCachedAlbumThumbRecord(album.id);
+          const downsampled = downsampleChronologicalItems(builtVideos, MAX_ALBUM_SCRUB_SAMPLES).map((v) =>
+            videoFileToScrubSample(v, existingRec?.videoThumbs)
+          );
+          const savedRec = setAlbumScrubSamples(album.id, downsampled, builtVideos.length);
+          if (savedRec.scrubSamples && savedRec.scrubSamples.length > 0) {
+            setAlbumScrubIndexCache((prev) => ({
+              ...prev,
+              [album.id]: {
+                samples: savedRec.scrubSamples!,
+                totalCount: savedRec.scrubTotalCount || builtVideos.length,
+              },
+            }));
+          }
         } else {
           // Confirmed empty folder — mark complete so we don't keep re-scanning endlessly
           markAlbumThumbsComplete(album.id, getDirSignature(album), 0);
@@ -1417,10 +1551,13 @@ export default function AlbumManager({
       const cd = albumThumbCooldownRef.current.get(album.id) || 0;
       if (nowMs < cd) return false;
       const sig = getDirSignature(album);
-      // Fast persistent completion check (survives close/open/updates!)
-      if (isAlbumThumbsComplete(album.id, sig)) return false;
-
       const rec = getCachedAlbumThumbRecord(album.id);
+      const hasScrubIndex = Boolean(rec?.scrubSamples && rec.scrubSamples.length > 0);
+      const isKnownEmpty = Boolean(album.scanStats && album.scanStats.totalFiles === 0);
+      // Fast persistent completion check (survives close/open/updates!), but still allow
+      // pre-v1.0.83 albums to build their downsampled <=300 scrub index once.
+      if (isAlbumThumbsComplete(album.id, sig) && (hasScrubIndex || isKnownEmpty)) return false;
+
       const stripCount = rec?.stripThumbs.length || 0;
       const hasCover = Boolean(
         album.customThumbnail ||
@@ -1634,7 +1771,16 @@ export default function AlbumManager({
       }
 
       const getSampleKey = (v: VideoFile) => `${v.id || v.relativePath || v.name}_${v.size || 0}`;
-      const unsampled = vids.filter((v) => !sampledSet.has(getSampleKey(v)));
+      // Prefer populating thumbnails for the <=300 chronological scrub index stops first
+      // so hovering across any part of the scrubber shows real thumbnails across the whole album.
+      let scrubPool: VideoFile[] = [];
+      if (rec?.scrubSamples && rec.scrubSamples.length > 0) {
+        const scrubIdSet = new Set(rec.scrubSamples.map((s) => s.id));
+        scrubPool = vids.filter(
+          (v) => scrubIdSet.has(v.id) && !rec.videoThumbs[v.id] && !sampledSet.has(getSampleKey(v))
+        );
+      }
+      const unsampled = scrubPool.length > 0 ? scrubPool : vids.filter((v) => !sampledSet.has(getSampleKey(v)));
       const pool = unsampled.length > 0 ? unsampled : vids;
       const target = pool.length > 0 ? pool[Math.floor(Math.random() * pool.length)] : null;
       if (!target || !target.file) {
@@ -1667,11 +1813,21 @@ export default function AlbumManager({
           });
           setFilmstripCache((prev) => ({ ...prev, [album.id]: updated.stripThumbs }));
           setAlbumVideoThumbCache((prev) => ({ ...prev, [album.id]: updated.videoThumbs }));
+          if (updated.scrubSamples && updated.scrubSamples.length > 0) {
+            setAlbumScrubIndexCache((prev) => ({
+              ...prev,
+              [album.id]: {
+                samples: updated.scrubSamples!,
+                totalCount: updated.scrubTotalCount || updated.scrubSamples!.length,
+              },
+            }));
+          }
           if (updated.coverThumb) {
             setAlbumCoverCache((prev) => (prev[album.id] ? prev : { ...prev, [album.id]: updated.coverThumb! }));
           }
           const localTarget = Math.min(MAX_ALBUM_STRIP_THUMBS, vids.length);
-          if (updated.coverThumb && updated.stripThumbs.length >= localTarget) {
+          const hasScrubIndex = Boolean(updated.scrubSamples && updated.scrubSamples.length > 0);
+          if (updated.coverThumb && updated.stripThumbs.length >= localTarget && hasScrubIndex) {
             markAlbumThumbsComplete(album.id, getDirSignature(album), localTarget);
           }
           return true;
@@ -2608,38 +2764,137 @@ export default function AlbumManager({
     if (importFileRef.current) importFileRef.current.value = '';
   };
 
-  // Scrub timeline timeline calculations
-  const handleScrubMove = (e: React.MouseEvent<HTMLDivElement>, albumId: string, sortedVideos: VideoFile[]) => {
-    if (sortedVideos.length === 0) return;
-    
+  // Scrub timeline calculations over the <=300 downsampled chronological scrub index
+  const handleScrubMove = (
+    e: React.MouseEvent<HTMLDivElement>,
+    albumId: string,
+    scrubEntries: AlbumScrubSample[],
+    totalCount: number,
+    liveVideos: VideoFile[] = []
+  ) => {
+    if (scrubEntries.length === 0) return;
+
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const percent = Math.min(Math.max(0, x / rect.width), 1);
-    
+
     setHoveredAlbumId(albumId);
     setScrubPercent(percent);
-    
-    // Find closest file matching this percent
+
     const index = Math.min(
-      Math.floor(percent * sortedVideos.length),
-      sortedVideos.length - 1
+      Math.floor(percent * scrubEntries.length),
+      scrubEntries.length - 1
     );
-    const matchedFile = sortedVideos[index];
-    setHoverValueRef(matchedFile);
-    if (matchedFile) {
-      ThumbnailPrioritization.tagPriorityId(matchedFile.id);
+    const sample = scrubEntries[index];
+    const effectiveTotal = Math.max(scrubEntries.length, totalCount);
+
+    let matchedLive: VideoFile | null = null;
+    if (liveVideos.length > 0 && sample) {
+      // Fast approximate lookup first (O(1)), falling back to id check only if needed
+      const approxIdx = Math.min(
+        liveVideos.length - 1,
+        Math.round((index / Math.max(1, scrubEntries.length - 1)) * (liveVideos.length - 1))
+      );
+      if (liveVideos[approxIdx]?.id === sample.id) {
+        matchedLive = liveVideos[approxIdx];
+      } else {
+        matchedLive = liveVideos.find((v) => v.id === sample.id) || null;
+      }
+    } else if (bgLoadedAlbumVideosRef.current[albumId]?.length && sample) {
+      const bgVids = bgLoadedAlbumVideosRef.current[albumId];
+      const approxIdx = Math.min(
+        bgVids.length - 1,
+        Math.round((index / Math.max(1, scrubEntries.length - 1)) * (bgVids.length - 1))
+      );
+      if (bgVids[approxIdx]?.id === sample.id) {
+        matchedLive = bgVids[approxIdx];
+      }
     }
-    
-    // Position tooltip nicely above the newly enlarged track bar (~165px tall tooltip)
+
+    setHoverValueRef(matchedLive);
+    setHoverSampleMeta({
+      albumId,
+      sample,
+      index,
+      total: effectiveTotal,
+      liveFile: matchedLive ? (matchedLive.file as unknown as File) : null,
+    });
+
+    if (matchedLive) {
+      ThumbnailPrioritization.tagPriorityId(matchedLive.id);
+    }
+
+    // Lazily decode the exact hovered frame if this clip is available locally and lacks a cached thumbnail
+    if (hoverThumbTimerRef.current) {
+      clearTimeout(hoverThumbTimerRef.current);
+      hoverThumbTimerRef.current = null;
+    }
+    const existingThumb =
+      albumVideoThumbCache[albumId]?.[sample.id] || sample.thumbUrl;
+    const isYt = Boolean(sample.youtubeVideoId);
+    const failKey = `${albumId}:${sample.id}`;
+    if (
+      !existingThumb &&
+      !isYt &&
+      matchedLive?.file &&
+      !hoverThumbFailedRef.current.has(failKey) &&
+      !isThumbDecoderBusy()
+    ) {
+      const targetVid = matchedLive;
+      const targetSampleId = sample.id;
+      hoverThumbTimerRef.current = setTimeout(() => {
+        hoverThumbTimerRef.current = null;
+        if (isThumbDecoderBusy()) return;
+        const f = targetVid.file as unknown as File;
+        const dur = targetVid.duration || 3;
+        const seekTime = isPhoto(f)
+          ? undefined
+          : dur > 2
+          ? Math.min(dur * 0.25, 4)
+          : Math.max(0.1, dur * 0.5);
+        generateThumb(f, 2, seekTime, 'visible')
+          .then((thumb) => {
+            if (thumb && thumb.startsWith('data:')) {
+              const updated = appendAlbumPersistedThumb(albumId, thumb, {
+                sampleKey: `${targetVid.id || targetVid.relativePath || targetVid.name}_${targetVid.size || 0}`,
+                videoId: targetSampleId,
+              });
+              setFilmstripCache((prev) => ({ ...prev, [albumId]: updated.stripThumbs }));
+              setAlbumVideoThumbCache((prev) => ({ ...prev, [albumId]: updated.videoThumbs }));
+              if (updated.scrubSamples && updated.scrubSamples.length > 0) {
+                setAlbumScrubIndexCache((prev) => ({
+                  ...prev,
+                  [albumId]: {
+                    samples: updated.scrubSamples!,
+                    totalCount: updated.scrubTotalCount || updated.scrubSamples!.length,
+                  },
+                }));
+              }
+            } else {
+              hoverThumbFailedRef.current.add(failKey);
+            }
+          })
+          .catch(() => {
+            hoverThumbFailedRef.current.add(failKey);
+          });
+      }, 180);
+    }
+
+    // Position tooltip nicely above the enlarged track bar (~185px tall tooltip)
     setHoverPosition({
       x: e.clientX,
-      y: rect.top - 170 // above the track bar
+      y: Math.max(12, rect.top - 182),
     });
   };
 
   const handleScrubLeave = () => {
+    if (hoverThumbTimerRef.current) {
+      clearTimeout(hoverThumbTimerRef.current);
+      hoverThumbTimerRef.current = null;
+    }
     setHoveredAlbumId(null);
     setHoverValueRef(null);
+    setHoverSampleMeta(null);
     setHoverPosition(null);
   };
 
@@ -3784,15 +4039,15 @@ export default function AlbumManager({
           <div data-font-group="album_grid_cards" className="grid grid-cols-1 gap-4 font-group-hover-highlight">
             {filteredAlbums.map((album, index) => {
               const isEditing = editingAlbumId === album.id;
-              const { albumVids, sortedVids, durationTotal, sizeTotal } = getAlbumMetrics(album);
+              const { albumVids, sortedVids, scrubEntries, scrubTotalCount, durationTotal, sizeTotal } = getAlbumMetrics(album);
 
-              const earliestY = sortedVids.length > 0
-                ? new Date(sortedVids[0].startTime).getFullYear()
+              const earliestY = scrubEntries.length > 0
+                ? new Date(scrubEntries[0].startTime).getFullYear()
                 : album.scanStats?.earliestTimestamp
                 ? new Date(album.scanStats.earliestTimestamp).getFullYear()
                 : null;
-              const latestY = sortedVids.length > 0
-                ? new Date(sortedVids[sortedVids.length - 1].startTime).getFullYear()
+              const latestY = scrubEntries.length > 0
+                ? new Date(scrubEntries[scrubEntries.length - 1].startTime).getFullYear()
                 : album.scanStats?.latestTimestamp
                 ? new Date(album.scanStats.latestTimestamp).getFullYear()
                 : null;
@@ -4354,7 +4609,7 @@ export default function AlbumManager({
                       </div>
                     </div>
 
-                    {sortedVids.length === 0 ? (
+                    {scrubEntries.length === 0 ? (
                       (() => {
                         const persistedStrip = filmstripCache[album.id] || [];
                         if (persistedStrip.length > 0) {
@@ -4364,7 +4619,7 @@ export default function AlbumManager({
                               onMouseLeave={() => handleAlbumHoverEnd(album.id)}
                               onClick={() => onOpenAlbum(album)}
                               className="relative flex-grow min-h-[140px] bg-zinc-950 border border-zinc-800 rounded-xl flex items-stretch overflow-hidden group select-none cursor-pointer hover:border-zinc-750 transition-colors shadow-inner"
-                              title="Saved album preview thumbnails — click to open album"
+                              title="Saved album preview thumbnails — click to open album and build scrub index"
                             >
                               <div className="absolute inset-0 flex items-stretch divide-x divide-zinc-900/60 pointer-events-none">
                                 {persistedStrip.slice(0, 12).map((src, i) => (
@@ -4380,7 +4635,7 @@ export default function AlbumManager({
                                 ))}
                               </div>
                               <div className="absolute bottom-2 right-2 bg-black/75 border border-zinc-700/60 text-zinc-200 text-[9px] font-mono px-2 py-0.5 rounded pointer-events-none">
-                                {persistedStrip.length} saved preview{persistedStrip.length === 1 ? '' : 's'}
+                                {persistedStrip.length} saved preview{persistedStrip.length === 1 ? '' : 's'} • indexing scrub bar...
                               </div>
                             </div>
                           );
@@ -4396,15 +4651,15 @@ export default function AlbumManager({
                               {album.directories.length === 0
                                 ? 'Timeline Is Empty'
                                 : idleScanStatus.state === 'working' && idleScanStatus.albumId === album.id
-                                ? 'Loading & Caching Album Filmstrip...'
+                                ? 'Loading & Caching Album Scrub Index...'
                                 : 'Queued For Filmstrip Preview'}
                             </span>
                             <p className="text-[10px] text-zinc-650 mt-1 max-w-[280px]">
                               {album.directories.length === 0
                                 ? "Provide filter paths on this Album under 'Source Folder Manager' to map media."
                                 : album.scanStats && (album.scanStats.totalFiles || 0) > 0
-                                ? `${album.scanStats.totalFiles!.toLocaleString()} files indexed — waiting for idle slot to generate permanent thumbnails.`
-                                : "Hover this area for 5s or remain idle to scan and cache permanent preview thumbnails."}
+                                ? `${album.scanStats.totalFiles!.toLocaleString()} files indexed — waiting for idle slot to build scrub bar & thumbnails.`
+                                : "Hover this area for 5s or remain idle to scan and cache permanent scrub bar previews."}
                             </p>
                           </div>
                         );
@@ -4413,49 +4668,75 @@ export default function AlbumManager({
                       <div 
                         className="relative flex-grow min-h-[140px] bg-zinc-950 border border-zinc-800 rounded-xl flex items-stretch overflow-hidden group select-none cursor-pointer hover:border-zinc-750 transition-colors shadow-inner"
                         onMouseEnter={() => handleAlbumHoverStart(album.id)}
-                        onMouseMove={(e) => handleScrubMove(e, album.id, sortedVids)}
+                        onMouseMove={(e) => handleScrubMove(e, album.id, scrubEntries, scrubTotalCount, sortedVids)}
                         onMouseLeave={() => {
                           handleAlbumHoverEnd(album.id);
                           handleScrubLeave();
                         }}
-                        onClick={() => {
-                          if (hoverValueRef) {
+                        onClick={(e) => {
+                          let targetSample =
+                            hoverSampleMeta && hoverSampleMeta.albumId === album.id
+                              ? hoverSampleMeta.sample
+                              : null;
+                          if (!targetSample && scrubEntries.length > 0) {
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const pct = Math.min(Math.max(0, (e.clientX - rect.left) / Math.max(1, rect.width)), 1);
+                            const idx = Math.min(Math.floor(pct * scrubEntries.length), scrubEntries.length - 1);
+                            targetSample = scrubEntries[idx];
+                          }
+                          if (!targetSample) return;
+
+                          if (hoverValueRef && sortedVids.length > 0) {
                             ThumbnailPrioritization.tagPriorityRange(sortedVids, hoverValueRef, 3);
-                            onPlayAlbum(album, hoverValueRef);
+                          }
+                          if (onOpenAlbumAtSample) {
+                            onOpenAlbumAtSample(album, targetSample);
+                          } else {
+                            const matchedVid =
+                              hoverValueRef || sortedVids.find((v) => v.id === targetSample!.id);
+                            onPlayAlbum(album, matchedVid);
                           }
                         }}
                       >
-                        {/* Filmstrip representation of timeline cells - Displays actual previews of the album media! */}
+                        {/* Filmstrip representation of timeline cells — works for ALL albums (open, cached, YouTube, and indexed/unloaded) */}
                         <div className="absolute inset-0 flex items-stretch divide-x divide-zinc-900/60 pointer-events-none">
                           {(() => {
                             const maxThumbs = 12;
-                            const sampledVids = [];
-                            if (sortedVids.length > 0) {
-                              const step = Math.max(1, Math.floor(sortedVids.length / maxThumbs));
-                              for (let i = 0; i < sortedVids.length && sampledVids.length < maxThumbs; i += step) {
-                                sampledVids.push(sortedVids[i]);
-                              }
-                            }
+                            const sampledStops = downsampleChronologicalItems<AlbumScrubSample>(scrubEntries, maxThumbs);
                             const videoThumbsMap = albumVideoThumbCache[album.id] || {};
                             const stripThumbsArr = filmstripCache[album.id] || [];
-                            return sampledVids.map((v, cellIdx) => {
-                              const isPic = !v.isYouTube && isPhoto(v.file as unknown as File);
-                              const persistedThumb = videoThumbsMap[v.id] || (!isPic && stripThumbsArr.length > 0 ? stripThumbsArr[cellIdx % stripThumbsArr.length] : undefined);
+                            return sampledStops.map((s, cellIdx) => {
+                              const isYt = Boolean(s.youtubeVideoId);
+                              const isPic = !isYt && s.isPhoto;
+                              const ytThumb = isYt
+                                ? s.thumbUrl || `https://i.ytimg.com/vi/${s.youtubeVideoId}/hqdefault.jpg`
+                                : undefined;
+                              const persistedThumb =
+                                videoThumbsMap[s.id] ||
+                                s.thumbUrl ||
+                                (!isPic && stripThumbsArr.length > 0
+                                  ? stripThumbsArr[cellIdx % stripThumbsArr.length]
+                                  : undefined);
+                              let livePhotoUrl: string | undefined;
+                              if (!persistedThumb && isPic && sortedVids.length > 0) {
+                                const lv = sortedVids.find((v) => v.id === s.id);
+                                if (lv?.file) livePhotoUrl = createPlayableMediaUrl(lv.file as unknown as File) || undefined;
+                              }
                               return (
                                 <div 
-                                  key={v.id} 
+                                  key={`${s.id}_${cellIdx}`} 
                                   className="flex-grow flex-1 min-w-[32px] relative overflow-hidden group/cell bg-zinc-950/20"
                                 >
-                                  {v.isYouTube && v.youtubeThumbnailUrl ? (
+                                  {ytThumb ? (
                                     <div className="absolute inset-0">
                                       <img
-                                        src={v.youtubeThumbnailUrl}
+                                        src={ytThumb}
                                         alt=""
                                         referrerPolicy="no-referrer"
                                         className="w-full h-full object-cover opacity-80 group-hover/cell:opacity-100 transition-all duration-350"
                                       />
                                       <span className="absolute bottom-1 right-1 bg-black/80 text-white text-[7.5px] font-mono px-1 rounded">
-                                        {formatDuration(v.duration)}
+                                        {formatDuration(s.duration)}
                                       </span>
                                     </div>
                                   ) : persistedThumb ? (
@@ -4467,13 +4748,13 @@ export default function AlbumManager({
                                       />
                                       {!isPic && (
                                         <span className="absolute bottom-1 right-1 bg-black/75 text-white text-[7.5px] font-mono px-1 rounded">
-                                          {formatDuration(v.duration)}
+                                          {formatDuration(s.duration)}
                                         </span>
                                       )}
                                     </div>
-                                  ) : isPic ? (
+                                  ) : livePhotoUrl ? (
                                     <img 
-                                      src={createPlayableMediaUrl(v.file as unknown as File) || ''} 
+                                      src={livePhotoUrl} 
                                       alt="" 
                                       referrerPolicy="no-referrer"
                                       className="absolute inset-0 w-full h-full object-cover opacity-70 group-hover/cell:opacity-100 transition-all duration-350 scale-100 group-hover/cell:scale-110"
@@ -4484,72 +4765,77 @@ export default function AlbumManager({
                                         <Play className="w-2.5 h-2.5 text-blue-400 fill-current opacity-70" />
                                       </div>
                                       <span className="text-[7.5px] text-zinc-550 font-mono mt-1 w-full truncate px-1">
-                                        {formatDuration(v.duration)}
+                                        {formatDuration(s.duration)}
                                       </span>
                                     </div>
                                   )}
                                   
                                   {/* Micro marker on top of each cell */}
-                                  <div className={`absolute top-0 inset-x-0 h-1 ${v.isYouTube ? 'bg-red-500/60' : isPic ? 'bg-amber-500/35' : 'bg-blue-500/35'}`} />
+                                  <div className={`absolute top-0 inset-x-0 h-1 ${isYt ? 'bg-red-500/60' : isPic ? 'bg-amber-500/35' : 'bg-blue-500/35'}`} />
                                 </div>
                               );
                             });
                           })()}
                         </div>
 
-                        {/* Visual Flags on Album View Scrub Bar */}
+                        {/* Visual Flags on Album View Scrub Bar (O(<=300) fast lookup even for 1M+ file albums) */}
                         {(() => {
-                          if (!flags || flags.length === 0 || sortedVids.length === 0) return null;
-                          const albumMinTime = sortedVids[0].startTime;
-                          const albumMaxTime = sortedVids[sortedVids.length - 1].startTime + Math.max(1000, ((sortedVids[sortedVids.length - 1].duration || 1) * 1000));
-                          
+                          if (!flags || flags.length === 0 || scrubEntries.length === 0) return null;
+                          const sampleCount = scrubEntries.length;
+                          const albumMinTime = scrubEntries[0].startTime;
+                          const lastSample = scrubEntries[sampleCount - 1];
+                          const albumMaxTime = lastSample.startTime + Math.max(1000, (lastSample.duration || 1) * 1000);
+                          const sampleIdSet = new Set(scrubEntries.map((s) => s.id));
+
                           const albumFlags = flags.filter((f) => {
                             if (f.albumId && f.albumId === album.id) return true;
                             if (f.albumName && f.albumName.toLowerCase() === album.name.toLowerCase()) return true;
-                            if (f.videoId && sortedVids.some((v) => v.id === f.videoId)) return true;
+                            if (f.videoId && sampleIdSet.has(f.videoId)) return true;
                             const fEnd = f.end || f.start;
                             return f.start <= albumMaxTime && fEnd >= albumMinTime;
                           });
+                          if (albumFlags.length === 0) return null;
+
+                          const findSampleIndexForTs = (ts: number, preferredVideoId?: string): number => {
+                            if (preferredVideoId) {
+                              const byId = scrubEntries.findIndex((s) => s.id === preferredVideoId);
+                              if (byId >= 0) return byId;
+                            }
+                            let lo = 0;
+                            let hi = sampleCount - 1;
+                            while (lo < hi) {
+                              const mid = (lo + hi) >> 1;
+                              if (scrubEntries[mid].startTime < ts) lo = mid + 1;
+                              else hi = mid;
+                            }
+                            let best = lo;
+                            if (lo > 0) {
+                              const prev = scrubEntries[lo - 1];
+                              const prevEnd = prev.startTime + Math.max(1000, (prev.duration || 1) * 1000);
+                              if (ts <= prevEnd || Math.abs(prev.startTime - ts) < Math.abs(scrubEntries[lo].startTime - ts)) {
+                                best = lo - 1;
+                              }
+                            }
+                            return best;
+                          };
 
                           return albumFlags.map((flag) => {
-                            let vidIndex = -1;
-                            if (flag.videoId) {
-                              vidIndex = sortedVids.findIndex((v) => v.id === flag.videoId);
-                            }
-                            if (vidIndex === -1) {
-                              vidIndex = sortedVids.findIndex(
-                                (v) => flag.start >= v.startTime && flag.start < v.startTime + Math.max(1000, (v.duration || 1) * 1000)
-                              );
-                            }
-                            if (vidIndex === -1) {
-                              let minDiff = Infinity;
-                              sortedVids.forEach((v, idx) => {
-                                const diff = Math.abs(v.startTime - flag.start);
-                                if (diff < minDiff) {
-                                  minDiff = diff;
-                                  vidIndex = idx;
-                                }
-                              });
-                            }
-                            if (vidIndex === -1) return null;
+                            const sampleIdx = findSampleIndexForTs(flag.start, flag.videoId);
+                            const targetSample = scrubEntries[sampleIdx];
+                            if (!targetSample) return null;
 
-                            const targetVid = sortedVids[vidIndex];
-                            const vDur = Math.max(1, (targetVid.duration || 1) * 1000);
-                            const offsetStart = Math.max(0, Math.min(1, (flag.start - targetVid.startTime) / vDur));
-                            const startPct = Math.max(0, Math.min(100, ((vidIndex + offsetStart) / sortedVids.length) * 100));
+                            const vDur = Math.max(1, (targetSample.duration || 1) * 1000);
+                            const offsetStart = Math.max(0, Math.min(1, (flag.start - targetSample.startTime) / vDur));
+                            const startPct = Math.max(0, Math.min(100, ((sampleIdx + offsetStart) / sampleCount) * 100));
 
                             const isRange = flag.type === 'range' && flag.end !== undefined && flag.end > flag.start;
                             let widthPct = 0.8;
                             if (isRange) {
-                              let endVidIndex = vidIndex;
-                              const foundEnd = sortedVids.findIndex(
-                                (ev) => flag.end! >= ev.startTime && flag.end! <= ev.startTime + Math.max(1000, (ev.duration || 1) * 1000)
-                              );
-                              if (foundEnd >= 0) endVidIndex = foundEnd;
-                              const endVid = sortedVids[endVidIndex];
-                              const endVDur = Math.max(1, (endVid.duration || 1) * 1000);
-                              const offsetEnd = Math.max(0, Math.min(1, (flag.end! - endVid.startTime) / endVDur));
-                              const endPct = Math.max(startPct, Math.min(100, ((endVidIndex + offsetEnd) / sortedVids.length) * 100));
+                              const endSampleIdx = findSampleIndexForTs(flag.end!);
+                              const endSample = scrubEntries[endSampleIdx];
+                              const endVDur = Math.max(1, (endSample.duration || 1) * 1000);
+                              const offsetEnd = Math.max(0, Math.min(1, (flag.end! - endSample.startTime) / endVDur));
+                              const endPct = Math.max(startPct, Math.min(100, ((endSampleIdx + offsetEnd) / sampleCount) * 100));
                               widthPct = Math.max(0.8, endPct - startPct);
                             }
 
@@ -4564,8 +4850,10 @@ export default function AlbumManager({
                                       e.stopPropagation();
                                       if (onGoToFlag) {
                                         onGoToFlag(flag);
+                                      } else if (onOpenAlbumAtSample) {
+                                        onOpenAlbumAtSample(album, targetSample);
                                       } else {
-                                        onPlayAlbum(album, targetVid);
+                                        onPlayAlbum(album, sortedVids.find((v) => v.id === targetSample.id));
                                       }
                                     }}
                                   />
@@ -4582,8 +4870,10 @@ export default function AlbumManager({
                                     e.stopPropagation();
                                     if (onGoToFlag) {
                                       onGoToFlag(flag);
+                                    } else if (onOpenAlbumAtSample) {
+                                      onOpenAlbumAtSample(album, targetSample);
                                     } else {
-                                      onPlayAlbum(album, targetVid);
+                                      onPlayAlbum(album, sortedVids.find((v) => v.id === targetSample.id));
                                     }
                                   }}
                                 >
@@ -4614,8 +4904,10 @@ export default function AlbumManager({
                         )}
 
                         {/* Centered density status label */}
-                        <div className="absolute bottom-1.5 right-2 bg-black/75 px-2 py-0.5 rounded border border-zinc-800 text-[8px] font-mono text-zinc-500 group-hover:text-zinc-400 transition-colors select-none pointer-events-none">
-                          Timeline Scale: {sortedVids.length} files total
+                        <div className="absolute bottom-1.5 right-2 bg-black/75 px-2 py-0.5 rounded border border-zinc-800 text-[8px] font-mono text-zinc-500 group-hover:text-zinc-300 transition-colors select-none pointer-events-none">
+                          {scrubTotalCount > scrubEntries.length
+                            ? `${scrubEntries.length} scrub stops (${scrubTotalCount.toLocaleString()} files)`
+                            : `Timeline Scale: ${scrubTotalCount.toLocaleString()} file${scrubTotalCount === 1 ? '' : 's'}`}
                         </div>
                       </div>
                     )}
@@ -4663,65 +4955,86 @@ export default function AlbumManager({
       </div>
 
       {/* Floating Scrubber Preview Hover Card */}
-      {hoverPosition && hoverValueRef && (
-        <div 
-          className="fixed z-[120] pointer-events-none bg-zinc-950 border border-zinc-800 rounded-xl overflow-hidden shadow-2xl flex flex-col w-[170px] select-none text-[11px] animate-fade-in"
-          style={{ 
-            left: `${Math.min(window.innerWidth - 185, Math.max(15, hoverPosition.x - 85))}px`, 
-            top: `${hoverPosition.y}px` 
-          }}
-        >
-          {/* Main Visual Frame */}
-          <div className="w-full h-24 bg-black flex items-center justify-center relative overflow-hidden shrink-0 border-b border-zinc-900">
-            {hoverValueRef.isYouTube && hoverValueRef.youtubeThumbnailUrl ? (
-              <>
-                <img
-                  src={hoverValueRef.youtubeThumbnailUrl}
-                  alt="preview"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-                <span className="text-[10px] text-white bg-black/80 px-1 rounded font-mono absolute bottom-1 right-1.5">
-                  {formatDuration(hoverValueRef.duration)}
-                </span>
-              </>
-            ) : isPhoto(hoverValueRef.file as unknown as File) ? (
-              <img 
-                src={createPlayableMediaUrl(hoverValueRef.file as unknown as File) || ''} 
-                alt="preview" 
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center bg-zinc-900">
-                <Play className="w-4 h-4 text-blue-400 fill-current opacity-70 z-10" />
-                <span className="text-[10px] text-zinc-500 font-mono absolute bottom-1 right-2">
-                  {formatDuration(hoverValueRef.duration)}
-                </span>
-                <div className="text-[10px] text-blue-300 font-bold tracking-tight absolute inset-0 flex items-center justify-center bg-blue-500/5 uppercase font-mono">
-                  Video clip
+      {hoverPosition && hoverSampleMeta && (() => {
+        const { albumId, sample, index, total, liveFile } = hoverSampleMeta;
+        const isYt = Boolean(sample.youtubeVideoId);
+        const exactThumb =
+          (isYt
+            ? sample.thumbUrl || `https://i.ytimg.com/vi/${sample.youtubeVideoId}/hqdefault.jpg`
+            : undefined) ||
+          albumVideoThumbCache[albumId]?.[sample.id] ||
+          sample.thumbUrl;
+        const livePhotoUrl =
+          !exactThumb && sample.isPhoto && liveFile
+            ? createPlayableMediaUrl(liveFile) || undefined
+            : undefined;
+        const previewSrc = exactThumb || livePhotoUrl;
+
+        return (
+          <div 
+            className="fixed z-[120] pointer-events-none bg-zinc-950 border border-zinc-800 rounded-xl overflow-hidden shadow-2xl flex flex-col w-[184px] select-none text-[11px] animate-fade-in"
+            style={{ 
+              left: `${Math.min(window.innerWidth - 196, Math.max(12, hoverPosition.x - 92))}px`, 
+              top: `${hoverPosition.y}px` 
+            }}
+          >
+            {/* Main Visual Frame */}
+            <div className="w-full h-24 bg-black flex items-center justify-center relative overflow-hidden shrink-0 border-b border-zinc-900">
+              {previewSrc ? (
+                <>
+                  <img
+                    src={previewSrc}
+                    alt="preview"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                  {!sample.isPhoto && (
+                    <span className="text-[9px] text-white bg-black/80 px-1.5 py-0.5 rounded font-mono absolute bottom-1 right-1.5">
+                      {formatDuration(sample.duration)}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <div className="w-full h-full flex flex-col items-center justify-center gap-1 bg-gradient-to-br from-blue-950/40 to-zinc-950">
+                  {sample.isPhoto ? (
+                    <ImageIcon className="w-5 h-5 text-amber-400/80" />
+                  ) : (
+                    <Play className="w-5 h-5 text-blue-400 fill-current opacity-80" />
+                  )}
+                  <span className="text-[9px] text-zinc-400 font-mono">
+                    {sample.isPhoto ? 'Photo' : formatDuration(sample.duration)}
+                  </span>
                 </div>
+              )}
+              <span className="text-[8px] text-zinc-200 bg-black/75 border border-zinc-700/60 px-1.5 py-0.5 rounded font-mono absolute top-1 left-1">
+                {isYt ? 'YT' : sample.isPhoto ? 'PHOTO' : 'VIDEO'}
+              </span>
+              <span className="text-[8px] text-zinc-300 bg-black/75 px-1.5 py-0.5 rounded font-mono absolute top-1 right-1">
+                #{index + 1} / {total.toLocaleString()}
+              </span>
+            </div>
+            {/* Metadata */}
+            <div className="p-2.5 space-y-1">
+              <span className="text-zinc-200 font-bold block truncate" title={sample.name}>
+                {sample.name}
+              </span>
+              <span className="text-zinc-400 block font-mono text-[9px] truncate">
+                {isYt
+                  ? sample.youtubeChannel || 'YouTube'
+                  : new Date(sample.startTime).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+              </span>
+              <div className="flex items-center justify-between text-zinc-500 font-mono text-[9px]">
+                <span>
+                  {isYt
+                    ? formatDuration(sample.duration)
+                    : new Date(sample.startTime).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+                </span>
+                <span className="text-blue-400/90">Click to jump</span>
               </div>
-            )}
+            </div>
           </div>
-          {/* Metadata */}
-          <div className="p-2.5 space-y-1">
-            <span className="text-zinc-200 font-bold block truncate" title={hoverValueRef.name}>
-              {hoverValueRef.name}
-            </span>
-            <span className="text-zinc-400 block font-mono text-[9px] truncate">
-              {hoverValueRef.isYouTube
-                ? hoverValueRef.youtubeChannel || 'YouTube'
-                : new Date(hoverValueRef.startTime).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
-            </span>
-            <span className="text-zinc-500 block font-mono text-[9px]">
-              {hoverValueRef.isYouTube
-                ? formatDuration(hoverValueRef.duration)
-                : new Date(hoverValueRef.startTime).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
-            </span>
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Source Folder Manager / YouTube Album Manager Modal */}
       {managingAlbumDirsId && (
