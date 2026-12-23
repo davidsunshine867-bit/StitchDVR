@@ -8195,7 +8195,7 @@ export default function UnifiedPlayer({
       // Read the freshest playback offset inside the active clip (live video element > ref > state)
       const activeEl = videoRef.current;
       const baseOffset = (activeVideo as any)?.flagStartOffsetSec || 0;
-      let currentOffsetMs = Math.max(0, (currentTimestampRef.current || currentTimestamp) - activeVideo.startTime);
+      let currentOffsetMs = Math.max(0, currentTimestampRef.current - activeVideo.startTime);
       if (
         !isPhoto(activeVideo.file as unknown as File) &&
         activeEl &&
@@ -8291,7 +8291,7 @@ export default function UnifiedPlayer({
         continuousZoomStateRef.current = updated;
       }
     }
-  }, [activeVideo, sortedVideos, videos, currentTimestamp, clearGapHold, setLastManualScrubTime, performFastVideoSeek, continuousMap]);
+  }, [activeVideo, sortedVideos, videos, clearGapHold, setLastManualScrubTime, performFastVideoSeek, continuousMap]);
 
   const handleVideoMouseDown = (e: React.MouseEvent) => {
     if (e.button !== 0) return;

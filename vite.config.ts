@@ -29,7 +29,15 @@ export default defineConfig(() => {
         output: {
           manualChunks(id) {
             if (!id.includes('node_modules')) return undefined;
-            if (id.includes('/react-dom/') || id.includes('/react/')) return 'vendor-react';
+            if (
+              id.includes('/react-dom/') ||
+              id.includes('/react/') ||
+              id.includes('/scheduler/') ||
+              id.includes('/use-sync-external-store/')
+            ) {
+              return 'vendor-react';
+            }
+            if (id.includes('/@vis.gl/') || id.includes('/@googlemaps/')) return 'vendor-maps';
             if (id.includes('/lucide-react/')) return 'vendor-icons';
             if (id.includes('/chart.js/')) return 'vendor-charts';
             if (id.includes('/motion/') || id.includes('/framer-motion/')) return 'vendor-motion';
