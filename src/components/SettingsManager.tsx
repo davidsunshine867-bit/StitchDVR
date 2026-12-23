@@ -82,6 +82,7 @@ import {
   CalculatedGpsSettings,
   DEFAULT_CALCULATED_GPS_SETTINGS,
   CALCULATED_GPS_SETTINGS_EVENT,
+  OPEN_SETTINGS_SECTION_EVENT,
   getCalculatedGpsSettings,
   saveCalculatedGpsSettings,
 } from "../gpsUtils";
@@ -1453,6 +1454,65 @@ export default function SettingsManager({
       sessionStorage.setItem("stitch_dvr_settings_active_tab", activeTab);
     } catch {}
   }, [activeTab]);
+
+  const [focusedSectionId, setFocusedSectionId] = useState<string | null>(null);
+  const focusedSectionTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const focusSection = (tab: string | null, sectionId: string | null) => {
+      if (!sectionId) return;
+      if (
+        tab === "ui" ||
+        tab === "engine_options" ||
+        tab === "engine_status" ||
+        tab === "audio_codec" ||
+        tab === "storage" ||
+        tab === "youtube" ||
+        tab === "terminal" ||
+        tab === "about"
+      ) {
+        setSettingsSearchQuery("");
+        setActiveTab(tab);
+      }
+      setFocusedSectionId(sectionId);
+      if (focusedSectionTimerRef.current) {
+        window.clearTimeout(focusedSectionTimerRef.current);
+      }
+      window.setTimeout(() => {
+        const el = document.getElementById(`settings-section-${sectionId}`);
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }, 120);
+      focusedSectionTimerRef.current = window.setTimeout(() => {
+        setFocusedSectionId((cur) => (cur === sectionId ? null : cur));
+      }, 3200);
+    };
+
+    try {
+      const pending = sessionStorage.getItem("stitch_dvr_settings_focus_section");
+      const pendingTab = sessionStorage.getItem("stitch_dvr_settings_active_tab");
+      if (pending) {
+        sessionStorage.removeItem("stitch_dvr_settings_focus_section");
+        focusSection(pendingTab, pending);
+      }
+    } catch {}
+
+    const onOpenSection = (e: Event) => {
+      const detail = (e as CustomEvent<{ tab?: string; sectionId?: string }>).detail;
+      try {
+        sessionStorage.removeItem("stitch_dvr_settings_focus_section");
+      } catch {}
+      focusSection(detail?.tab || null, detail?.sectionId || null);
+    };
+    window.addEventListener(OPEN_SETTINGS_SECTION_EVENT, onOpenSection);
+    return () => {
+      window.removeEventListener(OPEN_SETTINGS_SECTION_EVENT, onOpenSection);
+      if (focusedSectionTimerRef.current) {
+        window.clearTimeout(focusedSectionTimerRef.current);
+      }
+    };
+  }, []);
 
   // V22.4 Appearance & Font Standardization States
   const [minFontPt, setMinFontPtState] = useState<number>(() => getMinFontPt());
@@ -6658,7 +6718,14 @@ export default function SettingsManager({
               isMatched={matchingSectionIds.has("eng_calculated_gps")}
               onOpenTab={handleSelectSettingsTab}
             >
-              <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4">
+              <div
+                id="settings-section-eng_calculated_gps"
+                className={`bg-zinc-900/40 p-5 rounded-2xl border space-y-4 transition-all duration-300 ${
+                  focusedSectionId === "eng_calculated_gps"
+                    ? "border-amber-400/90 ring-2 ring-amber-400/60 shadow-[0_0_24px_rgba(251,191,36,0.25)]"
+                    : "border-zinc-800/80"
+                }`}
+              >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <h3 className="text-sm font-semibold text-zinc-200 flex items-center gap-2">

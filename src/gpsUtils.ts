@@ -1296,6 +1296,25 @@ export interface CalculatedGpsSettings {
 export const CALCULATED_GPS_SETTINGS_KEY = "stitch_dvr_calculated_gps_settings";
 export const CALCULATED_GPS_SETTINGS_EVENT = "stitch-dvr-calculated-gps-settings-changed";
 export const OPEN_MAP_EVENT = "stitch-dvr-open-map";
+export const OPEN_SETTINGS_SECTION_EVENT = "stitch-dvr-open-settings-section";
+
+export function requestOpenSettingsSection(tab: string, sectionId: string): void {
+  try {
+    sessionStorage.setItem("stitch_dvr_settings_active_tab", tab);
+    sessionStorage.setItem("stitch_dvr_settings_focus_section", sectionId);
+  } catch {
+    // ignore storage errors
+  }
+  window.dispatchEvent(
+    new CustomEvent(OPEN_SETTINGS_SECTION_EVENT, {
+      detail: { tab, sectionId },
+    }),
+  );
+}
+
+export function requestOpenCalculatedGpsSettings(): void {
+  requestOpenSettingsSection("engine_options", "eng_calculated_gps");
+}
 
 export const DEFAULT_CALCULATED_GPS_SETTINGS: CalculatedGpsSettings = {
   enabled: true,
@@ -1664,5 +1683,313 @@ export function computeCalculatedGpsForItem(
     sourceFolder: best.folder,
     folderSteps: best.steps,
     timeDiffMs: best.dt,
+  };
+}
+
+export type CalculatedGpsFailureReasonCode =
+  | "disabled"
+  | "missing_timestamp"
+  | "no_pool"
+  | "no_donors_in_pool"
+  | "time_window_too_narrow"
+  | "folder_steps_too_strict"
+  | "both_too_strict"
+  | "no_match";
+
+export interface CalculatedGpsDonorSummary {
+  name: string;
+  timeDiffMs: number;
+  folderSteps: number;
+  folder: string;
+}
+
+export interface CalculatedGpsDiagnosis {
+  match: CalculatedGpsMatch | null;
+  reasonCode: CalculatedGpsFailureReasonCode | null;
+  title: string;
+  reason: string;
+  suggestion: string;
+  details: {
+    totalItemsChecked: number;
+    donorCount: number;
+    maxHours: number;
+    maxFolderSteps: number;
+    nearestTimeDonor?: CalculatedGpsDonorSummary;
+    nearestStepDonor?: CalculatedGpsDonorSummary;
+    suggestedHours?: number;
+    suggestedSteps?: number;
+  };
+}
+
+/**
+ * Attempts to calculate GPS for a single item and, when no match is found,
+ * returns a human-readable diagnostic explaining why and how to fix it.
+ */
+export function diagnoseCalculatedGpsForItem(
+  target: GpsMediaItemLike | null | undefined,
+  allItems: GpsMediaItemLike[],
+  settings: CalculatedGpsSettings,
+  getRealGps?: (item: GpsMediaItemLike) => GpsCoordinates | null,
+): CalculatedGpsDiagnosis {
+  const maxHours = Math.max(0.25, settings.maxHours);
+  const maxSteps = Math.max(0, Math.round(settings.maxFolderSteps));
+  const maxTimeDiffMs = maxHours * 3600 * 1000;
+  const resolveGps = getRealGps || ((item: GpsMediaItemLike) => normalizeGpsInput(item.gps));
+
+  const baseDetails = {
+    totalItemsChecked: allItems.length,
+    donorCount: 0,
+    maxHours,
+    maxFolderSteps: maxSteps,
+  };
+
+  if (!target || !settings.enabled) {
+    return {
+      match: null,
+      reasonCode: "disabled",
+      title: "Calculated GPS Is Turned Off",
+      reason: "Calculated GPS Location is currently disabled in Settings.",
+      suggestion:
+        "Open Calculated GPS Settings and turn the toggle ON to estimate locations from nearby geotagged files.",
+      details: baseDetails,
+    };
+  }
+
+  const targetTime = getItemTimestampMs(target);
+  if (!targetTime || targetTime <= 0) {
+    return {
+      match: null,
+      reasonCode: "missing_timestamp",
+      title: "Missing Date / Timestamp",
+      reason:
+        "This file does not have a valid recording date or timestamp, so it cannot be matched against nearby geotagged photos or videos.",
+      suggestion:
+        "Check that the file has a valid capture date/modified time, or review your Calculated GPS rules in Settings.",
+      details: baseDetails,
+    };
+  }
+
+  if (allItems.length === 0) {
+    return {
+      match: null,
+      reasonCode: "no_pool",
+      title: "No Loaded Media To Compare",
+      reason:
+        "There are no other loaded album files available to borrow GPS coordinates from right now.",
+      suggestion:
+        "Make sure your album has finished loading its files, then try calculating again.",
+      details: baseDetails,
+    };
+  }
+
+  const targetFolder = getItemFolderPath(target);
+  const targetSegs = getFolderPathSegments(targetFolder);
+
+  let bestMatch: {
+    item: GpsMediaItemLike;
+    coords: GpsCoordinates;
+    folder: string;
+    steps: number;
+    dt: number;
+  } | null = null;
+
+  let donorCount = 0;
+  let donorsWithoutTime = 0;
+  let anyWithinTime = false;
+  let anyWithinSteps = false;
+  let bestWithinTime: CalculatedGpsDonorSummary | undefined;
+  let bestWithinSteps: CalculatedGpsDonorSummary | undefined;
+  let nearestTimeDonor: CalculatedGpsDonorSummary | undefined;
+  let nearestStepDonor: CalculatedGpsDonorSummary | undefined;
+
+  for (let i = 0; i < allItems.length; i++) {
+    const item = allItems[i];
+    if (item.id === target.id) continue;
+    const coords = resolveGps(item);
+    if (!coords) continue;
+    donorCount++;
+
+    const t = getItemTimestampMs(item);
+    if (!t || t <= 0) {
+      donorsWithoutTime++;
+      continue;
+    }
+
+    const dt = Math.abs(t - targetTime);
+    const folder = getItemFolderPath(item);
+    const steps = stepDistanceSegments(targetSegs, getFolderPathSegments(folder));
+    const summary: CalculatedGpsDonorSummary = {
+      name: item.name,
+      timeDiffMs: dt,
+      folderSteps: steps,
+      folder,
+    };
+
+    if (!nearestTimeDonor || dt < nearestTimeDonor.timeDiffMs || (dt === nearestTimeDonor.timeDiffMs && steps < nearestTimeDonor.folderSteps)) {
+      nearestTimeDonor = summary;
+    }
+    if (!nearestStepDonor || steps < nearestStepDonor.folderSteps || (steps === nearestStepDonor.folderSteps && dt < nearestStepDonor.timeDiffMs)) {
+      nearestStepDonor = summary;
+    }
+
+    if (dt <= maxTimeDiffMs) {
+      anyWithinTime = true;
+      if (!bestWithinTime || steps < bestWithinTime.folderSteps || (steps === bestWithinTime.folderSteps && dt < bestWithinTime.timeDiffMs)) {
+        bestWithinTime = summary;
+      }
+    }
+    if (steps <= maxSteps) {
+      anyWithinSteps = true;
+      if (!bestWithinSteps || dt < bestWithinSteps.timeDiffMs || (dt === bestWithinSteps.timeDiffMs && steps < bestWithinSteps.folderSteps)) {
+        bestWithinSteps = summary;
+      }
+    }
+
+    if (dt <= maxTimeDiffMs && steps <= maxSteps) {
+      if (!bestMatch || steps < bestMatch.steps || (steps === bestMatch.steps && dt < bestMatch.dt)) {
+        bestMatch = { item, coords, folder, steps, dt };
+      }
+    }
+  }
+
+  if (bestMatch) {
+    const geo = reverseGeocodeCoords(bestMatch.coords);
+    const locationLabel =
+      bestMatch.item.locationName?.trim() ||
+      geo.label ||
+      formatGpsForGoogleMaps(bestMatch.coords) ||
+      "";
+    return {
+      match: {
+        coords: bestMatch.coords,
+        geo,
+        locationLabel,
+        sourceVideoId: bestMatch.item.id,
+        sourceVideoName: bestMatch.item.name,
+        sourceFolder: bestMatch.folder,
+        folderSteps: bestMatch.steps,
+        timeDiffMs: bestMatch.dt,
+      },
+      reasonCode: null,
+      title: "GPS Calculated",
+      reason: "",
+      suggestion: "",
+      details: {
+        ...baseDetails,
+        donorCount,
+        nearestTimeDonor,
+        nearestStepDonor,
+      },
+    };
+  }
+
+  if (donorCount === 0 || donorCount === donorsWithoutTime) {
+    return {
+      match: null,
+      reasonCode: "no_donors_in_pool",
+      title: "No Geotagged Files Found",
+      reason:
+        donorCount === 0
+          ? `Checked ${allItems.length.toLocaleString()} loaded file${allItems.length === 1 ? "" : "s"}, and none of them have embedded GPS coordinates yet.`
+          : `Found ${donorCount} geotagged file${donorCount === 1 ? "" : "s"}, but none have a valid timestamp to compare against.`,
+      suggestion:
+        "Wait for the background GPS scan to finish checking other files in this album (or visit Map View to trigger scanning), make sure the album contains at least one photo/video with real GPS coordinates, or adjust your GPS settings.",
+      details: {
+        ...baseDetails,
+        donorCount,
+      },
+    };
+  }
+
+  const formatHoursNeeded = (ms: number) => {
+    const hrs = ms / (3600 * 1000);
+    if (hrs <= 1) return Math.max(0.5, Math.ceil(hrs * 4) / 4);
+    if (hrs <= 24) return Math.ceil(hrs);
+    return Math.min(168, Math.ceil(hrs / 6) * 6);
+  };
+
+  if (anyWithinTime && bestWithinTime) {
+    const suggestedSteps = Math.min(10, bestWithinTime.folderSteps);
+    return {
+      match: null,
+      reasonCode: "folder_steps_too_strict",
+      title: "Folder Step Limit Too Strict",
+      reason: `Found a geotagged file ("${bestWithinTime.name}") taken ${formatTimeDeltaShort(bestWithinTime.timeDiffMs)} apart (within your ±${maxHours}h window), but it is ${bestWithinTime.folderSteps} folder step${bestWithinTime.folderSteps === 1 ? "" : "s"} away — above your limit of ${maxSteps} step${maxSteps === 1 ? "" : "s"}.`,
+      suggestion:
+        bestWithinTime.folderSteps <= 10
+          ? `Increase Max Folder Steps to at least ${suggestedSteps} in Calculated GPS Settings to match "${bestWithinTime.name}".`
+          : `The nearest matching file is more than 10 folder steps away. Try moving/grouping related folders closer together or reviewing your GPS settings.`,
+      details: {
+        ...baseDetails,
+        donorCount,
+        nearestTimeDonor,
+        nearestStepDonor,
+        suggestedSteps: bestWithinTime.folderSteps <= 10 ? suggestedSteps : undefined,
+      },
+    };
+  }
+
+  if (anyWithinSteps && bestWithinSteps) {
+    const hrsRaw = bestWithinSteps.timeDiffMs / (3600 * 1000);
+    const suggestedHours = formatHoursNeeded(bestWithinSteps.timeDiffMs);
+    const withinCap = hrsRaw <= 168;
+    return {
+      match: null,
+      reasonCode: "time_window_too_narrow",
+      title: "Time Window Too Narrow",
+      reason: `Found a geotagged file ("${bestWithinSteps.name}") inside your folder limit (${bestWithinSteps.folderSteps} step${bestWithinSteps.folderSteps === 1 ? "" : "s"}), but it was taken ${formatTimeDeltaShort(bestWithinSteps.timeDiffMs)} apart — outside your ±${maxHours}h limit.`,
+      suggestion: withinCap
+        ? `Increase Max Time Difference to at least ${suggestedHours}h in Calculated GPS Settings to match "${bestWithinSteps.name}".`
+        : `The closest geotagged file in range is over 7 days away (${formatTimeDeltaShort(bestWithinSteps.timeDiffMs)}). Consider adding a closer geotagged photo/video from the same day.`,
+      details: {
+        ...baseDetails,
+        donorCount,
+        nearestTimeDonor,
+        nearestStepDonor,
+        suggestedHours: withinCap ? suggestedHours : undefined,
+      },
+    };
+  }
+
+  if (nearestTimeDonor) {
+    const hrsRaw = nearestTimeDonor.timeDiffMs / (3600 * 1000);
+    const suggestedHours = formatHoursNeeded(nearestTimeDonor.timeDiffMs);
+    const suggestedSteps = Math.min(10, nearestTimeDonor.folderSteps);
+    const needsTime = hrsRaw > maxHours;
+    const needsSteps = nearestTimeDonor.folderSteps > maxSteps;
+    const parts: string[] = [];
+    if (needsTime && hrsRaw <= 168) parts.push(`Max Time Difference to at least ${suggestedHours}h`);
+    if (needsSteps && nearestTimeDonor.folderSteps <= 10) parts.push(`Max Folder Steps to at least ${suggestedSteps}`);
+    return {
+      match: null,
+      reasonCode: "both_too_strict",
+      title: "No Geotagged File Within Parameters",
+      reason: `Checked ${donorCount.toLocaleString()} geotagged file${donorCount === 1 ? "" : "s"}, but none matched both your ±${maxHours}h and ${maxSteps} folder step limit. Closest by time is "${nearestTimeDonor.name}" (${formatTimeDeltaShort(nearestTimeDonor.timeDiffMs)} apart, ${nearestTimeDonor.folderSteps} step${nearestTimeDonor.folderSteps === 1 ? "" : "s"} away).`,
+      suggestion:
+        parts.length > 0
+          ? `Open Calculated GPS Settings and increase ${parts.join(" and ")}.`
+          : `The nearest geotagged file is very far away (${formatTimeDeltaShort(nearestTimeDonor.timeDiffMs)}, ${nearestTimeDonor.folderSteps} steps). Wait for more files to finish GPS scanning or add closer geotagged media.`,
+      details: {
+        ...baseDetails,
+        donorCount,
+        nearestTimeDonor,
+        nearestStepDonor,
+        suggestedHours: needsTime && hrsRaw <= 168 ? suggestedHours : undefined,
+        suggestedSteps: needsSteps && nearestTimeDonor.folderSteps <= 10 ? suggestedSteps : undefined,
+      },
+    };
+  }
+
+  return {
+    match: null,
+    reasonCode: "no_match",
+    title: "Could Not Calculate GPS",
+    reason: "No nearby geotagged file matched your current Calculated GPS settings.",
+    suggestion:
+      "Open Calculated GPS Settings to widen Max Time Difference or Max Folder Steps, or wait for background GPS scanning to finish.",
+    details: {
+      ...baseDetails,
+      donorCount,
+    },
   };
 }

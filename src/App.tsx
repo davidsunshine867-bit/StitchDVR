@@ -45,6 +45,7 @@ import {
   CalculatedGpsSettings,
   GpsCoordinates,
   OPEN_MAP_EVENT,
+  OPEN_SETTINGS_SECTION_EVENT,
   getCalculatedGpsSettings,
   setActiveAlbumVideosForCalculatedGps,
 } from "./gpsUtils";
@@ -764,15 +765,26 @@ export default function App() {
       const detail = (e as CustomEvent<{ videoId?: string | null; coords?: GpsCoordinates | null }>).detail;
       handleOpenLocationOnMap(detail?.videoId || null, detail?.coords || null);
     };
+    const onOpenSettingsSection = (e: Event) => {
+      const detail = (e as CustomEvent<{ tab?: string; sectionId?: string }>).detail;
+      try {
+        if (detail?.tab) sessionStorage.setItem("stitch_dvr_settings_active_tab", detail.tab);
+        if (detail?.sectionId) sessionStorage.setItem("stitch_dvr_settings_focus_section", detail.sectionId);
+      } catch {}
+      setViewMode("settings");
+      if (isMobileView) setIsMobileMenuOpen(false);
+    };
     window.addEventListener("gmp-quota-exceeded", onQuota);
     window.addEventListener(CALCULATED_GPS_SETTINGS_EVENT, onCalcSettings);
     window.addEventListener(OPEN_MAP_EVENT, onOpenMap);
+    window.addEventListener(OPEN_SETTINGS_SECTION_EVENT, onOpenSettingsSection);
     return () => {
       window.removeEventListener("gmp-quota-exceeded", onQuota);
       window.removeEventListener(CALCULATED_GPS_SETTINGS_EVENT, onCalcSettings);
       window.removeEventListener(OPEN_MAP_EVENT, onOpenMap);
+      window.removeEventListener(OPEN_SETTINGS_SECTION_EVENT, onOpenSettingsSection);
     };
-  }, [handleOpenLocationOnMap]);
+  }, [handleOpenLocationOnMap, isMobileView]);
 
   useEffect(() => {
     if (viewMode === "player") {
