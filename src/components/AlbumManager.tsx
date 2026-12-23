@@ -22,9 +22,11 @@ import {
   MAX_ALBUM_STRIP_THUMBS,
   AlbumScrubSample,
   appendAlbumPersistedThumb,
+  applyAutoAdjustAlbumStops,
   deleteAlbumThumbRecord,
   downsampleChronologicalItems,
   flushAllPendingAlbumThumbWrites,
+  getAlbumScrubAutoAdjust,
   getAlbumScrubMaxStops,
   getCachedAlbumThumbRecord,
   isAlbumThumbsComplete,
@@ -1066,6 +1068,71 @@ export default function AlbumManager({
       setAlbumScrubIndexCache((prev) => ({ ...prev, ...updates }));
     }
   }, [isMobileView, thumbsHydrated, albums, albumMetricsById, albumScrubIndexCache, albumScrubMaxStops]);
+
+  // Silent Auto-Adjust Album Stops: measure Album view load duration (mount/open -> hydrated & painted)
+  // Target: ~2.5s (2s-3s equilibrium), adjusts silently without toast/alerts once per Album view load.
+  const viewLoadStartMsRef = useRef<number>(typeof performance !== 'undefined' ? performance.now() : 0);
+  const hasAutoAdjustedThisLoadRef = useRef<boolean>(false);
+  const prevIsActiveForLoadRef = useRef<boolean>(isViewActive);
+
+  useEffect(() => {
+    const activeNow = isViewActive;
+    if (activeNow && !prevIsActiveForLoadRef.current) {
+      viewLoadStartMsRef.current = typeof performance !== 'undefined' ? performance.now() : 0;
+      hasAutoAdjustedThisLoadRef.current = false;
+    }
+    prevIsActiveForLoadRef.current = activeNow;
+  }, [isViewActive]);
+
+  useEffect(() => {
+    if (isMobileView || !isViewActive || !thumbsHydrated || hasAutoAdjustedThisLoadRef.current) {
+      return;
+    }
+    if (!getAlbumScrubAutoAdjust()) {
+      hasAutoAdjustedThisLoadRef.current = true;
+      return;
+    }
+
+    let raf1 = 0;
+    let raf2 = 0;
+    let cancelled = false;
+    raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        if (cancelled || hasAutoAdjustedThisLoadRef.current) return;
+        hasAutoAdjustedThisLoadRef.current = true;
+        const loadTimeMs = Math.max(1, performance.now() - viewLoadStartMsRef.current);
+
+        let maxAlbumItems = 0;
+        let allNonEmptyAlbumsCounted = albums.length > 0;
+        for (const album of albums) {
+          const m = albumMetricsById[album.id];
+          const liveOrIndexedTotal = m ? Math.max(m.scrubTotalCount, m.sortedVids.length) : 0;
+          const scannedTotal = album.scanStats?.totalFiles ?? 0;
+          const ytTotal = isYouTubeAlbum(album) ? (album.videos?.length ?? 0) : 0;
+          const knownCount = Math.max(liveOrIndexedTotal, scannedTotal, ytTotal);
+          if (knownCount > maxAlbumItems) maxAlbumItems = knownCount;
+          const hasSources = isYouTubeAlbum(album)
+            ? (album.videos?.length ?? 0) > 0 || (album.linkedSources?.length ?? 0) > 0
+            : (album.directories?.length ?? 0) > 0;
+          if (hasSources && knownCount === 0 && !album.scanStats?.lastScannedTimestamp) {
+            allNonEmptyAlbumsCounted = false;
+          }
+        }
+        if (albums.length === 0 || (maxAlbumItems === 0 && allNonEmptyAlbumsCounted)) {
+          return;
+        }
+        const maxUsefulStops = allNonEmptyAlbumsCounted && maxAlbumItems > 0 ? maxAlbumItems : null;
+
+        applyAutoAdjustAlbumStops(loadTimeMs, { maxUsefulStops });
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      if (raf1) cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+    };
+  }, [isMobileView, isViewActive, thumbsHydrated, albums, albumMetricsById]);
 
   // Album metrics lookup helper
   const getAlbumMetrics = useCallback((album: Album) => {
