@@ -259,6 +259,7 @@ export default function AlbumManager({
   const [showYouTubeSearch, setShowYouTubeSearch] = useState(false);
   const [syncingAlbumIds, setSyncingAlbumIds] = useState<Record<string, boolean>>({});
   const [editingAlbumId, setEditingAlbumId] = useState<string | null>(null);
+  const [editingInitialFocusPath, setEditingInitialFocusPath] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editDirectoriesText, setEditDirectoriesText] = useState('');
   const [managingAlbumDirsId, setManagingAlbumDirsId] = useState<string | null>(null);
@@ -2872,6 +2873,7 @@ export default function AlbumManager({
 
   // Start editing album folders
   const startEditing = (album: Album) => {
+    setEditingInitialFocusPath(null);
     setEditingAlbumId(album.id);
     setEditName(album.name);
     setEditDirectoriesText(album.directories.join('\n'));
@@ -4729,7 +4731,7 @@ export default function AlbumManager({
                       handleDropYouTubeUrlOnAlbum(e, album);
                     }
                   }}
-                  className={`bg-zinc-900 border rounded-2xl p-3.5 sm:p-4 transition-colors grid grid-cols-1 lg:grid-cols-[595px_1fr] xl:grid-cols-[610px_1fr] gap-5 ${
+                  className={`bg-zinc-900 border rounded-2xl p-3.5 sm:p-4 transition-colors grid grid-cols-1 lg:grid-cols-[650px_1fr] xl:grid-cols-[690px_1fr] gap-4 ${
                     isEditing 
                       ? 'border-blue-500 bg-zinc-900/90 shadow-lg' 
                       : isActive
@@ -4766,9 +4768,9 @@ export default function AlbumManager({
                               className="w-full bg-zinc-950 border border-zinc-700 rounded px-2 py-0.5 text-sm font-semibold text-white focus:outline-none focus:border-blue-500"
                             />
                           ) : (
-                            <div className="flex items-center justify-between gap-3 flex-wrap w-full">
-                              <div className="flex items-center gap-2 flex-wrap min-w-0">
-                                <h4 className="text-sm sm:text-base font-bold text-white tracking-tight truncate max-w-[300px] sm:max-w-[320px]" title={album.name}>
+                            <div className="flex items-center justify-between gap-2 flex-nowrap w-full min-w-0">
+                              <div className="flex items-center gap-2 flex-nowrap min-w-0 flex-1">
+                                <h4 className="text-sm sm:text-base font-bold text-white tracking-tight truncate min-w-0" title={album.name}>
                                   {album.name}
                                 </h4>
                                 {isYouTubeAlbum(album) ? (
@@ -4776,7 +4778,7 @@ export default function AlbumManager({
                                     YOUTUBE
                                   </span>
                                 ) : earliestY && (
-                                  <span className="text-[10px] bg-zinc-800 border border-zinc-700 text-zinc-400 px-1.5 py-0.5 rounded font-mono font-medium shrink-0">
+                                  <span className="text-[10px] bg-zinc-800 border border-zinc-700 text-zinc-400 px-1.5 py-0.5 rounded font-mono font-medium shrink-0 whitespace-nowrap">
                                     {earliestY === latestY ? earliestY : `${earliestY} - ${latestY}`}
                                   </span>
                                 )}
@@ -4829,7 +4831,7 @@ export default function AlbumManager({
                                     </select>
                                   </div>
                                 ) : (
-                                  <div className="flex items-center gap-3 bg-zinc-950/40 px-2.5 py-0.5 rounded-lg border border-zinc-800/40 shrink-0">
+                                  <div className="flex items-center gap-2.5 bg-zinc-950/40 px-2.5 py-0.5 rounded-lg border border-zinc-800/40 shrink-0 whitespace-nowrap">
                                     <label
                                       className="flex items-center gap-1 text-[11px] text-zinc-300 cursor-pointer hover:text-white select-none"
                                       title="When enabled, stitch videos into a chronological continuous timeline. Uncheck to organize & play files directly by Drive and Folder."
@@ -4940,31 +4942,32 @@ export default function AlbumManager({
                               )}
                             </div>
                           ) : (
-                            <div className="text-[11px] text-zinc-400 mt-1.5 flex flex-col gap-1 select-text w-full max-w-full">
-                              <div className="flex items-center gap-2 pt-0.5">
-                                <span className="font-semibold text-zinc-500 uppercase tracking-widest font-mono text-[9px]">Scope Rules:</span>
-                                <button
-                                  onClick={() => setManagingAlbumDirsId(album.id)}
-                                  className="px-2 py-0.5 rounded bg-blue-950/40 hover:bg-blue-900/60 text-blue-300 hover:text-blue-200 text-[9px] font-bold border border-blue-800/40 transition-colors uppercase tracking-wider cursor-pointer active:scale-95 flex items-center gap-1.5"
-                                >
-                                  <Edit3 className="w-2.5 h-2.5" />
-                                  <span>Source Folder Manager</span>
-                                </button>
-                              </div>
+                            <div className="text-[11px] text-zinc-400 mt-2 flex flex-col gap-1 select-text w-full max-w-full">
                               {album.directories.length === 0 ? (
-                                <span className="text-zinc-500 italic block mt-0.5 leading-tight">No folder filters mapped. Click Source Folder Manager to link folder destinations.</span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingInitialFocusPath(null);
+                                    setEditingAlbumId(album.id);
+                                  }}
+                                  className="text-left text-zinc-500 hover:text-blue-300 italic block px-2.5 py-1.5 rounded-xl bg-zinc-950/50 hover:bg-zinc-950/80 border border-zinc-850 hover:border-blue-500/40 transition-colors cursor-pointer leading-tight"
+                                >
+                                  No folders linked — click to open Graphical Folder Selector.
+                                </button>
                               ) : (
-                                <div className="font-mono text-zinc-350 bg-zinc-950/75 p-2 rounded-xl border border-zinc-850 mt-1 max-h-[85px] overflow-y-auto w-full space-y-1">
-                                  {album.directories.map((dir, idx) => (
-                                    <AlbumDirectoryRow
-                                      key={idx}
-                                      dir={dir}
-                                      idx={idx}
-                                      albumId={album.id}
-                                      sortedVids={sortedVids}
-                                      onOpenAlbum={() => onOpenAlbum(album)}
-                                    />
-                                  ))}
+                                <div className="font-mono text-zinc-350 bg-zinc-950/75 rounded-xl border border-zinc-850 hover:border-blue-500/50 transition-colors w-full overflow-hidden">
+                                  <AlbumDirectoryRow
+                                    dir={album.directories[0]}
+                                    idx={0}
+                                    extraCount={album.directories.length > 1 ? album.directories.length - 1 : 0}
+                                    albumId={album.id}
+                                    sortedVids={sortedVids}
+                                    onOpenAlbum={() => onOpenAlbum(album)}
+                                    onClick={() => {
+                                      setEditingInitialFocusPath(album.directories[0]);
+                                      setEditingAlbumId(album.id);
+                                    }}
+                                  />
                                 </div>
                               )}
                             </div>
@@ -4975,113 +4978,78 @@ export default function AlbumManager({
 
                     {/* Segregation separator to delineate folder/title from buttons & stats */}
                     <div className="border-t border-zinc-800/80 my-1 pt-2">
-                      {/* Album Stats block */}
-                      <div className="flex flex-col gap-0.5 text-left text-[11px] font-mono mb-2 animate-fade-in">
+                      {/* Album Stats single-line readout */}
+                      <div className="flex items-center text-left text-[10.5px] font-mono mb-2 animate-fade-in min-w-0">
                         {isMobileView ? (
-                          <>
-                            <div className="text-zinc-350 font-bold">
-                              <span className="text-blue-400">{mobileStats[album.id]?.count || 0}</span> items in loop
-                            </div>
-                            <div className="text-zinc-500 mt-0.5 leading-tight">
-                              {formatBytes(mobileStats[album.id]?.size || 0)}
-                            </div>
-                          </>
+                          <div className="text-zinc-400 flex items-center gap-x-2 whitespace-nowrap truncate">
+                            <span className="text-blue-400 font-bold">{mobileStats[album.id]?.count || 0} items</span>
+                            <span className="text-zinc-600">•</span>
+                            <span>{formatBytes(mobileStats[album.id]?.size || 0)}</span>
+                          </div>
                         ) : (
-                          <>
-                            {(() => {
-                              const isStitched = album.stitch !== undefined ? album.stitch : true;
-                              const persistedVideos = album.scanStats?.totalVideos || 0;
-                              const persistedPhotos = album.scanStats?.totalPhotos || 0;
-                              const includeV = album.includeVideos !== undefined ? album.includeVideos : true;
-                              const includeP = album.includePhotos !== undefined ? album.includePhotos : false;
-                              const persistedMatching = (includeV ? persistedVideos : 0) + (includeP ? persistedPhotos : 0);
-                              const rawLoopCount = sortedVids.length > 0 ? sortedVids.length : persistedMatching;
-                              // If Stitch is turned off, videos play individually — 0 items in loop!
-                              const displayLoopCount = isStitched ? rawLoopCount : 0;
-                              const displayDuration = durationTotal > 0 ? durationTotal : (album.scanStats?.totalDurationSec || 0);
-                              const displaySize = sizeTotal > 0 ? sizeTotal : (album.scanStats?.totalBytes || 0);
-                              return (
-                                <>
-                                  <div className="text-zinc-350 font-bold flex items-center gap-1.5 flex-wrap">
-                                    <span>
-                                      <span className="text-blue-400">{displayLoopCount.toLocaleString()}</span> items in loop
-                                    </span>
-                                    {!isStitched && rawLoopCount > 0 && (
-                                      <span className="text-[10px] font-normal text-zinc-500">
-                                        (unstitched • {rawLoopCount.toLocaleString()} individual)
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="text-zinc-500 mt-0.5 leading-tight">
-                                    {displayDuration > 0 ? formatDuration(displayDuration) : '—'} • {formatBytes(displaySize)}
-                                  </div>
-                                </>
-                              );
-                            })()}
-                            {album.scanStats && album.scanStats.totalFiles !== undefined && (
-                              <div className="text-[10px] text-zinc-500 font-mono flex items-center flex-wrap gap-x-1.5 gap-y-0.5 mt-0.5">
-                                <span>
-                                  Indexed: {album.scanStats.totalFiles.toLocaleString()} files
+                          (() => {
+                            void gpsProgressTick;
+                            const displayDuration = durationTotal > 0 ? durationTotal : (album.scanStats?.totalDurationSec || 0);
+                            const displaySize = sizeTotal > 0 ? sizeTotal : (album.scanStats?.totalBytes || 0);
+                            const totalVideosCount = album.scanStats?.totalVideos ?? sortedVids.filter((v) => !v.isYouTube ? !isPhoto(v.file as unknown as File) : true).length;
+                            const totalPhotosCount = album.scanStats?.totalPhotos ?? sortedVids.filter((v) => !v.isYouTube && isPhoto(v.file as unknown as File)).length;
+                            const gpsSum = !isYouTubeAlbum(album) ? getAlbumGpsSummary(album.id) : null;
+                            const gpsTotal = gpsSum
+                              ? Math.max(album.scanStats?.totalFiles ?? 0, totalVideosCount + totalPhotosCount, gpsSum.total, gpsSum.checked)
+                              : 0;
+                            const gpsChecked = gpsSum ? Math.min(gpsSum.checked, gpsTotal) : 0;
+                            const isGpsDone = gpsTotal > 0 && gpsChecked >= gpsTotal;
+                            const isGpsScanningThis = !isYouTubeAlbum(album) && getActiveGpsScanAlbumId() === album.id;
+                            const isIdleCaching = idleScanStatus.state === 'working' && idleScanStatus.albumId === album.id;
+
+                            return (
+                              <div className="flex items-center gap-x-2 whitespace-nowrap overflow-x-auto no-scrollbar min-w-0 w-full leading-tight">
+                                <span className="text-zinc-300 font-medium shrink-0">
+                                  {displayDuration > 0 ? formatDuration(displayDuration) : '—'}
                                 </span>
-                                {album.scanStats.totalVideos !== undefined && (
-                                  <span className="text-blue-400/80">
-                                    • {album.scanStats.totalVideos.toLocaleString()} videos
-                                  </span>
-                                )}
-                                {album.scanStats.totalPhotos !== undefined && (
-                                  <span className="text-amber-400/80" title="Total photos discovered in album folders (scanned even when Photos is unchecked)">
-                                    • {album.scanStats.totalPhotos.toLocaleString()} photos
-                                  </span>
-                                )}
-                                {album.scanStats.scanDurationMs ? (
-                                  <span
-                                    className="cursor-help underline decoration-dotted decoration-zinc-600 underline-offset-2"
-                                    title="Folder scan time: how long it took to scan and index this album's files (not album open/load time)"
-                                  >
-                                    • {album.scanStats.scanDurationMs < 1000 ? `${album.scanStats.scanDurationMs}ms` : `${(album.scanStats.scanDurationMs / 1000).toFixed(1)}s`}
-                                  </span>
-                                ) : null}
-                                {(() => {
-                                  void gpsProgressTick;
-                                  if (isYouTubeAlbum(album)) return null;
-                                  const gpsSum = getAlbumGpsSummary(album.id);
-                                  const gpsTotal = Math.max(
-                                    album.scanStats?.totalFiles ?? 0,
-                                    gpsSum.total,
-                                    gpsSum.checked,
-                                  );
-                                  if (gpsTotal <= 0) return null;
-                                  const gpsChecked = Math.min(gpsSum.checked, gpsTotal);
-                                  const isGpsDone = gpsChecked >= gpsTotal;
-                                  const isGpsScanningThis = getActiveGpsScanAlbumId() === album.id;
-                                  return (
+                                <span className="text-zinc-600 shrink-0">•</span>
+                                <span className="text-zinc-300 font-medium shrink-0">
+                                  {formatBytes(displaySize)}
+                                </span>
+                                <span className="text-zinc-600 shrink-0">•</span>
+                                <span className="text-blue-400 font-medium shrink-0">
+                                  {totalVideosCount.toLocaleString()} {totalVideosCount === 1 ? 'video' : 'videos'}
+                                </span>
+                                <span className="text-zinc-600 shrink-0">•</span>
+                                <span
+                                  className="text-amber-400 font-medium shrink-0"
+                                  title="Total photos discovered in album folders (scanned even when Photos is unchecked)"
+                                >
+                                  {totalPhotosCount.toLocaleString()} {totalPhotosCount === 1 ? 'photo' : 'photos'}
+                                </span>
+                                {gpsSum && gpsTotal > 0 && (
+                                  <>
+                                    <span className="text-zinc-600 shrink-0">•</span>
                                     <span
-                                      className={`cursor-help ${
+                                      className={`cursor-help font-medium shrink-0 ${
                                         isGpsDone
                                           ? 'text-emerald-400'
                                           : isGpsScanningThis
                                           ? 'text-cyan-300 animate-pulse'
                                           : gpsChecked > 0
                                           ? 'text-amber-300/90'
-                                          : 'text-zinc-500'
+                                          : 'text-zinc-400'
                                       }`}
                                       title={`GPS metadata check progress: ${gpsChecked.toLocaleString()} of ${gpsTotal.toLocaleString()} items checked\n• Real GPS found: ${gpsSum.realCount.toLocaleString()}\n• N/A (no GPS): ${gpsSum.naCount.toLocaleString()}\n• Remaining: ${Math.max(0, gpsTotal - gpsChecked).toLocaleString()}${isGpsScanningThis ? '\n• Currently scanning in background...' : ''}`}
                                     >
-                                      • GPS: {gpsChecked.toLocaleString()}/{gpsTotal.toLocaleString()}
+                                      GPS: {gpsChecked.toLocaleString()}/{gpsTotal.toLocaleString()}
                                     </span>
-                                  );
-                                })()}
-                                {idleScanStatus.state === 'working' && idleScanStatus.albumId === album.id && (
-                                  <span className="text-emerald-400 animate-pulse">• caching</span>
+                                  </>
+                                )}
+                                {isIdleCaching && (
+                                  <>
+                                    <span className="text-zinc-600 shrink-0">•</span>
+                                    <span className="text-emerald-400 animate-pulse shrink-0">caching</span>
+                                  </>
                                 )}
                               </div>
-                            )}
-                            {(!album.scanStats || album.scanStats.totalFiles === undefined) && idleScanStatus.state === 'working' && idleScanStatus.albumId === album.id && (
-                              <div className="text-[10px] text-emerald-400/90 font-mono mt-0.5 animate-pulse">
-                                Idle scanning & caching previews...
-                              </div>
-                            )}
-                          </>
+                            );
+                          })()
                         )}
                       </div>
 
@@ -5793,6 +5761,7 @@ export default function AlbumManager({
                       onClick={() => {
                         const targetId = managingAlbumDirsId;
                         setManagingAlbumDirsId(null);
+                        setEditingInitialFocusPath(null);
                         setEditingAlbumId(targetId);
                       }}
                       className="px-2.5 py-1 rounded-lg bg-blue-600/20 hover:bg-blue-600/40 border border-blue-500/30 text-blue-300 text-xs font-mono font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
@@ -5941,7 +5910,11 @@ export default function AlbumManager({
             <GraphicalFolderPickerModal
               album={editingAlbum}
               isOpen={true}
-              onClose={() => setEditingAlbumId(null)}
+              initialFocusPath={editingInitialFocusPath}
+              onClose={() => {
+                setEditingInitialFocusPath(null);
+                setEditingAlbumId(null);
+              }}
               onSave={(albumId, newName, newDirectories, extra) => {
                 const updated = albums.map(a => {
                   if (a.id === albumId) {
@@ -5957,12 +5930,14 @@ export default function AlbumManager({
                   return a;
                 });
                 setAlbums(updated);
+                setEditingInitialFocusPath(null);
                 setEditingAlbumId(null);
               }}
               authorizedDrives={authorizedDrives}
               onAuthorizeDrive={onAuthorizeDrive}
               onOpenSourceFolderManager={() => {
                 const targetId = editingAlbumId;
+                setEditingInitialFocusPath(null);
                 setEditingAlbumId(null);
                 setManagingAlbumDirsId(targetId);
               }}
@@ -6249,10 +6224,12 @@ export default function AlbumManager({
 const AlbumDirectoryRow: React.FC<{
   dir: string;
   idx: number;
+  extraCount?: number;
   albumId: string;
   sortedVids: VideoFile[];
   onOpenAlbum: () => void;
-}> = ({ dir, idx, albumId, sortedVids, onOpenAlbum }) => {
+  onClick?: () => void;
+}> = ({ dir, idx, extraCount = 0, albumId, sortedVids, onOpenAlbum, onClick }) => {
   const { openContextMenu } = useContextMenu();
   const cleanDir = dir.replace(/^file:/i, '').trim();
   const isFileRule = /^file:/i.test(dir.trim());
@@ -6263,6 +6240,7 @@ const AlbumDirectoryRow: React.FC<{
 
   return (
     <div
+      onClick={onClick}
       onContextMenu={(e) => {
         const matched = sortedVids.filter((v) =>
           doesMediaMatchAlbumEntry(v, dir),
@@ -6277,16 +6255,16 @@ const AlbumDirectoryRow: React.FC<{
           onOpenBrowse: onOpenAlbum,
         });
       }}
-      className="flex items-center justify-between hover:bg-zinc-900/60 py-0.5 px-2 rounded-lg gap-3 cursor-context-menu"
+      title={`${dir}${extraCount > 0 ? ` (+${extraCount} more)` : ''}\nClick to open Graphical Folder Selector · Right-click for options`}
+      className={`flex items-center justify-between hover:bg-zinc-900/80 py-1.5 px-2.5 gap-2.5 transition-colors ${
+        onClick ? 'cursor-pointer' : 'cursor-context-menu'
+      }`}
     >
-      <span
-        className="truncate flex-1 tracking-tight select-all text-[10px]"
-        title={`${dir} (Right-click for options)`}
-      >
+      <span className="truncate flex-1 tracking-tight text-[10.5px] text-zinc-300">
         {dir}
       </span>
-      <span className="text-[8px] text-zinc-650 font-mono font-medium select-none">
-        #{idx + 1}
+      <span className="text-[9px] text-zinc-500 font-mono font-medium select-none shrink-0 whitespace-nowrap">
+        {extraCount > 0 ? `#${idx + 1} · +${extraCount} more` : `#${idx + 1}`}
       </span>
     </div>
   );
