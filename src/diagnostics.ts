@@ -21,6 +21,11 @@ import {
 } from "./performanceSettings";
 import { formatEtaDuration, rifeExportQueue } from "./rifeExportQueue";
 import { getBookmarkDiagnosticsSummary } from "./bookmarksUtils";
+import {
+  enqueueRollingLogLine,
+  notifyRollingLogLimitsChanged,
+  registerMaxFileBytesGetter,
+} from "./diagRollingLog";
 
 export type DiagnosticLevel = "INFO" | "WARN" | "ERROR" | "SUCCESS";
 
@@ -302,8 +307,10 @@ let advancedDiagMaxBytes = parseInt(safeLocalStorage.getItem("stitch_dvr_advance
 if (isNaN(advancedDiagMaxBytes) || advancedDiagMaxBytes < 102400) {
   advancedDiagMaxBytes = 1048576;
 }
+registerMaxFileBytesGetter(() => advancedDiagMaxBytes);
 
 const advancedDiagnosticLogs: DiagnosticEvent[] = [];
+const advancedDiagnosticSizes: number[] = [];
 let advancedDiagCurrentBytes = 0;
 let advancedDiagAutoStopped = false;
 
@@ -736,9 +743,12 @@ export function reportDiagnostic(
 
   recordSubsystemActivity(subsystem, message);
 
+  // Stream to crash-safe rolling log files (always on when Rolling Log is enabled)
+  enqueueRollingLogLine(formatEventForRollingLog(event), level === "ERROR");
+
   // Also record to advanced diagnostics stream if active
-  if (advancedDiagEnabled && !advancedDiagAutoStopped) {
-    recordToAdvancedStream(event);
+  if (advancedDiagEnabled) {
+    recordToAdvancedStream(event, true);
   }
 
   // Print concise logs to console
@@ -803,30 +813,40 @@ export function reportAdvancedDiagnostic(
   }
 }
 
-function recordToAdvancedStream(event: DiagnosticEvent) {
-  if (advancedDiagAutoStopped) return;
-
-  const rawSize = event.message.length + (event.data ? JSON.stringify(event.data).length : 0) + 80;
-  if (advancedDiagCurrentBytes + rawSize > advancedDiagMaxBytes) {
-    advancedDiagAutoStopped = true;
-    const stopMsg = `[ADVANCED DIAGNOSTICS] Auto-stopped recording: Reached configured file limit of ${(advancedDiagMaxBytes / (1024 * 1024)).toFixed(2)} MB (${(advancedDiagCurrentBytes / 1024).toFixed(1)} KB recorded). Memory overflow prevented. Click "Save TXT File" to export full trace.`;
-    const stopEvent: DiagnosticEvent = {
-      id: `stop-${Date.now()}`,
-      timestamp: Date.now(),
-      timeStr: formatClockTime(),
-      level: "WARN",
-      subsystem: "ADVANCED",
-      message: stopMsg,
-    };
-    advancedDiagnosticLogs.unshift(stopEvent);
-    console.warn("[STITCH-DVR][ADVANCED]", stopMsg);
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("stitch-advanced-diag-autostop", { detail: { maxBytes: advancedDiagMaxBytes, currentBytes: advancedDiagCurrentBytes } }));
+function formatEventForRollingLog(event: DiagnosticEvent): string {
+  const iso = new Date(event.timestamp).toISOString();
+  let line = `[${iso}] [${event.timeStr}] [${event.level.padEnd(7)}] [${event.subsystem.padEnd(10)}] ${event.message}`;
+  if (event.data !== undefined) {
+    try {
+      const compact = JSON.stringify(event.data, getCircularReplacer());
+      if (compact && compact.length <= 2500) {
+        line += ` | DATA=${compact}`;
+      } else if (compact) {
+        line += ` | DATA=${compact.slice(0, 2500)}...[truncated]`;
+      }
+    } catch {
+      line += ` | DATA=[unserializable]`;
     }
-    return;
+  }
+  return line;
+}
+
+function recordToAdvancedStream(event: DiagnosticEvent, alreadyWrittenToRolling: boolean = false) {
+  if (!alreadyWrittenToRolling) {
+    enqueueRollingLogLine(formatEventForRollingLog(event), event.level === "ERROR");
   }
 
+  const rawSize = event.message.length + (event.data ? JSON.stringify(event.data).length : 0) + 80;
+  // Rolling ring buffer: drop oldest entries when over max file size so we keep recording through crashes
+  while (advancedDiagnosticLogs.length > 0 && advancedDiagCurrentBytes + rawSize > advancedDiagMaxBytes) {
+    advancedDiagnosticLogs.pop();
+    const removedSize = advancedDiagnosticSizes.pop() || 0;
+    advancedDiagCurrentBytes = Math.max(0, advancedDiagCurrentBytes - removedSize);
+  }
+
+  advancedDiagAutoStopped = false;
   advancedDiagnosticLogs.unshift(event);
+  advancedDiagnosticSizes.unshift(rawSize);
   advancedDiagCurrentBytes += rawSize;
 }
 
@@ -861,9 +881,13 @@ export function getAdvancedDiagMaxBytes(): number {
 export function setAdvancedDiagMaxBytes(bytes: number): void {
   advancedDiagMaxBytes = Math.max(102400, bytes); // min 100 KB
   safeLocalStorage.setItem("stitch_dvr_advanced_diag_max_bytes", advancedDiagMaxBytes.toString());
-  if (advancedDiagCurrentBytes < advancedDiagMaxBytes) {
-    advancedDiagAutoStopped = false;
+  while (advancedDiagnosticLogs.length > 0 && advancedDiagCurrentBytes > advancedDiagMaxBytes) {
+    advancedDiagnosticLogs.pop();
+    const removedSize = advancedDiagnosticSizes.pop() || 0;
+    advancedDiagCurrentBytes = Math.max(0, advancedDiagCurrentBytes - removedSize);
   }
+  advancedDiagAutoStopped = false;
+  notifyRollingLogLimitsChanged();
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("stitch-advanced-diag-limit-change", { detail: { maxBytes: advancedDiagMaxBytes } }));
   }
@@ -883,6 +907,7 @@ export function getAdvancedDiagnostics(): DiagnosticEvent[] {
 
 export function clearAdvancedDiagnostics(): void {
   advancedDiagnosticLogs.length = 0;
+  advancedDiagnosticSizes.length = 0;
   advancedDiagCurrentBytes = 0;
   advancedDiagAutoStopped = false;
   if (typeof window !== "undefined") {
