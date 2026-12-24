@@ -1,7 +1,9 @@
 import { get, set, del } from 'idb-keyval';
 import { Album, VideoFile, isYouTubeAlbum } from './types';
 import {
+  CalculatedGpsSettings,
   GpsCoordinates,
+  computeCalculatedGpsForItem,
   extractRealMediaGps,
   normalizeGpsInput,
   reverseGeocodeCoords,
@@ -162,6 +164,89 @@ export function getAnyCachedGpsCoordsForVideo(v: VideoFile): { coords: GpsCoordi
     }
   }
   return null;
+}
+
+export function isVideoExplicitlyMarkedNoGps(v: VideoFile): boolean {
+  const key = getGpsFileKey(v);
+  for (const [, map] of albumItemsMap) {
+    const rec = map[key] || map[v.id];
+    if (rec) {
+      return rec.s === 'na';
+    }
+  }
+  return false;
+}
+
+export function resolveRealGpsForVideoSync(v: VideoFile): GpsCoordinates | null {
+  const det = getCachedMediaDetails(v);
+  const direct = getEffectiveGpsCoords(v, det) || normalizeGpsInput(v.gps);
+  if (direct) return direct;
+  const indexed = getAnyCachedGpsCoordsForVideo(v);
+  return indexed ? indexed.coords : null;
+}
+
+export function resolveVideoGpsForMap(
+  video: VideoFile | null | undefined,
+  candidatePool: VideoFile[],
+  calculatedGpsSettings: CalculatedGpsSettings,
+): { coords: GpsCoordinates; isCalculated: boolean } | null {
+  if (!video) return null;
+  const real = resolveRealGpsForVideoSync(video);
+  if (real) {
+    return { coords: real, isCalculated: false };
+  }
+  if (!calculatedGpsSettings.enabled || candidatePool.length === 0) {
+    return null;
+  }
+  const match = computeCalculatedGpsForItem(
+    video,
+    candidatePool,
+    calculatedGpsSettings,
+    (it) => resolveRealGpsForVideoSync(it as VideoFile),
+  );
+  if (match) {
+    return { coords: match.coords, isCalculated: true };
+  }
+  return null;
+}
+
+export async function resolveVideoGpsForMapAsync(
+  video: VideoFile | null | undefined,
+  candidatePool: VideoFile[],
+  calculatedGpsSettings: CalculatedGpsSettings,
+  albumId?: string | null,
+): Promise<{ coords: GpsCoordinates; isCalculated: boolean } | null> {
+  if (!video) return null;
+  if (albumId) {
+    await ensureAlbumGpsItemsLoaded(albumId);
+  }
+  const realSync = resolveRealGpsForVideoSync(video);
+  if (realSync) {
+    return { coords: realSync, isCalculated: false };
+  }
+
+  // Try extracting embedded real GPS on demand if not already known NA
+  const absPath =
+    video.absolutePath ||
+    (video.file as any)?.__tauriPath ||
+    (video.file as any)?.absolutePath ||
+    '';
+  if ((video.file || absPath) && !isVideoExplicitlyMarkedNoGps(video)) {
+    try {
+      const res = await extractRealMediaGps(video.file, absPath);
+      if (res.gps) {
+        video.gps = res.gps;
+        if (res.locationName && !video.locationName) {
+          video.locationName = res.locationName;
+        }
+        return { coords: res.gps, isCalculated: false };
+      }
+    } catch {
+      // fall through to calculated GPS
+    }
+  }
+
+  return resolveVideoGpsForMap(video, candidatePool, calculatedGpsSettings);
 }
 
 export function getAlbumGpsSummary(albumId: string): AlbumGpsSummary {

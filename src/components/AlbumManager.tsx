@@ -253,6 +253,7 @@ export default function AlbumManager({
   onPlayYouTubeNow,
 }: AlbumManagerProps) {
   const { displayVersion: appDisplayVersion } = useAppVersion();
+  const { openContextMenu } = useContextMenu();
   const [newAlbumName, setNewAlbumName] = useState('');
   const [newAlbumKind, setNewAlbumKind] = useState<'local' | 'youtube'>('local');
   const [albumCategoryTab, setAlbumCategoryTab] = useState<'all' | 'local' | 'youtube'>('all');
@@ -5336,6 +5337,57 @@ export default function AlbumManager({
                         onMouseLeave={() => {
                           handleAlbumHoverEnd(album.id);
                           handleScrubLeave();
+                        }}
+                        onContextMenu={(e) => {
+                          if (scrubEntries.length === 0) return;
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const pct = Math.min(Math.max(0, (e.clientX - rect.left) / Math.max(1, rect.width)), 1);
+                          const scaledPos = pct * scrubEntries.length;
+                          const idx = Math.min(Math.floor(scaledPos), scrubEntries.length - 1);
+                          const intraFraction = Math.min(0.995, Math.max(0, scaledPos - idx));
+                          const targetSample = scrubEntries[idx];
+                          if (!targetSample) return;
+                          const bgVids = bgLoadedAlbumVideosRef.current[album.id] || [];
+                          const pool = sortedVids.length > 0 ? sortedVids : bgVids;
+                          const matchedVid: VideoFile =
+                            pool.find((v) => v.id === targetSample.id) ||
+                            ({
+                              id: targetSample.id,
+                              name: targetSample.name,
+                              startTime: targetSample.startTime,
+                              duration: targetSample.duration || 0,
+                              size: targetSample.size || 0,
+                              lastModified: targetSample.startTime || Date.now(),
+                              relativePath: targetSample.relativePath,
+                              absolutePath: targetSample.absolutePath,
+                              youtubeVideoId: targetSample.youtubeVideoId,
+                              youtubeChannel: targetSample.youtubeChannel,
+                              isYouTube: Boolean(targetSample.youtubeVideoId),
+                              file: new File([], targetSample.name),
+                            } as VideoFile);
+                          const rawPath =
+                            matchedVid.absolutePath ||
+                            (matchedVid.file as any)?.__tauriPath ||
+                            (matchedVid.file as any)?.absolutePath ||
+                            matchedVid.relativePath ||
+                            matchedVid.name;
+                          openContextMenu(e, {
+                            type: 'file',
+                            path: rawPath,
+                            name: matchedVid.name,
+                            mediaType: targetSample.isPhoto ? 'photo' : 'video',
+                            video: matchedVid,
+                            videosInScope: pool,
+                            albumId: album.id,
+                            sourceView: 'album-scrub',
+                            onPlayPrimary: () => {
+                              if (onOpenAlbumAtSample) {
+                                onOpenAlbumAtSample(album, targetSample, intraFraction);
+                              } else {
+                                onPlayAlbum(album, matchedVid);
+                              }
+                            },
+                          });
                         }}
                         onClick={(e) => {
                           if (Date.now() - suppressScrubClickRef.current < 250) return;

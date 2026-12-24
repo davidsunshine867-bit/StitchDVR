@@ -1200,6 +1200,14 @@ fn cleanup_stitch_temp_dir_files() {
   for entry in entries.flatten() {
     let raw_name = entry.file_name().to_string_lossy().to_string();
     let lower = raw_name.to_ascii_lowercase();
+    // Preserve persistent rolling diagnostic log directories across closes/restarts
+    // (oldest files are already rotated cleanly by diag_append_rolling_log).
+    if lower == "stitchdvr-diagnostics"
+      || lower == "stitchdvr-rolling-diagnostics"
+      || lower.starts_with("stitchdvr-diagnostics")
+    {
+      continue;
+    }
     let is_stitch_temp =
       lower.starts_with("stitchdvr") ||
       lower.starts_with("stitch-dvr") ||

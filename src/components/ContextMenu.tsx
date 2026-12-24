@@ -15,6 +15,7 @@ import {
   Image as ImageIcon,
   Info,
   ListPlus,
+  MapPin,
   Pencil,
   Play,
   PlaySquare,
@@ -436,6 +437,17 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         },
       });
       list.push({ kind: "separator", id: "sep-file-1" });
+      list.push({
+        kind: "action",
+        id: "file-open-map",
+        label: "Open in Map",
+        icon: <MapPin className="w-3.5 h-3.5 text-emerald-400" />,
+        accent: "emerald",
+        onSelect: () => {
+          onClose();
+          void handlers.onOpenOnMap(target);
+        },
+      });
       list.push({
         kind: "action",
         id: "file-album",
