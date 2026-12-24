@@ -4,6 +4,7 @@ import CalendarSidebar from "./components/CalendarSidebar";
 import DetailedListView from "./components/DetailedListView";
 import ThumbnailGridView from "./components/ThumbnailGridView";
 import WorldMapView from "./components/WorldMapView";
+import { RemixStudioView } from "./components/RemixStudioView";
 import AlbumManager from "./components/AlbumManager";
 import { DriveAuthBar } from "./components/DriveAuthBar";
 import SettingsManager from "./components/SettingsManager";
@@ -210,6 +211,7 @@ import {
   Youtube,
   Database,
   ChevronRight,
+  Wand2,
 } from "lucide-react";
 import {
   isWheelFontZoomEnabled,
@@ -703,7 +705,7 @@ export default function App() {
   }, [isMobileView]);
 
   const [viewMode, setViewMode] = useState<
-    "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions" | "map"
+    "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions" | "map" | "remix"
   >(() => {
     if (startupLastState.cfg.restoreFullWorkspaceState && startupLastState.snap?.viewMode) {
       const savedMode = startupLastState.snap.viewMode;
@@ -1767,14 +1769,14 @@ export default function App() {
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
-    if (viewMode === "player" || viewMode === "settings") {
+    if (viewMode === "player" || viewMode === "settings" || viewMode === "remix") {
       e.dataTransfer.dropEffect = "none";
     }
   };
 
   const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
-    if (viewMode === "player" || viewMode === "settings") {
+    if (viewMode === "player" || viewMode === "settings" || viewMode === "remix") {
       e.dataTransfer.dropEffect = "none";
       return;
     }
@@ -1783,7 +1785,7 @@ export default function App() {
 
   const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
-    if (viewMode === "player" || viewMode === "settings") return;
+    if (viewMode === "player" || viewMode === "settings" || viewMode === "remix") return;
     if (e.clientX === 0 && e.clientY === 0) {
       setIsVisualDragging(false);
     }
@@ -1791,7 +1793,7 @@ export default function App() {
 
   const handleDrop = async (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
-    if (viewMode === "player" || viewMode === "settings") return;
+    if (viewMode === "player" || viewMode === "settings" || viewMode === "remix") return;
     setIsVisualDragging(false);
 
     const items = e.dataTransfer.items;
@@ -6327,6 +6329,79 @@ export default function App() {
     }
   }, [albums, activeAlbum, isMobileView, pictureDuration, handleOpenAlbum]);
 
+  const handleEnsureAlbumLoadedForRemix = useCallback(async (album: Album): Promise<VideoFile[]> => {
+    if (activeAlbumIdRef.current === album.id && videosRef.current.length > 0) {
+      return videosRef.current;
+    }
+    const ramCached = albumVideosCacheRef.current[album.id];
+    if (ramCached && ramCached.length > 0) {
+      return ramCached;
+    }
+    if (isTauriDesktop()) {
+      try {
+        const persisted = await loadAlbumMediaCache(album.id);
+        if (persisted && persisted.entries.length > 0) {
+          const rehydrated = rehydrateCachedVideos(persisted.entries);
+          if (rehydrated.length > 0) {
+            albumVideosCacheRef.current[album.id] = rehydrated;
+            cacheAlbumLru(album.id, rehydrated);
+            return rehydrated;
+          }
+        }
+      } catch {}
+
+      if (!isYouTubeAlbum(album) && album.directories && album.directories.length > 0) {
+        try {
+          const nativeEntries = await scanNativePaths(
+            album.directories,
+            true,
+            true,
+            album.includeSubfolders !== false,
+          );
+          const rawFiles = nativeEntries.map(createNativeFileProxy);
+          const indexed = await scanFiles(
+            rawFiles,
+            () => {},
+            true,
+            album.name,
+            pictureDuration,
+            true,
+            undefined,
+            false,
+          );
+          if (indexed.length > 0) {
+            indexed.sort(fastCompareVideos);
+            albumVideosCacheRef.current[album.id] = indexed;
+            cacheAlbumLru(album.id, indexed);
+            return indexed;
+          }
+        } catch {}
+      }
+    } else if (!isYouTubeAlbum(album)) {
+      try {
+        const mobileFiles = await getMobileFiles(album.id);
+        if (mobileFiles.length > 0) {
+          const scanned = await scanFiles(
+            mobileFiles,
+            () => {},
+            true,
+            album.name,
+            pictureDuration,
+            true,
+            undefined,
+            false,
+          );
+          if (scanned.length > 0) {
+            scanned.sort(fastCompareVideos);
+            albumVideosCacheRef.current[album.id] = scanned;
+            return scanned;
+          }
+        }
+      } catch {}
+    }
+    return [];
+  }, [pictureDuration]);
+
   // Automatically create separate albums for each subdirectory in memory
   const performAlbumsSplit = (
     albumId: string,
@@ -9573,6 +9648,22 @@ export default function App() {
               </button>
               <button
                 onClick={() => {
+                  recordSubsystemActivity("UI", `Switched view -> remix (from ${viewMode})`);
+                  setViewMode("remix");
+                  if (isMobileView) setIsMobileMenuOpen(false);
+                }}
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  viewMode === "remix"
+                    ? "bg-zinc-850 text-white shadow-sm font-bold border border-zinc-700/60"
+                    : "text-zinc-400 hover:text-white"
+                }`}
+                title="Create beat-synced chronological highlight remixes with DJ music mixing & RIFE export"
+              >
+                <Wand2 className="w-3.5 h-3.5 text-fuchsia-400" />
+                <span>Remix</span>
+              </button>
+              <button
+                onClick={() => {
                   recordSubsystemActivity("UI", `Switched view -> map (from ${viewMode})`);
                   setViewMode("map");
                   if (isMobileView) setIsMobileMenuOpen(false);
@@ -10317,6 +10408,20 @@ export default function App() {
                     onToggleVideos={toggleVideos}
                     onSaveCombinedVideo={handleSaveCombinedVideo}
                     onOpenOnMap={handleOpenLocationOnMap}
+                  />
+                </Profiler>
+              </div>
+            )}
+            {viewMode === "remix" && (
+              <div className="flex flex-col flex-1 h-full min-h-0 overflow-hidden font-group-ui font-group-hover-highlight">
+                <Profiler id="RemixStudioView" onRender={onReactProfileRender}>
+                  <RemixStudioView
+                    albums={albums}
+                    activeAlbum={activeAlbum}
+                    activeAlbumVideos={allAlbumVideos}
+                    albumVideosCache={albumVideosCacheRef.current}
+                    onEnsureAlbumLoaded={handleEnsureAlbumLoadedForRemix}
+                    onBackToPlayer={() => setViewMode("player")}
                   />
                 </Profiler>
               </div>

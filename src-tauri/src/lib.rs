@@ -6727,6 +6727,650 @@ fn diag_append_rolling_log(
   })
 }
 
+// ============================================================================
+// Remix Studio Native Export (Multi-Clip Montage + DJ Crossfaded Soundtrack)
+// ============================================================================
+
+static ACTIVE_REMIX_EXPORT_GEN: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RemixExportSegment {
+  source_path: String,
+  is_photo: bool,
+  start_offset_sec: f64,
+  duration_sec: f64,
+  transition: String,
+  volume: f64,
+  muted: bool,
+  ken_burns_direction: String,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RemixExportAudioTrack {
+  file_path: String,
+  keep_duration_sec: f64,
+  crossfade_out_sec: f64,
+  volume: f64,
+  playback_rate: f64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RemixExportProgressPayload {
+  stage: String,
+  percent: u8,
+  current_step: usize,
+  total_steps: usize,
+  message: String,
+  output_path: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RemixExportResult {
+  output_path: String,
+  duration_sec: f64,
+  clip_count: usize,
+  encoder_used: String,
+  elapsed_ms: u64,
+}
+
+fn emit_remix_progress(
+  app: &tauri::AppHandle,
+  stage: &str,
+  percent: u8,
+  current_step: usize,
+  total_steps: usize,
+  message: String,
+  output_path: &str,
+) {
+  let _ = app.emit(
+    "remix-export-progress",
+    RemixExportProgressPayload {
+      stage: stage.to_string(),
+      percent: percent.min(100),
+      current_step,
+      total_steps,
+      message,
+      output_path: output_path.to_string(),
+    },
+  );
+}
+
+#[tauri::command]
+fn cancel_remix_export_job() -> Result<(), String> {
+  ACTIVE_REMIX_EXPORT_GEN.fetch_add(1, Ordering::SeqCst);
+  Ok(())
+}
+
+#[tauri::command]
+async fn remix_pick_save_path(
+  default_dir: Option<String>,
+  default_name: Option<String>,
+) -> Result<Option<String>, String> {
+  #[cfg(target_os = "windows")]
+  {
+    let init_dir = default_dir
+      .as_deref()
+      .map(|s| normalize_win_cli_str(s.trim()))
+      .filter(|s| !s.is_empty() && Path::new(s).is_dir());
+    let file_name = default_name
+      .as_deref()
+      .map(|s| s.trim().to_string())
+      .filter(|s| !s.is_empty())
+      .unwrap_or_else(|| "StitchDVR_Remix.mp4".to_string());
+
+    return tauri::async_runtime::spawn_blocking(move || {
+      let esc = |s: &str| s.replace('\'', "''");
+      let init_line = if let Some(dir) = init_dir {
+        format!("$dlg.InitialDirectory = '{}';", esc(&dir))
+      } else {
+        String::new()
+      };
+      let ps_script = format!(
+        "Add-Type -AssemblyName System.Windows.Forms; \
+         $dlg = New-Object System.Windows.Forms.SaveFileDialog; \
+         $dlg.Title = 'Save Remix Video'; \
+         $dlg.Filter = 'MP4 Video (*.mp4)|*.mp4|All Files (*.*)|*.*'; \
+         $dlg.DefaultExt = 'mp4'; \
+         $dlg.AddExtension = $true; \
+         $dlg.OverwritePrompt = $true; \
+         $dlg.RestoreDirectory = $true; \
+         $dlg.FileName = '{}'; \
+         {} \
+         if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ \
+           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+           [Console]::Out.Write($dlg.FileName) \
+         }}",
+        esc(&file_name),
+        init_line
+      );
+
+      let mut cmd = Command::new("powershell");
+      cmd.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &ps_script]);
+      apply_no_window_flags(&mut cmd);
+      let output = cmd
+        .output()
+        .map_err(|e| format!("Failed to open Remix Save dialog: {e}"))?;
+      let chosen = String::from_utf8_lossy(&output.stdout).trim().to_string();
+      if chosen.is_empty() {
+        Ok(None)
+      } else {
+        Ok(Some(normalize_win_cli_str(&chosen)))
+      }
+    })
+    .await
+    .map_err(|e| format!("Remix Save dialog worker failed: {e}"))?;
+  }
+
+  #[cfg(not(target_os = "windows"))]
+  {
+    let _ = (default_dir, default_name);
+    Ok(None)
+  }
+}
+
+#[tauri::command]
+fn remix_write_temp_audio(filename: String, bytes: Vec<u8>) -> Result<String, String> {
+  let clean_name: String = filename
+    .chars()
+    .map(|c| {
+      if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' {
+        c
+      } else {
+        '_'
+      }
+    })
+    .collect();
+  let safe_name = if clean_name.is_empty() {
+    "track.mp3".to_string()
+  } else {
+    clean_name
+  };
+  let dir = std::env::temp_dir().join("stitchdvr_remix_audio");
+  fs::create_dir_all(&dir).map_err(|e| format!("Failed to create remix temp audio dir: {e}"))?;
+  let stamp = std::time::SystemTime::now()
+    .duration_since(UNIX_EPOCH)
+    .map(|d| d.as_millis())
+    .unwrap_or(0);
+  let target = normalize_win_pathbuf(dir.join(format!("{stamp}_{safe_name}")));
+  fs::write(&target, &bytes).map_err(|e| format!("Failed to write temp audio file: {e}"))?;
+  Ok(normalize_win_path_str(&target))
+}
+
+#[tauri::command]
+async fn remix_export_video(
+  app: tauri::AppHandle,
+  segments: Vec<RemixExportSegment>,
+  audio_tracks: Vec<RemixExportAudioTrack>,
+  output_path: String,
+  music_volume: f64,
+  width: Option<u32>,
+  height: Option<u32>,
+  fps: Option<u32>,
+) -> Result<RemixExportResult, String> {
+  if segments.is_empty() {
+    return Err("No remix clips provided for export.".into());
+  }
+  let raw_out = normalize_win_cli_str(output_path.trim());
+  if raw_out.is_empty() {
+    return Err("Output MP4 path is required.".into());
+  }
+
+  let out_w = width.unwrap_or(1920).clamp(640, 3840);
+  let out_h = height.unwrap_or(1080).clamp(360, 2160);
+  let out_fps = fps.unwrap_or(30).clamp(24, 60);
+  let master_music_vol = music_volume.clamp(0.0, 1.5);
+  let job_gen = ACTIVE_REMIX_EXPORT_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+  let app_clone = app.clone();
+
+  tauri::async_runtime::spawn_blocking(move || {
+    let started = Instant::now();
+    let final_out = normalize_win_pathbuf(PathBuf::from(&raw_out));
+    if let Some(parent) = final_out.parent() {
+      fs::create_dir_all(parent).map_err(|e| format!("Failed to create output folder: {e}"))?;
+    }
+    let final_out_str = normalize_win_path_str(&final_out);
+
+    let ffmpeg = find_sidecar_binary(&[
+      "ffmpeg-x86_64-pc-windows-msvc.exe",
+      "ffmpeg.exe",
+      "ffmpeg",
+    ])
+    .ok_or_else(|| "Could not locate ffmpeg sidecar binary.".to_string())?;
+
+    let encoders = detect_hw_h264_encoders(&ffmpeg);
+    let preferred_enc = if encoders.iter().any(|e| e == "h264_nvenc") {
+      "h264_nvenc"
+    } else if encoders.iter().any(|e| e == "h264_amf") {
+      "h264_amf"
+    } else if encoders.iter().any(|e| e == "h264_qsv") {
+      "h264_qsv"
+    } else {
+      "libx264"
+    };
+
+    let work_dir = normalize_win_pathbuf(
+      std::env::temp_dir().join(format!("stitchdvr_remix_work_{job_gen}")),
+    );
+    let _ = fs::remove_dir_all(&work_dir);
+    fs::create_dir_all(&work_dir).map_err(|e| format!("Failed to create remix workspace: {e}"))?;
+
+    let cleanup_work = |dir: &Path| {
+      let _ = fs::remove_dir_all(dir);
+    };
+
+    let total_steps = segments.len() + 3;
+    let mut rendered_seg_paths: Vec<PathBuf> = Vec::with_capacity(segments.len());
+    let mut total_dur_sec = 0.0f64;
+
+    for (idx, seg) in segments.iter().enumerate() {
+      if job_gen != ACTIVE_REMIX_EXPORT_GEN.load(Ordering::SeqCst) {
+        cleanup_work(&work_dir);
+        return Err("Remix video export cancelled.".into());
+      }
+
+      let src_cli = normalize_win_cli_str(seg.source_path.trim());
+      if src_cli.is_empty() || !Path::new(&src_cli).is_file() {
+        continue;
+      }
+
+      let seg_dur = seg.duration_sec.clamp(0.25, 120.0);
+      total_dur_sec += seg_dur;
+      let seg_out = work_dir.join(format!("seg_{idx:04}.mp4"));
+      let seg_out_str = normalize_win_path_str(&seg_out);
+
+      let pct = ((idx as f64 / segments.len().max(1) as f64) * 74.0).round() as u8 + 2;
+      emit_remix_progress(
+        &app_clone,
+        "clips",
+        pct,
+        idx + 1,
+        total_steps,
+        format!("Rendering clip {}/{} ({:.1}s)...", idx + 1, segments.len(), seg_dur),
+        &final_out_str,
+      );
+
+      let mut vfilter = if seg.is_photo {
+        let frames = ((seg_dur * out_fps as f64).round().max(10.0)) as u32;
+        let zoom_expr = match seg.ken_burns_direction.as_str() {
+          "out" => format!("z='max(1.0,1.12-0.12*(on/{frames}))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"),
+          "pan_left" => format!("z='1.08':x='max(0,(iw-iw/zoom)*(1-on/{frames}))':y='ih/2-(ih/zoom/2)'"),
+          "pan_right" => format!("z='1.08':x='min(iw-iw/zoom,(iw-iw/zoom)*(on/{frames}))':y='ih/2-(ih/zoom/2)'"),
+          _ => format!("z='min(1.12,1.0+0.12*(on/{frames}))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"),
+        };
+        format!(
+          "scale={out_w}:{out_h}:force_original_aspect_ratio=decrease,pad={out_w}:{out_h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,zoompan={zoom_expr}:d={frames}:s={out_w}x{out_h}:fps={out_fps},format=yuv420p"
+        )
+      } else {
+        format!(
+          "scale={out_w}:{out_h}:force_original_aspect_ratio=decrease,pad={out_w}:{out_h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps={out_fps},format=yuv420p"
+        )
+      };
+
+      // Entry visual transition baked cleanly into clip start so concat stays fast & rock solid
+      let tr_dur = (seg_dur * 0.35).clamp(0.12, 0.38);
+      if idx > 0 {
+        match seg.transition.as_str() {
+          "flash_white" => {
+            vfilter.push_str(&format!(",fade=t=in:st=0:d={tr_dur:.2}:color=white"));
+          }
+          "dip_black" | "crossfade" | "blur_dissolve" => {
+            vfilter.push_str(&format!(",fade=t=in:st=0:d={tr_dur:.2}:color=black"));
+          }
+          "slide_left" | "slide_right" | "zoom_punch" | "wipe_up" => {
+            vfilter.push_str(&format!(",fade=t=in:st=0:d={:.2}:color=black", (tr_dur * 0.65).max(0.1)));
+          }
+          _ => {}
+        }
+      }
+
+      let use_audio = !seg.is_photo && !seg.muted && seg.volume > 0.01;
+      let clip_vol = seg.volume.clamp(0.0, 1.5);
+      let start_ss = seg.start_offset_sec.max(0.0);
+
+      let build_and_run_seg = |force_silent: bool| -> Result<(), String> {
+        let mut args: Vec<String> = vec![
+          "-y".into(),
+          "-hide_banner".into(),
+          "-loglevel".into(),
+          "error".into(),
+        ];
+
+        if seg.is_photo {
+          args.extend([
+            "-loop".into(),
+            "1".into(),
+            "-t".into(),
+            format!("{seg_dur:.3}"),
+            "-i".into(),
+            src_cli.clone(),
+            "-f".into(),
+            "lavfi".into(),
+            "-t".into(),
+            format!("{seg_dur:.3}"),
+            "-i".into(),
+            "anullsrc=channel_layout=stereo:sample_rate=48000".into(),
+            "-vf".into(),
+            vfilter.clone(),
+            "-map".into(),
+            "0:v:0".into(),
+            "-map".into(),
+            "1:a:0".into(),
+          ]);
+        } else if force_silent || !use_audio {
+          args.extend([
+            "-ss".into(),
+            format!("{start_ss:.3}"),
+            "-t".into(),
+            format!("{seg_dur:.3}"),
+            "-i".into(),
+            src_cli.clone(),
+            "-f".into(),
+            "lavfi".into(),
+            "-t".into(),
+            format!("{seg_dur:.3}"),
+            "-i".into(),
+            "anullsrc=channel_layout=stereo:sample_rate=48000".into(),
+            "-vf".into(),
+            vfilter.clone(),
+            "-map".into(),
+            "0:v:0".into(),
+            "-map".into(),
+            "1:a:0".into(),
+          ]);
+        } else {
+          args.extend([
+            "-ss".into(),
+            format!("{start_ss:.3}"),
+            "-t".into(),
+            format!("{seg_dur:.3}"),
+            "-i".into(),
+            src_cli.clone(),
+            "-vf".into(),
+            vfilter.clone(),
+            "-af".into(),
+            format!("aresample=48000,aformat=channel_layouts=stereo,volume={clip_vol:.3}"),
+            "-map".into(),
+            "0:v:0".into(),
+            "-map".into(),
+            "0:a:0".into(),
+          ]);
+        }
+
+        let seg_enc = if preferred_enc == "libx264" { "libx264" } else { preferred_enc };
+        args.extend([
+          "-c:v".into(),
+          seg_enc.into(),
+          "-pix_fmt".into(),
+          "yuv420p".into(),
+        ]);
+        if seg_enc == "h264_nvenc" {
+          args.extend(["-preset".into(), "p4".into(), "-cq".into(), "18".into()]);
+        } else if seg_enc == "h264_amf" {
+          args.extend(["-quality".into(), "balanced".into()]);
+        } else if seg_enc == "h264_qsv" {
+          args.extend(["-preset".into(), "fast".into()]);
+        } else {
+          args.extend(["-preset".into(), "veryfast".into(), "-crf".into(), "18".into()]);
+        }
+        args.extend([
+          "-c:a".into(),
+          "aac".into(),
+          "-b:a".into(),
+          "192k".into(),
+          "-ar".into(),
+          "48000".into(),
+          "-ac".into(),
+          "2".into(),
+          "-shortest".into(),
+          seg_out_str.clone(),
+        ]);
+
+        let mut cmd = Command::new(&ffmpeg);
+        cmd.args(&args).stdout(Stdio::null()).stderr(Stdio::piped());
+        apply_no_window_flags(&mut cmd);
+        let out = cmd.output().map_err(|e| format!("Failed spawning ffmpeg for clip: {e}"))?;
+        if !out.status.success() {
+          return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        Ok(())
+      };
+
+      // If source video has no audio track, automatically fall back to silent anullsrc audio stream
+      if let Err(first_err) = build_and_run_seg(false) {
+        if use_audio {
+          if let Err(second_err) = build_and_run_seg(true) {
+            cleanup_work(&work_dir);
+            return Err(format!("Clip {} render failed: {}", idx + 1, second_err));
+          }
+        } else {
+          cleanup_work(&work_dir);
+          return Err(format!("Clip {} render failed: {}", idx + 1, first_err));
+        }
+      }
+
+      if seg_out.is_file() {
+        rendered_seg_paths.push(seg_out);
+      }
+    }
+
+    if rendered_seg_paths.is_empty() {
+      cleanup_work(&work_dir);
+      return Err("No valid media files could be rendered for this remix.".into());
+    }
+
+    // 2. Concatenate all standardized clip segments using concat demuxer
+    emit_remix_progress(
+      &app_clone,
+      "concat",
+      80,
+      segments.len() + 1,
+      total_steps,
+      "Stitching chronological timeline...".into(),
+      &final_out_str,
+    );
+
+    let concat_list_path = work_dir.join("concat_list.txt");
+    let mut concat_txt = String::new();
+    for p in &rendered_seg_paths {
+      let s = normalize_win_path_str(p).replace('\\', "/").replace('\'', "'\\''");
+      concat_txt.push_str(&format!("file '{s}'\n"));
+    }
+    fs::write(&concat_list_path, concat_txt)
+      .map_err(|e| format!("Failed writing concat manifest: {e}"))?;
+
+    let video_only_mp4 = work_dir.join("stitched_video.mp4");
+    let mut concat_cmd = Command::new(&ffmpeg);
+    concat_cmd.args([
+      "-y",
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-f",
+      "concat",
+      "-safe",
+      "0",
+      "-i",
+      &normalize_win_path_str(&concat_list_path),
+      "-c",
+      "copy",
+      &normalize_win_path_str(&video_only_mp4),
+    ]);
+    concat_cmd.stdout(Stdio::null()).stderr(Stdio::piped());
+    apply_no_window_flags(&mut concat_cmd);
+    let concat_res = concat_cmd
+      .output()
+      .map_err(|e| format!("Concat ffmpeg failed: {e}"))?;
+    if !concat_res.status.success() {
+      let err_txt = String::from_utf8_lossy(&concat_res.stderr).to_string();
+      cleanup_work(&work_dir);
+      return Err(format!("Failed concatenating remix clips: {err_txt}"));
+    }
+
+    // 3. Build DJ Crossfaded Music Track (if tracks exist) & mux final MP4
+    let part_out = normalize_win_pathbuf(final_out.with_extension("stitch_part.mp4"));
+    let _ = fs::remove_file(&part_out);
+
+    let valid_tracks: Vec<&RemixExportAudioTrack> = audio_tracks
+      .iter()
+      .filter(|t| {
+        let p = normalize_win_cli_str(t.file_path.trim());
+        !p.is_empty() && Path::new(&p).is_file() && t.keep_duration_sec > 0.2
+      })
+      .collect();
+
+    if valid_tracks.is_empty() || master_music_vol <= 0.005 {
+      emit_remix_progress(
+        &app_clone,
+        "mux",
+        92,
+        segments.len() + 2,
+        total_steps,
+        "Finalizing MP4 video...".into(),
+        &final_out_str,
+      );
+      if let Err(e) = fs::rename(&video_only_mp4, &final_out) {
+        fs::copy(&video_only_mp4, &final_out)
+          .map_err(|e2| format!("Failed saving final MP4 ({e} / {e2})"))?;
+      }
+    } else {
+      emit_remix_progress(
+        &app_clone,
+        "music",
+        88,
+        segments.len() + 2,
+        total_steps,
+        format!("Mixing {} DJ music track(s)...", valid_tracks.len()),
+        &final_out_str,
+      );
+
+      let mut music_args: Vec<String> = vec![
+        "-y".into(),
+        "-hide_banner".into(),
+        "-loglevel".into(),
+        "error".into(),
+        "-i".into(),
+        normalize_win_path_str(&video_only_mp4),
+      ];
+
+      for tr in &valid_tracks {
+        music_args.extend(["-i".into(), normalize_win_cli_str(tr.file_path.trim())]);
+      }
+
+      let mut filter_parts: Vec<String> = Vec::new();
+      for (i, tr) in valid_tracks.iter().enumerate() {
+        let in_idx = i + 1;
+        let keep = tr.keep_duration_sec.max(0.5);
+        let rate = tr.playback_rate.clamp(0.92, 1.08);
+        let t_vol = (tr.volume.clamp(0.0, 1.5) * master_music_vol).clamp(0.0, 2.0);
+        // Trim from start (0 -> keep), normalize sample rate & stereo, gently match beat rate
+        let mut chain = format!(
+          "[{in_idx}:a]atrim=start=0:duration={:.3},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo",
+          keep * rate
+        );
+        if (rate - 1.0).abs() > 0.002 {
+          chain.push_str(&format!(",atempo={rate:.4}"));
+        }
+        if i == valid_tracks.len() - 1 {
+          let fade_out_st = (keep - 1.8).max(0.0);
+          if keep > 2.2 {
+            chain.push_str(&format!(",afade=t=out:st={fade_out_st:.3}:d=1.8"));
+          }
+        }
+        chain.push_str(&format!(",volume={t_vol:.3}[m{i}]"));
+        filter_parts.push(chain);
+      }
+
+      let music_out_label = if valid_tracks.len() == 1 {
+        "[m0]".to_string()
+      } else {
+        let mut cur_label = "[m0]".to_string();
+        for i in 1..valid_tracks.len() {
+          let cf = valid_tracks[i - 1].crossfade_out_sec.clamp(0.1, 6.0);
+          let next_out = format!("[mxf{i}]");
+          filter_parts.push(format!(
+            "{cur_label}[m{i}]acrossfade=d={cf:.2}:c1=tri:c2=tri{next_out}"
+          ));
+          cur_label = next_out;
+        }
+        cur_label
+      };
+
+      filter_parts.push(format!(
+        "[0:a]{music_out_label}amix=inputs=2:duration=first:dropout_transition=1:normalize=0[aout]"
+      ));
+
+      music_args.extend([
+        "-filter_complex".into(),
+        filter_parts.join(";"),
+        "-map".into(),
+        "0:v:0".into(),
+        "-map".into(),
+        "[aout]".into(),
+        "-c:v".into(),
+        "copy".into(),
+        "-c:a".into(),
+        "aac".into(),
+        "-b:a".into(),
+        "256k".into(),
+        "-movflags".into(),
+        "+faststart".into(),
+        "-shortest".into(),
+        normalize_win_path_str(&part_out),
+      ]);
+
+      let mut mux_cmd = Command::new(&ffmpeg);
+      mux_cmd
+        .args(&music_args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+      apply_no_window_flags(&mut mux_cmd);
+      let mux_out = mux_cmd
+        .output()
+        .map_err(|e| format!("Failed muxing remix soundtrack: {e}"))?;
+      if !mux_out.status.success() {
+        let err_txt = String::from_utf8_lossy(&mux_out.stderr).to_string();
+        let _ = fs::remove_file(&part_out);
+        cleanup_work(&work_dir);
+        return Err(format!("Remix DJ audio mix failed: {err_txt}"));
+      }
+
+      if let Err(rename_err) = fs::rename(&part_out, &final_out) {
+        if let Err(copy_err) = fs::copy(&part_out, &final_out) {
+          let _ = fs::remove_file(&part_out);
+          cleanup_work(&work_dir);
+          return Err(format!("Failed writing final Remix MP4 ({rename_err} / {copy_err})"));
+        }
+        let _ = fs::remove_file(&part_out);
+      }
+    }
+
+    cleanup_work(&work_dir);
+    emit_remix_progress(
+      &app_clone,
+      "done",
+      100,
+      total_steps,
+      total_steps,
+      "Remix MP4 exported cleanly.".into(),
+      &final_out_str,
+    );
+
+    Ok(RemixExportResult {
+      output_path: final_out_str,
+      duration_sec: total_dur_sec,
+      clip_count: rendered_seg_paths.len(),
+      encoder_used: preferred_enc.to_string(),
+      elapsed_ms: started.elapsed().as_millis() as u64,
+    })
+  })
+  .await
+  .map_err(|e| format!("Remix export worker failed: {e}"))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   apply_windows_webview2_gpu_flags();
@@ -6802,7 +7446,11 @@ pub fn run() {
       diag_get_temp_status,
       diag_open_temp_folder,
       diag_clear_temp_folder,
-      diag_append_rolling_log
+      diag_append_rolling_log,
+      remix_pick_save_path,
+      remix_write_temp_audio,
+      remix_export_video,
+      cancel_remix_export_job
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {
