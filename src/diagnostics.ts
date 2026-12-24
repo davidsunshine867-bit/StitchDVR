@@ -23,6 +23,7 @@ import { formatEtaDuration, rifeExportQueue } from "./rifeExportQueue";
 import { getBookmarkDiagnosticsSummary } from "./bookmarksUtils";
 import {
   enqueueRollingLogLine,
+  initRollingDiagnostics,
   notifyRollingLogLimitsChanged,
   registerMaxFileBytesGetter,
 } from "./diagRollingLog";
@@ -679,6 +680,7 @@ export function installPerformanceDiagnostics(): void {
 // Initialize global window error handlers & interaction latency tracers once
 if (typeof window !== "undefined") {
   installPerformanceDiagnostics();
+  initRollingDiagnostics();
 
   window.addEventListener("error", (event) => {
     const msg = String(event.message || "");
@@ -744,7 +746,8 @@ export function reportDiagnostic(
   recordSubsystemActivity(subsystem, message);
 
   // Stream to crash-safe rolling log files (always on when Rolling Log is enabled)
-  enqueueRollingLogLine(formatEventForRollingLog(event), level === "ERROR");
+  const isUrgentRolling = level === "ERROR" || level === "WARN" || subsystem === "UI";
+  enqueueRollingLogLine(formatEventForRollingLog(event), isUrgentRolling);
 
   // Also record to advanced diagnostics stream if active
   if (advancedDiagEnabled) {
@@ -833,7 +836,9 @@ function formatEventForRollingLog(event: DiagnosticEvent): string {
 
 function recordToAdvancedStream(event: DiagnosticEvent, alreadyWrittenToRolling: boolean = false) {
   if (!alreadyWrittenToRolling) {
-    enqueueRollingLogLine(formatEventForRollingLog(event), event.level === "ERROR");
+    const isUrgentRolling =
+      event.level === "ERROR" || event.level === "WARN" || event.subsystem === "UI";
+    enqueueRollingLogLine(formatEventForRollingLog(event), isUrgentRolling);
   }
 
   const rawSize = event.message.length + (event.data ? JSON.stringify(event.data).length : 0) + 80;

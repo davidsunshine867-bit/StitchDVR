@@ -5,7 +5,7 @@ import { safeLocalStorage } from "./utils";
 const ROLLING_CONFIG_KEY = "stitch_dvr_diag_rolling_config_v1";
 const IDB_ROLLING_FILES_KEY = "stitch_diag_rolling_files_v1";
 const MAX_QUEUE_CHARS = 160 * 1024;
-const FLUSH_DEBOUNCE_MS = 750;
+const FLUSH_DEBOUNCE_MS = 200;
 
 export const ROLLING_LOG_STATUS_EVENT = "stitch-diag-rolling-status";
 
@@ -160,6 +160,20 @@ function attachUnloadHooks(): void {
 export function registerMaxFileBytesGetter(fn: () => number): void {
   currentMaxFileBytesGetter = fn;
   attachUnloadHooks();
+}
+
+let rollingStartupInitialized = false;
+export function initRollingDiagnostics(): void {
+  if (rollingStartupInitialized || typeof window === "undefined") return;
+  rollingStartupInitialized = true;
+  attachUnloadHooks();
+  void refreshRollingDiagTempStatus();
+  if (config.enabled) {
+    enqueueRollingLogLine(
+      `[${new Date().toISOString()}] [${new Date().toLocaleTimeString()}] [INFO   ] [SYSTEM    ] Stitch DVR Rolling Diagnostics initialized (persistent temp rolling log active)`,
+      true,
+    );
+  }
 }
 
 export function getRollingDiagConfig(): RollingDiagConfig {

@@ -48,6 +48,12 @@ export interface OfflineMapBounds {
   zoom: number;
 }
 
+export interface OfflineMapCameraSnapshot {
+  lat: number;
+  lng: number;
+  zoom: number;
+}
+
 interface OfflineVectorMapCanvasProps {
   theme: OfflineMapTheme;
   layerOptions: OfflineMapLayerOptions;
@@ -56,6 +62,8 @@ interface OfflineVectorMapCanvasProps {
   onSelectCluster: (clusterKey: string | null) => void;
   cameraTarget?: OfflineMapCameraTarget | null;
   fitTarget?: OfflineMapFitTarget | null;
+  initialCamera?: OfflineMapCameraSnapshot | null;
+  onCameraChange?: (camera: OfflineMapCameraSnapshot) => void;
   onBundleStatusChange?: (bundle: OfflineMapBundle) => void;
   onBoundsChange?: (bounds: OfflineMapBounds) => void;
   renderSelectedPopup?: (screenPos: { x: number; y: number; width: number; height: number }) => React.ReactNode;
@@ -367,35 +375,56 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   onSelectCluster,
   cameraTarget,
   fitTarget,
+  initialCamera,
+  onCameraChange,
   onBundleStatusChange,
   onBoundsChange,
   renderSelectedPopup,
 }) => {
   const onBoundsChangeRef = useRef(onBoundsChange);
   onBoundsChangeRef.current = onBoundsChange;
+  const onCameraChangeRef = useRef(onCameraChange);
+  onCameraChangeRef.current = onCameraChange;
   const boundsEmitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastBoundsKeyRef = useRef<string>("");
-  useEffect(() => {
-    return () => {
-      if (boundsEmitTimerRef.current) clearTimeout(boundsEmitTimerRef.current);
-    };
-  }, []);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
+  const initZoom = initialCamera
+    ? Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, initialCamera.zoom))
+    : 2.2;
   const [bundle, setBundle] = useState<OfflineMapBundle>(() => getOfflineMapBundle());
   const [size, setSize] = useState<{ width: number; height: number }>({ width: 800, height: 500 });
   const [cursorCoords, setCursorCoords] = useState<GpsCoordinates | null>(null);
   const [hoveredCluster, setHoveredCluster] = useState<ScreenCluster | null>(null);
-  const [hudZoom, setHudZoom] = useState(2.2);
+  const [hudZoom, setHudZoom] = useState(initZoom);
   const [selectedScreenPos, setSelectedScreenPos] = useState<{ x: number; y: number } | null>(null);
 
   // Live camera stored in ref for buttery 60fps pan/zoom with zero React re-render overhead
   const camRef = useRef({
-    mx: lngToMercX(0),
-    my: latToMercY(20),
-    zoom: 2.2,
+    mx: initialCamera ? lngToMercX(wrapLng(initialCamera.lng)) : lngToMercX(0),
+    my: initialCamera
+      ? Math.max(0.05, Math.min(0.95, latToMercY(initialCamera.lat)))
+      : latToMercY(20),
+    zoom: initZoom,
   });
+
+  const emitCameraSnapshotNow = useCallback(() => {
+    if (!onCameraChangeRef.current) return;
+    const cam = camRef.current;
+    onCameraChangeRef.current({
+      lat: mercYToLat(cam.my),
+      lng: wrapLng(mercXToLng(cam.mx)),
+      zoom: cam.zoom,
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (boundsEmitTimerRef.current) clearTimeout(boundsEmitTimerRef.current);
+      emitCameraSnapshotNow();
+    };
+  }, [emitCameraSnapshotNow]);
   const animRef = useRef<{
     rafId: number;
     startTime: number;
@@ -500,7 +529,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     const minVisLng = spanMx >= 1 ? -180 : viewLeftMx * 360 - 180;
     const maxVisLng = spanMx >= 1 ? 180 : viewRightMx * 360 - 180;
 
-    if (onBoundsChangeRef.current) {
+    if (onBoundsChangeRef.current || onCameraChangeRef.current) {
       const bKey = `${minVisLat.toFixed(3)},${maxVisLat.toFixed(3)},${minVisLng.toFixed(3)},${maxVisLng.toFixed(3)},${cam.zoom.toFixed(2)}`;
       if (bKey !== lastBoundsKeyRef.current) {
         lastBoundsKeyRef.current = bKey;
@@ -515,7 +544,8 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         boundsEmitTimerRef.current = setTimeout(() => {
           boundsEmitTimerRef.current = null;
           onBoundsChangeRef.current?.(snap);
-        }, 180);
+          emitCameraSnapshotNow();
+        }, 120);
       }
     }
 
@@ -1214,6 +1244,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         } else {
           animRef.current = null;
           setHudZoom(camRef.current.zoom);
+          emitCameraSnapshotNow();
         }
       };
       animRef.current = {
@@ -1298,9 +1329,10 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       cam.mx = (((anchorMx - (px - size.width / 2) / worldAfter) % 1) + 1) % 1;
       cam.my = Math.max(0.05, Math.min(0.95, anchorMy - (py - size.height / 2) / worldAfter));
       setHudZoom(nextZoom);
+      emitCameraSnapshotNow();
       scheduleDraw();
     },
-    [size.width, size.height, scheduleDraw],
+    [size.width, size.height, emitCameraSnapshotNow, scheduleDraw],
   );
 
   const findHitCluster = useCallback((px: number, py: number): ScreenCluster | null => {
@@ -1410,6 +1442,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       const wasClick = !dragRef.current.moved;
       dragRef.current.active = false;
       dragRef.current.pointerId = -1;
+      emitCameraSnapshotNow();
 
       if (!wasClick) return;
       const rect = e.currentTarget.getBoundingClientRect();
@@ -1427,7 +1460,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         onSelectCluster(hit.members[0].key);
       }
     },
-    [findHitCluster, onSelectCluster, animateCameraTo],
+    [findHitCluster, onSelectCluster, animateCameraTo, emitCameraSnapshotNow],
   );
 
   const handleDoubleClick = useCallback(

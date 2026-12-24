@@ -89,6 +89,7 @@ import {
 } from "../map/offlineMapData";
 import OfflineVectorMapCanvas, {
   OfflineMapBounds,
+  OfflineMapCameraSnapshot,
   OfflineMapCameraTarget,
   OfflineMapFitTarget,
   OfflineMapLayerOptions,
@@ -117,6 +118,36 @@ interface MarkerClusterGroup {
   hasCalculated: boolean;
 }
 
+interface MapViewSessionSnapshot {
+  camera: OfflineMapCameraSnapshot | null;
+  sourceFilter: "all" | "real" | "calculated";
+  mediaFilter: "all" | "video" | "photo";
+  searchQuery: string;
+  cityQuery: string;
+  filterToViewport: boolean;
+  selectedAlbumIds: string[] | null;
+  albumsDrawerOpen: boolean;
+  sidebarOpen: boolean;
+  selectedClusterKey: string | null;
+  clusterItemIndex: number;
+  lastConsumedFocusReqId: number;
+}
+
+const savedMapSession: MapViewSessionSnapshot = {
+  camera: null,
+  sourceFilter: "all",
+  mediaFilter: "all",
+  searchQuery: "",
+  cityQuery: "",
+  filterToViewport: false,
+  selectedAlbumIds: null,
+  albumsDrawerOpen: false,
+  sidebarOpen: true,
+  selectedClusterKey: null,
+  clusterItemIndex: 0,
+  lastConsumedFocusReqId: 0,
+};
+
 interface WorldMapViewProps {
   videos: VideoFile[];
   albums?: Album[];
@@ -124,6 +155,7 @@ interface WorldMapViewProps {
   calculatedGpsSettings: CalculatedGpsSettings;
   focusedVideoId?: string | null;
   focusedCoords?: GpsCoordinates | null;
+  focusedZoom?: number | null;
   focusRequestId?: number;
   onOpenInPlayer: (video: VideoFile) => void;
   onOpenInAlbum?: (album: Album, video: VideoFile, startOffsetSec?: number) => void;
@@ -424,6 +456,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   calculatedGpsSettings,
   focusedVideoId,
   focusedCoords,
+  focusedZoom,
   focusRequestId = 0,
   onOpenInPlayer,
   onOpenInAlbum,
@@ -434,17 +467,27 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const [gpsTick, setGpsTick] = useState(0);
   const [citiesVersion, setCitiesVersion] = useState(0);
 
-  // Filters
-  const [sourceFilter, setSourceFilter] = useState<"all" | "real" | "calculated">("all");
-  const [mediaFilter, setMediaFilter] = useState<"all" | "video" | "photo">("all");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [cityQuery, setCityQuery] = useState("");
-  const [filterToViewport, setFilterToViewport] = useState(false);
+  // Filters (initialized from saved session so leaving & returning restores exact Map state)
+  const [sourceFilter, setSourceFilter] = useState<"all" | "real" | "calculated">(
+    () => savedMapSession.sourceFilter,
+  );
+  const [mediaFilter, setMediaFilter] = useState<"all" | "video" | "photo">(
+    () => savedMapSession.mediaFilter,
+  );
+  const [searchQuery, setSearchQuery] = useState(() => savedMapSession.searchQuery);
+  const [cityQuery, setCityQuery] = useState(() => savedMapSession.cityQuery);
+  const [filterToViewport, setFilterToViewport] = useState(
+    () => savedMapSession.filterToViewport,
+  );
   const [currentBounds, setCurrentBounds] = useState<OfflineMapBounds | null>(null);
 
   // Album Filter (null = ALL albums shown by default)
-  const [selectedAlbumIds, setSelectedAlbumIds] = useState<Set<string> | null>(null);
-  const [albumsDrawerOpen, setAlbumsDrawerOpen] = useState(false);
+  const [selectedAlbumIds, setSelectedAlbumIds] = useState<Set<string> | null>(() =>
+    savedMapSession.selectedAlbumIds ? new Set(savedMapSession.selectedAlbumIds) : null,
+  );
+  const [albumsDrawerOpen, setAlbumsDrawerOpen] = useState(
+    () => savedMapSession.albumsDrawerOpen,
+  );
 
   // Search Help & Age Search
   const [showSearchHelp, setShowSearchHelp] = useState(false);
@@ -470,9 +513,13 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   // Map appearance & UI state
   const [mapTheme, setMapTheme] = useState<OfflineMapTheme>(loadSavedTheme);
   const [layerOptions, setLayerOptions] = useState<OfflineMapLayerOptions>(loadSavedLayers);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [selectedClusterKey, setSelectedClusterKey] = useState<string | null>(null);
-  const [clusterItemIndex, setClusterItemIndex] = useState(0);
+  const [sidebarOpen, setSidebarOpen] = useState(() => savedMapSession.sidebarOpen);
+  const [selectedClusterKey, setSelectedClusterKey] = useState<string | null>(
+    () => savedMapSession.selectedClusterKey,
+  );
+  const [clusterItemIndex, setClusterItemIndex] = useState(
+    () => savedMapSession.clusterItemIndex,
+  );
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [cameraTarget, setCameraTarget] = useState<OfflineMapCameraTarget | null>(null);
   const [fitTarget, setFitTarget] = useState<OfflineMapFitTarget | null>(null);
@@ -481,6 +528,31 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     point: PlottedMediaPoint;
     offsetSec: number;
   } | null>(null);
+
+  // Keep savedMapSession synchronized continuously for instant tab restore
+  useEffect(() => {
+    savedMapSession.sourceFilter = sourceFilter;
+    savedMapSession.mediaFilter = mediaFilter;
+    savedMapSession.searchQuery = searchQuery;
+    savedMapSession.cityQuery = cityQuery;
+    savedMapSession.filterToViewport = filterToViewport;
+    savedMapSession.selectedAlbumIds = selectedAlbumIds ? Array.from(selectedAlbumIds) : null;
+    savedMapSession.albumsDrawerOpen = albumsDrawerOpen;
+    savedMapSession.sidebarOpen = sidebarOpen;
+    savedMapSession.selectedClusterKey = selectedClusterKey;
+    savedMapSession.clusterItemIndex = clusterItemIndex;
+  }, [
+    sourceFilter,
+    mediaFilter,
+    searchQuery,
+    cityQuery,
+    filterToViewport,
+    selectedAlbumIds,
+    albumsDrawerOpen,
+    sidebarOpen,
+    selectedClusterKey,
+    clusterItemIndex,
+  ]);
 
   // All albums media hydrated from RAM cache + permanent IndexedDB album cache
   const [hydratedAlbumVideos, setHydratedAlbumVideos] = useState<Record<string, VideoFile[]>>({});
@@ -539,12 +611,17 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   }, []);
 
   // Hydrate ALL local albums' media & GPS records from permanent IndexedDB caches
+  // with cooperative yields so Player -> Map transitions never freeze the UI thread.
   useEffect(() => {
     if (localAlbums.length === 0) return;
     let cancelled = false;
+    let bgTimer: ReturnType<typeof setTimeout> | null = null;
     void (async () => {
+      // Let first paint complete cleanly before starting bulk IDB rehydration
+      await new Promise((r) => setTimeout(r, 16));
       const additions: Record<string, VideoFile[]> = {};
-      for (const alb of localAlbums) {
+      for (let i = 0; i < localAlbums.length; i++) {
+        const alb = localAlbums[i];
         if (cancelled) return;
         await ensureAlbumGpsItemsLoaded(alb.id);
         const ram = cacheRef.current?.[alb.id];
@@ -552,26 +629,37 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           additions[alb.id] = ram;
           continue;
         }
+        if (hydratedRef.current[alb.id]?.length) {
+          continue;
+        }
         const rec = await loadAlbumMediaCache(alb.id);
         if (rec && rec.entries.length > 0) {
           additions[alb.id] = rehydrateCachedVideos(rec.entries);
         }
+        // Yield to UI event loop after each IDB album rehydration
+        await new Promise((r) => setTimeout(r, 0));
       }
       if (!cancelled) {
-        setHydratedAlbumVideos((prev) => ({ ...prev, ...additions }));
+        if (Object.keys(additions).length > 0) {
+          setHydratedAlbumVideos((prev) => ({ ...prev, ...additions }));
+        }
         setGpsTick((t) => t + 1);
-        startBackgroundGpsScanner(
-          () => albumsRef.current,
-          (alb) => {
-            const ram = cacheRef.current?.[alb.id];
-            if (ram && ram.length > 0) return ram;
-            return hydratedRef.current[alb.id] || [];
-          },
-        );
+        bgTimer = setTimeout(() => {
+          if (cancelled) return;
+          startBackgroundGpsScanner(
+            () => albumsRef.current,
+            (alb) => {
+              const ram = cacheRef.current?.[alb.id];
+              if (ram && ram.length > 0) return ram;
+              return hydratedRef.current[alb.id] || [];
+            },
+          );
+        }, 180);
       }
     })();
     return () => {
       cancelled = true;
+      if (bgTimer) clearTimeout(bgTimer);
     };
   }, [localAlbums]);
 
@@ -920,8 +1008,11 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     [flyTo],
   );
 
-  // Auto-zoom smoothly when there is a single exact city match after short pause
+  // Auto-zoom smoothly ONLY when the user edits cityQuery during this mount
+  const prevCityQueryRef = useRef<string>(cityQuery);
   useEffect(() => {
+    if (cityQuery === prevCityQueryRef.current) return;
+    prevCityQueryRef.current = cityQuery;
     const q = cityQuery.trim();
     if (q.length < 3 || cityMatches.length !== 1) return;
     const timer = setTimeout(() => {
@@ -930,11 +1021,13 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     return () => clearTimeout(timer);
   }, [cityQuery, cityMatches, handleJumpToCity]);
 
-  // Auto-select & fly to item when opened from Advanced Info / Media Info modal
-  const lastHandledFocusRef = useRef<number>(0);
+  // Auto-select & fly to item when opened from Player, Context Menu, Media Info, or Map menu
+  const lastHandledFocusRef = useRef<number>(savedMapSession.lastConsumedFocusReqId);
   useEffect(() => {
     if (!focusRequestId || focusRequestId === lastHandledFocusRef.current) return;
     lastHandledFocusRef.current = focusRequestId;
+    savedMapSession.lastConsumedFocusReqId = focusRequestId;
+    const zoom = focusedZoom && Number.isFinite(focusedZoom) ? focusedZoom : 11.5;
 
     if (focusedVideoId) {
       const found = allPoints.find((p) => p.video.id === focusedVideoId);
@@ -950,19 +1043,31 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         );
         const idx = clusterItems.findIndex((p) => p.video.id === focusedVideoId);
         setClusterItemIndex(idx >= 0 ? idx : 0);
-        flyTo(found.coords, 11.5);
+        flyTo(found.coords, zoom);
         return;
       }
     }
     if (focusedCoords) {
-      flyTo(focusedCoords, 11.5);
+      setSourceFilter("all");
+      setMediaFilter("all");
+      setSearchQuery("");
+      setFilterToViewport(false);
+      setSelectedAlbumIds((prev) => (prev !== null ? null : prev));
+      const key = `${focusedCoords.lat.toFixed(5)},${focusedCoords.lng.toFixed(5)}`;
+      setSelectedClusterKey(key);
+      setClusterItemIndex(0);
+      flyTo(focusedCoords, zoom);
     }
-  }, [focusRequestId, focusedVideoId, focusedCoords, allPoints, flyTo]);
+  }, [focusRequestId, focusedVideoId, focusedCoords, focusedZoom, allPoints, flyTo]);
 
-  // Auto-fit once points appear if no specific focus request is active
-  const autoFittedOnceRef = useRef(false);
+  // Auto-fit once points appear if no saved camera or specific focus request is active
+  const autoFittedOnceRef = useRef(savedMapSession.camera !== null);
   useEffect(() => {
-    if (!autoFittedOnceRef.current && clusters.length > 0 && !focusRequestId) {
+    if (
+      !autoFittedOnceRef.current &&
+      clusters.length > 0 &&
+      (!focusRequestId || focusRequestId === lastHandledFocusRef.current)
+    ) {
       autoFittedOnceRef.current = true;
       fitAllPoints();
     }
@@ -1768,6 +1873,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             }}
             cameraTarget={cameraTarget}
             fitTarget={fitTarget}
+            initialCamera={savedMapSession.camera}
+            onCameraChange={(cam) => {
+              savedMapSession.camera = cam;
+            }}
             onBundleStatusChange={handleBundleStatus}
             onBoundsChange={setCurrentBounds}
             renderSelectedPopup={({ x, y, width, height }) => {

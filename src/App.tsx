@@ -50,6 +50,7 @@ import {
   getCalculatedGpsSettings,
   setActiveAlbumVideosForCalculatedGps,
 } from "./gpsUtils";
+import { resolveVideoGpsForMapAsync } from "./gpsIndexStore";
 import { SavedFlag, verifyFlagInCurrentAlbum, buildStitchedPlaylistForFlags, resolveFlagParentAlbum } from "./flagsUtils";
 import { isVideoMatchingSearch, getSearchEngineConfig, SearchScope, WatchHistoryItem, resolveHistoryItemAlbum } from "./searchUtils";
 import {
@@ -740,15 +741,20 @@ export default function App() {
   const [mapFocusState, setMapFocusState] = useState<{
     videoId: string | null;
     coords: GpsCoordinates | null;
+    zoom: number | null;
     reqId: number;
-  }>({ videoId: null, coords: null, reqId: 0 });
+  }>({ videoId: null, coords: null, zoom: null, reqId: 0 });
+
+  const lastOpenedMediaFromMapAtRef = useRef<number>(0);
 
   const handleOpenLocationOnMap = useCallback(
-    (videoId?: string | null, coords?: GpsCoordinates | null) => {
+    (videoId?: string | null, coords?: GpsCoordinates | null, zoom?: number | null) => {
       recordSubsystemActivity("UI", `Switched view -> map (focus=${videoId || "coords"})`);
+      lastOpenedMediaFromMapAtRef.current = 0;
       setMapFocusState({
         videoId: videoId || null,
         coords: coords || null,
+        zoom: zoom ?? null,
         reqId: Date.now() + Math.random(),
       });
       setViewMode("map");
@@ -756,6 +762,65 @@ export default function App() {
     },
     [isMobileView],
   );
+
+  const handleTopNavMapClick = useCallback(async () => {
+    if (viewMode === "map") {
+      if (isMobileView) setIsMobileMenuOpen(false);
+      return;
+    }
+    const openedAgo = Date.now() - lastOpenedMediaFromMapAtRef.current;
+    const within20SecOfOpeningFromMap =
+      lastOpenedMediaFromMapAtRef.current > 0 && openedAgo <= 20_000;
+
+    if (within20SecOfOpeningFromMap) {
+      lastOpenedMediaFromMapAtRef.current = 0;
+      recordSubsystemActivity(
+        "UI",
+        `Switched view -> map (restoring previous map view within ${Math.round(openedAgo / 1000)}s)`,
+      );
+      setViewMode("map");
+      if (isMobileView) setIsMobileMenuOpen(false);
+      return;
+    }
+
+    const currentMedia = activePlayingVideoRef.current;
+    if (currentMedia) {
+      const candidatePool: VideoFile[] = [];
+      const seenIds = new Set<string>();
+      const pushPool = (arr?: VideoFile[] | null) => {
+        if (!arr) return;
+        for (let i = 0; i < arr.length; i++) {
+          const item = arr[i];
+          if (!seenIds.has(item.id)) {
+            seenIds.add(item.id);
+            candidatePool.push(item);
+          }
+        }
+      };
+      pushPool(videosRef.current);
+      for (const cachedList of Object.values(albumVideosCacheRef.current) as unknown as VideoFile[][]) {
+        pushPool(cachedList);
+      }
+
+      const gpsMatch = await resolveVideoGpsForMapAsync(
+        currentMedia,
+        candidatePool,
+        calculatedGpsSettings,
+        activeAlbumRef.current?.id || null,
+      );
+      if (gpsMatch) {
+        handleOpenLocationOnMap(currentMedia.id, gpsMatch.coords, 10.5);
+        return;
+      }
+    }
+
+    recordSubsystemActivity(
+      "UI",
+      `Switched view -> map (restoring previous map view, from ${viewMode})`,
+    );
+    setViewMode("map");
+    if (isMobileView) setIsMobileMenuOpen(false);
+  }, [calculatedGpsSettings, handleOpenLocationOnMap, isMobileView, viewMode]);
 
   useEffect(() => {
     const onQuota = () => setGmpQuotaExceeded(true);
@@ -9381,6 +9446,85 @@ export default function App() {
           removeBookmark(existingBm.id);
         }
       },
+      onOpenOnMap: async (target) => {
+        const key = normalizeContextPathKey(target.path);
+        let resolvedVideo: VideoFile | null =
+          (target.video && videosRef.current.find((v) => v.id === target.video!.id)) ||
+          videosRef.current.find(
+            (v) => normalizeContextPathKey(getVideoAbsoluteOrRelativePath(v)) === key,
+          ) ||
+          target.video ||
+          null;
+
+        if (!resolvedVideo) {
+          for (const cachedList of Object.values(albumVideosCacheRef.current) as VideoFile[][]) {
+            const match = cachedList.find(
+              (v) => normalizeContextPathKey(getVideoAbsoluteOrRelativePath(v)) === key,
+            );
+            if (match) {
+              resolvedVideo = match;
+              break;
+            }
+          }
+        }
+
+        if (!resolvedVideo) {
+          try {
+            const loaded = await loadFilesForTargetAsync(target);
+            if (loaded && loaded.length > 0) {
+              resolvedVideo = loaded[0];
+            }
+          } catch {
+            // ignore
+          }
+        }
+
+        if (!resolvedVideo) {
+          showAppToast({
+            variant: "error",
+            title: "Location Unavailable",
+            message: `Could not inspect GPS location for "${target.name}".`,
+          });
+          return;
+        }
+
+        const candidatePool: VideoFile[] = [];
+        const seenIds = new Set<string>();
+        const pushPool = (arr?: VideoFile[] | null) => {
+          if (!arr) return;
+          for (let i = 0; i < arr.length; i++) {
+            const item = arr[i];
+            if (!seenIds.has(item.id)) {
+              seenIds.add(item.id);
+              candidatePool.push(item);
+            }
+          }
+        };
+        pushPool(target.videosInScope);
+        if (target.albumId) {
+          pushPool(albumVideosCacheRef.current[target.albumId]);
+        }
+        pushPool(videosRef.current);
+        for (const cachedList of Object.values(albumVideosCacheRef.current) as VideoFile[][]) {
+          pushPool(cachedList);
+        }
+
+        const gpsMatch = await resolveVideoGpsForMapAsync(
+          resolvedVideo,
+          candidatePool,
+          calculatedGpsSettings,
+          target.albumId || activeAlbumRef.current?.id || null,
+        );
+        if (gpsMatch) {
+          handleOpenLocationOnMap(resolvedVideo.id, gpsMatch.coords, 11.5);
+        } else {
+          showAppToast({
+            variant: "error",
+            title: "Location Unavailable",
+            message: `No Real or Calculated GPS location found for "${target.name}".`,
+          });
+        }
+      },
       resolveVideosForTarget: resolveVideosForContextTarget,
     }),
     [
@@ -9389,6 +9533,7 @@ export default function App() {
       isMobileView,
       isRightPanelPinned,
       pictureDuration,
+      calculatedGpsSettings,
       handleOpenAlbumById,
       handleOpenAlbum,
       handleAddPathToAlbum,
@@ -9398,6 +9543,7 @@ export default function App() {
       loadFilesForTargetAsync,
       ensureVideosInPlayerScope,
       resolveVideosForContextTarget,
+      handleOpenLocationOnMap,
     ],
   );
 
@@ -9664,9 +9810,7 @@ export default function App() {
               </button>
               <button
                 onClick={() => {
-                  recordSubsystemActivity("UI", `Switched view -> map (from ${viewMode})`);
-                  setViewMode("map");
-                  if (isMobileView) setIsMobileMenuOpen(false);
+                  void handleTopNavMapClick();
                 }}
                 className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   viewMode === "map"
@@ -10436,9 +10580,11 @@ export default function App() {
                     calculatedGpsSettings={calculatedGpsSettings}
                     focusedVideoId={mapFocusState.videoId}
                     focusedCoords={mapFocusState.coords}
+                    focusedZoom={mapFocusState.zoom}
                     focusRequestId={mapFocusState.reqId}
                     activeAlbumName={activeAlbum?.name || null}
                     onOpenInAlbum={(album, video, startOffsetSec = 0) => {
+                      lastOpenedMediaFromMapAtRef.current = Date.now();
                       const isPhotoItem = !video.isYouTube && isPhoto(video.file as unknown as File);
                       const dur = video.duration || 0;
                       const offsetFraction =
@@ -10463,6 +10609,7 @@ export default function App() {
                       );
                     }}
                     onOpenInPlayer={(v) => {
+                      lastOpenedMediaFromMapAtRef.current = Date.now();
                       const targetTime = v.startTime;
                       if (isTimelineFiltered) {
                         setIsTimelineFiltered(false);

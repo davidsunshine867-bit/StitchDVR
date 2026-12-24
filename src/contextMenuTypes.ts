@@ -52,6 +52,7 @@ export interface ContextMenuHandlers {
   onPlayFile: (target: ContextMenuTarget) => void | Promise<void>;
   onPlayNext: (target: ContextMenuTarget) => void;
   onAddToQueue: (target: ContextMenuTarget) => void;
+  onOpenOnMap: (target: ContextMenuTarget) => void | Promise<void>;
   onOpenRifeExport: (video: VideoFile) => void;
   onRescanDriveOrFolder: (target: ContextMenuTarget) => void | Promise<void>;
   onAddTargetToAlbum: (

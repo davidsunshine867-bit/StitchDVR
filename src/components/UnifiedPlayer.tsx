@@ -112,6 +112,7 @@ import {
 import {
   ALBUM_GPS_PROGRESS_EVENT,
   getAnyCachedGpsCoordsForVideo,
+  resolveVideoGpsForMapAsync,
 } from "../gpsIndexStore";
 import {
   formatDuration,
@@ -461,7 +462,7 @@ interface UnifiedPlayerProps {
   onSelectNonStitchedMedia?: (video: VideoFile, offsetSec?: number) => void;
   nonStitchedBrowserOpen?: boolean;
   onSetNonStitchedBrowserOpen?: (open: boolean) => void;
-  onOpenOnMap?: (videoId: string, coords?: GpsCoordinates | null) => void;
+  onOpenOnMap?: (videoId: string, coords?: GpsCoordinates | null, zoom?: number | null) => void;
 }
 
 function EditableText({
@@ -20574,6 +20575,56 @@ export default function UnifiedPlayer({
               >
                 <List className="w-3.5 h-3.5 text-blue-400 shrink-0" />
                 <span className="text-blue-300">View Item in List View</span>
+              </button>
+
+              <button
+                id="open-in-map-menu-btn"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const clickedVid = resolveVideoFile(contextMenu.video) || contextMenu.video;
+                  setContextMenu(null);
+                  if (!clickedVid) {
+                    showAppToast({
+                      variant: "error",
+                      title: "Location Unavailable",
+                      message: "Unable to resolve file GPS coordinates.",
+                    });
+                    return;
+                  }
+                  void (async () => {
+                    const pool =
+                      allVideos && allVideos.length > 0
+                        ? allVideos
+                        : (getActiveAlbumVideosForCalculatedGps() as VideoFile[]).length > 0
+                        ? (getActiveAlbumVideosForCalculatedGps() as VideoFile[])
+                        : videos;
+                    const res = await resolveVideoGpsForMapAsync(
+                      clickedVid,
+                      pool,
+                      calcGpsSettings,
+                      activeAlbumRef.current?.id || null,
+                    );
+                    if (res) {
+                      if (onOpenOnMap) {
+                        onOpenOnMap(clickedVid.id, res.coords, 11.5);
+                      } else {
+                        requestOpenLocationOnMap(clickedVid.id, res.coords);
+                      }
+                    } else {
+                      showAppToast({
+                        variant: "error",
+                        title: "Location Unavailable",
+                        message: `No Real or Calculated GPS location found for "${clickedVid.name}".`,
+                      });
+                    }
+                  })();
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-emerald-950/40 hover:text-emerald-200 rounded-lg transition-colors cursor-pointer text-left font-semibold text-[11px]"
+              >
+                <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span className="text-emerald-300">Open in Map</span>
               </button>
 
               <button
