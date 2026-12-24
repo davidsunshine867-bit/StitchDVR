@@ -20,6 +20,7 @@ export interface GraphicalFolderPickerModalProps {
   authorizedDrives?: string[];
   onAuthorizeDrive?: (letter: string) => void;
   onOpenSourceFolderManager?: () => void;
+  initialFocusPath?: string | null;
 }
 
 export interface TreeNode {
@@ -76,7 +77,8 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
   onSave,
   authorizedDrives = [],
   onAuthorizeDrive,
-  onOpenSourceFolderManager
+  onOpenSourceFolderManager,
+  initialFocusPath = null
 }) => {
   const { displayVersion: appDisplayVersion } = useAppVersion();
   const [albumName, setAlbumName] = useState(album.name);
@@ -105,7 +107,11 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
   const [treeRoots, setTreeRoots] = useState<TreeNode[]>([]);
   const [loadedDriveHandles, setLoadedDriveHandles] = useState<Record<string, FileSystemDirectoryHandle>>({});
   const [isScanningTree, setIsScanningTree] = useState(false);
+  const [treeLoadDone, setTreeLoadDone] = useState(false);
   const [scanStatusText, setScanStatusText] = useState<string>('');
+  const [focusPulsePath, setFocusPulsePath] = useState<string | null>(null);
+  const hasAutoScrolledRef = useRef(false);
+  const focusPulseTimerRef = useRef<number | null>(null);
 
   // Drag selection state
   const [isDragging, setIsDragging] = useState(false);
@@ -162,8 +168,19 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
       setLastFocusedPath(null);
       setSearchQuery('');
       setContextMenu(null);
+      hasAutoScrolledRef.current = false;
+      setTreeLoadDone(false);
+      setFocusPulsePath(null);
+    } else {
+      hasAutoScrolledRef.current = false;
+      setTreeLoadDone(false);
+      setFocusPulsePath(null);
+      if (focusPulseTimerRef.current) {
+        window.clearTimeout(focusPulseTimerRef.current);
+        focusPulseTimerRef.current = null;
+      }
     }
-  }, [isOpen, album]);
+  }, [isOpen, album, initialFocusPath]);
 
   // Helper to read subdirectories from a FileSystemDirectoryHandle or native Windows Tauri filesystem
   const scanDirectoryChildren = useCallback(async (node: TreeNode): Promise<TreeNode[]> => {
@@ -439,6 +456,7 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
     } finally {
       setIsScanningTree(false);
       setScanStatusText('');
+      setTreeLoadDone(true);
     }
   }, [authorizedDrives, album.directories, seedKnownPaths]);
 
@@ -702,6 +720,141 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
   }, [treeRoots, searchQuery]);
 
   const flatVisibleNodes = useMemo(() => getFlatVisibleNodes(), [getFlatVisibleNodes]);
+
+  // Wait until folder list has finished loading & rendering before scrolling to the target/majority of album folders
+  useEffect(() => {
+    if (!isOpen || !initialFocusPath || !treeLoadDone || isScanningTree || hasAutoScrolledRef.current) return;
+    if (flatVisibleNodes.length === 0) return;
+
+    const cleanFocusRaw = initialFocusPath.replace(/^file:/i, '').trim();
+    const targetNorm = normPath(cleanFocusRaw).toLowerCase();
+    const allAlbumNorms = new Set(
+      album.directories
+        .map((d) => normPath(d.replace(/^file:/i, '').trim()).toLowerCase())
+        .filter(Boolean)
+    );
+    if (targetNorm) allAlbumNorms.add(targetNorm);
+
+    const resolveClosestVisibleKey = (rawNormLower: string): string | null => {
+      let cur = rawNormLower;
+      for (let guard = 0; guard < 16; guard++) {
+        const exact = flatVisibleNodes.find((item) => normPath(item.node.path).toLowerCase() === cur);
+        if (exact) return normPath(exact.node.path);
+        const lastSlash = cur.lastIndexOf('\\');
+        if (lastSlash <= 2) {
+          // Try drive root e.g. "e:\"
+          const root = cur.slice(0, 2) + '\\';
+          const rootHit = flatVisibleNodes.find((item) => normPath(item.node.path).toLowerCase() === root);
+          return rootHit ? normPath(rootHit.node.path) : null;
+        }
+        cur = cur.slice(0, lastSlash);
+      }
+      return null;
+    };
+
+    const matchedKeys: string[] = [];
+    const seen = new Set<string>();
+    for (const item of flatVisibleNodes) {
+      const np = normPath(item.node.path);
+      if (allAlbumNorms.has(np.toLowerCase()) && !seen.has(np)) {
+        seen.add(np);
+        matchedKeys.push(np);
+      }
+    }
+
+    const primaryKey =
+      resolveClosestVisibleKey(targetNorm) ||
+      (matchedKeys.length > 0 ? matchedKeys[0] : null);
+    if (!primaryKey) return;
+
+    let cancelled = false;
+    let attempts = 0;
+    const timers: number[] = [];
+
+    const tryScroll = () => {
+      if (cancelled || hasAutoScrolledRef.current) return;
+      const container = listContainerRef.current;
+      const primaryEl = rowRefs.current[primaryKey];
+      if (!container || !primaryEl) {
+        if (attempts < 12) {
+          attempts++;
+          const t = window.setTimeout(() => {
+            requestAnimationFrame(tryScroll);
+          }, 80);
+          timers.push(t);
+        }
+        return;
+      }
+
+      hasAutoScrolledRef.current = true;
+
+      // Measure full span of matched album folders so we frame the majority of them
+      const containerRect = container.getBoundingClientRect();
+      const scrollBase = container.scrollTop;
+      const getTop = (el: HTMLElement) => el.getBoundingClientRect().top - containerRect.top + scrollBase;
+      const getBottom = (el: HTMLElement) => el.getBoundingClientRect().bottom - containerRect.top + scrollBase;
+
+      let firstTop = getTop(primaryEl);
+      let lastBottom = getBottom(primaryEl);
+
+      const matchedEls = matchedKeys
+        .map((k) => rowRefs.current[k])
+        .filter((el): el is HTMLDivElement => Boolean(el));
+
+      if (matchedEls.length > 1) {
+        let minTop = Infinity;
+        let maxBottom = -Infinity;
+        for (const el of matchedEls) {
+          const t = getTop(el);
+          const b = getBottom(el);
+          if (t < minTop) minTop = t;
+          if (b > maxBottom) maxBottom = b;
+        }
+        if (Number.isFinite(minTop) && Number.isFinite(maxBottom)) {
+          firstTop = minTop;
+          lastBottom = maxBottom;
+        }
+      }
+
+      const viewH = container.clientHeight;
+      const spanH = lastBottom - firstTop;
+      let targetScrollTop: number;
+      if (matchedEls.length > 1 && spanH <= viewH * 0.9) {
+        // Majority (all!) of album folders fit — center the whole group nicely
+        targetScrollTop = (firstTop + lastBottom) / 2 - viewH / 2;
+      } else {
+        // Span is larger than viewport — show the clicked folder near upper 22% so it and following folders are visible
+        targetScrollTop = getTop(primaryEl) - viewH * 0.22;
+      }
+
+      const maxScroll = Math.max(0, container.scrollHeight - viewH);
+      const clampedTop = Math.max(0, Math.min(maxScroll, targetScrollTop));
+      container.scrollTo({ top: clampedTop, behavior: 'smooth' });
+
+      setFocusPulsePath(primaryKey);
+      setHighlightedPaths(new Set([primaryKey]));
+      setLastFocusedPath(primaryKey);
+      if (focusPulseTimerRef.current) window.clearTimeout(focusPulseTimerRef.current);
+      focusPulseTimerRef.current = window.setTimeout(() => {
+        setFocusPulsePath((cur) => (cur === primaryKey ? null : cur));
+      }, 2800);
+    };
+
+    // Wait two frames after treeLoadDone flips true so all rows are laid out
+    const raf1 = requestAnimationFrame(() => {
+      const raf2 = requestAnimationFrame(tryScroll);
+      timers.push(raf2);
+    });
+    timers.push(raf1);
+
+    return () => {
+      cancelled = true;
+      timers.forEach((id) => {
+        cancelAnimationFrame(id);
+        clearTimeout(id);
+      });
+    };
+  }, [isOpen, initialFocusPath, treeLoadDone, isScanningTree, flatVisibleNodes, album.directories]);
 
   // Set to track paths currently queued/scanning in background to avoid duplicate background checks
   const scanningSubfolderPaths = useRef<Set<string>>(new Set());
@@ -1507,6 +1660,7 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
               const np = normPath(node.path);
               const checkState = getNodeCheckState(node.path);
               const isHighlighted = highlightedPaths.has(np);
+              const isFocusPulse = focusPulsePath === np;
 
               return (
                 <div
@@ -1516,7 +1670,9 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
                   onDoubleClick={(e) => handleRowDoubleClick(e, node)}
                   onContextMenu={(e) => handleContextMenu(e, node)}
                   className={`group relative flex items-center justify-between py-1.5 px-3 rounded-xl border transition-all duration-150 cursor-pointer ${
-                    isHighlighted
+                    isFocusPulse
+                      ? 'bg-blue-900/55 border-amber-400/90 shadow-md shadow-amber-950/40 ring-2 ring-amber-400/70'
+                      : isHighlighted
                       ? 'bg-blue-900/40 border-blue-500/70 shadow-sm shadow-blue-950 ring-1 ring-blue-500/30'
                       : checkState === 'checked'
                       ? 'bg-zinc-900/90 border-emerald-500/40 hover:border-emerald-500/70'
