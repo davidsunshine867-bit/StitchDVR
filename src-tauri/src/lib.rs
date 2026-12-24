@@ -6377,6 +6377,356 @@ async fn export_rife_video(
   .map_err(|e| format!("RIFE export background worker failed: {e}"))?
 }
 
+// ============================================================================
+// Crash-Safe Rolling Diagnostics Log File Engine
+// ============================================================================
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DiagLogWriteResult {
+  temp_dir: String,
+  active_temp_file: String,
+  temp_file_count: u32,
+  active_temp_file_bytes: u64,
+  total_temp_bytes: u64,
+  custom_file_bytes: Option<u64>,
+  custom_file_error: Option<String>,
+  files: Vec<String>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DiagTempStatus {
+  temp_dir: String,
+  file_count: u32,
+  total_bytes: u64,
+  active_file: Option<String>,
+  active_file_bytes: u64,
+  files: Vec<String>,
+}
+
+fn resolve_diag_temp_dir(custom_dir: Option<&str>) -> Result<std::path::PathBuf, String> {
+  let target = match custom_dir.map(|s| s.trim()).filter(|s| !s.is_empty()) {
+    Some(dir) => std::path::PathBuf::from(normalize_win_cli_str(dir)),
+    None => std::env::temp_dir().join("stitchdvr-diagnostics"),
+  };
+  fs::create_dir_all(&target)
+    .map_err(|e| format!("Failed to create temp diagnostics folder '{}': {e}", target.display()))?;
+  Ok(target)
+}
+
+fn list_sorted_diag_files(dir: &Path) -> Vec<(std::path::PathBuf, u64, u128)> {
+  let mut items: Vec<(std::path::PathBuf, u64, u128)> = Vec::new();
+  if let Ok(entries) = fs::read_dir(dir) {
+    for entry in entries.flatten() {
+      let path = entry.path();
+      if !path.is_file() {
+        continue;
+      }
+      let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+      if !name.starts_with("stitch-dvr-diag-") || !name.ends_with(".txt") {
+        continue;
+      }
+      let meta = match entry.metadata() {
+        Ok(m) => m,
+        Err(_) => continue,
+      };
+      let mod_ms = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+      items.push((path, meta.len(), mod_ms));
+    }
+  }
+  items.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| a.0.cmp(&b.0)));
+  items
+}
+
+fn make_diag_filename(dir: &Path) -> std::path::PathBuf {
+  let now_ms = std::time::SystemTime::now()
+    .duration_since(std::time::UNIX_EPOCH)
+    .map(|d| d.as_millis())
+    .unwrap_or(0);
+  let secs = now_ms / 1000;
+  let ms = now_ms % 1000;
+  let base = format!("stitch-dvr-diag-{secs}-{ms:03}.txt");
+  let candidate = dir.join(&base);
+  if !candidate.exists() {
+    return candidate;
+  }
+  for idx in 1..1000 {
+    let alt = dir.join(format!("stitch-dvr-diag-{secs}-{ms:03}-{idx}.txt"));
+    if !alt.exists() {
+      return alt;
+    }
+  }
+  candidate
+}
+
+#[tauri::command]
+fn diag_get_default_temp_dir() -> Result<String, String> {
+  let dir = resolve_diag_temp_dir(None)?;
+  Ok(normalize_win_path_str(&dir))
+}
+
+#[tauri::command]
+async fn diag_pick_folder(default_dir: Option<String>) -> Result<Option<String>, String> {
+  let start_dir = default_dir.or_else(|| resolve_diag_temp_dir(None).ok().map(|p| normalize_win_path_str(&p)));
+  #[cfg(target_os = "windows")]
+  {
+    let init_dir = start_dir
+      .as_deref()
+      .map(|s| normalize_win_cli_str(s.trim()))
+      .filter(|s| !s.is_empty() && Path::new(s).is_dir());
+
+    return tauri::async_runtime::spawn_blocking(move || {
+      let esc = |s: &str| s.replace('\'', "''");
+      let init_line = if let Some(dir) = init_dir {
+        format!("$dlg.SelectedPath = '{}';", esc(&dir))
+      } else {
+        String::new()
+      };
+      let ps_script = format!(
+        "Add-Type -AssemblyName System.Windows.Forms; \
+         $dlg = New-Object System.Windows.Forms.FolderBrowserDialog; \
+         $dlg.Description = 'Select Temp Diagnostics Log Folder'; \
+         $dlg.UseDescriptionForTitle = $true; \
+         $dlg.ShowNewFolderButton = $true; \
+         {} \
+         if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ \
+           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+           [Console]::Out.Write($dlg.SelectedPath) \
+         }}",
+        init_line
+      );
+
+      let mut cmd = Command::new("powershell");
+      cmd.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &ps_script]);
+      apply_no_window_flags(&mut cmd);
+      let output = cmd
+        .output()
+        .map_err(|e| format!("Failed to open diagnostics folder dialog: {e}"))?;
+      let chosen = String::from_utf8_lossy(&output.stdout).trim().to_string();
+      if chosen.is_empty() {
+        Ok(None)
+      } else {
+        Ok(Some(normalize_win_cli_str(&chosen)))
+      }
+    })
+    .await
+    .map_err(|e| format!("Diagnostics folder dialog failed: {e}"))?;
+  }
+
+  #[cfg(not(target_os = "windows"))]
+  {
+    let _ = start_dir;
+    Ok(None)
+  }
+}
+
+#[tauri::command]
+async fn diag_pick_log_file(default_path: Option<String>) -> Result<Option<String>, String> {
+  #[cfg(target_os = "windows")]
+  {
+    let init_path = default_path
+      .as_deref()
+      .map(|s| normalize_win_cli_str(s.trim()))
+      .filter(|s| !s.is_empty());
+
+    return tauri::async_runtime::spawn_blocking(move || {
+      let esc = |s: &str| s.replace('\'', "''");
+      let mut init_lines = String::from("$dlg.FileName = 'stitch-dvr-live-diagnostics.txt';");
+      if let Some(p) = init_path {
+        let pb = Path::new(&p);
+        if let Some(parent) = pb.parent().filter(|d| d.is_dir()) {
+          init_lines.push_str(&format!(
+            " $dlg.InitialDirectory = '{}';",
+            esc(&normalize_win_cli_str(&parent.to_string_lossy()))
+          ));
+        }
+        if let Some(fname) = pb.file_name().and_then(|n| n.to_str()) {
+          init_lines = format!("$dlg.FileName = '{}';", esc(fname));
+          if let Some(parent) = pb.parent().filter(|d| d.is_dir()) {
+            init_lines.push_str(&format!(
+              " $dlg.InitialDirectory = '{}';",
+              esc(&normalize_win_cli_str(&parent.to_string_lossy()))
+            ));
+          }
+        }
+      }
+      let ps_script = format!(
+        "Add-Type -AssemblyName System.Windows.Forms; \
+         $dlg = New-Object System.Windows.Forms.SaveFileDialog; \
+         $dlg.Title = 'Select Live Rolling Diagnostics Log File'; \
+         $dlg.Filter = 'Text Log Files (*.txt;*.log)|*.txt;*.log|All Files (*.*)|*.*'; \
+         $dlg.DefaultExt = 'txt'; \
+         $dlg.OverwritePrompt = $false; \
+         {} \
+         if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ \
+           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+           [Console]::Out.Write($dlg.FileName) \
+         }}",
+        init_lines
+      );
+
+      let mut cmd = Command::new("powershell");
+      cmd.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &ps_script]);
+      apply_no_window_flags(&mut cmd);
+      let output = cmd
+        .output()
+        .map_err(|e| format!("Failed to open live log file dialog: {e}"))?;
+      let chosen = String::from_utf8_lossy(&output.stdout).trim().to_string();
+      if chosen.is_empty() {
+        Ok(None)
+      } else {
+        Ok(Some(normalize_win_cli_str(&chosen)))
+      }
+    })
+    .await
+    .map_err(|e| format!("Live log file dialog failed: {e}"))?;
+  }
+
+  #[cfg(not(target_os = "windows"))]
+  {
+    let _ = default_path;
+    Ok(None)
+  }
+}
+
+#[tauri::command]
+fn diag_get_temp_status(temp_dir: Option<String>) -> Result<DiagTempStatus, String> {
+  let dir = resolve_diag_temp_dir(temp_dir.as_deref())?;
+  let files = list_sorted_diag_files(&dir);
+  let total_bytes: u64 = files.iter().map(|(_, len, _)| *len).sum();
+  let active = files.last();
+  let names = files
+    .iter()
+    .filter_map(|(p, _, _)| p.file_name().and_then(|n| n.to_str()).map(|s| s.to_string()))
+    .collect();
+  Ok(DiagTempStatus {
+    temp_dir: normalize_win_path_str(&dir),
+    file_count: files.len() as u32,
+    total_bytes,
+    active_file: active.map(|(p, _, _)| normalize_win_path_str(p)),
+    active_file_bytes: active.map(|(_, len, _)| *len).unwrap_or(0),
+    files: names,
+  })
+}
+
+#[tauri::command]
+fn diag_open_temp_folder(temp_dir: Option<String>) -> Result<String, String> {
+  let dir = resolve_diag_temp_dir(temp_dir.as_deref())?;
+  let dir_str = normalize_win_path_str(&dir);
+  open_in_explorer(dir_str.clone(), Some(false))?;
+  Ok(dir_str)
+}
+
+#[tauri::command]
+fn diag_clear_temp_folder(temp_dir: Option<String>) -> Result<(), String> {
+  let dir = resolve_diag_temp_dir(temp_dir.as_deref())?;
+  for (path, _, _) in list_sorted_diag_files(&dir) {
+    let _ = fs::remove_file(path);
+  }
+  Ok(())
+}
+
+#[tauri::command]
+fn diag_append_rolling_log(
+  chunk: String,
+  temp_dir: Option<String>,
+  custom_file_path: Option<String>,
+  max_file_bytes: u64,
+  max_files: u32,
+) -> Result<DiagLogWriteResult, String> {
+  use std::io::Write;
+  let max_bytes = max_file_bytes.max(102_400);
+  let keep_files = (max_files.max(1)).min(200) as usize;
+  let chunk_bytes = chunk.as_bytes();
+
+  let dir = resolve_diag_temp_dir(temp_dir.as_deref())?;
+  let mut files = list_sorted_diag_files(&dir);
+
+  let active_path = match files.last() {
+    Some((p, len, _)) if (*len + chunk_bytes.len() as u64) <= max_bytes => p.clone(),
+    _ => make_diag_filename(&dir),
+  };
+
+  let mut active_file = fs::OpenOptions::new()
+    .create(true)
+    .append(true)
+    .open(&active_path)
+    .map_err(|e| format!("Failed to open temp diag log '{}': {e}", active_path.display()))?;
+  active_file
+    .write_all(chunk_bytes)
+    .and_then(|_| active_file.flush())
+    .map_err(|e| format!("Failed to write temp diag log '{}': {e}", active_path.display()))?;
+
+  // Re-list and prune oldest files beyond max_files
+  files = list_sorted_diag_files(&dir);
+  while files.len() > keep_files {
+    let oldest = files.remove(0);
+    if oldest.0 != active_path {
+      let _ = fs::remove_file(&oldest.0);
+    }
+  }
+
+  // Re-read final state
+  files = list_sorted_diag_files(&dir);
+  let total_temp_bytes: u64 = files.iter().map(|(_, len, _)| *len).sum();
+  let active_temp_file_bytes = fs::metadata(&active_path).map(|m| m.len()).unwrap_or(0);
+  let names = files
+    .iter()
+    .filter_map(|(p, _, _)| p.file_name().and_then(|n| n.to_str()).map(|s| s.to_string()))
+    .collect();
+
+  // Optional custom live log TXT file (also rotated to .bak when exceeding total budget)
+  let mut custom_file_bytes: Option<u64> = None;
+  let mut custom_file_error: Option<String> = None;
+  if let Some(raw_custom) = custom_file_path.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+    let custom_pb = std::path::PathBuf::from(normalize_win_cli_str(raw_custom));
+    if let Some(parent) = custom_pb.parent() {
+      let _ = fs::create_dir_all(parent);
+    }
+    let total_budget = max_bytes.saturating_mul(keep_files as u64);
+    if let Ok(meta) = fs::metadata(&custom_pb) {
+      if meta.len().saturating_add(chunk_bytes.len() as u64) > total_budget {
+        let bak_path = custom_pb.with_extension("bak.txt");
+        let _ = fs::remove_file(&bak_path);
+        let _ = fs::rename(&custom_pb, &bak_path);
+      }
+    }
+    match fs::OpenOptions::new().create(true).append(true).open(&custom_pb) {
+      Ok(mut f) => {
+        if let Err(e) = f.write_all(chunk_bytes).and_then(|_| f.flush()) {
+          custom_file_error = Some(format!("Write failed: {e}"));
+        } else {
+          custom_file_bytes = fs::metadata(&custom_pb).ok().map(|m| m.len());
+        }
+      }
+      Err(e) => {
+        custom_file_error = Some(format!("Open failed: {e}"));
+      }
+    }
+  }
+
+  Ok(DiagLogWriteResult {
+    temp_dir: normalize_win_path_str(&dir),
+    active_temp_file: normalize_win_path_str(&active_path),
+    temp_file_count: files.len() as u32,
+    active_temp_file_bytes,
+    total_temp_bytes,
+    custom_file_bytes,
+    custom_file_error,
+    files: names,
+  })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   apply_windows_webview2_gpu_flags();
@@ -6445,7 +6795,14 @@ pub fn run() {
       steam_dash::extract_steam_dash_thumbnail,
       steam_dash::get_steam_dash_cache_stats,
       steam_dash::clear_steam_dash_cache,
-      steam_dash::set_steam_dash_cache_limit_gb
+      steam_dash::set_steam_dash_cache_limit_gb,
+      diag_get_default_temp_dir,
+      diag_pick_folder,
+      diag_pick_log_file,
+      diag_get_temp_status,
+      diag_open_temp_folder,
+      diag_clear_temp_folder,
+      diag_append_rolling_log
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {
