@@ -1023,10 +1023,12 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
   // Auto-select & fly to item when opened from Player, Context Menu, Media Info, or Map menu
   const lastHandledFocusRef = useRef<number>(savedMapSession.lastConsumedFocusReqId);
+  const autoFittedOnceRef = useRef(savedMapSession.camera !== null);
   useEffect(() => {
     if (!focusRequestId || focusRequestId === lastHandledFocusRef.current) return;
     lastHandledFocusRef.current = focusRequestId;
     savedMapSession.lastConsumedFocusReqId = focusRequestId;
+    autoFittedOnceRef.current = true;
     const zoom = focusedZoom && Number.isFinite(focusedZoom) ? focusedZoom : 11.5;
 
     if (focusedVideoId) {
@@ -1061,7 +1063,6 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   }, [focusRequestId, focusedVideoId, focusedCoords, focusedZoom, allPoints, flyTo]);
 
   // Auto-fit once points appear if no saved camera or specific focus request is active
-  const autoFittedOnceRef = useRef(savedMapSession.camera !== null);
   useEffect(() => {
     if (
       !autoFittedOnceRef.current &&

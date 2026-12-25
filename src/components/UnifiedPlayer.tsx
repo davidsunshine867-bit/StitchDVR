@@ -20594,10 +20594,10 @@ export default function UnifiedPlayer({
                     return;
                   }
                   void (async () => {
-                    const pool =
+                    const pool: VideoFile[] =
                       allVideos && allVideos.length > 0
                         ? allVideos
-                        : (getActiveAlbumVideosForCalculatedGps() as VideoFile[]).length > 0
+                        : getActiveAlbumVideosForCalculatedGps().length > 0
                         ? (getActiveAlbumVideosForCalculatedGps() as VideoFile[])
                         : videos;
                     const res = await resolveVideoGpsForMapAsync(
