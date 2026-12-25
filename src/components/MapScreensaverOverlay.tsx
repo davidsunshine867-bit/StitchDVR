@@ -1,15 +1,62 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
-import { MapPin, Film, Waves } from "lucide-react";
+import {
+  MapPin,
+  Film,
+  Waves,
+  Plane,
+  Compass,
+  FolderOpen,
+  List as ListIcon,
+  Play,
+  Info,
+  Home,
+  ArrowLeft,
+  ChevronDown,
+  Sparkles,
+} from "lucide-react";
+import { Album } from "../types";
+import { GpsCoordinates } from "../gpsUtils";
 import { PlottedMediaPoint } from "./WorldMapView";
 import { createPlayableMediaUrl, revokePlayableMediaUrl, thumbnailCache } from "../utils";
 import { requestMapThumbUrl } from "./mapThumbnailHelper";
+import {
+  DetectedHomeBase,
+  DiscoveryChapter,
+  buildDiscoveryChapters,
+  buildExploreStoryPoints,
+  detectHomeBase,
+  haversineKm,
+} from "./mapDiscoveryUtils";
 
-export type ScreensaverPace = "slow" | "medium" | "brisk";
+export type ScreensaverPace = "slow" | "medium" | "brisk" | "discovery";
 
-export type ScreensaverPhase = "idle" | "fly" | "reveal" | "hold" | "fade";
+export type ScreensaverPhase =
+  | "idle"
+  | "fly"
+  | "chapter-intro"
+  | "reveal"
+  | "hold"
+  | "fade";
+
+export interface FocusMemoryMeta {
+  isFlight?: boolean;
+  originCoords?: GpsCoordinates | null;
+  originLabel?: string | null;
+  distanceKm?: number;
+  zoomHint?: number;
+}
+
+export interface ExploreModeStatus {
+  active: boolean;
+  label: string;
+  phrase: string;
+  remainingSec: number;
+  totalSec: number;
+}
 
 interface PaceTimings {
   flyMs: number;
+  chapterIntroMs: number;
   revealMs: number;
   photoHoldMs: number;
   videoMaxHoldMs: number;
@@ -20,6 +67,7 @@ interface PaceTimings {
 const PACE_CONFIG: Record<ScreensaverPace, PaceTimings> = {
   slow: {
     flyMs: 3200,
+    chapterIntroMs: 2600,
     revealMs: 1100,
     photoHoldMs: 7500,
     videoMaxHoldMs: 11000,
@@ -28,6 +76,7 @@ const PACE_CONFIG: Record<ScreensaverPace, PaceTimings> = {
   },
   medium: {
     flyMs: 2400,
+    chapterIntroMs: 2400,
     revealMs: 850,
     photoHoldMs: 5200,
     videoMaxHoldMs: 8200,
@@ -36,10 +85,20 @@ const PACE_CONFIG: Record<ScreensaverPace, PaceTimings> = {
   },
   brisk: {
     flyMs: 1700,
+    chapterIntroMs: 2100,
     revealMs: 650,
     photoHoldMs: 3400,
     videoMaxHoldMs: 5800,
     fadeMs: 750,
+    gapMs: 450,
+  },
+  discovery: {
+    flyMs: 2800,
+    chapterIntroMs: 2900,
+    revealMs: 850,
+    photoHoldMs: 4600,
+    videoMaxHoldMs: 7800,
+    fadeMs: 850,
     gapMs: 450,
   },
 };
@@ -55,9 +114,52 @@ function shuffleArray<T>(arr: T[]): T[] {
   return out;
 }
 
+function getShortPlace(label: string): string {
+  const parts = (label || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return parts[0] || label || "This place";
+}
+
+interface SavedMainShowState {
+  deck: PlottedMediaPoint[];
+  cursor: number;
+  cycle: number;
+  chapters: DiscoveryChapter[];
+  chapterIdx: number;
+  chapterItemIdx: number;
+  prevPoint: PlottedMediaPoint | null;
+}
+
+interface ActiveChapterCard {
+  phrase: string;
+  cityLabel: string;
+  subLabel: string;
+  styleIndex: number;
+  isHomeBase: boolean;
+  isExplore: boolean;
+  distanceKm?: number;
+  originLabel?: string | null;
+  isFlight?: boolean;
+}
+
+interface ExploreState {
+  active: boolean;
+  seed: PlottedMediaPoint;
+  items: PlottedMediaPoint[];
+  itemIdx: number;
+  targetDurationMs: number;
+  elapsedMs: number;
+  phrase: string;
+  cityLabel: string;
+}
+
 interface MapScreensaverOverlayProps {
   active: boolean;
   paused: boolean;
+  hoverPaused?: boolean;
+  showOverlayControls?: boolean;
   muted: boolean;
   pace: ScreensaverPace;
   points: PlottedMediaPoint[];
@@ -67,22 +169,31 @@ interface MapScreensaverOverlayProps {
     point: PlottedMediaPoint,
     prevPoint: PlottedMediaPoint | null,
     flyDurationMs: number,
+    meta?: FocusMemoryMeta,
   ) => void;
   onPhaseChange?: (phase: ScreensaverPhase, point: PlottedMediaPoint | null) => void;
   onCounterChange?: (index: number, total: number, cycle: number) => void;
   onMemoryShown?: (point: PlottedMediaPoint) => void;
+  onHomeBaseDetected?: (home: DetectedHomeBase | null) => void;
+  onExploreStateChange?: (status: ExploreModeStatus | null) => void;
+  onControlHoverChange?: (hovering: boolean) => void;
+  resolveMatchingAlbums?: (pt: PlottedMediaPoint) => Album[];
+  onOpenInAlbum?: (album: Album, pt: PlottedMediaPoint) => void;
+  onOpenInList?: (pt: PlottedMediaPoint) => void;
+  onPlayFull?: (pt: PlottedMediaPoint) => void;
+  onInfo?: (pt: PlottedMediaPoint) => void;
 }
 
 /**
- * Full-screen World View Memory Map Screensaver.
- * Designed to run smoothly for hours across thousands of memories:
- * - Shuffles every memory once per cycle before reshuffling.
- * - Flies the map to each memory, then smoothly scales the photo/video snippet up to ~80% of the screen.
- * - Immediately pauses video and revokes temporary object URLs on fade-out so RAM stays flat indefinitely.
+ * Full-screen World View Memory Map Screensaver with Discovery Mode,
+ * flight arcs, auto-pause on mouse move, interactive on-image actions,
+ * and 30 to 90 second Explore Memory mini-stories.
  */
 export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
   active,
   paused,
+  hoverPaused = false,
+  showOverlayControls = false,
   muted,
   pace,
   points,
@@ -92,6 +203,14 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
   onPhaseChange,
   onCounterChange,
   onMemoryShown,
+  onHomeBaseDetected,
+  onExploreStateChange,
+  onControlHoverChange,
+  resolveMatchingAlbums,
+  onOpenInAlbum,
+  onOpenInList,
+  onPlayFull,
+  onInfo,
 }) => {
   const [currentPoint, setCurrentPoint] = useState<PlottedMediaPoint | null>(null);
   const [phase, setPhase] = useState<ScreensaverPhase>("idle");
@@ -100,25 +219,49 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
   const [videoFailed, setVideoFailed] = useState(false);
   const [progressPct, setProgressPct] = useState(0);
   const [kenBurnsDir, setKenBurnsDir] = useState<number>(0);
+  const [chapterCard, setChapterCard] = useState<ActiveChapterCard | null>(null);
+  const [flightBanner, setFlightBanner] = useState<{
+    originLabel: string;
+    destLabel: string;
+    distanceKm: number;
+    isFlight: boolean;
+  } | null>(null);
+  const [albumMenuOpen, setAlbumMenuOpen] = useState(false);
+  const [controlsHovered, setControlsHovered] = useState(false);
+  const [exploreStatus, setExploreStatus] = useState<ExploreModeStatus | null>(null);
+
+  const effectivePaused = paused || hoverPaused || albumMenuOpen || controlsHovered;
 
   const deckRef = useRef<PlottedMediaPoint[]>([]);
   const cursorRef = useRef<number>(-1);
   const cycleRef = useRef<number>(1);
+
+  const chaptersRef = useRef<DiscoveryChapter[]>([]);
+  const chapterIdxRef = useRef<number>(-1);
+  const chapterItemIdxRef = useRef<number>(0);
+  const homeBaseRef = useRef<DetectedHomeBase | null>(null);
+
+  const exploreRef = useRef<ExploreState | null>(null);
+  const savedMainRef = useRef<SavedMainShowState | null>(null);
+
   const prevPointRef = useRef<PlottedMediaPoint | null>(null);
   const blobUrlRef = useRef<string | null>(null);
   const videoElRef = useRef<HTMLVideoElement | null>(null);
   const phaseTimerRef = useRef<number | null>(null);
   const progressRafRef = useRef<number>(0);
-  const holdStartRef = useRef<number>(0);
+  const holdElapsedRef = useRef<number>(0);
+  const holdLastTickRef = useRef<number>(0);
   const holdDurationRef = useRef<number>(7000);
-  const pausedRef = useRef<boolean>(paused);
+  const effectivePausedRef = useRef<boolean>(effectivePaused);
   const paceRef = useRef<ScreensaverPace>(pace);
   const pointsRef = useRef<PlottedMediaPoint[]>(points);
   const pointsSigRef = useRef<string>("");
   const lastNavSeqRef = useRef<number>(navSeq);
+  const lastPaceRef = useRef<ScreensaverPace>(pace);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+  const albumDropdownRef = useRef<HTMLDivElement | null>(null);
 
-  pausedRef.current = paused;
+  effectivePausedRef.current = effectivePaused;
   paceRef.current = pace;
   pointsRef.current = points;
 
@@ -152,69 +295,376 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
     setFallbackThumbUrl("");
     setVideoFailed(false);
     setProgressPct(0);
+    setAlbumMenuOpen(false);
   }, []);
 
-  const ensureDeck = useCallback(() => {
+  const ensureDataPrepared = useCallback(() => {
     const list = pointsRef.current;
     const sig = `${list.length}:${list[0]?.video.id || ""}:${list[list.length - 1]?.video.id || ""}`;
-    if (deckRef.current.length === 0 || sig !== pointsSigRef.current) {
+    if (sig !== pointsSigRef.current || deckRef.current.length === 0) {
       deckRef.current = shuffleArray(list);
       cursorRef.current = -1;
       cycleRef.current = 1;
+
+      const home = detectHomeBase(list);
+      homeBaseRef.current = home;
+      onHomeBaseDetected?.(home);
+
+      chaptersRef.current = buildDiscoveryChapters(list, home);
+      chapterIdxRef.current = -1;
+      chapterItemIdxRef.current = 0;
       pointsSigRef.current = sig;
+    }
+  }, [onHomeBaseDetected]);
+
+  // Pause-aware timer that preserves exact remaining duration when mouse moves
+  const schedulePhase = useCallback((delayMs: number, fn: () => void) => {
+    if (phaseTimerRef.current !== null) window.clearTimeout(phaseTimerRef.current);
+    let remaining = Math.max(0, delayMs);
+    let lastTs = performance.now();
+
+    const step = () => {
+      const now = performance.now();
+      if (!effectivePausedRef.current) {
+        remaining -= now - lastTs;
+      }
+      lastTs = now;
+      if (remaining <= 0) {
+        phaseTimerRef.current = null;
+        fn();
+        return;
+      }
+      const nextWait = effectivePausedRef.current ? 160 : Math.min(160, Math.max(24, remaining));
+      phaseTimerRef.current = window.setTimeout(step, nextWait);
+    };
+
+    phaseTimerRef.current = window.setTimeout(step, effectivePausedRef.current ? 160 : Math.min(160, remaining));
+  }, []);
+
+  const startProgressLoop = useCallback(
+    (durationMs: number, isExploreSlide: boolean) => {
+      if (progressRafRef.current) cancelAnimationFrame(progressRafRef.current);
+      holdElapsedRef.current = 0;
+      holdLastTickRef.current = performance.now();
+      holdDurationRef.current = Math.max(1000, durationMs);
+      let exploreLastSec = -1;
+
+      const tick = (now: number) => {
+        const dt = Math.max(0, Math.min(250, now - holdLastTickRef.current));
+        holdLastTickRef.current = now;
+        if (!effectivePausedRef.current) {
+          holdElapsedRef.current += dt;
+          if (isExploreSlide && exploreRef.current) {
+            exploreRef.current.elapsedMs += dt;
+            const totalSec = Math.round(exploreRef.current.targetDurationMs / 1000);
+            const remSec = Math.max(
+              0,
+              Math.ceil((exploreRef.current.targetDurationMs - exploreRef.current.elapsedMs) / 1000),
+            );
+            if (remSec !== exploreLastSec) {
+              exploreLastSec = remSec;
+              const status: ExploreModeStatus = {
+                active: true,
+                label: exploreRef.current.cityLabel,
+                phrase: exploreRef.current.phrase,
+                remainingSec: remSec,
+                totalSec,
+              };
+              setExploreStatus(status);
+              onExploreStateChange?.(status);
+            }
+          }
+        }
+        const pct = Math.min(100, (holdElapsedRef.current / holdDurationRef.current) * 100);
+        setProgressPct(pct);
+        if (pct < 100) {
+          progressRafRef.current = requestAnimationFrame(tick);
+        } else {
+          progressRafRef.current = 0;
+        }
+      };
+      progressRafRef.current = requestAnimationFrame(tick);
+    },
+    [onExploreStateChange],
+  );
+
+  const prepareMediaForPoint = useCallback((target: PlottedMediaPoint) => {
+    const cachedThumb = thumbnailCache.get(target.video.id) || "";
+    if (cachedThumb) setFallbackThumbUrl(cachedThumb);
+    else {
+      void requestMapThumbUrl(target.video, { allowWhileBackgroundPaused: true }).then((u) => {
+        if (u && prevPointRef.current?.video.id === target.video.id) {
+          setFallbackThumbUrl(u);
+        }
+      });
+    }
+
+    if (target.video.file) {
+      const playable = createPlayableMediaUrl(target.video.file);
+      if (playable) {
+        if (playable.startsWith("blob:")) blobUrlRef.current = playable;
+        setMediaUrl(playable);
+      }
     }
   }, []);
 
-  const startProgressLoop = useCallback((durationMs: number) => {
-    if (progressRafRef.current) cancelAnimationFrame(progressRafRef.current);
-    holdStartRef.current = performance.now();
-    holdDurationRef.current = Math.max(1000, durationMs);
-    const tick = (now: number) => {
-      if (pausedRef.current) {
-        holdStartRef.current += 16;
-        progressRafRef.current = requestAnimationFrame(tick);
-        return;
-      }
-      const pct = Math.min(100, ((now - holdStartRef.current) / holdDurationRef.current) * 100);
-      setProgressPct(pct);
-      if (pct < 100) {
-        progressRafRef.current = requestAnimationFrame(tick);
+  const playNextRef = useRef<(dir: 1 | -1, forceChapterIntro?: boolean) => void>(() => {});
+  const exitExploreRef = useRef<() => void>(() => {});
+
+  const presentSlideAndContinue = useCallback(
+    (
+      target: PlottedMediaPoint,
+      prev: PlottedMediaPoint | null,
+      timings: PaceTimings,
+      opts: {
+        flyMs: number;
+        showChapterIntro?: ActiveChapterCard | null;
+        focusMeta?: FocusMemoryMeta;
+        isExplore?: boolean;
+        photoHoldOverrideMs?: number;
+        videoMaxOverrideMs?: number;
+        onAfterFade: () => void;
+      },
+    ) => {
+      setCurrentPoint(target);
+      setKenBurnsDir(Math.floor(Math.random() * 4));
+      setChapterCard(opts.showChapterIntro || null);
+      if (opts.focusMeta?.isFlight && opts.focusMeta.originLabel) {
+        setFlightBanner({
+          originLabel: opts.focusMeta.originLabel,
+          destLabel: getShortPlace(target.locationLabel),
+          distanceKm: opts.focusMeta.distanceKm || 0,
+          isFlight: true,
+        });
       } else {
-        progressRafRef.current = 0;
+        setFlightBanner(null);
       }
-    };
-    progressRafRef.current = requestAnimationFrame(tick);
-  }, []);
 
-  const playStepRef = useRef<(dir: 1 | -1) => void>(() => {});
+      setPhase("fly");
+      onPhaseChange?.("fly", target);
+      onMemoryShown?.(target);
+      prepareMediaForPoint(target);
+      onFocusMemory(target, prev, opts.flyMs, opts.focusMeta);
 
-  const schedulePhase = useCallback(
-    (delayMs: number, fn: () => void) => {
-      if (phaseTimerRef.current !== null) window.clearTimeout(phaseTimerRef.current);
-      const wait = () => {
-        if (pausedRef.current) {
-          phaseTimerRef.current = window.setTimeout(wait, 250);
-          return;
-        }
-        fn();
+      const startMediaReveal = () => {
+        setChapterCard(null);
+        setFlightBanner(null);
+        setPhase("reveal");
+        onPhaseChange?.("reveal", target);
+
+        const photoHold = opts.photoHoldOverrideMs ?? timings.photoHoldMs;
+        const vidMax = opts.videoMaxOverrideMs ?? timings.videoMaxHoldMs;
+        const holdMs = target.isPhotoItem
+          ? photoHold
+          : target.video.duration > 0
+            ? Math.max(3000, Math.min(vidMax, target.video.duration * 1000))
+            : vidMax;
+
+        schedulePhase(timings.revealMs, () => {
+          setPhase("hold");
+          onPhaseChange?.("hold", target);
+          startProgressLoop(holdMs, Boolean(opts.isExplore));
+
+          schedulePhase(holdMs, () => {
+            setPhase("fade");
+            onPhaseChange?.("fade", target);
+            schedulePhase(timings.fadeMs, () => {
+              releaseActiveMedia();
+              schedulePhase(timings.gapMs, opts.onAfterFade);
+            });
+          });
+        });
       };
-      phaseTimerRef.current = window.setTimeout(wait, delayMs);
+
+      schedulePhase(opts.flyMs, () => {
+        if (opts.showChapterIntro) {
+          setFlightBanner(null);
+          setPhase("chapter-intro");
+          onPhaseChange?.("chapter-intro", target);
+          schedulePhase(timings.chapterIntroMs, startMediaReveal);
+        } else {
+          startMediaReveal();
+        }
+      });
     },
-    [],
+    [
+      onFocusMemory,
+      onMemoryShown,
+      onPhaseChange,
+      prepareMediaForPoint,
+      releaseActiveMedia,
+      schedulePhase,
+      startProgressLoop,
+    ],
   );
 
-  const playStep = useCallback(
-    (dir: 1 | -1) => {
+  const playNext = useCallback(
+    (dir: 1 | -1, forceChapterIntro: boolean = false) => {
       clearTimers();
       releaseActiveMedia();
       const list = pointsRef.current;
       if (!active || list.length === 0) {
         setCurrentPoint(null);
         setPhase("idle");
+        setChapterCard(null);
+        setFlightBanner(null);
         onPhaseChange?.("idle", null);
         return;
       }
-      ensureDeck();
+
+      // 1) If currently inside an Explore Memory mini-story
+      const ex = exploreRef.current;
+      if (ex && ex.active) {
+        if (ex.elapsedMs >= ex.targetDurationMs && dir === 1) {
+          exitExploreRef.current();
+          return;
+        }
+        let nextIdx = ex.itemIdx + dir;
+        if (nextIdx >= ex.items.length) nextIdx = 0;
+        if (nextIdx < 0) nextIdx = ex.items.length - 1;
+        ex.itemIdx = nextIdx;
+        const target = ex.items[nextIdx];
+        const prev = prevPointRef.current;
+        prevPointRef.current = target;
+
+        const timings = PACE_CONFIG.discovery;
+        const remainingMs = Math.max(4000, ex.targetDurationMs - ex.elapsedMs);
+        const perSlideBudget = Math.max(
+          3800,
+          Math.min(7200, Math.round(ex.targetDurationMs / Math.max(3, Math.min(ex.items.length, 10)))),
+        );
+        const isFirstIntro = forceChapterIntro;
+        const distKm = prev ? Math.round(haversineKm(prev.coords, target.coords)) : 0;
+        const isFlight = isFirstIntro && distKm >= 280;
+
+        onCounterChange?.(nextIdx + 1, ex.items.length, 1);
+
+        presentSlideAndContinue(target, prev, timings, {
+          flyMs: isFirstIntro ? (isFlight ? 2600 : 1800) : 950,
+          showChapterIntro: isFirstIntro
+            ? {
+                phrase: ex.phrase,
+                cityLabel: ex.cityLabel,
+                subLabel: `${Math.round(ex.targetDurationMs / 1000)} second memory story (${ex.items.length} moments)`,
+                styleIndex: 0,
+                isHomeBase: false,
+                isExplore: true,
+              }
+            : null,
+          focusMeta: {
+            isFlight,
+            originCoords: prev?.coords || null,
+            originLabel: prev ? getShortPlace(prev.locationLabel) : null,
+            distanceKm: distKm,
+            zoomHint: 9.4,
+          },
+          isExplore: true,
+          photoHoldOverrideMs: Math.min(remainingMs, perSlideBudget),
+          videoMaxOverrideMs: Math.min(remainingMs, Math.max(perSlideBudget, 6500)),
+          onAfterFade: () => {
+            if (exploreRef.current && exploreRef.current.elapsedMs >= exploreRef.current.targetDurationMs - 400) {
+              exitExploreRef.current();
+            } else {
+              playNextRef.current(1);
+            }
+          },
+        });
+        return;
+      }
+
+      // 2) Standard main show: ensure shuffled decks & chapters are ready
+      ensureDataPrepared();
+      const currentPace = paceRef.current;
+      const timings = PACE_CONFIG[currentPace];
+
+      // 3) Discovery Mode (chapter-based storytelling across trips, years & home base)
+      if (currentPace === "discovery" && chaptersRef.current.length > 0) {
+        let chIdx = chapterIdxRef.current;
+        let itemIdx = chapterItemIdxRef.current;
+        let enteringChapter = false;
+
+        if (chIdx < 0) {
+          chIdx = 0;
+          itemIdx = 0;
+          enteringChapter = true;
+        } else if (dir === 1) {
+          itemIdx += 1;
+          const curCh = chaptersRef.current[chIdx];
+          if (!curCh || itemIdx >= curCh.items.length) {
+            chIdx += 1;
+            itemIdx = 0;
+            enteringChapter = true;
+          }
+        } else {
+          itemIdx -= 1;
+          if (itemIdx < 0) {
+            chIdx -= 1;
+            if (chIdx < 0) chIdx = chaptersRef.current.length - 1;
+            itemIdx = Math.max(0, chaptersRef.current[chIdx].items.length - 1);
+            enteringChapter = true;
+          }
+        }
+
+        if (chIdx >= chaptersRef.current.length) {
+          chaptersRef.current = buildDiscoveryChapters(list, homeBaseRef.current);
+          cycleRef.current += 1;
+          chIdx = 0;
+          itemIdx = 0;
+          enteringChapter = true;
+        }
+
+        chapterIdxRef.current = chIdx;
+        chapterItemIdxRef.current = itemIdx;
+
+        const ch = chaptersRef.current[chIdx];
+        const target = ch.items[itemIdx];
+        const prev = prevPointRef.current;
+        prevPointRef.current = target;
+
+        const distFromPrev = prev ? Math.round(haversineKm(prev.coords, target.coords)) : ch.distanceFromPrevKm;
+        const isFlight = enteringChapter && (ch.isFlight || distFromPrev >= 280);
+        const originCoords = enteringChapter ? (prev?.coords || ch.originCoords) : prev?.coords || null;
+        const originLabel = enteringChapter
+          ? (prev ? getShortPlace(prev.locationLabel) : ch.originLabel)
+          : null;
+
+        onCounterChange?.(chIdx + 1, chaptersRef.current.length, cycleRef.current);
+
+        const subParts: string[] = [];
+        if (ch.isHomeBase) subParts.push("Home Base");
+        else if (isFlight && originLabel && distFromPrev > 0) {
+          subParts.push(`Flight from ${originLabel} (${distFromPrev.toLocaleString()} km)`);
+        }
+        subParts.push(`${ch.items.length} memories from this visit`);
+
+        presentSlideAndContinue(target, prev, timings, {
+          flyMs: enteringChapter ? (isFlight ? timings.flyMs : 1900) : 950,
+          showChapterIntro: enteringChapter
+            ? {
+                phrase: ch.phrase,
+                cityLabel: ch.cityLabel,
+                subLabel: subParts.join(" · "),
+                styleIndex: ch.styleIndex,
+                isHomeBase: ch.isHomeBase,
+                isExplore: false,
+                distanceKm: distFromPrev,
+                originLabel,
+                isFlight,
+              }
+            : null,
+          focusMeta: {
+            isFlight,
+            originCoords,
+            originLabel,
+            distanceKm: distFromPrev,
+            zoomHint: enteringChapter ? (ch.isHomeBase ? 7.8 : 6.6) : 9.0,
+          },
+          onAfterFade: () => playNextRef.current(1),
+        });
+        return;
+      }
+
+      // 4) Classic shuffled modes (Slow / Medium / Brisk)
       const deck = deckRef.current;
       if (deck.length === 0) return;
 
@@ -231,84 +681,122 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
       const prev = prevPointRef.current;
       prevPointRef.current = target;
 
-      const timings = PACE_CONFIG[paceRef.current];
-      setCurrentPoint(target);
-      setKenBurnsDir(Math.floor(Math.random() * 4));
-      setPhase("fly");
-      onPhaseChange?.("fly", target);
+      const distKm = prev ? Math.round(haversineKm(prev.coords, target.coords)) : 0;
       onCounterChange?.(nextIdx + 1, deckRef.current.length, cycleRef.current);
-      onMemoryShown?.(target);
 
-      // Prepare media URL smoothly during the map fly animation
-      const cachedThumb = thumbnailCache.get(target.video.id) || "";
-      if (cachedThumb) setFallbackThumbUrl(cachedThumb);
-      else {
-        void requestMapThumbUrl(target.video, { allowWhileBackgroundPaused: true }).then((u) => {
-          if (u && prevPointRef.current?.video.id === target.video.id) {
-            setFallbackThumbUrl(u);
-          }
-        });
-      }
-
-      if (target.video.file) {
-        const playable = createPlayableMediaUrl(target.video.file);
-        if (playable) {
-          if (playable.startsWith("blob:")) blobUrlRef.current = playable;
-          setMediaUrl(playable);
-        }
-      }
-
-      onFocusMemory(target, prev, timings.flyMs);
-
-      schedulePhase(timings.flyMs, () => {
-        setPhase("reveal");
-        onPhaseChange?.("reveal", target);
-        const holdMs = target.isPhotoItem
-          ? timings.photoHoldMs
-          : target.video.duration > 0
-            ? Math.max(3200, Math.min(timings.videoMaxHoldMs, target.video.duration * 1000))
-            : timings.videoMaxHoldMs;
-
-        schedulePhase(timings.revealMs, () => {
-          setPhase("hold");
-          onPhaseChange?.("hold", target);
-          startProgressLoop(holdMs);
-
-          schedulePhase(holdMs, () => {
-            setPhase("fade");
-            onPhaseChange?.("fade", target);
-            schedulePhase(timings.fadeMs, () => {
-              releaseActiveMedia();
-              schedulePhase(timings.gapMs, () => {
-                playStepRef.current(1);
-              });
-            });
-          });
-        });
+      presentSlideAndContinue(target, prev, timings, {
+        flyMs: timings.flyMs,
+        focusMeta: {
+          isFlight: false,
+          originCoords: prev?.coords || null,
+          originLabel: prev ? getShortPlace(prev.locationLabel) : null,
+          distanceKm: distKm,
+          zoomHint: target.geo.isOcean ? 4.8 : 7.4,
+        },
+        onAfterFade: () => playNextRef.current(1),
       });
     },
     [
       active,
       clearTimers,
-      releaseActiveMedia,
-      ensureDeck,
-      onFocusMemory,
-      onPhaseChange,
+      ensureDataPrepared,
       onCounterChange,
-      onMemoryShown,
-      schedulePhase,
-      startProgressLoop,
+      onPhaseChange,
+      presentSlideAndContinue,
+      releaseActiveMedia,
     ],
   );
 
-  playStepRef.current = playStep;
+  playNextRef.current = playNext;
+
+  const startExploreMemory = useCallback(
+    (seed: PlottedMediaPoint) => {
+      if (!active) return;
+      // Save main show position only once so diving deeper still returns cleanly to the main show
+      if (!savedMainRef.current) {
+        savedMainRef.current = {
+          deck: deckRef.current.slice(),
+          cursor: cursorRef.current,
+          cycle: cycleRef.current,
+          chapters: chaptersRef.current.slice(),
+          chapterIdx: chapterIdxRef.current,
+          chapterItemIdx: chapterItemIdxRef.current,
+          prevPoint: prevPointRef.current,
+        };
+      }
+      const story = buildExploreStoryPoints(seed, pointsRef.current);
+      const cityLabel = seed.geo.nearestCity || seed.locationLabel || "This place";
+      const totalSec = Math.round(story.targetDurationMs / 1000);
+      const seedIdx = Math.max(
+        0,
+        story.items.findIndex((p) => p.video.id === seed.video.id),
+      );
+      exploreRef.current = {
+        active: true,
+        seed,
+        items: story.items,
+        itemIdx: seedIdx - 1,
+        targetDurationMs: story.targetDurationMs,
+        elapsedMs: 0,
+        phrase: story.phrase,
+        cityLabel,
+      };
+      const status: ExploreModeStatus = {
+        active: true,
+        label: cityLabel,
+        phrase: story.phrase,
+        remainingSec: totalSec,
+        totalSec,
+      };
+      setExploreStatus(status);
+      onExploreStateChange?.(status);
+      setAlbumMenuOpen(false);
+      setControlsHovered(false);
+      onControlHoverChange?.(false);
+      playNextRef.current(1, true);
+    },
+    [active, onControlHoverChange, onExploreStateChange],
+  );
+
+  const exitExploreMemory = useCallback(() => {
+    exploreRef.current = null;
+    setExploreStatus(null);
+    onExploreStateChange?.(null);
+    const saved = savedMainRef.current;
+    savedMainRef.current = null;
+    if (saved) {
+      deckRef.current = saved.deck;
+      cursorRef.current = saved.cursor;
+      cycleRef.current = saved.cycle;
+      chaptersRef.current = saved.chapters;
+      chapterIdxRef.current = saved.chapterIdx;
+      chapterItemIdxRef.current = saved.chapterItemIdx;
+      prevPointRef.current = saved.prevPoint;
+    }
+    setAlbumMenuOpen(false);
+    setControlsHovered(false);
+    onControlHoverChange?.(false);
+    if (active) {
+      playNextRef.current(1);
+    }
+  }, [active, onControlHoverChange, onExploreStateChange]);
+
+  exitExploreRef.current = exitExploreMemory;
 
   // Start / stop screensaver cleanly
   useEffect(() => {
     if (!active) {
       clearTimers();
       releaseActiveMedia();
+      exploreRef.current = null;
+      savedMainRef.current = null;
+      setExploreStatus(null);
+      onExploreStateChange?.(null);
       setCurrentPoint(null);
+      setChapterCard(null);
+      setFlightBanner(null);
+      setControlsHovered(false);
+      onControlHoverChange?.(false);
       setPhase("idle");
       prevPointRef.current = null;
       onPhaseChange?.("idle", null);
@@ -319,7 +807,6 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
       return;
     }
 
-    // Request wake lock gently while screensaver runs
     const nav = navigator as unknown as {
       wakeLock?: { request: (type: string) => Promise<{ release: () => Promise<void> }> };
     };
@@ -332,7 +819,8 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
         .catch(() => {});
     }
 
-    playStepRef.current(1);
+    lastPaceRef.current = paceRef.current;
+    playNextRef.current(1);
 
     return () => {
       clearTimers();
@@ -342,14 +830,28 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
         wakeLockRef.current = null;
       }
     };
-  }, [active, clearTimers, releaseActiveMedia, onPhaseChange]);
+  }, [active, clearTimers, onControlHoverChange, onExploreStateChange, onPhaseChange, releaseActiveMedia]);
+
+  // Switch cleanly when user changes pace / Discovery Mode mid-show
+  useEffect(() => {
+    if (!active) {
+      lastPaceRef.current = pace;
+      return;
+    }
+    if (pace === lastPaceRef.current) return;
+    lastPaceRef.current = pace;
+    if (exploreRef.current?.active) return;
+    chapterIdxRef.current = -1;
+    chapterItemIdxRef.current = 0;
+    playNextRef.current(1);
+  }, [active, pace]);
 
   // Manual prev/next button trigger
   useEffect(() => {
     if (!active) return;
     if (navSeq === lastNavSeqRef.current) return;
     lastNavSeqRef.current = navSeq;
-    playStepRef.current(navDir);
+    playNextRef.current(navDir);
   }, [active, navSeq, navDir]);
 
   // Sync mute & pause state directly to live <video> element
@@ -357,7 +859,7 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
     const vid = videoElRef.current;
     if (!vid) return;
     vid.muted = muted;
-    if (paused) {
+    if (effectivePaused) {
       try {
         vid.pause();
       } catch {
@@ -366,12 +868,33 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
     } else if (phase === "reveal" || phase === "hold") {
       void vid.play().catch(() => {});
     }
-  }, [paused, muted, phase]);
+  }, [effectivePaused, muted, phase]);
+
+  // Close album dropdown when clicking outside
+  useEffect(() => {
+    if (!albumMenuOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (albumDropdownRef.current && !albumDropdownRef.current.contains(e.target as Node)) {
+        setAlbumMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [albumMenuOpen]);
+
+  // Close album dropdown when controls hide
+  useEffect(() => {
+    if (!showOverlayControls && !controlsHovered) {
+      setAlbumMenuOpen(false);
+    }
+  }, [showOverlayControls, controlsHovered]);
 
   if (!active || !currentPoint) return null;
 
   const isVisible = phase === "reveal" || phase === "hold";
   const isLeaving = phase === "fade";
+  const showCardButtons = isVisible && (showOverlayControls || albumMenuOpen || controlsHovered);
+
   const kbStart =
     kenBurnsDir === 0
       ? "scale(1.0) translate(0%, 0%)"
@@ -399,17 +922,125 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
           day: "numeric",
         })
       : "";
+  const matchingAlbums = resolveMatchingAlbums ? resolveMatchingAlbums(currentPoint) : [];
+
+  const renderChapterIntroCard = (card: ActiveChapterCard) => {
+    const s = card.isExplore ? 0 : card.styleIndex % 4;
+    if (s === 0) {
+      // Cinema Serif
+      return (
+        <div className="px-8 py-6 rounded-3xl bg-zinc-950/65 border border-white/15 backdrop-blur-lg shadow-[0_24px_80px_rgba(0,0,0,0.75)] text-center max-w-[78vw]">
+          <div className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.28em] text-amber-300/90 font-medium mb-2.5">
+            {card.isExplore ? (
+              <Compass className="w-3.5 h-3.5" />
+            ) : card.isHomeBase ? (
+              <Home className="w-3.5 h-3.5" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {card.isExplore
+                ? "Explore Memory"
+                : card.isHomeBase
+                  ? "Home Base"
+                  : "Memory Discovery"}
+            </span>
+          </div>
+          <div className="font-serif italic text-3xl sm:text-5xl text-white tracking-tight leading-tight drop-shadow-md">
+            {card.phrase}
+          </div>
+          {card.subLabel && (
+            <div className="mt-3 text-xs sm:text-sm font-mono text-zinc-300/90">
+              {card.subLabel}
+            </div>
+          )}
+        </div>
+      );
+    }
+    if (s === 1) {
+      // Tracked Caps Editorial
+      return (
+        <div className="px-9 py-7 rounded-2xl bg-black/70 border-y border-emerald-400/50 backdrop-blur-md shadow-2xl text-center max-w-[78vw]">
+          <div className="text-xs font-mono uppercase tracking-[0.38em] text-emerald-300/90 mb-2">
+            {card.isHomeBase ? "Around Home" : "Featured Chapter"}
+          </div>
+          <div className="text-2xl sm:text-4xl font-semibold uppercase tracking-[0.12em] text-white leading-snug">
+            {card.phrase}
+          </div>
+          {card.subLabel && (
+            <div className="mt-3 text-[11.5px] font-mono tracking-wider text-zinc-300/85">
+              {card.subLabel}
+            </div>
+          )}
+        </div>
+      );
+    }
+    if (s === 2) {
+      // Warm Glass Card
+      return (
+        <div className="px-8 py-6 rounded-3xl bg-gradient-to-br from-sky-950/75 via-zinc-950/72 to-emerald-950/75 border border-sky-300/25 backdrop-blur-xl shadow-2xl text-center max-w-[78vw]">
+          <div className="inline-flex items-center gap-1.5 text-xs text-sky-200 font-medium mb-2">
+            <MapPin className="w-3.5 h-3.5 text-sky-300" />
+            <span>{card.cityLabel}</span>
+          </div>
+          <div className="text-3xl sm:text-5xl font-light tracking-tight text-white leading-tight">
+            {card.phrase}
+          </div>
+          {card.subLabel && (
+            <div className="mt-3 text-xs font-mono text-sky-100/75">{card.subLabel}</div>
+          )}
+        </div>
+      );
+    }
+    // Minimal Stamp
+    return (
+      <div className="px-7 py-5 rounded-xl bg-zinc-950/72 border border-white/20 backdrop-blur-md shadow-2xl text-left max-w-[76vw]">
+        <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.25em] text-amber-200/90">
+          <span className="w-5 h-px bg-amber-300/70" />
+          <span>{card.isHomeBase ? "Home Archive" : "Passport Entry"}</span>
+        </div>
+        <div className="mt-1.5 text-3xl sm:text-5xl font-bold tracking-tight text-white">
+          {card.phrase}
+        </div>
+        {card.subLabel && (
+          <div className="mt-2 text-xs font-mono text-zinc-300/85">{card.subLabel}</div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div
       className="absolute inset-0 z-30 flex items-center justify-center pointer-events-none select-none overflow-hidden"
       style={{
-        backgroundColor: isVisible ? "rgba(2, 6, 14, 0.36)" : "rgba(2, 6, 14, 0)",
-        transition: isLeaving ? "background-color 1100ms ease-in-out" : "background-color 900ms ease-out",
+        backgroundColor:
+          isVisible || phase === "chapter-intro"
+            ? phase === "chapter-intro"
+              ? "rgba(2, 6, 14, 0.24)"
+              : "rgba(2, 6, 14, 0.36)"
+            : "rgba(2, 6, 14, 0)",
+        transition: isLeaving
+          ? "background-color 1100ms ease-in-out"
+          : "background-color 850ms ease-out",
       }}
     >
+      {/* Animated Flight Path Banner during long hops */}
+      {phase === "fly" && flightBanner && (
+        <div className="absolute bottom-14 left-1/2 -translate-x-1/2 px-5 py-2.5 rounded-full bg-zinc-950/78 border border-amber-300/35 backdrop-blur-md shadow-2xl flex items-center gap-2.5 animate-fade-in">
+          <Plane className="w-4 h-4 text-amber-300 shrink-0" />
+          <span className="text-sm sm:text-base font-medium tracking-wide text-amber-50 whitespace-nowrap">
+            {flightBanner.originLabel} to {flightBanner.destLabel}
+          </span>
+          {flightBanner.distanceKm > 0 && (
+            <span className="text-xs font-mono text-amber-200/85 border-l border-white/20 pl-2.5 whitespace-nowrap">
+              {flightBanner.distanceKm.toLocaleString()} km
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Subtle floating destination whisper while gliding between locations */}
-      {phase === "fly" && (
+      {phase === "fly" && !flightBanner && (
         <div className="absolute bottom-14 left-1/2 -translate-x-1/2 px-5 py-2.5 rounded-full bg-zinc-950/65 border border-white/15 backdrop-blur-md shadow-2xl flex items-center gap-2.5 animate-fade-in">
           {currentPoint.geo.isOcean ? (
             <Waves className="w-4 h-4 text-cyan-300 shrink-0" />
@@ -427,9 +1058,18 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
         </div>
       )}
 
+      {/* Discovery Mode / Explore Memory Chapter Title Card */}
+      {phase === "chapter-intro" && chapterCard && (
+        <div className="absolute inset-0 flex items-center justify-center p-6 pointer-events-none">
+          {renderChapterIntroCard(chapterCard)}
+        </div>
+      )}
+
       {/* Main ~80% Screen Memory Showcase Card */}
       <div
-        className="relative rounded-2xl overflow-hidden shadow-[0_32px_90px_rgba(0,0,0,0.85)] border border-white/15 bg-black/90"
+        className={`relative rounded-2xl overflow-hidden shadow-[0_32px_90px_rgba(0,0,0,0.85)] border border-white/15 bg-black/90 ${
+          isVisible ? "pointer-events-auto" : "pointer-events-none"
+        }`}
         style={{
           maxWidth: "82vw",
           maxHeight: "78vh",
@@ -440,6 +1080,14 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
           transition: isLeaving
             ? "opacity 1150ms cubic-bezier(0.4, 0, 0.2, 1), transform 1150ms cubic-bezier(0.4, 0, 0.2, 1)"
             : "opacity 950ms cubic-bezier(0.16, 1, 0.3, 1), transform 1050ms cubic-bezier(0.16, 1, 0.3, 1)",
+        }}
+        onMouseEnter={() => {
+          setControlsHovered(true);
+          onControlHoverChange?.(true);
+        }}
+        onMouseLeave={() => {
+          setControlsHovered(false);
+          onControlHoverChange?.(false);
         }}
       >
         {showImg ? (
@@ -465,7 +1113,7 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
             ref={videoElRef}
             src={mediaUrl}
             poster={fallbackThumbUrl || undefined}
-            autoPlay={!paused}
+            autoPlay={!effectivePaused}
             muted={muted}
             playsInline
             loop={false}
@@ -478,7 +1126,7 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
                   // ignore seek error
                 }
               }
-              if (!pausedRef.current) {
+              if (!effectivePausedRef.current) {
                 void v.play().catch(() => {});
               }
             }}
@@ -487,8 +1135,133 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
           />
         )}
 
+        {/* Interactive Discovery Buttons directly on the presented photo/video */}
+        <div
+          className={`absolute top-3 left-3 right-3 flex flex-wrap items-start justify-between gap-2 transition-opacity duration-300 ${
+            showCardButtons ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
+          }`}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Left side: Explore status / Return to Show OR subtle paused indicator */}
+          <div className="flex items-center gap-1.5">
+            {exploreStatus?.active ? (
+              <button
+                type="button"
+                onClick={exitExploreMemory}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600/90 hover:bg-amber-500 text-white text-xs font-semibold shadow-lg backdrop-blur-md cursor-pointer transition-colors"
+                title="Return to main Memory Show right where you left off"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Return to Show</span>
+                <span className="text-[10.5px] font-mono opacity-90 border-l border-white/25 pl-1.5 tabular-nums">
+                  {exploreStatus.remainingSec}s
+                </span>
+              </button>
+            ) : (
+              hoverPaused &&
+              !paused && (
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-950/75 border border-white/15 text-[11px] font-mono text-zinc-200 backdrop-blur-md">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                  <span>Paused</span>
+                </div>
+              )
+            )}
+          </div>
+
+          {/* Right side: Main discovery action bar */}
+          <div className="flex flex-wrap items-center justify-end gap-1.5 p-1 rounded-xl bg-zinc-950/78 border border-white/15 backdrop-blur-md shadow-2xl">
+            <button
+              type="button"
+              onClick={() => startExploreMemory(currentPoint)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-sky-600 hover:from-emerald-500 hover:to-sky-500 text-white text-xs font-semibold shadow cursor-pointer transition-colors"
+              title="Zoom into this city and watch a 30 to 90 second story of surrounding memories"
+            >
+              <Compass className="w-3.5 h-3.5" />
+              <span>Explore Memory</span>
+            </button>
+
+            {onOpenInAlbum && matchingAlbums.length > 0 && (
+              <div className="relative" ref={albumDropdownRef}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (matchingAlbums.length === 1) {
+                      onOpenInAlbum(matchingAlbums[0], currentPoint);
+                    } else {
+                      setAlbumMenuOpen((o) => !o);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800/95 hover:bg-zinc-700 text-zinc-100 text-xs font-medium cursor-pointer transition-colors"
+                  title={
+                    matchingAlbums.length === 1
+                      ? `Open in ${matchingAlbums[0].name}`
+                      : "Choose an album to open this memory in"
+                  }
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-amber-300" />
+                  <span>Album</span>
+                  {matchingAlbums.length > 1 && <ChevronDown className="w-3 h-3 opacity-80" />}
+                </button>
+                {albumMenuOpen && matchingAlbums.length > 1 && (
+                  <div className="absolute right-0 mt-1.5 min-w-[210px] max-h-[220px] overflow-y-auto rounded-xl bg-zinc-950/95 border border-zinc-700 shadow-2xl p-1 z-50">
+                    {matchingAlbums.map((alb) => (
+                      <button
+                        key={alb.id}
+                        type="button"
+                        onClick={() => {
+                          setAlbumMenuOpen(false);
+                          onOpenInAlbum(alb, currentPoint);
+                        }}
+                        className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-zinc-800 text-xs text-zinc-100 truncate cursor-pointer"
+                      >
+                        {alb.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {onOpenInList && (
+              <button
+                type="button"
+                onClick={() => onOpenInList(currentPoint)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800/95 hover:bg-zinc-700 text-zinc-100 text-xs font-medium cursor-pointer transition-colors"
+                title="Open in List View"
+              >
+                <ListIcon className="w-3.5 h-3.5 text-sky-300" />
+                <span className="hidden sm:inline">List</span>
+              </button>
+            )}
+
+            {onPlayFull && (
+              <button
+                type="button"
+                onClick={() => onPlayFull(currentPoint)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800/95 hover:bg-zinc-700 text-zinc-100 text-xs font-medium cursor-pointer transition-colors"
+                title={currentPoint.isPhotoItem ? "Open full photo viewer" : "Play full video"}
+              >
+                <Play className="w-3.5 h-3.5 text-emerald-300" />
+                <span className="hidden sm:inline">Play</span>
+              </button>
+            )}
+
+            {onInfo && (
+              <button
+                type="button"
+                onClick={() => onInfo(currentPoint)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800/95 hover:bg-zinc-700 text-zinc-100 text-xs font-medium cursor-pointer transition-colors"
+                title="View detailed file & GPS info"
+              >
+                <Info className="w-3.5 h-3.5 text-zinc-300" />
+                <span className="hidden sm:inline">Info</span>
+              </button>
+            )}
+          </div>
+        </div>
+
         {/* Elegant bottom caption gradient */}
-        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/88 via-black/48 to-transparent px-5 pt-12 pb-3.5">
+        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/88 via-black/48 to-transparent px-5 pt-12 pb-3.5 pointer-events-none">
           <div className="flex items-end justify-between gap-4">
             <div className="min-w-0">
               <div className="flex items-center gap-2 text-white drop-shadow">
@@ -507,12 +1280,20 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
                 <span className="truncate max-w-[46vw] opacity-80">{currentPoint.video.name}</span>
               </div>
             </div>
-            {!currentPoint.isPhotoItem && (
-              <div className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/60 border border-white/15 text-[10.5px] font-mono text-sky-200">
-                <Film className="w-3 h-3 text-sky-400" />
-                <span>Video</span>
-              </div>
-            )}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {exploreStatus?.active && (
+                <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/25 border border-amber-300/35 text-[10.5px] font-mono text-amber-100">
+                  <Compass className="w-3 h-3 text-amber-300" />
+                  <span>{exploreStatus.remainingSec}s left</span>
+                </div>
+              )}
+              {!currentPoint.isPhotoItem && (
+                <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/60 border border-white/15 text-[10.5px] font-mono text-sky-200">
+                  <Film className="w-3 h-3 text-sky-400" />
+                  <span>Video</span>
+                </div>
+              )}
+            </div>
           </div>
           {/* Delicate progress bar */}
           <div className="mt-2.5 h-[2px] w-full bg-white/15 rounded-full overflow-hidden">

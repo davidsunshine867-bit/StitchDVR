@@ -42,6 +42,7 @@ import {
   Box,
   History,
   Square,
+  Home,
 } from "lucide-react";
 import { Album, MapAlbumFilterState, VideoFile, isYouTubeAlbum } from "../types";
 import {
@@ -120,10 +121,13 @@ import {
   requestMapThumbUrl,
 } from "./mapThumbnailHelper";
 import {
+  ExploreModeStatus,
+  FocusMemoryMeta,
   MapScreensaverOverlay,
   ScreensaverPace,
   ScreensaverPhase,
 } from "./MapScreensaverOverlay";
+import { DetectedHomeBase } from "./mapDiscoveryUtils";
 import {
   MemoryShowHistoryEntry,
   MemoryShowHistoryPanel,
@@ -641,9 +645,15 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const [screensaverPaused, setScreensaverPaused] = useState(false);
   const [screensaverMuted, setScreensaverMuted] = useState(true);
   const [screensaverPace, setScreensaverPace] = useState<ScreensaverPace>(() => {
+    const migratedKey = "stitch_dvr_map_discovery_default_v116";
+    if (!safeLocalStorage.getItem(migratedKey)) {
+      safeLocalStorage.setItem(migratedKey, "1");
+      safeLocalStorage.setItem(MAP_SCREENSAVER_PACE_KEY, "discovery");
+      return "discovery";
+    }
     const raw = safeLocalStorage.getItem(MAP_SCREENSAVER_PACE_KEY);
-    if (raw === "slow" || raw === "medium" || raw === "brisk") return raw;
-    return "slow";
+    if (raw === "slow" || raw === "medium" || raw === "brisk" || raw === "discovery") return raw;
+    return "discovery";
   });
   const [screensaverNav, setScreensaverNav] = useState<{ seq: number; dir: 1 | -1 }>({ seq: 0, dir: 1 });
   const [screensaverCounter, setScreensaverCounter] = useState<{ index: number; total: number; cycle: number }>({
@@ -654,9 +664,15 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const [screensaverArc, setScreensaverArc] = useState<{
     from: GpsCoordinates | null;
     to: GpsCoordinates | null;
-  }>({ from: null, to: null });
+    isFlight?: boolean;
+    durationMs?: number;
+  }>({ from: null, to: null, isFlight: false, durationMs: 2600 });
   const [screensaverPulseCoords, setScreensaverPulseCoords] = useState<GpsCoordinates | null>(null);
   const [fsHudVisible, setFsHudVisible] = useState(true);
+  const [screensaverHoverPaused, setScreensaverHoverPaused] = useState(false);
+  const [screensaverControlHover, setScreensaverControlHover] = useState(false);
+  const [detectedHomeBase, setDetectedHomeBase] = useState<DetectedHomeBase | null>(null);
+  const [exploreStatus, setExploreStatus] = useState<ExploreModeStatus | null>(null);
   const [screensaverHistory, setScreensaverHistory] = useState<MemoryShowHistoryEntry[]>([]);
   const [historyPanelOpen, setHistoryPanelOpen] = useState(false);
   const [historyExpanded, setHistoryExpanded] = useState(false);
@@ -664,6 +680,9 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const historyUidRef = useRef(0);
   const mapRootRef = useRef<HTMLDivElement | null>(null);
   const fsHudTimerRef = useRef<number | null>(null);
+  const hoverPauseTimerRef = useRef<number | null>(null);
+  const screensaverControlHoverRef = useRef(false);
+  screensaverControlHoverRef.current = screensaverControlHover;
   const { openModalForTarget } = useContextMenu();
 
   // Keep savedMapSession synchronized continuously for instant tab restore
@@ -808,17 +827,33 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const stopScreensaver = useCallback(() => {
     setScreensaverActive(false);
     setScreensaverPaused(false);
-    setScreensaverArc({ from: null, to: null });
+    setScreensaverHoverPaused(false);
+    setScreensaverControlHover(false);
+    setExploreStatus(null);
+    setScreensaverArc({ from: null, to: null, isFlight: false, durationMs: 2600 });
     setScreensaverPulseCoords(null);
     setHistoryPanelOpen(false);
     setHistoryExpanded(false);
+    if (hoverPauseTimerRef.current !== null) {
+      window.clearTimeout(hoverPauseTimerRef.current);
+      hoverPauseTimerRef.current = null;
+    }
   }, []);
 
   const bumpFsHud = useCallback(() => {
     setFsHudVisible(true);
+    setScreensaverHoverPaused(true);
     if (fsHudTimerRef.current !== null) window.clearTimeout(fsHudTimerRef.current);
     fsHudTimerRef.current = window.setTimeout(() => {
-      setFsHudVisible(false);
+      if (!screensaverControlHoverRef.current) {
+        setFsHudVisible(false);
+      }
+    }, 3500);
+    if (hoverPauseTimerRef.current !== null) window.clearTimeout(hoverPauseTimerRef.current);
+    hoverPauseTimerRef.current = window.setTimeout(() => {
+      if (!screensaverControlHoverRef.current) {
+        setScreensaverHoverPaused(false);
+      }
     }, 3500);
   }, []);
 
@@ -831,11 +866,31 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       }
       return;
     }
-    bumpFsHud();
+    setFsHudVisible(true);
+    if (fsHudTimerRef.current !== null) window.clearTimeout(fsHudTimerRef.current);
+    fsHudTimerRef.current = window.setTimeout(() => {
+      if (!screensaverControlHoverRef.current) {
+        setFsHudVisible(false);
+      }
+    }, 3500);
     return () => {
       if (fsHudTimerRef.current !== null) window.clearTimeout(fsHudTimerRef.current);
+      if (hoverPauseTimerRef.current !== null) window.clearTimeout(hoverPauseTimerRef.current);
     };
-  }, [isFullscreen, bumpFsHud]);
+  }, [isFullscreen]);
+
+  useEffect(() => {
+    if (!screensaverActive || screensaverControlHover) return;
+    if (hoverPauseTimerRef.current !== null) window.clearTimeout(hoverPauseTimerRef.current);
+    hoverPauseTimerRef.current = window.setTimeout(() => {
+      if (!screensaverControlHoverRef.current) {
+        setScreensaverHoverPaused(false);
+      }
+    }, 3500);
+    return () => {
+      if (hoverPauseTimerRef.current !== null) window.clearTimeout(hoverPauseTimerRef.current);
+    };
+  }, [screensaverActive, screensaverControlHover]);
 
   const handleStartSidebarResize = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1614,13 +1669,23 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     totalGpsSummary.total > 0 && totalGpsSummary.checked >= totalGpsSummary.total;
 
   const handleScreensaverFocus = useCallback(
-    (pt: PlottedMediaPoint, prevPt: PlottedMediaPoint | null, flyDurationMs: number) => {
-      setScreensaverArc({ from: prevPt ? prevPt.coords : null, to: pt.coords });
+    (
+      pt: PlottedMediaPoint,
+      prevPt: PlottedMediaPoint | null,
+      flyDurationMs: number,
+      meta?: FocusMemoryMeta,
+    ) => {
+      setScreensaverArc({
+        from: meta?.originCoords ?? (prevPt ? prevPt.coords : null),
+        to: pt.coords,
+        isFlight: Boolean(meta?.isFlight),
+        durationMs: flyDurationMs,
+      });
       setScreensaverPulseCoords(pt.coords);
       cameraSeqRef.current += 1;
       setCameraTarget({
         coords: pt.coords,
-        zoom: pt.geo.isOcean ? 4.8 : 7.4,
+        zoom: meta?.zoomHint ?? (pt.geo.isOcean ? 4.8 : 7.4),
         seq: cameraSeqRef.current,
         durationMs: flyDurationMs,
       });
@@ -1641,7 +1706,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   return (
     <div
       ref={mapRootRef}
-      onMouseMove={isFullscreen ? bumpFsHud : undefined}
+      onMouseMove={isFullscreen || screensaverActive ? bumpFsHud : undefined}
       className={
         isFullscreen
           ? "fixed inset-0 z-[220] flex flex-col w-screen h-screen bg-zinc-950 overflow-hidden"
@@ -2009,6 +2074,17 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               >
                 <SkipForward className="w-3.5 h-3.5" />
               </button>
+              <select
+                value={screensaverPace}
+                onChange={(e) => setScreensaverPace(e.target.value as ScreensaverPace)}
+                className="bg-zinc-900 border border-zinc-700 text-zinc-100 rounded-md px-1.5 py-1 text-[10.5px] cursor-pointer outline-none"
+                title="Memory Show mode and pace"
+              >
+                <option value="slow">Slow</option>
+                <option value="medium">Medium</option>
+                <option value="brisk">Brisk</option>
+                <option value="discovery">Discovery Mode</option>
+              </select>
               <button
                 type="button"
                 onClick={stopScreensaver}
@@ -2704,6 +2780,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 }}
                 arcFrom={screensaverArc.from}
                 arcTo={screensaverArc.to}
+                arcIsFlight={Boolean(screensaverArc.isFlight)}
+                arcFlightDurationMs={screensaverArc.durationMs || 2600}
                 activePulseCoords={screensaverPulseCoords}
                 slowAutoRotate={isFullscreen && !screensaverActive}
                 renderSelectedPopup={({ x, y, width, height }) => {
@@ -2804,6 +2882,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             hideBuiltinTooltip
             arcFrom={screensaverArc.from}
             arcTo={screensaverArc.to}
+            arcIsFlight={Boolean(screensaverArc.isFlight)}
+            arcFlightDurationMs={screensaverArc.durationMs || 2600}
             activePulseCoords={screensaverPulseCoords}
             renderSelectedPopup={({ x, y, width, height }) => {
               if (!selectedCluster || !selectedPoint) return null;
@@ -3041,6 +3121,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           <MapScreensaverOverlay
             active={screensaverActive}
             paused={screensaverPaused}
+            hoverPaused={screensaverHoverPaused && !historyPanelOpen}
+            showOverlayControls={fsHudVisible || screensaverHoverPaused || screensaverControlHover}
             muted={screensaverMuted}
             pace={screensaverPace}
             points={useViewportForShow ? listPoints : filteredPoints}
@@ -3049,6 +3131,53 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             onFocusMemory={handleScreensaverFocus}
             onPhaseChange={handleScreensaverPhase}
             onCounterChange={handleScreensaverCounter}
+            onHomeBaseDetected={setDetectedHomeBase}
+            onExploreStateChange={setExploreStatus}
+            onControlHoverChange={setScreensaverControlHover}
+            resolveMatchingAlbums={resolveMatchingAlbums}
+            onOpenInList={(pt) => {
+              setHistoryExpanded(false);
+              setHistoryPanelOpen(false);
+              setScreensaverPaused(true);
+              setIsFullscreen(false);
+              if (document.fullscreenElement) {
+                void document.exitFullscreen().catch(() => {});
+              }
+              setSidebarOpen(true);
+              setShowAllListItems(true);
+              handleSelectPoint(pt);
+            }}
+            onOpenInAlbum={(alb, pt) => {
+              setHistoryExpanded(false);
+              setHistoryPanelOpen(false);
+              setScreensaverPaused(true);
+              setIsFullscreen(false);
+              if (document.fullscreenElement) {
+                void document.exitFullscreen().catch(() => {});
+              }
+              handleOpenInAlbumAction(alb, pt.video, 0);
+            }}
+            onPlayFull={(pt) => {
+              setScreensaverPaused(true);
+              handleOpenPopup(pt, 0);
+            }}
+            onInfo={(pt) => {
+              setScreensaverPaused(true);
+              if (document.fullscreenElement) {
+                setIsFullscreen(false);
+                void document.exitFullscreen().catch(() => {});
+              }
+              openModalForTarget({
+                kind: "mediaInfo",
+                target: {
+                  type: "file",
+                  path: pt.video.file?.path || pt.video.id,
+                  name: pt.video.name,
+                  mediaType: pt.isPhotoItem ? "photo" : "video",
+                  video: pt.video,
+                },
+              });
+            }}
             onMemoryShown={(pt) => {
               historyUidRef.current += 1;
               const entry: MemoryShowHistoryEntry = {
@@ -3131,7 +3260,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   : "opacity-0 pointer-events-none"
               }`}
             >
-              <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-zinc-950/80 border border-white/15 backdrop-blur-md shadow-2xl">
+              <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl bg-zinc-950/80 border border-white/15 backdrop-blur-md shadow-2xl">
                 <Globe className="w-4 h-4 text-emerald-400 shrink-0" />
                 <span className="text-xs font-semibold text-white tracking-wide">
                   World View Memory Map
@@ -3140,6 +3269,25 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   <span className="text-[10.5px] font-mono text-zinc-300 border-l border-white/15 pl-2 tabular-nums">
                     {screensaverCounter.index.toLocaleString()} / {screensaverCounter.total.toLocaleString()}
                     {screensaverCounter.cycle > 1 ? ` · Cycle ${screensaverCounter.cycle}` : ""}
+                  </span>
+                )}
+                {screensaverActive && screensaverPace === "discovery" && detectedHomeBase && (
+                  <span className="inline-flex items-center gap-1 text-[10.5px] font-mono text-emerald-300 border-l border-white/15 pl-2">
+                    <Home className="w-3 h-3 shrink-0" />
+                    <span>Home Base: {detectedHomeBase.cityLabel.split(",")[0]}</span>
+                  </span>
+                )}
+                {screensaverActive && exploreStatus?.active && (
+                  <span className="inline-flex items-center gap-1 text-[10.5px] font-mono text-amber-200 border-l border-white/15 pl-2 tabular-nums">
+                    <Compass className="w-3 h-3 text-amber-300 shrink-0" />
+                    <span>
+                      Exploring {exploreStatus.label.split(",")[0]} · {exploreStatus.remainingSec}s
+                    </span>
+                  </span>
+                )}
+                {screensaverActive && screensaverHoverPaused && !screensaverPaused && !exploreStatus?.active && (
+                  <span className="text-[10.5px] font-mono text-amber-300 border-l border-white/15 pl-2">
+                    Paused on hover
                   </span>
                 )}
               </div>
@@ -3222,11 +3370,12 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                       value={screensaverPace}
                       onChange={(e) => setScreensaverPace(e.target.value as ScreensaverPace)}
                       className="bg-zinc-800 border border-zinc-700 text-zinc-100 rounded-lg px-2 py-1 text-[10.5px] cursor-pointer outline-none"
-                      title="Screensaver pace"
+                      title="Memory Show mode and pace"
                     >
                       <option value="slow">Slow</option>
                       <option value="medium">Medium</option>
                       <option value="brisk">Brisk</option>
+                      <option value="discovery">Discovery Mode</option>
                     </select>
                   </>
                 )}

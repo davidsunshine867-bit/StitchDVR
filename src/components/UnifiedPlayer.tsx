@@ -3041,8 +3041,10 @@ export default function UnifiedPlayer({
     "Chromecast" | "AirPlay" | null
   >(null);
   const [castErrorMsg, setCastErrorMsg] = useState<string>("");
-  const [showSimulatedDevices, setShowSimulatedDevices] =
-    useState<boolean>(false);
+  const [castDeviceAvailable, setCastDeviceAvailable] = useState<boolean | null>(null);
+  const [airplayAvailable, setAirplayAvailable] = useState<boolean>(false);
+  const [supportsRemoteCast, setSupportsRemoteCast] = useState<boolean>(false);
+  const [supportsNativeAirPlay, setSupportsNativeAirPlay] = useState<boolean>(false);
 
   const [isInfoPanelOpen, setIsInfoPanelOpen] = useState(() => {
     const saved = safeSessionStorage.getItem("isInfoPanelOpen");
@@ -9899,91 +9901,212 @@ export default function UnifiedPlayer({
   }, [currentTimestamp, activeVideo, sortedVideos, isPlaying, getFileUrl]);
   // ---------------------------
 
-  // Setup remote playback capability listeners for Chromecast / AirPlay
+  // Setup real Remote Playback (Chromecast/Cast) and WebKit AirPlay listeners on active video element
   useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
+    const video = videoRef.current as
+      | (HTMLVideoElement & {
+          remote?: {
+            state: "connecting" | "connected" | "disconnected";
+            prompt: () => Promise<void>;
+            watchAvailability?: (cb: (available: boolean) => void) => Promise<number>;
+            cancelWatchAvailability?: (id?: number) => Promise<void>;
+            addEventListener: (name: string, cb: EventListener) => void;
+            removeEventListener: (name: string, cb: EventListener) => void;
+          };
+          webkitShowPlaybackTargetPicker?: () => void;
+          webkitCurrentPlaybackTargetIsWireless?: boolean;
+        })
+      | null;
+
+    const hasRemote = Boolean(video?.remote && typeof video.remote.prompt === "function");
+    const hasAirPlay = Boolean(video && typeof video.webkitShowPlaybackTargetPicker === "function");
+    setSupportsRemoteCast(hasRemote);
+    setSupportsNativeAirPlay(hasAirPlay);
+
+    if (!video) {
+      setCastDeviceAvailable(null);
+      setAirplayAvailable(false);
+      return;
+    }
+
+    const cleanups: Array<() => void> = [];
 
     if (video.remote) {
+      const remote = video.remote;
       const handleStateChange = () => {
-        if (video.remote.state === "connected") {
+        if (remote.state === "connected") {
           setCastStatus("connected");
-          if (!currentCastDevice) {
-            setCurrentCastDevice("TV / External Display");
-          }
-        } else if (video.remote.state === "connecting") {
+          setCastErrorMsg("");
+          setCurrentCastDevice((prev) => prev || "Cast Display");
+        } else if (remote.state === "connecting") {
           setCastStatus("connecting");
         } else {
-          setCastStatus("idle");
+          setCastStatus((prev) => (prev === "connected" || prev === "connecting" ? "idle" : prev));
+          setCurrentCastDevice("");
         }
       };
 
-      video.remote.addEventListener("connect", handleStateChange);
-      video.remote.addEventListener("connecting", handleStateChange);
-      video.remote.addEventListener("disconnect", handleStateChange);
+      remote.addEventListener("connect", handleStateChange);
+      remote.addEventListener("connecting", handleStateChange);
+      remote.addEventListener("disconnect", handleStateChange);
+      cleanups.push(() => {
+        remote.removeEventListener("connect", handleStateChange);
+        remote.removeEventListener("connecting", handleStateChange);
+        remote.removeEventListener("disconnect", handleStateChange);
+      });
 
-      return () => {
-        video.remote.removeEventListener("connect", handleStateChange);
-        video.remote.removeEventListener("connecting", handleStateChange);
-        video.remote.removeEventListener("disconnect", handleStateChange);
-      };
+      if (typeof remote.watchAvailability === "function") {
+        let cancelled = false;
+        let watchId: number | undefined;
+        remote
+          .watchAvailability((available) => {
+            if (!cancelled) setCastDeviceAvailable(available);
+          })
+          .then((id) => {
+            if (cancelled) {
+              remote.cancelWatchAvailability?.(id).catch(() => {});
+            } else {
+              watchId = id;
+            }
+          })
+          .catch(() => {
+            if (!cancelled) setCastDeviceAvailable(null);
+          });
+        cleanups.push(() => {
+          cancelled = true;
+          if (watchId !== undefined) {
+            remote.cancelWatchAvailability?.(watchId).catch(() => {});
+          }
+        });
+      }
     }
-  }, [activeVideo, currentCastDevice, activeVideoIndex]);
+
+    const handleAirPlayAvail = (ev: Event) => {
+      const availability = (ev as Event & { availability?: string }).availability;
+      setAirplayAvailable(availability === "available");
+    };
+    const handleAirPlayWireless = () => {
+      if (video.webkitCurrentPlaybackTargetIsWireless) {
+        setCastServiceType("AirPlay");
+        setCastStatus("connected");
+        setCastErrorMsg("");
+        setCurrentCastDevice("AirPlay Display");
+      } else if (castServiceType === "AirPlay") {
+        setCastStatus("idle");
+        setCurrentCastDevice("");
+      }
+    };
+    video.addEventListener("webkitplaybacktargetavailabilitychanged", handleAirPlayAvail);
+    video.addEventListener("webkitcurrentplaybacktargetiswirelesschanged", handleAirPlayWireless);
+    cleanups.push(() => {
+      video.removeEventListener("webkitplaybacktargetavailabilitychanged", handleAirPlayAvail);
+      video.removeEventListener("webkitcurrentplaybacktargetiswirelesschanged", handleAirPlayWireless);
+    });
+
+    return () => {
+      cleanups.forEach((fn) => fn());
+    };
+  }, [activeVideo, activeVideoIndex, mediaMountTick, castServiceType]);
 
   const handleGoogleCast = async () => {
     setCastServiceType("Chromecast");
-    setShowCastDashboard(true);
+    setCastErrorMsg("");
 
-    const video = videoRef.current;
-    if (!video) return;
+    const video = videoRef.current as
+      | (HTMLVideoElement & {
+          remote?: {
+            state: string;
+            prompt: () => Promise<void>;
+          };
+        })
+      | null;
+    const isCurrentPhoto = Boolean(activeVideo && isPhoto(activeVideo.file as unknown as File));
 
-    try {
-      if (video.remote) {
+    if (!isCurrentPhoto && video?.remote && typeof video.remote.prompt === "function") {
+      try {
         setCastStatus("connecting");
         await video.remote.prompt();
+        if (video.remote.state === "connected") {
+          setCastStatus("connected");
+          setCurrentCastDevice("Cast Display");
+        } else {
+          setCastStatus("idle");
+        }
+        return;
+      } catch (err: any) {
+        const name = err?.name || "";
+        if (name === "AbortError") {
+          setCastStatus("idle");
+          return;
+        }
+        setCastStatus("idle");
+        setCastErrorMsg(
+          name === "NotFoundError"
+            ? "No Chromecast or Cast devices were found for this video stream."
+            : "Direct video casting is not available in this window right now. You can still cast the whole tab or screen below.",
+        );
+        setShowCastDashboard(true);
+        return;
       }
-    } catch (err: any) {
-      console.warn(
-        "Native Chromecast prompt is restricted inside the current iframe sandbox context:",
-        err,
-      );
     }
+
+    setCastStatus("idle");
+    setCastErrorMsg(
+      isCurrentPhoto
+        ? "Direct video casting works with video files. To show photos and your full timeline on a TV, cast this tab or screen."
+        : "Your current browser or desktop app window does not expose a native Chromecast picker. Use browser tab casting or wireless display below.",
+    );
+    setShowCastDashboard(true);
   };
 
   const handleAppleAirPlay = async () => {
     setCastServiceType("AirPlay");
-    setShowCastDashboard(true);
+    setCastErrorMsg("");
 
-    const video = videoRef.current;
-    if (!video) return;
+    const video = videoRef.current as
+      | (HTMLVideoElement & {
+          webkitShowPlaybackTargetPicker?: () => void;
+        })
+      | null;
+    const isCurrentPhoto = Boolean(activeVideo && isPhoto(activeVideo.file as unknown as File));
 
-    try {
-      if ((video as any).webkitShowPlaybackTargetPicker) {
+    if (!isCurrentPhoto && video && typeof video.webkitShowPlaybackTargetPicker === "function") {
+      try {
         setCastStatus("connecting");
-        (video as any).webkitShowPlaybackTargetPicker();
-      } else if (video.remote) {
-        setCastStatus("connecting");
-        await video.remote.prompt();
+        video.webkitShowPlaybackTargetPicker();
+        return;
+      } catch {
+        setCastStatus("idle");
+        setCastErrorMsg("AirPlay picker could not open in this window.");
+        setShowCastDashboard(true);
+        return;
       }
-    } catch (err: any) {
-      console.warn(
-        "Native AirPlay target selector is restricted inside the current sandbox context:",
-        err,
-      );
     }
-  };
 
-  const handleSelectSimulatedDevice = (deviceName: string) => {
-    setCurrentCastDevice(deviceName);
-    setCastStatus("connecting");
-    setTimeout(() => {
-      setCastStatus("connected");
-    }, 1200);
+    setCastStatus("idle");
+    setCastErrorMsg(
+      isCurrentPhoto
+        ? "Direct AirPlay video streaming works on videos in Safari. To mirror photos and your timeline, use AirPlay Screen Mirroring on macOS or iOS."
+        : "Native AirPlay uses Apple's built-in picker in Safari on macOS and iOS (no extra licensing needed). On Chrome, Edge, or Windows, use Cast or Windows Wireless Display (Win + K).",
+    );
+    setShowCastDashboard(true);
   };
 
   const handleDisconnectCast = () => {
+    const video = videoRef.current as
+      | (HTMLVideoElement & {
+          remote?: {
+            state: string;
+            prompt: () => Promise<void>;
+          };
+        })
+      | null;
+    if (castServiceType === "Chromecast" && video?.remote?.state === "connected") {
+      video.remote.prompt().catch(() => {});
+    }
     setCastStatus("idle");
     setCurrentCastDevice("");
+    setCastErrorMsg("");
     setShowCastDashboard(false);
   };
 
@@ -15430,27 +15553,26 @@ export default function UnifiedPlayer({
             </div>
 
             <h4 className="text-white text-base sm:text-lg font-bold tracking-tight">
-              Active Casting Stream to Screen
+              Casting to External Screen
             </h4>
             <p className="text-zinc-400 text-xs sm:text-sm mt-1.5 max-w-sm">
-              Playing continuous vacation footage on{" "}
+              Streaming playback to{" "}
               <strong className="text-blue-300">
                 {currentCastDevice || "External Display"}
               </strong>
-              !
             </p>
             <div className="mt-4 flex flex-col items-center gap-2">
               <div className="flex items-center gap-2 bg-zinc-900 border border-zinc-800 px-3 py-1.5 rounded-lg text-[10px] sm:text-xs">
                 <span className="inline-block w-2 h-2 rounded-full bg-green-400 animate-pulse shrink-0" />
                 <span className="text-zinc-300 font-mono">
-                  Connected & Streaming Media Content
+                  Connected via {castServiceType || "Remote Playback"}
                 </span>
               </div>
               <button
                 onClick={handleDisconnectCast}
                 className="mt-3 text-red-400 hover:text-red-300 hover:underline font-medium text-xs pointer-events-auto cursor-pointer"
               >
-                Disconnect cast link
+                Disconnect cast
               </button>
             </div>
           </div>
@@ -15640,6 +15762,8 @@ export default function UnifiedPlayer({
                   }}
                   playsInline
                   preload="auto"
+                  disableRemotePlayback={false}
+                  {...({ "x-webkit-airplay": "allow" } as Record<string, string>)}
                   draggable={!hasAnyZoomModification}
                   onDragStart={(e) => {
                     if (!hasAnyZoomModification) handleVideoDragStart(e, activeVideo);
@@ -15682,6 +15806,8 @@ export default function UnifiedPlayer({
                   }}
                   playsInline
                   preload="auto"
+                  disableRemotePlayback={false}
+                  {...({ "x-webkit-airplay": "allow" } as Record<string, string>)}
                   draggable={!hasAnyZoomModification}
                   onDragStart={(e) => {
                     if (!hasAnyZoomModification) handleVideoDragStart(e, activeVideo);
@@ -17879,6 +18005,76 @@ export default function UnifiedPlayer({
                   <Minimize2 className="w-4 h-4" />
                 ) : (
                   <Maximize2 className="w-4 h-4" />
+                )}
+              </button>
+              {/* Cast (Chromecast / Remote Playback) Button */}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleGoogleCast();
+                }}
+                className={`relative p-2 rounded border transition-colors flex items-center justify-center cursor-pointer ${
+                  castStatus === "connected" && castServiceType === "Chromecast"
+                    ? "bg-blue-600/85 border-blue-400 text-white shadow-[0_0_12px_rgba(59,130,246,0.5)]"
+                    : castStatus === "connecting" && castServiceType === "Chromecast"
+                      ? "bg-blue-500/30 border-blue-400 text-blue-200"
+                      : "bg-black/75 hover:bg-black/90 text-white hover:text-blue-300 border-zinc-800"
+                }`}
+                title={
+                  castStatus === "connected" && castServiceType === "Chromecast"
+                    ? `Casting to ${currentCastDevice || "Cast Display"} (Click to manage)`
+                    : castDeviceAvailable
+                      ? "Cast to TV (Devices available)"
+                      : "Cast to TV / Chromecast"
+                }
+              >
+                <Cast
+                  className={`w-4 h-4 ${
+                    castStatus === "connecting" && castServiceType === "Chromecast"
+                      ? "animate-pulse"
+                      : ""
+                  }`}
+                />
+                {castDeviceAvailable === true && castStatus === "idle" && (
+                  <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                )}
+              </button>
+              {/* AirPlay Button (zero-licensing native WebKit AirPlay on Safari macOS/iOS) */}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleAppleAirPlay();
+                }}
+                className={`relative p-2 rounded border transition-colors flex items-center justify-center cursor-pointer ${
+                  castStatus === "connected" && castServiceType === "AirPlay"
+                    ? "bg-orange-500/85 border-orange-300 text-white shadow-[0_0_12px_rgba(249,115,22,0.5)]"
+                    : castStatus === "connecting" && castServiceType === "AirPlay"
+                      ? "bg-orange-500/30 border-orange-400 text-orange-200"
+                      : supportsNativeAirPlay
+                        ? "bg-black/75 hover:bg-black/90 text-white hover:text-orange-300 border-zinc-800"
+                        : "bg-black/75 hover:bg-black/90 text-zinc-300 hover:text-orange-300 border-zinc-800"
+                }`}
+                title={
+                  castStatus === "connected" && castServiceType === "AirPlay"
+                    ? `AirPlaying to ${currentCastDevice || "AirPlay Display"}`
+                    : supportsNativeAirPlay
+                      ? airplayAvailable
+                        ? "AirPlay to Apple TV / Mac (Devices available)"
+                        : "AirPlay to Apple TV / Mac"
+                      : "AirPlay (Built into Safari on macOS & iOS)"
+                }
+              >
+                <Airplay
+                  className={`w-4 h-4 ${
+                    castStatus === "connecting" && castServiceType === "AirPlay"
+                      ? "animate-pulse"
+                      : ""
+                  }`}
+                />
+                {airplayAvailable && castStatus === "idle" && (
+                  <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-emerald-400" />
                 )}
               </button>
               <button
@@ -20677,262 +20873,180 @@ export default function UnifiedPlayer({
         </div>
       </div>
 
-      {/* Premium Cast Dashboard Dialog */}
+      {/* Cast & AirPlay Panel */}
       {showCastDashboard && (
         <div
-          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/80 animate-fade-in"
+          className="fixed inset-0 z-[240] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
           onClick={() => setShowCastDashboard(false)}
         >
           <div
-            className="w-full max-w-lg bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
+            className="w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[88vh]"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Header */}
             <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800 bg-zinc-950">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2.5">
                 {castServiceType === "AirPlay" ? (
                   <Airplay className="w-5 h-5 text-orange-400" />
                 ) : (
                   <Cast className="w-5 h-5 text-blue-400" />
                 )}
-                <h3 className="text-white text-sm sm:text-base font-bold font-mono uppercase tracking-wide">
-                  {castServiceType === "AirPlay"
-                    ? "Cast/Airplay Streamer"
-                    : "Google Chromecast Streamer"}
+                <h3 className="text-white text-sm sm:text-base font-semibold tracking-tight">
+                  {castServiceType === "AirPlay" ? "AirPlay" : "Cast to TV"}
                 </h3>
               </div>
               <button
                 onClick={() => setShowCastDashboard(false)}
-                className="text-zinc-400 hover:text-white bg-zinc-900 hover:bg-zinc-800 p-1 rounded-full transition-colors cursor-pointer"
+                className="text-zinc-400 hover:text-white bg-zinc-900 hover:bg-zinc-800 p-1.5 rounded-full transition-colors cursor-pointer"
+                title="Close"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Modal Scrollable Contents */}
-            <div className="flex-1 overflow-y-auto p-5 space-y-5">
-              {/* Network Status Broadcast badge */}
-              <div className="flex items-center gap-3 px-3.5 py-2.5 bg-zinc-950 rounded-xl border border-zinc-805">
-                <div className="relative flex items-center justify-center">
-                  <span className="absolute w-3 h-3 bg-blue-500/30 rounded-full animate-ping" />
-                  <span className="w-2 h-2 bg-blue-400 rounded-full" />
-                </div>
-                <div className="text-[11px] sm:text-xs">
-                  <span className="text-zinc-300 font-medium">
-                    Wi-Fi Broadcast:{" "}
-                  </span>
-                  <span className="text-blue-300 font-mono font-medium">
-                    Vacation-Casting-SSID
-                  </span>
-                </div>
-              </div>
-
-              {/* Devices Scan Container */}
-              <div>
-                <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-zinc-500 font-semibold mb-2 font-mono">
-                  <span>Detected Cast Screen Targets</span>
-                  <span className="text-blue-400 animate-pulse text-[10px]">
-                    Scanning...
-                  </span>
-                </div>
-
-                {castStatus !== "idle" ? (
-                  <div className="space-y-2">
-                    <div className="bg-blue-600/10 border border-blue-500/30 rounded-xl p-3.5 flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        <Tv className="w-5 h-5 text-blue-400 shrink-0" />
-                        <div>
-                          <span className="text-xs sm:text-[13px] font-semibold block text-white">
-                            {currentCastDevice ||
-                              (castServiceType === "AirPlay"
-                                ? "AirPlay Target"
-                                : "Chromecast Target")}
-                          </span>
-                          <span className="text-[10px] text-blue-300 block font-mono mt-0.5">
-                            {castStatus === "connected"
-                              ? "● Active Connected Stream"
-                              : "○ Attempting Connection..."}
-                          </span>
-                        </div>
-                      </div>
-                      <span className="text-[10px] bg-blue-950 border border-blue-800 text-blue-300 px-2.5 py-0.5 rounded-full uppercase font-mono">
-                        {castServiceType}
+            {/* Body */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              {castStatus !== "idle" && (
+                <div className="bg-blue-600/10 border border-blue-500/30 rounded-xl p-3.5 flex items-center justify-between">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Tv className="w-5 h-5 text-blue-400 shrink-0" />
+                    <div className="min-w-0">
+                      <span className="text-sm font-semibold block text-white truncate">
+                        {currentCastDevice ||
+                          (castServiceType === "AirPlay"
+                            ? "AirPlay Display"
+                            : "Cast Display")}
+                      </span>
+                      <span className="text-[11px] text-blue-300 block font-mono mt-0.5">
+                        {castStatus === "connected"
+                          ? "Connected"
+                          : "Connecting..."}
                       </span>
                     </div>
                   </div>
-                ) : !showSimulatedDevices ? (
-                  <div className="bg-zinc-950/60 border border-zinc-850 rounded-xl p-5 text-center flex flex-col items-center gap-2">
-                    <Wifi className="w-6 h-6 text-zinc-500 animate-pulse" />
-                    <span className="text-xs text-zinc-300 font-semibold block">
-                      Scanning local network...
-                    </span>
-                    <p className="text-[10px] sm:text-xs text-zinc-500 leading-normal max-w-xs mx-auto">
-                      No active cast streams have been detected yet. Tap the{" "}
-                      <b>AirPlay</b> or <b>Chromecast</b> button to let your
-                      phone or browser connect with your flat screen, Apple TV,
-                      or Roku.
-                    </p>
-                  </div>
-                ) : null}
-
-                {showSimulatedDevices && (
-                  <div className="space-y-2 mt-2">
-                    {[
-                      {
-                        name: "Living Room TV",
-                        type: "Chromecast / AirPlay ready",
-                        location: "Living Room",
-                      },
-                      {
-                        name: "Kitchen Nest Hub Max",
-                        type: "Google Cast Display",
-                        location: "Kitchen",
-                      },
-                      {
-                        name: "Family Den Apple TV 4K",
-                        type: "AirPlay Receiver",
-                        location: "Den",
-                      },
-                      {
-                        name: "Master Room Chromecast",
-                        type: "Chromecast V3",
-                        location: "Bedroom",
-                      },
-                    ].map((device) => {
-                      const isSelected = currentCastDevice === device.name;
-                      return (
-                        <button
-                          key={device.name}
-                          onClick={() =>
-                            handleSelectSimulatedDevice(device.name)
-                          }
-                          className={`w-full flex items-center justify-between p-3 rounded-xl border transition-all text-left cursor-pointer ${
-                            isSelected
-                              ? "bg-blue-600/10 border-blue-500 text-white shadow-md"
-                              : "bg-zinc-950/60 hover:bg-zinc-950 border-zinc-850 hover:border-zinc-800 text-zinc-300"
-                          }`}
-                        >
-                          <div className="flex items-center gap-3">
-                            <Tv
-                              className={`w-5 h-5 shrink-0 ${isSelected ? "text-blue-400" : "text-zinc-500"}`}
-                            />
-                            <div>
-                              <span className="text-xs sm:text-[13px] font-semibold block">
-                                {device.name}
-                              </span>
-                              <span className="text-[10px] text-zinc-500 block font-mono mt-0.5">
-                                {device.type}
-                              </span>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-[10px] bg-zinc-900 border border-zinc-800 text-zinc-400 px-2 py-0.5 rounded-full uppercase font-mono">
-                              {device.location}
-                            </span>
-                            {isSelected && (
-                              <span className="w-2 h-2 rounded-full bg-green-400 animate-pulse shrink-0" />
-                            )}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                <div className="flex items-center justify-end mt-3 border-t border-zinc-850/40 pt-2.5">
-                  <label className="flex items-center gap-1.5 text-[10px] font-mono text-zinc-500 hover:text-zinc-300 cursor-pointer transition-colors">
-                    <input
-                      type="checkbox"
-                      checked={showSimulatedDevices}
-                      onChange={(e) =>
-                        setShowSimulatedDevices(e.target.checked)
-                      }
-                      className="accent-blue-500 rounded bg-zinc-950 border-zinc-800 w-3 h-3"
-                    />
-                    Show Simulated Demo Screens
-                  </label>
+                  <span className="text-[10px] bg-blue-950 border border-blue-800 text-blue-300 px-2.5 py-0.5 rounded-full uppercase font-mono shrink-0">
+                    {castServiceType || "Cast"}
+                  </span>
                 </div>
+              )}
+
+              {castErrorMsg && (
+                <div className="bg-zinc-950/90 border border-zinc-800 rounded-xl p-3.5 text-xs text-zinc-300 leading-relaxed">
+                  {castErrorMsg}
+                </div>
+              )}
+
+              {/* Direct Browser API Status & Triggers */}
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => void handleGoogleCast()}
+                  className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800/90 border border-zinc-800 text-left transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-3">
+                    <Cast className="w-4 h-4 text-blue-400 shrink-0" />
+                    <div>
+                      <div className="text-xs font-semibold text-white">
+                        Chromecast / Cast Video
+                      </div>
+                      <div className="text-[11px] text-zinc-400">
+                        {supportsRemoteCast
+                          ? castDeviceAvailable
+                            ? "Cast device detected on your network"
+                            : "Open browser Cast device picker"
+                          : "Not supported directly by this browser window"}
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      castDeviceAvailable
+                        ? "bg-emerald-400"
+                        : supportsRemoteCast
+                          ? "bg-blue-400"
+                          : "bg-zinc-600"
+                    }`}
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleAppleAirPlay()}
+                  className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800/90 border border-zinc-800 text-left transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-3">
+                    <Airplay className="w-4 h-4 text-orange-400 shrink-0" />
+                    <div>
+                      <div className="text-xs font-semibold text-white">
+                        Apple AirPlay
+                      </div>
+                      <div className="text-[11px] text-zinc-400">
+                        {supportsNativeAirPlay
+                          ? airplayAvailable
+                            ? "AirPlay receiver detected nearby"
+                            : "Open native Safari AirPlay picker"
+                          : "Available natively in Safari on macOS and iOS"}
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      airplayAvailable
+                        ? "bg-emerald-400"
+                        : supportsNativeAirPlay
+                          ? "bg-orange-400"
+                          : "bg-zinc-600"
+                    }`}
+                  />
+                </button>
               </div>
 
-              {/* Advanced Step-by-Step Chromecast & AirPlay Integration Tips */}
-              <div className="bg-zinc-950/80 rounded-xl border border-zinc-850 p-4 font-normal text-xs leading-relaxed text-zinc-400 space-y-2.5">
-                <span className="text-zinc-200 font-bold font-mono tracking-wide uppercase text-[10px] block border-b border-zinc-850 pb-1">
-                  💡 Casting Vacation Media Timeline Guide
-                </span>
-                <p>
-                  To broadcast your uninterrupted timeline loop of
-                  high-definition video clips and photos onto a physical
-                  television:
-                </p>
-                <div className="space-y-2 pl-1 select-text">
-                  <div className="flex items-start gap-2">
-                    <span className="text-blue-400 font-bold font-mono tracking-tight shrink-0">
-                      1.
-                    </span>
-                    <p>
-                      Select your preferred receiver display above (e.g.{" "}
-                      <b>Living Room TV</b>) to link the media timeline player
-                      overlay.
-                    </p>
-                  </div>
-                  <div className="flex items-start gap-2">
-                    <span className="text-blue-400 font-bold font-mono tracking-tight shrink-0">
-                      2.
-                    </span>
-                    <p>
-                      Click the <b>Fullscreen</b> button on the media viewport
-                      to scale the viewport to television ratios.
-                    </p>
-                  </div>
-                  <div className="flex items-start gap-2">
-                    <span className="text-blue-400 font-bold font-mono tracking-tight shrink-0">
-                      3.
-                    </span>
-                    <p className="leading-snug">
-                      Right click anywhere, or tap Chrome's{" "}
-                      <b>Menu (⋮) → Cast...</b> (or Safari's{" "}
-                      <b>AirPlay status bar icon</b>) to mirror the full tab
-                      loop directly to your flat screen TV for an everlasting
-                      slideshow!
-                    </p>
-                  </div>
+              {/* Practical Tips for Casting the Full Player / Timeline / Photos */}
+              <div className="bg-zinc-950/75 rounded-xl border border-zinc-800 p-3.5 text-xs text-zinc-400 space-y-2 leading-relaxed">
+                <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-300 font-semibold">
+                  Cast Full Player or Photos
                 </div>
+                <p>
+                  <strong className="text-zinc-200">Chrome or Edge:</strong> Open the browser menu (⋮), select <strong className="text-zinc-200">Cast...</strong>, and choose your TV to mirror the full timeline, overlays, and photos.
+                </p>
+                <p>
+                  <strong className="text-zinc-200">Windows desktop app:</strong> Press <strong className="text-zinc-200">Win + K</strong> to send the display wirelessly to any Miracast TV or receiver.
+                </p>
+                <p>
+                  <strong className="text-zinc-200">Safari (Mac / iPhone / iPad):</strong> Native AirPlay is built right in with no extra setup or licensing required.
+                </p>
               </div>
             </div>
 
-            {/* Modal Footer Controls */}
-            <div className="px-5 py-4 bg-zinc-950 border-t border-zinc-800 flex items-center justify-between">
-              <div>
-                {castStatus === "connected" ? (
-                  <span className="text-[11px] text-green-400 font-mono font-medium flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse" />
-                    Connected to {currentCastDevice}
-                  </span>
-                ) : castStatus === "connecting" ? (
-                  <span className="text-[11px] text-amber-400 font-mono font-medium flex items-center gap-1.5 animate-pulse">
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-bounce" />
-                    Linking screen receiver...
-                  </span>
-                ) : (
-                  <span className="text-[11px] text-zinc-500 font-mono font-medium">
-                    Ready to stream timeline
-                  </span>
-                )}
-              </div>
-              <div className="flex gap-2">
+            {/* Footer */}
+            <div className="px-5 py-3.5 bg-zinc-950 border-t border-zinc-800 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCastDashboard(false);
+                  void toggleFullscreen();
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-xs font-medium cursor-pointer transition-colors"
+              >
+                <Maximize className="w-3.5 h-3.5" />
+                <span>{isFullscreen || isFullWindow ? "Exit Fullscreen" : "Fullscreen"}</span>
+              </button>
+              <div className="flex items-center gap-2">
                 {castStatus !== "idle" && (
                   <button
+                    type="button"
                     onClick={handleDisconnectCast}
-                    className="px-3 py-1.5 rounded-full bg-red-950 text-red-400 border border-red-900/40 hover:bg-red-900 hover:text-white transition-all text-xs font-semibold cursor-pointer active:scale-95 text-center"
+                    className="px-3 py-1.5 rounded-lg bg-red-950 text-red-300 border border-red-900/50 hover:bg-red-900 hover:text-white transition-colors text-xs font-semibold cursor-pointer"
                   >
                     Disconnect
                   </button>
                 )}
                 <button
+                  type="button"
                   onClick={() => setShowCastDashboard(false)}
-                  className="px-4 py-1.5 rounded-full bg-zinc-800 hover:bg-zinc-700 text-white transition-all text-xs font-semibold cursor-pointer active:scale-95 text-center border border-zinc-700"
+                  className="px-3.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-white transition-colors text-xs font-semibold cursor-pointer border border-zinc-700"
                 >
-                  Close Controller
+                  Close
                 </button>
               </div>
             </div>

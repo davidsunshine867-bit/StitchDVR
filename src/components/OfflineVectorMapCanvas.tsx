@@ -96,6 +96,8 @@ interface OfflineVectorMapCanvasProps {
   hideBuiltinTooltip?: boolean;
   arcFrom?: GpsCoordinates | null;
   arcTo?: GpsCoordinates | null;
+  arcIsFlight?: boolean;
+  arcFlightDurationMs?: number;
   activePulseCoords?: GpsCoordinates | null;
 }
 
@@ -517,6 +519,8 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   hideBuiltinTooltip = false,
   arcFrom = null,
   arcTo = null,
+  arcIsFlight = false,
+  arcFlightDurationMs = 2600,
   activePulseCoords = null,
 }) => {
   const onHoverClusterRef = useRef(onHoverClusterChange);
@@ -527,6 +531,11 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   arcFromRef.current = arcFrom;
   const arcToRef = useRef(arcTo);
   arcToRef.current = arcTo;
+  const arcIsFlightRef = useRef(arcIsFlight);
+  arcIsFlightRef.current = arcIsFlight;
+  const arcFlightDurRef = useRef(arcFlightDurationMs);
+  arcFlightDurRef.current = arcFlightDurationMs;
+  const arcStartTimeRef = useRef<number>(0);
   const activePulseRef = useRef(activePulseCoords);
   activePulseRef.current = activePulseCoords;
   const onBoundsChangeRef = useRef(onBoundsChange);
@@ -1382,7 +1391,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
 
     screenClustersRef.current = screenClusters;
 
-    // 10f. Animated curved travel arc between previous and current screensaver memory
+    // 10f. Animated curved travel arc (with soaring airplane icon for flights!)
     if (arcFromRef.current && arcToRef.current) {
       const p1 = projectPoint(arcFromRef.current.lng, arcFromRef.current.lat, cam, w, h);
       const p2 = projectPoint(arcToRef.current.lng, arcToRef.current.lat, cam, w, h);
@@ -1394,7 +1403,9 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         ctx.beginPath();
         ctx.moveTo(p1.x, p1.y);
         ctx.quadraticCurveTo(mx, my, p2.x, p2.y);
-        ctx.strokeStyle = "rgba(56, 189, 248, 0.32)";
+        ctx.strokeStyle = arcIsFlightRef.current
+          ? "rgba(251, 191, 36, 0.28)"
+          : "rgba(56, 189, 248, 0.32)";
         ctx.lineWidth = 6;
         ctx.lineCap = "round";
         ctx.stroke();
@@ -1402,11 +1413,49 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         ctx.beginPath();
         ctx.moveTo(p1.x, p1.y);
         ctx.quadraticCurveTo(mx, my, p2.x, p2.y);
-        ctx.strokeStyle = "#7dd3fc";
+        ctx.strokeStyle = arcIsFlightRef.current ? "#fde68a" : "#7dd3fc";
         ctx.lineWidth = 2;
         ctx.setLineDash([8, 6]);
         ctx.stroke();
         ctx.setLineDash([]);
+
+        if (arcIsFlightRef.current) {
+          const elapsed = Math.max(0, performance.now() - arcStartTimeRef.current);
+          const rawT = Math.min(1, elapsed / Math.max(1000, arcFlightDurRef.current));
+          const t = rawT < 0.5 ? 2 * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 2) / 2;
+          const omt = 1 - t;
+          const px = omt * omt * p1.x + 2 * omt * t * mx + t * t * p2.x;
+          const py = omt * omt * p1.y + 2 * omt * t * my + t * t * p2.y;
+          const tx = 2 * omt * (mx - p1.x) + 2 * t * (p2.x - mx);
+          const ty = 2 * omt * (my - p1.y) + 2 * t * (p2.y - my);
+          const angle = Math.atan2(ty, tx);
+
+          ctx.translate(px, py);
+          ctx.rotate(angle);
+          ctx.shadowColor = "rgba(253, 224, 71, 0.8)";
+          ctx.shadowBlur = 10;
+          ctx.fillStyle = "#ffffff";
+          // Clean minimalist airplane silhouette pointing along +X
+          ctx.beginPath();
+          ctx.moveTo(11, 0);
+          ctx.lineTo(2, 2.2);
+          ctx.lineTo(-3, 9.5);
+          ctx.lineTo(-5.2, 9.5);
+          ctx.lineTo(-2.2, 2.2);
+          ctx.lineTo(-7.5, 2.0);
+          ctx.lineTo(-10, 4.8);
+          ctx.lineTo(-11.4, 4.8);
+          ctx.lineTo(-9.8, 0);
+          ctx.lineTo(-11.4, -4.8);
+          ctx.lineTo(-10, -4.8);
+          ctx.lineTo(-7.5, -2.0);
+          ctx.lineTo(-2.2, -2.2);
+          ctx.lineTo(-5.2, -9.5);
+          ctx.lineTo(-3, -9.5);
+          ctx.lineTo(2, -2.2);
+          ctx.closePath();
+          ctx.fill();
+        }
         ctx.restore();
       }
     }
@@ -1693,12 +1742,19 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     scheduleDraw();
   }, [scheduleDraw]);
 
+  // Reset flight clock when a new arc begins
+  useEffect(() => {
+    if (arcFrom && arcTo && arcIsFlight) {
+      arcStartTimeRef.current = performance.now();
+    }
+  }, [arcFrom, arcTo, arcIsFlight]);
+
   // Animate pulsing beacon smoothly while screensaver highlights a location
   useEffect(() => {
-    if (!activePulseCoords) return;
-    const id = window.setInterval(() => scheduleDrawRef.current(), 60);
+    if (!activePulseCoords && !(arcFrom && arcTo && arcIsFlight)) return;
+    const id = window.setInterval(() => scheduleDrawRef.current(), 50);
     return () => window.clearInterval(id);
-  }, [activePulseCoords]);
+  }, [activePulseCoords, arcFrom, arcTo, arcIsFlight]);
 
   useEffect(() => {
     return () => {
