@@ -9457,7 +9457,7 @@ export default function App() {
           null;
 
         if (!resolvedVideo) {
-          for (const cachedList of Object.values(albumVideosCacheRef.current) as VideoFile[][]) {
+          for (const cachedList of Object.values(albumVideosCacheRef.current) as unknown as VideoFile[][]) {
             const match = cachedList.find(
               (v) => normalizeContextPathKey(getVideoAbsoluteOrRelativePath(v)) === key,
             );
@@ -9505,7 +9505,7 @@ export default function App() {
           pushPool(albumVideosCacheRef.current[target.albumId]);
         }
         pushPool(videosRef.current);
-        for (const cachedList of Object.values(albumVideosCacheRef.current) as VideoFile[][]) {
+        for (const cachedList of Object.values(albumVideosCacheRef.current) as unknown as VideoFile[][]) {
           pushPool(cachedList);
         }
 
