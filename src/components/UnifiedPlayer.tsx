@@ -192,6 +192,12 @@ import {
   getRuntimeResourceSnapshot,
 } from "../utils";
 import {
+  FS_MOUSE_SETTINGS_EVENT,
+  FullscreenMouseBufferSettings,
+  FullscreenMouseBufferTracker,
+  getFullscreenMouseBufferSettings,
+} from "../fullscreenMouseSettings";
+import {
   resolveYouTubeStream,
   getCachedResolvedStream,
   prefetchYouTubeStream,
@@ -306,6 +312,12 @@ import {
 import { convertNativeFileSrc, isTauriDesktop, openInExplorer, remuxSteamDashSegment } from "../platformFs";
 import { showAppToast } from "../toastUtils";
 import { WindowsCastModal, CastDeviceInfo } from "./WindowsCastModal";
+import {
+  CAST_SESSION_EVENT,
+  clearSharedCastSession,
+  getSharedCastSession,
+  setSharedCastSession,
+} from "../castSessionState";
 import {
   RealFpsTelemetryHud,
   LiquidFlowProgressBar,
@@ -3067,7 +3079,17 @@ export default function UnifiedPlayer({
   const [supportsRemoteCast, setSupportsRemoteCast] = useState<boolean>(false);
   const [supportsNativeAirPlay, setSupportsNativeAirPlay] = useState<boolean>(false);
   const [showWindowsCastModal, setShowWindowsCastModal] = useState<boolean>(false);
-  const [activeWinCastDevice, setActiveWinCastDevice] = useState<CastDeviceInfo | null>(null);
+  const [activeWinCastDevice, setActiveWinCastDevice] = useState<CastDeviceInfo | null>(
+    () => getSharedCastSession().activeDevice as CastDeviceInfo | null,
+  );
+
+  useEffect(() => {
+    const syncCastSession = () => {
+      setActiveWinCastDevice(getSharedCastSession().activeDevice as CastDeviceInfo | null);
+    };
+    window.addEventListener(CAST_SESSION_EVENT, syncCastSession);
+    return () => window.removeEventListener(CAST_SESSION_EVENT, syncCastSession);
+  }, []);
 
   const [isInfoPanelOpen, setIsInfoPanelOpen] = useState(() => {
     const saved = safeSessionStorage.getItem("isInfoPanelOpen");
@@ -5508,6 +5530,24 @@ export default function UnifiedPlayer({
     );
   }, [isFullWindow]);
   const [isMouseMovingFullscreen, setIsMouseMovingFullscreen] = useState(true);
+  const isMouseMovingFullscreenRef = useRef<boolean>(true);
+  isMouseMovingFullscreenRef.current = isMouseMovingFullscreen;
+  const fsMouseSettingsRef = useRef<FullscreenMouseBufferSettings>(
+    getFullscreenMouseBufferSettings(),
+  );
+  const fsMouseTrackerRef = useRef<FullscreenMouseBufferTracker>(
+    new FullscreenMouseBufferTracker(),
+  );
+
+  useEffect(() => {
+    const syncFsMouseSettings = () => {
+      fsMouseSettingsRef.current = getFullscreenMouseBufferSettings();
+    };
+    window.addEventListener(FS_MOUSE_SETTINGS_EVENT, syncFsMouseSettings);
+    return () => {
+      window.removeEventListener(FS_MOUSE_SETTINGS_EVENT, syncFsMouseSettings);
+    };
+  }, []);
   const [isPointerOverVideoWindow, setIsPointerOverVideoWindow] = useState(false);
   const [isScrubBarPinned, setIsScrubBarPinned] = useState<boolean>(() => {
     return safeLocalStorage.getItem("stitch_dvr_scrub_bar_pinned") === "true";
@@ -9386,6 +9426,9 @@ export default function UnifiedPlayer({
       mouseMoveTimeoutRef.current = null;
     }
     if (isMobileView || isScrubBarPinned) return;
+    const hideDelayMs = isAnyFullscreenRef.current
+      ? Math.max(150, fsMouseSettingsRef.current.hideDurationMs)
+      : 2500;
     mouseMoveTimeoutRef.current = setTimeout(() => {
       if (
         scrubStateRef.current !== null ||
@@ -9397,8 +9440,9 @@ export default function UnifiedPlayer({
         triggerPlayerActivityRef.current();
         return;
       }
+      fsMouseTrackerRef.current.reset();
       setIsMouseMovingFullscreen(false);
-    }, 2500);
+    }, hideDelayMs);
   }, [isPlayerLocked, isMobileView, isScrubBarPinned]);
 
   useEffect(() => {
@@ -9494,7 +9538,6 @@ export default function UnifiedPlayer({
           return;
         }
         lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
-        transitionDiagRef.current.lastMouseMoveWallMs = performance.now();
 
         if (performance.now() < suppressNextActivityRevealUntilRef.current) {
           const origin = suppressMoveOriginRef.current;
@@ -9509,12 +9552,27 @@ export default function UnifiedPlayer({
           suppressNextActivityRevealUntilRef.current = 0;
           suppressMoveOriginRef.current = null;
         }
+
+        // In all full screen modes, apply the configurable pixel and time buffer
+        // for both hiding (ignoring vibration) and unhiding (requiring sustained movement)
+        if (isAnyFullscreenRef.current && !isMobileView && !isScrubBarPinned) {
+          const action = fsMouseTrackerRef.current.onPointerMove(
+            e.clientX,
+            e.clientY,
+            isMouseMovingFullscreenRef.current,
+            fsMouseSettingsRef.current,
+          );
+          if (action === "ignore") {
+            return;
+          }
+        }
+        transitionDiagRef.current.lastMouseMoveWallMs = performance.now();
       } else if (performance.now() < suppressNextActivityRevealUntilRef.current) {
         return;
       }
       registerPlayerActivity();
     },
-    [registerPlayerActivity],
+    [isMobileView, isScrubBarPinned, registerPlayerActivity],
   );
 
   const currentVideoIdRef = useRef<string | null>(null);
@@ -21113,7 +21171,19 @@ export default function UnifiedPlayer({
         isFullscreen={Boolean(isFullscreen || isFullWindow)}
         onToggleFullscreen={() => void toggleFullscreen()}
         activeDevice={activeWinCastDevice}
-        onActiveDeviceChange={(dev) => setActiveWinCastDevice(dev)}
+        onActiveDeviceChange={(dev, streamUrl, mode) => {
+          setActiveWinCastDevice(dev);
+          if (dev) {
+            setSharedCastSession({
+              activeDevice: dev,
+              mode: mode || getSharedCastSession().mode || "mirror",
+              streamUrl: streamUrl || getSharedCastSession().streamUrl,
+            });
+          } else {
+            clearSharedCastSession();
+          }
+        }}
+        defaultMode="mirror"
       />
 
       {/* Right-Click Context Menu on Footage Scrub (Portaled above all scrub bars & fullscreen layers) */}

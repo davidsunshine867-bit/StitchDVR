@@ -7652,7 +7652,11 @@ pub fn run() {
       casting::cast_open_miracast,
       casting::cast_list_monitors,
       casting::cast_open_tv_window,
-      casting::cast_open_in_browser
+      casting::cast_open_in_browser,
+      casting::cast_start_live_mirror,
+      casting::cast_stop_live_mirror,
+      casting::cast_send_live_mirror,
+      casting::cast_get_live_mirror_status
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {
