@@ -88,6 +88,7 @@ import {
 } from "../gpsUtils";
 import AiVisionSettingsModal from "./AiVisionSettingsModal";
 import { RifeExportPanel } from "./RifeExportModal";
+import { DecoderSwitchSettingsCard } from "./DecoderSwitchSettingsCard";
 import React, { useState, useEffect, useMemo, useRef, FormEvent } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -675,6 +676,13 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     tabLabel: "Codec & Audio Settings",
     title: "Hardware Acceleration (GPU) & Driver Optimization",
     keywords: "hardware acceleration hw gpu auto software fallback webgl 2d canvas rendering cpu decoding nvidia geforce rtx nvdec nvenc amd radeon vcn amf intel arc d3d11 webview2 fullscreen priority low latency",
+  },
+  {
+    id: "ac_decoder_switch",
+    tabId: "audio_codec",
+    tabLabel: "Codec & Audio Settings",
+    title: "GPU vs CPU Decoder Auto-Switch & Resource Monitor",
+    keywords: "gpu cpu decoder auto switch stutter llm rtx 3090 resource monitor comparison side by side override top bar buttons threshold cooldown hysteresis benchmark ab test",
   },
   {
     id: "ac_liquidflow",
@@ -8504,6 +8512,11 @@ export default function SettingsManager({
                   </div>
                 </div>
               </div>
+            </SearchableSettingCard>
+
+            {/* GPU vs CPU Decoder Auto-Switch & Resource Monitor Controls */}
+            <SearchableSettingCard sectionId="ac_decoder_switch" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ac_decoder_switch")} onOpenTab={handleSelectSettingsTab}>
+              <DecoderSwitchSettingsCard />
             </SearchableSettingCard>
 
             {/* LiquidFlow Motion Engine & Telemetry Controls */}
