@@ -642,7 +642,7 @@ export function startBackgroundLibraryWorker(hooks: BackgroundLibraryWorkerHooks
           activeAlbumId: null,
           activeAlbumName: null,
           lastMessage: didWorkThisPass
-            ? "Cycle complete — standing by while idle"
+            ? "Cycle complete, standing by while idle"
             : `All ${cachedCount} cached album${cachedCount === 1 ? "" : "s"} ready`,
         });
 

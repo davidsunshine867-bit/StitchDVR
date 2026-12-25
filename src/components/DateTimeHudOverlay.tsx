@@ -2302,11 +2302,11 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                       onChange={(e) => setDurationFormat(e.target.value as DurationClockFormat)}
                       className="w-full bg-zinc-900 border border-zinc-700/80 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 font-mono focus:outline-none focus:border-cyan-400 cursor-pointer"
                     >
-                      <option value="words">Words — 1m 32s / 5m 50s</option>
-                      <option value="colon">Clock — 01:32 / 05:50</option>
-                      <option value="words-pct">With Percent — 1m 32s / 5m 50s (26%)</option>
-                      <option value="remaining">With Remaining — 1m 32s / 5m 50s (-4m 18s)</option>
-                      <option value="elapsed-only">Elapsed Only — 1m 32s</option>
+                      <option value="words">Words: 1m 32s / 5m 50s</option>
+                      <option value="colon">Clock: 01:32 / 05:50</option>
+                      <option value="words-pct">With Percent: 1m 32s / 5m 50s (26%)</option>
+                      <option value="remaining">With Remaining: 1m 32s / 5m 50s (-4m 18s)</option>
+                      <option value="elapsed-only">Elapsed Only: 1m 32s</option>
                     </select>
 
                     {showViewDuration && (
@@ -2651,7 +2651,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                         ? "scale-125 ring-2 ring-amber-400 border-white bg-amber-500 text-black font-extrabold"
                         : "bg-zinc-800 border-zinc-600 text-amber-300 hover:scale-110 hover:border-amber-400"
                     }`}
-                    title="Selection Color (S in Circle - Custom Color Picker)"
+                    title="Selection Color (S in Circle, Custom Color Picker)"
                   >
                     S
                   </button>

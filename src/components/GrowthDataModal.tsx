@@ -672,7 +672,7 @@ export const GrowthDataModal: React.FC<GrowthDataModalProps> = ({
                             {formatWeight(pt.weightKg, weightUnit)}
                           </td>
                           <td className="py-2 px-3 text-zinc-400 font-sans truncate max-w-[150px]">
-                            {pt.notes || "—"}
+                            {pt.notes || "N/A"}
                           </td>
                           <td className="py-2 px-3 text-right">
                             <button

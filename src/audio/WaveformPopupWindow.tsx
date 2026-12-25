@@ -684,7 +684,7 @@ export const WaveformPopupWindow: React.FC<WaveformPopupWindowProps> = ({
               onHide();
             }}
             className="p-1 rounded text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors cursor-pointer"
-            title="Hide Waveform (keeps EQ/3D/8D active — restore via the button beside Age Clock)"
+            title="Hide Waveform (keeps EQ/3D/8D active, restore via the button beside Age Clock)"
           >
             <X className="w-3.5 h-3.5" />
           </button>

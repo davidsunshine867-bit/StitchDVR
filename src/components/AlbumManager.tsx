@@ -8,7 +8,7 @@ import {
   FolderHeart, ListFilter, Sparkles, FolderPlus, HardDrive, RefreshCw, FolderCog, Loader2,
   ArrowUp, ArrowDown, Flag as FlagIcon,
   LayoutGrid, List, Grid, Search, Sliders, GripVertical, ChevronDown, Image as ImageIcon,
-  Dices, ArrowUpDown, Eye, Film, Youtube, Link2, Pause, Database
+  Dices, ArrowUpDown, Eye, Film, Youtube, Link2, Pause, Database, MapPin
 } from 'lucide-react';
 import { VideoFile, Album, AlbumScanStats, Flag, AlbumGroup, isYouTubeAlbum, YouTubeAlbum, YouTubeVideoItem, YouTubeWatchFilter } from '../types';
 import { isPhoto, isSteamDashFragmentName, createPlayableMediaUrl, doesMediaMatchAlbumEntry, formatBytes, formatDuration, safeLocalStorage, safePrompt, safeConfirm, safeAlert, getMobileFiles, saveMobileFiles, getMediaRotations, setMediaRotation, ThumbnailPrioritization, generateConfigExportFilename, exportMediaDatabaseLines, importMediaDatabaseEntry, generateThumb, isThumbDecoderBusy } from '../utils';
@@ -79,6 +79,7 @@ interface AlbumManagerProps {
   isActive?: boolean;
   activeAlbumId?: string | null;
   onPlayYouTubeNow?: (video: VideoFile) => void;
+  onOpenMapFilterForAlbum?: (album: Album) => void;
 }
 
 interface SwipeableMobileAlbumProps {
@@ -251,6 +252,7 @@ export default function AlbumManager({
   isActive: isViewActive = true,
   activeAlbumId = null,
   onPlayYouTubeNow,
+  onOpenMapFilterForAlbum,
 }: AlbumManagerProps) {
   const { displayVersion: appDisplayVersion } = useAppVersion();
   const { openContextMenu } = useContextMenu();
@@ -4273,22 +4275,22 @@ export default function AlbumManager({
 
                       {/* Date Created */}
                       <td className="py-2 px-3 text-zinc-400 font-mono text-[11px] whitespace-nowrap">
-                        {album.createdAt ? new Date(album.createdAt).toLocaleDateString() : '—'}
+                        {album.createdAt ? new Date(album.createdAt).toLocaleDateString() : 'N/A'}
                       </td>
 
                       {/* Last Modified */}
                       <td className="py-2 px-3 text-zinc-400 font-mono text-[11px] whitespace-nowrap">
-                        {album.lastModified ? new Date(album.lastModified).toLocaleDateString() : '—'}
+                        {album.lastModified ? new Date(album.lastModified).toLocaleDateString() : 'N/A'}
                       </td>
 
                       {/* Earliest Media */}
                       <td className="py-2 px-3 text-zinc-400 font-mono text-[11px] whitespace-nowrap">
-                        {metrics.earliest ? new Date(metrics.earliest).toLocaleDateString() : '—'}
+                        {metrics.earliest ? new Date(metrics.earliest).toLocaleDateString() : 'N/A'}
                       </td>
 
                       {/* Latest Media */}
                       <td className="py-2 px-3 text-zinc-400 font-mono text-[11px] whitespace-nowrap">
-                        {metrics.latest ? new Date(metrics.latest).toLocaleDateString() : '—'}
+                        {metrics.latest ? new Date(metrics.latest).toLocaleDateString() : 'N/A'}
                       </td>
 
                       {/* Size (falls back to persisted scanStats when unloaded) */}
@@ -4953,7 +4955,7 @@ export default function AlbumManager({
                                   }}
                                   className="text-left text-zinc-500 hover:text-blue-300 italic block px-2.5 py-1.5 rounded-xl bg-zinc-950/50 hover:bg-zinc-950/80 border border-zinc-850 hover:border-blue-500/40 transition-colors cursor-pointer leading-tight"
                                 >
-                                  No folders linked — click to open Graphical Folder Selector.
+                                  No folders linked, click to open Graphical Folder Selector
                                 </button>
                               ) : (
                                 <div className="font-mono text-zinc-350 bg-zinc-950/75 rounded-xl border border-zinc-850 hover:border-blue-500/50 transition-colors w-full overflow-hidden">
@@ -4970,6 +4972,19 @@ export default function AlbumManager({
                                     }}
                                   />
                                 </div>
+                              )}
+                              {!isYouTubeAlbum(album) && album.isMapCollection && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenMapFilterForAlbum?.(album)}
+                                  className="text-left text-emerald-300 hover:text-emerald-200 px-2.5 py-1.5 rounded-xl bg-emerald-950/40 hover:bg-emerald-950/70 border border-emerald-700/50 hover:border-emerald-400/70 transition-colors cursor-pointer leading-tight flex items-center gap-1.5"
+                                  title="Open World Map zoomed to this album's saved filter boundary so you can view or adjust it"
+                                >
+                                  <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                  <span className="truncate font-medium">
+                                    {(album.mapFilter?.itemCount ?? album.scanStats?.totalFiles ?? sortedVids.length).toLocaleString()} From Map View Filter, Click to Open
+                                  </span>
+                                </button>
                               )}
                             </div>
                           )}
@@ -5006,7 +5021,7 @@ export default function AlbumManager({
                             return (
                               <div className="flex items-center gap-x-2 whitespace-nowrap overflow-x-auto no-scrollbar min-w-0 w-full leading-tight">
                                 <span className="text-zinc-300 font-medium shrink-0">
-                                  {displayDuration > 0 ? formatDuration(displayDuration) : '—'}
+                                  {displayDuration > 0 ? formatDuration(displayDuration) : 'N/A'}
                                 </span>
                                 <span className="text-zinc-600 shrink-0">•</span>
                                 <span className="text-zinc-300 font-medium shrink-0">
@@ -5271,7 +5286,7 @@ export default function AlbumManager({
                               }}
                               style={barHeightStyle}
                               className={`relative ${isResizingThisBar || hasCustomHeight ? 'shrink-0' : 'flex-grow'} bg-zinc-950 border border-zinc-800 rounded-xl flex items-stretch overflow-hidden group select-none cursor-pointer hover:border-zinc-750 transition-colors shadow-inner`}
-                              title="Saved album preview thumbnails — click to open album and build scrub index"
+                              title="Saved album preview thumbnails, click to open album and build scrub index"
                             >
                               {resizeGripElement}
                               <div className="absolute inset-0 flex items-stretch divide-x divide-zinc-900/60 pointer-events-none">
@@ -5321,7 +5336,7 @@ export default function AlbumManager({
                                 : albumScrubMaxStops === 0
                                 ? `Increase Album Scrub Chronological Stops in Settings (default: ${DEFAULT_ALBUM_SCRUB_MAX_STOPS}) to show scrub stops on album cards.`
                                 : album.scanStats && (album.scanStats.totalFiles || 0) > 0
-                                ? `${album.scanStats.totalFiles!.toLocaleString()} files indexed — waiting for idle slot to build scrub bar & thumbnails.`
+                                ? `${album.scanStats.totalFiles!.toLocaleString()} files indexed, waiting for idle slot to build scrub bar & thumbnails.`
                                 : "Hover this area for 5s or remain idle to scan and cache permanent scrub bar previews."}
                             </p>
                           </div>
@@ -5835,7 +5850,7 @@ export default function AlbumManager({
                   <div className="bg-blue-600/10 border border-blue-500/20 rounded-xl p-3.5 space-y-1 shrink-0">
                     <h4 className="text-xs font-bold text-blue-400 uppercase tracking-wider font-mono">Linked Folder &amp; Media File Destinations</h4>
                     <p className="text-[11px] text-zinc-300 leading-normal">
-                      All videos and photos inside any listed folder path—as well as any individual photo or video file paths—will be actively scanned and matched chronologically. Enter absolute paths (e.g. <code>D:/CameraRoll/2026</code> or <code>D:/CameraRoll/clip.mp4</code>), one per line below.
+                      All videos and photos inside any listed folder path, as well as any individual photo or video file paths, will be actively scanned and matched chronologically. Enter absolute paths (e.g. <code>D:/CameraRoll/2026</code> or <code>D:/CameraRoll/clip.mp4</code>), one per line below.
                     </p>
                   </div>
 
@@ -6145,7 +6160,7 @@ export default function AlbumManager({
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-white">
-                    Album Thumbnail Selection — {candidatePickerState.album.name}
+                    Album Thumbnail Selection: {candidatePickerState.album.name}
                   </h3>
                   <p className="text-xs text-zinc-400 font-normal">
                     Click any thumbnail below to set it as the cover image, or roll 20 new random samples.

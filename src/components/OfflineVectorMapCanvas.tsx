@@ -8,8 +8,9 @@ import {
   subscribeOfflineMapBundle,
 } from "../map/offlineMapData";
 import { GpsCoordinates } from "../gpsUtils";
+import { getDecodedMapImage } from "./mapThumbnailHelper";
 
-export type OfflineMapTheme = "dark" | "atlas" | "blueprint";
+export type OfflineMapTheme = "dark" | "atlas" | "blueprint" | "real";
 
 export interface OfflineMapPinCluster {
   key: string;
@@ -26,6 +27,7 @@ export interface OfflineMapCameraTarget {
   coords: GpsCoordinates;
   zoom?: number;
   seq: number;
+  durationMs?: number;
 }
 
 export interface OfflineMapFitTarget {
@@ -56,6 +58,17 @@ export interface OfflineMapCameraSnapshot {
 
 export type OfflineMapInteractionMode = "pan" | "box-zoom" | "polygon";
 
+export interface OfflineMapHoverPayload {
+  members: OfflineMapPinCluster[];
+  itemCount: number;
+  primaryLabel: string;
+  primarySubLabel: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 interface OfflineVectorMapCanvasProps {
   theme: OfflineMapTheme;
   layerOptions: OfflineMapLayerOptions;
@@ -75,6 +88,15 @@ interface OfflineVectorMapCanvasProps {
   onPolygonChange?: (pts: GpsCoordinates[]) => void;
   isPolygonClosed?: boolean;
   onPolygonClosedChange?: (closed: boolean) => void;
+  pinDisplayMode?: "pins" | "thumbnails";
+  animateThumbnails?: boolean;
+  thumbTick?: number;
+  getClusterThumbUrl?: (cluster: OfflineMapPinCluster, shuffleIdx: number) => string | null;
+  onHoverClusterChange?: (payload: OfflineMapHoverPayload | null) => void;
+  hideBuiltinTooltip?: boolean;
+  arcFrom?: GpsCoordinates | null;
+  arcTo?: GpsCoordinates | null;
+  activePulseCoords?: GpsCoordinates | null;
 }
 
 interface ThemePalette {
@@ -249,7 +271,99 @@ const THEMES: Record<OfflineMapTheme, ThemePalette> = {
     uiBorder: "rgba(56, 189, 248, 0.45)",
     uiText: "#e0f2fe",
   },
+  real: {
+    ocean: "#092748",
+    oceanGrid: "rgba(186, 230, 253, 0.08)",
+    landBase: "#3f6340",
+    landTints: [
+      "#416640",
+      "#4c6f46",
+      "#597a4b",
+      "#3a5f3c",
+      "#6b7f52",
+      "#486b42",
+      "#537349",
+      "#3d6241",
+      "#5c784d",
+    ],
+    coastline: "rgba(255, 255, 255, 0.35)",
+    countryBorder: "rgba(255, 255, 255, 0.32)",
+    stateBorder: "rgba(255, 255, 255, 0.18)",
+    urbanFill: "rgba(180, 174, 158, 0.42)",
+    urbanStroke: "rgba(220, 214, 198, 0.28)",
+    lakeFill: "#0e436f",
+    lakeStroke: "rgba(110, 185, 224, 0.45)",
+    riverStroke: "rgba(56, 162, 214, 0.62)",
+    roadMajor: "rgba(251, 191, 36, 0.9)",
+    roadMajorCasing: "rgba(15, 23, 42, 0.6)",
+    roadSecondary: "rgba(245, 158, 11, 0.72)",
+    roadBeltway: "rgba(253, 224, 71, 0.85)",
+    roadLocal: "rgba(226, 232, 240, 0.38)",
+    roadFerry: "rgba(125, 211, 252, 0.55)",
+    countryLabel: "rgba(255, 255, 255, 0.86)",
+    countryHalo: "rgba(10, 20, 30, 0.85)",
+    oceanLabel: "rgba(186, 230, 253, 0.46)",
+    cityLabel: "#f8fafc",
+    cityCapLabel: "#ffffff",
+    cityHalo: "rgba(5, 14, 24, 0.9)",
+    cityDot: "#e2e8f0",
+    cityCapDot: "#fde047",
+    airportColor: "#bae6fd",
+    roadShieldBg: "rgba(15, 23, 42, 0.88)",
+    roadShieldBorder: "#f59e0b",
+    roadShieldText: "#fef3c7",
+    uiBg: "rgba(10, 18, 30, 0.88)",
+    uiBorder: "rgba(100, 116, 139, 0.55)",
+    uiText: "#f1f5f9",
+  },
 };
+
+// Bounded LRU cache for optional online Esri World Imagery satellite tiles (Real World theme)
+const MAX_SAT_TILES = 160;
+const satTileCache = new Map<string, { img: HTMLImageElement; status: "loading" | "ok" | "err" }>();
+function getSatelliteTile(z: number, x: number, y: number, onLoaded: () => void): HTMLImageElement | null {
+  const maxIdx = Math.pow(2, z);
+  if (y < 0 || y >= maxIdx) return null;
+  const wx = ((x % maxIdx) + maxIdx) % maxIdx;
+  const key = `${z}/${y}/${wx}`;
+  const existing = satTileCache.get(key);
+  if (existing) {
+    satTileCache.delete(key);
+    satTileCache.set(key, existing);
+    return existing.status === "ok" ? existing.img : null;
+  }
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  img.decoding = "async";
+  const rec: { img: HTMLImageElement; status: "loading" | "ok" | "err" } = { img, status: "loading" };
+  satTileCache.set(key, rec);
+  if (satTileCache.size > MAX_SAT_TILES) {
+    const oldest = satTileCache.keys().next().value;
+    if (oldest !== undefined) satTileCache.delete(oldest);
+  }
+  img.onload = () => {
+    rec.status = "ok";
+    onLoaded();
+  };
+  img.onerror = () => {
+    rec.status = "err";
+  };
+  img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${wx}`;
+  return null;
+}
+
+function getRealWorldBiomeColor(minLat: number, maxLat: number, minLng: number, maxLng: number, subtype: number): string {
+  const lat = (minLat + maxLat) * 0.5;
+  const lng = (minLng + maxLng) * 0.5;
+  const absLat = Math.abs(lat);
+  if (absLat > 70 || lat < -62) return "#e2ebf3";
+  if ((lat > 14 && lat < 33 && lng > -16 && lng < 56) || (lat < -18 && lat > -32 && lng > 114 && lng < 142)) {
+    return subtype % 2 === 0 ? "#c3a978" : "#b89c6a";
+  }
+  if (absLat < 16) return subtype % 2 === 0 ? "#2e5f36" : "#35683b";
+  if (absLat < 52) return subtype % 3 === 0 ? "#4c7246" : subtype % 3 === 1 ? "#587d4c" : "#446841";
+  return "#6e8670";
+}
 
 const MAX_LAT = 85.05112878;
 const MIN_ZOOM = 1.15;
@@ -362,6 +476,7 @@ interface ScreenCluster {
   primaryLabel: string;
   primarySubLabel: string;
   members: OfflineMapPinCluster[];
+  thumbRect?: { x: number; y: number; w: number; h: number };
 }
 
 interface Box2D {
@@ -394,7 +509,26 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   onPolygonChange,
   isPolygonClosed = false,
   onPolygonClosedChange,
+  pinDisplayMode = "pins",
+  animateThumbnails = false,
+  thumbTick = 0,
+  getClusterThumbUrl,
+  onHoverClusterChange,
+  hideBuiltinTooltip = false,
+  arcFrom = null,
+  arcTo = null,
+  activePulseCoords = null,
 }) => {
+  const onHoverClusterRef = useRef(onHoverClusterChange);
+  onHoverClusterRef.current = onHoverClusterChange;
+  const getThumbUrlRef = useRef(getClusterThumbUrl);
+  getThumbUrlRef.current = getClusterThumbUrl;
+  const arcFromRef = useRef(arcFrom);
+  arcFromRef.current = arcFrom;
+  const arcToRef = useRef(arcTo);
+  arcToRef.current = arcTo;
+  const activePulseRef = useRef(activePulseCoords);
+  activePulseRef.current = activePulseCoords;
   const onBoundsChangeRef = useRef(onBoundsChange);
   onBoundsChangeRef.current = onBoundsChange;
   const onCameraChangeRef = useRef(onCameraChange);
@@ -747,9 +881,44 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       ctx.restore();
     };
 
-    // 1. Ocean background
-    ctx.fillStyle = palette.ocean;
+    // 1. Ocean background (bathymetric gradient in Real World theme)
+    if (theme === "real") {
+      const oGrad = ctx.createLinearGradient(0, 0, 0, h);
+      oGrad.addColorStop(0, "#1c436b");
+      oGrad.addColorStop(0.25, "#0d2f56");
+      oGrad.addColorStop(0.5, "#072244");
+      oGrad.addColorStop(0.75, "#0d2f56");
+      oGrad.addColorStop(1, "#1c436b");
+      ctx.fillStyle = oGrad;
+    } else {
+      ctx.fillStyle = palette.ocean;
+    }
     ctx.fillRect(0, 0, w, h);
+
+    // 1b. Optional Real World satellite tile layer (automatically falls back to offline biomes when offline!)
+    let drewAnySatTile = false;
+    if (theme === "real") {
+      const tz = Math.max(1, Math.min(18, Math.round(cam.zoom)));
+      const numTiles = Math.pow(2, tz);
+      const tilePx = worldPx / numTiles;
+      const startTx = Math.floor(viewLeftMx * numTiles);
+      const endTx = Math.floor(viewRightMx * numTiles);
+      const startTy = Math.max(0, Math.floor(viewTopMy * numTiles));
+      const endTy = Math.min(numTiles - 1, Math.floor(viewBotMy * numTiles));
+      if ((endTx - startTx + 1) * (endTy - startTy + 1) <= 64) {
+        for (let ty = startTy; ty <= endTy; ty++) {
+          for (let tx = startTx; tx <= endTx; tx++) {
+            const tileImg = getSatelliteTile(tz, tx, ty, () => scheduleDrawRef.current());
+            if (tileImg) {
+              const dx = w / 2 + (tx / numTiles - cam.mx) * worldPx;
+              const dy = h / 2 + (ty / numTiles - cam.my) * worldPx;
+              ctx.drawImage(tileImg, dx - 0.5, dy - 0.5, tilePx + 1, tilePx + 1);
+              drewAnySatTile = true;
+            }
+          }
+        }
+      }
+    }
 
     // 2. Graticule / Coordinate reference grid (subtle diagrammatic backdrop)
     if (layerOptions.showGrid) {
@@ -788,17 +957,78 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     const lakesLayer = useDetail ? bundle.lakes10m : bundle.lakes50m || bundle.lakes10m;
     const riversLayer = useDetail ? bundle.rivers10m : bundle.rivers50m || bundle.rivers10m;
 
-    // 3. Countries land fill + coastline/borders
-    drawPolygons(
-      countriesLayer,
-      (_rank, subtype) => {
-        const idx = subtype > 0 ? (subtype - 1) % palette.landTints.length : 0;
-        return palette.landTints[idx] || palette.landBase;
-      },
-      palette.countryBorder,
-      cam.zoom >= 6 ? 1.15 : 0.85,
-      0,
-    );
+    // 3. Countries land fill + coastline/borders (translucent borders over satellite tiles in Real World mode)
+    if (theme === "real" && drewAnySatTile) {
+      drawPolygons(
+        countriesLayer,
+        () => null,
+        "rgba(255, 255, 255, 0.28)",
+        cam.zoom >= 6 ? 1.05 : 0.75,
+        0,
+      );
+    } else if (theme === "real") {
+      // Continental shelf coastal halo for rich offline ocean depth
+      drawPolygons(
+        countriesLayer,
+        () => null,
+        "rgba(45, 165, 196, 0.28)",
+        cam.zoom >= 5 ? 8 : 5,
+        0,
+      );
+      if (countriesLayer) {
+        const invS = countriesLayer.invScale;
+        const features = countriesLayer.features;
+        const halfW = w / 2;
+        const halfH = h / 2;
+        const minStepPx = cam.zoom < 5 ? 0.6 : 0.45;
+        for (let wrIdx = 0; wrIdx < wraps.length; wrIdx++) {
+          const wrapOff = wraps[wrIdx];
+          for (let fi = 0; fi < features.length; fi++) {
+            const ft = features[fi];
+            if (!isBboxVisible(ft.minLng, ft.minLat, ft.maxLng, ft.maxLat, wrapOff)) continue;
+            ctx.beginPath();
+            for (let pi = 0; pi < ft.parts.length; pi++) {
+              const pts = ft.parts[pi];
+              if (pts.length < 6) continue;
+              let lastX = -1e9;
+              let lastY = -1e9;
+              for (let k = 0; k < pts.length; k += 2) {
+                const lng = pts[k] * invS;
+                const lat = pts[k + 1] * invS;
+                const sx = halfW + (lngToMercX(lng) + wrapOff - cam.mx) * worldPx;
+                const sy = halfH + (latToMercY(lat) - cam.my) * worldPx;
+                if (k === 0) {
+                  ctx.moveTo(sx, sy);
+                  lastX = sx;
+                  lastY = sy;
+                } else if (k + 2 >= pts.length || Math.abs(sx - lastX) >= minStepPx || Math.abs(sy - lastY) >= minStepPx) {
+                  ctx.lineTo(sx, sy);
+                  lastX = sx;
+                  lastY = sy;
+                }
+              }
+              ctx.closePath();
+            }
+            ctx.fillStyle = getRealWorldBiomeColor(ft.minLat, ft.maxLat, ft.minLng, ft.maxLng, ft.subtype);
+            ctx.fill("evenodd");
+            ctx.strokeStyle = palette.countryBorder;
+            ctx.lineWidth = cam.zoom >= 6 ? 1.1 : 0.8;
+            ctx.stroke();
+          }
+        }
+      }
+    } else {
+      drawPolygons(
+        countriesLayer,
+        (_rank, subtype) => {
+          const idx = subtype > 0 ? (subtype - 1) % palette.landTints.length : 0;
+          return palette.landTints[idx] || palette.landBase;
+        },
+        palette.countryBorder,
+        cam.zoom >= 6 ? 1.15 : 0.85,
+        0,
+      );
+    }
 
     // 4. Urban areas (city metropolitan footprints at zoom >= 5.2)
     if (layerOptions.showUrban && bundle.urban10m && cam.zoom >= 5.2) {
@@ -1152,12 +1382,153 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
 
     screenClustersRef.current = screenClusters;
 
-    let foundSelectedPos: { x: number; y: number } | null = null;
+    // 10f. Animated curved travel arc between previous and current screensaver memory
+    if (arcFromRef.current && arcToRef.current) {
+      const p1 = projectPoint(arcFromRef.current.lng, arcFromRef.current.lat, cam, w, h);
+      const p2 = projectPoint(arcToRef.current.lng, arcToRef.current.lat, cam, w, h);
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      if (dist > 8 && dist < w * 2.5) {
+        const mx = (p1.x + p2.x) * 0.5;
+        const my = (p1.y + p2.y) * 0.5 - Math.min(180, dist * 0.28);
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.quadraticCurveTo(mx, my, p2.x, p2.y);
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.32)";
+        ctx.lineWidth = 6;
+        ctx.lineCap = "round";
+        ctx.stroke();
 
-    for (const sc of screenClusters) {
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.quadraticCurveTo(mx, my, p2.x, p2.y);
+        ctx.strokeStyle = "#7dd3fc";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([8, 6]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+    }
+
+    // 11. Draw pins OR framed thumbnail cards
+    let foundSelectedPos: { x: number; y: number } | null = null;
+    const placedThumbBoxes: Box2D[] = [];
+    const maxThumbCards = 65;
+    let drawnThumbCount = 0;
+
+    // In thumbnails mode draw high-count/selected items last so they render on top cleanly
+    for (let idx = 0; idx < screenClusters.length; idx++) {
+      const sc = screenClusters[idx];
       const isSelected = sc.key === selectedClusterKey || (selectedClusterKey !== null && sc.members.some((m) => m.key === selectedClusterKey));
       if (isSelected) {
         foundSelectedPos = { x: sc.x, y: sc.y };
+      }
+      sc.thumbRect = undefined;
+
+      const accent = sc.hasReal ? "#10b981" : "#f59e0b";
+
+      if (pinDisplayMode === "thumbnails") {
+        const cardW = isSelected ? 78 : sc.itemCount > 10 ? 64 : 54;
+        const cardH = Math.round(cardW * 0.66);
+        const cx = sc.x;
+        const cy = sc.y - cardH * 0.5 - 6;
+        const box: Box2D = {
+          x1: cx - cardW / 2 - 3,
+          y1: cy - cardH / 2 - 3,
+          x2: cx + cardW / 2 + 3,
+          y2: cy + cardH / 2 + 3,
+        };
+        const overlaps = placedThumbBoxes.some((b) => boxesOverlap(box, b));
+        if ((isSelected || (!overlaps && drawnThumbCount < maxThumbCards)) && getThumbUrlRef.current) {
+          placedThumbBoxes.push(box);
+          drawnThumbCount++;
+          sc.thumbRect = { x: cx - cardW / 2, y: cy - cardH / 2, w: cardW, h: cardH };
+
+          // Pointer tip stem dot on exact coordinates
+          ctx.beginPath();
+          ctx.arc(sc.x, sc.y, isSelected ? 4.5 : 3.5, 0, Math.PI * 2);
+          ctx.fillStyle = accent;
+          ctx.fill();
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+
+          // Soft shadow
+          ctx.save();
+          ctx.shadowColor = "rgba(0,0,0,0.7)";
+          ctx.shadowBlur = isSelected ? 14 : 8;
+          ctx.fillStyle = "#09090b";
+          ctx.beginPath();
+          ctx.roundRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 7);
+          ctx.fill();
+          ctx.restore();
+
+          // Thumbnail image
+          const shuffleIdx = animateThumbnails ? thumbTick + idx : 0;
+          const url = getThumbUrlRef.current(sc.members[0], shuffleIdx);
+          const img = url ? getDecodedMapImage(url, () => scheduleDrawRef.current()) : null;
+          ctx.save();
+          ctx.beginPath();
+          ctx.roundRect(cx - cardW / 2 + 1.5, cy - cardH / 2 + 1.5, cardW - 3, cardH - 3, 5.5);
+          ctx.clip();
+          if (img) {
+            const sr = img.naturalWidth / img.naturalHeight;
+            const dr = cardW / cardH;
+            let sx = 0;
+            let sy = 0;
+            let sw = img.naturalWidth;
+            let sh = img.naturalHeight;
+            if (sr > dr) {
+              sw = img.naturalHeight * dr;
+              sx = (img.naturalWidth - sw) / 2;
+            } else {
+              sh = img.naturalWidth / dr;
+              sy = (img.naturalHeight - sh) / 2;
+            }
+            ctx.drawImage(img, sx, sy, sw, sh, cx - cardW / 2, cy - cardH / 2, cardW, cardH);
+          } else {
+            ctx.fillStyle = sc.hasReal ? "#064e3b" : "#78350f";
+            ctx.fillRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH);
+          }
+          ctx.restore();
+
+          // Colored rim border
+          ctx.beginPath();
+          ctx.roundRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 7);
+          ctx.strokeStyle = isSelected ? "#ffffff" : accent;
+          ctx.lineWidth = isSelected ? 2.5 : 1.8;
+          ctx.stroke();
+
+          // Count badge
+          if (sc.itemCount > 1) {
+            const txt = sc.itemCount > 999 ? "999+" : String(sc.itemCount);
+            ctx.font = "700 9px ui-monospace, SFMono-Regular, monospace";
+            const tw = ctx.measureText(txt).width;
+            const bw = tw + 6;
+            const bh = 13;
+            const bx = cx + cardW / 2 - bw - 2;
+            const by = cy - cardH / 2 + 2;
+            ctx.fillStyle = "rgba(9, 9, 11, 0.88)";
+            ctx.beginPath();
+            ctx.roundRect(bx, by, bw, bh, 4);
+            ctx.fill();
+            ctx.fillStyle = "#ffffff";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(txt, bx + bw / 2, by + bh / 2 + 0.5);
+          }
+          continue;
+        }
+        // Fallback compact dot for crowded overlapping clusters in thumbnails mode
+        ctx.beginPath();
+        ctx.arc(sc.x, sc.y, 4, 0, Math.PI * 2);
+        ctx.fillStyle = accent;
+        ctx.fill();
+        ctx.strokeStyle = "rgba(0,0,0,0.6)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        continue;
       }
 
       const r = sc.itemCount > 1 ? Math.min(18, 12 + Math.log2(sc.itemCount) * 2.2) : isSelected ? 10 : 8;
@@ -1202,6 +1573,21 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         ctx.arc(sc.x, sc.y, 2.75, 0, Math.PI * 2);
         ctx.fillStyle = "#ffffff";
         ctx.fill();
+      }
+    }
+
+    // Active pulsing beacon ring during screensaver
+    if (activePulseRef.current) {
+      const pp = projectPoint(activePulseRef.current.lng, activePulseRef.current.lat, cam, w, h);
+      const t = (performance.now() * 0.0014) % 1;
+      for (let i = 0; i < 2; i++) {
+        const pt = (t + i * 0.5) % 1;
+        const rad = 8 + pt * 32;
+        ctx.beginPath();
+        ctx.arc(pp.x, pp.y, rad, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(52, 211, 153, ${((1 - pt) * 0.85).toFixed(2)})`;
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
       }
     }
 
@@ -1291,8 +1677,9 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     } else {
       setSelectedScreenPos((prev) => (prev === null ? prev : null));
     }
-  }, [bundle, size.width, size.height, palette, theme, layerOptions, clusters, selectedClusterKey, projectPoint, polygon, isPolygonClosed]);
+  }, [bundle, size.width, size.height, palette, theme, layerOptions, clusters, selectedClusterKey, projectPoint, polygon, isPolygonClosed, pinDisplayMode, animateThumbnails, thumbTick, arcFrom, arcTo, activePulseCoords]);
 
+  const scheduleDrawRef = useRef<() => void>(() => {});
   const scheduleDraw = useCallback(() => {
     if (renderRafRef.current) return;
     renderRafRef.current = requestAnimationFrame(() => {
@@ -1300,10 +1687,18 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       draw();
     });
   }, [draw]);
+  scheduleDrawRef.current = scheduleDraw;
 
   useEffect(() => {
     scheduleDraw();
   }, [scheduleDraw]);
+
+  // Animate pulsing beacon smoothly while screensaver highlights a location
+  useEffect(() => {
+    if (!activePulseCoords) return;
+    const id = window.setInterval(() => scheduleDrawRef.current(), 60);
+    return () => window.clearInterval(id);
+  }, [activePulseCoords]);
 
   useEffect(() => {
     return () => {
@@ -1371,12 +1766,17 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     [draw],
   );
 
-  // External camera focus requests (selecting a pin or jumping to a searched city)
+  // External camera focus requests (selecting a pin, jumping to a searched city, or screensaver fly)
   useEffect(() => {
     if (!cameraTarget || cameraTarget.seq === lastCameraSeqRef.current) return;
     lastCameraSeqRef.current = cameraTarget.seq;
     const z = cameraTarget.zoom ?? Math.max(camRef.current.zoom, 10.5);
-    animateCameraTo(cameraTarget.coords.lng, cameraTarget.coords.lat, z, 420);
+    animateCameraTo(
+      cameraTarget.coords.lng,
+      cameraTarget.coords.lat,
+      z,
+      cameraTarget.durationMs ?? 420,
+    );
   }, [cameraTarget, animateCameraTo]);
 
   // External fit-bounds requests
@@ -1446,9 +1846,15 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
 
   const findHitCluster = useCallback((px: number, py: number): ScreenCluster | null => {
     const arr = screenClustersRef.current;
-    // Search top-down (selected drawn last)
+    // Search top-down (selected / thumbnails drawn last)
     for (let i = arr.length - 1; i >= 0; i--) {
       const sc = arr[i];
+      if (sc.thumbRect) {
+        const tr = sc.thumbRect;
+        if (px >= tr.x - 2 && px <= tr.x + tr.w + 2 && py >= tr.y - 2 && py <= tr.y + tr.h + 2) {
+          return sc;
+        }
+      }
       const r = sc.itemCount > 1 ? Math.min(18, 12 + Math.log2(sc.itemCount) * 2.2) + 5 : 14;
       const dx = px - sc.x;
       const dy = py - sc.y;
@@ -1775,6 +2181,20 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       // Hover hit-test
       const hit = findHitCluster(px, py);
       setHoveredCluster((prev) => (prev?.key === hit?.key && prev?.itemCount === hit?.itemCount ? prev : hit));
+      onHoverClusterRef.current?.(
+        hit
+          ? {
+              members: hit.members,
+              itemCount: hit.itemCount,
+              primaryLabel: hit.primaryLabel,
+              primarySubLabel: hit.primarySubLabel,
+              x: hit.x,
+              y: hit.y,
+              width: size.width,
+              height: size.height,
+            }
+          : null,
+      );
     },
     [size.width, size.height, scheduleDraw, findHitCluster, findHitVertex, onPolygonChange, screenToCoords],
   );
@@ -1913,6 +2333,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         onPointerLeave={() => {
           setHoveredCluster(null);
           setCursorCoords(null);
+          onHoverClusterRef.current?.(null);
         }}
         onDoubleClick={handleDoubleClick}
         className={`w-full h-full block ${
@@ -2002,7 +2423,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       )}
 
       {/* Hover tooltip */}
-      {hoveredCluster && !selectedClusterKey && (
+      {!hideBuiltinTooltip && hoveredCluster && !selectedClusterKey && (
         <div
           className="absolute z-20 pointer-events-none px-2.5 py-1.5 rounded-lg shadow-xl max-w-[230px]"
           style={{

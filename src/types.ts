@@ -119,6 +119,29 @@ export interface YouTubeVideoItem {
 
 export type YouTubeWatchFilter = 'all' | 'unwatched' | 'in_progress' | 'watched';
 
+export interface MapAlbumFilterState {
+  itemCount: number;
+  polygonPts?: Array<{ lat: number; lng: number }>;
+  isPolygonClosed?: boolean;
+  bounds?: {
+    minLat: number;
+    maxLat: number;
+    minLng: number;
+    maxLng: number;
+  } | null;
+  camera?: {
+    lat: number;
+    lng: number;
+    zoom: number;
+  } | null;
+  filterToViewport?: boolean;
+  selectedAlbumIds?: string[] | null;
+  selectedCityNames?: string[] | null;
+  sourceFilter?: 'all' | 'real' | 'calculated';
+  mediaFilter?: 'all' | 'video' | 'photo';
+  searchQuery?: string;
+}
+
 export interface LocalAlbum {
   kind?: 'local';
   id: string;
@@ -137,6 +160,7 @@ export interface LocalAlbum {
   scrubThumbCount?: number;
   scrubBarHeight?: number;
   isMapCollection?: boolean;
+  mapFilter?: MapAlbumFilterState;
 }
 
 export interface YouTubeAlbum {

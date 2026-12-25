@@ -32,8 +32,16 @@ import {
   Hexagon,
   Building2,
   FolderPlus,
+  Sparkles,
+  Pause,
+  SkipBack,
+  SkipForward,
+  Volume2,
+  VolumeX,
+  Minimize2,
+  Box,
 } from "lucide-react";
-import { Album, VideoFile, isYouTubeAlbum } from "../types";
+import { Album, MapAlbumFilterState, VideoFile, isYouTubeAlbum } from "../types";
 import {
   CalculatedGpsMatch,
   CalculatedGpsSettings,
@@ -97,11 +105,25 @@ import OfflineVectorMapCanvas, {
   OfflineMapCameraSnapshot,
   OfflineMapCameraTarget,
   OfflineMapFitTarget,
+  OfflineMapHoverPayload,
   OfflineMapInteractionMode,
   OfflineMapLayerOptions,
   OfflineMapPinCluster,
   OfflineMapTheme,
 } from "./OfflineVectorMapCanvas";
+import {
+  getCachedMapThumbUrl,
+  hashStringDeterministic,
+  pickRandomIndex,
+  requestMapThumbUrl,
+} from "./mapThumbnailHelper";
+import {
+  MapScreensaverOverlay,
+  ScreensaverPace,
+  ScreensaverPhase,
+} from "./MapScreensaverOverlay";
+
+const WorldGlobe3DCanvas = React.lazy(() => import("./WorldGlobe3DCanvas"));
 
 export interface PlottedMediaPoint {
   video: VideoFile;
@@ -154,6 +176,13 @@ const savedMapSession: MapViewSessionSnapshot = {
   lastConsumedFocusReqId: 0,
 };
 
+export interface FocusedMapFilterRequest {
+  filter: MapAlbumFilterState;
+  albumId?: string;
+  albumName?: string;
+  reqId: number;
+}
+
 interface WorldMapViewProps {
   videos: VideoFile[];
   albums?: Album[];
@@ -163,9 +192,10 @@ interface WorldMapViewProps {
   focusedCoords?: GpsCoordinates | null;
   focusedZoom?: number | null;
   focusRequestId?: number;
+  focusedMapFilter?: FocusedMapFilterRequest | null;
   onOpenInPlayer: (video: VideoFile) => void;
   onOpenInAlbum?: (album: Album, video: VideoFile, startOffsetSec?: number) => void;
-  onOpenFilteredAsAlbum?: (videos: VideoFile[]) => void;
+  onOpenFilteredAsAlbum?: (videos: VideoFile[], mapFilter: MapAlbumFilterState) => void;
   onOpenCalculatedGpsSettings?: () => void;
   activeAlbumName?: string | null;
 }
@@ -175,6 +205,10 @@ const LAYERS_STORAGE_KEY = "stitch_dvr_offline_map_layers";
 const MAP_SHOW_FILMSTRIP_KEY = "stitch_dvr_map_show_filmstrip";
 const MAP_LIST_VIEW_MODE_KEY = "stitch_dvr_map_list_view_mode";
 const MAP_SIDEBAR_WIDTH_KEY = "stitch_dvr_map_sidebar_width_v1";
+const MAP_PIN_MODE_KEY = "stitch_dvr_map_pin_mode_v1";
+const MAP_ANIMATE_THUMBS_KEY = "stitch_dvr_map_animate_thumbs_v1";
+const MAP_3D_GLOBE_KEY = "stitch_dvr_map_3d_globe_v1";
+const MAP_SCREENSAVER_PACE_KEY = "stitch_dvr_map_screensaver_pace_v1";
 
 function isPointInPolygon(pt: GpsCoordinates, poly: GpsCoordinates[]): boolean {
   if (poly.length < 3) return true;
@@ -200,7 +234,7 @@ function getNormalizedCityKey(pt: PlottedMediaPoint): string {
 
 function loadSavedTheme(): OfflineMapTheme {
   const raw = safeLocalStorage.getItem(THEME_STORAGE_KEY);
-  if (raw === "dark" || raw === "atlas" || raw === "blueprint") return raw;
+  if (raw === "dark" || raw === "atlas" || raw === "blueprint" || raw === "real") return raw;
   return "dark";
 }
 
@@ -427,7 +461,7 @@ const OpenInAlbumButton: React.FC<OpenInAlbumButtonProps> = ({
         }`}
         title={
           matchingAlbums.length > 1
-            ? `In ${matchingAlbums.length} albums — click to choose`
+            ? `In ${matchingAlbums.length} albums, click to choose`
             : `Open in album: ${matchingAlbums[0].name}`
         }
       >
@@ -488,6 +522,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   focusedCoords,
   focusedZoom,
   focusRequestId = 0,
+  focusedMapFilter = null,
   onOpenInPlayer,
   onOpenInAlbum,
   onOpenFilteredAsAlbum,
@@ -580,6 +615,44 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     offsetSec: number;
   } | null>(null);
 
+  // v1.1.4: Pin Display Mode (Pins vs Thumbnails), Animate Shuffling, 3D Globe, Hover Preview, Full Screen & Screensaver
+  const [pinDisplayMode, setPinDisplayMode] = useState<"pins" | "thumbnails">(() => {
+    return safeLocalStorage.getItem(MAP_PIN_MODE_KEY) === "thumbnails" ? "thumbnails" : "pins";
+  });
+  const [animateThumbnails, setAnimateThumbnails] = useState<boolean>(() => {
+    return safeLocalStorage.getItem(MAP_ANIMATE_THUMBS_KEY) === "true";
+  });
+  const [is3DGlobe, setIs3DGlobe] = useState<boolean>(() => {
+    return safeLocalStorage.getItem(MAP_3D_GLOBE_KEY) === "true";
+  });
+  const [thumbTick, setThumbTick] = useState(0);
+  const [hoverInfo, setHoverInfo] = useState<OfflineMapHoverPayload | null>(null);
+  const [hoverPickIdx, setHoverPickIdx] = useState(0);
+  const [hoverThumbUrl, setHoverThumbUrl] = useState<string | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [screensaverActive, setScreensaverActive] = useState(false);
+  const [screensaverPaused, setScreensaverPaused] = useState(false);
+  const [screensaverMuted, setScreensaverMuted] = useState(true);
+  const [screensaverPace, setScreensaverPace] = useState<ScreensaverPace>(() => {
+    const raw = safeLocalStorage.getItem(MAP_SCREENSAVER_PACE_KEY);
+    if (raw === "slow" || raw === "medium" || raw === "brisk") return raw;
+    return "slow";
+  });
+  const [screensaverNav, setScreensaverNav] = useState<{ seq: number; dir: 1 | -1 }>({ seq: 0, dir: 1 });
+  const [screensaverCounter, setScreensaverCounter] = useState<{ index: number; total: number; cycle: number }>({
+    index: 0,
+    total: 0,
+    cycle: 1,
+  });
+  const [screensaverArc, setScreensaverArc] = useState<{
+    from: GpsCoordinates | null;
+    to: GpsCoordinates | null;
+  }>({ from: null, to: null });
+  const [screensaverPulseCoords, setScreensaverPulseCoords] = useState<GpsCoordinates | null>(null);
+  const [fsHudVisible, setFsHudVisible] = useState(true);
+  const mapRootRef = useRef<HTMLDivElement | null>(null);
+  const fsHudTimerRef = useRef<number | null>(null);
+
   // Keep savedMapSession synchronized continuously for instant tab restore
   useEffect(() => {
     savedMapSession.sourceFilter = sourceFilter;
@@ -637,6 +710,105 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   useEffect(() => {
     safeLocalStorage.setItem(MAP_SIDEBAR_WIDTH_KEY, String(Math.round(sidebarWidth)));
   }, [sidebarWidth]);
+  useEffect(() => {
+    safeLocalStorage.setItem(MAP_PIN_MODE_KEY, pinDisplayMode);
+  }, [pinDisplayMode]);
+  useEffect(() => {
+    safeLocalStorage.setItem(MAP_ANIMATE_THUMBS_KEY, String(animateThumbnails));
+  }, [animateThumbnails]);
+  useEffect(() => {
+    safeLocalStorage.setItem(MAP_3D_GLOBE_KEY, String(is3DGlobe));
+  }, [is3DGlobe]);
+  useEffect(() => {
+    safeLocalStorage.setItem(MAP_SCREENSAVER_PACE_KEY, screensaverPace);
+  }, [screensaverPace]);
+
+  // Gentle staggered shuffle timer when Animate Thumbnails is ON
+  useEffect(() => {
+    if (!animateThumbnails || pinDisplayMode !== "thumbnails") return;
+    const id = window.setInterval(() => {
+      setThumbTick((t) => (t + 1) % 100000);
+    }, 2400);
+    return () => window.clearInterval(id);
+  }, [animateThumbnails, pinDisplayMode]);
+
+  // Sync browser Fullscreen exit (e.g. Esc key) cleanly with state
+  useEffect(() => {
+    const onFsChange = () => {
+      if (!document.fullscreenElement) {
+        setIsFullscreen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && (isFullscreen || screensaverActive)) {
+        if (document.fullscreenElement) {
+          void document.exitFullscreen().catch(() => {});
+        }
+        setScreensaverActive(false);
+        setScreensaverPaused(false);
+        setScreensaverArc({ from: null, to: null });
+        setScreensaverPulseCoords(null);
+        setIsFullscreen(false);
+      }
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFsChange);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [isFullscreen, screensaverActive]);
+
+  const enterFullscreen = useCallback((startScreensaver: boolean) => {
+    setIsFullscreen(true);
+    setFsHudVisible(true);
+    if (startScreensaver) {
+      setScreensaverPaused(false);
+      setScreensaverActive(true);
+      setSelectedClusterKey(null);
+      setHoverInfo(null);
+    }
+    const el = mapRootRef.current;
+    if (el && el.requestFullscreen && !document.fullscreenElement) {
+      void el.requestFullscreen().catch(() => {
+        // Fallback CSS fixed full-viewport mode still works inside iframes / Tauri WebView
+      });
+    }
+  }, []);
+
+  const exitFullscreen = useCallback(() => {
+    setScreensaverActive(false);
+    setScreensaverPaused(false);
+    setScreensaverArc({ from: null, to: null });
+    setScreensaverPulseCoords(null);
+    setIsFullscreen(false);
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    }
+  }, []);
+
+  const bumpFsHud = useCallback(() => {
+    setFsHudVisible(true);
+    if (fsHudTimerRef.current !== null) window.clearTimeout(fsHudTimerRef.current);
+    fsHudTimerRef.current = window.setTimeout(() => {
+      setFsHudVisible(false);
+    }, 3500);
+  }, []);
+
+  useEffect(() => {
+    if (!isFullscreen) {
+      setFsHudVisible(true);
+      if (fsHudTimerRef.current !== null) {
+        window.clearTimeout(fsHudTimerRef.current);
+        fsHudTimerRef.current = null;
+      }
+      return;
+    }
+    bumpFsHud();
+    return () => {
+      if (fsHudTimerRef.current !== null) window.clearTimeout(fsHudTimerRef.current);
+    };
+  }, [isFullscreen, bumpFsHud]);
 
   const handleStartSidebarResize = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1110,9 +1282,96 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     });
   }, [clusters]);
 
+  const clusterMap = useMemo(() => {
+    const m = new Map<string, MarkerClusterGroup>();
+    for (let i = 0; i < clusters.length; i++) m.set(clusters[i].key, clusters[i]);
+    return m;
+  }, [clusters]);
+
+  // Resolve a thumbnail URL for a map pin/cluster (used by both 2D and 3D Thumbnail pin modes)
+  const getClusterThumbUrl = useCallback(
+    (cluster: OfflineMapPinCluster, shuffleIdx: number): string | null => {
+      const grp = clusterMap.get(cluster.key);
+      if (!grp || grp.items.length === 0) return null;
+      const baseSeed = hashStringDeterministic(cluster.key);
+      const chosenIdx = (baseSeed + Math.max(0, shuffleIdx)) % grp.items.length;
+      const item = grp.items[chosenIdx];
+      const cached = getCachedMapThumbUrl(item.video);
+      if (cached) return cached;
+      // Kick off lazy generation in the background (capped concurrency = 2)
+      void requestMapThumbUrl(item.video).then((url) => {
+        if (url) setThumbTick((t) => (t + 1) % 100000);
+      });
+      // Fallback to any already-cached thumbnail in this cluster so it looks rich instantly
+      for (let i = 0; i < Math.min(grp.items.length, 16); i++) {
+        const alt = getCachedMapThumbUrl(grp.items[i].video);
+        if (alt) return alt;
+      }
+      return null;
+    },
+    [clusterMap],
+  );
+
+  // Build list of candidate memories for the currently hovered pin or multi-spot cluster
+  const hoveredItems = useMemo<PlottedMediaPoint[]>(() => {
+    if (!hoverInfo || hoverInfo.members.length === 0) return [];
+    const out: PlottedMediaPoint[] = [];
+    for (let i = 0; i < hoverInfo.members.length && out.length < 40; i++) {
+      const grp = clusterMap.get(hoverInfo.members[i].key);
+      if (!grp) continue;
+      for (let j = 0; j < grp.items.length && out.length < 40; j++) {
+        out.push(grp.items[j]);
+      }
+    }
+    return out;
+  }, [hoverInfo, clusterMap]);
+
+  const hoverKeySig = hoverInfo ? hoverInfo.members.map((m) => m.key).join("|") : "";
+  useEffect(() => {
+    if (!hoverKeySig || hoveredItems.length === 0) {
+      setHoverThumbUrl(null);
+      return;
+    }
+    setHoverPickIdx(pickRandomIndex(hoveredItems.length));
+  }, [hoverKeySig, hoveredItems.length]);
+
+  // Gently shuffle hovered preview through random memories from that pin while hovering
+  useEffect(() => {
+    if (!hoverInfo || hoveredItems.length <= 1) return;
+    const id = window.setInterval(() => {
+      setHoverPickIdx((prev) => pickRandomIndex(hoveredItems.length, prev));
+    }, 2600);
+    return () => window.clearInterval(id);
+  }, [hoverInfo, hoveredItems.length]);
+
+  const activeHoverPoint =
+    hoveredItems.length > 0 ? hoveredItems[hoverPickIdx % hoveredItems.length] : null;
+
+  useEffect(() => {
+    if (!activeHoverPoint) {
+      setHoverThumbUrl(null);
+      return;
+    }
+    const cached = getCachedMapThumbUrl(activeHoverPoint.video);
+    if (cached) {
+      setHoverThumbUrl(cached);
+      return;
+    }
+    let alive = true;
+    setHoverThumbUrl(null);
+    void requestMapThumbUrl(activeHoverPoint.video, { allowWhileBackgroundPaused: true }).then(
+      (url) => {
+        if (alive && url) setHoverThumbUrl(url);
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [activeHoverPoint?.video.id]);
+
   const selectedCluster = useMemo(
-    () => clusters.find((c) => c.key === selectedClusterKey) || null,
-    [clusters, selectedClusterKey],
+    () => clusterMap.get(selectedClusterKey || "") || null,
+    [clusterMap, selectedClusterKey],
   );
 
   const selectedPoint = useMemo(() => {
@@ -1155,6 +1414,53 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     }, 550);
     return () => clearTimeout(timer);
   }, [cityQuery, cityMatches, handleJumpToCity]);
+
+  // Restore saved Map View filter boundary when user clicks "(N) From Map View Filter, Click to Open"
+  const lastHandledMapFilterReqRef = useRef<number>(0);
+  useEffect(() => {
+    if (!focusedMapFilter || !focusedMapFilter.reqId) return;
+    if (focusedMapFilter.reqId === lastHandledMapFilterReqRef.current) return;
+    lastHandledMapFilterReqRef.current = focusedMapFilter.reqId;
+    const f = focusedMapFilter.filter;
+    autoFittedOnceRef.current = true;
+    setSelectedClusterKey(null);
+    setInteractionMode("pan");
+    if (f.sourceFilter) setSourceFilter(f.sourceFilter);
+    if (f.mediaFilter) setMediaFilter(f.mediaFilter);
+    if (typeof f.searchQuery === "string") setSearchQuery(f.searchQuery);
+    setSelectedAlbumIds(
+      f.selectedAlbumIds === null || f.selectedAlbumIds === undefined
+        ? null
+        : new Set(f.selectedAlbumIds),
+    );
+    setSelectedCityNames(
+      f.selectedCityNames === null || f.selectedCityNames === undefined
+        ? null
+        : new Set(f.selectedCityNames),
+    );
+    setFilterToViewport(Boolean(f.filterToViewport));
+
+    let shapePts: GpsCoordinates[] = [];
+    if (f.polygonPts && f.polygonPts.length >= 3) {
+      shapePts = f.polygonPts.map((p) => ({ lat: p.lat, lng: p.lng }));
+    } else if (f.bounds) {
+      shapePts = [
+        { lat: f.bounds.maxLat, lng: f.bounds.minLng },
+        { lat: f.bounds.maxLat, lng: f.bounds.maxLng },
+        { lat: f.bounds.minLat, lng: f.bounds.maxLng },
+        { lat: f.bounds.minLat, lng: f.bounds.minLng },
+      ];
+    }
+
+    if (shapePts.length >= 3) {
+      setPolygonPts(shapePts);
+      setIsPolygonClosed(true);
+      fitSeqRef.current += 1;
+      setFitTarget({ points: shapePts, seq: fitSeqRef.current });
+    } else if (f.camera) {
+      flyTo({ lat: f.camera.lat, lng: f.camera.lng }, f.camera.zoom);
+    }
+  }, [focusedMapFilter, flyTo]);
 
   // Auto-select & fly to item when opened from Player, Context Menu, Media Info, or Map menu
   const lastHandledFocusRef = useRef<number>(savedMapSession.lastConsumedFocusReqId);
@@ -1280,9 +1586,43 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const isTotalGpsDone =
     totalGpsSummary.total > 0 && totalGpsSummary.checked >= totalGpsSummary.total;
 
+  const handleScreensaverFocus = useCallback(
+    (pt: PlottedMediaPoint, prevPt: PlottedMediaPoint | null, flyDurationMs: number) => {
+      setScreensaverArc({ from: prevPt ? prevPt.coords : null, to: pt.coords });
+      setScreensaverPulseCoords(pt.coords);
+      cameraSeqRef.current += 1;
+      setCameraTarget({
+        coords: pt.coords,
+        zoom: pt.geo.isOcean ? 4.8 : 7.4,
+        seq: cameraSeqRef.current,
+        durationMs: flyDurationMs,
+      });
+    },
+    [],
+  );
+
+  const handleScreensaverPhase = useCallback((phase: ScreensaverPhase, pt: PlottedMediaPoint | null) => {
+    if (phase === "idle" || !pt) {
+      setScreensaverPulseCoords(null);
+    }
+  }, []);
+
+  const handleScreensaverCounter = useCallback((index: number, total: number, cycle: number) => {
+    setScreensaverCounter({ index, total, cycle });
+  }, []);
+
   return (
-    <div className="flex flex-col flex-1 h-full min-h-0 w-full bg-zinc-950 overflow-hidden">
-      {/* Top Toolbar */}
+    <div
+      ref={mapRootRef}
+      onMouseMove={isFullscreen ? bumpFsHud : undefined}
+      className={
+        isFullscreen
+          ? "fixed inset-0 z-[220] flex flex-col w-screen h-screen bg-zinc-950 overflow-hidden"
+          : "flex flex-col flex-1 h-full min-h-0 w-full bg-zinc-950 overflow-hidden"
+      }
+    >
+      {/* Top Toolbar (hidden cleanly in Full Screen mode for an immersive gallery view) */}
+      {!isFullscreen && (
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-zinc-900 border-b border-zinc-800 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <button
@@ -1302,11 +1642,11 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             <h2 className="text-xs font-bold text-white tracking-wide truncate">
               Offline World Map{" "}
               <span className="text-zinc-400 font-normal">
-                —{" "}
+                ·{" "}
                 {selectedAlbumIds === null
                   ? `All Albums (${localAlbums.length})`
                   : `${selectedAlbumCount} of ${localAlbums.length} Album${localAlbums.length === 1 ? "" : "s"}`}
-                {activeAlbumName && localAlbums.length === 0 ? ` — ${activeAlbumName}` : ""}
+                {activeAlbumName && localAlbums.length === 0 ? `: ${activeAlbumName}` : ""}
               </span>
             </h2>
             <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-zinc-400">
@@ -1407,6 +1747,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 { id: "dark", label: "Dark" },
                 { id: "atlas", label: "Atlas" },
                 { id: "blueprint", label: "Blueprint" },
+                { id: "real", label: "Real World" },
               ] as const
             ).map((opt) => (
               <button
@@ -1415,7 +1756,9 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 onClick={() => setMapTheme(opt.id)}
                 className={`px-2 py-1 rounded-md cursor-pointer transition-colors ${
                   mapTheme === opt.id
-                    ? "bg-blue-600/30 text-blue-200"
+                    ? opt.id === "real"
+                      ? "bg-emerald-600/35 text-emerald-100"
+                      : "bg-blue-600/30 text-blue-200"
                     : "text-zinc-400 hover:text-zinc-200"
                 }`}
               >
@@ -1423,6 +1766,62 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setIs3DGlobe((v) => !v);
+              setHoverInfo(null);
+            }}
+            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors border ${
+              is3DGlobe
+                ? "bg-indigo-600/35 border-indigo-400/75 text-indigo-100"
+                : "bg-zinc-950 border-zinc-800 text-zinc-300 hover:text-white hover:bg-zinc-800"
+            }`}
+            title="Toggle realistic 3D Earth globe view"
+          >
+            <Box className="w-3.5 h-3.5 text-indigo-300" />
+            <span>3D</span>
+          </button>
+
+          <div className="flex items-center bg-zinc-950 border border-zinc-800 rounded-lg p-0.5 text-[11px] font-medium">
+            <button
+              type="button"
+              onClick={() => setPinDisplayMode("pins")}
+              className={`px-2 py-1 rounded-md cursor-pointer transition-colors ${
+                pinDisplayMode === "pins" ? "bg-zinc-800 text-white" : "text-zinc-400 hover:text-zinc-200"
+              }`}
+              title="Show map locations as classic pins"
+            >
+              Pins
+            </button>
+            <button
+              type="button"
+              onClick={() => setPinDisplayMode("thumbnails")}
+              className={`px-2 py-1 rounded-md cursor-pointer transition-colors ${
+                pinDisplayMode === "thumbnails"
+                  ? "bg-emerald-600/30 text-emerald-100"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+              title="Show map locations as framed memory thumbnails"
+            >
+              Thumbs
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setAnimateThumbnails((a) => !a)}
+            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors border ${
+              animateThumbnails
+                ? "bg-amber-500/25 border-amber-400/70 text-amber-100"
+                : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"
+            }`}
+            title="Animate and shuffle location thumbnails through your memories"
+          >
+            <Sparkles className={`w-3.5 h-3.5 ${animateThumbnails ? "text-amber-300 animate-pulse" : "text-zinc-400"}`} />
+            <span className="hidden xl:inline">Animate</span>
+          </button>
 
           <div className="hidden lg:flex items-center bg-zinc-950 border border-zinc-800 rounded-lg p-0.5 text-[11px] font-medium">
             {(
@@ -1520,13 +1919,35 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               <span className="hidden sm:inline">GPS Rules</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => enterFullscreen(false)}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] font-medium cursor-pointer transition-colors"
+            title="Expand map to Full Screen"
+          >
+            <Maximize2 className="w-3.5 h-3.5 text-sky-300" />
+            <span className="hidden md:inline">Full Screen</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => enterFullscreen(true)}
+            disabled={filteredPoints.length === 0}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-sky-600 hover:from-emerald-500 hover:to-sky-500 disabled:opacity-40 text-white text-[11px] font-semibold cursor-pointer transition-colors shadow"
+            title="Launch Full Screen World View Memory Map Screensaver"
+          >
+            <Play className="w-3.5 h-3.5" />
+            <span>Memory Show</span>
+          </button>
         </div>
       </div>
+      )}
 
       {/* Main Split Area */}
       <div className="flex flex-1 min-h-0 overflow-hidden relative">
         {/* Sidebar: City Jump + Album Filter Checkboxes + Explorer/Age Search + Filmstrip/Thumb List */}
-        {sidebarOpen && (
+        {!isFullscreen && sidebarOpen && (
           <div
             className="relative shrink-0 bg-zinc-900/95 border-r border-zinc-800 flex flex-col min-h-0"
             style={{ width: sidebarWidth }}
@@ -1716,7 +2137,71 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               {onOpenFilteredAsAlbum && listPoints.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => onOpenFilteredAsAlbum(listPoints.map((p) => p.video))}
+                  onClick={() => {
+                    let savedPolygon: Array<{ lat: number; lng: number }> | undefined;
+                    let savedBounds: MapAlbumFilterState["bounds"] = null;
+
+                    if (isPolygonClosed && polygonPts.length >= 3) {
+                      savedPolygon = polygonPts.map((p) => ({ lat: p.lat, lng: p.lng }));
+                    } else if (filterToViewport && currentBounds) {
+                      savedBounds = {
+                        minLat: currentBounds.minLat,
+                        maxLat: currentBounds.maxLat,
+                        minLng: currentBounds.minLng,
+                        maxLng: currentBounds.maxLng,
+                      };
+                      // Store as a 4-point editable rectangle so reopening shows an adjustable box
+                      savedPolygon = [
+                        { lat: currentBounds.maxLat, lng: currentBounds.minLng },
+                        { lat: currentBounds.maxLat, lng: currentBounds.maxLng },
+                        { lat: currentBounds.minLat, lng: currentBounds.maxLng },
+                        { lat: currentBounds.minLat, lng: currentBounds.minLng },
+                      ];
+                    } else if (listPoints.length > 0) {
+                      let minLat = Infinity;
+                      let maxLat = -Infinity;
+                      let minLng = Infinity;
+                      let maxLng = -Infinity;
+                      for (const p of listPoints) {
+                        if (p.coords.lat < minLat) minLat = p.coords.lat;
+                        if (p.coords.lat > maxLat) maxLat = p.coords.lat;
+                        if (p.coords.lng < minLng) minLng = p.coords.lng;
+                        if (p.coords.lng > maxLng) maxLng = p.coords.lng;
+                      }
+                      const latPad = Math.max(0.01, (maxLat - minLat) * 0.08);
+                      const lngPad = Math.max(0.01, (maxLng - minLng) * 0.08);
+                      savedBounds = {
+                        minLat: Math.max(-85, minLat - latPad),
+                        maxLat: Math.min(85, maxLat + latPad),
+                        minLng: Math.max(-180, minLng - lngPad),
+                        maxLng: Math.min(180, maxLng + lngPad),
+                      };
+                      savedPolygon = [
+                        { lat: savedBounds.maxLat, lng: savedBounds.minLng },
+                        { lat: savedBounds.maxLat, lng: savedBounds.maxLng },
+                        { lat: savedBounds.minLat, lng: savedBounds.maxLng },
+                        { lat: savedBounds.minLat, lng: savedBounds.minLng },
+                      ];
+                    }
+
+                    const snapshot: MapAlbumFilterState = {
+                      itemCount: listPoints.length,
+                      polygonPts: savedPolygon,
+                      isPolygonClosed: Boolean(savedPolygon && savedPolygon.length >= 3),
+                      bounds: savedBounds,
+                      camera: savedMapSession.camera ? { ...savedMapSession.camera } : null,
+                      filterToViewport,
+                      selectedAlbumIds: selectedAlbumIds ? Array.from(selectedAlbumIds) : null,
+                      selectedCityNames: selectedCityNames ? Array.from(selectedCityNames) : null,
+                      sourceFilter,
+                      mediaFilter,
+                      searchQuery,
+                    };
+                    onOpenFilteredAsAlbum(
+                      listPoints.map((p) => p.video),
+                      snapshot,
+                    );
+                  }}
                   className="w-full px-2.5 py-1.5 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 text-white text-[11px] font-semibold flex items-center justify-center gap-1.5 shadow-sm cursor-pointer transition-colors"
                   title="Create a new temporary album (e.g. Map View Album #1) containing all filtered items and open it in the player scrub bar"
                 >
@@ -2074,8 +2559,116 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           </div>
         )}
 
-        {/* Built-in Offline Vector Map Canvas */}
+        {/* Map Viewport: 2D Offline/Real-World Vector Map OR Lazy-Loaded 3D Earth Globe */}
         <div className="flex-1 min-w-0 h-full min-h-0 relative">
+          {is3DGlobe ? (
+            <React.Suspense
+              fallback={
+                <div className="w-full h-full flex items-center justify-center bg-[#020612] text-zinc-300 text-sm font-mono">
+                  Loading 3D Earth Globe...
+                </div>
+              }
+            >
+              <WorldGlobe3DCanvas
+                theme={mapTheme}
+                clusters={canvasClusters}
+                selectedClusterKey={selectedClusterKey}
+                onSelectCluster={(key) => {
+                  setSelectedClusterKey(key);
+                  setClusterItemIndex(0);
+                }}
+                cameraTarget={cameraTarget}
+                pinDisplayMode={pinDisplayMode}
+                animateThumbnails={animateThumbnails}
+                thumbTick={thumbTick}
+                getClusterThumbUrl={getClusterThumbUrl}
+                onHoverClusterChange={(payload) => {
+                  if (!payload) {
+                    setHoverInfo(null);
+                    return;
+                  }
+                  setHoverInfo({
+                    members: [payload.cluster],
+                    itemCount: payload.cluster.itemCount,
+                    primaryLabel: payload.cluster.primaryLabel,
+                    primarySubLabel: payload.cluster.primarySubLabel,
+                    x: payload.x,
+                    y: payload.y,
+                    width: payload.width,
+                    height: payload.height,
+                  });
+                }}
+                arcFrom={screensaverArc.from}
+                arcTo={screensaverArc.to}
+                activePulseCoords={screensaverPulseCoords}
+                slowAutoRotate={isFullscreen && !screensaverActive}
+                renderSelectedPopup={({ x, y, width, height }) => {
+                  if (!selectedCluster || !selectedPoint) return null;
+                  const cardW = 300;
+                  const cardH = 290;
+                  const left = Math.max(12, Math.min(width - cardW - 12, x - cardW / 2));
+                  const showAbove = y > cardH + 24;
+                  const top = showAbove
+                    ? Math.max(12, y - 22)
+                    : Math.min(height - 12, y + 22);
+                  const thumbUrl = thumbnailCache.get(selectedPoint.video.id);
+                  const matchingAlbums = resolveMatchingAlbums(selectedPoint);
+                  return (
+                    <div
+                      className="absolute z-30 rounded-xl bg-zinc-950/95 border border-zinc-700 shadow-2xl p-2.5 text-zinc-100 space-y-2 backdrop-blur-md"
+                      style={{
+                        width: cardW,
+                        left,
+                        top,
+                        transform: showAbove ? "translateY(-100%)" : "none",
+                      }}
+                      onPointerDown={(e) => e.stopPropagation()}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-white truncate">
+                            {selectedPoint.video.name}
+                          </div>
+                          <div className="text-[10px] font-mono text-zinc-400">
+                            {selectedPoint.locationLabel}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedClusterKey(null)}
+                          className="p-0.5 rounded text-zinc-400 hover:text-white cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      {thumbUrl && (
+                        <div
+                          onClick={() => handleOpenPopup(selectedPoint, 0)}
+                          className="w-full h-24 rounded-lg overflow-hidden bg-zinc-900 border border-zinc-800 cursor-pointer"
+                        >
+                          <img src={thumbUrl} alt={selectedPoint.video.name} className="w-full h-full object-cover" />
+                        </div>
+                      )}
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenPopup(selectedPoint, 0)}
+                          className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          <Play className="w-3 h-3" />
+                          <span>Play</span>
+                        </button>
+                        <OpenInAlbumButton
+                          matchingAlbums={matchingAlbums}
+                          onPickAlbum={(alb) => handleOpenInAlbumAction(alb, selectedPoint.video, 0)}
+                        />
+                      </div>
+                    </div>
+                  );
+                }}
+              />
+            </React.Suspense>
+          ) : (
           <OfflineVectorMapCanvas
             theme={mapTheme}
             layerOptions={layerOptions}
@@ -2099,6 +2692,15 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             onPolygonChange={setPolygonPts}
             isPolygonClosed={isPolygonClosed}
             onPolygonClosedChange={setIsPolygonClosed}
+            pinDisplayMode={pinDisplayMode}
+            animateThumbnails={animateThumbnails}
+            thumbTick={thumbTick}
+            getClusterThumbUrl={getClusterThumbUrl}
+            onHoverClusterChange={setHoverInfo}
+            hideBuiltinTooltip
+            arcFrom={screensaverArc.from}
+            arcTo={screensaverArc.to}
+            activePulseCoords={screensaverPulseCoords}
             renderSelectedPopup={({ x, y, width, height }) => {
               if (!selectedCluster || !selectedPoint) return null;
               const cardW = 300;
@@ -2279,6 +2881,215 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               );
             }}
           />
+          )}
+
+          {/* Upgraded Mouse-Over Random Thumbnail Preview Card (works across both 2D & 3D maps!) */}
+          {!screensaverActive && hoverInfo && !selectedClusterKey && (
+            <div
+              className="absolute z-20 pointer-events-none rounded-xl overflow-hidden bg-zinc-950/94 border border-zinc-700/90 shadow-2xl backdrop-blur-md w-[232px]"
+              style={{
+                left: Math.min(Math.max(8, hoverInfo.width - 244), Math.max(8, hoverInfo.x + 16)),
+                top:
+                  hoverInfo.y > 190
+                    ? Math.max(8, hoverInfo.y - 178)
+                    : Math.min(hoverInfo.height - 176, hoverInfo.y + 18),
+              }}
+            >
+              <div className="relative h-[126px] w-full bg-zinc-900 overflow-hidden">
+                {hoverThumbUrl ? (
+                  <img
+                    src={hoverThumbUrl}
+                    alt={activeHoverPoint?.video.name || hoverInfo.primaryLabel}
+                    className="w-full h-full object-cover transition-opacity duration-300"
+                  />
+                ) : (
+                  <div className="w-full h-full flex flex-col items-center justify-center text-zinc-500 gap-1">
+                    <MapPin className="w-5 h-5 text-emerald-500/70" />
+                    <span className="text-[10px] font-mono">Loading preview...</span>
+                  </div>
+                )}
+                {hoverInfo.itemCount > 1 && (
+                  <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/80 border border-white/15 text-[9.5px] font-mono text-white">
+                    {hoverInfo.itemCount.toLocaleString()} items
+                  </span>
+                )}
+                {activeHoverPoint && !activeHoverPoint.isPhotoItem && (
+                  <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/80 border border-white/15 text-[9.5px] font-mono text-sky-200 flex items-center gap-1">
+                    <Film className="w-2.5 h-2.5 text-sky-400" />
+                    <span>{activeHoverPoint.video.duration > 0 ? formatDuration(activeHoverPoint.video.duration) : "Video"}</span>
+                  </span>
+                )}
+              </div>
+              <div className="px-2.5 py-1.5 space-y-0.5">
+                <div className="text-[11px] font-semibold text-white truncate">
+                  {activeHoverPoint?.locationLabel || hoverInfo.primaryLabel}
+                </div>
+                <div className="text-[10px] font-mono text-zinc-400 truncate">
+                  {activeHoverPoint?.timestampMs
+                    ? `${new Date(activeHoverPoint.timestampMs).toLocaleDateString()} · ${activeHoverPoint.video.name}`
+                    : hoverInfo.primarySubLabel}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* World View Memory Map Full-Screen Screensaver Overlay */}
+          <MapScreensaverOverlay
+            active={screensaverActive}
+            paused={screensaverPaused}
+            muted={screensaverMuted}
+            pace={screensaverPace}
+            points={filteredPoints}
+            navSeq={screensaverNav.seq}
+            navDir={screensaverNav.dir}
+            onFocusMemory={handleScreensaverFocus}
+            onPhaseChange={handleScreensaverPhase}
+            onCounterChange={handleScreensaverCounter}
+          />
+
+          {/* Auto-hiding Minimal Floating Corner Controls in Full Screen Mode */}
+          {isFullscreen && (
+            <div
+              className={`absolute top-4 left-4 right-4 z-40 flex flex-wrap items-center justify-between gap-2 transition-opacity duration-500 ${
+                fsHudVisible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
+              }`}
+            >
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-zinc-950/80 border border-white/15 backdrop-blur-md shadow-2xl">
+                <Globe className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span className="text-xs font-semibold text-white tracking-wide">
+                  World View Memory Map
+                </span>
+                {screensaverActive && screensaverCounter.total > 0 && (
+                  <span className="text-[10.5px] font-mono text-zinc-300 border-l border-white/15 pl-2 tabular-nums">
+                    {screensaverCounter.index.toLocaleString()} / {screensaverCounter.total.toLocaleString()}
+                    {screensaverCounter.cycle > 1 ? ` · Cycle ${screensaverCounter.cycle}` : ""}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 px-2 py-1.5 rounded-xl bg-zinc-950/80 border border-white/15 backdrop-blur-md shadow-2xl text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!screensaverActive) {
+                      setScreensaverPaused(false);
+                      setScreensaverActive(true);
+                    } else {
+                      setScreensaverPaused((p) => !p);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer"
+                  title={screensaverActive ? (screensaverPaused ? "Resume Memory Show" : "Pause Memory Show") : "Start Memory Show"}
+                >
+                  {screensaverActive && !screensaverPaused ? (
+                    <Pause className="w-3.5 h-3.5" />
+                  ) : (
+                    <Play className="w-3.5 h-3.5" />
+                  )}
+                  <span>{screensaverActive ? (screensaverPaused ? "Resume" : "Pause") : "Play Show"}</span>
+                </button>
+
+                {screensaverActive && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setScreensaverNav((n) => ({ seq: n.seq + 1, dir: -1 }))}
+                      className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 cursor-pointer"
+                      title="Previous memory"
+                    >
+                      <SkipBack className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setScreensaverNav((n) => ({ seq: n.seq + 1, dir: 1 }))}
+                      className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 cursor-pointer"
+                      title="Next memory"
+                    >
+                      <SkipForward className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setScreensaverMuted((m) => !m)}
+                      className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 cursor-pointer"
+                      title={screensaverMuted ? "Unmute video snippets" : "Mute video snippets"}
+                    >
+                      {screensaverMuted ? (
+                        <VolumeX className="w-3.5 h-3.5 text-zinc-400" />
+                      ) : (
+                        <Volume2 className="w-3.5 h-3.5 text-sky-300" />
+                      )}
+                    </button>
+                    <select
+                      value={screensaverPace}
+                      onChange={(e) => setScreensaverPace(e.target.value as ScreensaverPace)}
+                      className="bg-zinc-800 border border-zinc-700 text-zinc-100 rounded-lg px-2 py-1 text-[10.5px] cursor-pointer outline-none"
+                      title="Screensaver pace"
+                    >
+                      <option value="slow">Slow</option>
+                      <option value="medium">Medium</option>
+                      <option value="brisk">Brisk</option>
+                    </select>
+                  </>
+                )}
+
+                <select
+                  value={mapTheme}
+                  onChange={(e) => setMapTheme(e.target.value as OfflineMapTheme)}
+                  className="bg-zinc-800 border border-zinc-700 text-zinc-100 rounded-lg px-2 py-1 text-[10.5px] cursor-pointer outline-none"
+                  title="Map style"
+                >
+                  <option value="real">Real World</option>
+                  <option value="dark">Dark</option>
+                  <option value="atlas">Atlas</option>
+                  <option value="blueprint">Blueprint</option>
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => setIs3DGlobe((v) => !v)}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg font-semibold cursor-pointer ${
+                    is3DGlobe ? "bg-indigo-600 text-white" : "bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
+                  }`}
+                  title="Toggle 3D Earth Globe"
+                >
+                  <Box className="w-3 h-3" />
+                  <span>3D</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPinDisplayMode((m) => (m === "pins" ? "thumbnails" : "pins"))}
+                  className={`px-2 py-1 rounded-lg cursor-pointer ${
+                    pinDisplayMode === "thumbnails" ? "bg-emerald-700/80 text-white" : "bg-zinc-800 text-zinc-200 hover:bg-zinc-700"
+                  }`}
+                  title="Switch between Pins and Thumbnails"
+                >
+                  {pinDisplayMode === "thumbnails" ? "Thumbs" : "Pins"}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAnimateThumbnails((a) => !a)}
+                  className={`p-1.5 rounded-lg cursor-pointer ${
+                    animateThumbnails ? "bg-amber-600/80 text-white" : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+                  }`}
+                  title="Animate shuffling thumbnails"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={exitFullscreen}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-red-600/80 text-zinc-100 cursor-pointer"
+                  title="Exit Full Screen (Esc)"
+                >
+                  <Minimize2 className="w-3.5 h-3.5" />
+                  <span>Exit</span>
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

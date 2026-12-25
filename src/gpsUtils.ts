@@ -1914,7 +1914,7 @@ export function diagnoseCalculatedGpsForItem(
       match: null,
       reasonCode: "folder_steps_too_strict",
       title: "Folder Step Limit Too Strict",
-      reason: `Found a geotagged file ("${bestWithinTime.name}") taken ${formatTimeDeltaShort(bestWithinTime.timeDiffMs)} apart (within your ±${maxHours}h window), but it is ${bestWithinTime.folderSteps} folder step${bestWithinTime.folderSteps === 1 ? "" : "s"} away — above your limit of ${maxSteps} step${maxSteps === 1 ? "" : "s"}.`,
+      reason: `Found a geotagged file ("${bestWithinTime.name}") taken ${formatTimeDeltaShort(bestWithinTime.timeDiffMs)} apart (within your ±${maxHours}h window), but it is ${bestWithinTime.folderSteps} folder step${bestWithinTime.folderSteps === 1 ? "" : "s"} away, above your limit of ${maxSteps} step${maxSteps === 1 ? "" : "s"}.`,
       suggestion:
         bestWithinTime.folderSteps <= 10
           ? `Increase Max Folder Steps to at least ${suggestedSteps} in Calculated GPS Settings to match "${bestWithinTime.name}".`
@@ -1937,7 +1937,7 @@ export function diagnoseCalculatedGpsForItem(
       match: null,
       reasonCode: "time_window_too_narrow",
       title: "Time Window Too Narrow",
-      reason: `Found a geotagged file ("${bestWithinSteps.name}") inside your folder limit (${bestWithinSteps.folderSteps} step${bestWithinSteps.folderSteps === 1 ? "" : "s"}), but it was taken ${formatTimeDeltaShort(bestWithinSteps.timeDiffMs)} apart — outside your ±${maxHours}h limit.`,
+      reason: `Found a geotagged file ("${bestWithinSteps.name}") inside your folder limit (${bestWithinSteps.folderSteps} step${bestWithinSteps.folderSteps === 1 ? "" : "s"}), but it was taken ${formatTimeDeltaShort(bestWithinSteps.timeDiffMs)} apart, outside your ±${maxHours}h limit.`,
       suggestion: withinCap
         ? `Increase Max Time Difference to at least ${suggestedHours}h in Calculated GPS Settings to match "${bestWithinSteps.name}".`
         : `The closest geotagged file in range is over 7 days away (${formatTimeDeltaShort(bestWithinSteps.timeDiffMs)}). Consider adding a closer geotagged photo/video from the same day.`,

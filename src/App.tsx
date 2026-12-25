@@ -750,6 +750,12 @@ export default function App() {
     zoom: number | null;
     reqId: number;
   }>({ videoId: null, coords: null, zoom: null, reqId: 0 });
+  const [focusedMapFilter, setFocusedMapFilter] = useState<{
+    filter: NonNullable<Extract<Album, { kind?: "local" }>["mapFilter"]>;
+    albumId?: string;
+    albumName?: string;
+    reqId: number;
+  } | null>(null);
 
   const lastOpenedMediaFromMapAtRef = useRef<number>(0);
 
@@ -4036,6 +4042,60 @@ export default function App() {
         if (rec && rec.entries.length > 0) {
           colVideos = rehydrateCachedVideos(rec.entries);
           albumVideosCacheRef.current[album.id] = colVideos;
+        }
+      }
+      // If user also added folders to this Map View album, scan and append them without dropping map items
+      const extraDirs = (album.directories || []).filter((d) => Boolean(d && d.trim()));
+      if (extraDirs.length > 0 && isTauriDesktop()) {
+        try {
+          const nativeEntries = await scanNativePaths(
+            extraDirs,
+            album.includePhotos !== false,
+            album.includeVideos !== false,
+            album.includeSubfolders !== false,
+          );
+          const existingKeys = new Set<string>();
+          for (const ev of colVideos) {
+            const abs = (ev.absolutePath || (ev.file as any)?.__tauriPath || "").replace(/\\/g, "/").toLowerCase();
+            if (abs) existingKeys.add(abs);
+            existingKeys.add(`${(ev.relativePath || ev.name || "").replace(/\\/g, "/").toLowerCase()}|${ev.size || 0}|${ev.lastModified || 0}`);
+          }
+          const toIndex: File[] = [];
+          for (const en of nativeEntries) {
+            const absKey = en.path.replace(/\\/g, "/").toLowerCase();
+            const relKey = `${(en.relativePath || en.name || "").replace(/\\/g, "/").toLowerCase()}|${en.size || 0}|${en.modifiedMs || 0}`;
+            if (!existingKeys.has(absKey) && !existingKeys.has(relKey)) {
+              toIndex.push(createNativeFileProxy(en));
+            }
+          }
+          if (toIndex.length > 0) {
+            const added = await scanFiles(
+              toIndex,
+              () => {},
+              album.includePhotos !== false,
+              undefined,
+              pictureDuration,
+              album.includeVideos !== false,
+              undefined,
+              false,
+            );
+            if (added.length > 0) {
+              colVideos = [...colVideos, ...added];
+              const mergedStats: AlbumScanStats = {
+                ...album.scanStats,
+                totalFiles: colVideos.length,
+                totalFolders: extraDirs.length,
+                lastScannedTimestamp: Date.now(),
+              };
+              albumVideosCacheRef.current[album.id] = colVideos;
+              setAlbums((prev) =>
+                prev.map((a) => (a.id === album.id ? { ...a, scanStats: mergedStats } : a)),
+              );
+              void saveAlbumMediaCacheNow(album, colVideos, mergedStats);
+            }
+          }
+        } catch (err) {
+          logTerminal(`[MAP ALBUM] Could not scan appended folders for "${album.name}": ${String(err)}`);
         }
       }
       colVideos = [...colVideos].sort(fastCompareVideos);
@@ -9848,7 +9908,7 @@ export default function App() {
               className={`text-sm font-bold text-zinc-100 truncate ${
                 activeAlbum ? "cursor-pointer hover:text-white" : ""
               }`}
-              title={activeAlbum ? `Album: ${activeAlbum.name} — Click for scan details` : "No album loaded"}
+              title={activeAlbum ? `Album: ${activeAlbum.name}, Click for scan details` : "No album loaded"}
             >
               Album: {activeAlbum?.name || "None Loaded"}
             </span>
@@ -10324,7 +10384,7 @@ export default function App() {
                             ? ` (${albumRescanBanner.futureAdded} ahead, ${albumRescanBanner.pastAdded} earlier)`
                             : "") +
                           (albumRescanBanner.removedCount > 0 ? `, -${albumRescanBanner.removedCount} removed` : "")
-                        : `"${albumRescanBanner.albumName}" rescanned (${albumRescanBanner.checkedFiles.toLocaleString()} files checked — up to date)`
+                        : `"${albumRescanBanner.albumName}" rescanned (${albumRescanBanner.checkedFiles.toLocaleString()} files checked, up to date)`
                   }
                 >
                   {albumRescanBanner.phase === "scanning" ? (
@@ -10368,7 +10428,7 @@ export default function App() {
                     window.dispatchEvent(new CustomEvent("stitch-reopen-liquidflow-progress"))
                   }
                   className="flex items-center gap-2 text-xs font-mono px-2.5 py-1 rounded-lg border bg-blue-950/80 hover:bg-blue-900/80 border-blue-500/70 text-blue-100 transition-colors cursor-pointer shrink-0 tabular-nums shadow-[0_0_12px_rgba(37,99,235,0.35)]"
-                  title="LiquidFlow RIFE synthesis active — click to open progress window"
+                  title="LiquidFlow RIFE synthesis active, click to open progress window"
                 >
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400 shrink-0" />
                   <span>
@@ -10454,6 +10514,20 @@ export default function App() {
                     onClearHighlightDriveAuth={() => setHighlightDriveAuth(false)}
                     isMobileView={isMobileView}
                     onPlayYouTubeNow={handlePlayYouTubeNow}
+                    onOpenMapFilterForAlbum={(targetAlb) => {
+                      if (isYouTubeAlbum(targetAlb) || !targetAlb.isMapCollection) return;
+                      lastOpenedMediaFromMapAtRef.current = 0;
+                      const savedFilter = targetAlb.mapFilter || {
+                        itemCount: targetAlb.scanStats?.totalFiles ?? 0,
+                      };
+                      setFocusedMapFilter({
+                        filter: savedFilter,
+                        albumId: targetAlb.id,
+                        albumName: targetAlb.name,
+                        reqId: Date.now() + Math.random(),
+                      });
+                      setViewMode("map");
+                    }}
                   />
                 </Profiler>
               </div>
@@ -10679,6 +10753,7 @@ export default function App() {
                     focusedCoords={mapFocusState.coords}
                     focusedZoom={mapFocusState.zoom}
                     focusRequestId={mapFocusState.reqId}
+                    focusedMapFilter={focusedMapFilter}
                     activeAlbumName={activeAlbum?.name || null}
                     onOpenInAlbum={(album, video, startOffsetSec = 0) => {
                       lastOpenedMediaFromMapAtRef.current = Date.now();
@@ -10733,7 +10808,7 @@ export default function App() {
                       });
                       setViewMode("player");
                     }}
-                    onOpenFilteredAsAlbum={(filteredVids) => {
+                    onOpenFilteredAsAlbum={(filteredVids, mapFilter) => {
                       if (!filteredVids || filteredVids.length === 0) return;
                       lastOpenedMediaFromMapAtRef.current = Date.now();
                       // Generate next available "Map View Album #N" name (user can rename anytime)
@@ -10789,6 +10864,10 @@ export default function App() {
                         includeVideos: totalVideos > 0 || totalPhotos === 0,
                         stitch: true,
                         isMapCollection: true,
+                        mapFilter: {
+                          ...mapFilter,
+                          itemCount: sorted.length,
+                        },
                         scanStats: stats,
                         createdAt: Date.now(),
                         lastModified: Date.now(),

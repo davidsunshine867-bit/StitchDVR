@@ -793,7 +793,7 @@ export const ResourceMonitorHud: React.FC<ResourceMonitorHudProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-[9.5px] font-mono text-zinc-500">
             <span className="truncate">
-              {latest?.gpuName ? latest.gpuName : latest?.note || "0–100% usage · dashed amber = procAvg (0–600ms)"}
+              {latest?.gpuName ? latest.gpuName : latest?.note || "0 to 100% usage · dashed amber = procAvg (0 to 600ms)"}
             </span>
             <span className="shrink-0 text-zinc-400">
               Stutter Now: <strong className={decoderState.currentStutterScore >= decoderState.settings.stutterScoreThreshold ? "text-red-300" : "text-emerald-300"}>{decoderState.currentStutterScore}</strong>
