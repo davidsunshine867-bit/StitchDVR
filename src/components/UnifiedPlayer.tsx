@@ -305,6 +305,7 @@ import {
 } from "../performanceSettings";
 import { convertNativeFileSrc, isTauriDesktop, openInExplorer, remuxSteamDashSegment } from "../platformFs";
 import { showAppToast } from "../toastUtils";
+import { WindowsCastModal, CastDeviceInfo } from "./WindowsCastModal";
 import {
   RealFpsTelemetryHud,
   LiquidFlowProgressBar,
@@ -344,6 +345,8 @@ import {
   probeEmbeddedSubtitlesForMedia,
   probeMediaTracks,
   readNativeAudioTracks,
+  GLOBAL_POSITION_OVERRIDE_KEY,
+  SUBTITLE_SETTINGS_EVENT,
   saveSubtitleSettings,
   setCaptionPriorityBoost,
   subscribeCaptionsSync,
@@ -1589,16 +1592,32 @@ export default function UnifiedPlayer({
     ).trim();
   }, []);
 
+  const lastEmittedSubtitleSettingsRef = useRef<SubtitleWorkstationSettings | null>(null);
+
   const updateSubtitleSettings = useCallback(
     (updater: (prev: SubtitleWorkstationSettings) => SubtitleWorkstationSettings) => {
       setSubtitleSettings((prev) => {
         const next = updater(prev);
+        lastEmittedSubtitleSettingsRef.current = next;
         saveSubtitleSettings(next);
         return next;
       });
     },
     [],
   );
+
+  useEffect(() => {
+    const onSettingsChanged = (event: Event) => {
+      const custom = event as CustomEvent<SubtitleWorkstationSettings>;
+      const detail = custom?.detail;
+      if (!detail || detail === lastEmittedSubtitleSettingsRef.current) return;
+      setSubtitleSettings(detail);
+    };
+    window.addEventListener(SUBTITLE_SETTINGS_EVENT, onSettingsChanged);
+    return () => {
+      window.removeEventListener(SUBTITLE_SETTINGS_EVENT, onSettingsChanged);
+    };
+  }, []);
 
   // KinetiField™ Spatial Audio Engine (10-Band EQ, 3D Stage, 8D HRTF, Boosts & Live Waveform)
   const [audioDspSettings, setAudioDspSettings] = useState<AudioDspSettings>(() =>
@@ -2216,7 +2235,9 @@ export default function UnifiedPlayer({
     [activeSubtitleTrackId, activeVideo?.id],
   );
   const activeSubtitleOverride: SubtitlePositionOverride | null =
-    subtitleSettings.positionOverrides[subtitleOverrideKey] || null;
+    subtitleSettings.positionOverrides[GLOBAL_POSITION_OVERRIDE_KEY] ||
+    subtitleSettings.positionOverrides[subtitleOverrideKey] ||
+    null;
   const activeCueIdSet = useMemo(
     () => new Set(activeOverlayCues.map((c) => c.id)),
     [activeOverlayCues],
@@ -3045,6 +3066,8 @@ export default function UnifiedPlayer({
   const [airplayAvailable, setAirplayAvailable] = useState<boolean>(false);
   const [supportsRemoteCast, setSupportsRemoteCast] = useState<boolean>(false);
   const [supportsNativeAirPlay, setSupportsNativeAirPlay] = useState<boolean>(false);
+  const [showWindowsCastModal, setShowWindowsCastModal] = useState<boolean>(false);
+  const [activeWinCastDevice, setActiveWinCastDevice] = useState<CastDeviceInfo | null>(null);
 
   const [isInfoPanelOpen, setIsInfoPanelOpen] = useState(() => {
     const saved = safeSessionStorage.getItem("isInfoPanelOpen");
@@ -6376,6 +6399,7 @@ export default function UnifiedPlayer({
         showCustomRangeModal ||
         contextMenu !== null ||
         showCastDashboard ||
+        showWindowsCastModal ||
         showLockSetupModal ||
         isClockMenuOpen ||
         isAgeClockMenuOpen ||
@@ -8881,11 +8905,21 @@ export default function UnifiedPlayer({
     isFullViewport,
   ]);
 
+  const buildPlayerSnapshotRef = useRef(buildPlayerSnapshot);
+  buildPlayerSnapshotRef.current = buildPlayerSnapshot;
+  const lastSnapshotVideoIdRef = useRef<string | null>(activeVideo?.id || null);
+  const lastSnapshotPlayingRef = useRef<boolean>(isPlaying);
+
   useEffect(() => {
     if (!onPlayerStateSnapshotChangeRef.current) return;
     const now = performance.now();
+    const curVidId = activeVideo?.id || null;
+    const videoChanged = curVidId !== lastSnapshotVideoIdRef.current;
+    const playingChanged = isPlaying !== lastSnapshotPlayingRef.current;
+    lastSnapshotVideoIdRef.current = curVidId;
+    lastSnapshotPlayingRef.current = isPlaying;
     const minInterval = isPlaying ? 800 : 120;
-    if (now - lastSnapshotEmitAtRef.current >= minInterval) {
+    if (videoChanged || playingChanged || !isPlaying || now - lastSnapshotEmitAtRef.current >= minInterval) {
       lastSnapshotEmitAtRef.current = now;
       onPlayerStateSnapshotChangeRef.current(buildPlayerSnapshot());
     }
@@ -8906,6 +8940,14 @@ export default function UnifiedPlayer({
     isFullViewport,
     buildPlayerSnapshot,
   ]);
+
+  useEffect(() => {
+    return () => {
+      if (onPlayerStateSnapshotChangeRef.current) {
+        onPlayerStateSnapshotChangeRef.current(buildPlayerSnapshotRef.current());
+      }
+    };
+  }, []);
 
   const exitCompleteFullscreen = useCallback(async () => {
     if (isPlayerLockedRef.current) {
@@ -9139,6 +9181,7 @@ export default function UnifiedPlayer({
     showCustomRangeModal ||
     contextMenu !== null ||
     showCastDashboard ||
+    showWindowsCastModal ||
     showLockSetupModal ||
     regenModalVideo !== null ||
     isClockMenuOpen ||
@@ -10009,6 +10052,10 @@ export default function UnifiedPlayer({
   }, [activeVideo, activeVideoIndex, mediaMountTick, castServiceType]);
 
   const handleGoogleCast = async () => {
+    if (isTauriDesktop()) {
+      setShowWindowsCastModal(true);
+      return;
+    }
     setCastServiceType("Chromecast");
     setCastErrorMsg("");
 
@@ -15983,6 +16030,7 @@ export default function UnifiedPlayer({
                     ...prev,
                     positionOverrides: {
                       ...prev.positionOverrides,
+                      [GLOBAL_POSITION_OVERRIDE_KEY]: next,
                       [subtitleOverrideKey]: next,
                     },
                   }));
@@ -15990,6 +16038,7 @@ export default function UnifiedPlayer({
                 onResetPositionOverride={() => {
                   updateSubtitleSettings((prev) => {
                     const nextOverrides = { ...prev.positionOverrides };
+                    delete nextOverrides[GLOBAL_POSITION_OVERRIDE_KEY];
                     delete nextOverrides[subtitleOverrideKey];
                     return { ...prev, positionOverrides: nextOverrides };
                   });
@@ -18007,7 +18056,7 @@ export default function UnifiedPlayer({
                   <Maximize2 className="w-4 h-4" />
                 )}
               </button>
-              {/* Cast (Chromecast / Remote Playback) Button */}
+              {/* Cast (Windows DLNA/Roku/Chromecast/Kodi/Miracast OR Browser Remote Playback) Button */}
               <button
                 type="button"
                 onClick={(e) => {
@@ -18015,18 +18064,22 @@ export default function UnifiedPlayer({
                   void handleGoogleCast();
                 }}
                 className={`relative p-2 rounded border transition-colors flex items-center justify-center cursor-pointer ${
-                  castStatus === "connected" && castServiceType === "Chromecast"
+                  activeWinCastDevice || (castStatus === "connected" && castServiceType === "Chromecast")
                     ? "bg-blue-600/85 border-blue-400 text-white shadow-[0_0_12px_rgba(59,130,246,0.5)]"
                     : castStatus === "connecting" && castServiceType === "Chromecast"
                       ? "bg-blue-500/30 border-blue-400 text-blue-200"
                       : "bg-black/75 hover:bg-black/90 text-white hover:text-blue-300 border-zinc-800"
                 }`}
                 title={
-                  castStatus === "connected" && castServiceType === "Chromecast"
-                    ? `Casting to ${currentCastDevice || "Cast Display"} (Click to manage)`
-                    : castDeviceAvailable
-                      ? "Cast to TV (Devices available)"
-                      : "Cast to TV / Chromecast"
+                  activeWinCastDevice
+                    ? `Casting to ${activeWinCastDevice.name} (Click to control)`
+                    : castStatus === "connected" && castServiceType === "Chromecast"
+                      ? `Casting to ${currentCastDevice || "Cast Display"} (Click to manage)`
+                      : isTauriDesktop()
+                        ? "Cast & TV Output (DLNA, Roku, Chromecast, Kodi, Miracast, Multi-Monitor)"
+                        : castDeviceAvailable
+                          ? "Cast to TV (Devices available)"
+                          : "Cast to TV / Chromecast"
                 }
               >
                 <Cast
@@ -18036,47 +18089,45 @@ export default function UnifiedPlayer({
                       : ""
                   }`}
                 />
-                {castDeviceAvailable === true && castStatus === "idle" && (
+                {(Boolean(activeWinCastDevice) || (castDeviceAvailable === true && castStatus === "idle")) && (
                   <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-emerald-400" />
                 )}
               </button>
-              {/* AirPlay Button (zero-licensing native WebKit AirPlay on Safari macOS/iOS) */}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void handleAppleAirPlay();
-                }}
-                className={`relative p-2 rounded border transition-colors flex items-center justify-center cursor-pointer ${
-                  castStatus === "connected" && castServiceType === "AirPlay"
-                    ? "bg-orange-500/85 border-orange-300 text-white shadow-[0_0_12px_rgba(249,115,22,0.5)]"
-                    : castStatus === "connecting" && castServiceType === "AirPlay"
-                      ? "bg-orange-500/30 border-orange-400 text-orange-200"
-                      : supportsNativeAirPlay
-                        ? "bg-black/75 hover:bg-black/90 text-white hover:text-orange-300 border-zinc-800"
-                        : "bg-black/75 hover:bg-black/90 text-zinc-300 hover:text-orange-300 border-zinc-800"
-                }`}
-                title={
-                  castStatus === "connected" && castServiceType === "AirPlay"
-                    ? `AirPlaying to ${currentCastDevice || "AirPlay Display"}`
-                    : supportsNativeAirPlay
-                      ? airplayAvailable
+              {/* AirPlay Button: ONLY shown when browser natively supports WebKit AirPlay (Safari on macOS / iOS) */}
+              {!isTauriDesktop() && supportsNativeAirPlay && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleAppleAirPlay();
+                  }}
+                  className={`relative p-2 rounded border transition-colors flex items-center justify-center cursor-pointer ${
+                    castStatus === "connected" && castServiceType === "AirPlay"
+                      ? "bg-orange-500/85 border-orange-300 text-white shadow-[0_0_12px_rgba(249,115,22,0.5)]"
+                      : castStatus === "connecting" && castServiceType === "AirPlay"
+                        ? "bg-orange-500/30 border-orange-400 text-orange-200"
+                        : "bg-black/75 hover:bg-black/90 text-white hover:text-orange-300 border-zinc-800"
+                  }`}
+                  title={
+                    castStatus === "connected" && castServiceType === "AirPlay"
+                      ? `AirPlaying to ${currentCastDevice || "AirPlay Display"}`
+                      : airplayAvailable
                         ? "AirPlay to Apple TV / Mac (Devices available)"
                         : "AirPlay to Apple TV / Mac"
-                      : "AirPlay (Built into Safari on macOS & iOS)"
-                }
-              >
-                <Airplay
-                  className={`w-4 h-4 ${
-                    castStatus === "connecting" && castServiceType === "AirPlay"
-                      ? "animate-pulse"
-                      : ""
-                  }`}
-                />
-                {airplayAvailable && castStatus === "idle" && (
-                  <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                )}
-              </button>
+                  }
+                >
+                  <Airplay
+                    className={`w-4 h-4 ${
+                      castStatus === "connecting" && castServiceType === "AirPlay"
+                        ? "animate-pulse"
+                        : ""
+                    }`}
+                  />
+                  {airplayAvailable && castStatus === "idle" && (
+                    <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                  )}
+                </button>
+              )}
               <button
                 onClick={(e) => {
                   e.stopPropagation();
@@ -18882,20 +18933,17 @@ export default function UnifiedPlayer({
                       setIsSubtitleStyleOpen(true);
                     }}
                     onResetDefaultStyle={() => {
-                      updateSubtitleSettings((prev) => {
-                        const nextOverrides = { ...prev.positionOverrides };
-                        delete nextOverrides[subtitleOverrideKey];
-                        return {
-                          ...prev,
-                          activeStyle: { ...DEFAULT_SUBTITLE_STYLE },
-                          activePresetId: "cinema-clean",
-                          positionOverrides: nextOverrides,
-                        };
-                      });
+                      updateSubtitleSettings((prev) => ({
+                        ...prev,
+                        activeStyle: { ...DEFAULT_SUBTITLE_STYLE },
+                        activePresetId: "cinema-clean",
+                        positionOverrides: {},
+                      }));
                     }}
                     onResetPosition={() => {
                       updateSubtitleSettings((prev) => {
                         const nextOverrides = { ...prev.positionOverrides };
+                        delete nextOverrides[GLOBAL_POSITION_OVERRIDE_KEY];
                         delete nextOverrides[subtitleOverrideKey];
                         return { ...prev, positionOverrides: nextOverrides };
                       });
@@ -20969,36 +21017,32 @@ export default function UnifiedPlayer({
                   />
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => void handleAppleAirPlay()}
-                  className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800/90 border border-zinc-800 text-left transition-colors cursor-pointer"
-                >
-                  <div className="flex items-center gap-3">
-                    <Airplay className="w-4 h-4 text-orange-400 shrink-0" />
-                    <div>
-                      <div className="text-xs font-semibold text-white">
-                        Apple AirPlay
-                      </div>
-                      <div className="text-[11px] text-zinc-400">
-                        {supportsNativeAirPlay
-                          ? airplayAvailable
+                {!isTauriDesktop() && supportsNativeAirPlay && (
+                  <button
+                    type="button"
+                    onClick={() => void handleAppleAirPlay()}
+                    className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-zinc-950 hover:bg-zinc-800/90 border border-zinc-800 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3">
+                      <Airplay className="w-4 h-4 text-orange-400 shrink-0" />
+                      <div>
+                        <div className="text-xs font-semibold text-white">
+                          Apple AirPlay
+                        </div>
+                        <div className="text-[11px] text-zinc-400">
+                          {airplayAvailable
                             ? "AirPlay receiver detected nearby"
-                            : "Open native Safari AirPlay picker"
-                          : "Available natively in Safari on macOS and iOS"}
+                            : "Open native Safari AirPlay picker"}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  <span
-                    className={`w-2 h-2 rounded-full shrink-0 ${
-                      airplayAvailable
-                        ? "bg-emerald-400"
-                        : supportsNativeAirPlay
-                          ? "bg-orange-400"
-                          : "bg-zinc-600"
-                    }`}
-                  />
-                </button>
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        airplayAvailable ? "bg-emerald-400" : "bg-orange-400"
+                      }`}
+                    />
+                  </button>
+                )}
               </div>
 
               {/* Practical Tips for Casting the Full Player / Timeline / Photos */}
@@ -21053,6 +21097,24 @@ export default function UnifiedPlayer({
           </div>
         </div>
       )}
+
+      {/* Windows Desktop & Media Station Cast Hub */}
+      <WindowsCastModal
+        isOpen={showWindowsCastModal}
+        onClose={() => setShowWindowsCastModal(false)}
+        mediaPath={
+          ((activeVideo?.file as unknown as { nativePath?: string; path?: string })?.nativePath) ||
+          ((activeVideo?.file as unknown as { path?: string })?.path) ||
+          null
+        }
+        mediaTitle={activeVideo?.name || "StitchDVR Media"}
+        isPhoto={Boolean(activeVideo && isPhoto(activeVideo.file as unknown as File))}
+        currentTimeSec={videoRef.current?.currentTime || 0}
+        isFullscreen={Boolean(isFullscreen || isFullWindow)}
+        onToggleFullscreen={() => void toggleFullscreen()}
+        activeDevice={activeWinCastDevice}
+        onActiveDeviceChange={(dev) => setActiveWinCastDevice(dev)}
+      />
 
       {/* Right-Click Context Menu on Footage Scrub (Portaled above all scrub bars & fullscreen layers) */}
       {contextMenu &&

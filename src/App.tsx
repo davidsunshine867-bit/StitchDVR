@@ -54,9 +54,12 @@ import { resolveVideoGpsForMapAsync } from "./gpsIndexStore";
 import { SavedFlag, verifyFlagInCurrentAlbum, buildStitchedPlaylistForFlags, resolveFlagParentAlbum } from "./flagsUtils";
 import { isVideoMatchingSearch, getSearchEngineConfig, SearchScope, WatchHistoryItem, resolveHistoryItemAlbum } from "./searchUtils";
 import {
+  AlbumLastWatchedState,
   LastStateSnapshot,
+  getAlbumLastWatchedState,
   getLastStateConfig,
   getLastStateSnapshot,
+  saveAlbumLastWatchedState,
   saveLastStateSnapshot,
   isAnyLastStateOptionEnabled,
 } from "./lastStateUtils";
@@ -318,6 +321,8 @@ export default function App() {
     !standaloneMediaPath &&
       Boolean(startupLastState.cfg.reloadLastAlbum && startupLastState.snap?.albumId)
   );
+  const isOpeningAlbumRef = useRef<boolean>(false);
+  const openingAlbumTokenRef = useRef<number>(0);
   const [liveLiquidFlowStatus, setLiveLiquidFlowStatus] = useState<{
     job: { percent: number; stage: string; targetFps: number; message?: string } | null;
     dismissed: boolean;
@@ -3540,12 +3545,149 @@ export default function App() {
     startBackgroundRefiner(importedVideos);
   };
 
+  const beginOpeningAlbum = () => {
+    openingAlbumTokenRef.current += 1;
+    isOpeningAlbumRef.current = true;
+    return openingAlbumTokenRef.current;
+  };
+
+  const endOpeningAlbum = (token: number, delayMs: number = 500) => {
+    if (delayMs <= 0) {
+      if (openingAlbumTokenRef.current === token) {
+        isOpeningAlbumRef.current = false;
+      }
+      return;
+    }
+    window.setTimeout(() => {
+      if (openingAlbumTokenRef.current === token) {
+        isOpeningAlbumRef.current = false;
+      }
+    }, delayMs);
+  };
+
+  const saveActiveAlbumStateNow = (
+    overrideAlbumId?: string | null,
+    overrideAlbumName?: string | null,
+    force: boolean = false,
+  ) => {
+    if (!force && (isRestoringLastStateRef.current || isOpeningAlbumRef.current)) return;
+    const targetAlbumId = overrideAlbumId ?? activeAlbumIdRef.current ?? activeAlbumRef.current?.id ?? null;
+    if (!targetAlbumId) return;
+
+    const playerSnap = lastPlayerStateRef.current;
+    const curVid = activePlayingVideoRef.current;
+    const rawTs =
+      playerSnap.currentTimestamp > 0
+        ? playerSnap.currentTimestamp
+        : getGlobalFocusTime() || curVid?.startTime || 0;
+    const activeVideoId = playerSnap.activeVideoId || curVid?.id || null;
+    const activeVideoName = playerSnap.activeVideoName || curVid?.name || null;
+
+    if (!activeVideoId && !activeVideoName && !(rawTs > 0)) return;
+
+    const rawOffset =
+      typeof playerSnap.offsetSec === "number" && Number.isFinite(playerSnap.offsetSec)
+        ? Math.max(0, playerSnap.offsetSec)
+        : curVid && rawTs > curVid.startTime
+          ? Math.max(0, (rawTs - curVid.startTime) / 1000)
+          : 0;
+
+    const stateToSave: AlbumLastWatchedState = {
+      albumId: targetAlbumId,
+      albumName: overrideAlbumName ?? activeAlbumRef.current?.name ?? activeAlbumNameRef.current ?? null,
+      timestampMs: rawTs > 0 ? rawTs : 0,
+      activeVideoId,
+      activeVideoName,
+      offsetSec: rawOffset,
+      savedAt: Date.now(),
+    };
+    saveAlbumLastWatchedState(stateToSave);
+  };
+
+  const resolveAlbumResumeTarget = (
+    albumId: string,
+    pool: VideoFile[],
+  ): { targetVid: VideoFile; resolvedTs: number; offsetSec: number } | null => {
+    if (!albumId || pool.length === 0) return null;
+    const saved = getAlbumLastWatchedState(albumId);
+    if (!saved) return null;
+    if (!saved.activeVideoId && !saved.activeVideoName && !(saved.timestampMs > 0)) return null;
+
+    const targetVid =
+      (saved.activeVideoId ? pool.find((v) => v.id === saved.activeVideoId) : undefined) ||
+      (saved.activeVideoName ? pool.find((v) => v.name === saved.activeVideoName) : undefined) ||
+      (saved.timestampMs > 0
+        ? pool.find(
+            (v) =>
+              saved.timestampMs >= v.startTime &&
+              saved.timestampMs <
+                v.startTime + Math.max(getMediaDurationMs(v, pictureDuration), 1000),
+          )
+        : undefined);
+
+    if (!targetVid) return null;
+
+    const isPic = isPhoto(targetVid.file);
+    const durSec = Math.max(0, getMediaDurationMs(targetVid, pictureDuration) / 1000);
+    const rawOffset =
+      typeof saved.offsetSec === "number" && Number.isFinite(saved.offsetSec)
+        ? Math.max(0, saved.offsetSec)
+        : saved.timestampMs > 0
+          ? Math.max(0, (saved.timestampMs - targetVid.startTime) / 1000)
+          : 0;
+    const maxOffset = durSec > 0.1 ? durSec - 0.05 : durSec;
+    const offsetSec = isPic ? 0 : Math.min(rawOffset, Math.max(0, maxOffset));
+    const resolvedTs = targetVid.startTime + offsetSec * 1000;
+    return { targetVid, resolvedTs, offsetSec };
+  };
+
+  const applyAlbumResumeTarget = (
+    albumId: string,
+    pool: VideoFile[],
+    shouldAutoPlay: boolean,
+    targetAlbum?: Album | null,
+  ): boolean => {
+    const resume = resolveAlbumResumeTarget(albumId, pool);
+    if (!resume) return false;
+    setActivePlayingVideo(resume.targetVid);
+    setLastViewedVideoId(resume.targetVid.id);
+    setLastPlayedVideoName(resume.targetVid.name);
+    setGlobalFocusTime(resume.resolvedTs);
+    if (targetAlbum && !isYouTubeAlbum(targetAlbum) && targetAlbum.stitch === false && targetAlbum.includeVideos !== false) {
+      setNonStitchedBrowserOpen(false);
+    }
+    setJumpToTime({
+      timestamp: resume.resolvedTs,
+      videoId: resume.targetVid.id,
+      videoName: resume.targetVid.name,
+      offsetSec: resume.offsetSec,
+      reqId: Date.now() + Math.random(),
+      autoPlay: shouldAutoPlay,
+      fromSearch: false,
+    });
+    return true;
+  };
+
   // Cleanly unload currently active album and media state
   const handleUnloadCurrentAlbum = async (nextAlbumName?: string) => {
     resetBackgroundProcessingPaused();
     setIsBackgroundPaused(false);
     if (!activeAlbumIdRef.current && videosRef.current.length === 0) return;
+    const prevAlbumId = activeAlbumIdRef.current || activeAlbumRef.current?.id || null;
     const prevName = activeAlbum?.name || activeAlbumNameRef.current || "Current Album";
+
+    // Persist outgoing album's exact last video and scrub position before clearing any state
+    if (prevAlbumId) {
+      saveActiveAlbumStateNow(prevAlbumId, prevName, true);
+    }
+    lastPlayerStateRef.current = {
+      ...lastPlayerStateRef.current,
+      currentTimestamp: 0,
+      activeVideoId: null,
+      activeVideoName: null,
+      offsetSec: 0,
+      isPlaying: false,
+    };
 
     setUnloadingAlbumInfo({
       currentAlbumName: prevName,
@@ -4099,6 +4241,7 @@ export default function App() {
         }
       }
       colVideos = [...colVideos].sort(fastCompareVideos);
+      const openToken = beginOpeningAlbum();
       setActiveAlbum(album);
       activeAlbumIdRef.current = album.id;
       setIncludePhotos(album.includePhotos !== false);
@@ -4118,15 +4261,22 @@ export default function App() {
         const tr = { start: minT, end: maxT };
         setTimeRange(tr);
         timeRangeRef.current = tr;
-        const focusTs =
-          preservePos !== undefined && preservePos !== null ? preservePos : minT;
         if (!options?.deferJump) {
-          setJumpToTime({
-            timestamp: focusTs,
-            reqId: Date.now() + Math.random(),
-            autoPlay: Boolean(options?.autoPlay),
-            fromSearch: false,
-          });
+          if (preservePos !== undefined && preservePos !== null) {
+            setJumpToTime({
+              timestamp: preservePos,
+              reqId: Date.now() + Math.random(),
+              autoPlay: Boolean(options?.autoPlay),
+              fromSearch: false,
+            });
+          } else if (!applyAlbumResumeTarget(album.id, colVideos, Boolean(options?.autoPlay), album)) {
+            setJumpToTime({
+              timestamp: minT,
+              reqId: Date.now() + Math.random(),
+              autoPlay: Boolean(options?.autoPlay),
+              fromSearch: false,
+            });
+          }
         }
       } else {
         setTimeRange(null);
@@ -4134,6 +4284,7 @@ export default function App() {
       setForceContinuousPlay(false);
       setStartPaused(!Boolean(options?.autoPlay));
       setViewMode("player");
+      endOpeningAlbum(openToken, 500);
       return true;
     }
 
@@ -4172,6 +4323,7 @@ export default function App() {
         if (st.cached && st.localPath) cachedPathMap[vidId] = st.localPath;
       }
 
+      const openToken = beginOpeningAlbum();
       const ytVideos = buildVideoFilesForYouTubeAlbum(ytAlbum, cachedPathMap);
       albumVideosCacheRef.current[ytAlbum.id] = ytVideos;
       setVideos(ytVideos);
@@ -4193,8 +4345,14 @@ export default function App() {
 
         const shouldAutoPlay = Boolean(options?.autoPlay);
         if (!options?.deferJump) {
-          let targetStartTime = preservePos;
-          if (targetStartTime === undefined || targetStartTime === null) {
+          if (preservePos !== undefined && preservePos !== null) {
+            setJumpToTime({
+              timestamp: preservePos,
+              reqId: Date.now() + Math.random(),
+              autoPlay: shouldAutoPlay,
+              fromSearch: false,
+            });
+          } else if (!applyAlbumResumeTarget(ytAlbum.id, sorted, shouldAutoPlay, ytAlbum)) {
             const progMap = getAllYouTubeWatchProgress();
             const firstResume =
               sorted.find((v) => {
@@ -4206,17 +4364,17 @@ export default function App() {
                 return !p || !p.watched;
               }) ||
               sorted[0];
-            targetStartTime = firstResume.startTime;
+            setJumpToTime({
+              timestamp: firstResume.startTime,
+              reqId: Date.now() + Math.random(),
+              autoPlay: shouldAutoPlay,
+              fromSearch: false,
+            });
           }
-          setJumpToTime({
-            timestamp: targetStartTime,
-            reqId: Date.now() + Math.random(),
-            autoPlay: shouldAutoPlay,
-            fromSearch: false,
-          });
         }
         setForceContinuousPlay(false);
         setStartPaused(!shouldAutoPlay);
+        endOpeningAlbum(openToken, 500);
 
         if (getYouTubeSettings().autoPrefetchNext) {
           for (const v of sorted.slice(0, 2)) {
@@ -4228,6 +4386,7 @@ export default function App() {
       } else {
         setTimeRange(null);
         timeRangeRef.current = null;
+        endOpeningAlbum(openToken, 0);
       }
 
       // Background auto-sync for linked sources marked autoSyncOnLaunch
@@ -4400,6 +4559,19 @@ export default function App() {
         setVideos(merged);
         videosRef.current = merged;
 
+        const wasMobileSameAlbum = activeAlbumIdRef.current === album.id;
+        if (!wasMobileSameAlbum && activeAlbumIdRef.current) {
+          saveActiveAlbumStateNow(activeAlbumIdRef.current, activeAlbumRef.current?.name || null, true);
+          lastPlayerStateRef.current = {
+            ...lastPlayerStateRef.current,
+            currentTimestamp: 0,
+            activeVideoId: null,
+            activeVideoName: null,
+            offsetSec: 0,
+            isPlaying: false,
+          };
+        }
+        const openToken = beginOpeningAlbum();
         setActiveAlbum(album);
         activeAlbumIdRef.current = album.id;
         setViewMode("player");
@@ -4410,7 +4582,12 @@ export default function App() {
           const maxTime = sorted[sorted.length - 1].startTime + getMediaDurationMs(sorted[sorted.length - 1]);
           setFolderFilterContext(null);
           setTimeRange({ start: minTime, end: maxTime });
-          const focusPos = preservePos !== undefined && preservePos !== null ? preservePos : (activePlayingVideo?.startTime ?? getGlobalFocusTime());
+          const focusPos =
+            preservePos !== undefined && preservePos !== null
+              ? preservePos
+              : wasMobileSameAlbum
+                ? (activePlayingVideo?.startTime ?? getGlobalFocusTime())
+                : null;
           const shouldAutoPlay = Boolean(options?.autoPlay);
           const isAlbumNonStitched = cleanAlbum.includeVideos !== false && cleanAlbum.stitch === false;
           if (!shouldAutoPlay) {
@@ -4418,7 +4595,16 @@ export default function App() {
             setNonStitchedBrowserOpen(isAlbumNonStitched);
           }
           if (!options?.deferJump) {
-            if (focusPos !== null && focusPos !== undefined && (activeAlbumIdRef.current === cleanAlbum.id || preservePos !== undefined)) {
+            if (preservePos !== undefined && preservePos !== null) {
+              setJumpToTime({
+                timestamp: preservePos,
+                reqId: Date.now() + Math.random(),
+                autoPlay: shouldAutoPlay,
+                fromSearch: false,
+              });
+            } else if (!wasMobileSameAlbum && applyAlbumResumeTarget(cleanAlbum.id, sorted, shouldAutoPlay, cleanAlbum)) {
+              // Restored saved video and scrub position for this album
+            } else if (focusPos !== null && focusPos !== undefined && wasMobileSameAlbum) {
               setJumpToTime({
                 timestamp: focusPos,
                 reqId: Date.now() + Math.random(),
@@ -4443,6 +4629,7 @@ export default function App() {
           }
           setStartPaused(!Boolean(options?.autoPlay));
         }
+        endOpeningAlbum(openToken, 500);
         return true;
       } else {
         triggerDriveAuthPopup(
@@ -4568,6 +4755,7 @@ export default function App() {
       setStartPaused(true);
     }
 
+    const openToken = beginOpeningAlbum();
     setActiveAlbum(cleanAlbum);
     activeAlbumIdRef.current = cleanAlbum.id;
     setViewMode("player");
@@ -4662,15 +4850,22 @@ export default function App() {
 
         const shouldAutoPlay = Boolean(options?.autoPlay);
         if (!options?.deferJump) {
-          if (focusPos !== null && focusPos !== undefined && (isSameAlbum || (preservePos !== undefined && preservePos !== null))) {
+          if (preservePos !== undefined && preservePos !== null) {
+            setJumpToTime({
+              timestamp: preservePos,
+              reqId: Date.now() + Math.random(),
+              autoPlay: shouldAutoPlay,
+              fromSearch: false,
+            });
+          } else if (isSameAlbum && focusPos !== null && focusPos !== undefined) {
             setJumpToTime({
               timestamp: focusPos,
               reqId: Date.now() + Math.random(),
               autoPlay: shouldAutoPlay,
               fromSearch: false,
             });
-            if (isSameAlbum && currentActiveVid) setActivePlayingVideo(currentActiveVid);
-          } else {
+            if (currentActiveVid) setActivePlayingVideo(currentActiveVid);
+          } else if (!applyAlbumResumeTarget(cleanAlbum.id, albumVids, shouldAutoPlay, cleanAlbum)) {
             setJumpToTime({
               timestamp: minTime,
               reqId: Date.now() + Math.random(),
@@ -4681,6 +4876,7 @@ export default function App() {
         }
         setForceContinuousPlay(false);
         setStartPaused(!shouldAutoPlay);
+        endOpeningAlbum(openToken, 500);
 
         // Ensure loading modal stays closed for instant cached loads!
         isScanningDirsRef.current = false;
@@ -4714,15 +4910,25 @@ export default function App() {
         timeRangeRef.current = newTimeRange;
         const shouldAutoPlay = Boolean(options?.autoPlay);
         if (!options?.deferJump) {
-          setJumpToTime({
-            timestamp: (preservePos !== undefined && preservePos !== null) ? preservePos : minTime,
-            reqId: Date.now() + Math.random(),
-            autoPlay: shouldAutoPlay,
-            fromSearch: false,
-          });
+          if (preservePos !== undefined && preservePos !== null) {
+            setJumpToTime({
+              timestamp: preservePos,
+              reqId: Date.now() + Math.random(),
+              autoPlay: shouldAutoPlay,
+              fromSearch: false,
+            });
+          } else if (!applyAlbumResumeTarget(cleanAlbum.id, albumVids, shouldAutoPlay, cleanAlbum)) {
+            setJumpToTime({
+              timestamp: minTime,
+              reqId: Date.now() + Math.random(),
+              autoPlay: shouldAutoPlay,
+              fromSearch: false,
+            });
+          }
         }
         setForceContinuousPlay(false);
         setStartPaused(!shouldAutoPlay);
+        endOpeningAlbum(openToken, 500);
       } else {
         setFolderFilterContext(null);
         if (!isSameAlbum) setTimeRange(null);
@@ -5029,6 +5235,7 @@ export default function App() {
           setProblemFolders(problems.length > 0 ? problems : cleanedDirs);
           setViewMode("albums");
         }
+        endOpeningAlbum(openToken, 0);
         return false;
       }
 
@@ -5389,7 +5596,7 @@ export default function App() {
             autoPlay: shouldAutoPlay,
             fromSearch: false,
           });
-        } else {
+        } else if (!applyAlbumResumeTarget(cleanAlbum.id, finalized, shouldAutoPlay, cleanAlbum)) {
           setJumpToTime({
             timestamp: minTime,
             reqId: Date.now() + Math.random(),
@@ -5441,6 +5648,7 @@ export default function App() {
         }
       }, 650);
     }
+    endOpeningAlbum(openToken, 500);
     return true;
   };
 
@@ -7488,7 +7696,9 @@ export default function App() {
   );
 
   const persistCurrentLastStateNow = useCallback(() => {
-    if (isRestoringLastStateRef.current) return;
+    if (isRestoringLastStateRef.current || isOpeningAlbumRef.current) return;
+    // Always save per-album last watched state for the active album regardless of startup config
+    saveActiveAlbumStateNow();
     const cfg = getLastStateConfig();
     if (!isAnyLastStateOptionEnabled(cfg)) return;
     const playerSnap = lastPlayerStateRef.current;

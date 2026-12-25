@@ -26,6 +26,8 @@ import type {
 
 const STORAGE_KEY = "stitch_dvr_subtitles_workstation_v1";
 export const CAPTIONS_SYNC_CHANNEL = "stitchdvr-captions-sync";
+export const GLOBAL_POSITION_OVERRIDE_KEY = "__global__";
+export const SUBTITLE_SETTINGS_EVENT = "stitch-subtitle-settings-changed";
 
 export const DEFAULT_SUBTITLE_STYLE: SubtitleStyleConfig = {
   fontFamily: '"Inter", "Segoe UI", system-ui, sans-serif',
@@ -268,6 +270,13 @@ export function saveSubtitleSettings(next: SubtitleWorkstationSettings): void {
     safeLocalStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   } catch {
     // ignore storage quota failures
+  }
+  try {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(SUBTITLE_SETTINGS_EVENT, { detail: next }));
+    }
+  } catch {
+    // ignore event dispatch failures
   }
 }
 

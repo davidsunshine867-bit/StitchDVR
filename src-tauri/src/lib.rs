@@ -10,6 +10,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::{Emitter, Manager};
 
+mod casting;
 mod steam_dash;
 mod youtube;
 
@@ -7640,7 +7641,18 @@ pub fn run() {
       remix_pick_save_path,
       remix_write_temp_audio,
       remix_export_video,
-      cancel_remix_export_job
+      cancel_remix_export_job,
+      casting::cast_get_capabilities,
+      casting::cast_discover_devices,
+      casting::cast_add_custom_device,
+      casting::cast_start_stream,
+      casting::cast_stop_stream,
+      casting::cast_send_media,
+      casting::cast_control,
+      casting::cast_open_miracast,
+      casting::cast_list_monitors,
+      casting::cast_open_tv_window,
+      casting::cast_open_in_browser
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {
