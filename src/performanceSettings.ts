@@ -47,6 +47,7 @@ export interface VideoPerformanceSettings {
   liquidFlowMethod: LiquidFlowMethod;
   liquidFlowGpuIndex: number;
   showRealFps: boolean;
+  fullScreenKeepAwake: boolean;
 }
 
 export interface CodecHwCapability {
@@ -251,6 +252,7 @@ export const DEFAULT_PERFORMANCE_SETTINGS: VideoPerformanceSettings = {
   liquidFlowMethod: "fast",
   liquidFlowGpuIndex: 0,
   showRealFps: false,
+  fullScreenKeepAwake: false,
 };
 
 export const TARGET_FPS_PRESETS: Array<{
@@ -414,6 +416,10 @@ export function sanitizePerformanceSettings(
       typeof raw?.showRealFps === "boolean"
         ? raw.showRealFps
         : storedRealFps === "true",
+    fullScreenKeepAwake:
+      typeof raw?.fullScreenKeepAwake === "boolean"
+        ? raw.fullScreenKeepAwake
+        : false,
   };
 }
 

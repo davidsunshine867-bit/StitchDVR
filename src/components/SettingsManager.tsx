@@ -675,7 +675,7 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     tabId: "audio_codec",
     tabLabel: "Codec & Audio Settings",
     title: "Hardware Acceleration (GPU) & Driver Optimization",
-    keywords: "hardware acceleration hw gpu auto software fallback webgl 2d canvas rendering cpu decoding nvidia geforce rtx nvdec nvenc amd radeon vcn amf intel arc d3d11 webview2 fullscreen priority low latency",
+    keywords: "hardware acceleration hw gpu auto software fallback webgl 2d canvas rendering cpu decoding nvidia geforce rtx nvdec nvenc amd radeon vcn amf intel arc d3d11 webview2 fullscreen priority low latency full screen keep awake scrub bar transparent invisible lockup stall dwm",
   },
   {
     id: "ac_decoder_switch",
@@ -8343,6 +8343,25 @@ export default function SettingsManager({
                       </span>
                       <span className="text-[11px] text-zinc-400 block mt-0.5 leading-snug">
                         Locks brightness, contrast, and color shader uploads 1:1 to decoded video frames inside the sRGB compositor pipeline so colors stay identical across windowed and fullscreen playback.
+                      </span>
+                    </div>
+                  </label>
+
+                  <label className="md:col-span-2 flex items-start gap-3 p-3.5 rounded-xl bg-zinc-950/70 border border-zinc-800 cursor-pointer hover:border-zinc-700 transition-colors">
+                    <input
+                      type="checkbox"
+                      checked={perfSettings.fullScreenKeepAwake}
+                      onChange={(e) =>
+                        updatePerfSetting({ fullScreenKeepAwake: e.target.checked })
+                      }
+                      className="mt-0.5 w-4 h-4 rounded border-zinc-700 bg-zinc-900 text-amber-500 focus:ring-amber-500 shrink-0"
+                    />
+                    <div>
+                      <span className="text-xs font-semibold text-zinc-100 block">
+                        Full Screen Keep Awake
+                      </span>
+                      <span className="text-[11px] text-zinc-400 block mt-0.5 leading-snug">
+                        When enabled in fullscreen and the scrub bars auto-hide, keeps an invisible full-width compositor strip matching the scrub bars&apos; footprint active so Windows DWM/WebView2 cannot drop into the idle stalling presentation mode (especially when unfocused). Because Chromium culls literal <code className="text-zinc-300">opacity: 0</code> layers, this uses a sub-1% alpha layer (<code className="text-zinc-300">0.004</code>) that is invisible to the eye. Off by default.
                       </span>
                     </div>
                   </label>

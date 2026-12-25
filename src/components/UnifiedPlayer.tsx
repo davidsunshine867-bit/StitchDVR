@@ -1261,6 +1261,9 @@ export default function UnifiedPlayer({
   const [perfSettings, setPerfSettings] = useState<VideoPerformanceSettings>(() =>
     getPerformanceSettings(),
   );
+  const perfSettingsRef = useRef<VideoPerformanceSettings>(perfSettings);
+  perfSettingsRef.current = perfSettings;
+  const [fsAutoWakeActive, setFsAutoWakeActive] = useState<boolean>(false);
   const [decoderState, setDecoderState] = useState<DecoderRuntimeState>(() =>
     decoderSwitchEngine.getState(),
   );
@@ -5118,28 +5121,55 @@ export default function UnifiedPlayer({
 
   const pulseCompositorKeepalive = useCallback((_reason?: string) => {
     const canvas = compositorKeepaliveRef.current;
-    if (!canvas) return;
+    const strip = fsKeepAwakeCanvasRef.current;
+    if (!canvas && !strip) return;
     const tickState = compositorTickRef.current;
     tickState.flip = !tickState.flip;
     tickState.flips += 1;
     tickState.lastMs = typeof performance !== "undefined" ? performance.now() : Date.now();
-    try {
-      // Paint an imperceptibly alpha-blended 4x4 GPU-composited rect at viewport center so it intersects
-      // the active <video> quad even on ultrawide monitors (defeating Win10 DComp MPO plane isolation).
-      const ctx = canvas.getContext("2d", { alpha: true });
-      if (ctx) {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.fillStyle = tickState.flip
-          ? "rgba(128,128,128,0.012)"
-          : "rgba(128,128,128,0.02)";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (canvas) {
+      try {
+        // Paint an imperceptibly alpha-blended 4x4 GPU-composited rect at viewport center so it intersects
+        // the active <video> quad even on ultrawide monitors (defeating Win10 DComp MPO plane isolation).
+        const ctx = canvas.getContext("2d", { alpha: true });
+        if (ctx) {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.fillStyle = tickState.flip
+            ? "rgba(128,128,128,0.012)"
+            : "rgba(128,128,128,0.02)";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+      } catch {
+        // ignore canvas context errors
       }
-    } catch {
-      // ignore canvas context errors
+      canvas.style.transform = tickState.flip
+        ? "translate3d(-50%, -50%, 0px) translate3d(0.5px, 0.5px, 0px)"
+        : "translate3d(-50%, -50%, 0px) translate3d(0px, 0px, 0px)";
     }
-    canvas.style.transform = tickState.flip
-      ? "translate3d(-50%, -50%, 0px) translate3d(0.5px, 0.5px, 0px)"
-      : "translate3d(-50%, -50%, 0px) translate3d(0px, 0px, 0px)";
+    if (strip) {
+      try {
+        // Full-width imperceptible bottom scrub-bar-footprint keepalive (sub-1% alpha, invisible to the eye).
+        // Unlike literal CSS opacity:0 (which Chromium culls), this forces an active composited damage band
+        // across the bottom edge of the fullscreen <video> quad matching the visible scrub bars' geometry.
+        const sctx = strip.getContext("2d", { alpha: true });
+        if (sctx) {
+          sctx.clearRect(0, 0, strip.width, strip.height);
+          sctx.fillStyle = tickState.flip
+            ? "rgba(0,0,0,0.004)"
+            : "rgba(1,1,1,0.004)";
+          sctx.fillRect(0, 0, strip.width, strip.height);
+          // Alternating invisible edge scanline prevents DWM from deduplicating static damage regions
+          const yRow = tickState.flip ? strip.height - 2 : 0;
+          sctx.fillStyle = "rgba(128,128,128,0.004)";
+          sctx.fillRect(0, yRow, strip.width, 1);
+        }
+      } catch {
+        // ignore canvas context errors
+      }
+      strip.style.transform = tickState.flip
+        ? "translate3d(0px, 0.5px, 0px)"
+        : "translate3d(0px, 0px, 0px)";
+    }
   }, []);
 
   // Attach requestVideoFrameCallback tracer on the active video element to verify actual presented compositor frames
@@ -9256,7 +9286,7 @@ export default function UnifiedPlayer({
       if (changes.length > 0) {
         const lastMouseAgo =
           td.lastMouseMoveWallMs > 0 ? Math.round(now - td.lastMouseMoveWallMs) : -1;
-        const summary = `[STATE-TRANSITION:${trigger}] ${changes.join(", ")} | locked=${isPlayerLockedRef.current}, lastMouseAgo=${lastMouseAgo}ms, isPlaying=${isPlayingRef.current}, keepaliveFlips=${compositorTickRef.current.flips}`;
+        const summary = `[STATE-TRANSITION:${trigger}] ${changes.join(", ")} | locked=${isPlayerLockedRef.current}, lastMouseAgo=${lastMouseAgo}ms, isPlaying=${isPlayingRef.current}, fsKA=${perfSettingsRef.current.fullScreenKeepAwake ? 1 : 0}, fsWake=${fsCompositorWakeRef.current.active ? 1 : 0}, keepaliveFlips=${compositorTickRef.current.flips}`;
         td.lastSummary = summary;
         reportAdvancedDiagnostic("INFO", "PLAYER", summary);
       }
@@ -11384,8 +11414,14 @@ export default function UnifiedPlayer({
         slowdownCountSession: playbackAnomalyStatsRef.current.slowdowns,
         dropBurstCountSession: playbackAnomalyStatsRef.current.dropBursts,
         lastAnomalySummary: playbackAnomalyStatsRef.current.lastSummary,
-        compositorKeepaliveActive: Boolean(compositorKeepaliveRef.current),
-        compositorKeepaliveType: compositorKeepaliveRef.current ? "canvas4x4-rgb-flip" : "none",
+        compositorKeepaliveActive: Boolean(compositorKeepaliveRef.current || fsKeepAwakeCanvasRef.current),
+        compositorKeepaliveType: fsKeepAwakeCanvasRef.current
+          ? perfSettingsRef.current.fullScreenKeepAwake
+            ? "fsKeepAwakeBar-alpha0.004"
+            : "fsAutoWakeBar-alpha0.004"
+          : compositorKeepaliveRef.current
+            ? "canvas4x4-rgb-flip"
+            : "none",
         compositorKeepaliveFlips: compositorTickRef.current.flips,
         earlyDroopWakeups: wc.earlyDroopWakeups,
         hardReloadsSuppressed: wc.hardReloadsSuppressed,
@@ -11992,6 +12028,11 @@ export default function UnifiedPlayer({
   const lastDiagTimestampRef = useRef<number>(0);
   const lastPlayRetryTimeRef = useRef<number>(0);
   const compositorKeepaliveRef = useRef<HTMLCanvasElement | null>(null);
+  const fsKeepAwakeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fsCompositorWakeRef = useRef<{ active: boolean; highProcTicks: number }>({
+    active: false,
+    highProcTicks: 0,
+  });
   const compositorTickRef = useRef<{ lastMs: number; flip: boolean; flips: number }>({ lastMs: 0, flip: false, flips: 0 });
   const watchdogBypassPauseUntilRef = useRef<number>(0);
   const playbackWatchdogRef = useRef<{
@@ -12675,12 +12716,15 @@ export default function UnifiedPlayer({
 
           // Closed-loop hardware decode backpressure: immediately pause/abort secondary filmstrips & thumbnails
           // if the active video experiences rising rVFC decode latency, drops, low readyState, or FPS droop.
+          const clipTimeForGuard = activeMetrics?.currentTime ?? 0;
+          const isClipInitPhase = clipTimeForGuard < 1.5 && decodedFps === null && (droppedPerSec ?? 0) === 0;
           if (
             isVideoPlayingNow &&
             settledPlayback &&
             activeRawEl &&
             !activeRawEl.seeking &&
-            !pendingJumpRef.current
+            !pendingJumpRef.current &&
+            !isClipInitPhase
           ) {
             const avgProcPressure = vfcStatsForGuards?.avgProcMs ?? 0;
             const procThreshold = isHevcOr4kNow ? 110 : 160;
@@ -12703,6 +12747,53 @@ export default function UnifiedPlayer({
                   `[PLAYBACK-BACKPRESSURE] Engaged for "${curActiveVideo?.name}" (hevcOr4k=${isHevcOr4kNow}, procAvg=${avgProcPressure.toFixed(1)}ms, drop+=${droppedPerSec ?? 0}, dec=${decodedFps ?? "?"}/${expectedFpsNow ?? "?"}, ready=${activeRawEl.readyState}, prebuf=${isPrebufferingNow})`,
                 );
               }
+            }
+          }
+
+          // Automatic Fullscreen Hidden-Controls Compositor Wake Guard:
+          // Diagnostics showed that when anyFS=true + controlsHidden=true (+ focus=false), Windows DWM/WebView2
+          // can throttle native <video> presentation into a stalling state (procAvg 80 -> 340 -> 1216ms) even
+          // with zero GPU load, and immediately recovers the instant the scrub-bar layer reappears.
+          const fsw = fsCompositorWakeRef.current;
+          const inHiddenFullscreenPlayback =
+            isAnyFullscreenRef.current &&
+            (shouldAutoHideControlsRef.current || isPlayerLockedRef.current) &&
+            isVideoPlayingNow;
+          if (!inHiddenFullscreenPlayback) {
+            if (fsw.active || fsw.highProcTicks > 0) {
+              fsw.highProcTicks = 0;
+              if (fsw.active) {
+                fsw.active = false;
+                setFsAutoWakeActive(false);
+              }
+            }
+          } else if (
+            settledPlayback &&
+            activeRawEl &&
+            !activeRawEl.seeking &&
+            !pendingJumpRef.current &&
+            !isClipInitPhase &&
+            (activeMetrics?.bufferedAheadSec ?? 0) > 1.5
+          ) {
+            const avgProcFs = vfcStatsForGuards?.avgProcMs ?? 0;
+            const fsStallSignal =
+              avgProcFs >= 180 ||
+              (droppedPerSec ?? 0) >= 3 ||
+              activeRawEl.readyState <= 2;
+            if (fsStallSignal) {
+              fsw.highProcTicks += 1;
+              if (!fsw.active && (fsw.highProcTicks >= 2 || activeRawEl.readyState <= 2)) {
+                fsw.active = true;
+                setFsAutoWakeActive(true);
+                pulseCompositorKeepalive("fs-auto-wake");
+                reportAdvancedDiagnostic(
+                  "WARN",
+                  "PERF",
+                  `[FS-COMPOSITOR-WAKE] Auto-engaged invisible bottom keep-awake strip for "${curActiveVideo?.name}" (t=${clipTimeForGuard.toFixed(2)}s, procAvg=${avgProcFs.toFixed(1)}ms, drop+=${droppedPerSec ?? 0}, ready=${activeRawEl.readyState}, focus=${typeof document !== "undefined" && typeof document.hasFocus === "function" ? document.hasFocus() : true}, fsKA=${perfSettingsRef.current.fullScreenKeepAwake ? 1 : 0})`,
+                );
+              }
+            } else if (avgProcFs < 120 && (droppedPerSec ?? 0) === 0 && activeRawEl.readyState >= 3) {
+              fsw.highProcTicks = 0;
             }
           }
           const loopModeTag = isRepeatingActiveVideoRef.current
@@ -12831,6 +12922,7 @@ export default function UnifiedPlayer({
             activeMetrics &&
             !activeRawEl.seeking &&
             !pendingJumpRef.current &&
+            !isClipInitPhase &&
             (activeMetrics.bufferedAheadSec ?? 0) > 2.0 &&
             (speedRatio === null || speedRatio >= 0.85)
           ) {
@@ -12923,6 +13015,7 @@ export default function UnifiedPlayer({
                 !activeRawEl.seeking &&
                 !pendingJumpRef.current,
             ),
+            nativeBypassActive: Boolean(wp?.forceNativeBypassed),
           });
           if (switchOutcome.switched) {
             if (decoderStateRef.current.settings.pauseBgDecodersOnStutter) {
@@ -12970,7 +13063,12 @@ export default function UnifiedPlayer({
               const focus = focusNow;
               const winDim = typeof window !== "undefined" ? `${window.innerWidth}x${window.innerHeight}@${(window.devicePixelRatio || 1).toFixed(2)}` : "?";
               const slice5s = rc.samples.slice(-6).map((s) => s.line).join(" | ");
-              const detailStr = `[PLAYBACK-ANOMALY:${kinds}] "${curActiveVideo?.name}" t=${activeMetrics?.currentTime?.toFixed(2)}s | ratio=${speedRatio?.toFixed(2) ?? "?"}x, decFps=${decodedFps ?? "?"}(exp=${expectedFpsNow ?? "?"}), drop+=${droppedPerSec ?? "?"}, cor+=${corruptedPerSec ?? "?"}, vfc=${vfcFps ?? "?"}fps(gap=${vfcMaxGapMs ?? "?"}ms,procAvg=${vfcStatsForGuards?.avgProcMs ?? "?"}ms), raf=${rafFps}Hz(gap=${rafMaxGapMs}ms) | ready=${activeRawEl.readyState}, net=${activeRawEl.networkState}, loop=${loopModeTag}, seek=${activeRawEl.seeking}, buf=${activeMetrics?.bufferedAheadSec?.toFixed(2)}s(d=${bufDeltaSec ?? "?"}s) | queues(vid=${resSnap.videoThumbQueueLen}[d${dVidQ >= 0 ? "+" : ""}${dVidQ}]/act=${resSnap.activeVideoThumbDecoders}, pho=${resSnap.photoThumbQueueLen}[d${dPhoQ >= 0 ? "+" : ""}${dPhoQ}]/act=${resSnap.activePhotoThumbDecoders}, fs=${resSnap.filmstripQueueLen}[d${dFsQ >= 0 ? "+" : ""}${dFsQ}]/act=${resSnap.activeFilmstripWorkers}) | locked=${isPlayerLockedRef.current}, fsPrio=${isFullscreenPriorityRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), lastMouseAgo=${lastMouseAgo}ms, keepalive=${compositorKeepaliveRef.current ? `canvas4x4(flips=${compositorTickRef.current.flips})` : "none"}, wgl=${wglFmt}, decoder=${decoderStateRef.current.activeEngine}(${decoderStateRef.current.settings.mode}), droopWakeups=${wc.earlyDroopWakeups}, reloadsSup=${wc.hardReloadsSuppressed}/Exec=${wc.hardReloadsExecuted}, vis=${vis}, focus=${focus}, win=${winDim} | slice5s=[${slice5s}]`;
+              const keepaliveDiagLabel = fsKeepAwakeCanvasRef.current
+                ? `${perfSettingsRef.current.fullScreenKeepAwake ? "fsKeepAwakeBar" : "fsAutoWakeBar"}(flips=${compositorTickRef.current.flips})`
+                : compositorKeepaliveRef.current
+                  ? `canvas4x4(flips=${compositorTickRef.current.flips})`
+                  : "none";
+              const detailStr = `[PLAYBACK-ANOMALY:${kinds}] "${curActiveVideo?.name}" t=${activeMetrics?.currentTime?.toFixed(2)}s | ratio=${speedRatio?.toFixed(2) ?? "?"}x, decFps=${decodedFps ?? "?"}(exp=${expectedFpsNow ?? "?"}), drop+=${droppedPerSec ?? "?"}, cor+=${corruptedPerSec ?? "?"}, vfc=${vfcFps ?? "?"}fps(gap=${vfcMaxGapMs ?? "?"}ms,procAvg=${vfcStatsForGuards?.avgProcMs ?? "?"}ms), raf=${rafFps}Hz(gap=${rafMaxGapMs}ms) | ready=${activeRawEl.readyState}, net=${activeRawEl.networkState}, loop=${loopModeTag}, seek=${activeRawEl.seeking}, buf=${activeMetrics?.bufferedAheadSec?.toFixed(2)}s(d=${bufDeltaSec ?? "?"}s) | queues(vid=${resSnap.videoThumbQueueLen}[d${dVidQ >= 0 ? "+" : ""}${dVidQ}]/act=${resSnap.activeVideoThumbDecoders}, pho=${resSnap.photoThumbQueueLen}[d${dPhoQ >= 0 ? "+" : ""}${dPhoQ}]/act=${resSnap.activePhotoThumbDecoders}, fs=${resSnap.filmstripQueueLen}[d${dFsQ >= 0 ? "+" : ""}${dFsQ}]/act=${resSnap.activeFilmstripWorkers}) | locked=${isPlayerLockedRef.current}, fsPrio=${isFullscreenPriorityRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), lastMouseAgo=${lastMouseAgo}ms, fsKA=${perfSettingsRef.current.fullScreenKeepAwake ? 1 : 0}, fsWake=${fsCompositorWakeRef.current.active ? 1 : 0}, keepalive=${keepaliveDiagLabel}, wgl=${wglFmt}, decoder=${decoderStateRef.current.activeEngine}(${decoderStateRef.current.settings.mode}), droopWakeups=${wc.earlyDroopWakeups}, reloadsSup=${wc.hardReloadsSuppressed}/Exec=${wc.hardReloadsExecuted}, vis=${vis}, focus=${focus}, win=${winDim} | slice5s=[${slice5s}]`;
               anom.lastSummary = detailStr;
               reportDiagnostic("WARN", "PERF", detailStr);
             }
@@ -12987,10 +13085,15 @@ export default function UnifiedPlayer({
             const vis = visNow;
             const focus = focusNow;
             const pwr = getCachedPlaybackPowerPriorityStatus();
+            const keepaliveTickLabel = fsKeepAwakeCanvasRef.current
+              ? `${perfSettingsRef.current.fullScreenKeepAwake ? "fsKeepAwakeBar" : "fsAutoWakeBar"}(flips=${compositorTickRef.current.flips})`
+              : compositorKeepaliveRef.current
+                ? `canvas4x4(flips=${compositorTickRef.current.flips})`
+                : "none";
             reportAdvancedDiagnostic(
               "INFO",
               "PLAYER",
-              `[PLAYBACK-TICK] Playhead: ${new Date(curTs).toLocaleTimeString()} (${curTs}ms). Active: "${curActiveVideo?.name}" (${curActiveVideo?.id}, isPhoto=${curActiveVideo ? isPhoto(curActiveVideo.file as any) : false}, dur=${curActiveVideo?.duration}s). Video1: [id=${el1?.dataset.videoId}, time=${el1?.currentTime?.toFixed(2)}s, paused=${el1?.paused}, state=${el1?.readyState}, net=${el1?.networkState}, loop=${el1?.loop ?? false}, seek=${el1?.seeking ?? false}, buf=${m1?.bufferedAheadSec?.toFixed(2)}s, q=${m1?.totalFrames}/${m1?.droppedFrames}/c=${m1?.corruptedFrames ?? 0}]. Video2: [id=${el2?.dataset.videoId}, time=${el2?.currentTime?.toFixed(2)}s, paused=${el2?.paused}, state=${el2?.readyState}, net=${el2?.networkState}, loop=${el2?.loop ?? false}, seek=${el2?.seeking ?? false}, buf=${m2?.bufferedAheadSec?.toFixed(2)}s, q=${m2?.totalFrames}/${m2?.droppedFrames}/c=${m2?.corruptedFrames ?? 0}]. ActiveIndex=${curActiveVideoIndex} | raf=${rafFps}Hz(gap=${rafMaxGapMs}ms), vfc=${vfcFps ?? "?"}fps(procAvg=${vfcStatsForGuards?.avgProcMs ?? "?"}ms), dec=${decodedFps ?? "?"}fps(exp=${expectedFpsNow ?? "?"}), drop+=${droppedPerSec ?? "?"}, cor+=${corruptedPerSec ?? "?"}, ratio=${speedRatio?.toFixed(2) ?? "?"}x | queues(v=${resSnapTick.videoThumbQueueLen}/a${resSnapTick.activeVideoThumbDecoders},p=${resSnapTick.photoThumbQueueLen}/a${resSnapTick.activePhotoThumbDecoders},f=${resSnapTick.filmstripQueueLen}/a${resSnapTick.activeFilmstripWorkers}) | loop=${loopModeTag}, locked=${isPlayerLockedRef.current}, vis=${vis}, focus=${focus}, fsPrio=${isFullscreenPriorityRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), lastMouseAgo=${lastMouseAgo}ms, keepalive=${compositorKeepaliveRef.current ? `canvas4x4(flips=${compositorTickRef.current.flips})` : "none"}, wgl=${wglFmt}, decoder=${decoderStateRef.current.activeEngine}(${decoderStateRef.current.settings.mode}), droopWakeups=${wc.earlyDroopWakeups}, reloadsSup=${wc.hardReloadsSuppressed}/Exec=${wc.hardReloadsExecuted}${pwr ? `, winPrio=${pwr.priorityClass}/ecoOff=${pwr.ecoQosDisabled}` : ""}`,
+              `[PLAYBACK-TICK] Playhead: ${new Date(curTs).toLocaleTimeString()} (${curTs}ms). Active: "${curActiveVideo?.name}" (${curActiveVideo?.id}, isPhoto=${curActiveVideo ? isPhoto(curActiveVideo.file as any) : false}, dur=${curActiveVideo?.duration}s). Video1: [id=${el1?.dataset.videoId}, time=${el1?.currentTime?.toFixed(2)}s, paused=${el1?.paused}, state=${el1?.readyState}, net=${el1?.networkState}, loop=${el1?.loop ?? false}, seek=${el1?.seeking ?? false}, buf=${m1?.bufferedAheadSec?.toFixed(2)}s, q=${m1?.totalFrames}/${m1?.droppedFrames}/c=${m1?.corruptedFrames ?? 0}]. Video2: [id=${el2?.dataset.videoId}, time=${el2?.currentTime?.toFixed(2)}s, paused=${el2?.paused}, state=${el2?.readyState}, net=${el2?.networkState}, loop=${el2?.loop ?? false}, seek=${el2?.seeking ?? false}, buf=${m2?.bufferedAheadSec?.toFixed(2)}s, q=${m2?.totalFrames}/${m2?.droppedFrames}/c=${m2?.corruptedFrames ?? 0}]. ActiveIndex=${curActiveVideoIndex} | raf=${rafFps}Hz(gap=${rafMaxGapMs}ms), vfc=${vfcFps ?? "?"}fps(procAvg=${vfcStatsForGuards?.avgProcMs ?? "?"}ms), dec=${decodedFps ?? "?"}fps(exp=${expectedFpsNow ?? "?"}), drop+=${droppedPerSec ?? "?"}, cor+=${corruptedPerSec ?? "?"}, ratio=${speedRatio?.toFixed(2) ?? "?"}x | queues(v=${resSnapTick.videoThumbQueueLen}/a${resSnapTick.activeVideoThumbDecoders},p=${resSnapTick.photoThumbQueueLen}/a${resSnapTick.activePhotoThumbDecoders},f=${resSnapTick.filmstripQueueLen}/a${resSnapTick.activeFilmstripWorkers}) | loop=${loopModeTag}, locked=${isPlayerLockedRef.current}, vis=${vis}, focus=${focus}, fsPrio=${isFullscreenPriorityRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), lastMouseAgo=${lastMouseAgo}ms, fsKA=${perfSettingsRef.current.fullScreenKeepAwake ? 1 : 0}, fsWake=${fsCompositorWakeRef.current.active ? 1 : 0}, keepalive=${keepaliveTickLabel}, wgl=${wglFmt}, decoder=${decoderStateRef.current.activeEngine}(${decoderStateRef.current.settings.mode}), droopWakeups=${wc.earlyDroopWakeups}, reloadsSup=${wc.hardReloadsSuppressed}/Exec=${wc.hardReloadsExecuted}${pwr ? `, winPrio=${pwr.priorityClass}/ecoOff=${pwr.ecoQosDisabled}` : ""}`,
             );
           }
       }
@@ -13115,7 +13218,7 @@ export default function UnifiedPlayer({
           activeEl &&
           !activeEl.paused &&
           (isFullscreenPriorityRef.current || shouldAutoHideControlsRef.current || shouldHideCursorRef.current || isPlayerLockedRef.current) &&
-          compositorKeepaliveRef.current &&
+          (compositorKeepaliveRef.current || fsKeepAwakeCanvasRef.current) &&
           now - compositorTickRef.current.lastMs >= keepaliveIntervalMs
         ) {
           pulseCompositorKeepalive("raf");
@@ -15605,6 +15708,25 @@ export default function UnifiedPlayer({
               }}
             />
 
+            {/* Full-width imperceptible bottom scrub-bar-footprint keep-awake layer (active when Full Screen Keep Awake is enabled or auto-recovery wakes a stalled unfocused fullscreen playback) */}
+            {!isActivePhoto &&
+              isPlaying &&
+              isAnyFullscreen &&
+              (shouldAutoHideControls || isPlayerLocked) &&
+              (perfSettings.fullScreenKeepAwake || fsAutoWakeActive) && (
+                <canvas
+                  ref={fsKeepAwakeCanvasRef}
+                  width={1280}
+                  height={96}
+                  aria-hidden="true"
+                  className="absolute bottom-0 left-0 right-0 w-full h-24 pointer-events-none select-none z-[18]"
+                  style={{
+                    transform: "translate3d(0px, 0px, 0px)",
+                    willChange: "transform",
+                  }}
+                />
+              )}
+
             {/* Hidden Native Source <video> for Before/After RIFE Split Comparison */}
             {!isActivePhoto && isRifeSplitCompareActive && (
               <video
@@ -17839,7 +17961,11 @@ export default function UnifiedPlayer({
                 ? "z-[50]"
                 : "z-[170]"
             } p-3 flex items-end gap-3 select-none bg-gradient-to-t from-black/85 via-black/35 to-transparent transition-opacity duration-300 ${
-              isPlayerLocked || shouldAutoHideControls ? "opacity-0 pointer-events-none" : "opacity-100 pointer-events-auto"
+              isPlayerLocked || shouldAutoHideControls
+                ? perfSettings.fullScreenKeepAwake && isAnyFullscreen && isPlaying && activeVideo && !isPhoto(activeVideo.file as unknown as File)
+                  ? "opacity-[0.004] pointer-events-none [&_*]:!pointer-events-none"
+                  : "opacity-0 pointer-events-none"
+                : "opacity-100 pointer-events-auto"
             }`}
             onClick={(e) => e.stopPropagation()}
           >
@@ -18016,7 +18142,13 @@ export default function UnifiedPlayer({
                 isAdvancedZoomOpen
                   ? "z-[50]"
                   : "z-[170]"
-              } p-3 pb-2 bg-gradient-to-t from-black/90 via-black/50 to-transparent pointer-events-auto ${
+              } p-3 pb-2 bg-gradient-to-t from-black/90 via-black/50 to-transparent ${
+                isPlayerLocked || shouldAutoHideControls
+                  ? perfSettings.fullScreenKeepAwake && isAnyFullscreen && isPlaying && activeVideo && !isPhoto(activeVideo.file as unknown as File)
+                    ? "opacity-[0.004] pointer-events-none [&_*]:!pointer-events-none"
+                    : "pointer-events-auto"
+                  : "pointer-events-auto"
+              } ${
                 scrubBarMode === "basic" ? "items-end" : "items-center"
               }`
             : scrubBarMode === "compact"
@@ -18025,11 +18157,19 @@ export default function UnifiedPlayer({
         } font-group-timeline font-group-hover-highlight`}
         style={{
           display:
-            isPlayerLocked ||
-            scrubBarMode === "minimal" ||
-            shouldAutoHideControls
+            scrubBarMode === "minimal"
               ? "none"
-              : "flex",
+              : (isPlayerLocked || shouldAutoHideControls) &&
+                  !(
+                    isExpandedMode &&
+                    perfSettings.fullScreenKeepAwake &&
+                    isAnyFullscreen &&
+                    isPlaying &&
+                    activeVideo &&
+                    !isPhoto(activeVideo.file as unknown as File)
+                  )
+                ? "none"
+                : "flex",
         }}
       >
         {/* Top-Right Scrub Bar Switcher + Pin / Unpin Scrub Bar & HUD Controls Button */}

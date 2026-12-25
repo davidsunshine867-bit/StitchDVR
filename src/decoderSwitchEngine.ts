@@ -107,6 +107,8 @@ export interface DecoderTelemetrySample {
   cpuUtilPct: number | null;
   /** Whether the user is in a clean steady playing state (not paused/seeking/loading) */
   isSettledPlaying: boolean;
+  /** Whether fullscreen native <video> bypass is currently active (runtime switch cannot change WebView2 decoder without restart) */
+  nativeBypassActive?: boolean;
 }
 
 export interface DecoderRuntimeState {
@@ -996,7 +998,20 @@ class DecoderSwitchEngine {
           (this.latestResource?.gpuUsagePct ?? 0) >= 85 &&
           (this.latestResource?.cpuUsagePct ?? 100) <= 65;
 
-        if (otherUntestedOrOld || otherBetter || (engine === "gpu" && resGpuHigh)) {
+        // Avoid futile GPU <-> CPU ping-ponging during unfocused fullscreen DWM/compositor stalls
+        // when WebGL2 is already natively bypassed and WebView2's hardware/software decoder flag
+        // cannot change until app restart (unless the GPU is genuinely pinned by an LLM/workload).
+        const isFutileNativeBypassPingPong =
+          Boolean(sample.nativeBypassActive) &&
+          isTauriEnvironment() &&
+          !resGpuHigh &&
+          otherBucket.sampleCount >= 4 &&
+          otherBucket.stutterScore >= 35;
+
+        if (
+          !isFutileNativeBypassPingPong &&
+          (otherUntestedOrOld || otherBetter || (engine === "gpu" && resGpuHigh))
+        ) {
           const trigger: DecoderSwitchEvent["trigger"] =
             otherBucket.sampleCount >= 4 ? "auto-least-stutter" : "auto-stutter";
           const loadDetail =
