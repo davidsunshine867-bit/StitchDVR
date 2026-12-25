@@ -40,6 +40,8 @@ interface WorldGlobe3DCanvasProps {
   onHoverClusterChange?: (payload: GlobeHoverPayload | null) => void;
   arcFrom?: GpsCoordinates | null;
   arcTo?: GpsCoordinates | null;
+  arcIsFlight?: boolean;
+  arcFlightDurationMs?: number;
   activePulseCoords?: GpsCoordinates | null;
   slowAutoRotate?: boolean;
   renderSelectedPopup?: (pos: { x: number; y: number; width: number; height: number }) => React.ReactNode;
@@ -632,6 +634,8 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
   onHoverClusterChange,
   arcFrom,
   arcTo,
+  arcIsFlight = false,
+  arcFlightDurationMs = 2800,
   activePulseCoords,
   slowAutoRotate = false,
   renderSelectedPopup,
@@ -692,6 +696,10 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
     hitMeshes: Array<{ mesh: THREE.Object3D; cluster: OfflineMapPinCluster }>;
     requestRender: () => void;
     disposeSpriteTextures: () => void;
+    flightCurve: THREE.CatmullRomCurve3 | null;
+    flightPlane: THREE.Object3D | null;
+    flightStartMs: number;
+    flightDurMs: number;
   } | null>(null);
 
   const lastCameraSeqRef = useRef<number>(-1);
@@ -956,6 +964,24 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
       // Gentle cloud drift
       cloudsMesh.rotation.y += 0.00025;
 
+      // Animate 3D airplane gliding along the active great-circle flight arc
+      const rObj = sceneRefs.current;
+      if (rObj && rObj.flightCurve && rObj.flightPlane) {
+        const rawT = Math.min(
+          1,
+          Math.max(0, (now - rObj.flightStartMs) / Math.max(1000, rObj.flightDurMs)),
+        );
+        const easeT = rawT < 0.5 ? 2 * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 2) / 2;
+        const pt = rObj.flightCurve.getPoint(easeT);
+        const tangent = rObj.flightCurve.getTangent(easeT).normalize();
+        rObj.flightPlane.position.copy(pt);
+        const up = pt.clone().normalize();
+        const lookAtPos = pt.clone().add(tangent);
+        rObj.flightPlane.up.copy(up);
+        rObj.flightPlane.lookAt(lookAtPos);
+        if (rawT < 1) keepLooping = true;
+      }
+
       // Animate pulsing beacon rings if active
       if (pulseGroup.children.length > 0) {
         const pulseT = (now * 0.0014) % 1;
@@ -998,6 +1024,10 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
       hitMeshes: [],
       requestRender,
       disposeSpriteTextures,
+      flightCurve: null,
+      flightPlane: null,
+      flightStartMs: 0,
+      flightDurMs: 2800,
     };
 
     // Subtle gentle cloud animation heartbeat on hardware GPUs
@@ -1134,14 +1164,20 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
     refs.requestRender();
   }, [clusters, selectedClusterKey, pinDisplayMode, animateThumbnails, thumbTick, thumbRebuildSeq]);
 
-  // Great-circle animated travel arc between previous and current screensaver memory
+  // Great-circle animated travel arc + 3D airplane for flight hops
   useEffect(() => {
     const refs = sceneRefs.current;
     if (!refs) return;
+    refs.flightCurve = null;
+    refs.flightPlane = null;
     while (refs.arcGroup.children.length > 0) {
-      const ch = refs.arcGroup.children.pop() as THREE.Mesh;
-      ch.geometry?.dispose();
-      (ch.material as THREE.Material | undefined)?.dispose();
+      const ch = refs.arcGroup.children.pop()!;
+      ch.traverse((node) => {
+        const m = node as THREE.Mesh;
+        m.geometry?.dispose();
+        if (Array.isArray(m.material)) m.material.forEach((mt) => mt.dispose());
+        else (m.material as THREE.Material | undefined)?.dispose();
+      });
     }
     if (arcFrom && arcTo) {
       const p1 = latLngToVec3(arcFrom.lat, arcFrom.lng, GLOBE_RADIUS * 1.005);
@@ -1159,17 +1195,46 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
           pts.push(v);
         }
         const curve = new THREE.CatmullRomCurve3(pts);
-        const geo = new THREE.TubeGeometry(curve, 48, 0.0045, 6, false);
+        const geo = new THREE.TubeGeometry(curve, 48, arcIsFlight ? 0.0055 : 0.0045, 6, false);
         const mat = new THREE.MeshBasicMaterial({
-          color: 0x38bdf8,
+          color: arcIsFlight ? 0xfde68a : 0x38bdf8,
           transparent: true,
-          opacity: 0.85,
+          opacity: 0.88,
         });
         refs.arcGroup.add(new THREE.Mesh(geo, mat));
+
+        if (arcIsFlight) {
+          // Composite miniature 3D airplane (fuselage + swept wings + tail) oriented along +Z
+          const plane = new THREE.Group();
+          const whiteMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+          const glowMat = new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.55 });
+
+          const fuselage = new THREE.Mesh(new THREE.ConeGeometry(0.011, 0.058, 6), whiteMat);
+          fuselage.rotation.x = Math.PI / 2;
+          plane.add(fuselage);
+
+          const wings = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.003, 0.016), whiteMat);
+          wings.position.set(0, 0, -0.004);
+          plane.add(wings);
+
+          const tail = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.003, 0.01), whiteMat);
+          tail.position.set(0, 0, -0.024);
+          plane.add(tail);
+
+          const halo = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 8), glowMat);
+          halo.position.set(0, 0, 0.004);
+          plane.add(halo);
+
+          refs.arcGroup.add(plane);
+          refs.flightCurve = curve;
+          refs.flightPlane = plane;
+          refs.flightStartMs = performance.now();
+          refs.flightDurMs = arcFlightDurationMs;
+        }
       }
     }
     refs.requestRender();
-  }, [arcFrom, arcTo]);
+  }, [arcFrom, arcTo, arcIsFlight, arcFlightDurationMs]);
 
   // Active pulsing beacon ring on current screensaver location
   useEffect(() => {
