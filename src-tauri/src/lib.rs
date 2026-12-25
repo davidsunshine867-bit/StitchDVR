@@ -2260,6 +2260,187 @@ fn get_desktop_gpu_capabilities() -> DesktopNativeProbeResult {
   }
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemResourceUsage {
+  pub supported: bool,
+  pub cpu_usage_pct: Option<f64>,
+  pub gpu_usage_pct: Option<f64>,
+  pub gpu_mem_used_mb: Option<f64>,
+  pub gpu_mem_total_mb: Option<f64>,
+  pub gpu_name: Option<String>,
+  pub ram_used_mb: Option<f64>,
+  pub ram_total_mb: Option<f64>,
+  pub note: Option<String>,
+}
+
+static LAST_CPU_TIMES: OnceLock<Mutex<Option<(u64, u64)>>> = OnceLock::new();
+static CACHED_GPU_TELEMETRY: OnceLock<Mutex<(u64, bool, Option<f64>, Option<f64>, Option<f64>, Option<String>)>> = OnceLock::new();
+
+fn now_epoch_ms() -> u64 {
+  std::time::SystemTime::now()
+    .duration_since(std::time::UNIX_EPOCH)
+    .map(|d| d.as_millis() as u64)
+    .unwrap_or(0)
+}
+
+#[cfg(target_os = "windows")]
+fn sample_windows_cpu_and_ram() -> (Option<f64>, Option<f64>, Option<f64>) {
+  #[repr(C)]
+  #[derive(Clone, Copy)]
+  struct FileTime {
+    low: u32,
+    high: u32,
+  }
+  #[repr(C)]
+  struct MemoryStatusEx {
+    length: u32,
+    memory_load: u32,
+    total_phys: u64,
+    avail_phys: u64,
+    total_page_file: u64,
+    avail_page_file: u64,
+    total_virtual: u64,
+    avail_virtual: u64,
+    avail_extended_virtual: u64,
+  }
+  #[link(name = "kernel32")]
+  unsafe extern "system" {
+    fn GetSystemTimes(
+      idle_time: *mut FileTime,
+      kernel_time: *mut FileTime,
+      user_time: *mut FileTime,
+    ) -> i32;
+    fn GlobalMemoryStatusEx(lp_buffer: *mut MemoryStatusEx) -> i32;
+  }
+
+  let mut idle = FileTime { low: 0, high: 0 };
+  let mut kernel = FileTime { low: 0, high: 0 };
+  let mut user = FileTime { low: 0, high: 0 };
+  let cpu_pct = if unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) } != 0 {
+    let ft_to_u64 = |ft: FileTime| ((ft.high as u64) << 32) | (ft.low as u64);
+    let idle_u = ft_to_u64(idle);
+    let total_u = ft_to_u64(kernel).saturating_add(ft_to_u64(user));
+    let lock = LAST_CPU_TIMES.get_or_init(|| Mutex::new(None));
+    if let Ok(mut prev) = lock.lock() {
+      let pct = if let Some((prev_idle, prev_total)) = *prev {
+        let d_idle = idle_u.saturating_sub(prev_idle);
+        let d_total = total_u.saturating_sub(prev_total);
+        if d_total > 0 {
+          let busy = d_total.saturating_sub(d_idle) as f64;
+          Some((busy / d_total as f64 * 100.0).clamp(0.0, 100.0))
+        } else {
+          None
+        }
+      } else {
+        None
+      };
+      *prev = Some((idle_u, total_u));
+      pct
+    } else {
+      None
+    }
+  } else {
+    None
+  };
+
+  let mut mem = MemoryStatusEx {
+    length: std::mem::size_of::<MemoryStatusEx>() as u32,
+    memory_load: 0,
+    total_phys: 0,
+    avail_phys: 0,
+    total_page_file: 0,
+    avail_page_file: 0,
+    total_virtual: 0,
+    avail_virtual: 0,
+    avail_extended_virtual: 0,
+  };
+  let (ram_used_mb, ram_total_mb) = if unsafe { GlobalMemoryStatusEx(&mut mem) } != 0 {
+    let total = mem.total_phys as f64 / (1024.0 * 1024.0);
+    let avail = mem.avail_phys as f64 / (1024.0 * 1024.0);
+    (Some((total - avail).max(0.0)), Some(total))
+  } else {
+    (None, None)
+  };
+
+  (cpu_pct, ram_used_mb, ram_total_mb)
+}
+
+fn sample_nvidia_gpu_cached() -> (bool, Option<f64>, Option<f64>, Option<f64>, Option<String>) {
+  let lock = CACHED_GPU_TELEMETRY.get_or_init(|| Mutex::new((0, true, None, None, None, None)));
+  let now = now_epoch_ms();
+  if let Ok(guard) = lock.lock() {
+    let (checked_at, available, u, used, total, ref name) = *guard;
+    let min_gap = if available { 1500 } else { 60_000 };
+    if checked_at > 0 && now.saturating_sub(checked_at) < min_gap {
+      return (available, u, used, total, name.clone());
+    }
+  }
+
+  let mut cmd = Command::new("nvidia-smi");
+  cmd.args([
+    "--query-gpu=utilization.gpu,memory.used,memory.total,name",
+    "--format=csv,noheader,nounits",
+  ]);
+  apply_no_window_flags(&mut cmd);
+
+  let parsed = match cmd.output() {
+    Ok(out) if out.status.success() => {
+      let stdout = String::from_utf8_lossy(&out.stdout);
+      let first_line = stdout.lines().next().unwrap_or("").trim();
+      if first_line.is_empty() {
+        (false, None, None, None, None)
+      } else {
+        let parts: Vec<&str> = first_line.split(',').map(|s| s.trim()).collect();
+        let util = parts.first().and_then(|s| s.parse::<f64>().ok());
+        let used = parts.get(1).and_then(|s| s.parse::<f64>().ok());
+        let total = parts.get(2).and_then(|s| s.parse::<f64>().ok());
+        let name = parts.get(3).map(|s| s.to_string()).filter(|s| !s.is_empty());
+        (true, util, used, total, name)
+      }
+    }
+    _ => (false, None, None, None, None),
+  };
+
+  if let Ok(mut guard) = lock.lock() {
+    *guard = (now, parsed.0, parsed.1, parsed.2, parsed.3, parsed.4.clone());
+  }
+  parsed
+}
+
+#[tauri::command]
+fn get_system_resource_usage() -> SystemResourceUsage {
+  #[cfg(target_os = "windows")]
+  let (cpu_usage_pct, ram_used_mb, ram_total_mb) = sample_windows_cpu_and_ram();
+  #[cfg(not(target_os = "windows"))]
+  let (cpu_usage_pct, ram_used_mb, ram_total_mb): (Option<f64>, Option<f64>, Option<f64>) = (None, None, None);
+
+  let (nv_ok, gpu_usage_pct, gpu_mem_used_mb, gpu_mem_total_mb, gpu_name) =
+    sample_nvidia_gpu_cached();
+
+  let note = if cfg!(target_os = "windows") && nv_ok {
+    Some("Win32 GetSystemTimes + nvidia-smi (NVML)".to_string())
+  } else if cfg!(target_os = "windows") {
+    Some("Win32 GetSystemTimes · GPU % requires nvidia-smi".to_string())
+  } else if nv_ok {
+    Some("nvidia-smi GPU probe active".to_string())
+  } else {
+    Some("Native CPU/GPU probe not available on this OS".to_string())
+  };
+
+  SystemResourceUsage {
+    supported: cfg!(target_os = "windows") || nv_ok,
+    cpu_usage_pct,
+    gpu_usage_pct,
+    gpu_mem_used_mb,
+    gpu_mem_total_mb,
+    gpu_name,
+    ram_used_mb,
+    ram_total_mb,
+    note,
+  }
+}
+
 fn apply_no_window_flags(cmd: &mut Command) {
   #[cfg(target_os = "windows")]
   {
@@ -7392,6 +7573,7 @@ pub fn run() {
       set_desktop_gpu_mode,
       set_webview2_compositor_preset,
       get_desktop_gpu_capabilities,
+      get_system_resource_usage,
       set_playback_power_priority,
       get_playback_power_priority_status,
       get_os_power_throttling_probe,

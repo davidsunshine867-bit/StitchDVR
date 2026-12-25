@@ -65,6 +65,9 @@ import {
   Download,
   Trash2,
   ChevronDown,
+  BarChart3,
+  Cpu,
+  Gauge,
 } from "lucide-react";
 import {
   VideoFile,
@@ -310,6 +313,12 @@ import {
   LiquidFlowIcon,
   FPS_HUD_POSITION_STORAGE_KEY,
 } from "./RealFpsTelemetryHud";
+import { ResourceMonitorHud } from "./ResourceMonitorHud";
+import {
+  DecoderEngine,
+  DecoderRuntimeState,
+  decoderSwitchEngine,
+} from "../decoderSwitchEngine";
 import { LiquidFlowMenuPanel } from "./LiquidFlowMenuPanel";
 import RifeExportModal from "./RifeExportModal";
 import { rifeExportQueue, useRifeExportQueue } from "../rifeExportQueue";
@@ -1252,13 +1261,61 @@ export default function UnifiedPlayer({
   const [perfSettings, setPerfSettings] = useState<VideoPerformanceSettings>(() =>
     getPerformanceSettings(),
   );
+  const [decoderState, setDecoderState] = useState<DecoderRuntimeState>(() =>
+    decoderSwitchEngine.getState(),
+  );
+  const decoderStateRef = useRef<DecoderRuntimeState>(decoderState);
+  decoderStateRef.current = decoderState;
+  const [isResourceMonitorOpen, setIsResourceMonitorOpen] = useState<boolean>(false);
+  const [resourceMonitorBounds, setResourceMonitorBounds] = useState<OverlayBounds | null>(null);
+
+  useEffect(() => {
+    const unsub = decoderSwitchEngine.subscribe(setDecoderState);
+    const onOpenMonitor = () => setIsResourceMonitorOpen(true);
+    window.addEventListener("stitch-open-resource-monitor", onOpenMonitor);
+    return () => {
+      unsub();
+      window.removeEventListener("stitch-open-resource-monitor", onOpenMonitor);
+    };
+  }, []);
+
+  const handleManualDecoderOverride = useCallback((engine: DecoderEngine) => {
+    decoderSwitchEngine.manualOverride(engine);
+    savePerformanceSettings({
+      hardwareAccelerationMode: engine === "cpu" ? "software" : "hardware",
+    });
+    reportDiagnostic(
+      "INFO",
+      "PERF",
+      `[DECODER-OVERRIDE] User forced ${engine.toUpperCase()} decoding from player controls.`,
+    );
+    showAppToast(
+      `Decoder locked to ${engine.toUpperCase()} (${engine === "cpu" ? "Software / GPU offload" : "Hardware"})`,
+      "info",
+    );
+  }, []);
+
+  const handleResumeAutoDecoder = useCallback(() => {
+    decoderSwitchEngine.resumeAutoMode();
+    savePerformanceSettings({ hardwareAccelerationMode: "auto" });
+    reportDiagnostic(
+      "INFO",
+      "PERF",
+      `[DECODER-AUTO] Returned to Auto (Smart Switch) decoding mode.`,
+    );
+    showAppToast("Decoder set to Auto (Smart Switch)", "info");
+  }, []);
+
   const desktopOverridesAllowed = useMemo(
     () => detectRuntimeEnvironment().desktopOverridesAllowed,
     [],
   );
-  const effectiveHwAccel = desktopOverridesAllowed
-    ? perfSettings.hardwareAccelerationMode !== "software"
-    : true;
+  const effectiveHwAccel =
+    decoderState.activeEngine === "cpu"
+      ? false
+      : desktopOverridesAllowed
+        ? perfSettings.hardwareAccelerationMode !== "software"
+        : true;
 
   const [detectedRefreshRateHz, setDetectedRefreshRateHz] = useState<number | null>(() => {
     const cached = getCachedPerformanceCapabilities()?.displayRefreshRateHz;
@@ -5037,8 +5094,23 @@ export default function UnifiedPlayer({
     }
     if (el) {
       const detected = detectFpsFromVideoElement(el);
-      if (typeof detected === "number" && Number.isFinite(detected) && detected > 1) {
+      const decState = decoderStateRef.current;
+      // Avoid captureStream reporting a bogus 30fps on steady 24fps cinema files (fixes false EARLY-DROOP-GUARD wakeups)
+      if (
+        typeof detected === "number" &&
+        Number.isFinite(detected) &&
+        detected > 1
+      ) {
+        if (
+          decState.detectedSourceFps !== null &&
+          Math.abs(detected - decState.detectedSourceFps) >= 3.5
+        ) {
+          return decState.detectedSourceFps;
+        }
         return detected;
+      }
+      if (decState.detectedSourceFps !== null) {
+        return decState.detectedSourceFps;
       }
     }
     return null;
@@ -12787,6 +12859,86 @@ export default function UnifiedPlayer({
           }
 
           const anom = playbackAnomalyStatsRef.current;
+          const isSlowdownSample =
+            Boolean(isVideoPlayingNow && settledPlayback && activeRawEl && !activeRawEl.seeking) &&
+            speedRatio !== null &&
+            speedRatio < 0.78 &&
+            activeRawEl!.readyState >= 2;
+          const isDropBurstSample =
+            Boolean(isVideoPlayingNow && settledPlayback && activeRawEl && !activeRawEl.seeking) &&
+            droppedPerSec !== null &&
+            droppedPerSec >= 4;
+          const isRafStallSample =
+            Boolean(isVideoPlayingNow && settledPlayback) && rafMaxGapMs >= 160;
+          const isVfcFreezeSample =
+            Boolean(isVideoPlayingNow && settledPlayback && activeRawEl && !activeRawEl.seeking) &&
+            vfcSnap.supported &&
+            vfcSnap.count === 0 &&
+            (speedRatio === null || speedRatio < 0.25);
+
+          // Feed clean observed FPS to decoder switch engine to guard against captureStream reporting 30fps on 24fps films
+          if (
+            isVideoPlayingNow &&
+            settledPlayback &&
+            activeRawEl &&
+            !activeRawEl.seeking &&
+            !pendingJumpRef.current &&
+            speedRatio !== null &&
+            speedRatio >= 0.92 &&
+            (droppedPerSec ?? 0) === 0 &&
+            decodedFps !== null &&
+            decodedFps > 10
+          ) {
+            decoderSwitchEngine.reportFpsSources(
+              decodedFps,
+              detectFpsFromVideoElement(activeRawEl),
+            );
+          }
+
+          // Record into preserved GPU or CPU stats bucket and evaluate Auto-Switch
+          const switchOutcome = decoderSwitchEngine.recordTelemetrySample({
+            winSec,
+            clipName: curActiveVideo?.name ?? null,
+            decodedFps,
+            expectedFps: expectedFpsNow,
+            vfcFps,
+            avgProcMs: vfcStatsForGuards?.avgProcMs ?? null,
+            droppedPerSec,
+            corruptedPerSec,
+            speedRatio,
+            rafMaxGapMs,
+            vfcMaxGapMs,
+            readyState: activeRawEl?.readyState ?? null,
+            bufferedAheadSec: activeMetrics?.bufferedAheadSec ?? null,
+            isStall: isVfcFreezeSample || (Boolean(isVideoPlayingNow && settledPlayback && activeRawEl && !activeRawEl.seeking && activeRawEl.readyState <= 2 && (activeMetrics?.bufferedAheadSec ?? 0) > 1.5)),
+            isDropBurst: isDropBurstSample,
+            isSlowdown: isSlowdownSample,
+            isRafStall: isRafStallSample,
+            gpuUtilPct: decoderStateRef.current.latestResource?.gpuUsagePct ?? null,
+            cpuUtilPct: decoderStateRef.current.latestResource?.cpuUsagePct ?? null,
+            isSettledPlaying: Boolean(
+              isVideoPlayingNow &&
+                settledPlayback &&
+                activeRawEl &&
+                !activeRawEl.seeking &&
+                !pendingJumpRef.current,
+            ),
+          });
+          if (switchOutcome.switched) {
+            if (decoderStateRef.current.settings.pauseBgDecodersOnStutter) {
+              reportPlaybackDecodePressure(8000);
+            }
+            reportDiagnostic(
+              "WARN",
+              "PERF",
+              `[DECODER-AUTO-SWITCH] ${switchOutcome.from.toUpperCase()} -> ${switchOutcome.to.toUpperCase()} | ${switchOutcome.reason || "stutter-switch"}`,
+            );
+            showAppToast(
+              `Switched decoder: ${switchOutcome.from.toUpperCase()} → ${switchOutcome.to.toUpperCase()}`,
+              "info",
+            );
+          }
+
           if (
             isVideoPlayingNow &&
             settledPlayback &&
@@ -12796,10 +12948,10 @@ export default function UnifiedPlayer({
             now - lastJumpTimeRef.current >= 1500 &&
             now - anom.lastWarnWallMs >= 2500
           ) {
-            const isSlowdown = speedRatio !== null && speedRatio < 0.78 && activeRawEl.readyState >= 2;
-            const isDropBurst = droppedPerSec !== null && droppedPerSec >= 4;
-            const isRafStall = rafMaxGapMs >= 160;
-            const isVfcFreeze = vfcSnap.supported && vfcSnap.count === 0 && (speedRatio === null || speedRatio < 0.25);
+            const isSlowdown = isSlowdownSample;
+            const isDropBurst = isDropBurstSample;
+            const isRafStall = isRafStallSample;
+            const isVfcFreeze = isVfcFreezeSample;
 
             if (isSlowdown || isDropBurst || isRafStall || isVfcFreeze) {
               anom.lastWarnWallMs = now;
@@ -12818,7 +12970,7 @@ export default function UnifiedPlayer({
               const focus = focusNow;
               const winDim = typeof window !== "undefined" ? `${window.innerWidth}x${window.innerHeight}@${(window.devicePixelRatio || 1).toFixed(2)}` : "?";
               const slice5s = rc.samples.slice(-6).map((s) => s.line).join(" | ");
-              const detailStr = `[PLAYBACK-ANOMALY:${kinds}] "${curActiveVideo?.name}" t=${activeMetrics?.currentTime?.toFixed(2)}s | ratio=${speedRatio?.toFixed(2) ?? "?"}x, decFps=${decodedFps ?? "?"}(exp=${expectedFpsNow ?? "?"}), drop+=${droppedPerSec ?? "?"}, cor+=${corruptedPerSec ?? "?"}, vfc=${vfcFps ?? "?"}fps(gap=${vfcMaxGapMs ?? "?"}ms,procAvg=${vfcStatsForGuards?.avgProcMs ?? "?"}ms), raf=${rafFps}Hz(gap=${rafMaxGapMs}ms) | ready=${activeRawEl.readyState}, net=${activeRawEl.networkState}, loop=${loopModeTag}, seek=${activeRawEl.seeking}, buf=${activeMetrics?.bufferedAheadSec?.toFixed(2)}s(d=${bufDeltaSec ?? "?"}s) | queues(vid=${resSnap.videoThumbQueueLen}[d${dVidQ >= 0 ? "+" : ""}${dVidQ}]/act=${resSnap.activeVideoThumbDecoders}, pho=${resSnap.photoThumbQueueLen}[d${dPhoQ >= 0 ? "+" : ""}${dPhoQ}]/act=${resSnap.activePhotoThumbDecoders}, fs=${resSnap.filmstripQueueLen}[d${dFsQ >= 0 ? "+" : ""}${dFsQ}]/act=${resSnap.activeFilmstripWorkers}) | locked=${isPlayerLockedRef.current}, fsPrio=${isFullscreenPriorityRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), lastMouseAgo=${lastMouseAgo}ms, keepalive=${compositorKeepaliveRef.current ? `canvas4x4(flips=${compositorTickRef.current.flips})` : "none"}, wgl=${wglFmt}, droopWakeups=${wc.earlyDroopWakeups}, reloadsSup=${wc.hardReloadsSuppressed}/Exec=${wc.hardReloadsExecuted}, vis=${vis}, focus=${focus}, win=${winDim} | slice5s=[${slice5s}]`;
+              const detailStr = `[PLAYBACK-ANOMALY:${kinds}] "${curActiveVideo?.name}" t=${activeMetrics?.currentTime?.toFixed(2)}s | ratio=${speedRatio?.toFixed(2) ?? "?"}x, decFps=${decodedFps ?? "?"}(exp=${expectedFpsNow ?? "?"}), drop+=${droppedPerSec ?? "?"}, cor+=${corruptedPerSec ?? "?"}, vfc=${vfcFps ?? "?"}fps(gap=${vfcMaxGapMs ?? "?"}ms,procAvg=${vfcStatsForGuards?.avgProcMs ?? "?"}ms), raf=${rafFps}Hz(gap=${rafMaxGapMs}ms) | ready=${activeRawEl.readyState}, net=${activeRawEl.networkState}, loop=${loopModeTag}, seek=${activeRawEl.seeking}, buf=${activeMetrics?.bufferedAheadSec?.toFixed(2)}s(d=${bufDeltaSec ?? "?"}s) | queues(vid=${resSnap.videoThumbQueueLen}[d${dVidQ >= 0 ? "+" : ""}${dVidQ}]/act=${resSnap.activeVideoThumbDecoders}, pho=${resSnap.photoThumbQueueLen}[d${dPhoQ >= 0 ? "+" : ""}${dPhoQ}]/act=${resSnap.activePhotoThumbDecoders}, fs=${resSnap.filmstripQueueLen}[d${dFsQ >= 0 ? "+" : ""}${dFsQ}]/act=${resSnap.activeFilmstripWorkers}) | locked=${isPlayerLockedRef.current}, fsPrio=${isFullscreenPriorityRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), lastMouseAgo=${lastMouseAgo}ms, keepalive=${compositorKeepaliveRef.current ? `canvas4x4(flips=${compositorTickRef.current.flips})` : "none"}, wgl=${wglFmt}, decoder=${decoderStateRef.current.activeEngine}(${decoderStateRef.current.settings.mode}), droopWakeups=${wc.earlyDroopWakeups}, reloadsSup=${wc.hardReloadsSuppressed}/Exec=${wc.hardReloadsExecuted}, vis=${vis}, focus=${focus}, win=${winDim} | slice5s=[${slice5s}]`;
               anom.lastSummary = detailStr;
               reportDiagnostic("WARN", "PERF", detailStr);
             }
@@ -12838,7 +12990,7 @@ export default function UnifiedPlayer({
             reportAdvancedDiagnostic(
               "INFO",
               "PLAYER",
-              `[PLAYBACK-TICK] Playhead: ${new Date(curTs).toLocaleTimeString()} (${curTs}ms). Active: "${curActiveVideo?.name}" (${curActiveVideo?.id}, isPhoto=${curActiveVideo ? isPhoto(curActiveVideo.file as any) : false}, dur=${curActiveVideo?.duration}s). Video1: [id=${el1?.dataset.videoId}, time=${el1?.currentTime?.toFixed(2)}s, paused=${el1?.paused}, state=${el1?.readyState}, net=${el1?.networkState}, loop=${el1?.loop ?? false}, seek=${el1?.seeking ?? false}, buf=${m1?.bufferedAheadSec?.toFixed(2)}s, q=${m1?.totalFrames}/${m1?.droppedFrames}/c=${m1?.corruptedFrames ?? 0}]. Video2: [id=${el2?.dataset.videoId}, time=${el2?.currentTime?.toFixed(2)}s, paused=${el2?.paused}, state=${el2?.readyState}, net=${el2?.networkState}, loop=${el2?.loop ?? false}, seek=${el2?.seeking ?? false}, buf=${m2?.bufferedAheadSec?.toFixed(2)}s, q=${m2?.totalFrames}/${m2?.droppedFrames}/c=${m2?.corruptedFrames ?? 0}]. ActiveIndex=${curActiveVideoIndex} | raf=${rafFps}Hz(gap=${rafMaxGapMs}ms), vfc=${vfcFps ?? "?"}fps(procAvg=${vfcStatsForGuards?.avgProcMs ?? "?"}ms), dec=${decodedFps ?? "?"}fps(exp=${expectedFpsNow ?? "?"}), drop+=${droppedPerSec ?? "?"}, cor+=${corruptedPerSec ?? "?"}, ratio=${speedRatio?.toFixed(2) ?? "?"}x | queues(v=${resSnapTick.videoThumbQueueLen}/a${resSnapTick.activeVideoThumbDecoders},p=${resSnapTick.photoThumbQueueLen}/a${resSnapTick.activePhotoThumbDecoders},f=${resSnapTick.filmstripQueueLen}/a${resSnapTick.activeFilmstripWorkers}) | loop=${loopModeTag}, locked=${isPlayerLockedRef.current}, vis=${vis}, focus=${focus}, fsPrio=${isFullscreenPriorityRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), lastMouseAgo=${lastMouseAgo}ms, keepalive=${compositorKeepaliveRef.current ? `canvas4x4(flips=${compositorTickRef.current.flips})` : "none"}, wgl=${wglFmt}, droopWakeups=${wc.earlyDroopWakeups}, reloadsSup=${wc.hardReloadsSuppressed}/Exec=${wc.hardReloadsExecuted}${pwr ? `, winPrio=${pwr.priorityClass}/ecoOff=${pwr.ecoQosDisabled}` : ""}`,
+              `[PLAYBACK-TICK] Playhead: ${new Date(curTs).toLocaleTimeString()} (${curTs}ms). Active: "${curActiveVideo?.name}" (${curActiveVideo?.id}, isPhoto=${curActiveVideo ? isPhoto(curActiveVideo.file as any) : false}, dur=${curActiveVideo?.duration}s). Video1: [id=${el1?.dataset.videoId}, time=${el1?.currentTime?.toFixed(2)}s, paused=${el1?.paused}, state=${el1?.readyState}, net=${el1?.networkState}, loop=${el1?.loop ?? false}, seek=${el1?.seeking ?? false}, buf=${m1?.bufferedAheadSec?.toFixed(2)}s, q=${m1?.totalFrames}/${m1?.droppedFrames}/c=${m1?.corruptedFrames ?? 0}]. Video2: [id=${el2?.dataset.videoId}, time=${el2?.currentTime?.toFixed(2)}s, paused=${el2?.paused}, state=${el2?.readyState}, net=${el2?.networkState}, loop=${el2?.loop ?? false}, seek=${el2?.seeking ?? false}, buf=${m2?.bufferedAheadSec?.toFixed(2)}s, q=${m2?.totalFrames}/${m2?.droppedFrames}/c=${m2?.corruptedFrames ?? 0}]. ActiveIndex=${curActiveVideoIndex} | raf=${rafFps}Hz(gap=${rafMaxGapMs}ms), vfc=${vfcFps ?? "?"}fps(procAvg=${vfcStatsForGuards?.avgProcMs ?? "?"}ms), dec=${decodedFps ?? "?"}fps(exp=${expectedFpsNow ?? "?"}), drop+=${droppedPerSec ?? "?"}, cor+=${corruptedPerSec ?? "?"}, ratio=${speedRatio?.toFixed(2) ?? "?"}x | queues(v=${resSnapTick.videoThumbQueueLen}/a${resSnapTick.activeVideoThumbDecoders},p=${resSnapTick.photoThumbQueueLen}/a${resSnapTick.activePhotoThumbDecoders},f=${resSnapTick.filmstripQueueLen}/a${resSnapTick.activeFilmstripWorkers}) | loop=${loopModeTag}, locked=${isPlayerLockedRef.current}, vis=${vis}, focus=${focus}, fsPrio=${isFullscreenPriorityRef.current}, controlsHidden=${shouldAutoHideControlsRef.current}(${controlsHiddenFor}ms), cursorHidden=${shouldHideCursorRef.current}(${cursorHiddenFor}ms), lastMouseAgo=${lastMouseAgo}ms, keepalive=${compositorKeepaliveRef.current ? `canvas4x4(flips=${compositorTickRef.current.flips})` : "none"}, wgl=${wglFmt}, decoder=${decoderStateRef.current.activeEngine}(${decoderStateRef.current.settings.mode}), droopWakeups=${wc.earlyDroopWakeups}, reloadsSup=${wc.hardReloadsSuppressed}/Exec=${wc.hardReloadsExecuted}${pwr ? `, winPrio=${pwr.priorityClass}/ecoOff=${pwr.ecoQosDisabled}` : ""}`,
             );
           }
       }
@@ -15288,18 +15440,22 @@ export default function UnifiedPlayer({
             !isActivePhoto && passthroughBackoffVideoId === activeVideo.id,
           );
           const bypassPref = perfSettings.nativeFullscreenBypassMode || "neutral";
+          const isCpuDecoderActive = decoderState.activeEngine === "cpu";
           const isNativeFullscreenBypassActive = Boolean(
             !isActivePhoto &&
               (isBackedOffActiveClip ||
+                isCpuDecoderActive ||
                 (isAnyFullscreen &&
                   (bypassPref === "always" ||
                     (bypassPref === "neutral" && !isPictureAdjustmentActive && !splitScreen.enabled)))),
           );
           const nativeBypassReason = isBackedOffActiveClip
             ? "adaptive-stall-backoff"
-            : bypassPref === "always"
-              ? "user-native-fullscreen"
-              : "neutral-fullscreen-native";
+            : isCpuDecoderActive
+              ? "cpu-decoder-gpu-offload"
+              : bypassPref === "always"
+                ? "user-native-fullscreen"
+                : "neutral-fullscreen-native";
           const cssFilterFallbackActive =
             (!effectiveHwAccel || !webglAvailable || webglSurfaceBypassed || isNativeFullscreenBypassActive) &&
             !isOriginalBypass &&
@@ -16140,6 +16296,84 @@ export default function UnifiedPlayer({
             <Activity className="w-4 h-4 text-emerald-400" />
           </button>
 
+          {/* Resource Monitor Button right beside Real-Time FPS Telemetry */}
+          <button
+            type="button"
+            onClick={() => setIsResourceMonitorOpen((prev) => !prev)}
+            className={`px-2 py-2 rounded border transition-colors flex items-center gap-1.5 cursor-pointer ${
+              isResourceMonitorOpen
+                ? "bg-emerald-600/80 border-emerald-400 text-white shadow-[0_0_10px_rgba(16,185,129,0.4)]"
+                : "bg-black/60 hover:bg-black/80 text-zinc-300 hover:text-white border-zinc-800"
+            }`}
+            title={
+              isResourceMonitorOpen
+                ? "Hide Resource Monitor (GPU/CPU Graph & Side-by-Side Stutter Stats)"
+                : "Show Resource Monitor (GPU/CPU Graph & Side-by-Side Stutter Stats)"
+            }
+          >
+            <BarChart3 className={`w-4 h-4 ${isResourceMonitorOpen ? "text-white" : "text-sky-400"}`} />
+            <span className="text-[11px] font-mono font-semibold hidden md:inline whitespace-nowrap">
+              Resource Monitor
+            </span>
+          </button>
+
+          {/* CPU / GPU Live Indicator & Manual Override Buttons (controlled in Codec & Audio Settings) */}
+          {decoderState.settings.showTopBarButtons && (
+            <div
+              className="flex items-center rounded border border-zinc-800 bg-black/70 overflow-hidden"
+              role="group"
+              aria-label="Decoder Engine Selector"
+            >
+              <button
+                type="button"
+                onClick={handleResumeAutoDecoder}
+                className={`px-1.5 py-2 text-[10px] font-mono font-bold transition-colors flex items-center gap-1 cursor-pointer border-r border-zinc-800 ${
+                  decoderState.settings.mode === "auto" && !decoderState.isManualOverride
+                    ? "bg-purple-600/85 text-white shadow-[inset_0_0_8px_rgba(192,132,252,0.5)]"
+                    : "text-zinc-400 hover:text-white hover:bg-zinc-900"
+                }`}
+                title="Auto Smart Switch: picks whichever engine (GPU or CPU) has the least stutter"
+              >
+                <Sparkles className="w-3 h-3" />
+                <span className="hidden lg:inline">AUTO</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleManualDecoderOverride("cpu")}
+                className={`px-2 py-2 text-[10px] font-mono font-bold transition-colors flex items-center gap-1 cursor-pointer border-r border-zinc-800 ${
+                  decoderState.activeEngine === "cpu"
+                    ? "bg-sky-600/90 text-white shadow-[0_0_12px_rgba(56,189,248,0.55)]"
+                    : "text-zinc-400 hover:text-white hover:bg-zinc-900"
+                }`}
+                title={
+                  decoderState.activeEngine === "cpu"
+                    ? `Running on CPU${decoderState.isManualOverride ? " (Manual Override)" : " (Auto Selected)"} — click to keep locked on CPU`
+                    : "Click to force CPU (Software) decoding and offload GPU"
+                }
+              >
+                <Cpu className="w-3.5 h-3.5" />
+                <span>CPU</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleManualDecoderOverride("gpu")}
+                className={`px-2 py-2 text-[10px] font-mono font-bold transition-colors flex items-center gap-1 cursor-pointer ${
+                  decoderState.activeEngine === "gpu"
+                    ? "bg-emerald-600/90 text-white shadow-[0_0_12px_rgba(52,211,153,0.55)]"
+                    : "text-zinc-400 hover:text-white hover:bg-zinc-900"
+                }`}
+                title={
+                  decoderState.activeEngine === "gpu"
+                    ? `Running on GPU${decoderState.isManualOverride ? " (Manual Override)" : " (Auto Selected)"} — click to keep locked on GPU`
+                    : "Click to force GPU (Hardware) decoding"
+                }
+              >
+                <Gauge className="w-3.5 h-3.5" />
+                <span>GPU</span>
+              </button>
+            </div>
+          )}
+
           {/* Top-bar clickable status chip when floating RIFE processing window is dismissed */}
           {liquidFlowJob &&
             activeVideo &&
@@ -16201,6 +16435,15 @@ export default function UnifiedPlayer({
           }
           liquidFlowFallbackReason={liquidFlowFallbackReason}
           onBoundsChange={setFpsHudBounds}
+        />
+
+        <ResourceMonitorHud
+          isOpen={isResourceMonitorOpen}
+          onClose={() => setIsResourceMonitorOpen(false)}
+          decoderState={decoderState}
+          onManualOverride={handleManualDecoderOverride}
+          onResumeAuto={handleResumeAutoDecoder}
+          onBoundsChange={setResourceMonitorBounds}
         />
 
         <LiquidFlowProgressBar
@@ -17258,6 +17501,7 @@ export default function UnifiedPlayer({
           const stopwatchInTopRight = isStopwatchOverlayOpen && stopwatchBounds?.isOpen && stopwatchBounds.isRightSide && stopwatchBounds.top < 160 && stopwatchBounds.right < 280;
           const growthChartInTopRight = isGrowthChartOverlayOpen && growthChartBounds?.isOpen && growthChartBounds.isRightSide && growthChartBounds.top < 260 && growthChartBounds.right < 420;
           const fpsHudInTopRight = perfSettings.showRealFps && fpsHudBounds?.isOpen && fpsHudBounds.isRightSide && fpsHudBounds.top < 64 && fpsHudBounds.right < 420;
+          const resMonInTopRight = isResourceMonitorOpen && resourceMonitorBounds?.isOpen && resourceMonitorBounds.isRightSide && resourceMonitorBounds.top < 64 && resourceMonitorBounds.right < 540;
 
           // LocalStorage fallback for initial mount before measurement
           let fallbackClockTopRight = false;
@@ -17346,6 +17590,15 @@ export default function UnifiedPlayer({
             );
           } else if (fallbackFpsHudTopRight) {
             topOffsetPx = Math.max(topOffsetPx, 280);
+          }
+          if (resMonInTopRight && resourceMonitorBounds) {
+            const vpH =
+              videoViewportRef.current?.clientHeight ||
+              (typeof window !== "undefined" ? window.innerHeight : 720);
+            topOffsetPx = Math.min(
+              Math.max(16, vpH - 56),
+              Math.max(topOffsetPx, resourceMonitorBounds.bottom + 8),
+            );
           }
 
           if (
