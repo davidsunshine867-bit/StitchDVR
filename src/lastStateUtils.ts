@@ -4,6 +4,18 @@ import { DaypartFilter, safeLocalStorage } from "./utils";
 export const LAST_STATE_CONFIG_STORAGE_KEY = "stitch_dvr_last_state_config_v1";
 export const LAST_STATE_SNAPSHOT_STORAGE_KEY = "stitch_dvr_last_state_snapshot_v1";
 export const LAST_STATE_CONFIG_EVENT = "stitch-last-state-config-changed";
+export const ALBUM_LAST_STATE_STORAGE_KEY = "stitch_dvr_album_last_states_v1";
+const MAX_SAVED_ALBUM_STATES = 500;
+
+export interface AlbumLastWatchedState {
+  albumId: string;
+  albumName?: string | null;
+  timestampMs: number;
+  activeVideoId: string | null;
+  activeVideoName: string | null;
+  offsetSec: number;
+  savedAt: number;
+}
 
 export interface LastStateConfig {
   /** Reload the album that was open when the program closed */
@@ -121,6 +133,94 @@ export function saveLastStateSnapshot(snapshot: LastStateSnapshot): void {
 export function clearLastStateSnapshot(): void {
   try {
     safeLocalStorage.removeItem(LAST_STATE_SNAPSHOT_STORAGE_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+export function getAllAlbumLastWatchedStates(): Record<string, AlbumLastWatchedState> {
+  try {
+    const raw = safeLocalStorage.getItem(ALBUM_LAST_STATE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const result: Record<string, AlbumLastWatchedState> = {};
+    for (const [key, val] of Object.entries(parsed)) {
+      if (!val || typeof val !== "object") continue;
+      const entry = val as Partial<AlbumLastWatchedState>;
+      const albumId = typeof entry.albumId === "string" && entry.albumId.trim() ? entry.albumId : key;
+      const timestampMs =
+        typeof entry.timestampMs === "number" && Number.isFinite(entry.timestampMs)
+          ? entry.timestampMs
+          : 0;
+      const offsetSec =
+        typeof entry.offsetSec === "number" && Number.isFinite(entry.offsetSec)
+          ? Math.max(0, entry.offsetSec)
+          : 0;
+      result[albumId] = {
+        albumId,
+        albumName: typeof entry.albumName === "string" ? entry.albumName : null,
+        timestampMs,
+        activeVideoId: typeof entry.activeVideoId === "string" ? entry.activeVideoId : null,
+        activeVideoName: typeof entry.activeVideoName === "string" ? entry.activeVideoName : null,
+        offsetSec,
+        savedAt:
+          typeof entry.savedAt === "number" && Number.isFinite(entry.savedAt) ? entry.savedAt : 0,
+      };
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+export function getAlbumLastWatchedState(albumId: string | null | undefined): AlbumLastWatchedState | null {
+  if (!albumId) return null;
+  const all = getAllAlbumLastWatchedStates();
+  return all[albumId] || null;
+}
+
+export function saveAlbumLastWatchedState(state: AlbumLastWatchedState): void {
+  if (!state || !state.albumId) return;
+  try {
+    const all = getAllAlbumLastWatchedStates();
+    all[state.albumId] = {
+      albumId: state.albumId,
+      albumName: state.albumName ?? all[state.albumId]?.albumName ?? null,
+      timestampMs: Number.isFinite(state.timestampMs) ? state.timestampMs : 0,
+      activeVideoId: state.activeVideoId || null,
+      activeVideoName: state.activeVideoName || null,
+      offsetSec:
+        typeof state.offsetSec === "number" && Number.isFinite(state.offsetSec)
+          ? Math.max(0, state.offsetSec)
+          : 0,
+      savedAt: Number.isFinite(state.savedAt) ? state.savedAt : Date.now(),
+    };
+
+    const entries = Object.values(all);
+    if (entries.length > MAX_SAVED_ALBUM_STATES) {
+      entries.sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+      const trimmed: Record<string, AlbumLastWatchedState> = {};
+      for (const item of entries.slice(0, MAX_SAVED_ALBUM_STATES)) {
+        trimmed[item.albumId] = item;
+      }
+      safeLocalStorage.setItem(ALBUM_LAST_STATE_STORAGE_KEY, JSON.stringify(trimmed));
+      return;
+    }
+
+    safeLocalStorage.setItem(ALBUM_LAST_STATE_STORAGE_KEY, JSON.stringify(all));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function removeAlbumLastWatchedState(albumId: string | null | undefined): void {
+  if (!albumId) return;
+  try {
+    const all = getAllAlbumLastWatchedStates();
+    if (!(albumId in all)) return;
+    delete all[albumId];
+    safeLocalStorage.setItem(ALBUM_LAST_STATE_STORAGE_KEY, JSON.stringify(all));
   } catch {
     // Ignore
   }
