@@ -23,12 +23,22 @@ import {
   Server,
   Film,
   AppWindow,
+  MousePointer2,
 } from "lucide-react";
 import {
+  CastLayoutConfig,
+  CastStudioPrefs,
   clearSharedCastSession,
   getSharedCastSession,
+  loadCastStudioPrefs,
+  saveCastStudioPrefs,
   setSharedCastSession,
 } from "../castSessionState";
+import {
+  CastLayoutDesigner,
+  buildPresetLayers,
+  getOutputDimensions,
+} from "./CastLayoutDesigner";
 
 export interface CastCapabilities {
   isWindows: boolean;
@@ -75,8 +85,11 @@ export interface LiveMirrorInfo {
   hlsUrl: string;
   watchUrl: string;
   captureSource: string;
+  layoutMode?: string;
   width: number;
   height: number;
+  fps?: number;
+  layerCount?: number;
   message: string;
 }
 
@@ -136,6 +149,8 @@ const PROTOCOL_BADGE_CLASS: Record<string, string> = {
   kodi: "bg-sky-950/90 border-sky-700/60 text-sky-300",
 };
 
+type ModalTopTab = "desktop" | "window" | "media";
+
 export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
   isOpen,
   onClose,
@@ -157,12 +172,15 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
   const [mirrorInfo, setMirrorInfo] = useState<LiveMirrorInfo | null>(null);
   const [startingMirrorLink, setStartingMirrorLink] = useState(false);
 
-  const [castMode, setCastMode] = useState<"mirror" | "media">(defaultMode);
-  const [captureSource, setCaptureSource] = useState<"monitor" | "window">("monitor");
-  const [selectedMonitorIndex, setSelectedMonitorIndex] = useState<number>(0);
+  const [studioPrefs, setStudioPrefs] = useState<CastStudioPrefs>(() => loadCastStudioPrefs());
+  const [activeTab, setActiveTab] = useState<ModalTopTab>(() => {
+    if (defaultMode === "media") return "media";
+    return loadCastStudioPrefs().captureScope;
+  });
 
   const [scanning, setScanning] = useState(false);
   const [sendingId, setSendingId] = useState<string | null>(null);
+  const [applyingLive, setApplyingLive] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string>("");
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [copiedUrl, setCopiedUrl] = useState(false);
@@ -178,6 +196,54 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
   const [customHost, setCustomHost] = useState("");
   const [customPort, setCustomPort] = useState("8080");
   const [addingCustom, setAddingCustom] = useState(false);
+
+  const updateStudioPrefs = useCallback((next: CastStudioPrefs) => {
+    setStudioPrefs(next);
+    saveCastStudioPrefs(next);
+  }, []);
+
+  const buildLayoutConfig = useCallback(
+    (tab: ModalTopTab, prefs: CastStudioPrefs): CastLayoutConfig => {
+      const dims = getOutputDimensions(prefs.outputPreset);
+      if (tab === "window") {
+        return {
+          layoutMode: "single",
+          outputWidth: dims.width,
+          outputHeight: dims.height,
+          fps: prefs.fps,
+          bitrateKbps: prefs.bitrateKbps,
+          showCursor: prefs.showCursor,
+          backgroundColor: prefs.backgroundColor,
+          layers: [
+            {
+              id: "window-only",
+              source: "window",
+              monitorIndex: 0,
+              xPct: 0,
+              yPct: 0,
+              wPct: 100,
+              hPct: 100,
+              opacity: 1,
+              fit: "contain",
+              borderPx: 0,
+              borderColor: "#3b82f6",
+            },
+          ],
+        };
+      }
+      return {
+        layoutMode: prefs.layoutMode,
+        outputWidth: dims.width,
+        outputHeight: dims.height,
+        fps: prefs.fps,
+        bitrateKbps: prefs.bitrateKbps,
+        showCursor: prefs.showCursor,
+        backgroundColor: prefs.backgroundColor,
+        layers: prefs.layers,
+      };
+    },
+    [],
+  );
 
   const runScan = useCallback(async () => {
     setScanning(true);
@@ -220,12 +286,18 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
     setStartingMirrorLink(true);
     setErrorMsg("");
     try {
+      const captureSource = activeTab === "window" ? "window" : "desktop";
+      const layoutConfig = buildLayoutConfig(activeTab, studioPrefs);
+      const firstMon = studioPrefs.layers[0]?.monitorIndex ?? 0;
       const info = await callTauri<LiveMirrorInfo>("cast_start_live_mirror", {
         captureSource,
-        monitorIndex: captureSource === "monitor" ? selectedMonitorIndex : null,
+        monitorIndex: captureSource === "window" ? null : firstMon,
+        layoutConfig,
       });
       setMirrorInfo(info);
-      setStatusMsg("Live mirror link is ready for phones, tablets, and smart TV browsers.");
+      setStatusMsg(
+        `Live mirror link ready (${info.width}x${info.height}${info.fps ? ` at ${info.fps} fps` : ""}).`,
+      );
       return info;
     } catch (err) {
       setErrorMsg(String(err || "Could not start live screen mirror."));
@@ -233,21 +305,25 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
     } finally {
       setStartingMirrorLink(false);
     }
-  }, [captureSource, selectedMonitorIndex]);
+  }, [activeTab, studioPrefs, buildLayoutConfig]);
 
   useEffect(() => {
     if (!isOpen) return;
     setErrorMsg("");
     setStatusMsg("");
 
+    const saved = loadCastStudioPrefs();
+    setStudioPrefs(saved);
+
     const shared = getSharedCastSession();
-    setCaptureSource(shared.captureSource || "monitor");
-    if (shared.mode === "mirror" || shared.mode === "media") {
-      setCastMode(shared.mode === "media" && !mediaPath ? "mirror" : shared.mode);
+    if (shared.mode === "media" && mediaPath) {
+      setActiveTab("media");
+    } else if (shared.mode === "mirror") {
+      setActiveTab(shared.captureSource === "window" ? "window" : "desktop");
     } else if (allowMirrorOnly && !mediaPath) {
-      setCastMode("mirror");
+      setActiveTab(saved.captureScope);
     } else {
-      setCastMode(defaultMode);
+      setActiveTab(defaultMode === "media" && mediaPath ? "media" : saved.captureScope);
     }
 
     void callTauri<CastCapabilities>("cast_get_capabilities")
@@ -256,8 +332,6 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
     void callTauri<CastMonitorInfo[]>("cast_list_monitors")
       .then((list) => {
         setMonitors(list);
-        const primary = list.find((m) => m.isPrimary);
-        if (primary) setSelectedMonitorIndex(primary.index);
       })
       .catch(() => {});
     void callTauri<LiveMirrorInfo | null>("cast_get_live_mirror_status")
@@ -273,16 +347,30 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
     }
   }, [isOpen, mediaPath, defaultMode, allowMirrorOnly, runScan, ensureStream]);
 
+  const handleSelectTopTab = (tab: ModalTopTab) => {
+    setActiveTab(tab);
+    if (tab === "desktop" || tab === "window") {
+      updateStudioPrefs({ ...studioPrefs, captureScope: tab });
+      setSharedCastSession({ captureSource: tab });
+    }
+  };
+
   const handleSendToDevice = async (dev: CastDeviceInfo) => {
     setSendingId(dev.id);
     setErrorMsg("");
     setStatusMsg("");
     try {
-      if (castMode === "mirror") {
+      if (activeTab !== "media") {
+        const captureSource = activeTab === "window" ? "window" : "desktop";
+        const layoutConfig = buildLayoutConfig(activeTab, studioPrefs);
+        const firstMon = studioPrefs.layers[0]?.monitorIndex ?? 0;
+        const dims = getOutputDimensions(studioPrefs.outputPreset);
+
         const res = await callTauri<CastSendResult>("cast_send_live_mirror", {
           deviceId: dev.id,
           captureSource,
-          monitorIndex: captureSource === "monitor" ? selectedMonitorIndex : null,
+          monitorIndex: captureSource === "window" ? null : firstMon,
+          layoutConfig,
         });
         setStatusMsg(res.message);
         if (res.ok && res.mode === "direct") {
@@ -293,8 +381,11 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
             hlsUrl: res.mediaUrl,
             watchUrl: res.watchUrl,
             captureSource,
-            width: 1280,
-            height: 720,
+            layoutMode: layoutConfig.layoutMode,
+            width: dims.width,
+            height: dims.height,
+            fps: studioPrefs.fps,
+            layerCount: layoutConfig.layers.length,
             message: res.message,
           });
           setSharedCastSession({
@@ -327,7 +418,6 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
           activeDevice: dev,
           mode: "media",
           streamUrl: res.watchUrl,
-          captureSource,
         });
         onActiveDeviceChange(dev, res.watchUrl, "media");
       } else if (!res.ok) {
@@ -337,6 +427,17 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
       setErrorMsg(String(err || "Failed to cast to device."));
     } finally {
       setSendingId(null);
+    }
+  };
+
+  const handleApplyLiveLayout = async () => {
+    if (!activeDevice) return;
+    setApplyingLive(true);
+    setErrorMsg("");
+    try {
+      await handleSendToDevice(activeDevice);
+    } finally {
+      setApplyingLive(false);
     }
   };
 
@@ -424,12 +525,12 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
   };
 
   const activeWatchUrl =
-    castMode === "mirror" ? mirrorInfo?.watchUrl || null : streamInfo?.watchUrl || null;
+    activeTab !== "media" ? mirrorInfo?.watchUrl || null : streamInfo?.watchUrl || null;
 
   const handleCopyWatchUrl = async () => {
     let url = activeWatchUrl;
     if (!url) {
-      if (castMode === "mirror") {
+      if (activeTab !== "media") {
         const info = await ensureMirrorLink();
         url = info?.watchUrl || null;
       } else {
@@ -450,7 +551,7 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
   const handleOpenWatchInBrowser = async () => {
     let url = activeWatchUrl;
     if (!url) {
-      if (castMode === "mirror") {
+      if (activeTab !== "media") {
         const info = await ensureMirrorLink();
         url = info?.watchUrl || null;
       } else {
@@ -470,19 +571,55 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
     }
   };
 
+  const handleQuickSingleMonitor = (monIndex: number) => {
+    const nextLayers = buildPresetLayers(
+      "single",
+      monitors,
+      studioPrefs.splitRatio,
+      studioPrefs.pipCorner,
+      [
+        {
+          id: "layer-1",
+          source: "monitor",
+          monitorIndex: monIndex,
+          xPct: 0,
+          yPct: 0,
+          wPct: 100,
+          hPct: 100,
+          opacity: 1,
+          fit: "contain",
+          borderPx: 0,
+          borderColor: "#3b82f6",
+        },
+      ],
+    );
+    updateStudioPrefs({
+      ...studioPrefs,
+      captureScope: "desktop",
+      layoutMode: "single",
+      layers: nextLayers,
+    });
+  };
+
   if (!isOpen) return null;
 
   const secondaryMonitors = monitors.filter((m) => !m.isPrimary);
   const sharedSession = getSharedCastSession();
-  const activeModeLabel = sharedSession.mode === "mirror" ? "Live App Mirror" : "File Cast";
+  const isMirrorLive = Boolean(activeDevice && sharedSession.mode === "mirror");
+  const activeModeLabel =
+    sharedSession.mode === "mirror"
+      ? sharedSession.captureSource === "window"
+        ? "Live App Cast"
+        : "Live Desktop Cast"
+      : "File Cast";
 
   return (
     <div
-      className="fixed inset-0 z-[240] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+      className="fixed inset-0 z-[240] flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
+        className="w-full max-w-3xl bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -491,14 +628,16 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
             <Cast className="w-5 h-5 text-blue-400 shrink-0" />
             <div className="min-w-0">
               <h3 className="text-white text-sm sm:text-base font-semibold tracking-tight leading-tight">
-                Cast & TV Output
+                Cast Studio & TV Output
               </h3>
               <p className="text-[11px] text-zinc-400 truncate">
-                {castMode === "mirror"
-                  ? "Mirror full StitchDVR view (menus, Player, Fullscreen, Map & Discovery Mode)"
-                  : mediaPath
-                    ? mediaTitle
-                    : "No local file selected"}
+                {activeTab === "desktop"
+                  ? "Cast your entire desktop, games, or custom multi-monitor PIP and split screen layouts"
+                  : activeTab === "window"
+                    ? "Cast only the StitchDVR window (menus, Player, Fullscreen, Map & Discovery Mode)"
+                    : mediaPath
+                      ? mediaTitle
+                      : "No local file selected"}
               </p>
             </div>
           </div>
@@ -525,7 +664,7 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
           {/* Active Connected Device Remote Bar */}
           {activeDevice && (
             <div className="bg-blue-950/35 border border-blue-500/40 rounded-xl p-3.5 space-y-3">
@@ -540,6 +679,9 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                       <span>
                         {activeModeLabel} via {PROTOCOL_LABEL[activeDevice.protocol] || activeDevice.protocol}
+                        {mirrorInfo && sharedSession.mode === "mirror"
+                          ? ` (${mirrorInfo.width}x${mirrorInfo.height}${mirrorInfo.fps ? ` @ ${mirrorInfo.fps}fps` : ""})`
+                          : ""}
                       </span>
                     </div>
                   </div>
@@ -630,108 +772,234 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
             </div>
           )}
 
-          {/* Cast Mode Switcher */}
-          <div className="space-y-2.5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-1 bg-zinc-950 border border-zinc-800 rounded-xl">
+          {/* Top 3-Mode Switcher: Entire Desktop | StitchDVR App | This File */}
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1 bg-zinc-950 border border-zinc-800 rounded-xl">
               <button
                 type="button"
-                onClick={() => setCastMode("mirror")}
-                className={`flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-left transition-colors cursor-pointer ${
-                  castMode === "mirror"
+                onClick={() => handleSelectTopTab("desktop")}
+                className={`flex items-center gap-2 px-3 py-2 rounded-lg text-left transition-colors cursor-pointer ${
+                  activeTab === "desktop"
+                    ? "bg-blue-600 text-white shadow-sm"
+                    : "text-zinc-300 hover:bg-zinc-800/80"
+                }`}
+              >
+                <Monitor className="w-4 h-4 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold leading-tight">Entire Desktop</div>
+                  <div
+                    className={`text-[10px] leading-tight mt-0.5 truncate ${
+                      activeTab === "desktop" ? "text-blue-100" : "text-zinc-400"
+                    }`}
+                  >
+                    Games, monitors, PIP & split
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleSelectTopTab("window")}
+                className={`flex items-center gap-2 px-3 py-2 rounded-lg text-left transition-colors cursor-pointer ${
+                  activeTab === "window"
                     ? "bg-blue-600 text-white shadow-sm"
                     : "text-zinc-300 hover:bg-zinc-800/80"
                 }`}
               >
                 <AppWindow className="w-4 h-4 shrink-0" />
                 <div className="min-w-0">
-                  <div className="text-xs font-semibold leading-tight">Cast Entire App</div>
+                  <div className="text-xs font-semibold leading-tight">StitchDVR App</div>
                   <div
-                    className={`text-[10px] leading-tight mt-0.5 ${
-                      castMode === "mirror" ? "text-blue-100" : "text-zinc-400"
+                    className={`text-[10px] leading-tight mt-0.5 truncate ${
+                      activeTab === "window" ? "text-blue-100" : "text-zinc-400"
                     }`}
                   >
-                    Menus, Player, Fullscreen & Map Discovery
+                    Player, menus & Map only
                   </div>
                 </div>
               </button>
 
               <button
                 type="button"
-                onClick={() => setCastMode("media")}
+                onClick={() => handleSelectTopTab("media")}
                 disabled={allowMirrorOnly && !mediaPath}
                 title={
                   allowMirrorOnly && !mediaPath
                     ? "Open a video or photo first to cast a single file"
                     : "Stream only the active local video or photo at original quality"
                 }
-                className={`flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-left transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                  castMode === "media"
+                className={`flex items-center gap-2 px-3 py-2 rounded-lg text-left transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                  activeTab === "media"
                     ? "bg-blue-600 text-white shadow-sm"
                     : "text-zinc-300 hover:bg-zinc-800/80"
                 }`}
               >
                 <Film className="w-4 h-4 shrink-0" />
                 <div className="min-w-0">
-                  <div className="text-xs font-semibold leading-tight">Cast This File</div>
+                  <div className="text-xs font-semibold leading-tight">This File</div>
                   <div
-                    className={`text-[10px] leading-tight mt-0.5 ${
-                      castMode === "media" ? "text-blue-100" : "text-zinc-400"
+                    className={`text-[10px] leading-tight mt-0.5 truncate ${
+                      activeTab === "media" ? "text-blue-100" : "text-zinc-400"
                     }`}
                   >
-                    {mediaPath ? "Direct original quality video or photo" : "Select a media file first"}
+                    {mediaPath ? "Direct original quality" : "Select a media file first"}
                   </div>
                 </div>
               </button>
             </div>
 
-            {castMode === "mirror" && (
-              <div className="bg-zinc-950/70 border border-zinc-800 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2.5">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[10px] font-mono uppercase text-zinc-400 mr-1">Capture:</span>
+            {/* Entire Desktop: Quick Monitor Picker + Full Interactive Layout Studio */}
+            {activeTab === "desktop" && (
+              <div className="space-y-2.5">
+                {monitors.length > 1 && studioPrefs.layoutMode === "single" && (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                    {monitors.map((m) => {
+                      const isPicked = studioPrefs.layers[0]?.monitorIndex === m.index;
+                      return (
+                        <button
+                          key={m.index}
+                          type="button"
+                          onClick={() => handleQuickSingleMonitor(m.index)}
+                          className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border text-left cursor-pointer transition-colors ${
+                            isPicked
+                              ? "bg-blue-600/25 border-blue-400/80 text-white"
+                              : "bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-700"
+                          }`}
+                        >
+                          <Monitor className={`w-4 h-4 shrink-0 ${isPicked ? "text-blue-300" : "text-zinc-500"}`} />
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-semibold truncate">
+                              {m.name} {m.isPrimary ? "(Primary)" : ""}
+                            </div>
+                            <div className="text-[9.5px] font-mono text-zinc-400">
+                              {m.width}x{m.height}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <CastLayoutDesigner
+                  prefs={studioPrefs}
+                  monitors={monitors}
+                  onChange={updateStudioPrefs}
+                  isLiveActive={isMirrorLive}
+                  onApplyLive={() => void handleApplyLiveLayout()}
+                  applyingLive={applyingLive}
+                />
+              </div>
+            )}
+
+            {/* StitchDVR App Only Settings */}
+            {activeTab === "window" && (
+              <div className="bg-zinc-950/75 border border-zinc-800 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2.5 text-[11px]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={studioPrefs.outputPreset}
+                    onChange={(e) => {
+                      const p = e.target.value as CastStudioPrefs["outputPreset"];
+                      updateStudioPrefs({
+                        ...studioPrefs,
+                        outputPreset: p,
+                        bitrateKbps: p === "1080p" ? 6500 : p === "540p" ? 2500 : 4000,
+                      });
+                    }}
+                    className="bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-white outline-none"
+                  >
+                    <option value="540p">540p (Fastest)</option>
+                    <option value="720p">720p (Balanced)</option>
+                    <option value="1080p">1080p (Crisp)</option>
+                  </select>
+                  <select
+                    value={studioPrefs.fps}
+                    onChange={(e) =>
+                      updateStudioPrefs({ ...studioPrefs, fps: Number(e.target.value) })
+                    }
+                    className="bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-white outline-none"
+                  >
+                    <option value={15}>15 fps</option>
+                    <option value={24}>24 fps</option>
+                    <option value={30}>30 fps</option>
+                    <option value={60}>60 fps</option>
+                  </select>
                   <button
                     type="button"
-                    onClick={() => {
-                      setCaptureSource("monitor");
-                      setSharedCastSession({ captureSource: "monitor" });
-                    }}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
-                      captureSource === "monitor"
-                        ? "bg-blue-600/30 border border-blue-400/70 text-blue-100"
-                        : "bg-zinc-900 border border-zinc-800 text-zinc-300 hover:bg-zinc-800"
+                    onClick={() =>
+                      updateStudioPrefs({ ...studioPrefs, showCursor: !studioPrefs.showCursor })
+                    }
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded border cursor-pointer ${
+                      studioPrefs.showCursor
+                        ? "bg-blue-600/25 border-blue-400/70 text-blue-100"
+                        : "bg-zinc-900 border-zinc-700 text-zinc-400"
                     }`}
                   >
-                    Full Monitor (Follows Fullscreen & Map)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCaptureSource("window");
-                      setSharedCastSession({ captureSource: "window" });
-                    }}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
-                      captureSource === "window"
-                        ? "bg-blue-600/30 border border-blue-400/70 text-blue-100"
-                        : "bg-zinc-900 border border-zinc-800 text-zinc-300 hover:bg-zinc-800"
-                    }`}
-                  >
-                    App Window Area
+                    <MousePointer2 className="w-3 h-3" />
+                    <span>{studioPrefs.showCursor ? "Cursor On" : "Cursor Off"}</span>
                   </button>
                 </div>
-
-                {captureSource === "monitor" && monitors.length > 1 && (
-                  <select
-                    value={selectedMonitorIndex}
-                    onChange={(e) => setSelectedMonitorIndex(Number(e.target.value))}
-                    className="bg-zinc-900 border border-zinc-700 rounded-md px-2 py-1 text-[11px] text-white outline-none"
-                    title="Choose which monitor to cast"
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextLayers = buildPresetLayers(
+                        "pip",
+                        monitors,
+                        studioPrefs.splitRatio,
+                        studioPrefs.pipCorner,
+                        [
+                          {
+                            id: "layer-bg",
+                            source: "monitor",
+                            monitorIndex: monitors[0]?.index ?? 0,
+                            xPct: 0,
+                            yPct: 0,
+                            wPct: 100,
+                            hPct: 100,
+                            opacity: 1,
+                            fit: "contain",
+                            borderPx: 0,
+                            borderColor: "#3b82f6",
+                          },
+                          {
+                            id: "layer-app",
+                            source: "window",
+                            monitorIndex: 0,
+                            xPct: 68,
+                            yPct: 65,
+                            wPct: 30,
+                            hPct: 32,
+                            opacity: 1,
+                            fit: "contain",
+                            borderPx: 3,
+                            borderColor: "#10b981",
+                          },
+                        ],
+                      );
+                      updateStudioPrefs({
+                        ...studioPrefs,
+                        captureScope: "desktop",
+                        layoutMode: "pip",
+                        layers: nextLayers,
+                      });
+                      setActiveTab("desktop");
+                    }}
+                    className="px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-[10.5px] font-medium cursor-pointer"
                   >
-                    {monitors.map((m) => (
-                      <option key={m.index} value={m.index}>
-                        {m.name} ({m.width}x{m.height}){m.isPrimary ? " Primary" : ""}
-                      </option>
-                    ))}
-                  </select>
-                )}
+                    PIP with Desktop
+                  </button>
+                  {isMirrorLive && (
+                    <button
+                      type="button"
+                      onClick={() => void handleApplyLiveLayout()}
+                      disabled={applyingLive}
+                      className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[10.5px] font-semibold cursor-pointer"
+                    >
+                      {applyingLive ? "Updating..." : "Update Live"}
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -816,7 +1084,7 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
             )}
 
             {devices.length === 0 ? (
-              <div className="bg-zinc-950/70 border border-zinc-800 rounded-xl p-5 text-center space-y-1.5">
+              <div className="bg-zinc-950/70 border border-zinc-800 rounded-xl p-4 text-center space-y-1.5">
                 {scanning ? (
                   <div className="flex items-center justify-center gap-2 text-xs text-zinc-300">
                     <Loader2 className="w-4 h-4 animate-spin text-blue-400" />
@@ -828,7 +1096,7 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
                       No Chromecast, DLNA, or Roku devices responded yet
                     </div>
                     <div className="text-[11px] text-zinc-400 max-w-md mx-auto leading-relaxed">
-                      Make sure your PC and TV are on the same network, or use <strong>Add by IP</strong> for Kodi/DLNA, <strong>Miracast</strong>, or the <strong>LAN Web Stream</strong> below.
+                      Make sure your PC and TV are on the same network, or use <strong>Add by IP</strong> for Kodi/DLNA, <strong>Miracast</strong>, or the <strong>Live Mirror Link</strong> below.
                     </div>
                   </>
                 )}
@@ -841,7 +1109,20 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
                   const badgeCls =
                     PROTOCOL_BADGE_CLASS[dev.protocol] ||
                     "bg-zinc-800 border-zinc-700 text-zinc-200";
-                  const disableCast = isSending || (castMode === "media" && !mediaPath);
+                  const disableCast = isSending || (activeTab === "media" && !mediaPath);
+                  const castBtnText = isSending
+                    ? activeTab === "media"
+                      ? "Sending..."
+                      : "Starting..."
+                    : isConnected
+                      ? activeTab === "media"
+                        ? "Resend"
+                        : "Update Live"
+                      : activeTab === "desktop"
+                        ? "Cast Desktop"
+                        : activeTab === "window"
+                          ? "Cast App"
+                          : "Cast";
                   return (
                     <div
                       key={dev.id}
@@ -883,17 +1164,7 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
                               : "bg-zinc-800 hover:bg-blue-600 text-zinc-100 hover:text-white"
                         }`}
                       >
-                        {isSending
-                          ? castMode === "mirror"
-                            ? "Starting..."
-                            : "Sending..."
-                          : isConnected
-                            ? castMode === "mirror"
-                              ? "Restart Mirror"
-                              : "Resend"
-                            : castMode === "mirror"
-                              ? "Cast App"
-                              : "Cast"}
+                        {castBtnText}
                       </button>
                     </div>
                   );
@@ -912,7 +1183,7 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
                     <span>Miracast / Wireless Display</span>
                   </div>
                   <p className="text-[11px] text-zinc-400 leading-relaxed">
-                    Mirror your full screen, player overlays, photos, and audio to any Miracast TV or receiver (shortcut: Win + K).
+                    Ultra-low-latency full desktop mirror with audio for games and TVs (shortcut: Win + K).
                   </p>
                 </div>
                 <button
@@ -958,13 +1229,13 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
             </div>
           </div>
 
-          {/* Section 3: Built-in LAN Web Stream (Any Smart TV, Xbox, PlayStation, Fire TV, Phone, Tablet) */}
+          {/* Section 3: Built-in LAN Web Stream */}
           <div className="bg-zinc-950/75 border border-zinc-800 rounded-xl p-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-white">
                 <ExternalLink className="w-4 h-4 text-sky-400 shrink-0" />
                 <span>
-                  {castMode === "mirror"
+                  {activeTab !== "media"
                     ? "Live Mirror Link (Any Smart TV, Phone, Tablet, Browser)"
                     : "LAN Web Stream (Any Smart TV, Phone, Xbox, Fire TV)"}
                 </span>
@@ -1000,10 +1271,10 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
                   <span>Open</span>
                 </button>
               </div>
-            ) : castMode === "mirror" ? (
+            ) : activeTab !== "media" ? (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-[11px] text-zinc-400">
-                  Start casting to a Chromecast above, or generate a live mirror link for any browser on your Wi-Fi.
+                  Cast directly to a device above, or generate a live stream link for any browser on your Wi-Fi.
                 </p>
                 <button
                   type="button"

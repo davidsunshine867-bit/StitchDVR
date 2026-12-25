@@ -32,8 +32,11 @@ struct ActiveLiveMirror {
   dir: PathBuf,
   child: Child,
   capture_source: String,
+  layout_mode: String,
   width: u32,
   height: u32,
+  fps: u32,
+  layer_count: usize,
   watch_url: String,
   hls_url: String,
 }
@@ -80,6 +83,34 @@ pub struct CastCapabilities {
   pub server_port: Option<u16>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CastLayerConfig {
+  pub source: String,
+  pub monitor_index: Option<usize>,
+  pub x_pct: f64,
+  pub y_pct: f64,
+  pub w_pct: f64,
+  pub h_pct: f64,
+  pub opacity: Option<f64>,
+  pub fit: Option<String>,
+  pub border_px: Option<u32>,
+  pub border_color: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CastLayoutConfig {
+  pub layout_mode: Option<String>,
+  pub output_width: Option<u32>,
+  pub output_height: Option<u32>,
+  pub fps: Option<u32>,
+  pub bitrate_kbps: Option<u32>,
+  pub show_cursor: Option<bool>,
+  pub background_color: Option<String>,
+  pub layers: Option<Vec<CastLayerConfig>>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LiveMirrorInfo {
@@ -88,8 +119,11 @@ pub struct LiveMirrorInfo {
   pub hls_url: String,
   pub watch_url: String,
   pub capture_source: String,
+  pub layout_mode: String,
   pub width: u32,
   pub height: u32,
+  pub fps: u32,
+  pub layer_count: usize,
   pub message: String,
 }
 
@@ -1249,15 +1283,17 @@ fn fetch_roku_device_info(location_url: &str) -> Option<CastDeviceInfo> {
     .unwrap_or_else(|| format!("Roku ({host})"));
   let model = extract_xml_tag(&xml, "model-name").unwrap_or_else(|| "Roku Player".to_string());
   let manufacturer = extract_xml_tag(&xml, "vendor-name").unwrap_or_else(|| "Roku".to_string());
+  let id = format!("roku:{host}:{port}");
+  let control_url = format!("http://{host}:{port}");
   Some(CastDeviceInfo {
-    id: format!("roku:{host}:{port}"),
+    id,
     name,
     protocol: "roku".to_string(),
     host,
     port,
     model,
     manufacturer,
-    control_url: Some(format!("http://{host}:{port}")),
+    control_url: Some(control_url),
     rendering_control_url: None,
     note: Some("Direct video launch uses Roku Media Assistant if installed, or opens TV web view.".to_string()),
   })
@@ -2182,11 +2218,77 @@ pub fn cast_open_in_browser(url: String, prefer_cast_browser: bool) -> Result<()
   open_url_in_browser(trimmed, prefer_cast_browser)
 }
 
+fn sanitize_hex_color(input: Option<&str>, fallback: &str) -> String {
+  if let Some(raw) = input {
+    let trimmed = raw.trim().trim_start_matches('#');
+    if trimmed.len() == 6 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+      return trimmed.to_ascii_lowercase();
+    }
+  }
+  fallback.to_string()
+}
+
+fn clamp_even_u32(val: f64, min_v: u32, max_v: u32) -> u32 {
+  let clamped = if val.is_finite() {
+    val.round().clamp(min_v as f64, max_v as f64) as u32
+  } else {
+    min_v
+  };
+  (clamped & !1).max(min_v & !1)
+}
+
+fn clamp_even_i32(val: f64, min_v: i32, max_v: i32) -> i32 {
+  let clamped = if val.is_finite() {
+    val.round().clamp(min_v as f64, max_v as f64) as i32
+  } else {
+    min_v
+  };
+  clamped & !1
+}
+
+fn resolve_all_monitors_union_rect(app: &tauri::AppHandle) -> Result<(i32, i32, u32, u32), String> {
+  let monitors = app
+    .available_monitors()
+    .map_err(|e| format!("Failed to read displays: {e}"))?;
+  if monitors.is_empty() {
+    return Err("No monitors were detected.".to_string());
+  }
+  let mut min_x = i32::MAX;
+  let mut min_y = i32::MAX;
+  let mut max_x = i32::MIN;
+  let mut max_y = i32::MIN;
+  for mon in &monitors {
+    let p = mon.position();
+    let s = mon.size();
+    let right = p.x.saturating_add(s.width as i32);
+    let bottom = p.y.saturating_add(s.height as i32);
+    if p.x < min_x {
+      min_x = p.x;
+    }
+    if p.y < min_y {
+      min_y = p.y;
+    }
+    if right > max_x {
+      max_x = right;
+    }
+    if bottom > max_y {
+      max_y = bottom;
+    }
+  }
+  let w = ((max_x - min_x).max(320) as u32) & !1;
+  let h = ((max_y - min_y).max(240) as u32) & !1;
+  Ok((min_x, min_y, w, h))
+}
+
 fn resolve_capture_rect(
   app: &tauri::AppHandle,
   capture_source: &str,
   monitor_index: Option<usize>,
 ) -> Result<(i32, i32, u32, u32), String> {
+  if capture_source == "all_span" {
+    return resolve_all_monitors_union_rect(app);
+  }
+
   let monitors = app
     .available_monitors()
     .map_err(|e| format!("Failed to read displays: {e}"))?;
@@ -2227,16 +2329,241 @@ fn resolve_capture_rect(
   Err("Could not determine screen capture bounds.".to_string())
 }
 
+struct ResolvedMirrorLayer {
+  rect: (i32, i32, u32, u32),
+  x_px: i32,
+  y_px: i32,
+  w_px: u32,
+  h_px: u32,
+  opacity: f64,
+  fit: String,
+  border_px: u32,
+  border_color: String,
+}
+
+fn build_compositor_filter(
+  layers: &[ResolvedMirrorLayer],
+  out_w: u32,
+  out_h: u32,
+  fps: u32,
+  bg_hex: &str,
+) -> (Vec<(i32, i32, u32, u32)>, String) {
+  let mut unique_rects: Vec<(i32, i32, u32, u32)> = Vec::new();
+  let mut layer_input_idx: Vec<usize> = Vec::with_capacity(layers.len());
+  let mut use_counts: Vec<usize> = Vec::new();
+
+  for layer in layers {
+    if let Some(existing) = unique_rects.iter().position(|r| *r == layer.rect) {
+      layer_input_idx.push(existing);
+      if let Some(c) = use_counts.get_mut(existing) {
+        *c += 1;
+      }
+    } else {
+      let idx = unique_rects.len();
+      unique_rects.push(layer.rect);
+      use_counts.push(1);
+      layer_input_idx.push(idx);
+    }
+  }
+
+  let mut parts: Vec<String> = Vec::new();
+  parts.push(format!("color=c=0x{bg_hex}:s={out_w}x{out_h}:r={fps}[base]"));
+
+  let mut split_cursors: Vec<usize> = vec![0; unique_rects.len()];
+  let mut input_labels: Vec<String> = Vec::with_capacity(layers.len());
+
+  for (u, count) in use_counts.iter().enumerate() {
+    if *count > 1 {
+      let mut outs = String::new();
+      for k in 0..*count {
+        outs.push_str(&format!("[sp{u}_{k}]"));
+      }
+      parts.push(format!("[{u}:v]split={count}{outs}"));
+    }
+  }
+
+  for input_idx in &layer_input_idx {
+    let count = use_counts.get(*input_idx).copied().unwrap_or(1);
+    if count > 1 {
+      let k = split_cursors.get(*input_idx).copied().unwrap_or(0);
+      if let Some(cur) = split_cursors.get_mut(*input_idx) {
+        *cur += 1;
+      }
+      input_labels.push(format!("[sp{input_idx}_{k}]"));
+    } else {
+      input_labels.push(format!("[{input_idx}:v]"));
+    }
+  }
+
+  let mut prev_label = "[base]".to_string();
+  for (i, layer) in layers.iter().enumerate() {
+    let in_lbl = input_labels.get(i).cloned().unwrap_or_else(|| "[0:v]".to_string());
+    let layer_lbl = format!("[ly{i}]");
+    let step_lbl = if i + 1 == layers.len() {
+      "[vcomp]".to_string()
+    } else {
+      format!("[st{i}]")
+    };
+
+    let mut chain: Vec<String> = Vec::new();
+    match layer.fit.as_str() {
+      "cover" => {
+        chain.push(format!(
+          "scale={}:{}:force_original_aspect_ratio=increase",
+          layer.w_px, layer.h_px
+        ));
+        chain.push(format!("crop={}:{}", layer.w_px, layer.h_px));
+      }
+      "stretch" => {
+        chain.push(format!("scale={}:{}", layer.w_px, layer.h_px));
+      }
+      _ => {
+        chain.push(format!(
+          "scale={}:{}:force_original_aspect_ratio=decrease",
+          layer.w_px, layer.h_px
+        ));
+      }
+    }
+    chain.push("setsar=1".to_string());
+    if layer.border_px > 0 {
+      chain.push(format!(
+        "drawbox=x=0:y=0:w=iw:h=ih:color=0x{}@0.95:t={}",
+        layer.border_color, layer.border_px
+      ));
+    }
+    chain.push("format=rgba".to_string());
+    if layer.opacity < 0.995 {
+      chain.push(format!("colorchannelmixer=aa={:.2}", layer.opacity));
+    }
+
+    parts.push(format!("{in_lbl}{}{layer_lbl}", chain.join(",")));
+
+    if layer.fit == "contain" {
+      parts.push(format!(
+        "{prev_label}{layer_lbl}overlay=x={}+({}-overlay_w)/2:y={}+({}-overlay_h)/2:eof_action=repeat:shortest=0{step_lbl}",
+        layer.x_px, layer.w_px, layer.y_px, layer.h_px
+      ));
+    } else {
+      parts.push(format!(
+        "{prev_label}{layer_lbl}overlay=x={}:y={}:eof_action=repeat:shortest=0{step_lbl}",
+        layer.x_px, layer.y_px
+      ));
+    }
+    prev_label = step_lbl;
+  }
+
+  parts.push("[vcomp]format=yuv420p[vout]".to_string());
+  (unique_rects, parts.join(";"))
+}
+
 #[tauri::command]
 pub async fn cast_start_live_mirror(
   app: tauri::AppHandle,
   capture_source: Option<String>,
   monitor_index: Option<usize>,
+  layout_config: Option<CastLayoutConfig>,
 ) -> Result<LiveMirrorInfo, String> {
-  let source = capture_source.unwrap_or_else(|| "monitor".to_string());
-  let (x, y, width, height) = resolve_capture_rect(&app, &source, monitor_index)?;
+  let raw_source = capture_source.unwrap_or_else(|| "desktop".to_string());
+  let cfg = layout_config.unwrap_or(CastLayoutConfig {
+    layout_mode: None,
+    output_width: None,
+    output_height: None,
+    fps: None,
+    bitrate_kbps: None,
+    show_cursor: None,
+    background_color: None,
+    layers: None,
+  });
+
+  let layout_mode = cfg
+    .layout_mode
+    .clone()
+    .unwrap_or_else(|| {
+      if raw_source == "all_span" {
+        "all_span".to_string()
+      } else {
+        "single".to_string()
+      }
+    });
+
+  let out_w = clamp_even_u32(cfg.output_width.unwrap_or(1280) as f64, 640, 1920);
+  let out_h = clamp_even_u32(cfg.output_height.unwrap_or(720) as f64, 360, 1080);
+  let fps = cfg.fps.unwrap_or(24).clamp(10, 60);
+  let bitrate_kbps = cfg.bitrate_kbps.unwrap_or(if out_w >= 1920 { 6500 } else { 3500 }).clamp(1000, 12000);
+  let show_cursor = cfg.show_cursor.unwrap_or(true);
+  let bg_hex = sanitize_hex_color(cfg.background_color.as_deref(), "09090b");
+
+  let mut resolved_layers: Vec<ResolvedMirrorLayer> = Vec::new();
+  if let Some(layer_cfgs) = cfg.layers.as_ref().filter(|v| !v.is_empty()) {
+    for lcfg in layer_cfgs.iter().take(4) {
+      let src_kind = match lcfg.source.as_str() {
+        "window" => "window",
+        "all_span" => "all_span",
+        _ => "monitor",
+      };
+      let rect = resolve_capture_rect(&app, src_kind, lcfg.monitor_index)?;
+      let x_pct = if lcfg.x_pct.is_finite() { lcfg.x_pct.clamp(0.0, 95.0) } else { 0.0 };
+      let y_pct = if lcfg.y_pct.is_finite() { lcfg.y_pct.clamp(0.0, 95.0) } else { 0.0 };
+      let w_pct = if lcfg.w_pct.is_finite() { lcfg.w_pct.clamp(5.0, 100.0 - x_pct) } else { 100.0 };
+      let h_pct = if lcfg.h_pct.is_finite() { lcfg.h_pct.clamp(5.0, 100.0 - y_pct) } else { 100.0 };
+      let w_px = clamp_even_u32((out_w as f64) * w_pct / 100.0, 64, out_w);
+      let h_px = clamp_even_u32((out_h as f64) * h_pct / 100.0, 48, out_h);
+      let max_x = (out_w.saturating_sub(w_px)) as i32;
+      let max_y = (out_h.saturating_sub(h_px)) as i32;
+      let x_px = clamp_even_i32((out_w as f64) * x_pct / 100.0, 0, max_x.max(0));
+      let y_px = clamp_even_i32((out_h as f64) * y_pct / 100.0, 0, max_y.max(0));
+      let opacity = lcfg
+        .opacity
+        .filter(|v| v.is_finite())
+        .map(|v| v.clamp(0.05, 1.0))
+        .unwrap_or(1.0);
+      let fit = match lcfg.fit.as_deref() {
+        Some("cover") => "cover".to_string(),
+        Some("stretch") => "stretch".to_string(),
+        _ => "contain".to_string(),
+      };
+      let border_px = lcfg.border_px.unwrap_or(0).min(12);
+      let border_color = sanitize_hex_color(lcfg.border_color.as_deref(), "3b82f6");
+
+      resolved_layers.push(ResolvedMirrorLayer {
+        rect,
+        x_px,
+        y_px,
+        w_px,
+        h_px,
+        opacity,
+        fit,
+        border_px,
+        border_color,
+      });
+    }
+  } else {
+    let rect_source = if layout_mode == "all_span" {
+      "all_span"
+    } else if raw_source == "window" {
+      "window"
+    } else {
+      "monitor"
+    };
+    let rect = resolve_capture_rect(&app, rect_source, monitor_index)?;
+    resolved_layers.push(ResolvedMirrorLayer {
+      rect,
+      x_px: 0,
+      y_px: 0,
+      w_px: out_w,
+      h_px: out_h,
+      opacity: 1.0,
+      fit: "contain".to_string(),
+      border_px: 0,
+      border_color: "000000".to_string(),
+    });
+  }
+
+  let layer_count = resolved_layers.len();
   let port = ensure_cast_server()?;
   let lan_ip = detect_lan_ip().unwrap_or_else(|| "127.0.0.1".to_string());
+  let source_label = raw_source.clone();
+  let mode_label = layout_mode.clone();
 
   tauri::async_runtime::spawn_blocking(move || {
     stop_live_mirror_internal();
@@ -2254,38 +2581,99 @@ pub async fn cast_start_live_mirror(
     let mut cmd = Command::new(&ffmpeg);
     cmd.arg("-hide_banner").arg("-loglevel").arg("error");
 
-    #[cfg(target_os = "windows")]
-    {
-      use std::os::windows::process::CommandExt;
-      cmd.creation_flags(0x0800_0000);
-      cmd
-        .arg("-f")
-        .arg("gdigrab")
-        .arg("-framerate")
-        .arg("24")
-        .arg("-draw_mouse")
-        .arg("1")
-        .arg("-offset_x")
-        .arg(x.to_string())
-        .arg("-offset_y")
-        .arg(y.to_string())
-        .arg("-video_size")
-        .arg(format!("{width}x{height}"))
-        .arg("-i")
-        .arg("desktop");
-    }
-
     #[cfg(not(target_os = "windows"))]
     {
-      let _ = (x, y, width, height);
+      let _ = (
+        resolved_layers,
+        out_w,
+        out_h,
+        fps,
+        bitrate_kbps,
+        show_cursor,
+        bg_hex,
+        playlist_path,
+        seg_pattern,
+        dir,
+        source_label,
+        mode_label,
+        layer_count,
+        port,
+        lan_ip,
+        token,
+      );
       return Err("Live screen mirroring to Chromecast is supported on the Windows desktop app.".to_string());
     }
 
     #[cfg(target_os = "windows")]
     {
+      use std::os::windows::process::CommandExt;
+      cmd.creation_flags(0x0800_0000);
+
+      let draw_mouse = if show_cursor { "1" } else { "0" };
+      let is_simple_single = resolved_layers.len() == 1
+        && resolved_layers
+          .first()
+          .map(|l| l.x_px == 0 && l.y_px == 0 && l.w_px == out_w && l.h_px == out_h && l.opacity >= 0.995 && l.border_px == 0)
+          .unwrap_or(false);
+
+      if is_simple_single {
+        if let Some(layer) = resolved_layers.first() {
+          let (x, y, width, height) = layer.rect;
+          cmd
+            .arg("-f")
+            .arg("gdigrab")
+            .arg("-framerate")
+            .arg(fps.to_string())
+            .arg("-draw_mouse")
+            .arg(draw_mouse)
+            .arg("-offset_x")
+            .arg(x.to_string())
+            .arg("-offset_y")
+            .arg(y.to_string())
+            .arg("-video_size")
+            .arg(format!("{width}x{height}"))
+            .arg("-i")
+            .arg("desktop");
+
+          let vf = match layer.fit.as_str() {
+            "cover" => format!("scale={out_w}:{out_h}:force_original_aspect_ratio=increase,crop={out_w}:{out_h},format=yuv420p"),
+            "stretch" => format!("scale={out_w}:{out_h},format=yuv420p"),
+            _ => format!("scale={out_w}:{out_h}:force_original_aspect_ratio=decrease,pad={out_w}:{out_h}:(ow-iw)/2:(oh-ih)/2:color=0x{bg_hex},format=yuv420p"),
+          };
+          cmd.arg("-vf").arg(vf);
+        }
+      } else {
+        let (unique_rects, filter_complex) =
+          build_compositor_filter(&resolved_layers, out_w, out_h, fps, &bg_hex);
+        for (x, y, width, height) in unique_rects {
+          cmd
+            .arg("-f")
+            .arg("gdigrab")
+            .arg("-framerate")
+            .arg(fps.to_string())
+            .arg("-draw_mouse")
+            .arg(draw_mouse)
+            .arg("-offset_x")
+            .arg(x.to_string())
+            .arg("-offset_y")
+            .arg(y.to_string())
+            .arg("-video_size")
+            .arg(format!("{width}x{height}"))
+            .arg("-i")
+            .arg("desktop");
+        }
+        cmd
+          .arg("-filter_complex")
+          .arg(filter_complex)
+          .arg("-map")
+          .arg("[vout]");
+      }
+
+      let maxrate_kbps = ((bitrate_kbps as f64) * 1.3).round() as u32;
+      let bufsize_kbps = bitrate_kbps * 2;
+      let h264_level = if out_w >= 1920 && fps > 30 { "4.2" } else { "4.0" };
+
       cmd
-        .arg("-vf")
-        .arg("scale=min(1280\\,iw):-2,format=yuv420p")
         .arg("-c:v")
         .arg("libx264")
         .arg("-preset")
@@ -2295,19 +2683,21 @@ pub async fn cast_start_live_mirror(
         .arg("-profile:v")
         .arg("main")
         .arg("-level")
-        .arg("4.0")
+        .arg(h264_level)
+        .arg("-r")
+        .arg(fps.to_string())
         .arg("-g")
-        .arg("24")
+        .arg(fps.to_string())
         .arg("-keyint_min")
-        .arg("24")
+        .arg(fps.to_string())
         .arg("-sc_threshold")
         .arg("0")
         .arg("-b:v")
-        .arg("3000k")
+        .arg(format!("{bitrate_kbps}k"))
         .arg("-maxrate")
-        .arg("4000k")
+        .arg(format!("{maxrate_kbps}k"))
         .arg("-bufsize")
-        .arg("6000k")
+        .arg(format!("{bufsize_kbps}k"))
         .arg("-f")
         .arg("hls")
         .arg("-hls_time")
@@ -2327,7 +2717,7 @@ pub async fn cast_start_live_mirror(
         .map_err(|e| format!("Failed to start FFmpeg screen mirror: {e}"))?;
 
       // Wait briefly until first HLS segment is written so Chromecast starts instantly without 404
-      let ready_deadline = Instant::now() + Duration::from_secs(8);
+      let ready_deadline = Instant::now() + Duration::from_secs(10);
       let mut ready = false;
       while Instant::now() < ready_deadline {
         if let Ok(Some(status)) = child.try_wait() {
@@ -2365,9 +2755,12 @@ pub async fn cast_start_live_mirror(
           token: token.clone(),
           dir,
           child,
-          capture_source: source.clone(),
-          width,
-          height,
+          capture_source: source_label.clone(),
+          layout_mode: mode_label.clone(),
+          width: out_w,
+          height: out_h,
+          fps,
+          layer_count,
           watch_url: watch_url.clone(),
           hls_url: hls_url.clone(),
         });
@@ -2378,10 +2771,13 @@ pub async fn cast_start_live_mirror(
         token,
         hls_url,
         watch_url,
-        capture_source: source,
-        width,
-        height,
-        message: "Live screen mirror is running.".to_string(),
+        capture_source: source_label,
+        layout_mode: mode_label,
+        width: out_w,
+        height: out_h,
+        fps,
+        layer_count,
+        message: format!("Live stream active ({out_w}x{out_h} at {fps} fps, {layer_count} layer{}).", if layer_count == 1 { "" } else { "s" }),
       })
     }
   })
@@ -2406,8 +2802,11 @@ pub fn cast_get_live_mirror_status() -> Option<LiveMirrorInfo> {
     hls_url: m.hls_url.clone(),
     watch_url: m.watch_url.clone(),
     capture_source: m.capture_source.clone(),
+    layout_mode: m.layout_mode.clone(),
     width: m.width,
     height: m.height,
+    fps: m.fps,
+    layer_count: m.layer_count,
     message: "Live screen mirror is active.".to_string(),
   })
 }
@@ -2418,6 +2817,7 @@ pub async fn cast_send_live_mirror(
   device_id: String,
   capture_source: Option<String>,
   monitor_index: Option<usize>,
+  layout_config: Option<CastLayoutConfig>,
 ) -> Result<CastSendResult, String> {
   let dev = device_cache()
     .lock()
@@ -2425,7 +2825,7 @@ pub async fn cast_send_live_mirror(
     .and_then(|m| m.get(&device_id).cloned())
     .ok_or_else(|| "Selected device was not found. Click Scan Network and try again.".to_string())?;
 
-  let mirror = cast_start_live_mirror(app, capture_source, monitor_index).await?;
+  let mirror = cast_start_live_mirror(app, capture_source, monitor_index, layout_config).await?;
   let hls_url = mirror.hls_url.clone();
   let watch_url = mirror.watch_url.clone();
 
