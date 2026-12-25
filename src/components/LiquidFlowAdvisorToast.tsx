@@ -95,7 +95,7 @@ export const LiquidFlowAdvisorToast: React.FC = () => {
               <span className="font-medium text-blue-300">
                 Optimization Suggested: Enable LiquidFlow @ {prompt.detectedHz}Hz
               </span>{" "}
-              — Starts in Fast Optical Flow for instant smooth playback up to {prompt.detectedHz}Hz. You can switch between Fast Optical Flow and RIFE (Vulkan) anytime in Player controls or Settings &rarr; LiquidFlow.
+              Starts in Fast Optical Flow for instant smooth playback up to {prompt.detectedHz}Hz. You can switch between Fast Optical Flow and RIFE (Vulkan) anytime in Player controls or Settings &rarr; LiquidFlow.
             </p>
           </div>
         </div>

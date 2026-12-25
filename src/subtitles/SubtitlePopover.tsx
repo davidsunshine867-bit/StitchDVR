@@ -389,7 +389,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                     }`}
                     title={
                       meta.isBitmap
-                        ? "Bitmap image subtitle (PGS/VobSub) — text OCR is not supported in this player"
+                        ? "Bitmap image subtitle (PGS/VobSub), text OCR is not supported in this player"
                         : "Click to extract and load this embedded track"
                     }
                   >
@@ -908,7 +908,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                           <br />
                           <span className="text-cyan-300">0</span> = force-clear old text immediately when a newer caption arrives, even if display time is extended.
                           <br />
-                          <span className="text-cyan-300">1–5</span> = keep that many older history lines (default: 1 line).
+                          <span className="text-cyan-300">1 to 5</span> = keep that many older history lines (default: 1 line).
                         </span>
                       </span>
                       <span className="text-cyan-300 tabular-nums">
@@ -1111,7 +1111,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                     ? "opacity-60 cursor-wait bg-zinc-900 border-zinc-800 text-zinc-400"
                     : "bg-zinc-900/60 hover:bg-zinc-800/80 border-zinc-800 text-zinc-300 cursor-pointer"
                 }`}
-                title="Uses a local offline whisper.cpp sidecar if installed — never uploads audio or connects to the internet"
+                title="Uses a local offline whisper.cpp sidecar if installed, never uploads audio or connects to the internet"
               >
                 <Mic className="w-3 h-3 text-emerald-400" />
                 <span>

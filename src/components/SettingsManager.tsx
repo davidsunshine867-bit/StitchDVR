@@ -705,7 +705,7 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     id: "ac_liquidflow",
     tabId: "audio_codec",
     tabLabel: "Codec & Audio Settings",
-    title: "LiquidFlow — Optical-Flow Frame Synthesis & RIFE Export",
+    title: "LiquidFlow: Optical-Flow Frame Synthesis & RIFE Export",
     keywords: "liquidflow fast optical flow rife vulkan export save video mp4 frame synthesis gpu index cache clear folder drive free disk space recommended gb tb 4k 1080p show real fps render fps video fps monitor 240hz",
   },
   {
@@ -3693,7 +3693,7 @@ export default function SettingsManager({
                   setSettingsSearchQuery("");
                 }
               }}
-              placeholder="Search all settings by word(s) — e.g. thumbnail, mouse idle, scrub height, audio, auto close, duration..."
+              placeholder="Search all settings by word(s), e.g. thumbnail, mouse idle, scrub height, audio, auto close, duration..."
               className="w-full bg-zinc-950 border border-zinc-700/90 focus:border-blue-500 rounded-xl pl-9 pr-9 py-2 text-xs font-mono text-zinc-100 placeholder-zinc-500 focus:outline-none shadow-inner"
             />
             {settingsSearchQuery && (
@@ -4054,7 +4054,7 @@ export default function SettingsManager({
                   </h3>
                   <p className="text-xs text-zinc-500 mt-1">
                     {!isAnyLastStateOptionEnabled(lastStateConfig)
-                      ? "All options disabled — launches with a clean empty workspace and no album loaded."
+                      ? "All options disabled, launches with a clean empty workspace and no album loaded."
                       : savedLastStateSnap
                       ? `Saved: ${savedLastStateSnap.albumName || "No Album"} · View: ${savedLastStateSnap.viewMode} · ${savedLastStateSnap.wasPlaying ? "Playing" : "Paused"}`
                       : "Waiting for session activity to record your startup state."}
@@ -7911,7 +7911,7 @@ export default function SettingsManager({
                         title="File Size Restriction Filter"
                         description="Restricts search results to video and media files within a specified file size range. Highly useful for isolating large multi-gigabyte continuous road trips or excluding tiny corrupt snippet clips."
                         defaultValue="Disabled (All Sizes)"
-                        recommendation="Toggle ON and click '1 GB – 9999 GB' to target long dashcam trip files."
+                        recommendation="Toggle ON and click '1 GB to 9999 GB' to target long dashcam trip files."
                       />
                     </span>
                     <p className="text-xs text-zinc-500 max-w-xl">
@@ -7991,10 +7991,10 @@ export default function SettingsManager({
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
                       <span className="text-[10px] text-zinc-500 font-mono mr-1">Quick Presets:</span>
                       {[
-                        { label: "0 – 100 MB", minVal: "0", minUnit: "MB", maxVal: "100", maxUnit: "MB" },
-                        { label: "100 MB – 1 GB", minVal: "100", minUnit: "MB", maxVal: "1", maxUnit: "GB" },
-                        { label: "1 GB – 9999 GB", minVal: "1", minUnit: "GB", maxVal: "9999", maxUnit: "GB" },
-                        { label: "500 MB – 4 GB", minVal: "500", minUnit: "MB", maxVal: "4", maxUnit: "GB" },
+                        { label: "0 to 100 MB", minVal: "0", minUnit: "MB", maxVal: "100", maxUnit: "MB" },
+                        { label: "100 MB to 1 GB", minVal: "100", minUnit: "MB", maxVal: "1", maxUnit: "GB" },
+                        { label: "1 GB to 9999 GB", minVal: "1", minUnit: "GB", maxVal: "9999", maxUnit: "GB" },
+                        { label: "500 MB to 4 GB", minVal: "500", minUnit: "MB", maxVal: "4", maxUnit: "GB" },
                       ].map((preset, idx) => (
                         <button
                           key={idx}
@@ -8071,7 +8071,7 @@ export default function SettingsManager({
                       <div className="flex flex-wrap gap-1 pt-1">
                         {[
                           { label: "< 1m", min: "0", max: "60" },
-                          { label: "1 – 5m", min: "60", max: "300" },
+                          { label: "1 to 5m", min: "60", max: "300" },
                           { label: "> 10m", min: "600", max: "99999" },
                         ].map((d, i) => (
                           <button
@@ -8106,7 +8106,7 @@ export default function SettingsManager({
                       onChange={(e) => updateSearchConfig({ matchMode: e.target.value as any })}
                       className="bg-zinc-900 border border-zinc-750 rounded-xl px-3 py-1.5 text-xs font-mono text-zinc-300 focus:border-indigo-500 focus:outline-none w-full"
                     >
-                      <option value="and">All Words / Tokens (AND Logic - Default)</option>
+                      <option value="and">All Words / Tokens (AND Logic, Default)</option>
                       <option value="or">Any Word / Token (OR Logic)</option>
                       <option value="exact">Exact Phrase (Literal Substring)</option>
                     </select>
@@ -8512,7 +8512,7 @@ export default function SettingsManager({
                   </div>
                   {perfCaps?.requiresRestartForHwChange && (
                     <p className="text-[11px] font-mono text-amber-300 bg-amber-950/30 border border-amber-800/40 rounded-lg px-3 py-2">
-                      WebView2 process-level GPU mode changed — WebGL shader mode applied immediately; restart StitchDVR desktop (.exe) to apply WebView2 process flags cleanly.
+                      WebView2 process-level GPU mode changed. WebGL shader mode applied immediately; restart StitchDVR desktop (.exe) to apply WebView2 process flags cleanly.
                     </p>
                   )}
                 </div>
@@ -9375,7 +9375,7 @@ export default function SettingsManager({
                       <span>Target Refresh / FPS Selector</span>
                       <SettingInfoTooltip
                         title="Target Refresh Rate & Motion Smoothing"
-                        description="Configures the target refresh rate for LiquidFlow frame synthesis and desktop frame pacing (Match Monitor, Source Native, 60, 90, 120, 144, 240, or Custom 24–240 FPS)."
+                        description="Configures the target refresh rate for LiquidFlow frame synthesis and desktop frame pacing (Match Monitor, Source Native, 60, 90, 120, 144, 240, or Custom 24 to 240 FPS)."
                         defaultValue="Match Monitor"
                       />
                     </h3>
@@ -9427,7 +9427,7 @@ export default function SettingsManager({
                   perfSettings.targetFrameRatePreset === "custom" && (
                     <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-3.5 rounded-xl bg-zinc-950/80 border border-zinc-800">
                       <label className="text-xs font-medium text-zinc-300 whitespace-nowrap">
-                        Custom Target FPS ({MIN_CUSTOM_FPS}–{MAX_CUSTOM_FPS}):
+                        Custom Target FPS ({MIN_CUSTOM_FPS} to {MAX_CUSTOM_FPS}):
                       </label>
                       <div className="flex items-center gap-2">
                         <input
@@ -10540,7 +10540,7 @@ export default function SettingsManager({
                 <span>About the Program</span>
               </h3>
               <p className="text-xs text-zinc-300 leading-relaxed font-sans">
-                <strong className="text-white">StitchDVR</strong> is a local-first chronological media playback, timeline stitching, and archive exploration workstation built for dashcams, security footage, action cameras, and personal photo/video libraries. It seamlessly stitches fragmented clips and photos into a single gapless timeline, pairs frame-accurate wheel scrubbing and multi-mode viewport controls with an interactive resizable Thumbnail Grid and optional AI visual contact-sheet search, and adds studio-grade video/color calibration, multi-album Flag &amp; Session stitching, and a live Age Clock HUD overlay—all running directly inside your browser.
+                <strong className="text-white">StitchDVR</strong> is a local-first chronological media playback, timeline stitching, and archive exploration workstation built for dashcams, security footage, action cameras, and personal photo/video libraries. It seamlessly stitches fragmented clips and photos into a single gapless timeline, pairs frame-accurate wheel scrubbing and multi-mode viewport controls with an interactive resizable Thumbnail Grid and optional AI visual contact-sheet search, and adds studio-grade video/color calibration, multi-album Flag &amp; Session stitching, and a live Age Clock HUD overlay, all running directly inside your browser.
               </p>
             </div>
 
@@ -10660,7 +10660,7 @@ export default function SettingsManager({
                 </div>
                 {updaterPrefs.alwaysCheck ? (
                   <p className="text-[11px] text-emerald-400">
-                    <span className="font-semibold">Always Check</span> enabled — checks for updates on launch and every{" "}
+                    <span className="font-semibold">Always Check</span> enabled, checks for updates on launch and every{" "}
                     <span className="font-mono font-semibold">4 hours</span> while running 24/7.
                   </p>
                 ) : (
@@ -10788,7 +10788,7 @@ export default function SettingsManager({
                       </div>
                       <div>
                         <div className="flex items-center gap-2">
-                          <h3 className="text-base font-bold text-white">StitchDVR — {appDisplayVersion} Release Notes &amp; Features</h3>
+                          <h3 className="text-base font-bold text-white">StitchDVR {appDisplayVersion} Release Notes &amp; Features</h3>
                           <span className="text-[10px] bg-emerald-500/20 text-emerald-300 font-mono font-bold px-2 py-0.5 rounded-full border border-emerald-500/30">
                             {appDisplayVersion}
                           </span>
@@ -10888,7 +10888,7 @@ export default function SettingsManager({
                           <strong className="text-white">Resizable, Sortable Thumbnail Grid:</strong> Browse all loaded photos and videos in a resizable grid sortable by date, name, file size, or duration, paired with Dawn/Day/Dusk/Night time-of-day filters and instant keyword/folder filtering.
                         </li>
                         <li>
-                          <strong className="text-white">Optional Local LM Studio, Ollama &amp; BYOK Gemini Vision:</strong> Off by default with zero pre-linked keys—search thumbnails naturally (e.g. &quot;Find all sunset videos and pictures&quot;) using local LM Studio, local Ollama, or your own personal Gemini API key.
+                          <strong className="text-white">Optional Local LM Studio, Ollama &amp; BYOK Gemini Vision:</strong> Off by default with zero pre-linked keys. Search thumbnails naturally (e.g. &quot;Find all sunset videos and pictures&quot;) using local LM Studio, local Ollama, or your own personal Gemini API key.
                         </li>
                         <li>
                           <strong className="text-white">Configurable High-Speed Grid Contact Sheets:</strong> Pack configurable batches (e.g. 10x10 high-accuracy grids up to large bulk contact sheets) into composite grids so AI vision scans hundreds or thousands of items in seconds and highlights matching coordinates.
@@ -10960,7 +10960,7 @@ export default function SettingsManager({
                           <strong className="text-white">Unified Header, Filtering &amp; Sorting:</strong> Matching header chrome, Top-Row Favourites and totals, multi-album filtering, live search with one-click clear, and flexible sorting by date, duration, title, and size.
                         </li>
                         <li>
-                          <strong className="text-white">Category Row Controls &amp; Auto-Height:</strong> Configure 1–10 visible category rows or toggle Auto height, create custom categories, and inspect full non-truncated descriptions.
+                          <strong className="text-white">Category Row Controls &amp; Auto-Height:</strong> Configure 1 to 10 visible category rows or toggle Auto height, create custom categories, and inspect full non-truncated descriptions.
                         </li>
                         <li>
                           <strong className="text-white">Persistent Side-by-Side Dock Pinning &amp; Context Menus:</strong> Pin Flag or Session Manager beside the player with automatic viewport resizing, right-click flags for instant actions, or edit exact Point/Range timestamps across spanning media.

@@ -373,7 +373,7 @@ const DriveInfoModal: React.FC<{
         <div className="flex items-center gap-2 min-w-0">
           <HardDrive className="w-4 h-4 text-emerald-400 shrink-0" />
           <h3 className="text-sm font-bold text-white truncate">
-            Drive Properties — {target.path}
+            Drive Properties: {target.path}
           </h3>
         </div>
         <button
@@ -572,7 +572,7 @@ const MediaInfoModal: React.FC<{
             <FileVideo className="w-4 h-4 text-blue-400 shrink-0" />
           )}
           <h3 className="text-sm font-bold text-white truncate" title={target.name}>
-            Media Info — {target.name}
+            Media Info: {target.name}
           </h3>
         </div>
         <button

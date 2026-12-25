@@ -696,7 +696,7 @@ class DecoderSwitchEngine {
             this.performSwitch(
               cmp.winner,
               "auto-least-stutter",
-              `Auto mode resumed — picking smoother engine (${cmp.summary})`,
+              `Auto mode resumed, picking smoother engine (${cmp.summary})`,
             );
           }
         }
@@ -733,7 +733,7 @@ class DecoderSwitchEngine {
       this.performSwitch(
         cmp.winner,
         "auto-least-stutter",
-        `Returned to Auto — switched to ${cmp.winner.toUpperCase()} (${cmp.summary})`,
+        `Returned to Auto, switched to ${cmp.winner.toUpperCase()} (${cmp.summary})`,
       );
     }
     this.emit(true);
@@ -1204,7 +1204,7 @@ class DecoderSwitchEngine {
     const cmp = computeSideBySideWinner(g, c);
     const fmt = (v: number | null, suffix = "") => (v === null ? "N/A" : `${v}${suffix}`);
     const lines = [
-      `StitchDVR V1.0.99 — GPU vs CPU Decoder Comparison Report`,
+      `StitchDVR V1.0.99: GPU vs CPU Decoder Comparison Report`,
       `Generated: ${new Date().toISOString()}`,
       `Mode: ${this.settings.mode.toUpperCase()} | Active: ${this.activeEngine.toUpperCase()} | Verdict: ${cmp.summary}`,
       ``,

@@ -265,7 +265,7 @@ export const TARGET_FPS_PRESETS: Array<{
     value: "match-monitor",
     label: "Match Monitor",
     fps: null,
-    shortDesc: "Automatically synchronize LiquidFlow to your detected display refresh rate (60–240Hz)",
+    shortDesc: "Automatically synchronize LiquidFlow to your detected display refresh rate (60 to 240Hz)",
   },
   {
     value: "source",
@@ -307,7 +307,7 @@ export const TARGET_FPS_PRESETS: Array<{
     value: "custom",
     label: "Custom",
     fps: null,
-    shortDesc: `Custom frame rate (${MIN_CUSTOM_FPS}–${MAX_CUSTOM_FPS} FPS)`,
+    shortDesc: `Custom frame rate (${MIN_CUSTOM_FPS} to ${MAX_CUSTOM_FPS} FPS)`,
   },
 ];
 
@@ -1415,7 +1415,7 @@ export function evaluateInterpolationSupport(
       return {
         supported: true,
         activeMode: "native-source",
-        statusLabel: "Source (Native) — 1:1 Decoded Frame Sync",
+        statusLabel: "Source (Native): 1:1 Decoded Frame Sync",
         fallbackReason: null,
       };
     }
@@ -1503,7 +1503,7 @@ export async function runPerformanceDetection(
   } else if (webgl.webglVersion === "None" || webgl.isSoftwareRenderer) {
     hwAccelEffectiveStatus =
       settings.hardwareAccelerationMode === "hardware"
-        ? "Hardware Requested — Software Rasterizer Detected (Driver / Restart Check)"
+        ? "Hardware Requested, Software Rasterizer Detected (Driver / Restart Check)"
         : "Auto -> Software Rasterizer Fallback";
   } else {
     hwAccelEffectiveStatus = `Hardware Accelerated (${webgl.webglVersion} · ${webgl.gpuVendorLabel})`;

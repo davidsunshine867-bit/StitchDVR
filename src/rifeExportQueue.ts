@@ -449,7 +449,7 @@ async function runSingleQueueItem(itemSnapshot: RifeExportQueueItem): Promise<vo
         reportDiagnostic(
           "INFO",
           "LIQUIDFLOW",
-          `[RIFE-EXPORT-STAGE:${stage.toUpperCase()}] ${pct}% — ${msg}`,
+          `[RIFE-EXPORT-STAGE:${stage.toUpperCase()}] ${pct}%: ${msg}`,
         );
       }
 

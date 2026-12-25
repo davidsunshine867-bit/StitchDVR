@@ -438,7 +438,7 @@ export const BookmarkManager: React.FC<BookmarkManagerProps> = ({
             title="Sort Bookmarks"
           >
             <option value="recent">Recently Added</option>
-            <option value="name">Name A–Z</option>
+            <option value="name">Name A to Z</option>
             <option value="category">Category</option>
             <option value="type">Type</option>
           </select>

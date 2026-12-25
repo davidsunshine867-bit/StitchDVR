@@ -407,7 +407,7 @@ export default function NewFlagModal({
             type="button"
             onClick={() => handleSave(true)}
             className="w-full sm:flex-1 py-2 px-3 rounded-xl font-bold text-xs bg-gradient-to-t from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-black shadow-[0_0_14px_rgba(16,185,129,0.3)] transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] cursor-pointer"
-            title="Save as 3-second point flag (Default - Press Enter)"
+            title="Save as 3-second point flag (Default, Press Enter)"
           >
             <Flag className="w-3 h-3 fill-current" />
             <span>Save Flag (3s Point)</span>

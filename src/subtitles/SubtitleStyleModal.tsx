@@ -624,7 +624,7 @@ export const SubtitleStyleModal: React.FC<SubtitleStyleModalProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-2.5">
               <div>
                 <div className="text-xs font-mono uppercase tracking-wider text-cyan-300">
-                  Chat Log Mode — History, Current &amp; Future Lines
+                  Chat Log Mode: History, Current &amp; Future Lines
                 </div>
                 <p className="text-[11px] text-zinc-400">
                   Customize background transparency, how many past &amp; upcoming lines appear, and individual colors &amp; sizes for each line type

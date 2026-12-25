@@ -10911,7 +10911,7 @@ export default function UnifiedPlayer({
           reportDiagnostic(
             "INFO",
             "LIQUIDFLOW",
-            `[LIQUIDFLOW-STAGE:${stageCode.toUpperCase()}] ${Math.round(pct)}% — ${messageText}`,
+            `[LIQUIDFLOW-STAGE:${stageCode.toUpperCase()}] ${Math.round(pct)}%: ${messageText}`,
           );
         }
 
@@ -16505,7 +16505,7 @@ export default function UnifiedPlayer({
                 }`}
                 title={
                   decoderState.activeEngine === "cpu"
-                    ? `Running on CPU${decoderState.isManualOverride ? " (Manual Override)" : " (Auto Selected)"} — click to keep locked on CPU`
+                    ? `Running on CPU${decoderState.isManualOverride ? " (Manual Override)" : " (Auto Selected)"}, click to keep locked on CPU`
                     : "Click to force CPU (Software) decoding and offload GPU"
                 }
               >
@@ -16522,7 +16522,7 @@ export default function UnifiedPlayer({
                 }`}
                 title={
                   decoderState.activeEngine === "gpu"
-                    ? `Running on GPU${decoderState.isManualOverride ? " (Manual Override)" : " (Auto Selected)"} — click to keep locked on GPU`
+                    ? `Running on GPU${decoderState.isManualOverride ? " (Manual Override)" : " (Auto Selected)"}, click to keep locked on GPU`
                     : "Click to force GPU (Hardware) decoding"
                 }
               >
@@ -16542,7 +16542,7 @@ export default function UnifiedPlayer({
                 data-liquidflow-status-chip="true"
                 onClick={() => setIsLiquidFlowProgressDismissed(false)}
                 className="px-2.5 py-1.5 rounded bg-blue-950/90 hover:bg-blue-900/90 border border-blue-500/70 text-blue-100 text-[11px] font-mono font-semibold flex items-center gap-2 shadow-[0_0_14px_rgba(37,99,235,0.45)] cursor-pointer transition-colors whitespace-nowrap tabular-nums"
-                title="RIFE processing in background — click to reopen status window"
+                title="RIFE processing in background, click to reopen status window"
               >
                 <Loader2 className="w-3.5 h-3.5 text-blue-400 animate-spin shrink-0" />
                 <span>
@@ -17938,7 +17938,7 @@ export default function UnifiedPlayer({
                     ? "bg-blue-600/35 border-blue-400 text-blue-200 shadow-[0_0_12px_rgba(59,130,246,0.35)]"
                     : "bg-black/60 hover:bg-black/80 text-white border-zinc-800"
                 }`}
-                title={`Picture Mode & Display Adjustments (${activePicturePreset.name}${isOriginalBypass ? " - Original Bypass" : ""}${splitScreen.enabled ? " - Split View" : ""})`}
+                title={`Picture Mode & Display Adjustments (${activePicturePreset.name}${isOriginalBypass ? ", Original Bypass" : ""}${splitScreen.enabled ? ", Split View" : ""})`}
               >
                 <SlidersHorizontal className="w-4 h-4" />
                 {isPictureAdjustmentActive && (
@@ -18532,7 +18532,7 @@ export default function UnifiedPlayer({
                   }`}
                   title={
                     audioDspSettings.eqEnabled
-                      ? "KinetiField EQ / 3D / 8D is ON — click to turn OFF (or use Waveform settings)"
+                      ? "KinetiField EQ / 3D / 8D is ON, click to turn OFF (or use Waveform settings)"
                       : "Enable KinetiField EQ, 3D/8D Audio & open Live Waveform"
                   }
                 >
@@ -18569,7 +18569,7 @@ export default function UnifiedPlayer({
                         ? "bg-cyan-950/60 border-cyan-500/70 text-cyan-200 shadow-[0_0_10px_rgba(34,211,238,0.2)]"
                         : "bg-zinc-950/80 border-zinc-800/60 text-zinc-400 hover:text-white hover:border-zinc-700"
                     }`}
-                    title="Audio & Subtitles (CC) — Hover to prioritize caption loading"
+                    title="Audio & Subtitles (CC), hover to prioritize caption loading"
                   >
                     <Subtitles className="w-3.5 h-3.5" />
                     {subtitleSettings.enabled && activeSubtitleTrack && (
@@ -18954,7 +18954,7 @@ export default function UnifiedPlayer({
                           }`}
                           title={
                             isRepeatingActiveVideo
-                              ? "Currently looping active clip — click to cancel loop"
+                              ? "Currently looping active clip, click to cancel loop"
                               : "Loop only the current active video or photo"
                           }
                         >
@@ -19302,7 +19302,7 @@ export default function UnifiedPlayer({
                       )}
                     </span>
                     <span className="text-zinc-500 font-mono text-[10px] shrink-0 font-normal">
-                      — Playing:
+                      Playing:
                     </span>
                     <span
                       className="text-white font-semibold font-mono text-xs select-all shrink-0 max-w-[320px] sm:max-w-[460px] md:max-w-[620px] lg:max-w-none truncate"
@@ -19843,7 +19843,7 @@ export default function UnifiedPlayer({
                               width: `${widthPct}%`,
                               backgroundColor: meta?.color || "#22c55e",
                             }}
-                            title={`${meta?.label || seg.category} (${formatDuration(seg.startSec)} – ${formatDuration(seg.endSec)})`}
+                            title={`${meta?.label || seg.category} (${formatDuration(seg.startSec)} to ${formatDuration(seg.endSec)})`}
                           />
                         );
                       })}

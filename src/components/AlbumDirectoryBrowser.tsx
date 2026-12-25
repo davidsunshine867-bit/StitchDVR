@@ -2352,8 +2352,8 @@ export default function AlbumDirectoryBrowser({
               >
                 <option value="any">Any Duration</option>
                 <option value="short">Under 30s</option>
-                <option value="medium">30s – 2 min</option>
-                <option value="long">2 min – 10 min</option>
+                <option value="medium">30s to 2 min</option>
+                <option value="long">2 min to 10 min</option>
                 <option value="xlong">10 min+</option>
                 <option value="custom">Custom Range (sec)</option>
               </select>
@@ -2418,8 +2418,8 @@ export default function AlbumDirectoryBrowser({
               >
                 <option value="any">Any File Size</option>
                 <option value="tiny">Under 10 MB</option>
-                <option value="medium">10 MB – 100 MB</option>
-                <option value="large">100 MB – 1 GB</option>
+                <option value="medium">10 MB to 100 MB</option>
+                <option value="large">100 MB to 1 GB</option>
                 <option value="huge">1 GB+</option>
                 <option value="custom">Custom Range (MB)</option>
               </select>

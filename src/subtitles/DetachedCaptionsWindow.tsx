@@ -135,7 +135,7 @@ const CaptionsTranscriptBody: React.FC<{
           <Subtitles className="w-4 h-4 text-cyan-400 shrink-0" />
           <div className="min-w-0">
             <div className="text-xs font-semibold text-white truncate">
-              Captions — {mediaName || "No media"}
+              Captions: {mediaName || "No media"}
             </div>
             <div className="text-[10px] font-mono text-zinc-400 truncate">
               {trackLabel || "No track selected"}
@@ -405,7 +405,7 @@ export const DetachedCaptionsWindow: React.FC<DetachedCaptionsWindowProps> = ({
     if (docPip && typeof docPip.requestWindow === "function") {
       try {
         const pipWin: Window = await docPip.requestWindow({ width: 460, height: 320 });
-        pipWin.document.title = "StitchDVR — Detached Captions";
+        pipWin.document.title = "StitchDVR: Detached Captions";
         pipWin.document.body.style.margin = "0";
         pipWin.document.body.style.background = "#09090b";
         pipWin.document.body.style.color = "#f4f4f5";
@@ -423,7 +423,7 @@ export const DetachedCaptionsWindow: React.FC<DetachedCaptionsWindowProps> = ({
           if (payload.activeCues.length === 0) {
             const empty = pipWin.document.createElement("div");
             empty.style.cssText = "color:#71717a;font-size:13px;";
-            empty.textContent = `${payload.mediaName} — awaiting cue...`;
+            empty.textContent = `${payload.mediaName}, awaiting cue...`;
             host.appendChild(empty);
           }
         });

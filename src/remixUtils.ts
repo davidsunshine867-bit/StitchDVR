@@ -171,7 +171,7 @@ export const PACING_MODE_META: Record<
   slow: {
     label: "Slow Transitions",
     shortDesc:
-      "Relaxed, cinematic pacing that holds longer 4s–8.5s video moments and 2.5s–4s photo frames.",
+      "Relaxed, cinematic pacing that holds longer 4s to 8.5s video moments and 2.5s to 4s photo frames.",
     videoRangeSec: [4.0, 8.5],
     photoRangeSec: [2.5, 4.0],
     burstProbability: 0.08,
@@ -179,7 +179,7 @@ export const PACING_MODE_META: Record<
   medium: {
     label: "Medium Transitions",
     shortDesc:
-      "Balanced storytelling flow with 2s–4.5s clips, intro anchors, mid cuts, and 1.5s–2.5s photos.",
+      "Balanced storytelling flow with 2s to 4.5s clips, intro anchors, mid cuts, and 1.5s to 2.5s photos.",
     videoRangeSec: [2.0, 4.5],
     photoRangeSec: [1.4, 2.5],
     burstProbability: 0.22,
@@ -187,7 +187,7 @@ export const PACING_MODE_META: Record<
   fast: {
     label: "Fast Transitions",
     shortDesc:
-      "High-energy montage pulling snappy 1s–2.3s highlights and quick adjacent photo sequences.",
+      "High-energy montage pulling snappy 1s to 2.3s highlights and quick adjacent photo sequences.",
     videoRangeSec: [1.0, 2.3],
     photoRangeSec: [0.8, 1.5],
     burstProbability: 0.45,
@@ -195,7 +195,7 @@ export const PACING_MODE_META: Record<
   ultra_fast: {
     label: "Ultra Fast Transitions",
     shortDesc:
-      "Adrenaline speed-ramp: switches dynamically between 0.45s–1.1s rapid bursts and brief 2.4s breather shots.",
+      "Adrenaline speed-ramp: switches dynamically between 0.45s to 1.1s rapid bursts and brief 2.4s breather shots.",
     videoRangeSec: [0.45, 2.4],
     photoRangeSec: [0.45, 1.3],
     burstProbability: 0.65,
@@ -203,7 +203,7 @@ export const PACING_MODE_META: Record<
   dynamic_swell: {
     label: "Dynamic Swell (Story Arc)",
     shortDesc:
-      "Starts calm (3.5s–5s), accelerates through an energetic mid-climax (0.8s–1.8s), and settles warm at the finale.",
+      "Starts calm (3.5s to 5s), accelerates through an energetic mid-climax (0.8s to 1.8s), and settles warm at the finale.",
     videoRangeSec: [1.0, 5.0],
     photoRangeSec: [0.8, 3.0],
     burstProbability: 0.32,

@@ -183,7 +183,7 @@ export const BatchRifeExportModal: React.FC<BatchRifeExportModalProps> = ({
                 Batch RIFE Export ({exportableVideos.length} video{exportableVideos.length === 1 ? "" : "s"})
               </h2>
               <p className="text-[11px] text-zinc-400 truncate">
-                Pre-loaded from your LiquidFlow Settings — adjust target FPS, GPU, or folder below before adding to the queue.
+                Pre-loaded from your LiquidFlow Settings, adjust target FPS, GPU, or folder below before adding to the queue.
               </p>
             </div>
           </div>

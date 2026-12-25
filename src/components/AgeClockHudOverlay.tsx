@@ -2302,7 +2302,7 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
                                     ? "bg-pink-950/80 border-pink-500 text-pink-300 font-bold shadow-xs ring-1 ring-pink-500/30"
                                     : "bg-zinc-800/80 border-zinc-700/60 text-zinc-400 hover:text-zinc-200 hover:border-zinc-500"
                                 }`}
-                                title={`Click to ${subj.showGrowthChart ? "Disable" : "Enable"} Growth Graph for ${subj.name}${!subj.growthData?.length ? " (No Data yet - note will show on graph)" : ""}`}
+                                title={`Click to ${subj.showGrowthChart ? "Disable" : "Enable"} Growth Graph for ${subj.name}${!subj.growthData?.length ? " (No Data yet, note will show on graph)" : ""}`}
                               >
                                 <span className={`w-3.5 h-3.5 rounded flex items-center justify-center border text-[9px] shrink-0 ${
                                   subj.showGrowthChart ? "bg-pink-600 border-pink-400 text-white font-bold" : "border-zinc-600 bg-zinc-900"
@@ -2955,13 +2955,13 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
                         scrollMemberMenuToBottom();
                       }}
                       className="pointer-events-auto flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-mono text-[11px] font-bold shadow-[0_0_18px_rgba(16,185,129,0.65)] border border-emerald-300/70 transition-all cursor-pointer active:scale-95"
-                      title="There are more fields and buttons below — Click to jump to bottom"
+                      title="There are more fields and buttons below, click to jump to bottom"
                     >
                       <ChevronsDown className="w-4 h-4 animate-bounce shrink-0" />
                       <span>
                         {isAddingNew || editingMember
-                          ? "More below (Save button) — Click to scroll down"
-                          : "More below — Click to scroll down"}
+                          ? "More below (Save button), click to scroll down"
+                          : "More below, click to scroll down"}
                       </span>
                       <ChevronsDown className="w-4 h-4 animate-bounce shrink-0" />
                     </button>

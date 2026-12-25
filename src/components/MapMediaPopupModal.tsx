@@ -244,7 +244,7 @@ export const MapMediaPopupModal: React.FC<MapMediaPopupModalProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer transition-colors"
                   title={
                     matchingAlbums.length > 1
-                      ? `Found in ${matchingAlbums.length} albums — choose which album to open`
+                      ? `Found in ${matchingAlbums.length} albums, choose which album to open`
                       : `Open in ${matchingAlbums[0].name}`
                   }
                 >

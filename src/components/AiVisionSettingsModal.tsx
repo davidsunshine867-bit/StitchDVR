@@ -578,7 +578,7 @@ export default function AiVisionSettingsModal({
                     Gemini Vision Settings (Bring Your Own API Key)
                   </h3>
                   <p className="text-[11px] font-mono text-zinc-400">
-                    No API key is built in or linked. Enter your personal Gemini API key below—it stays in your browser&apos;s local storage.
+                    No API key is built in or linked. Enter your personal Gemini API key below. It stays in your browser&apos;s local storage.
                   </p>
                 </div>
                 <button
@@ -759,7 +759,7 @@ export default function AiVisionSettingsModal({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
                   <div className="space-y-1">
                     <label className="text-[11px] font-mono text-zinc-400 block">
-                      Custom Columns (X: 1–100)
+                      Custom Columns (X: 1 to 100)
                     </label>
                     <input
                       type="number"
@@ -775,7 +775,7 @@ export default function AiVisionSettingsModal({
 
                   <div className="space-y-1">
                     <label className="text-[11px] font-mono text-zinc-400 block">
-                      Custom Rows (Y: 1–100)
+                      Custom Rows (Y: 1 to 100)
                     </label>
                     <input
                       type="number"
@@ -859,7 +859,7 @@ export default function AiVisionSettingsModal({
               </div>
             ) : (
               <div className="text-[11px] font-mono text-zinc-400 bg-zinc-950/70 border border-zinc-800/80 rounded-lg px-3 py-2">
-                Single-Item mode inspects 1 item per prompt (LM Studio / Ollama) or 6 per batch (Gemini) at full resolution — best for small sets when maximum accuracy is needed.
+                Single-Item mode inspects 1 item per prompt (LM Studio / Ollama) or 6 per batch (Gemini) at full resolution, best for small sets when maximum accuracy is needed.
               </div>
             )}
 
@@ -899,7 +899,7 @@ export default function AiVisionSettingsModal({
                     >
                       <option value={384}>384px (Fastest / Low VRAM)</option>
                       <option value={512}>512px (Standard Balanced)</option>
-                      <option value={768}>768px (High Detail — Small Objects)</option>
+                      <option value={768}>768px (High Detail, Small Objects)</option>
                       <option value={1024}>1024px (Maximum Detail)</option>
                     </select>
                   </div>
