@@ -28,6 +28,10 @@ import {
   Hourglass,
   Layers,
   Crosshair,
+  BoxSelect,
+  Hexagon,
+  Building2,
+  FolderPlus,
 } from "lucide-react";
 import { Album, VideoFile, isYouTubeAlbum } from "../types";
 import {
@@ -87,11 +91,13 @@ import {
   ensureOfflineCitiesLoaded,
   searchOfflineCities,
 } from "../map/offlineMapData";
+import { FilterSelectionItem, FilterSelectionModal } from "./FilterSelectionModal";
 import OfflineVectorMapCanvas, {
   OfflineMapBounds,
   OfflineMapCameraSnapshot,
   OfflineMapCameraTarget,
   OfflineMapFitTarget,
+  OfflineMapInteractionMode,
   OfflineMapLayerOptions,
   OfflineMapPinCluster,
   OfflineMapTheme,
@@ -159,6 +165,7 @@ interface WorldMapViewProps {
   focusRequestId?: number;
   onOpenInPlayer: (video: VideoFile) => void;
   onOpenInAlbum?: (album: Album, video: VideoFile, startOffsetSec?: number) => void;
+  onOpenFilteredAsAlbum?: (videos: VideoFile[]) => void;
   onOpenCalculatedGpsSettings?: () => void;
   activeAlbumName?: string | null;
 }
@@ -167,6 +174,29 @@ const THEME_STORAGE_KEY = "stitch_dvr_offline_map_theme";
 const LAYERS_STORAGE_KEY = "stitch_dvr_offline_map_layers";
 const MAP_SHOW_FILMSTRIP_KEY = "stitch_dvr_map_show_filmstrip";
 const MAP_LIST_VIEW_MODE_KEY = "stitch_dvr_map_list_view_mode";
+const MAP_SIDEBAR_WIDTH_KEY = "stitch_dvr_map_sidebar_width_v1";
+
+function isPointInPolygon(pt: GpsCoordinates, poly: GpsCoordinates[]): boolean {
+  if (poly.length < 3) return true;
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i].lng;
+    const yi = poly[i].lat;
+    const xj = poly[j].lng;
+    const yj = poly[j].lat;
+    const intersect =
+      yi > pt.lat !== yj > pt.lat &&
+      pt.lng < ((xj - xi) * (pt.lat - yi)) / (yj - yi || 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function getNormalizedCityKey(pt: PlottedMediaPoint): string {
+  const raw = (pt.geo.nearestCity || pt.locationLabel || "").trim();
+  if (!raw) return "Unknown Location";
+  return raw;
+}
 
 function loadSavedTheme(): OfflineMapTheme {
   const raw = safeLocalStorage.getItem(THEME_STORAGE_KEY);
@@ -460,6 +490,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   focusRequestId = 0,
   onOpenInPlayer,
   onOpenInAlbum,
+  onOpenFilteredAsAlbum,
   onOpenCalculatedGpsSettings,
   activeAlbumName,
 }) => {
@@ -499,6 +530,26 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     void showAgeSearch;
     return getStoredAgeClockSubjects();
   }, [showAgeSearch]);
+
+  // Left Panel Resize (Update 4)
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    const raw = parseInt(safeLocalStorage.getItem(MAP_SIDEBAR_WIDTH_KEY) || "", 10);
+    if (Number.isFinite(raw)) return Math.max(280, Math.min(920, raw));
+    return 340;
+  });
+  const sidebarResizeRef = useRef<{ startX: number; initW: number } | null>(null);
+
+  // City Filter (Update 7)
+  const [selectedCityNames, setSelectedCityNames] = useState<Set<string> | null>(null);
+  const [citiesModalOpen, setCitiesModalOpen] = useState(false);
+
+  // Expand All List View (Update 6)
+  const [showAllListItems, setShowAllListItems] = useState(false);
+
+  // Map Navigation: Box Zoom & Editable Polygon Filter (Update 3)
+  const [interactionMode, setInteractionMode] = useState<OfflineMapInteractionMode>("pan");
+  const [polygonPts, setPolygonPts] = useState<GpsCoordinates[]>([]);
+  const [isPolygonClosed, setIsPolygonClosed] = useState(false);
 
   // Left List View Options: Filmstrip & List/Thumbnail toggle
   const [showFilmstrip, setShowFilmstrip] = useState<boolean>(() => {
@@ -583,6 +634,30 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   useEffect(() => {
     safeLocalStorage.setItem(MAP_LIST_VIEW_MODE_KEY, listViewMode);
   }, [listViewMode]);
+  useEffect(() => {
+    safeLocalStorage.setItem(MAP_SIDEBAR_WIDTH_KEY, String(Math.round(sidebarWidth)));
+  }, [sidebarWidth]);
+
+  const handleStartSidebarResize = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      sidebarResizeRef.current = { startX: e.clientX, initW: sidebarWidth };
+      const onMove = (ev: PointerEvent) => {
+        const st = sidebarResizeRef.current;
+        if (!st) return;
+        const maxW = Math.min(920, Math.round(window.innerWidth * 0.68));
+        setSidebarWidth(Math.max(280, Math.min(maxW, st.initW + (ev.clientX - st.startX))));
+      };
+      const onUp = () => {
+        sidebarResizeRef.current = null;
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    },
+    [sidebarWidth],
+  );
 
   // Listen to GPS & details updates
   useEffect(() => {
@@ -873,15 +948,64 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
   const isAgeSearchActive = ageSearchConfig.enabled && ageSearchConfig.ranges.length > 0;
 
-  // Powerful Windows Explorer + folder + file + Age search filtering
+  // City counts derived from all currently available points (Update 7)
+  const cityFilterItems = useMemo<FilterSelectionItem[]>(() => {
+    const counts = new Map<string, { label: string; count: number; isOcean: boolean }>();
+    for (let i = 0; i < allPoints.length; i++) {
+      const pt = allPoints[i];
+      const key = getNormalizedCityKey(pt);
+      const cur = counts.get(key);
+      if (cur) cur.count += 1;
+      else counts.set(key, { label: key, count: 1, isOcean: Boolean(pt.geo.isOcean) });
+    }
+    return Array.from(counts.values())
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+      .map((entry) => ({
+        id: entry.label,
+        label: entry.label,
+        subLabel: entry.isOcean ? "Ocean / Water" : undefined,
+        countText: entry.count.toLocaleString(),
+        countTone: "emerald" as const,
+      }));
+  }, [allPoints]);
+
+  const albumFilterItems = useMemo<FilterSelectionItem[]>(() => {
+    return localAlbums.map((alb) => {
+      const sum = getAlbumGpsSummary(alb.id);
+      const tot = Math.max(alb.scanStats?.totalFiles ?? 0, sum.total, sum.checked);
+      const chk = Math.min(sum.checked, tot);
+      const pct = tot > 0 ? Math.min(100, (chk / tot) * 100) : 0;
+      const done = tot > 0 && chk >= tot;
+      const scanning = getActiveGpsScanAlbumId() === alb.id;
+      return {
+        id: alb.id,
+        label: alb.name,
+        countText: `${chk.toLocaleString()}/${tot.toLocaleString()}`,
+        countTone: done ? "emerald" : scanning ? "cyan" : "zinc",
+        progressPct: tot > 0 ? pct : undefined,
+        progressTone: done ? "emerald" : scanning ? "cyan" : "amber",
+      };
+    });
+  }, [localAlbums, gpsTick]);
+
+  // Powerful Windows Explorer + folder + file + Age + City + Polygon search filtering
   const filteredPoints = useMemo(() => {
     const q = searchQuery.trim();
     const qLow = q.toLowerCase();
+    const usePolygon = isPolygonClosed && polygonPts.length >= 3;
     return allPoints.filter((pt) => {
       if (sourceFilter === "real" && pt.isCalculated) return false;
       if (sourceFilter === "calculated" && !pt.isCalculated) return false;
       if (mediaFilter === "video" && pt.isPhotoItem) return false;
       if (mediaFilter === "photo" && !pt.isPhotoItem) return false;
+
+      if (selectedCityNames !== null) {
+        if (!selectedCityNames.has(getNormalizedCityKey(pt))) return false;
+      }
+
+      if (usePolygon && !isPointInPolygon(pt.coords, polygonPts)) {
+        return false;
+      }
 
       if (isAgeSearchActive && ageSubjects.length > 0) {
         const ageRes = evaluateAgeSearchForTimestamp(
@@ -909,7 +1033,18 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       }
       return true;
     });
-  }, [allPoints, sourceFilter, mediaFilter, searchQuery, isAgeSearchActive, ageSearchConfig, ageSubjects]);
+  }, [
+    allPoints,
+    sourceFilter,
+    mediaFilter,
+    searchQuery,
+    selectedCityNames,
+    isPolygonClosed,
+    polygonPts,
+    isAgeSearchActive,
+    ageSearchConfig,
+    ageSubjects,
+  ]);
 
   // Points shown in the left list (optionally restricted to current visible map viewport!)
   const listPoints = useMemo(() => {
@@ -1316,6 +1451,55 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
           <button
             type="button"
+            onClick={() =>
+              setInteractionMode((m) => (m === "box-zoom" ? "pan" : "box-zoom"))
+            }
+            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium cursor-pointer transition-colors border ${
+              interactionMode === "box-zoom"
+                ? "bg-sky-600/35 border-sky-400/75 text-sky-100"
+                : "bg-zinc-800 hover:bg-zinc-700 border-transparent text-zinc-200"
+            }`}
+            title="Drag a box on the map to zoom to that area (or hold Shift + Drag)"
+          >
+            <BoxSelect className="w-3.5 h-3.5 text-sky-400" />
+            <span className="hidden sm:inline">Box Zoom</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (interactionMode === "polygon") {
+                if (polygonPts.length >= 3) {
+                  setIsPolygonClosed(true);
+                  fitSeqRef.current += 1;
+                  setFitTarget({ points: polygonPts, seq: fitSeqRef.current });
+                }
+                setInteractionMode("pan");
+              } else {
+                setPolygonPts([]);
+                setIsPolygonClosed(false);
+                setInteractionMode("polygon");
+              }
+            }}
+            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium cursor-pointer transition-colors border ${
+              interactionMode === "polygon" || (isPolygonClosed && polygonPts.length >= 3)
+                ? "bg-emerald-600/30 border-emerald-400/75 text-emerald-100"
+                : "bg-zinc-800 hover:bg-zinc-700 border-transparent text-zinc-200"
+            }`}
+            title="Draw an editable polygon boundary to filter media inside it"
+          >
+            <Hexagon className="w-3.5 h-3.5 text-emerald-400" />
+            <span className="hidden sm:inline">
+              {interactionMode === "polygon"
+                ? "Drawing..."
+                : isPolygonClosed && polygonPts.length >= 3
+                  ? `Polygon (${polygonPts.length})`
+                  : "Polygon"}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={fitAllPoints}
             disabled={clusters.length === 0}
             className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 text-[11px] font-medium cursor-pointer transition-colors"
@@ -1343,7 +1527,16 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       <div className="flex flex-1 min-h-0 overflow-hidden relative">
         {/* Sidebar: City Jump + Album Filter Checkboxes + Explorer/Age Search + Filmstrip/Thumb List */}
         {sidebarOpen && (
-          <div className="w-80 sm:w-[340px] shrink-0 bg-zinc-900/95 border-r border-zinc-800 flex flex-col min-h-0">
+          <div
+            className="relative shrink-0 bg-zinc-900/95 border-r border-zinc-800 flex flex-col min-h-0"
+            style={{ width: sidebarWidth }}
+          >
+            {/* Right-edge draggable resize handle (Update 4) */}
+            <div
+              onPointerDown={handleStartSidebarResize}
+              className="absolute top-0 -right-1 w-2 h-full cursor-col-resize z-20 hover:bg-sky-500/40 active:bg-sky-400/60 transition-colors"
+              title="Drag to resize left panel (widen with Filmstrip OFF for compact 1-line rows)"
+            />
             <div className="p-2.5 border-b border-zinc-800 space-y-2 shrink-0">
               {/* 1. Dedicated City Search with Auto-Zoom */}
               <div className="relative">
@@ -1476,116 +1669,62 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 </div>
               )}
 
-              {/* 3. Albums Checkbox Filter + Per-Album GPS Status */}
-              {localAlbums.length > 0 && (
-                <div className="border border-zinc-800 rounded-lg bg-zinc-950/70 overflow-hidden">
+              {/* 3. Resizable Pop-Up Filter Buttons: Albums & Cities (Update 7) */}
+              <div className="grid grid-cols-2 gap-1.5">
+                {localAlbums.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => setAlbumsDrawerOpen((o) => !o)}
-                    className="w-full px-2.5 py-1.5 flex items-center justify-between text-[11px] text-zinc-200 hover:bg-zinc-900 cursor-pointer transition-colors"
+                    onClick={() => setAlbumsDrawerOpen(true)}
+                    className="px-2 py-1.5 rounded-lg border border-zinc-800 bg-zinc-950/80 hover:bg-zinc-900 hover:border-emerald-500/50 flex items-center justify-between gap-1 text-[11px] text-zinc-200 cursor-pointer transition-colors min-w-0"
+                    title={`Open resizable Albums filter (${totalGpsSummary.checked.toLocaleString()}/${totalGpsSummary.total.toLocaleString()} GPS checked)`}
                   >
                     <span className="flex items-center gap-1.5 font-medium truncate">
                       <Layers className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                      <span>
-                        Albums:{" "}
+                      <span className="truncate">
+                        Albums{" "}
                         {selectedAlbumIds === null
-                          ? `All (${localAlbums.length})`
-                          : `${selectedAlbumCount}/${localAlbums.length}`}
+                          ? `(${localAlbums.length})`
+                          : `(${selectedAlbumCount}/${localAlbums.length})`}
                       </span>
-                    </span>
-                    <span className="flex items-center gap-2 text-[10px] font-mono text-zinc-400 shrink-0">
-                      <span>
-                        GPS {totalGpsSummary.checked.toLocaleString()}/
-                        {totalGpsSummary.total.toLocaleString()}
-                      </span>
-                      {albumsDrawerOpen ? (
-                        <ChevronUp className="w-3.5 h-3.5" />
-                      ) : (
-                        <ChevronDown className="w-3.5 h-3.5" />
-                      )}
                     </span>
                   </button>
+                )}
 
-                  {albumsDrawerOpen && (
-                    <div className="border-t border-zinc-800 max-h-52 overflow-y-auto p-1.5 space-y-1">
-                      <div className="flex items-center justify-between px-1.5 pb-1 border-b border-zinc-800/70 text-[10px]">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedAlbumIds(null)}
-                          className="text-emerald-400 hover:text-emerald-300 font-medium cursor-pointer"
-                        >
-                          Select All
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedAlbumIds(new Set())}
-                          className="text-zinc-400 hover:text-zinc-200 cursor-pointer"
-                        >
-                          Clear All
-                        </button>
-                      </div>
-                      {localAlbums.map((alb) => {
-                        const checked =
-                          selectedAlbumIds === null || selectedAlbumIds.has(alb.id);
-                        const sum = getAlbumGpsSummary(alb.id);
-                        const tot = Math.max(
-                          alb.scanStats?.totalFiles ?? 0,
-                          sum.total,
-                          sum.checked,
-                        );
-                        const chk = Math.min(sum.checked, tot);
-                        const pct = tot > 0 ? Math.min(100, (chk / tot) * 100) : 0;
-                        const done = tot > 0 && chk >= tot;
-                        const scanning = getActiveGpsScanAlbumId() === alb.id;
-                        return (
-                          <label
-                            key={alb.id}
-                            className="flex flex-col gap-0.5 px-1.5 py-1 rounded hover:bg-zinc-900 cursor-pointer"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  onChange={() => toggleAlbumSelection(alb.id)}
-                                  className="rounded border-zinc-600 bg-zinc-900 text-emerald-500 focus:ring-0 cursor-pointer"
-                                />
-                                <span className="text-[11px] text-zinc-200 truncate">
-                                  {alb.name}
-                                </span>
-                              </div>
-                              <span
-                                className={`text-[9.5px] font-mono shrink-0 tabular-nums ${
-                                  done
-                                    ? "text-emerald-400"
-                                    : scanning
-                                      ? "text-cyan-300"
-                                      : "text-zinc-500"
-                                }`}
-                              >
-                                {chk.toLocaleString()}/{tot.toLocaleString()}
-                              </span>
-                            </div>
-                            {tot > 0 && (
-                              <div className="h-1 w-full bg-zinc-800 rounded-full overflow-hidden">
-                                <div
-                                  className={`h-full transition-all ${
-                                    done
-                                      ? "bg-emerald-500"
-                                      : scanning
-                                        ? "bg-cyan-400"
-                                        : "bg-amber-500/80"
-                                  }`}
-                                  style={{ width: `${pct}%` }}
-                                />
-                              </div>
-                            )}
-                          </label>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setCitiesModalOpen(true)}
+                  className={`px-2 py-1.5 rounded-lg border bg-zinc-950/80 hover:bg-zinc-900 hover:border-sky-500/50 flex items-center justify-between gap-1 text-[11px] text-zinc-200 cursor-pointer transition-colors min-w-0 ${
+                    selectedCityNames !== null
+                      ? "border-sky-500/60 bg-sky-950/30 text-sky-100"
+                      : "border-zinc-800"
+                  } ${localAlbums.length === 0 ? "col-span-2" : ""}`}
+                  title="Open resizable Cities filter with counts and drag-box multi-select"
+                >
+                  <span className="flex items-center gap-1.5 font-medium truncate">
+                    <Building2 className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                    <span className="truncate">
+                      Cities{" "}
+                      {selectedCityNames === null
+                        ? `(${cityFilterItems.length})`
+                        : `(${selectedCityNames.size}/${cityFilterItems.length})`}
+                    </span>
+                  </span>
+                </button>
+              </div>
+
+              {/* Open All Filtered Files in New Album Scrub Bar (Update 5) */}
+              {onOpenFilteredAsAlbum && listPoints.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onOpenFilteredAsAlbum(listPoints.map((p) => p.video))}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 text-white text-[11px] font-semibold flex items-center justify-center gap-1.5 shadow-sm cursor-pointer transition-colors"
+                  title="Create a new temporary album (e.g. Map View Album #1) containing all filtered items and open it in the player scrub bar"
+                >
+                  <FolderPlus className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    Open in Album ({listPoints.length.toLocaleString()})
+                  </span>
+                </button>
               )}
 
               {/* 4. Area Toggle + Filmstrip + List/Thumbnail Toggles */}
@@ -1688,8 +1827,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   </p>
                 </div>
               ) : listViewMode === "thumbnail" ? (
-                <div className="grid grid-cols-2 gap-1.5">
-                  {listPoints.slice(0, 240).map((pt) => {
+                <div className={`grid gap-1.5 ${sidebarWidth >= 600 ? "grid-cols-3" : "grid-cols-2"}`}>
+                  {(showAllListItems ? listPoints : listPoints.slice(0, 240)).map((pt) => {
                     const isSelected = selectedPoint?.video.id === pt.video.id;
                     const thumbUrl = thumbnailCache.get(pt.video.id);
                     const matchingAlbums = resolveMatchingAlbums(pt);
@@ -1765,10 +1904,72 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   })}
                 </div>
               ) : (
-                listPoints.slice(0, 300).map((pt) => {
+                (showAllListItems ? listPoints : listPoints.slice(0, 300)).map((pt) => {
                   const isSelected = selectedPoint?.video.id === pt.video.id;
                   const coordText = formatGpsForGoogleMaps(pt.coords) || "";
                   const matchingAlbums = resolveMatchingAlbums(pt);
+                  const useCompactSingleLine = !showFilmstrip && sidebarWidth >= 520;
+
+                  if (useCompactSingleLine) {
+                    return (
+                      <div
+                        key={pt.video.id}
+                        onClick={() => handleSelectPoint(pt)}
+                        className={`w-full px-2 py-1 rounded-lg border transition-colors cursor-pointer flex items-center gap-2 text-[11px] min-w-0 ${
+                          isSelected
+                            ? pt.isCalculated
+                              ? "bg-amber-950/40 border-amber-500/60"
+                              : "bg-emerald-950/40 border-emerald-500/60"
+                            : "bg-zinc-950/70 border-zinc-800/80 hover:border-zinc-700 hover:bg-zinc-900"
+                        }`}
+                      >
+                        {pt.isPhotoItem ? (
+                          <ImageIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        ) : (
+                          <VideoIcon className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                        )}
+                        <span
+                          className="font-semibold text-zinc-100 truncate min-w-0 flex-[1.2]"
+                          title={pt.video.name}
+                        >
+                          {pt.video.name}
+                        </span>
+                        <span className="text-zinc-400 truncate flex-1 min-w-0 flex items-center gap-1">
+                          {pt.geo.isOcean ? (
+                            <Waves className="w-3 h-3 text-cyan-400 shrink-0" />
+                          ) : (
+                            <MapPin className="w-3 h-3 text-zinc-500 shrink-0" />
+                          )}
+                          <span className="truncate">{pt.locationLabel || coordText}</span>
+                        </span>
+                        <span
+                          className={`text-[9.5px] font-mono font-semibold shrink-0 ${
+                            pt.isCalculated ? "text-amber-400" : "text-emerald-400"
+                          }`}
+                        >
+                          {pt.isCalculated ? "Calc" : "Real"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenPopup(pt, 0);
+                          }}
+                          className="inline-flex items-center justify-center gap-1 px-1.5 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-[9.5px] font-semibold cursor-pointer shrink-0"
+                          title="Open in local popup viewer"
+                        >
+                          <Play className="w-2.5 h-2.5" />
+                          <span>Play</span>
+                        </button>
+                        <OpenInAlbumButton
+                          matchingAlbums={matchingAlbums}
+                          onPickAlbum={(alb) => handleOpenInAlbumAction(alb, pt.video, 0)}
+                          compact
+                        />
+                      </div>
+                    );
+                  }
+
                   return (
                     <div
                       key={pt.video.id}
@@ -1852,9 +2053,21 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 })
               )}
               {listPoints.length > (listViewMode === "thumbnail" ? 240 : 300) && (
-                <div className="text-center text-[10px] font-mono text-zinc-500 py-2">
-                  Showing first {listViewMode === "thumbnail" ? 240 : 300} of{" "}
-                  {listPoints.length.toLocaleString()} items in list (all pins are on the map).
+                <div className="text-center text-[10px] font-mono text-zinc-500 py-2 space-y-1.5">
+                  <div>
+                    {showAllListItems
+                      ? `Showing all ${listPoints.length.toLocaleString()} items.`
+                      : `Showing first ${listViewMode === "thumbnail" ? 240 : 300} of ${listPoints.length.toLocaleString()} items (all pins are on the map).`}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAllListItems((prev) => !prev)}
+                    className="px-2.5 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 text-[10.5px] font-medium cursor-pointer transition-colors"
+                  >
+                    {showAllListItems
+                      ? `Collapse to First ${listViewMode === "thumbnail" ? 240 : 300}`
+                      : `Expand & View All (${listPoints.length.toLocaleString()})`}
+                  </button>
                 </div>
               )}
             </div>
@@ -1880,6 +2093,12 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             }}
             onBundleStatusChange={handleBundleStatus}
             onBoundsChange={setCurrentBounds}
+            interactionMode={interactionMode}
+            onInteractionModeChange={setInteractionMode}
+            polygon={polygonPts}
+            onPolygonChange={setPolygonPts}
+            isPolygonClosed={isPolygonClosed}
+            onPolygonClosedChange={setIsPolygonClosed}
             renderSelectedPopup={({ x, y, width, height }) => {
               if (!selectedCluster || !selectedPoint) return null;
               const cardW = 300;
@@ -2102,6 +2321,36 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           saveAgeSearchConfig(next);
           setShowAgeSearch(false);
         }}
+      />
+
+      {/* Resizable Albums Filter Pop-up Modal (Update 7) */}
+      <FilterSelectionModal
+        isOpen={albumsDrawerOpen}
+        onClose={() => setAlbumsDrawerOpen(false)}
+        title="Filter by Albums"
+        subtitle={`GPS checked: ${totalGpsSummary.checked.toLocaleString()}/${totalGpsSummary.total.toLocaleString()} · Drag a box across rows to multi-select`}
+        storageKey="stitch_dvr_map_albums_modal_size_v1"
+        items={albumFilterItems}
+        selectedIds={selectedAlbumIds}
+        onChangeSelected={setSelectedAlbumIds}
+        accent="emerald"
+        searchPlaceholder="Filter albums..."
+        emptyText="No matching albums."
+      />
+
+      {/* Resizable Cities Filter Pop-up Modal (Update 7) */}
+      <FilterSelectionModal
+        isOpen={citiesModalOpen}
+        onClose={() => setCitiesModalOpen(false)}
+        title="Filter by Cities"
+        subtitle={`${cityFilterItems.length.toLocaleString()} locations · Drag a box across rows to multi-select`}
+        storageKey="stitch_dvr_map_cities_modal_size_v1"
+        items={cityFilterItems}
+        selectedIds={selectedCityNames}
+        onChangeSelected={setSelectedCityNames}
+        accent="sky"
+        searchPlaceholder="Filter cities..."
+        emptyText="No cities match."
       />
     </div>
   );

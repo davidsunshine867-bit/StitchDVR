@@ -89,6 +89,16 @@ import {
 import AiVisionSettingsModal from "./AiVisionSettingsModal";
 import { RifeExportPanel } from "./RifeExportModal";
 import { DecoderSwitchSettingsCard } from "./DecoderSwitchSettingsCard";
+import {
+  BG_IDLE_PROGRESS_EVENT,
+  BG_IDLE_SETTINGS_EVENT,
+  BackgroundIdleSettings,
+  BackgroundIdleStatus,
+  DEFAULT_BG_IDLE_SETTINGS,
+  getBackgroundIdleSettings,
+  getBackgroundIdleStatus,
+  saveBackgroundIdleSettings,
+} from "../backgroundLibraryWorker";
 import React, { useState, useEffect, useMemo, useRef, FormEvent } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -627,6 +637,13 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     tabLabel: "Engine Options",
     title: "Calculated GPS Location & Map Proximity Rules",
     keywords: "calculated gps location world map estimate infer missing coordinates hours time window folder steps level distance cruise ocean nearest city",
+  },
+  {
+    id: "eng_bg_idle",
+    tabId: "engine_options",
+    tabLabel: "Engine Options",
+    title: "Background Idle Caching, GPS Parsing & Auto-Rescan",
+    keywords: "background idle process album cache full load gps parsing thumbnails filmstrips auto rescan days 30 stale refresh open faster",
   },
   {
     id: "eng_stages",
@@ -1422,6 +1439,35 @@ export default function SettingsManager({
     };
     setCalcGpsSettings(next);
     saveCalculatedGpsSettings(next);
+  };
+
+  const [bgIdleSettings, setBgIdleSettings] = useState<BackgroundIdleSettings>(() =>
+    getBackgroundIdleSettings(),
+  );
+  const [bgIdleStatus, setBgIdleStatus] = useState<BackgroundIdleStatus>(() =>
+    getBackgroundIdleStatus(),
+  );
+
+  useEffect(() => {
+    const onSettings = (e: Event) => {
+      const detail = (e as CustomEvent<BackgroundIdleSettings>).detail;
+      setBgIdleSettings(detail || getBackgroundIdleSettings());
+    };
+    const onProgress = (e: Event) => {
+      const detail = (e as CustomEvent<BackgroundIdleStatus>).detail;
+      if (detail) setBgIdleStatus(detail);
+    };
+    window.addEventListener(BG_IDLE_SETTINGS_EVENT, onSettings);
+    window.addEventListener(BG_IDLE_PROGRESS_EVENT, onProgress);
+    return () => {
+      window.removeEventListener(BG_IDLE_SETTINGS_EVENT, onSettings);
+      window.removeEventListener(BG_IDLE_PROGRESS_EVENT, onProgress);
+    };
+  }, []);
+
+  const updateBgIdle = (patch: Partial<BackgroundIdleSettings>) => {
+    const next = saveBackgroundIdleSettings(patch);
+    setBgIdleSettings(next);
   };
 
   const [settingsSearchQuery, setSettingsSearchQuery] = useState("");
@@ -6875,6 +6921,170 @@ export default function SettingsManager({
                         <span className="text-zinc-300">c:\Hawaii\</span> →{" "}
                         <span className="text-zinc-300">c:\Hawaii\iphone6s</span>
                       </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </SearchableSettingCard>
+
+            {/* Background Idle Caching, GPS Parsing & Auto-Rescan (v1.1.2) */}
+            <SearchableSettingCard
+              sectionId="eng_bg_idle"
+              isSearching={isSettingsSearching}
+              isMatched={matchingSectionIds.has("eng_bg_idle")}
+              onOpenTab={handleSelectSettingsTab}
+            >
+              <div
+                id="settings-section-eng_bg_idle"
+                className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
+                      <HardDrive className="w-4 h-4 text-sky-400" />
+                      <span>Background Idle Caching &amp; Auto-Rescan</span>
+                      <span
+                        className={`text-[10px] font-mono uppercase font-bold px-1.5 py-0.5 rounded border ${
+                          bgIdleSettings.enabled
+                            ? "bg-sky-950/60 text-sky-300 border-sky-700/50"
+                            : "bg-zinc-900 text-zinc-500 border-zinc-700"
+                        }`}
+                      >
+                        {bgIdleSettings.enabled ? "ON" : "OFF"}
+                      </span>
+                    </h3>
+                    <p className="text-xs text-zinc-400 mt-1 max-w-2xl leading-relaxed">
+                      When the player is idle on any page, automatically pre-cache uncached albums, finish GPS metadata parsing, and prepare thumbnails/filmstrips so albums open faster. Cached albums are not re-scanned unless stale auto-rescan is enabled and older than the threshold below.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => updateBgIdle({ ...DEFAULT_BG_IDLE_SETTINGS })}
+                      className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px] font-medium cursor-pointer transition-colors"
+                      title="Reset idle background caching settings to defaults"
+                    >
+                      Reset Defaults
+                    </button>
+                    <label className="relative inline-flex items-center cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={bgIdleSettings.enabled}
+                        onChange={(e) => updateBgIdle({ enabled: e.target.checked })}
+                        className="sr-only peer"
+                      />
+                      <div className="w-10 h-5 bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:bg-sky-500 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5" />
+                    </label>
+                  </div>
+                </div>
+
+                <div
+                  className={`grid grid-cols-1 md:grid-cols-2 gap-4 transition-opacity ${
+                    bgIdleSettings.enabled ? "opacity-100" : "opacity-50 pointer-events-none"
+                  }`}
+                >
+                  {/* Auto-Rescan Enable + Threshold Days */}
+                  <div className="bg-zinc-950/50 border border-zinc-800 rounded-xl p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-bold font-mono text-zinc-200">
+                          Auto-Rescan Stale Cached Albums
+                        </div>
+                        <div className="text-[11px] text-zinc-400">
+                          Find new photos &amp; videos when cache is older than threshold.
+                        </div>
+                      </div>
+                      <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                        <input
+                          type="checkbox"
+                          checked={bgIdleSettings.autoRescanEnabled}
+                          onChange={(e) =>
+                            updateBgIdle({ autoRescanEnabled: e.target.checked })
+                          }
+                          className="sr-only peer"
+                        />
+                        <div className="w-9 h-5 bg-zinc-700 rounded-full peer peer-checked:bg-emerald-500 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4" />
+                      </label>
+                    </div>
+
+                    <div
+                      className={`space-y-2 transition-opacity ${
+                        bgIdleSettings.autoRescanEnabled
+                          ? "opacity-100"
+                          : "opacity-45 pointer-events-none"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-[11px] font-mono text-zinc-300">
+                          Re-scan if older than
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={1}
+                            max={365}
+                            step={1}
+                            value={bgIdleSettings.autoRescanDays}
+                            onChange={(e) => {
+                              const v = parseInt(e.target.value, 10);
+                              if (Number.isFinite(v)) {
+                                updateBgIdle({
+                                  autoRescanDays: Math.max(1, Math.min(365, v)),
+                                });
+                              }
+                            }}
+                            className="w-16 bg-zinc-900 border border-zinc-700 rounded-md px-2 py-0.5 text-xs font-mono text-emerald-300 text-right focus:outline-none focus:border-emerald-500"
+                          />
+                          <span className="text-[11px] font-mono text-zinc-400">days</span>
+                        </div>
+                      </div>
+                      <input
+                        type="range"
+                        min={1}
+                        max={180}
+                        step={1}
+                        value={Math.min(180, bgIdleSettings.autoRescanDays)}
+                        onChange={(e) =>
+                          updateBgIdle({ autoRescanDays: parseInt(e.target.value, 10) })
+                        }
+                        className="w-full accent-emerald-500 cursor-pointer"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Pre-warm Options */}
+                  <div className="bg-zinc-950/50 border border-zinc-800 rounded-xl p-4 space-y-3">
+                    <div className="text-xs font-bold font-mono text-zinc-200">
+                      Idle Pre-Warming
+                    </div>
+                    <label className="flex items-center justify-between gap-2 text-xs text-zinc-300 cursor-pointer">
+                      <span>Prepare album thumbnails while idle</span>
+                      <input
+                        type="checkbox"
+                        checked={bgIdleSettings.prepareThumbnails}
+                        onChange={(e) =>
+                          updateBgIdle({ prepareThumbnails: e.target.checked })
+                        }
+                        className="rounded border-zinc-600 bg-zinc-900 accent-sky-500 cursor-pointer"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 text-xs text-zinc-300 cursor-pointer">
+                      <span>Prepare video filmstrips while idle</span>
+                      <input
+                        type="checkbox"
+                        checked={bgIdleSettings.prepareFilmstrips}
+                        onChange={(e) =>
+                          updateBgIdle({ prepareFilmstrips: e.target.checked })
+                        }
+                        className="rounded border-zinc-600 bg-zinc-900 accent-sky-500 cursor-pointer"
+                      />
+                    </label>
+                    <div className="pt-2 border-t border-zinc-800/80 text-[10.5px] font-mono text-zinc-400 flex items-center justify-between gap-2">
+                      <span className="truncate">{bgIdleStatus.lastMessage}</span>
+                      <span className="shrink-0 text-sky-300">
+                        {bgIdleStatus.albumsCached}/{bgIdleStatus.albumsTotal} cached
+                      </span>
                     </div>
                   </div>
                 </div>

@@ -235,6 +235,12 @@ import {
   saveAlbumMediaCacheNow,
   scheduleAlbumMediaCacheSave,
 } from "./albumMediaCache";
+import {
+  BG_IDLE_SETTINGS_EVENT,
+  getBackgroundIdleSettings,
+  startBackgroundLibraryWorker,
+  stopBackgroundLibraryWorker,
+} from "./backgroundLibraryWorker";
 import DiagnosticsModal from "./components/DiagnosticsModal";
 import ScanGeekMetricsModal, { ScanTelemetrySample } from "./components/ScanGeekMetricsModal";
 import TimelineBuildingOverlay, { TimelineBuildProgressState } from "./components/TimelineBuildingOverlay";
@@ -1064,6 +1070,43 @@ export default function App() {
   useEffect(() => {
     safeLocalStorage.setItem("stitch_dvr_albums", JSON.stringify(albums));
   }, [albums]);
+
+  const albumsLiveRef = useRef<Album[]>(albums);
+  albumsLiveRef.current = albums;
+
+  // Global Idle Background Process (Update 1): pre-caches albums, parses GPS,
+  // prepares thumbs/filmstrips & re-scans stale caches (>30d default) across ALL views.
+  useEffect(() => {
+    const startIfEnabled = () => {
+      if (getBackgroundIdleSettings().enabled) {
+        startBackgroundLibraryWorker({
+          getAlbums: () => albumsLiveRef.current,
+          getCachedVideos: (albumId) => albumVideosCacheRef.current[albumId],
+          onAlbumVideosLoaded: (albumId, loadedVids, stats) => {
+            albumVideosCacheRef.current[albumId] = loadedVids;
+            if (stats) {
+              setAlbums((prev) =>
+                prev.map((a) => (a.id === albumId ? { ...a, scanStats: stats } : a)),
+              );
+            }
+          },
+          getPictureDuration: () => {
+            const raw = parseFloat(safeLocalStorage.getItem("stitch_dvr_picture_duration") || "");
+            return Number.isFinite(raw) && raw > 0 ? raw : 5;
+          },
+          getIsScanningActive: () => Boolean(isScanningDirsRef.current),
+        });
+      } else {
+        stopBackgroundLibraryWorker();
+      }
+    };
+    startIfEnabled();
+    window.addEventListener(BG_IDLE_SETTINGS_EVENT, startIfEnabled);
+    return () => {
+      window.removeEventListener(BG_IDLE_SETTINGS_EVENT, startIfEnabled);
+      stopBackgroundLibraryWorker();
+    };
+  }, []);
 
   // Clipboard Watcher for YouTube URLs
   const [clipboardYouTubeToast, setClipboardYouTubeToast] = useState<{
@@ -3979,6 +4022,60 @@ export default function App() {
     setCurrentScanDir("");
     setCurrentFileScanned("");
     setScanCompletionEstimate("");
+
+    if (!isYouTubeAlbum(album) && album.isMapCollection) {
+      const isSameAlbum = activeAlbumIdRef.current === album.id && videosRef.current.length > 0;
+      if (!isSameAlbum && (activeAlbumIdRef.current || videosRef.current.length > 0)) {
+        await handleUnloadCurrentAlbum(album.name);
+        cancelScanRef.current = false;
+      }
+      refinerRef.current.isCancelled = true;
+      let colVideos = albumVideosCacheRef.current[album.id] || [];
+      if (colVideos.length === 0) {
+        const rec = await loadAlbumMediaCache(album.id);
+        if (rec && rec.entries.length > 0) {
+          colVideos = rehydrateCachedVideos(rec.entries);
+          albumVideosCacheRef.current[album.id] = colVideos;
+        }
+      }
+      colVideos = [...colVideos].sort(fastCompareVideos);
+      setActiveAlbum(album);
+      activeAlbumIdRef.current = album.id;
+      setIncludePhotos(album.includePhotos !== false);
+      setIncludeVideos(album.includeVideos !== false);
+      setFolderFilterContext(null);
+      setVideos(colVideos);
+      videosRef.current = colVideos;
+      cacheAlbumLru(album.id, colVideos);
+      if (colVideos.length > 0) {
+        let minT = Infinity;
+        let maxT = -Infinity;
+        for (const cv of colVideos) {
+          if (cv.startTime < minT) minT = cv.startTime;
+          const endMs = cv.startTime + getMediaDurationMs(cv);
+          if (endMs > maxT) maxT = endMs;
+        }
+        const tr = { start: minT, end: maxT };
+        setTimeRange(tr);
+        timeRangeRef.current = tr;
+        const focusTs =
+          preservePos !== undefined && preservePos !== null ? preservePos : minT;
+        if (!options?.deferJump) {
+          setJumpToTime({
+            timestamp: focusTs,
+            reqId: Date.now() + Math.random(),
+            autoPlay: Boolean(options?.autoPlay),
+            fromSearch: false,
+          });
+        }
+      } else {
+        setTimeRange(null);
+      }
+      setForceContinuousPlay(false);
+      setStartPaused(!Boolean(options?.autoPlay));
+      setViewMode("player");
+      return true;
+    }
 
     if (isYouTubeAlbum(album)) {
       let ytAlbum: YouTubeAlbum = album;
@@ -10635,6 +10732,76 @@ export default function App() {
                         reqId: Date.now() + Math.random(),
                       });
                       setViewMode("player");
+                    }}
+                    onOpenFilteredAsAlbum={(filteredVids) => {
+                      if (!filteredVids || filteredVids.length === 0) return;
+                      lastOpenedMediaFromMapAtRef.current = Date.now();
+                      // Generate next available "Map View Album #N" name (user can rename anytime)
+                      const existingNames = new Set(
+                        albumsLiveRef.current.map((a) => a.name.trim().toLowerCase()),
+                      );
+                      let idx = 1;
+                      let albumName = `Map View Album #${idx}`;
+                      while (existingNames.has(albumName.toLowerCase())) {
+                        idx += 1;
+                        albumName = `Map View Album #${idx}`;
+                      }
+                      const sorted = [...filteredVids].sort(fastCompareVideos);
+                      let totalVideos = 0;
+                      let totalPhotos = 0;
+                      let totalBytes = 0;
+                      let totalDurationSec = 0;
+                      let earliestTimestamp: number | undefined;
+                      let latestTimestamp: number | undefined;
+                      for (const v of sorted) {
+                        if (isPhoto(v.file || v.name)) totalPhotos += 1;
+                        else totalVideos += 1;
+                        totalBytes += v.size || 0;
+                        totalDurationSec += v.duration || 0;
+                        if (v.startTime > 0) {
+                          if (earliestTimestamp === undefined || v.startTime < earliestTimestamp) {
+                            earliestTimestamp = v.startTime;
+                          }
+                          if (latestTimestamp === undefined || v.startTime > latestTimestamp) {
+                            latestTimestamp = v.startTime;
+                          }
+                        }
+                      }
+                      const stats: AlbumScanStats = {
+                        totalFiles: sorted.length,
+                        totalVideos,
+                        totalPhotos,
+                        totalFolders: 0,
+                        totalBytes,
+                        totalDurationSec: Math.round(totalDurationSec),
+                        earliestTimestamp,
+                        latestTimestamp,
+                        scanDurationMs: 0,
+                        lastScannedTimestamp: Date.now(),
+                      };
+                      const newAlbum: Album = {
+                        kind: "local",
+                        id: `album_map_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                        name: albumName,
+                        directories: [],
+                        includeSubfolders: false,
+                        includePhotos: totalPhotos > 0,
+                        includeVideos: totalVideos > 0 || totalPhotos === 0,
+                        stitch: true,
+                        isMapCollection: true,
+                        scanStats: stats,
+                        createdAt: Date.now(),
+                        lastModified: Date.now(),
+                      };
+                      albumVideosCacheRef.current[newAlbum.id] = sorted;
+                      cacheAlbumLru(newAlbum.id, sorted);
+                      setAlbums((prev) => [newAlbum, ...prev]);
+                      void saveAlbumMediaCacheNow(newAlbum, sorted, stats);
+                      showAppToast(
+                        `Created "${albumName}" with ${sorted.length.toLocaleString()} filtered item${sorted.length === 1 ? "" : "s"}. You can rename it anytime.`,
+                        "info",
+                      );
+                      void handleOpenAlbum(newAlbum, null, { autoPlay: false });
                     }}
                     onOpenCalculatedGpsSettings={() => {
                       try {
