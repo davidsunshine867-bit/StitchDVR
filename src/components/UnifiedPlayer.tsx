@@ -314,6 +314,7 @@ import {
   FPS_HUD_POSITION_STORAGE_KEY,
 } from "./RealFpsTelemetryHud";
 import { ResourceMonitorHud } from "./ResourceMonitorHud";
+import { PlayerMinimapOverlay } from "./PlayerMinimapOverlay";
 import {
   DecoderEngine,
   DecoderRuntimeState,
@@ -1271,6 +1272,20 @@ export default function UnifiedPlayer({
   decoderStateRef.current = decoderState;
   const [isResourceMonitorOpen, setIsResourceMonitorOpen] = useState<boolean>(false);
   const [resourceMonitorBounds, setResourceMonitorBounds] = useState<OverlayBounds | null>(null);
+  const [isMinimapOpen, setIsMinimapOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("stitch_dvr_player_minimap_open") === "true";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("stitch_dvr_player_minimap_open", String(isMinimapOpen));
+    } catch {
+      // ignore
+    }
+  }, [isMinimapOpen]);
 
   useEffect(() => {
     const unsub = decoderSwitchEngine.subscribe(setDecoderState);
@@ -16439,6 +16454,27 @@ export default function UnifiedPlayer({
             </span>
           </button>
 
+          {/* Resizable World Minimap Overlay Toggle (v1.1.2) */}
+          <button
+            type="button"
+            onClick={() => setIsMinimapOpen((prev) => !prev)}
+            className={`px-2 py-2 rounded border transition-colors flex items-center gap-1.5 cursor-pointer ${
+              isMinimapOpen
+                ? "bg-emerald-600/80 border-emerald-400 text-white shadow-[0_0_10px_rgba(16,185,129,0.4)]"
+                : "bg-black/60 hover:bg-black/80 text-zinc-300 hover:text-white border-zinc-800"
+            }`}
+            title={
+              isMinimapOpen
+                ? "Hide World Minimap overlay"
+                : "Show resizable World Minimap overlay with glowing location pin"
+            }
+          >
+            <MapPin className={`w-4 h-4 ${isMinimapOpen ? "text-white" : "text-emerald-400"}`} />
+            <span className="text-[11px] font-mono font-semibold hidden lg:inline whitespace-nowrap">
+              Minimap
+            </span>
+          </button>
+
           {/* CPU / GPU Live Indicator & Manual Override Buttons (controlled in Codec & Audio Settings) */}
           {decoderState.settings.showTopBarButtons && (
             <div
@@ -16566,6 +16602,35 @@ export default function UnifiedPlayer({
           onManualOverride={handleManualDecoderOverride}
           onResumeAuto={handleResumeAutoDecoder}
           onBoundsChange={setResourceMonitorBounds}
+        />
+
+        <PlayerMinimapOverlay
+          isOpen={isMinimapOpen}
+          onClose={() => setIsMinimapOpen(false)}
+          coords={
+            activeVideoGpsInfo.coords ||
+            activeVideoCalculatedGps?.coords ||
+            null
+          }
+          locationLabel={
+            activeVideoGpsInfo.coords
+              ? activeVideoGpsInfo.displayText
+              : activeVideoCalculatedGps?.locationLabel || null
+          }
+          isCalculated={Boolean(
+            !activeVideoGpsInfo.coords && activeVideoCalculatedGps?.coords,
+          )}
+          onOpenOnFullMap={
+            onOpenOnMap && activeVideo
+              ? () => {
+                  const targetCoords =
+                    activeVideoGpsInfo.coords ||
+                    activeVideoCalculatedGps?.coords ||
+                    null;
+                  onOpenOnMap(activeVideo.id, targetCoords, 11.5);
+                }
+              : undefined
+          }
         />
 
         <LiquidFlowProgressBar

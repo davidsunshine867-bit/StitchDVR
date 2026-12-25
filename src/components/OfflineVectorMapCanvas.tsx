@@ -54,6 +54,8 @@ export interface OfflineMapCameraSnapshot {
   zoom: number;
 }
 
+export type OfflineMapInteractionMode = "pan" | "box-zoom" | "polygon";
+
 interface OfflineVectorMapCanvasProps {
   theme: OfflineMapTheme;
   layerOptions: OfflineMapLayerOptions;
@@ -67,6 +69,12 @@ interface OfflineVectorMapCanvasProps {
   onBundleStatusChange?: (bundle: OfflineMapBundle) => void;
   onBoundsChange?: (bounds: OfflineMapBounds) => void;
   renderSelectedPopup?: (screenPos: { x: number; y: number; width: number; height: number }) => React.ReactNode;
+  interactionMode?: OfflineMapInteractionMode;
+  onInteractionModeChange?: (mode: OfflineMapInteractionMode) => void;
+  polygon?: GpsCoordinates[];
+  onPolygonChange?: (pts: GpsCoordinates[]) => void;
+  isPolygonClosed?: boolean;
+  onPolygonClosedChange?: (closed: boolean) => void;
 }
 
 interface ThemePalette {
@@ -380,6 +388,12 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   onBundleStatusChange,
   onBoundsChange,
   renderSelectedPopup,
+  interactionMode = "pan",
+  onInteractionModeChange,
+  polygon = [],
+  onPolygonChange,
+  isPolygonClosed = false,
+  onPolygonClosedChange,
 }) => {
   const onBoundsChangeRef = useRef(onBoundsChange);
   onBoundsChangeRef.current = onBoundsChange;
@@ -453,6 +467,34 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
 
   const lastCameraSeqRef = useRef<number>(-1);
   const lastFitSeqRef = useRef<number>(-1);
+
+  const boxZoomRef = useRef<{
+    active: boolean;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    curX: number;
+    curY: number;
+  }>({ active: false, pointerId: -1, startX: 0, startY: 0, curX: 0, curY: 0 });
+  const vertexDragRef = useRef<{
+    active: boolean;
+    pointerId: number;
+    index: number;
+  }>({ active: false, pointerId: -1, index: -1 });
+  const polygonClickRef = useRef<{
+    active: boolean;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  }>({ active: false, pointerId: -1, startX: 0, startY: 0, moved: false });
+  const hoveredVertexRef = useRef<number>(-1);
+  const polygonRef = useRef<GpsCoordinates[]>(polygon);
+  polygonRef.current = polygon;
+  const isPolygonClosedRef = useRef<boolean>(isPolygonClosed);
+  isPolygonClosedRef.current = isPolygonClosed;
+  const interactionModeRef = useRef<OfflineMapInteractionMode>(interactionMode);
+  interactionModeRef.current = interactionMode;
 
   const palette = THEMES[theme];
 
@@ -1163,6 +1205,73 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       }
     }
 
+    // Draw active polygon boundary overlay (editable vertices & edges)
+    const poly = polygonRef.current;
+    if (poly.length > 0) {
+      const closed = isPolygonClosedRef.current;
+      const screenPts = poly.map((pt) => projectPoint(pt.lng, pt.lat, cam, w, h));
+      ctx.save();
+      if (screenPts.length >= 2) {
+        ctx.beginPath();
+        ctx.moveTo(screenPts[0].x, screenPts[0].y);
+        for (let i = 1; i < screenPts.length; i++) {
+          ctx.lineTo(screenPts[i].x, screenPts[i].y);
+        }
+        if (closed && screenPts.length >= 3) {
+          ctx.closePath();
+          ctx.fillStyle = "rgba(56, 189, 248, 0.16)";
+          ctx.fill();
+        }
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash(closed ? [] : [7, 5]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      // Subtle translucent closing guide line while drawing
+      if (!closed && screenPts.length >= 3) {
+        ctx.beginPath();
+        ctx.moveTo(screenPts[screenPts.length - 1].x, screenPts[screenPts.length - 1].y);
+        ctx.lineTo(screenPts[0].x, screenPts[0].y);
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      // Draw draggable vertex handles
+      for (let i = 0; i < screenPts.length; i++) {
+        const sp = screenPts[i];
+        const isFirst = i === 0 && !closed && screenPts.length >= 3;
+        const isHov = hoveredVertexRef.current === i;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, isHov || isFirst ? 6.5 : 5, 0, Math.PI * 2);
+        ctx.fillStyle = isFirst ? "#10b981" : isHov ? "#facc15" : "#0ea5e9";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Draw box-zoom marquee rectangle if dragging
+    if (boxZoomRef.current.active) {
+      const bz = boxZoomRef.current;
+      const rx = Math.min(bz.startX, bz.curX);
+      const ry = Math.min(bz.startY, bz.curY);
+      const rw = Math.abs(bz.curX - bz.startX);
+      const rh = Math.abs(bz.curY - bz.startY);
+      ctx.save();
+      ctx.fillStyle = "rgba(56, 189, 248, 0.16)";
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([6, 4]);
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeRect(rx, ry, rw, rh);
+      ctx.restore();
+    }
+
     // Only update React popup anchor when selected key actually exists
     if (selectedClusterKey && foundSelectedPos) {
       setSelectedScreenPos((prev) => {
@@ -1182,7 +1291,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     } else {
       setSelectedScreenPos((prev) => (prev === null ? prev : null));
     }
-  }, [bundle, size.width, size.height, palette, theme, layerOptions, clusters, selectedClusterKey, projectPoint]);
+  }, [bundle, size.width, size.height, palette, theme, layerOptions, clusters, selectedClusterKey, projectPoint, polygon, isPolygonClosed]);
 
   const scheduleDraw = useCallback(() => {
     if (renderRafRef.current) return;
@@ -1350,35 +1459,248 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     return null;
   }, []);
 
-  const handlePointerDown = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (e.button !== 0 && e.pointerType === "mouse") return;
-    if (animRef.current) {
-      cancelAnimationFrame(animRef.current.rafId);
-      animRef.current = null;
-    }
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const rect = e.currentTarget.getBoundingClientRect();
-    const px = e.clientX - rect.left;
-    const py = e.clientY - rect.top;
-    activePointersRef.current.set(e.pointerId, { x: px, y: py });
+  const screenToCoords = useCallback(
+    (px: number, py: number): GpsCoordinates => {
+      const worldPx = TILE_SIZE * Math.pow(2, camRef.current.zoom);
+      const mx = camRef.current.mx + (px - size.width / 2) / worldPx;
+      const my = Math.max(0.05, Math.min(0.95, camRef.current.my + (py - size.height / 2) / worldPx));
+      return {
+        lat: mercYToLat(my),
+        lng: wrapLng(mercXToLng(mx)),
+      };
+    },
+    [size.width, size.height],
+  );
 
-    if (activePointersRef.current.size === 2) {
-      const pts = Array.from(activePointersRef.current.values()) as Array<{ x: number; y: number }>;
-      pinchDistRef.current = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-      dragRef.current.active = false;
-      return;
-    }
+  const fitPointsNow = useCallback(
+    (pts: GpsCoordinates[]) => {
+      if (!pts || pts.length === 0) return;
+      if (pts.length === 1) {
+        animateCameraTo(pts[0].lng, pts[0].lat, 12.5, 380);
+        return;
+      }
+      let minMx = Infinity;
+      let maxMx = -Infinity;
+      let minMy = Infinity;
+      let maxMy = -Infinity;
+      for (const p of pts) {
+        const mx = lngToMercX(p.lng);
+        const my = latToMercY(p.lat);
+        if (mx < minMx) minMx = mx;
+        if (mx > maxMx) maxMx = mx;
+        if (my < minMy) minMy = my;
+        if (my > maxMy) maxMy = my;
+      }
+      const spanX = Math.max(0.0005, maxMx - minMx);
+      const spanY = Math.max(0.0005, maxMy - minMy);
+      const padW = Math.max(80, size.width - 120);
+      const padH = Math.max(80, size.height - 120);
+      const zx = Math.log2(padW / (TILE_SIZE * spanX));
+      const zy = Math.log2(padH / (TILE_SIZE * spanY));
+      const targetZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.min(zx, zy)));
+      animateCameraTo(mercXToLng((minMx + maxMx) / 2), mercYToLat((minMy + maxMy) / 2), targetZoom, 380);
+    },
+    [animateCameraTo, size.width, size.height],
+  );
 
-    dragRef.current = {
-      active: true,
-      pointerId: e.pointerId,
-      startX: px,
-      startY: py,
-      startMx: camRef.current.mx,
-      startMy: camRef.current.my,
-      moved: false,
+  const findHitVertex = useCallback(
+    (px: number, py: number): number => {
+      const poly = polygonRef.current;
+      for (let i = 0; i < poly.length; i++) {
+        const sp = projectPoint(poly[i].lng, poly[i].lat, camRef.current, size.width, size.height);
+        if (Math.hypot(px - sp.x, py - sp.y) <= 10) return i;
+      }
+      return -1;
+    },
+    [projectPoint, size.width, size.height],
+  );
+
+  const findHitEdge = useCallback(
+    (px: number, py: number): { insertIndex: number; coords: GpsCoordinates } | null => {
+      const poly = polygonRef.current;
+      if (poly.length < 2) return null;
+      const edgeCount = isPolygonClosedRef.current && poly.length >= 3 ? poly.length : poly.length - 1;
+      let bestDist = 11;
+      let bestIdx = -1;
+      for (let i = 0; i < edgeCount; i++) {
+        const a = projectPoint(poly[i].lng, poly[i].lat, camRef.current, size.width, size.height);
+        const bPt = poly[(i + 1) % poly.length];
+        const b = projectPoint(bPt.lng, bPt.lat, camRef.current, size.width, size.height);
+        const vx = b.x - a.x;
+        const vy = b.y - a.y;
+        const lenSq = vx * vx + vy * vy;
+        if (lenSq < 1) continue;
+        const t = Math.max(0.05, Math.min(0.95, ((px - a.x) * vx + (py - a.y) * vy) / lenSq));
+        const projX = a.x + t * vx;
+        const projY = a.y + t * vy;
+        const d = Math.hypot(px - projX, py - projY);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i + 1;
+        }
+      }
+      if (bestIdx < 0) return null;
+      return { insertIndex: bestIdx, coords: screenToCoords(px, py) };
+    },
+    [projectPoint, screenToCoords, size.width, size.height],
+  );
+
+  // Keyboard shortcuts for polygon drawing
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+      if (e.key === "Escape") {
+        if (interactionModeRef.current === "box-zoom") {
+          onInteractionModeChange?.("pan");
+        } else if (interactionModeRef.current === "polygon" && !isPolygonClosedRef.current) {
+          if (polygonRef.current.length >= 3) {
+            onPolygonClosedChange?.(true);
+            fitPointsNow(polygonRef.current);
+          }
+          onInteractionModeChange?.("pan");
+        }
+      } else if (e.key === "Enter") {
+        if (interactionModeRef.current === "polygon" && !isPolygonClosedRef.current && polygonRef.current.length >= 3) {
+          e.preventDefault();
+          onPolygonClosedChange?.(true);
+          onInteractionModeChange?.("pan");
+          fitPointsNow(polygonRef.current);
+        }
+      }
     };
-  }, []);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [fitPointsNow, onInteractionModeChange, onPolygonClosedChange]);
+
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      if (animRef.current) {
+        cancelAnimationFrame(animRef.current.rafId);
+        animRef.current = null;
+      }
+      const rect = e.currentTarget.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+
+      // Polygon vertex editing (CTRL-Click delete, SHIFT-Click edge to add, Drag vertex)
+      if (polygonRef.current.length > 0 && onPolygonChange) {
+        const hitV = findHitVertex(px, py);
+        if (hitV >= 0) {
+          if (e.ctrlKey || e.metaKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            const next = polygonRef.current.filter((_, idx) => idx !== hitV);
+            onPolygonChange(next);
+            if (next.length < 3) {
+              onPolygonClosedChange?.(false);
+            }
+            return;
+          }
+          // Clicking vertex 0 while drawing closes the polygon
+          if (
+            interactionModeRef.current === "polygon" &&
+            !isPolygonClosedRef.current &&
+            hitV === 0 &&
+            polygonRef.current.length >= 3
+          ) {
+            e.preventDefault();
+            onPolygonClosedChange?.(true);
+            onInteractionModeChange?.("pan");
+            fitPointsNow(polygonRef.current);
+            return;
+          }
+          // Drag existing vertex to reposition
+          e.currentTarget.setPointerCapture(e.pointerId);
+          vertexDragRef.current = { active: true, pointerId: e.pointerId, index: hitV };
+          return;
+        }
+
+        // SHIFT-Click on an edge/line to insert a new vertex
+        if (e.shiftKey) {
+          const hitEdge = findHitEdge(px, py);
+          if (hitEdge) {
+            e.preventDefault();
+            e.stopPropagation();
+            const next = [...polygonRef.current];
+            next.splice(hitEdge.insertIndex, 0, hitEdge.coords);
+            onPolygonChange(next);
+            return;
+          }
+        }
+      }
+
+      // Box Zoom mode (or Shift+Drag in pan mode)
+      if (
+        interactionModeRef.current === "box-zoom" ||
+        (interactionModeRef.current === "pan" && e.shiftKey)
+      ) {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        boxZoomRef.current = {
+          active: true,
+          pointerId: e.pointerId,
+          startX: px,
+          startY: py,
+          curX: px,
+          curY: py,
+        };
+        scheduleDraw();
+        return;
+      }
+
+      // Polygon append vertex mode
+      if (interactionModeRef.current === "polygon" && !isPolygonClosedRef.current) {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        polygonClickRef.current = {
+          active: true,
+          pointerId: e.pointerId,
+          startX: px,
+          startY: py,
+          moved: false,
+        };
+        dragRef.current = {
+          active: true,
+          pointerId: e.pointerId,
+          startX: px,
+          startY: py,
+          startMx: camRef.current.mx,
+          startMy: camRef.current.my,
+          moved: false,
+        };
+        return;
+      }
+
+      e.currentTarget.setPointerCapture(e.pointerId);
+      activePointersRef.current.set(e.pointerId, { x: px, y: py });
+
+      if (activePointersRef.current.size === 2) {
+        const pts = Array.from(activePointersRef.current.values()) as Array<{ x: number; y: number }>;
+        pinchDistRef.current = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        dragRef.current.active = false;
+        return;
+      }
+
+      dragRef.current = {
+        active: true,
+        pointerId: e.pointerId,
+        startX: px,
+        startY: py,
+        startMx: camRef.current.mx,
+        startMy: camRef.current.my,
+        moved: false,
+      };
+    },
+    [
+      findHitVertex,
+      findHitEdge,
+      onPolygonChange,
+      onPolygonClosedChange,
+      onInteractionModeChange,
+      fitPointsNow,
+      scheduleDraw,
+    ],
+  );
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -1391,6 +1713,23 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       const mx = camRef.current.mx + (px - size.width / 2) / worldPx;
       const my = Math.max(0, Math.min(1, camRef.current.my + (py - size.height / 2) / worldPx));
       setCursorCoords({ lat: mercYToLat(my), lng: wrapLng(mercXToLng(mx)) });
+
+      if (vertexDragRef.current.active && vertexDragRef.current.pointerId === e.pointerId && onPolygonChange) {
+        const nextCoords = screenToCoords(px, py);
+        const next = polygonRef.current.map((pt, idx) =>
+          idx === vertexDragRef.current.index ? nextCoords : pt,
+        );
+        onPolygonChange(next);
+        scheduleDraw();
+        return;
+      }
+
+      if (boxZoomRef.current.active && boxZoomRef.current.pointerId === e.pointerId) {
+        boxZoomRef.current.curX = px;
+        boxZoomRef.current.curY = py;
+        scheduleDraw();
+        return;
+      }
 
       if (activePointersRef.current.has(e.pointerId)) {
         activePointersRef.current.set(e.pointerId, { x: px, y: py });
@@ -1416,6 +1755,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         const dy = py - dragRef.current.startY;
         if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
           dragRef.current.moved = true;
+          if (polygonClickRef.current.active) polygonClickRef.current.moved = true;
         }
         const curWorld = TILE_SIZE * Math.pow(2, camRef.current.zoom);
         camRef.current.mx = (((dragRef.current.startMx - dx / curWorld) % 1) + 1) % 1;
@@ -1425,15 +1765,62 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         return;
       }
 
+      // Highlight hovered polygon vertex
+      const hovV = polygonRef.current.length > 0 ? findHitVertex(px, py) : -1;
+      if (hovV !== hoveredVertexRef.current) {
+        hoveredVertexRef.current = hovV;
+        scheduleDraw();
+      }
+
       // Hover hit-test
       const hit = findHitCluster(px, py);
       setHoveredCluster((prev) => (prev?.key === hit?.key && prev?.itemCount === hit?.itemCount ? prev : hit));
     },
-    [size.width, size.height, scheduleDraw, findHitCluster],
+    [size.width, size.height, scheduleDraw, findHitCluster, findHitVertex, onPolygonChange, screenToCoords],
   );
 
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (vertexDragRef.current.active && vertexDragRef.current.pointerId === e.pointerId) {
+        vertexDragRef.current.active = false;
+        vertexDragRef.current.pointerId = -1;
+        vertexDragRef.current.index = -1;
+        return;
+      }
+
+      if (boxZoomRef.current.active && boxZoomRef.current.pointerId === e.pointerId) {
+        const bz = boxZoomRef.current;
+        boxZoomRef.current = { active: false, pointerId: -1, startX: 0, startY: 0, curX: 0, curY: 0 };
+        const rw = Math.abs(bz.curX - bz.startX);
+        const rh = Math.abs(bz.curY - bz.startY);
+        if (rw >= 12 && rh >= 12) {
+          const c1 = screenToCoords(bz.startX, bz.startY);
+          const c2 = screenToCoords(bz.curX, bz.curY);
+          fitPointsNow([c1, c2]);
+          if (interactionModeRef.current === "box-zoom") {
+            onInteractionModeChange?.("pan");
+          }
+        }
+        scheduleDraw();
+        return;
+      }
+
+      if (polygonClickRef.current.active && polygonClickRef.current.pointerId === e.pointerId) {
+        const wasClick = !polygonClickRef.current.moved;
+        polygonClickRef.current.active = false;
+        polygonClickRef.current.pointerId = -1;
+        dragRef.current.active = false;
+        dragRef.current.pointerId = -1;
+        if (wasClick && onPolygonChange) {
+          const rect = e.currentTarget.getBoundingClientRect();
+          const pt = screenToCoords(e.clientX - rect.left, e.clientY - rect.top);
+          onPolygonChange([...polygonRef.current, pt]);
+        } else {
+          emitCameraSnapshotNow();
+        }
+        return;
+      }
+
       activePointersRef.current.delete(e.pointerId);
       if (activePointersRef.current.size < 2) {
         pinchDistRef.current = null;
@@ -1460,11 +1847,29 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         onSelectCluster(hit.members[0].key);
       }
     },
-    [findHitCluster, onSelectCluster, animateCameraTo, emitCameraSnapshotNow],
+    [
+      findHitCluster,
+      onSelectCluster,
+      animateCameraTo,
+      emitCameraSnapshotNow,
+      screenToCoords,
+      fitPointsNow,
+      onInteractionModeChange,
+      onPolygonChange,
+      scheduleDraw,
+    ],
   );
 
   const handleDoubleClick = useCallback(
     (e: React.MouseEvent<HTMLCanvasElement>) => {
+      if (interactionModeRef.current === "polygon" && !isPolygonClosedRef.current) {
+        if (polygonRef.current.length >= 3) {
+          onPolygonClosedChange?.(true);
+          onInteractionModeChange?.("pan");
+          fitPointsNow(polygonRef.current);
+        }
+        return;
+      }
       const rect = e.currentTarget.getBoundingClientRect();
       const px = e.clientX - rect.left;
       const py = e.clientY - rect.top;
@@ -1473,7 +1878,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       const my = Math.max(0.05, Math.min(0.95, camRef.current.my + (py - size.height / 2) / worldPx));
       animateCameraTo(wrapLng(mercXToLng(mx)), mercYToLat(my), camRef.current.zoom + 1.8, 300);
     },
-    [size.width, size.height, animateCameraTo],
+    [size.width, size.height, animateCameraTo, fitPointsNow, onInteractionModeChange, onPolygonClosedChange],
   );
 
   // Accurate scale bar at current viewport center latitude
@@ -1510,7 +1915,13 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
           setCursorCoords(null);
         }}
         onDoubleClick={handleDoubleClick}
-        className={`w-full h-full block ${hoveredCluster ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"}`}
+        className={`w-full h-full block ${
+          interactionMode === "box-zoom" || interactionMode === "polygon"
+            ? "cursor-crosshair"
+            : hoveredCluster
+              ? "cursor-pointer"
+              : "cursor-grab active:cursor-grabbing"
+        }`}
       />
 
       {/* Lightweight progressive load indicator (disappears once complete) */}
@@ -1524,6 +1935,69 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
           }}
         >
           {loadingStageText}
+        </div>
+      )}
+
+      {/* Interactive Box-Zoom / Polygon Control Hints */}
+      {(interactionMode === "box-zoom" ||
+        interactionMode === "polygon" ||
+        polygon.length > 0) && (
+        <div
+          className="absolute top-3 left-1/2 -translate-x-1/2 z-20 px-3 py-1.5 rounded-lg text-[11px] font-mono shadow-xl backdrop-blur-md flex flex-wrap items-center justify-center gap-2 max-w-[92%]"
+          style={{
+            backgroundColor: palette.uiBg,
+            border: `1px solid ${palette.uiBorder}`,
+            color: palette.uiText,
+          }}
+        >
+          {interactionMode === "box-zoom" ? (
+            <span>Drag a box on the map to zoom in · Esc to cancel</span>
+          ) : interactionMode === "polygon" && !isPolygonClosed ? (
+            <>
+              <span>
+                Click: Add point ({polygon.length}) · Double-click/Enter/Green dot: Finish · Drag vertex: Move · Shift+Click line: Insert · Ctrl+Click vertex: Delete
+              </span>
+              {polygon.length >= 3 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onPolygonClosedChange?.(true);
+                    onInteractionModeChange?.("pan");
+                    fitPointsNow(polygon);
+                  }}
+                  className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-semibold cursor-pointer"
+                >
+                  Finish
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <span>
+                Polygon filter active ({polygon.length} pts) · Drag vertex: Move · Shift+Click line: Add vertex · Ctrl+Click vertex: Delete
+              </span>
+              <button
+                type="button"
+                onClick={() => fitPointsNow(polygon)}
+                className="px-2 py-0.5 rounded bg-sky-600/80 hover:bg-sky-500 text-white text-[10px] font-semibold cursor-pointer"
+              >
+                Fit
+              </button>
+              {onPolygonChange && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onPolygonChange([]);
+                    onPolygonClosedChange?.(false);
+                    onInteractionModeChange?.("pan");
+                  }}
+                  className="px-2 py-0.5 rounded bg-red-600/75 hover:bg-red-500 text-white text-[10px] font-semibold cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+            </>
+          )}
         </div>
       )}
 

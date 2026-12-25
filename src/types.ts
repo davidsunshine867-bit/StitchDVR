@@ -136,6 +136,7 @@ export interface LocalAlbum {
   order?: number;
   scrubThumbCount?: number;
   scrubBarHeight?: number;
+  isMapCollection?: boolean;
 }
 
 export interface YouTubeAlbum {
