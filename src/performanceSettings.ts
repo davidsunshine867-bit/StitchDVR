@@ -252,7 +252,7 @@ export const DEFAULT_PERFORMANCE_SETTINGS: VideoPerformanceSettings = {
   liquidFlowMethod: "fast",
   liquidFlowGpuIndex: 0,
   showRealFps: false,
-  fullScreenKeepAwake: false,
+  fullScreenKeepAwake: true,
 };
 
 export const TARGET_FPS_PRESETS: Array<{
@@ -419,16 +419,37 @@ export function sanitizePerformanceSettings(
     fullScreenKeepAwake:
       typeof raw?.fullScreenKeepAwake === "boolean"
         ? raw.fullScreenKeepAwake
-        : false,
+        : true,
   };
 }
+
+const FS_KEEP_AWAKE_DEFAULT_ON_MIGRATION_KEY =
+  "stitch_dvr_fs_keep_awake_default_on_v111";
 
 export function getPerformanceSettings(): VideoPerformanceSettings {
   try {
     const rawStr = safeLocalStorage.getItem(PERFORMANCE_SETTINGS_STORAGE_KEY);
     if (rawStr) {
       const parsed = JSON.parse(rawStr);
-      return sanitizePerformanceSettings(parsed);
+      const settings = sanitizePerformanceSettings(parsed);
+      // One-time upgrade: Full Screen Keep Awake defaulted to off in v1.1.0 while testing.
+      // Now that testing confirmed it prevents fullscreen DWM/WebView2 stalls, enable it
+      // once for upgrading installs without overriding future manual opt-outs.
+      if (!safeLocalStorage.getItem(FS_KEEP_AWAKE_DEFAULT_ON_MIGRATION_KEY)) {
+        safeLocalStorage.setItem(FS_KEEP_AWAKE_DEFAULT_ON_MIGRATION_KEY, "1");
+        if (!settings.fullScreenKeepAwake) {
+          const migrated = { ...settings, fullScreenKeepAwake: true };
+          safeLocalStorage.setItem(
+            PERFORMANCE_SETTINGS_STORAGE_KEY,
+            JSON.stringify(migrated),
+          );
+          return migrated;
+        }
+      }
+      return settings;
+    }
+    if (!safeLocalStorage.getItem(FS_KEEP_AWAKE_DEFAULT_ON_MIGRATION_KEY)) {
+      safeLocalStorage.setItem(FS_KEEP_AWAKE_DEFAULT_ON_MIGRATION_KEY, "1");
     }
   } catch {
     // ignore parse failures
