@@ -8358,10 +8358,13 @@ export default function SettingsManager({
                     />
                     <div>
                       <span className="text-xs font-semibold text-zinc-100 block">
-                        Full Screen Keep Awake
+                        Full Screen Keep Awake{" "}
+                        <span className="text-[10px] font-mono text-amber-300 font-medium">
+                          (Recommended · On by Default)
+                        </span>
                       </span>
                       <span className="text-[11px] text-zinc-400 block mt-0.5 leading-snug">
-                        When enabled in fullscreen and the scrub bars auto-hide, keeps an invisible full-width compositor strip matching the scrub bars&apos; footprint active so Windows DWM/WebView2 cannot drop into the idle stalling presentation mode (especially when unfocused). Because Chromium culls literal <code className="text-zinc-300">opacity: 0</code> layers, this uses a sub-1% alpha layer (<code className="text-zinc-300">0.004</code>) that is invisible to the eye. Off by default.
+                        Required on Windows WebView2 to prevent fullscreen video from going choppy or freezing when the scrub bars auto-hide (especially if the window loses focus). Fullscreen Native Video Bypass removes WebGL2&apos;s frame copy overhead, which means once the scrub bars switch to <code className="text-zinc-300">display: none</code> or <code className="text-zinc-300">opacity: 0</code>, Windows DWM sees a bare video surface and throttles presentation cadence down until frames stall. Keeping the scrub-bar layer and a full-width bottom keep-awake strip active at a visually invisible <code className="text-zinc-300">0.004</code> alpha forces Chromium/DWM to stay on the smooth active-compositor path without affecting image visibility.
                       </span>
                     </div>
                   </label>
