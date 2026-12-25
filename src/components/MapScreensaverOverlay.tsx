@@ -159,6 +159,7 @@ interface MapScreensaverOverlayProps {
   active: boolean;
   paused: boolean;
   hoverPaused?: boolean;
+  allowHoverPause?: boolean;
   showOverlayControls?: boolean;
   muted: boolean;
   pace: ScreensaverPace;
@@ -193,6 +194,7 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
   active,
   paused,
   hoverPaused = false,
+  allowHoverPause = true,
   showOverlayControls = false,
   muted,
   pace,
@@ -212,12 +214,24 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
   onPlayFull,
   onInfo,
 }) => {
+  interface SlideSnapshot {
+    key: string;
+    point: PlottedMediaPoint;
+    imgSrc: string;
+    mediaUrl: string;
+    isPhotoItem: boolean;
+    videoFailed: boolean;
+    kenBurnsDir: number;
+  }
+
   const [currentPoint, setCurrentPoint] = useState<PlottedMediaPoint | null>(null);
   const [phase, setPhase] = useState<ScreensaverPhase>("idle");
   const [mediaUrl, setMediaUrl] = useState<string>("");
   const [fallbackThumbUrl, setFallbackThumbUrl] = useState<string>("");
   const [videoFailed, setVideoFailed] = useState(false);
-  const [progressPct, setProgressPct] = useState(0);
+  const [incomingReady, setIncomingReady] = useState(true);
+  const [isSeamlessSwap, setIsSeamlessSwap] = useState(false);
+  const [outgoingSlide, setOutgoingSlide] = useState<SlideSnapshot | null>(null);
   const [kenBurnsDir, setKenBurnsDir] = useState<number>(0);
   const [chapterCard, setChapterCard] = useState<ActiveChapterCard | null>(null);
   const [flightBanner, setFlightBanner] = useState<{
@@ -230,7 +244,8 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
   const [controlsHovered, setControlsHovered] = useState(false);
   const [exploreStatus, setExploreStatus] = useState<ExploreModeStatus | null>(null);
 
-  const effectivePaused = paused || hoverPaused || albumMenuOpen || controlsHovered;
+  const effectivePaused =
+    paused || albumMenuOpen || (allowHoverPause && (hoverPaused || controlsHovered));
 
   const deckRef = useRef<PlottedMediaPoint[]>([]);
   const cursorRef = useRef<number>(-1);
@@ -246,6 +261,16 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
 
   const prevPointRef = useRef<PlottedMediaPoint | null>(null);
   const blobUrlRef = useRef<string | null>(null);
+  const prevBlobUrlRef = useRef<string | null>(null);
+  const outgoingCleanupTimerRef = useRef<number | null>(null);
+  const incomingFallbackTimerRef = useRef<number | null>(null);
+  const slideKeySeqRef = useRef<number>(0);
+  const currentPointRef = useRef<PlottedMediaPoint | null>(null);
+  const mediaUrlRef = useRef<string>("");
+  const fallbackThumbUrlRef = useRef<string>("");
+  const videoFailedRef = useRef<boolean>(false);
+  const kenBurnsDirRef = useRef<number>(0);
+  const phaseRef = useRef<ScreensaverPhase>("idle");
   const videoElRef = useRef<HTMLVideoElement | null>(null);
   const phaseTimerRef = useRef<number | null>(null);
   const progressRafRef = useRef<number>(0);
@@ -264,11 +289,33 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
   effectivePausedRef.current = effectivePaused;
   paceRef.current = pace;
   pointsRef.current = points;
+  currentPointRef.current = currentPoint;
+  mediaUrlRef.current = mediaUrl;
+  fallbackThumbUrlRef.current = fallbackThumbUrl;
+  videoFailedRef.current = videoFailed;
+  kenBurnsDirRef.current = kenBurnsDir;
+  phaseRef.current = phase;
+
+  const clearOutgoingSlide = useCallback(() => {
+    if (outgoingCleanupTimerRef.current !== null) {
+      window.clearTimeout(outgoingCleanupTimerRef.current);
+      outgoingCleanupTimerRef.current = null;
+    }
+    if (prevBlobUrlRef.current) {
+      revokePlayableMediaUrl(prevBlobUrlRef.current);
+      prevBlobUrlRef.current = null;
+    }
+    setOutgoingSlide(null);
+  }, []);
 
   const clearTimers = useCallback(() => {
     if (phaseTimerRef.current !== null) {
       window.clearTimeout(phaseTimerRef.current);
       phaseTimerRef.current = null;
+    }
+    if (incomingFallbackTimerRef.current !== null) {
+      window.clearTimeout(incomingFallbackTimerRef.current);
+      incomingFallbackTimerRef.current = null;
     }
     if (progressRafRef.current) {
       cancelAnimationFrame(progressRafRef.current);
@@ -291,11 +338,32 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
       revokePlayableMediaUrl(blobUrlRef.current);
       blobUrlRef.current = null;
     }
+    clearOutgoingSlide();
     setMediaUrl("");
     setFallbackThumbUrl("");
     setVideoFailed(false);
-    setProgressPct(0);
+    setIncomingReady(true);
+    setIsSeamlessSwap(false);
     setAlbumMenuOpen(false);
+  }, [clearOutgoingSlide]);
+
+  const markIncomingReady = useCallback(() => {
+    if (incomingFallbackTimerRef.current !== null) {
+      window.clearTimeout(incomingFallbackTimerRef.current);
+      incomingFallbackTimerRef.current = null;
+    }
+    setIncomingReady(true);
+    if (outgoingCleanupTimerRef.current !== null) {
+      window.clearTimeout(outgoingCleanupTimerRef.current);
+    }
+    outgoingCleanupTimerRef.current = window.setTimeout(() => {
+      outgoingCleanupTimerRef.current = null;
+      if (prevBlobUrlRef.current) {
+        revokePlayableMediaUrl(prevBlobUrlRef.current);
+        prevBlobUrlRef.current = null;
+      }
+      setOutgoingSlide(null);
+    }, 760);
   }, []);
 
   const ensureDataPrepared = useCallback(() => {
@@ -376,7 +444,6 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
           }
         }
         const pct = Math.min(100, (holdElapsedRef.current / holdDurationRef.current) * 100);
-        setProgressPct(pct);
         if (pct < 100) {
           progressRafRef.current = requestAnimationFrame(tick);
         } else {
@@ -388,10 +455,12 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
     [onExploreStateChange],
   );
 
-  const prepareMediaForPoint = useCallback((target: PlottedMediaPoint) => {
+  const prepareMediaForPoint = useCallback((target: PlottedMediaPoint, resetFallback: boolean = false) => {
     const cachedThumb = thumbnailCache.get(target.video.id) || "";
-    if (cachedThumb) setFallbackThumbUrl(cachedThumb);
-    else {
+    if (cachedThumb) {
+      setFallbackThumbUrl(cachedThumb);
+    } else {
+      if (resetFallback) setFallbackThumbUrl("");
       void requestMapThumbUrl(target.video, { allowWhileBackgroundPaused: true }).then((u) => {
         if (u && prevPointRef.current?.video.id === target.video.id) {
           setFallbackThumbUrl(u);
@@ -404,8 +473,11 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
       if (playable) {
         if (playable.startsWith("blob:")) blobUrlRef.current = playable;
         setMediaUrl(playable);
+        return true;
       }
     }
+    setMediaUrl("");
+    return Boolean(cachedThumb);
   }, []);
 
   const playNextRef = useRef<(dir: 1 | -1, forceChapterIntro?: boolean) => void>(() => {});
@@ -421,11 +493,84 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
         showChapterIntro?: ActiveChapterCard | null;
         focusMeta?: FocusMemoryMeta;
         isExplore?: boolean;
+        seamless?: boolean;
         photoHoldOverrideMs?: number;
         videoMaxOverrideMs?: number;
         onAfterFade: () => void;
       },
     ) => {
+      const canSeamless =
+        Boolean(opts.seamless) &&
+        !opts.showChapterIntro &&
+        Boolean(currentPointRef.current) &&
+        (phaseRef.current === "hold" || phaseRef.current === "reveal");
+
+      if (canSeamless && currentPointRef.current) {
+        const outPt = currentPointRef.current;
+        const outMedia = mediaUrlRef.current;
+        const outThumb = fallbackThumbUrlRef.current;
+        const outVidFailed = videoFailedRef.current;
+        const outImgSrc = outPt.isPhotoItem ? outMedia || outThumb : outThumb;
+
+        // Keep previous blob URL alive until crossfade finishes
+        if (prevBlobUrlRef.current && prevBlobUrlRef.current !== blobUrlRef.current) {
+          revokePlayableMediaUrl(prevBlobUrlRef.current);
+        }
+        prevBlobUrlRef.current = blobUrlRef.current;
+        blobUrlRef.current = null;
+
+        slideKeySeqRef.current += 1;
+        setOutgoingSlide({
+          key: `out-${slideKeySeqRef.current}-${outPt.video.id}`,
+          point: outPt,
+          imgSrc: outImgSrc,
+          mediaUrl: outMedia,
+          isPhotoItem: outPt.isPhotoItem,
+          videoFailed: outVidFailed,
+          kenBurnsDir: kenBurnsDirRef.current,
+        });
+
+        setIsSeamlessSwap(true);
+        setIncomingReady(false);
+        setVideoFailed(false);
+        setAlbumMenuOpen(false);
+        setChapterCard(null);
+        setFlightBanner(null);
+        setCurrentPoint(target);
+        setKenBurnsDir(Math.floor(Math.random() * 4));
+        setPhase("hold");
+        onPhaseChange?.("hold", target);
+        onMemoryShown?.(target);
+
+        const hadImmediateSource = prepareMediaForPoint(target, true);
+        onFocusMemory(target, prev, opts.flyMs, opts.focusMeta);
+
+        if (incomingFallbackTimerRef.current !== null) {
+          window.clearTimeout(incomingFallbackTimerRef.current);
+        }
+        incomingFallbackTimerRef.current = window.setTimeout(() => {
+          markIncomingReady();
+        }, hadImmediateSource ? 1200 : 1800);
+
+        const photoHold = opts.photoHoldOverrideMs ?? timings.photoHoldMs;
+        const vidMax = opts.videoMaxOverrideMs ?? timings.videoMaxHoldMs;
+        const holdMs = target.isPhotoItem
+          ? photoHold
+          : target.video.duration > 0
+            ? Math.max(3000, Math.min(vidMax, target.video.duration * 1000))
+            : vidMax;
+
+        startProgressLoop(holdMs, Boolean(opts.isExplore));
+        schedulePhase(holdMs, () => {
+          opts.onAfterFade();
+        });
+        return;
+      }
+
+      // Non-seamless transition (chapter change with flight animation, initial reveal, or classic modes)
+      releaseActiveMedia();
+      setIsSeamlessSwap(false);
+      setIncomingReady(true);
       setCurrentPoint(target);
       setKenBurnsDir(Math.floor(Math.random() * 4));
       setChapterCard(opts.showChapterIntro || null);
@@ -443,8 +588,10 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
       setPhase("fly");
       onPhaseChange?.("fly", target);
       onMemoryShown?.(target);
-      prepareMediaForPoint(target);
+      prepareMediaForPoint(target, true);
       onFocusMemory(target, prev, opts.flyMs, opts.focusMeta);
+
+      const keepConnectedAfterHold = Boolean(opts.seamless);
 
       const startMediaReveal = () => {
         setChapterCard(null);
@@ -466,6 +613,10 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
           startProgressLoop(holdMs, Boolean(opts.isExplore));
 
           schedulePhase(holdMs, () => {
+            if (keepConnectedAfterHold) {
+              opts.onAfterFade();
+              return;
+            }
             setPhase("fade");
             onPhaseChange?.("fade", target);
             schedulePhase(timings.fadeMs, () => {
@@ -488,6 +639,7 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
       });
     },
     [
+      markIncomingReady,
       onFocusMemory,
       onMemoryShown,
       onPhaseChange,
@@ -501,9 +653,9 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
   const playNext = useCallback(
     (dir: 1 | -1, forceChapterIntro: boolean = false) => {
       clearTimers();
-      releaseActiveMedia();
       const list = pointsRef.current;
       if (!active || list.length === 0) {
+        releaseActiveMedia();
         setCurrentPoint(null);
         setPhase("idle");
         setChapterCard(null);
@@ -545,7 +697,7 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
             ? {
                 phrase: ex.phrase,
                 cityLabel: ex.cityLabel,
-                subLabel: `${Math.round(ex.targetDurationMs / 1000)} second memory story (${ex.items.length} moments)`,
+                subLabel: `${ex.items.length} memories from this place`,
                 styleIndex: 0,
                 isHomeBase: false,
                 isExplore: true,
@@ -559,6 +711,7 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
             zoomHint: 9.4,
           },
           isExplore: true,
+          seamless: true,
           photoHoldOverrideMs: Math.min(remainingMs, perSlideBudget),
           videoMaxOverrideMs: Math.min(remainingMs, Math.max(perSlideBudget, 6500)),
           onAfterFade: () => {
@@ -637,6 +790,7 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
         }
         subParts.push(`${ch.items.length} memories from this visit`);
 
+        const nextItemIsSameChapter = ch.items.length > 1 && itemIdx < ch.items.length - 1;
         presentSlideAndContinue(target, prev, timings, {
           flyMs: enteringChapter ? (isFlight ? timings.flyMs : 1900) : 950,
           showChapterIntro: enteringChapter
@@ -659,6 +813,7 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
             distanceKm: distFromPrev,
             zoomHint: enteringChapter ? (ch.isHomeBase ? 7.8 : 6.6) : 9.0,
           },
+          seamless: !enteringChapter || nextItemIsSameChapter,
           onAfterFade: () => playNextRef.current(1),
         });
         return;
@@ -1090,50 +1245,107 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
           onControlHoverChange?.(false);
         }}
       >
-        {showImg ? (
-          imgSrc ? (
-            <img
-              src={imgSrc}
-              alt={currentPoint.video.name}
-              className="block w-auto h-auto max-w-[82vw] max-h-[78vh] object-contain"
-              style={{
-                transform: phase === "hold" ? kbEnd : kbStart,
-                transition: `transform ${Math.max(4000, holdDurationRef.current)}ms ease-in-out`,
-              }}
-            />
-          ) : (
-            <div className="w-[56vw] h-[44vh] flex flex-col items-center justify-center gap-3 text-zinc-400">
-              <MapPin className="w-8 h-8 text-emerald-400/70" />
-              <div className="text-sm font-medium text-zinc-200">{currentPoint.locationLabel}</div>
-              <div className="text-xs font-mono opacity-75">{currentPoint.video.name}</div>
+        <div className="relative flex items-center justify-center bg-black">
+          {/* Outgoing slide kept visible underneath during seamless crossfade so there are no blank frames */}
+          {outgoingSlide && (
+            <div
+              key={outgoingSlide.key}
+              className="flex items-center justify-center pointer-events-none"
+              aria-hidden="true"
+            >
+              {outgoingSlide.isPhotoItem || outgoingSlide.videoFailed || !outgoingSlide.mediaUrl ? (
+                outgoingSlide.imgSrc ? (
+                  <img
+                    src={outgoingSlide.imgSrc}
+                    alt=""
+                    className="block w-auto h-auto max-w-[82vw] max-h-[78vh] object-contain"
+                  />
+                ) : (
+                  <div className="w-[56vw] h-[44vh] flex flex-col items-center justify-center gap-3 text-zinc-400">
+                    <MapPin className="w-8 h-8 text-emerald-400/70" />
+                    <div className="text-sm font-medium text-zinc-200">{outgoingSlide.point.locationLabel}</div>
+                    <div className="text-xs font-mono opacity-75">{outgoingSlide.point.video.name}</div>
+                  </div>
+                )
+              ) : (
+                <video
+                  src={outgoingSlide.mediaUrl}
+                  muted
+                  playsInline
+                  autoPlay={false}
+                  className="block w-auto h-auto max-w-[82vw] max-h-[78vh] object-contain bg-black"
+                />
+              )}
             </div>
-          )
-        ) : (
-          <video
-            ref={videoElRef}
-            src={mediaUrl}
-            poster={fallbackThumbUrl || undefined}
-            autoPlay={!effectivePaused}
-            muted={muted}
-            playsInline
-            loop={false}
-            onLoadedMetadata={(e) => {
-              const v = e.currentTarget;
-              if (Number.isFinite(v.duration) && v.duration > 12) {
-                try {
-                  v.currentTime = Math.min(v.duration * 0.15, 5);
-                } catch {
-                  // ignore seek error
-                }
-              }
-              if (!effectivePausedRef.current) {
-                void v.play().catch(() => {});
-              }
+          )}
+
+          {/* Active incoming slide */}
+          <div
+            className={
+              outgoingSlide
+                ? "absolute inset-0 flex items-center justify-center bg-black"
+                : "flex items-center justify-center"
+            }
+            style={{
+              opacity: isSeamlessSwap && outgoingSlide ? (incomingReady ? 1 : 0) : 1,
+              transition: isSeamlessSwap ? "opacity 650ms ease-in-out" : undefined,
             }}
-            onError={() => setVideoFailed(true)}
-            className="block w-auto h-auto max-w-[82vw] max-h-[78vh] object-contain bg-black"
-          />
-        )}
+          >
+            {showImg ? (
+              imgSrc ? (
+                <img
+                  key={`img-${currentPoint.video.id}`}
+                  src={imgSrc}
+                  alt={currentPoint.video.name}
+                  onLoad={markIncomingReady}
+                  onError={markIncomingReady}
+                  className="block w-auto h-auto max-w-[82vw] max-h-[78vh] object-contain"
+                  style={{
+                    transform: phase === "hold" ? kbEnd : kbStart,
+                    transition: `transform ${Math.max(4000, holdDurationRef.current)}ms ease-in-out`,
+                  }}
+                />
+              ) : (
+                <div className="w-[56vw] h-[44vh] flex flex-col items-center justify-center gap-3 text-zinc-400">
+                  <MapPin className="w-8 h-8 text-emerald-400/70" />
+                  <div className="text-sm font-medium text-zinc-200">{currentPoint.locationLabel}</div>
+                  <div className="text-xs font-mono opacity-75">{currentPoint.video.name}</div>
+                </div>
+              )
+            ) : (
+              <video
+                key={`vid-${currentPoint.video.id}`}
+                ref={videoElRef}
+                src={mediaUrl}
+                poster={fallbackThumbUrl || undefined}
+                autoPlay={!effectivePaused}
+                muted={muted}
+                playsInline
+                loop={false}
+                onLoadedData={markIncomingReady}
+                onCanPlay={markIncomingReady}
+                onLoadedMetadata={(e) => {
+                  const v = e.currentTarget;
+                  if (Number.isFinite(v.duration) && v.duration > 12) {
+                    try {
+                      v.currentTime = Math.min(v.duration * 0.15, 5);
+                    } catch {
+                      // ignore seek error
+                    }
+                  }
+                  if (!effectivePausedRef.current) {
+                    void v.play().catch(() => {});
+                  }
+                }}
+                onError={() => {
+                  setVideoFailed(true);
+                  markIncomingReady();
+                }}
+                className="block w-auto h-auto max-w-[82vw] max-h-[78vh] object-contain bg-black"
+              />
+            )}
+          </div>
+        </div>
 
         {/* Interactive Discovery Buttons directly on the presented photo/video */}
         <div
@@ -1153,11 +1365,9 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>Return to Show</span>
-                <span className="text-[10.5px] font-mono opacity-90 border-l border-white/25 pl-1.5 tabular-nums">
-                  {exploreStatus.remainingSec}s
-                </span>
               </button>
             ) : (
+              allowHoverPause &&
               hoverPaused &&
               !paused && (
                 <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-950/75 border border-white/15 text-[11px] font-mono text-zinc-200 backdrop-blur-md">
@@ -1281,12 +1491,6 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
               </div>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
-              {exploreStatus?.active && (
-                <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/25 border border-amber-300/35 text-[10.5px] font-mono text-amber-100">
-                  <Compass className="w-3 h-3 text-amber-300" />
-                  <span>{exploreStatus.remainingSec}s left</span>
-                </div>
-              )}
               {!currentPoint.isPhotoItem && (
                 <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/60 border border-white/15 text-[10.5px] font-mono text-sky-200">
                   <Film className="w-3 h-3 text-sky-400" />
@@ -1294,13 +1498,6 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
                 </div>
               )}
             </div>
-          </div>
-          {/* Delicate progress bar */}
-          <div className="mt-2.5 h-[2px] w-full bg-white/15 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-gradient-to-r from-emerald-400 via-sky-400 to-amber-300 transition-[width] duration-150 ease-linear"
-              style={{ width: `${phase === "hold" ? progressPct : phase === "fade" ? 100 : 0}%` }}
-            />
           </div>
         </div>
       </div>

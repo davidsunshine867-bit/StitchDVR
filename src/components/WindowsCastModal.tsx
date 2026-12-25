@@ -21,7 +21,14 @@ import {
   RotateCw,
   Loader2,
   Server,
+  Film,
+  AppWindow,
 } from "lucide-react";
+import {
+  clearSharedCastSession,
+  getSharedCastSession,
+  setSharedCastSession,
+} from "../castSessionState";
 
 export interface CastCapabilities {
   isWindows: boolean;
@@ -30,6 +37,8 @@ export interface CastCapabilities {
   supportsRoku: boolean;
   supportsKodi: boolean;
   supportsChromecastDiscovery: boolean;
+  supportsChromecastDirect?: boolean;
+  supportsLiveMirror?: boolean;
   supportsLanWebPlayer: boolean;
   supportsMultiMonitor: boolean;
   lanIp: string | null;
@@ -60,6 +69,17 @@ export interface CastStreamInfo {
   isPhoto: boolean;
 }
 
+export interface LiveMirrorInfo {
+  active: boolean;
+  token: string;
+  hlsUrl: string;
+  watchUrl: string;
+  captureSource: string;
+  width: number;
+  height: number;
+  message: string;
+}
+
 export interface CastSendResult {
   ok: boolean;
   mode: string;
@@ -88,7 +108,13 @@ interface WindowsCastModalProps {
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   activeDevice: CastDeviceInfo | null;
-  onActiveDeviceChange: (dev: CastDeviceInfo | null, streamUrl?: string) => void;
+  onActiveDeviceChange: (
+    dev: CastDeviceInfo | null,
+    streamUrl?: string,
+    mode?: "mirror" | "media",
+  ) => void;
+  defaultMode?: "mirror" | "media";
+  allowMirrorOnly?: boolean;
 }
 
 async function callTauri<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -121,11 +147,20 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
   onToggleFullscreen,
   activeDevice,
   onActiveDeviceChange,
+  defaultMode = "mirror",
+  allowMirrorOnly = false,
 }) => {
   const [caps, setCaps] = useState<CastCapabilities | null>(null);
   const [devices, setDevices] = useState<CastDeviceInfo[]>([]);
   const [monitors, setMonitors] = useState<CastMonitorInfo[]>([]);
   const [streamInfo, setStreamInfo] = useState<CastStreamInfo | null>(null);
+  const [mirrorInfo, setMirrorInfo] = useState<LiveMirrorInfo | null>(null);
+  const [startingMirrorLink, setStartingMirrorLink] = useState(false);
+
+  const [castMode, setCastMode] = useState<"mirror" | "media">(defaultMode);
+  const [captureSource, setCaptureSource] = useState<"monitor" | "window">("monitor");
+  const [selectedMonitorIndex, setSelectedMonitorIndex] = useState<number>(0);
+
   const [scanning, setScanning] = useState(false);
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string>("");
@@ -151,7 +186,6 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
       const found = await callTauri<CastDeviceInfo[]>("cast_discover_devices");
       setDevices((prev) => {
         const map = new Map<string, CastDeviceInfo>();
-        // Keep manually added Kodi devices that aren't in SSDP/mDNS scan
         for (const d of prev) {
           if (d.protocol === "kodi") map.set(d.id, d);
         }
@@ -182,15 +216,54 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
     }
   }, [mediaPath, mediaTitle]);
 
+  const ensureMirrorLink = useCallback(async (): Promise<LiveMirrorInfo | null> => {
+    setStartingMirrorLink(true);
+    setErrorMsg("");
+    try {
+      const info = await callTauri<LiveMirrorInfo>("cast_start_live_mirror", {
+        captureSource,
+        monitorIndex: captureSource === "monitor" ? selectedMonitorIndex : null,
+      });
+      setMirrorInfo(info);
+      setStatusMsg("Live mirror link is ready for phones, tablets, and smart TV browsers.");
+      return info;
+    } catch (err) {
+      setErrorMsg(String(err || "Could not start live screen mirror."));
+      return null;
+    } finally {
+      setStartingMirrorLink(false);
+    }
+  }, [captureSource, selectedMonitorIndex]);
+
   useEffect(() => {
     if (!isOpen) return;
     setErrorMsg("");
     setStatusMsg("");
+
+    const shared = getSharedCastSession();
+    setCaptureSource(shared.captureSource || "monitor");
+    if (shared.mode === "mirror" || shared.mode === "media") {
+      setCastMode(shared.mode === "media" && !mediaPath ? "mirror" : shared.mode);
+    } else if (allowMirrorOnly && !mediaPath) {
+      setCastMode("mirror");
+    } else {
+      setCastMode(defaultMode);
+    }
+
     void callTauri<CastCapabilities>("cast_get_capabilities")
       .then(setCaps)
       .catch(() => {});
     void callTauri<CastMonitorInfo[]>("cast_list_monitors")
-      .then(setMonitors)
+      .then((list) => {
+        setMonitors(list);
+        const primary = list.find((m) => m.isPrimary);
+        if (primary) setSelectedMonitorIndex(primary.index);
+      })
+      .catch(() => {});
+    void callTauri<LiveMirrorInfo | null>("cast_get_live_mirror_status")
+      .then((info) => {
+        setMirrorInfo(info && info.active ? info : null);
+      })
       .catch(() => {});
     void runScan();
     if (mediaPath) {
@@ -198,17 +271,49 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
     } else {
       setStreamInfo(null);
     }
-  }, [isOpen, mediaPath, runScan, ensureStream]);
+  }, [isOpen, mediaPath, defaultMode, allowMirrorOnly, runScan, ensureStream]);
 
   const handleSendToDevice = async (dev: CastDeviceInfo) => {
-    if (!mediaPath) {
-      setErrorMsg("Play or select a local video or photo before casting.");
-      return;
-    }
     setSendingId(dev.id);
     setErrorMsg("");
     setStatusMsg("");
     try {
+      if (castMode === "mirror") {
+        const res = await callTauri<CastSendResult>("cast_send_live_mirror", {
+          deviceId: dev.id,
+          captureSource,
+          monitorIndex: captureSource === "monitor" ? selectedMonitorIndex : null,
+        });
+        setStatusMsg(res.message);
+        if (res.ok && res.mode === "direct") {
+          setRemotePlaying(true);
+          setMirrorInfo({
+            active: true,
+            token: "live",
+            hlsUrl: res.mediaUrl,
+            watchUrl: res.watchUrl,
+            captureSource,
+            width: 1280,
+            height: 720,
+            message: res.message,
+          });
+          setSharedCastSession({
+            activeDevice: dev,
+            mode: "mirror",
+            streamUrl: res.watchUrl,
+            captureSource,
+          });
+          onActiveDeviceChange(dev, res.watchUrl, "mirror");
+        } else if (!res.ok) {
+          setErrorMsg(res.message);
+        }
+        return;
+      }
+
+      if (!mediaPath) {
+        setErrorMsg("Play or select a local video or photo before casting a single file.");
+        return;
+      }
       const res = await callTauri<CastSendResult>("cast_send_media", {
         deviceId: dev.id,
         filePath: mediaPath,
@@ -218,11 +323,14 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
       setStatusMsg(res.message);
       if (res.mode === "direct" && res.ok) {
         setRemotePlaying(true);
-        onActiveDeviceChange(dev, res.watchUrl);
-      } else if (res.mode === "browser") {
-        onActiveDeviceChange(null, res.watchUrl);
-      }
-      if (!res.ok) {
+        setSharedCastSession({
+          activeDevice: dev,
+          mode: "media",
+          streamUrl: res.watchUrl,
+          captureSource,
+        });
+        onActiveDeviceChange(dev, res.watchUrl, "media");
+      } else if (!res.ok) {
         setErrorMsg(res.message);
       }
     } catch (err) {
@@ -238,6 +346,7 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
   ) => {
     if (!activeDevice) return;
     try {
+      const currentMode = getSharedCastSession().mode;
       await callTauri("cast_control", {
         deviceId: activeDevice.id,
         action,
@@ -247,8 +356,13 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
       if (action === "pause") setRemotePlaying(false);
       if (action === "mute") setRemoteMuted(Boolean(value && value > 0.5));
       if (action === "stop") {
+        if (currentMode === "mirror") {
+          void callTauri("cast_stop_live_mirror").catch(() => {});
+          setMirrorInfo(null);
+        }
+        clearSharedCastSession();
         onActiveDeviceChange(null);
-        setStatusMsg("Stopped playback on TV.");
+        setStatusMsg("Stopped casting.");
       }
     } catch (err) {
       setErrorMsg(String(err || "Remote control command failed."));
@@ -309,11 +423,23 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
     }
   };
 
+  const activeWatchUrl =
+    castMode === "mirror" ? mirrorInfo?.watchUrl || null : streamInfo?.watchUrl || null;
+
   const handleCopyWatchUrl = async () => {
-    const info = streamInfo || (await ensureStream());
-    if (!info) return;
+    let url = activeWatchUrl;
+    if (!url) {
+      if (castMode === "mirror") {
+        const info = await ensureMirrorLink();
+        url = info?.watchUrl || null;
+      } else {
+        const info = await ensureStream();
+        url = info?.watchUrl || null;
+      }
+    }
+    if (!url) return;
     try {
-      await navigator.clipboard.writeText(info.watchUrl);
+      await navigator.clipboard.writeText(url);
       setCopiedUrl(true);
       setTimeout(() => setCopiedUrl(false), 2000);
     } catch {
@@ -322,14 +448,23 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
   };
 
   const handleOpenWatchInBrowser = async () => {
-    const info = streamInfo || (await ensureStream());
-    if (!info) return;
+    let url = activeWatchUrl;
+    if (!url) {
+      if (castMode === "mirror") {
+        const info = await ensureMirrorLink();
+        url = info?.watchUrl || null;
+      } else {
+        const info = await ensureStream();
+        url = info?.watchUrl || null;
+      }
+    }
+    if (!url) return;
     try {
       await callTauri("cast_open_in_browser", {
-        url: info.watchUrl,
+        url,
         preferCastBrowser: true,
       });
-      setStatusMsg("Opened stream in Chrome or Edge. Use Menu then Cast to stream to Chromecast.");
+      setStatusMsg("Opened LAN stream link in your browser.");
     } catch (err) {
       setErrorMsg(String(err || "Could not open browser."));
     }
@@ -338,6 +473,8 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
   if (!isOpen) return null;
 
   const secondaryMonitors = monitors.filter((m) => !m.isPrimary);
+  const sharedSession = getSharedCastSession();
+  const activeModeLabel = sharedSession.mode === "mirror" ? "Live App Mirror" : "File Cast";
 
   return (
     <div
@@ -357,7 +494,11 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
                 Cast & TV Output
               </h3>
               <p className="text-[11px] text-zinc-400 truncate">
-                {mediaPath ? mediaTitle : "No local file selected"}
+                {castMode === "mirror"
+                  ? "Mirror full StitchDVR view (menus, Player, Fullscreen, Map & Discovery Mode)"
+                  : mediaPath
+                    ? mediaTitle
+                    : "No local file selected"}
               </p>
             </div>
           </div>
@@ -367,7 +508,7 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
               onClick={() => void runScan()}
               disabled={scanning}
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-zinc-100 text-xs font-medium cursor-pointer transition-colors"
-              title="Scan local network for TVs, Roku, Chromecast, and DLNA devices"
+              title="Scan local network for Chromecast, DLNA, Roku, and Kodi devices"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${scanning ? "animate-spin text-blue-400" : ""}`} />
               <span>{scanning ? "Scanning..." : "Scan Network"}</span>
@@ -397,7 +538,9 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
                     </div>
                     <div className="text-[11px] font-mono text-emerald-300 flex items-center gap-1.5">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                      <span>Connected ({PROTOCOL_LABEL[activeDevice.protocol] || activeDevice.protocol})</span>
+                      <span>
+                        {activeModeLabel} via {PROTOCOL_LABEL[activeDevice.protocol] || activeDevice.protocol}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -419,28 +562,30 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
                   {remotePlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                   <span>{remotePlaying ? "Pause" : "Play"}</span>
                 </button>
-                {activeDevice.protocol === "dlna" && !isPhoto && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => void handleRemoteControl("seek", Math.max(0, currentTimeSec - 15))}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-xs cursor-pointer"
-                      title="Back 15 seconds"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>-15s</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleRemoteControl("seek", Math.max(0, currentTimeSec + 15))}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-xs cursor-pointer"
-                      title="Forward 15 seconds"
-                    >
-                      <RotateCw className="w-3.5 h-3.5" />
-                      <span>+15s</span>
-                    </button>
-                  </>
-                )}
+                {sharedSession.mode === "media" &&
+                  (activeDevice.protocol === "dlna" || activeDevice.protocol === "chromecast") &&
+                  !isPhoto && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void handleRemoteControl("seek", Math.max(0, currentTimeSec - 15))}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-xs cursor-pointer"
+                        title="Back 15 seconds"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>-15s</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleRemoteControl("seek", Math.max(0, currentTimeSec + 15))}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-xs cursor-pointer"
+                        title="Forward 15 seconds"
+                      >
+                        <RotateCw className="w-3.5 h-3.5" />
+                        <span>+15s</span>
+                      </button>
+                    </>
+                  )}
                 <button
                   type="button"
                   onClick={() => void handleRemoteControl("stop")}
@@ -450,7 +595,9 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
                   <span>Stop</span>
                 </button>
 
-                {(activeDevice.protocol === "dlna" || activeDevice.protocol === "kodi") && (
+                {(activeDevice.protocol === "dlna" ||
+                  activeDevice.protocol === "kodi" ||
+                  activeDevice.protocol === "chromecast") && (
                   <div className="flex items-center gap-2 ml-auto">
                     <button
                       type="button"
@@ -458,7 +605,11 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
                       className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 cursor-pointer"
                       title={remoteMuted ? "Unmute TV" : "Mute TV"}
                     >
-                      {remoteMuted ? <VolumeX className="w-3.5 h-3.5 text-red-300" /> : <Volume2 className="w-3.5 h-3.5" />}
+                      {remoteMuted ? (
+                        <VolumeX className="w-3.5 h-3.5 text-red-300" />
+                      ) : (
+                        <Volume2 className="w-3.5 h-3.5" />
+                      )}
                     </button>
                     <input
                       type="range"
@@ -479,6 +630,112 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
             </div>
           )}
 
+          {/* Cast Mode Switcher */}
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-1 bg-zinc-950 border border-zinc-800 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setCastMode("mirror")}
+                className={`flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-left transition-colors cursor-pointer ${
+                  castMode === "mirror"
+                    ? "bg-blue-600 text-white shadow-sm"
+                    : "text-zinc-300 hover:bg-zinc-800/80"
+                }`}
+              >
+                <AppWindow className="w-4 h-4 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold leading-tight">Cast Entire App</div>
+                  <div
+                    className={`text-[10px] leading-tight mt-0.5 ${
+                      castMode === "mirror" ? "text-blue-100" : "text-zinc-400"
+                    }`}
+                  >
+                    Menus, Player, Fullscreen & Map Discovery
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCastMode("media")}
+                disabled={allowMirrorOnly && !mediaPath}
+                title={
+                  allowMirrorOnly && !mediaPath
+                    ? "Open a video or photo first to cast a single file"
+                    : "Stream only the active local video or photo at original quality"
+                }
+                className={`flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-left transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                  castMode === "media"
+                    ? "bg-blue-600 text-white shadow-sm"
+                    : "text-zinc-300 hover:bg-zinc-800/80"
+                }`}
+              >
+                <Film className="w-4 h-4 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold leading-tight">Cast This File</div>
+                  <div
+                    className={`text-[10px] leading-tight mt-0.5 ${
+                      castMode === "media" ? "text-blue-100" : "text-zinc-400"
+                    }`}
+                  >
+                    {mediaPath ? "Direct original quality video or photo" : "Select a media file first"}
+                  </div>
+                </div>
+              </button>
+            </div>
+
+            {castMode === "mirror" && (
+              <div className="bg-zinc-950/70 border border-zinc-800 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-mono uppercase text-zinc-400 mr-1">Capture:</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCaptureSource("monitor");
+                      setSharedCastSession({ captureSource: "monitor" });
+                    }}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
+                      captureSource === "monitor"
+                        ? "bg-blue-600/30 border border-blue-400/70 text-blue-100"
+                        : "bg-zinc-900 border border-zinc-800 text-zinc-300 hover:bg-zinc-800"
+                    }`}
+                  >
+                    Full Monitor (Follows Fullscreen & Map)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCaptureSource("window");
+                      setSharedCastSession({ captureSource: "window" });
+                    }}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
+                      captureSource === "window"
+                        ? "bg-blue-600/30 border border-blue-400/70 text-blue-100"
+                        : "bg-zinc-900 border border-zinc-800 text-zinc-300 hover:bg-zinc-800"
+                    }`}
+                  >
+                    App Window Area
+                  </button>
+                </div>
+
+                {captureSource === "monitor" && monitors.length > 1 && (
+                  <select
+                    value={selectedMonitorIndex}
+                    onChange={(e) => setSelectedMonitorIndex(Number(e.target.value))}
+                    className="bg-zinc-900 border border-zinc-700 rounded-md px-2 py-1 text-[11px] text-white outline-none"
+                    title="Choose which monitor to cast"
+                  >
+                    {monitors.map((m) => (
+                      <option key={m.index} value={m.index}>
+                        {m.name} ({m.width}x{m.height}){m.isPrimary ? " Primary" : ""}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
+          </div>
+
           {/* Feedback messages */}
           {errorMsg && (
             <div className="bg-red-950/50 border border-red-800/70 rounded-xl px-3.5 py-2.5 text-xs text-red-200">
@@ -496,7 +753,7 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-400 font-semibold flex items-center gap-1.5">
                 <Wifi className="w-3.5 h-3.5 text-blue-400" />
-                <span>Network Devices (DLNA, Roku, Chromecast, Kodi)</span>
+                <span>Network Devices (Chromecast, DLNA, Roku, Kodi)</span>
               </div>
               <button
                 type="button"
@@ -563,12 +820,12 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
                 {scanning ? (
                   <div className="flex items-center justify-center gap-2 text-xs text-zinc-300">
                     <Loader2 className="w-4 h-4 animate-spin text-blue-400" />
-                    <span>Searching your Wi-Fi and Ethernet for TVs and media boxes...</span>
+                    <span>Searching your Wi-Fi and Ethernet for Chromecast, TVs, and media boxes...</span>
                   </div>
                 ) : (
                   <>
                     <div className="text-xs font-medium text-zinc-200">
-                      No DLNA, Roku, or Chromecast devices responded yet
+                      No Chromecast, DLNA, or Roku devices responded yet
                     </div>
                     <div className="text-[11px] text-zinc-400 max-w-md mx-auto leading-relaxed">
                       Make sure your PC and TV are on the same network, or use <strong>Add by IP</strong> for Kodi/DLNA, <strong>Miracast</strong>, or the <strong>LAN Web Stream</strong> below.
@@ -584,6 +841,7 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
                   const badgeCls =
                     PROTOCOL_BADGE_CLASS[dev.protocol] ||
                     "bg-zinc-800 border-zinc-700 text-zinc-200";
+                  const disableCast = isSending || (castMode === "media" && !mediaPath);
                   return (
                     <div
                       key={dev.id}
@@ -616,7 +874,7 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
                       <button
                         type="button"
                         onClick={() => void handleSendToDevice(dev)}
-                        disabled={isSending || !mediaPath}
+                        disabled={disableCast}
                         className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors disabled:opacity-45 ${
                           isConnected
                             ? "bg-emerald-600/90 hover:bg-emerald-500 text-white"
@@ -626,11 +884,15 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
                         }`}
                       >
                         {isSending
-                          ? "Sending..."
+                          ? castMode === "mirror"
+                            ? "Starting..."
+                            : "Sending..."
                           : isConnected
-                            ? "Resend"
-                            : dev.protocol === "chromecast"
-                              ? "Cast via Browser"
+                            ? castMode === "mirror"
+                              ? "Restart Mirror"
+                              : "Resend"
+                            : castMode === "mirror"
+                              ? "Cast App"
                               : "Cast"}
                       </button>
                     </div>
@@ -701,18 +963,22 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-white">
                 <ExternalLink className="w-4 h-4 text-sky-400 shrink-0" />
-                <span>LAN Web Stream (Any Smart TV, Phone, Xbox, Fire TV)</span>
+                <span>
+                  {castMode === "mirror"
+                    ? "Live Mirror Link (Any Smart TV, Phone, Tablet, Browser)"
+                    : "LAN Web Stream (Any Smart TV, Phone, Xbox, Fire TV)"}
+                </span>
               </div>
               {caps?.lanIp && (
                 <span className="text-[10px] font-mono text-zinc-400">{caps.lanIp}</span>
               )}
             </div>
-            {streamInfo ? (
+            {activeWatchUrl ? (
               <div className="flex flex-wrap items-center gap-2">
                 <input
                   type="text"
                   readOnly
-                  value={streamInfo.watchUrl}
+                  value={activeWatchUrl}
                   onFocus={(e) => e.currentTarget.select()}
                   className="flex-1 min-w-[200px] bg-zinc-900 border border-zinc-700 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-sky-200 outline-none"
                 />
@@ -727,11 +993,30 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleOpenWatchInBrowser()}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold cursor-pointer"
-                  title="Open in Chrome or Edge so you can click Cast for Chromecast"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-xs font-medium cursor-pointer"
+                  title="Open this LAN stream link in your browser"
                 >
-                  <Cast className="w-3.5 h-3.5" />
-                  <span>Open in Browser</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Open</span>
+                </button>
+              </div>
+            ) : castMode === "mirror" ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] text-zinc-400">
+                  Start casting to a Chromecast above, or generate a live mirror link for any browser on your Wi-Fi.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void ensureMirrorLink()}
+                  disabled={startingMirrorLink}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-zinc-100 text-xs font-medium cursor-pointer"
+                >
+                  {startingMirrorLink ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400" />
+                  ) : (
+                    <Cast className="w-3.5 h-3.5 text-sky-400" />
+                  )}
+                  <span>{startingMirrorLink ? "Starting..." : "Start Live Link"}</span>
                 </button>
               </div>
             ) : (

@@ -79,6 +79,14 @@ import {
   isAnyLastStateOptionEnabled,
 } from "../lastStateUtils";
 import {
+  FullscreenMouseBufferSettings,
+  DEFAULT_FS_MOUSE_BUFFER_SETTINGS,
+  FS_MOUSE_SETTINGS_EVENT,
+  getFullscreenMouseBufferSettings,
+  saveFullscreenMouseBufferSettings,
+  resetFullscreenMouseBufferSettings,
+} from "../fullscreenMouseSettings";
+import {
   CalculatedGpsSettings,
   DEFAULT_CALCULATED_GPS_SETTINGS,
   CALCULATED_GPS_SETTINGS_EVENT,
@@ -518,6 +526,13 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     tabLabel: "Appearance & Settings",
     title: "Last State & Startup Session Restoration",
     keywords: "last state resume startup reopen reload album auto play pause jump previous location view zoom volume workspace restore clean start",
+  },
+  {
+    id: "ui_fs_mouse_buffer",
+    tabId: "ui",
+    tabLabel: "Appearance & Settings",
+    title: "Full Screen Mouse Move Buffer",
+    keywords: "fullscreen full screen mouse move buffer vibration pixels distance time delay hide unhide cursor controls scrub bar 150 750",
   },
   {
     id: "ui_themes",
@@ -1183,6 +1198,23 @@ export default function SettingsManager({
   const updateLastStateSetting = (partial: Partial<LastStateConfig>) => {
     const updated = saveLastStateConfig({ ...lastStateConfig, ...partial });
     setLastStateConfig(updated);
+  };
+
+  const [fsMouseBuffer, setFsMouseBuffer] = useState<FullscreenMouseBufferSettings>(() =>
+    getFullscreenMouseBufferSettings(),
+  );
+
+  useEffect(() => {
+    const syncFsMouse = () => {
+      setFsMouseBuffer(getFullscreenMouseBufferSettings());
+    };
+    window.addEventListener(FS_MOUSE_SETTINGS_EVENT, syncFsMouse);
+    return () => window.removeEventListener(FS_MOUSE_SETTINGS_EVENT, syncFsMouse);
+  }, []);
+
+  const updateFsMouseBuffer = (partial: Partial<FullscreenMouseBufferSettings>) => {
+    const updated = saveFullscreenMouseBufferSettings(partial);
+    setFsMouseBuffer(updated);
   };
 
   // Core Options
@@ -4168,6 +4200,161 @@ export default function SettingsManager({
                     </div>
                   </div>
                 </label>
+              </div>
+            </div>
+            </SearchableSettingCard>
+
+            {/* FULL SCREEN MOUSE MOVE BUFFER */}
+            <SearchableSettingCard sectionId="ui_fs_mouse_buffer" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_fs_mouse_buffer")} onOpenTab={handleSelectSettingsTab}>
+            <div data-font-group="settings_appearance_cards" className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4 font-group-hover-highlight">
+              <div className="flex justify-between items-start flex-wrap gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
+                    <Sliders className="w-4 h-4 text-emerald-400" />
+                    <span>Full Screen Mouse Move Buffer</span>
+                    <SettingInfoTooltip
+                      title="Full Screen Mouse Move Buffer"
+                      description="Prevents tiny desk vibrations or brief accidental bumps from unhiding or keeping controls and the cursor visible in all full screen modes (video player and World View Memory Map)."
+                    />
+                  </h3>
+                  <p className="text-xs text-zinc-400 mt-1">
+                    Applies to all full screen modes. The pointer must exceed the pixel distance and movement time to reveal hidden controls, and movement within the hide radius is ignored so vibrations do not keep controls visible.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFsMouseBuffer(resetFullscreenMouseBufferSettings())}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium cursor-pointer transition-colors"
+                  title="Reset thresholds back to 150px and 750ms"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset Defaults</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="p-3.5 rounded-xl bg-zinc-950/70 border border-zinc-800 space-y-3">
+                  <div className="text-xs font-semibold text-sky-300 uppercase tracking-wider">
+                    Unhide Controls &amp; Cursor
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs text-zinc-300">
+                      <span>Minimum Distance</span>
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          min={0}
+                          max={1200}
+                          step={10}
+                          value={fsMouseBuffer.unhideDistancePx}
+                          onChange={(e) => updateFsMouseBuffer({ unhideDistancePx: Number(e.target.value) })}
+                          className="w-18 px-2 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-right font-mono text-xs text-zinc-100"
+                        />
+                        <span className="text-[11px] text-zinc-500 font-mono">px</span>
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={600}
+                      step={10}
+                      value={Math.min(600, fsMouseBuffer.unhideDistancePx)}
+                      onChange={(e) => updateFsMouseBuffer({ unhideDistancePx: Number(e.target.value) })}
+                      className="w-full accent-sky-500 cursor-pointer"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs text-zinc-300">
+                      <span>Minimum Movement Time</span>
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          min={0}
+                          max={5000}
+                          step={50}
+                          value={fsMouseBuffer.unhideDurationMs}
+                          onChange={(e) => updateFsMouseBuffer({ unhideDurationMs: Number(e.target.value) })}
+                          className="w-18 px-2 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-right font-mono text-xs text-zinc-100"
+                        />
+                        <span className="text-[11px] text-zinc-500 font-mono">ms</span>
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={3000}
+                      step={50}
+                      value={Math.min(3000, fsMouseBuffer.unhideDurationMs)}
+                      onChange={(e) => updateFsMouseBuffer({ unhideDurationMs: Number(e.target.value) })}
+                      className="w-full accent-sky-500 cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-zinc-950/70 border border-zinc-800 space-y-3">
+                  <div className="text-xs font-semibold text-emerald-300 uppercase tracking-wider">
+                    Hide Controls &amp; Cursor
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs text-zinc-300">
+                      <span>Vibration Buffer Radius</span>
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          min={0}
+                          max={1200}
+                          step={10}
+                          value={fsMouseBuffer.hideDistancePx}
+                          onChange={(e) => updateFsMouseBuffer({ hideDistancePx: Number(e.target.value) })}
+                          className="w-18 px-2 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-right font-mono text-xs text-zinc-100"
+                        />
+                        <span className="text-[11px] text-zinc-500 font-mono">px</span>
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={600}
+                      step={10}
+                      value={Math.min(600, fsMouseBuffer.hideDistancePx)}
+                      onChange={(e) => updateFsMouseBuffer({ hideDistancePx: Number(e.target.value) })}
+                      className="w-full accent-emerald-500 cursor-pointer"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs text-zinc-300">
+                      <span>Hide Delay Time</span>
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          min={0}
+                          max={15000}
+                          step={50}
+                          value={fsMouseBuffer.hideDurationMs}
+                          onChange={(e) => updateFsMouseBuffer({ hideDurationMs: Number(e.target.value) })}
+                          className="w-18 px-2 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-right font-mono text-xs text-zinc-100"
+                        />
+                        <span className="text-[11px] text-zinc-500 font-mono">ms</span>
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={5000}
+                      step={50}
+                      value={Math.min(5000, fsMouseBuffer.hideDurationMs)}
+                      onChange={(e) => updateFsMouseBuffer({ hideDurationMs: Number(e.target.value) })}
+                      className="w-full accent-emerald-500 cursor-pointer"
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="text-[11px] text-zinc-500 font-mono">
+                Defaults: {DEFAULT_FS_MOUSE_BUFFER_SETTINGS.unhideDistancePx} px / {DEFAULT_FS_MOUSE_BUFFER_SETTINGS.unhideDurationMs} ms for both unhide and hide.
               </div>
             </div>
             </SearchableSettingCard>

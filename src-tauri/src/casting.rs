@@ -1,11 +1,12 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
-use std::path::Path;
-use std::process::Command;
+use std::fs::{self, File};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -14,8 +15,43 @@ use tauri::Manager;
 static CAST_HTTP_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
 static CAST_SERVER_PORT: OnceLock<Mutex<Option<u16>>> = OnceLock::new();
 static CAST_ACTIVE_MEDIA: OnceLock<Mutex<Option<ActiveCastMedia>>> = OnceLock::new();
+static CAST_ACTIVE_MIRROR: OnceLock<Mutex<Option<ActiveLiveMirror>>> = OnceLock::new();
+static CAST_V2_SESSION: OnceLock<Mutex<Option<CastV2Handle>>> = OnceLock::new();
 static CAST_DEVICES_CACHE: OnceLock<Mutex<HashMap<String, CastDeviceInfo>>> = OnceLock::new();
 static CAST_TOKEN_SEQ: AtomicU64 = AtomicU64::new(1);
+static CAST_REQ_ID_SEQ: AtomicU64 = AtomicU64::new(1);
+
+const CHROMECAST_DEFAULT_RECEIVER_APP_ID: &str = "CC1AD845";
+const CAST_NS_CONN: &str = "urn:x-cast:com.google.cast.tp.connection";
+const CAST_NS_HEARTBEAT: &str = "urn:x-cast:com.google.cast.tp.heartbeat";
+const CAST_NS_RECEIVER: &str = "urn:x-cast:com.google.cast.receiver";
+const CAST_NS_MEDIA: &str = "urn:x-cast:com.google.cast.media";
+
+struct ActiveLiveMirror {
+  token: String,
+  dir: PathBuf,
+  child: Child,
+  capture_source: String,
+  width: u32,
+  height: u32,
+  watch_url: String,
+  hls_url: String,
+}
+
+struct CastV2Handle {
+  device_id: String,
+  tx: Sender<CastV2Cmd>,
+}
+
+enum CastV2Cmd {
+  Play,
+  Pause,
+  Stop,
+  Seek(f64),
+  Volume(f64),
+  Mute(bool),
+  Disconnect,
+}
 
 #[derive(Debug, Clone)]
 struct ActiveCastMedia {
@@ -36,10 +72,25 @@ pub struct CastCapabilities {
   pub supports_roku: bool,
   pub supports_kodi: bool,
   pub supports_chromecast_discovery: bool,
+  pub supports_chromecast_direct: bool,
+  pub supports_live_mirror: bool,
   pub supports_lan_web_player: bool,
   pub supports_multi_monitor: bool,
   pub lan_ip: Option<String>,
   pub server_port: Option<u16>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveMirrorInfo {
+  pub active: bool,
+  pub token: String,
+  pub hls_url: String,
+  pub watch_url: String,
+  pub capture_source: String,
+  pub width: u32,
+  pub height: u32,
+  pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -111,6 +162,466 @@ fn active_media_slot() -> &'static Mutex<Option<ActiveCastMedia>> {
 
 fn server_port_slot() -> &'static Mutex<Option<u16>> {
   CAST_SERVER_PORT.get_or_init(|| Mutex::new(None))
+}
+
+fn active_mirror_slot() -> &'static Mutex<Option<ActiveLiveMirror>> {
+  CAST_ACTIVE_MIRROR.get_or_init(|| Mutex::new(None))
+}
+
+fn cast_v2_slot() -> &'static Mutex<Option<CastV2Handle>> {
+  CAST_V2_SESSION.get_or_init(|| Mutex::new(None))
+}
+
+fn next_cast_req_id() -> u64 {
+  CAST_REQ_ID_SEQ.fetch_add(1, Ordering::Relaxed)
+}
+
+fn find_ffmpeg_sidecar() -> Option<PathBuf> {
+  crate::find_sidecar_binary(&[
+    "ffmpeg-x86_64-pc-windows-msvc.exe",
+    "ffmpeg.exe",
+    "ffmpeg",
+  ])
+}
+
+// =========================================================================
+// Minimal Pure-Rust CastV2 Wire Codec & Native TLS Session (Chromecast)
+// =========================================================================
+
+struct CastMessage {
+  source_id: String,
+  destination_id: String,
+  namespace: String,
+  payload_utf8: String,
+}
+
+fn pb_write_varint(out: &mut Vec<u8>, mut val: u64) {
+  loop {
+    let mut byte = (val & 0x7F) as u8;
+    val >>= 7;
+    if val != 0 {
+      byte |= 0x80;
+    }
+    out.push(byte);
+    if val == 0 {
+      break;
+    }
+  }
+}
+
+fn pb_write_string(out: &mut Vec<u8>, field_num: u8, s: &str) {
+  let tag = ((field_num as u64) << 3) | 2;
+  pb_write_varint(out, tag);
+  pb_write_varint(out, s.len() as u64);
+  out.extend_from_slice(s.as_bytes());
+}
+
+fn pb_read_varint(buf: &[u8], pos: &mut usize) -> Option<u64> {
+  let mut result: u64 = 0;
+  let mut shift: u32 = 0;
+  loop {
+    if *pos >= buf.len() || shift > 63 {
+      return None;
+    }
+    let b = buf[*pos];
+    *pos += 1;
+    result |= ((b & 0x7F) as u64) << shift;
+    if (b & 0x80) == 0 {
+      return Some(result);
+    }
+    shift += 7;
+  }
+}
+
+fn castv2_encode(msg: &CastMessage) -> Vec<u8> {
+  let mut body = Vec::with_capacity(
+    64 + msg.source_id.len() + msg.destination_id.len() + msg.namespace.len() + msg.payload_utf8.len(),
+  );
+  // field 1: protocol_version = 0 (CASTV2_1_0)
+  pb_write_varint(&mut body, 1 << 3);
+  pb_write_varint(&mut body, 0);
+  pb_write_string(&mut body, 2, &msg.source_id);
+  pb_write_string(&mut body, 3, &msg.destination_id);
+  pb_write_string(&mut body, 4, &msg.namespace);
+  // field 5: payload_type = 0 (STRING)
+  pb_write_varint(&mut body, 5 << 3);
+  pb_write_varint(&mut body, 0);
+  pb_write_string(&mut body, 6, &msg.payload_utf8);
+
+  let mut frame = Vec::with_capacity(4 + body.len());
+  frame.extend_from_slice(&(body.len() as u32).to_be_bytes());
+  frame.extend_from_slice(&body);
+  frame
+}
+
+fn castv2_decode(body: &[u8]) -> Option<CastMessage> {
+  let mut pos = 0usize;
+  let mut source_id = String::new();
+  let mut destination_id = String::new();
+  let mut namespace = String::new();
+  let mut payload_utf8 = String::new();
+
+  while pos < body.len() {
+    let key = pb_read_varint(body, &mut pos)?;
+    let field_num = key >> 3;
+    let wire_type = key & 0x07;
+    match wire_type {
+      0 => {
+        let _ = pb_read_varint(body, &mut pos)?;
+      }
+      2 => {
+        let len = pb_read_varint(body, &mut pos)? as usize;
+        let end = pos.checked_add(len)?;
+        if end > body.len() {
+          return None;
+        }
+        let slice = &body[pos..end];
+        pos = end;
+        match field_num {
+          2 => source_id = String::from_utf8_lossy(slice).to_string(),
+          3 => destination_id = String::from_utf8_lossy(slice).to_string(),
+          4 => namespace = String::from_utf8_lossy(slice).to_string(),
+          6 => payload_utf8 = String::from_utf8_lossy(slice).to_string(),
+          _ => {}
+        }
+      }
+      1 => {
+        pos = pos.checked_add(8)?;
+      }
+      5 => {
+        pos = pos.checked_add(4)?;
+      }
+      _ => return None,
+    }
+  }
+
+  Some(CastMessage {
+    source_id,
+    destination_id,
+    namespace,
+    payload_utf8,
+  })
+}
+
+fn castv2_send_raw<S: Write>(
+  stream: &mut S,
+  source_id: &str,
+  dest_id: &str,
+  namespace: &str,
+  payload: &str,
+) -> Result<(), String> {
+  let msg = CastMessage {
+    source_id: source_id.to_string(),
+    destination_id: dest_id.to_string(),
+    namespace: namespace.to_string(),
+    payload_utf8: payload.to_string(),
+  };
+  let bytes = castv2_encode(&msg);
+  stream
+    .write_all(&bytes)
+    .map_err(|e| format!("CastV2 send failed: {e}"))?;
+  let _ = stream.flush();
+  Ok(())
+}
+
+fn castv2_try_read_msg<S: Read>(stream: &mut S) -> Result<Option<CastMessage>, String> {
+  let mut len_buf = [0u8; 4];
+  match stream.read(&mut len_buf[..1]) {
+    Ok(0) => return Err("Chromecast closed the connection.".to_string()),
+    Ok(_) => {}
+    Err(ref e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::TimedOut => {
+      return Ok(None);
+    }
+    Err(e) => return Err(format!("CastV2 read failed: {e}")),
+  }
+  stream
+    .read_exact(&mut len_buf[1..4])
+    .map_err(|e| format!("CastV2 header read failed: {e}"))?;
+  let msg_len = u32::from_be_bytes(len_buf) as usize;
+  if msg_len == 0 || msg_len > 2 * 1024 * 1024 {
+    return Err("Invalid CastV2 frame length.".to_string());
+  }
+  let mut body = vec![0u8; msg_len];
+  stream
+    .read_exact(&mut body)
+    .map_err(|e| format!("CastV2 body read failed: {e}"))?;
+  Ok(castv2_decode(&body))
+}
+
+fn disconnect_cast_v2_session() {
+  if let Ok(mut slot) = cast_v2_slot().lock() {
+    if let Some(handle) = slot.take() {
+      let _ = handle.tx.send(CastV2Cmd::Disconnect);
+    }
+  }
+}
+
+fn connect_and_load_chromecast(
+  device_id: String,
+  host: String,
+  port: u16,
+  content_url: String,
+  content_type: String,
+  stream_type: String,
+  title: String,
+  start_sec: f64,
+) -> Result<(), String> {
+  disconnect_cast_v2_session();
+
+  let addr_str = format!("{host}:{port}");
+  let sock_addr: SocketAddr = addr_str
+    .parse()
+    .map_err(|_| format!("Invalid Chromecast address: {addr_str}"))?;
+  let tcp = TcpStream::connect_timeout(&sock_addr, Duration::from_millis(4000))
+    .map_err(|e| format!("Could not reach Chromecast at {addr_str}: {e}"))?;
+  let _ = tcp.set_read_timeout(Some(Duration::from_millis(250)));
+  let _ = tcp.set_write_timeout(Some(Duration::from_millis(3000)));
+  let _ = tcp.set_nodelay(true);
+
+  let connector = native_tls::TlsConnector::builder()
+    .danger_accept_invalid_certs(true)
+    .danger_accept_invalid_hostnames(true)
+    .build()
+    .map_err(|e| format!("TLS setup failed for CastV2: {e}"))?;
+
+  let mut stream = connector
+    .connect(&host, tcp)
+    .map_err(|e| format!("TLS handshake with Chromecast failed: {e}"))?;
+
+  let sender_id = "sender-0";
+  let connect_json = r#"{"type":"CONNECT"}"#;
+  castv2_send_raw(&mut stream, sender_id, "receiver-0", CAST_NS_CONN, connect_json)?;
+
+  let launch_payload = serde_json::json!({
+    "type": "LAUNCH",
+    "appId": CHROMECAST_DEFAULT_RECEIVER_APP_ID,
+    "requestId": next_cast_req_id(),
+  })
+  .to_string();
+  castv2_send_raw(&mut stream, sender_id, "receiver-0", CAST_NS_RECEIVER, &launch_payload)?;
+
+  // Wait up to 9 seconds for receiver status with the launched Default Media Receiver transportId
+  let mut transport_id: Option<String> = None;
+  let mut session_id: Option<String> = None;
+  let launch_deadline = Instant::now() + Duration::from_secs(9);
+  while Instant::now() < launch_deadline {
+    if let Some(msg) = castv2_try_read_msg(&mut stream)? {
+      if msg.namespace == CAST_NS_HEARTBEAT && msg.payload_utf8.contains("\"PING\"") {
+        let _ = castv2_send_raw(&mut stream, sender_id, "receiver-0", CAST_NS_HEARTBEAT, r#"{"type":"PONG"}"#);
+      } else if msg.namespace == CAST_NS_RECEIVER {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&msg.payload_utf8) {
+          if let Some(apps) = val.pointer("/status/applications").and_then(|a| a.as_array()) {
+            for app in apps {
+              let app_id = app.get("appId").and_then(|v| v.as_str()).unwrap_or("");
+              if app_id == CHROMECAST_DEFAULT_RECEIVER_APP_ID {
+                transport_id = app.get("transportId").and_then(|v| v.as_str()).map(|s| s.to_string());
+                session_id = app.get("sessionId").and_then(|v| v.as_str()).map(|s| s.to_string());
+              }
+            }
+          }
+          if transport_id.is_some() {
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  let app_transport = transport_id
+    .ok_or_else(|| "Chromecast did not launch the media receiver app in time. Make sure it is awake on the same Wi-Fi.".to_string())?;
+
+  castv2_send_raw(&mut stream, sender_id, &app_transport, CAST_NS_CONN, connect_json)?;
+
+  let mut load_obj = serde_json::json!({
+    "type": "LOAD",
+    "requestId": next_cast_req_id(),
+    "autoplay": true,
+    "media": {
+      "contentId": content_url,
+      "streamType": stream_type,
+      "contentType": content_type,
+      "metadata": {
+        "metadataType": 0,
+        "title": title,
+      }
+    }
+  });
+  if stream_type == "BUFFERED" && start_sec > 1.0 {
+    if let Some(map) = load_obj.as_object_mut() {
+      map.insert("currentTime".to_string(), serde_json::json!(start_sec));
+    }
+  }
+  castv2_send_raw(&mut stream, sender_id, &app_transport, CAST_NS_MEDIA, &load_obj.to_string())?;
+
+  let (tx, rx): (Sender<CastV2Cmd>, Receiver<CastV2Cmd>) = mpsc::channel();
+  if let Ok(mut slot) = cast_v2_slot().lock() {
+    *slot = Some(CastV2Handle {
+      device_id: device_id.clone(),
+      tx,
+    });
+  }
+
+  let worker_device_id = device_id;
+  let worker_session_id = session_id;
+  thread::spawn(move || {
+    let mut media_session_id: Option<u64> = None;
+    let mut last_ping = Instant::now();
+
+    loop {
+      // 1) Process queued control commands
+      while let Ok(cmd) = rx.try_recv() {
+        match cmd {
+          CastV2Cmd::Play => {
+            if let Some(msid) = media_session_id {
+              let p = serde_json::json!({
+                "type": "PLAY",
+                "mediaSessionId": msid,
+                "requestId": next_cast_req_id(),
+              });
+              let _ = castv2_send_raw(&mut stream, sender_id, &app_transport, CAST_NS_MEDIA, &p.to_string());
+            }
+          }
+          CastV2Cmd::Pause => {
+            if let Some(msid) = media_session_id {
+              let p = serde_json::json!({
+                "type": "PAUSE",
+                "mediaSessionId": msid,
+                "requestId": next_cast_req_id(),
+              });
+              let _ = castv2_send_raw(&mut stream, sender_id, &app_transport, CAST_NS_MEDIA, &p.to_string());
+            }
+          }
+          CastV2Cmd::Seek(sec) => {
+            if let Some(msid) = media_session_id {
+              let p = serde_json::json!({
+                "type": "SEEK",
+                "mediaSessionId": msid,
+                "currentTime": sec.max(0.0),
+                "requestId": next_cast_req_id(),
+              });
+              let _ = castv2_send_raw(&mut stream, sender_id, &app_transport, CAST_NS_MEDIA, &p.to_string());
+            }
+          }
+          CastV2Cmd::Volume(pct) => {
+            let level = (pct / 100.0).clamp(0.0, 1.0);
+            let p = serde_json::json!({
+              "type": "SET_VOLUME",
+              "volume": { "level": level },
+              "requestId": next_cast_req_id(),
+            });
+            let _ = castv2_send_raw(&mut stream, sender_id, "receiver-0", CAST_NS_RECEIVER, &p.to_string());
+          }
+          CastV2Cmd::Mute(muted) => {
+            let p = serde_json::json!({
+              "type": "SET_VOLUME",
+              "volume": { "muted": muted },
+              "requestId": next_cast_req_id(),
+            });
+            let _ = castv2_send_raw(&mut stream, sender_id, "receiver-0", CAST_NS_RECEIVER, &p.to_string());
+          }
+          CastV2Cmd::Stop | CastV2Cmd::Disconnect => {
+            if let Some(sid) = worker_session_id.as_deref() {
+              let p = serde_json::json!({
+                "type": "STOP",
+                "sessionId": sid,
+                "requestId": next_cast_req_id(),
+              });
+              let _ = castv2_send_raw(&mut stream, sender_id, "receiver-0", CAST_NS_RECEIVER, &p.to_string());
+            } else if let Some(msid) = media_session_id {
+              let p = serde_json::json!({
+                "type": "STOP",
+                "mediaSessionId": msid,
+                "requestId": next_cast_req_id(),
+              });
+              let _ = castv2_send_raw(&mut stream, sender_id, &app_transport, CAST_NS_MEDIA, &p.to_string());
+            }
+            if let Ok(mut slot) = cast_v2_slot().lock() {
+              if slot.as_ref().map(|h| h.device_id.as_str()) == Some(worker_device_id.as_str()) {
+                *slot = None;
+              }
+            }
+            return;
+          }
+        }
+      }
+
+      // 2) Keepalive heartbeat every 5s
+      if last_ping.elapsed() >= Duration::from_secs(5) {
+        if castv2_send_raw(&mut stream, sender_id, "receiver-0", CAST_NS_HEARTBEAT, r#"{"type":"PING"}"#).is_err() {
+          break;
+        }
+        last_ping = Instant::now();
+      }
+
+      // 3) Read incoming status & reply to PING
+      match castv2_try_read_msg(&mut stream) {
+        Ok(Some(msg)) => {
+          if msg.namespace == CAST_NS_HEARTBEAT && msg.payload_utf8.contains("\"PING\"") {
+            let _ = castv2_send_raw(&mut stream, sender_id, "receiver-0", CAST_NS_HEARTBEAT, r#"{"type":"PONG"}"#);
+          } else if msg.namespace == CAST_NS_MEDIA {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&msg.payload_utf8) {
+              if let Some(id) = val.pointer("/status/0/mediaSessionId").and_then(|v| v.as_u64()) {
+                media_session_id = Some(id);
+              }
+            }
+          }
+        }
+        Ok(None) => {}
+        Err(_) => break,
+      }
+    }
+
+    if let Ok(mut slot) = cast_v2_slot().lock() {
+      if slot.as_ref().map(|h| h.device_id.as_str()) == Some(worker_device_id.as_str()) {
+        *slot = None;
+      }
+    }
+  });
+
+  Ok(())
+}
+
+fn send_cast_v2_cmd(device_id: &str, cmd: CastV2Cmd) -> bool {
+  if let Ok(slot) = cast_v2_slot().lock() {
+    if let Some(handle) = slot.as_ref() {
+      if handle.device_id == device_id {
+        return handle.tx.send(cmd).is_ok();
+      }
+    }
+  }
+  false
+}
+
+fn stop_live_mirror_internal() {
+  if let Ok(mut slot) = active_mirror_slot().lock() {
+    if let Some(mut mirror) = slot.take() {
+      let _ = mirror.child.kill();
+      let _ = mirror.child.wait();
+      let _ = fs::remove_dir_all(&mirror.dir);
+    }
+  }
+}
+
+fn build_mirror_watch_html(hls_url: &str) -> String {
+  let safe_hls = escape_html(hls_url);
+  format!(
+    r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>StitchDVR Live Mirror</title>
+<style>
+  html,body{{margin:0;padding:0;width:100%;height:100%;background:#000;color:#fff;font-family:system-ui,-apple-system,sans-serif;overflow:hidden}}
+  #wrap{{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#000}}
+  video{{max-width:100vw;max-height:100vh;width:100%;height:100%;object-fit:contain;background:#000}}
+</style>
+</head>
+<body>
+<div id="wrap"><video id="v" src="{safe_hls}" autoplay muted playsinline controls></video></div>
+</body>
+</html>"#
+  )
 }
 
 fn generate_token() -> String {
@@ -336,6 +847,96 @@ fn handle_cast_http_request(request: tiny_http::Request) {
       return;
     }
   };
+
+  // Live App Mirror HLS endpoints (/live/live.m3u8, /live/seg_00001.ts, /live/watch)
+  if path_part.starts_with("/live/") {
+    let mirror_meta = active_mirror_slot()
+      .lock()
+      .ok()
+      .and_then(|g| g.as_ref().filter(|m| m.token == token).map(|m| (m.dir.clone(), m.hls_url.clone())));
+    let (dir, hls_url) = match mirror_meta {
+      Some(v) => v,
+      None => {
+        let _ = request.respond(tiny_http::Response::from_string("Live mirror stream stopped").with_status_code(404));
+        return;
+      }
+    };
+
+    if path_part == "/live/watch" {
+      let html = build_mirror_watch_html(&format!("/live/live.m3u8?t={token}"));
+      let mut headers = Vec::new();
+      if let Some(h) = make_header("Content-Type", "text/html; charset=utf-8") {
+        headers.push(h);
+      }
+      if let Some(h) = make_header("Cache-Control", "no-store") {
+        headers.push(h);
+      }
+      if let Some(h) = make_header("Access-Control-Allow-Origin", "*") {
+        headers.push(h);
+      }
+      let _ = hls_url;
+      let len = html.len();
+      let _ = request.respond(tiny_http::Response::new(
+        tiny_http::StatusCode(200),
+        headers,
+        std::io::Cursor::new(html),
+        Some(len),
+        None,
+      ));
+      return;
+    }
+
+    let file_name = path_part.trim_start_matches("/live/");
+    let safe_name = !file_name.is_empty()
+      && file_name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
+      && (file_name == "live.m3u8" || file_name.ends_with(".ts"));
+    if !safe_name {
+      let _ = request.respond(tiny_http::Response::from_string("Forbidden").with_status_code(403));
+      return;
+    }
+
+    let full_path = dir.join(file_name);
+    let file = match File::open(&full_path) {
+      Ok(f) => f,
+      Err(_) => {
+        let _ = request.respond(tiny_http::Response::from_string("Segment not ready").with_status_code(404));
+        return;
+      }
+    };
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0) as usize;
+    let mut headers = Vec::new();
+    let is_m3u8 = file_name.ends_with(".m3u8");
+    let mime = if is_m3u8 { "application/vnd.apple.mpegurl" } else { "video/MP2T" };
+    if let Some(h) = make_header("Content-Type", mime) {
+      headers.push(h);
+    }
+    if let Some(h) = make_header("Access-Control-Allow-Origin", "*") {
+      headers.push(h);
+    }
+    if let Some(h) = make_header("Cache-Control", if is_m3u8 { "no-store" } else { "public, max-age=60" }) {
+      headers.push(h);
+    }
+    if is_head {
+      let _ = request.respond(tiny_http::Response::new(
+        tiny_http::StatusCode(200),
+        headers,
+        std::io::empty(),
+        Some(len),
+        None,
+      ));
+      return;
+    }
+    let _ = request.respond(tiny_http::Response::new(
+      tiny_http::StatusCode(200),
+      headers,
+      file,
+      Some(len),
+      None,
+    ));
+    return;
+  }
 
   let active = match active_media_slot().lock() {
     Ok(guard) => guard.clone(),
@@ -869,7 +1470,7 @@ fn discover_chromecasts_mdns(listen_ms: u64) -> Vec<CastDeviceInfo> {
         manufacturer: "Google".to_string(),
         control_url: None,
         rendering_control_url: None,
-        note: Some("Opens the stream page in Chrome or Edge so you can click Cast with full seek and audio.".to_string()),
+        note: Some("Casts the entire live app view or media files directly to your Chromecast over your local Wi-Fi.".to_string()),
       });
     }
   }
@@ -994,6 +1595,8 @@ pub fn cast_get_capabilities() -> CastCapabilities {
     supports_roku: true,
     supports_kodi: true,
     supports_chromecast_discovery: true,
+    supports_chromecast_direct: true,
+    supports_live_mirror: find_ffmpeg_sidecar().is_some(),
     supports_lan_web_player: true,
     supports_multi_monitor: true,
     lan_ip: detect_lan_ip(),
@@ -1299,14 +1902,22 @@ pub async fn cast_send_media(
       })
     }
     "chromecast" => {
-      open_url_in_browser(&watch_url, true)?;
+      stop_live_mirror_internal();
+      let start = start_sec.unwrap_or(0.0);
+      connect_and_load_chromecast(
+        dev.id.clone(),
+        dev.host.clone(),
+        dev.port,
+        media_url.clone(),
+        mime.clone(),
+        "BUFFERED".to_string(),
+        media_title.clone(),
+        start,
+      )?;
       Ok(CastSendResult {
         ok: true,
-        mode: "browser".to_string(),
-        message: format!(
-          "Opened the stream page in Chrome or Edge. Click Menu then Cast and choose {}.",
-          dev.name
-        ),
+        mode: "direct".to_string(),
+        message: format!("Now playing directly on {}.", dev.name),
         watch_url,
         media_url,
       })
@@ -1441,6 +2052,31 @@ pub async fn cast_control(
         .send_string(&payload.to_string());
       Ok(())
     }
+    "chromecast" => {
+      match action.as_str() {
+        "play" => {
+          let _ = send_cast_v2_cmd(&dev.id, CastV2Cmd::Play);
+        }
+        "pause" => {
+          let _ = send_cast_v2_cmd(&dev.id, CastV2Cmd::Pause);
+        }
+        "stop" => {
+          let _ = send_cast_v2_cmd(&dev.id, CastV2Cmd::Stop);
+          stop_live_mirror_internal();
+        }
+        "seek" => {
+          let _ = send_cast_v2_cmd(&dev.id, CastV2Cmd::Seek(value.unwrap_or(0.0)));
+        }
+        "volume" => {
+          let _ = send_cast_v2_cmd(&dev.id, CastV2Cmd::Volume(value.unwrap_or(50.0)));
+        }
+        "mute" => {
+          let _ = send_cast_v2_cmd(&dev.id, CastV2Cmd::Mute(value.unwrap_or(0.0) > 0.5));
+        }
+        _ => {}
+      }
+      Ok(())
+    }
     _ => Ok(()),
   })
   .await
@@ -1544,4 +2180,358 @@ pub fn cast_open_in_browser(url: String, prefer_cast_browser: bool) -> Result<()
     return Err("Invalid stream URL.".to_string());
   }
   open_url_in_browser(trimmed, prefer_cast_browser)
+}
+
+fn resolve_capture_rect(
+  app: &tauri::AppHandle,
+  capture_source: &str,
+  monitor_index: Option<usize>,
+) -> Result<(i32, i32, u32, u32), String> {
+  let monitors = app
+    .available_monitors()
+    .map_err(|e| format!("Failed to read displays: {e}"))?;
+
+  if capture_source == "window" {
+    if let Some(win) = app.get_webview_window("main") {
+      if let (Ok(pos), Ok(size)) = (win.outer_position(), win.outer_size()) {
+        let w = size.width.max(320) & !1;
+        let h = size.height.max(240) & !1;
+        return Ok((pos.x, pos.y, w, h));
+      }
+    }
+  }
+
+  if let Some(idx) = monitor_index {
+    if let Some(mon) = monitors.get(idx) {
+      let p = mon.position();
+      let s = mon.size();
+      return Ok((p.x, p.y, s.width.max(320) & !1, s.height.max(240) & !1));
+    }
+  }
+
+  // Default: capture the monitor currently containing the main StitchDVR window
+  if let Some(win) = app.get_webview_window("main") {
+    if let Ok(Some(mon)) = win.current_monitor() {
+      let p = mon.position();
+      let s = mon.size();
+      return Ok((p.x, p.y, s.width.max(320) & !1, s.height.max(240) & !1));
+    }
+  }
+
+  if let Some(mon) = monitors.first() {
+    let p = mon.position();
+    let s = mon.size();
+    return Ok((p.x, p.y, s.width.max(320) & !1, s.height.max(240) & !1));
+  }
+
+  Err("Could not determine screen capture bounds.".to_string())
+}
+
+#[tauri::command]
+pub async fn cast_start_live_mirror(
+  app: tauri::AppHandle,
+  capture_source: Option<String>,
+  monitor_index: Option<usize>,
+) -> Result<LiveMirrorInfo, String> {
+  let source = capture_source.unwrap_or_else(|| "monitor".to_string());
+  let (x, y, width, height) = resolve_capture_rect(&app, &source, monitor_index)?;
+  let port = ensure_cast_server()?;
+  let lan_ip = detect_lan_ip().unwrap_or_else(|| "127.0.0.1".to_string());
+
+  tauri::async_runtime::spawn_blocking(move || {
+    stop_live_mirror_internal();
+
+    let ffmpeg = find_ffmpeg_sidecar().ok_or_else(|| {
+      "FFmpeg sidecar was not found. Make sure FFmpeg is bundled with the Windows app to mirror the live screen.".to_string()
+    })?;
+
+    let token = generate_token();
+    let dir = std::env::temp_dir().join(format!("stitchdvr-live-cast-{token}"));
+    fs::create_dir_all(&dir).map_err(|e| format!("Could not create temp mirror folder: {e}"))?;
+    let playlist_path = dir.join("live.m3u8");
+    let seg_pattern = dir.join("seg_%05d.ts");
+
+    let mut cmd = Command::new(&ffmpeg);
+    cmd.arg("-hide_banner").arg("-loglevel").arg("error");
+
+    #[cfg(target_os = "windows")]
+    {
+      use std::os::windows::process::CommandExt;
+      cmd.creation_flags(0x0800_0000);
+      cmd
+        .arg("-f")
+        .arg("gdigrab")
+        .arg("-framerate")
+        .arg("24")
+        .arg("-draw_mouse")
+        .arg("1")
+        .arg("-offset_x")
+        .arg(x.to_string())
+        .arg("-offset_y")
+        .arg(y.to_string())
+        .arg("-video_size")
+        .arg(format!("{width}x{height}"))
+        .arg("-i")
+        .arg("desktop");
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+      let _ = (x, y, width, height);
+      return Err("Live screen mirroring to Chromecast is supported on the Windows desktop app.".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+      cmd
+        .arg("-vf")
+        .arg("scale=min(1280\\,iw):-2,format=yuv420p")
+        .arg("-c:v")
+        .arg("libx264")
+        .arg("-preset")
+        .arg("ultrafast")
+        .arg("-tune")
+        .arg("zerolatency")
+        .arg("-profile:v")
+        .arg("main")
+        .arg("-level")
+        .arg("4.0")
+        .arg("-g")
+        .arg("24")
+        .arg("-keyint_min")
+        .arg("24")
+        .arg("-sc_threshold")
+        .arg("0")
+        .arg("-b:v")
+        .arg("3000k")
+        .arg("-maxrate")
+        .arg("4000k")
+        .arg("-bufsize")
+        .arg("6000k")
+        .arg("-f")
+        .arg("hls")
+        .arg("-hls_time")
+        .arg("1")
+        .arg("-hls_list_size")
+        .arg("6")
+        .arg("-hls_flags")
+        .arg("delete_segments+independent_segments+omit_endlist")
+        .arg("-hls_segment_filename")
+        .arg(&seg_pattern)
+        .arg(&playlist_path)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+
+      let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to start FFmpeg screen mirror: {e}"))?;
+
+      // Wait briefly until first HLS segment is written so Chromecast starts instantly without 404
+      let ready_deadline = Instant::now() + Duration::from_secs(8);
+      let mut ready = false;
+      while Instant::now() < ready_deadline {
+        if let Ok(Some(status)) = child.try_wait() {
+          let mut err_text = String::new();
+          if let Some(mut se) = child.stderr.take() {
+            let _ = se.read_to_string(&mut err_text);
+          }
+          let _ = fs::remove_dir_all(&dir);
+          return Err(format!(
+            "Screen mirror encoder exited early ({status}). {}",
+            err_text.trim()
+          ));
+        }
+        if let Ok(content) = fs::read_to_string(&playlist_path) {
+          if content.contains(".ts") {
+            ready = true;
+            break;
+          }
+        }
+        thread::sleep(Duration::from_millis(180));
+      }
+
+      if !ready {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = fs::remove_dir_all(&dir);
+        return Err("Timed out waiting for live screen mirror stream to initialize.".to_string());
+      }
+
+      let hls_url = format!("http://{lan_ip}:{port}/live/live.m3u8?t={token}");
+      let watch_url = format!("http://{lan_ip}:{port}/live/watch?t={token}");
+
+      if let Ok(mut slot) = active_mirror_slot().lock() {
+        *slot = Some(ActiveLiveMirror {
+          token: token.clone(),
+          dir,
+          child,
+          capture_source: source.clone(),
+          width,
+          height,
+          watch_url: watch_url.clone(),
+          hls_url: hls_url.clone(),
+        });
+      }
+
+      Ok(LiveMirrorInfo {
+        active: true,
+        token,
+        hls_url,
+        watch_url,
+        capture_source: source,
+        width,
+        height,
+        message: "Live screen mirror is running.".to_string(),
+      })
+    }
+  })
+  .await
+  .map_err(|e| format!("Live mirror task failed: {e}"))?
+}
+
+#[tauri::command]
+pub fn cast_stop_live_mirror() -> Result<(), String> {
+  disconnect_cast_v2_session();
+  stop_live_mirror_internal();
+  Ok(())
+}
+
+#[tauri::command]
+pub fn cast_get_live_mirror_status() -> Option<LiveMirrorInfo> {
+  let guard = active_mirror_slot().lock().ok()?;
+  let m = guard.as_ref()?;
+  Some(LiveMirrorInfo {
+    active: true,
+    token: m.token.clone(),
+    hls_url: m.hls_url.clone(),
+    watch_url: m.watch_url.clone(),
+    capture_source: m.capture_source.clone(),
+    width: m.width,
+    height: m.height,
+    message: "Live screen mirror is active.".to_string(),
+  })
+}
+
+#[tauri::command]
+pub async fn cast_send_live_mirror(
+  app: tauri::AppHandle,
+  device_id: String,
+  capture_source: Option<String>,
+  monitor_index: Option<usize>,
+) -> Result<CastSendResult, String> {
+  let dev = device_cache()
+    .lock()
+    .ok()
+    .and_then(|m| m.get(&device_id).cloned())
+    .ok_or_else(|| "Selected device was not found. Click Scan Network and try again.".to_string())?;
+
+  let mirror = cast_start_live_mirror(app, capture_source, monitor_index).await?;
+  let hls_url = mirror.hls_url.clone();
+  let watch_url = mirror.watch_url.clone();
+
+  tauri::async_runtime::spawn_blocking(move || match dev.protocol.as_str() {
+    "chromecast" => {
+      connect_and_load_chromecast(
+        dev.id.clone(),
+        dev.host.clone(),
+        dev.port,
+        hls_url.clone(),
+        "application/vnd.apple.mpegurl".to_string(),
+        "LIVE".to_string(),
+        "StitchDVR Live App".to_string(),
+        0.0,
+      )?;
+      Ok(CastSendResult {
+        ok: true,
+        mode: "direct".to_string(),
+        message: format!(
+          "Mirroring the entire StitchDVR app directly to {}. Switch to Full Screen Player or Map Discovery Mode anytime.",
+          dev.name
+        ),
+        watch_url,
+        media_url: hls_url,
+      })
+    }
+    "dlna" => {
+      let ctrl = dev
+        .control_url
+        .as_deref()
+        .ok_or_else(|| "This DLNA device does not advertise an AVTransport control URL.".to_string())?;
+      let didl = format!(
+        r#"<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="-1" restricted="1"><dc:title>StitchDVR Live App</dc:title><upnp:class>object.item.videoItem.videoBroadcast</upnp:class><res protocolInfo="http-get:*:application/vnd.apple.mpegurl:*">{}</res></item></DIDL-Lite>"#,
+        escape_xml(&hls_url)
+      );
+      let set_args = format!(
+        "<InstanceID>0</InstanceID><CurrentURI>{}</CurrentURI><CurrentURIMetaData>{}</CurrentURIMetaData>",
+        escape_xml(&hls_url),
+        escape_xml(&didl)
+      );
+      soap_request(ctrl, "urn:schemas-upnp-org:service:AVTransport:1", "SetAVTransportURI", &set_args)?;
+      let _ = soap_request(
+        ctrl,
+        "urn:schemas-upnp-org:service:AVTransport:1",
+        "Play",
+        "<InstanceID>0</InstanceID><Speed>1</Speed>",
+      );
+      Ok(CastSendResult {
+        ok: true,
+        mode: "direct".to_string(),
+        message: format!("Mirroring live StitchDVR app to {}.", dev.name),
+        watch_url,
+        media_url: hls_url,
+      })
+    }
+    "kodi" => {
+      let rpc_url = dev.control_url.as_deref().unwrap_or("").to_string();
+      let payload = serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": "Player.Open",
+        "params": { "item": { "file": hls_url } },
+        "id": 1
+      })
+      .to_string();
+      http_agent()
+        .post(&rpc_url)
+        .set("Content-Type", "application/json")
+        .send_string(&payload)
+        .map_err(|e| format!("Kodi live mirror playback failed: {e}"))?;
+      Ok(CastSendResult {
+        ok: true,
+        mode: "direct".to_string(),
+        message: format!("Mirroring live StitchDVR app to Kodi ({}).", dev.name),
+        watch_url,
+        media_url: hls_url,
+      })
+    }
+    "roku" => {
+      let base = format!("http://{}:{}", dev.host, dev.port);
+      let url = format!(
+        "{base}/input/15985?t=v&u={}&videoName={}&videoFormat=hls",
+        percent_encode(&hls_url),
+        percent_encode("StitchDVR Live App")
+      );
+      match http_agent().post(&url).call() {
+        Ok(_) => Ok(CastSendResult {
+          ok: true,
+          mode: "direct".to_string(),
+          message: format!("Mirroring live StitchDVR app to {} (Roku Media Assistant).", dev.name),
+          watch_url,
+          media_url: hls_url,
+        }),
+        Err(_) => Ok(CastSendResult {
+          ok: false,
+          mode: "message".to_string(),
+          message: format!(
+            "Install Media Assistant on {} for direct HLS launch, or open the Live Mirror URL below on your TV.",
+            dev.name
+          ),
+          watch_url,
+          media_url: hls_url,
+        }),
+      }
+    }
+    _ => Err("Unsupported cast protocol.".to_string()),
+  })
+  .await
+  .map_err(|e| format!("Live mirror cast error: {e}"))?
 }

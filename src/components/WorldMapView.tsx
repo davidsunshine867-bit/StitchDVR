@@ -43,6 +43,7 @@ import {
   History,
   Square,
   Home,
+  Cast,
 } from "lucide-react";
 import { Album, MapAlbumFilterState, VideoFile, isYouTubeAlbum } from "../types";
 import {
@@ -103,6 +104,15 @@ import {
   searchOfflineCities,
 } from "../map/offlineMapData";
 import { FilterSelectionItem, FilterSelectionModal } from "./FilterSelectionModal";
+import { WindowsCastModal, CastDeviceInfo } from "./WindowsCastModal";
+import {
+  CAST_SESSION_EVENT,
+  clearSharedCastSession,
+  getSharedCastSession,
+  setSharedCastSession,
+} from "../castSessionState";
+import { isTauriDesktop } from "../platformFs";
+import { showAppToast } from "../toastUtils";
 import OfflineVectorMapCanvas, {
   OfflineMapBounds,
   OfflineMapCameraSnapshot,
@@ -133,6 +143,12 @@ import {
   MemoryShowHistoryPanel,
 } from "./MemoryShowHistoryPanel";
 import { useContextMenu } from "../context/ContextMenuContext";
+import {
+  FS_MOUSE_SETTINGS_EVENT,
+  FullscreenMouseBufferSettings,
+  FullscreenMouseBufferTracker,
+  getFullscreenMouseBufferSettings,
+} from "../fullscreenMouseSettings";
 
 const WorldGlobe3DCanvas = React.lazy(() => import("./WorldGlobe3DCanvas"));
 
@@ -625,6 +641,30 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     point: PlottedMediaPoint;
     offsetSec: number;
   } | null>(null);
+  const [showCastModal, setShowCastModal] = useState(false);
+  const [activeCastDevice, setActiveCastDevice] = useState<CastDeviceInfo | null>(
+    () => getSharedCastSession().activeDevice as CastDeviceInfo | null,
+  );
+
+  useEffect(() => {
+    const syncCastSession = () => {
+      setActiveCastDevice(getSharedCastSession().activeDevice as CastDeviceInfo | null);
+    };
+    window.addEventListener(CAST_SESSION_EVENT, syncCastSession);
+    return () => window.removeEventListener(CAST_SESSION_EVENT, syncCastSession);
+  }, []);
+
+  const handleOpenCastModal = useCallback(() => {
+    if (isTauriDesktop()) {
+      setShowCastModal(true);
+    } else {
+      showAppToast({
+        message: "Direct Chromecast and full app casting are available in the StitchDVR Windows desktop app.",
+        variant: "info",
+        durationMs: 3800,
+      });
+    }
+  }, []);
 
   // v1.1.4: Pin Display Mode (Pins vs Thumbnails), Animate Shuffling, 3D Globe, Hover Preview, Full Screen & Screensaver
   const [pinDisplayMode, setPinDisplayMode] = useState<"pins" | "thumbnails">(() => {
@@ -683,7 +723,23 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const hoverPauseTimerRef = useRef<number | null>(null);
   const screensaverControlHoverRef = useRef(false);
   screensaverControlHoverRef.current = screensaverControlHover;
+  const fsHudVisibleRef = useRef(true);
+  fsHudVisibleRef.current = fsHudVisible;
+  const fsMouseSettingsRef = useRef<FullscreenMouseBufferSettings>(
+    getFullscreenMouseBufferSettings(),
+  );
+  const fsMouseTrackerRef = useRef<FullscreenMouseBufferTracker>(
+    new FullscreenMouseBufferTracker(),
+  );
   const { openModalForTarget } = useContextMenu();
+
+  useEffect(() => {
+    const syncFsMouse = () => {
+      fsMouseSettingsRef.current = getFullscreenMouseBufferSettings();
+    };
+    window.addEventListener(FS_MOUSE_SETTINGS_EVENT, syncFsMouse);
+    return () => window.removeEventListener(FS_MOUSE_SETTINGS_EVENT, syncFsMouse);
+  }, []);
 
   // Keep savedMapSession synchronized continuously for instant tab restore
   useEffect(() => {
@@ -840,57 +896,83 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     }
   }, []);
 
-  const bumpFsHud = useCallback(() => {
-    setFsHudVisible(true);
-    setScreensaverHoverPaused(true);
+  const scheduleFsHudHide = useCallback(() => {
+    const hideDelayMs = Math.max(250, fsMouseSettingsRef.current.hideDurationMs);
     if (fsHudTimerRef.current !== null) window.clearTimeout(fsHudTimerRef.current);
     fsHudTimerRef.current = window.setTimeout(() => {
       if (!screensaverControlHoverRef.current) {
         setFsHudVisible(false);
+        fsMouseTrackerRef.current.reset();
       }
-    }, 3500);
+    }, hideDelayMs);
     if (hoverPauseTimerRef.current !== null) window.clearTimeout(hoverPauseTimerRef.current);
     hoverPauseTimerRef.current = window.setTimeout(() => {
       if (!screensaverControlHoverRef.current) {
         setScreensaverHoverPaused(false);
       }
-    }, 3500);
+    }, hideDelayMs);
   }, []);
 
+  const bumpFsHud = useCallback(
+    (e?: React.MouseEvent<HTMLDivElement>) => {
+      // Auto-pause on mouse move and buffered HUD hiding apply strictly in full screen mode
+      if (!isFullscreen) {
+        return;
+      }
+      if (e && typeof e.clientX === "number" && typeof e.clientY === "number") {
+        const action = fsMouseTrackerRef.current.onPointerMove(
+          e.clientX,
+          e.clientY,
+          fsHudVisibleRef.current,
+          fsMouseSettingsRef.current,
+        );
+        if (action === "ignore") {
+          return;
+        }
+      }
+      setFsHudVisible(true);
+      setScreensaverHoverPaused(true);
+      scheduleFsHudHide();
+    },
+    [isFullscreen, scheduleFsHudHide],
+  );
+
   useEffect(() => {
+    fsMouseTrackerRef.current.reset();
     if (!isFullscreen) {
       setFsHudVisible(true);
+      setScreensaverHoverPaused(false);
       if (fsHudTimerRef.current !== null) {
         window.clearTimeout(fsHudTimerRef.current);
         fsHudTimerRef.current = null;
       }
+      if (hoverPauseTimerRef.current !== null) {
+        window.clearTimeout(hoverPauseTimerRef.current);
+        hoverPauseTimerRef.current = null;
+      }
       return;
     }
     setFsHudVisible(true);
-    if (fsHudTimerRef.current !== null) window.clearTimeout(fsHudTimerRef.current);
-    fsHudTimerRef.current = window.setTimeout(() => {
-      if (!screensaverControlHoverRef.current) {
-        setFsHudVisible(false);
-      }
-    }, 3500);
+    scheduleFsHudHide();
     return () => {
       if (fsHudTimerRef.current !== null) window.clearTimeout(fsHudTimerRef.current);
       if (hoverPauseTimerRef.current !== null) window.clearTimeout(hoverPauseTimerRef.current);
     };
-  }, [isFullscreen]);
+  }, [isFullscreen, scheduleFsHudHide]);
 
   useEffect(() => {
-    if (!screensaverActive || screensaverControlHover) return;
+    if (!screensaverActive || !isFullscreen || screensaverControlHover) return;
+    const hideDelayMs = Math.max(250, fsMouseSettingsRef.current.hideDurationMs);
     if (hoverPauseTimerRef.current !== null) window.clearTimeout(hoverPauseTimerRef.current);
     hoverPauseTimerRef.current = window.setTimeout(() => {
       if (!screensaverControlHoverRef.current) {
         setScreensaverHoverPaused(false);
       }
-    }, 3500);
+    }, hideDelayMs);
     return () => {
       if (hoverPauseTimerRef.current !== null) window.clearTimeout(hoverPauseTimerRef.current);
     };
-  }, [screensaverActive, screensaverControlHover]);
+  }, [screensaverActive, isFullscreen, screensaverControlHover]);
 
   const handleStartSidebarResize = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1706,10 +1788,14 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   return (
     <div
       ref={mapRootRef}
-      onMouseMove={isFullscreen || screensaverActive ? bumpFsHud : undefined}
+      onMouseMove={isFullscreen ? bumpFsHud : undefined}
       className={
         isFullscreen
-          ? "fixed inset-0 z-[220] flex flex-col w-screen h-screen bg-zinc-950 overflow-hidden"
+          ? `fixed inset-0 z-[220] flex flex-col w-screen h-screen bg-zinc-950 overflow-hidden ${
+              !fsHudVisible && !historyPanelOpen && !screensaverControlHover
+                ? "cursor-none [&_*]:cursor-none"
+                : ""
+            }`
           : "flex flex-col flex-1 h-full min-h-0 w-full bg-zinc-950 overflow-hidden"
       }
     >
@@ -2020,6 +2106,27 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           >
             <Maximize2 className="w-3.5 h-3.5 text-sky-300" />
             <span className="hidden md:inline">Full Screen</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleOpenCastModal}
+            className={`relative flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors ${
+              activeCastDevice
+                ? "bg-blue-600/85 border-blue-400 text-white shadow-[0_0_12px_rgba(59,130,246,0.45)]"
+                : "bg-zinc-800 hover:bg-zinc-700 border-transparent text-zinc-200"
+            }`}
+            title={
+              activeCastDevice
+                ? `Casting to ${activeCastDevice.name} (Click to control)`
+                : "Cast entire app, Map, or Discovery Mode to Chromecast, DLNA, Roku, or Kodi"
+            }
+          >
+            <Cast className={`w-3.5 h-3.5 ${activeCastDevice ? "text-white" : "text-blue-400"}`} />
+            <span className="hidden md:inline">{activeCastDevice ? "Casting" : "Cast"}</span>
+            {activeCastDevice && (
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            )}
           </button>
 
           {screensaverActive ? (
@@ -3121,8 +3228,13 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           <MapScreensaverOverlay
             active={screensaverActive}
             paused={screensaverPaused}
-            hoverPaused={screensaverHoverPaused && !historyPanelOpen}
-            showOverlayControls={fsHudVisible || screensaverHoverPaused || screensaverControlHover}
+            hoverPaused={isFullscreen && screensaverHoverPaused && !historyPanelOpen}
+            allowHoverPause={isFullscreen}
+            showOverlayControls={
+              isFullscreen
+                ? fsHudVisible || screensaverHoverPaused || screensaverControlHover
+                : false
+            }
             muted={screensaverMuted}
             pace={screensaverPace}
             points={useViewportForShow ? listPoints : filteredPoints}
@@ -3281,7 +3393,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   <span className="inline-flex items-center gap-1 text-[10.5px] font-mono text-amber-200 border-l border-white/15 pl-2 tabular-nums">
                     <Compass className="w-3 h-3 text-amber-300 shrink-0" />
                     <span>
-                      Exploring {exploreStatus.label.split(",")[0]} · {exploreStatus.remainingSec}s
+                      Exploring {exploreStatus.label.split(",")[0]}
                     </span>
                   </span>
                 )}
@@ -3428,6 +3540,27 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
                 <button
                   type="button"
+                  onClick={handleOpenCastModal}
+                  className={`relative inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border cursor-pointer transition-colors ${
+                    activeCastDevice
+                      ? "bg-blue-600/85 border-blue-400 text-white shadow-[0_0_12px_rgba(59,130,246,0.45)]"
+                      : "bg-zinc-800 hover:bg-zinc-700 border-transparent text-zinc-100"
+                  }`}
+                  title={
+                    activeCastDevice
+                      ? `Casting to ${activeCastDevice.name} (Click to control)`
+                      : "Cast entire app, Map, or Discovery Mode to Chromecast or TV"
+                  }
+                >
+                  <Cast className={`w-3.5 h-3.5 ${activeCastDevice ? "text-white" : "text-blue-400"}`} />
+                  <span>{activeCastDevice ? "Casting" : "Cast"}</span>
+                  {activeCastDevice && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
                   onClick={exitFullscreen}
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 cursor-pointer"
                   title="Exit Full Screen (keeps Memory Show playing)"
@@ -3526,6 +3659,38 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         searchPlaceholder="Filter cities..."
         emptyText="No cities match."
       />
+
+      {isTauriDesktop() && (
+        <WindowsCastModal
+          isOpen={showCastModal}
+          onClose={() => setShowCastModal(false)}
+          mediaPath={
+            ((popupTarget?.point.video.file as unknown as { nativePath?: string; path?: string })?.nativePath) ||
+            ((popupTarget?.point.video.file as unknown as { path?: string })?.path) ||
+            null
+          }
+          mediaTitle={popupTarget?.point.video.name || "StitchDVR World Map"}
+          isPhoto={Boolean(popupTarget?.point.isPhotoItem)}
+          currentTimeSec={popupTarget?.offsetSec || 0}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={() => (isFullscreen ? exitFullscreen() : enterFullscreen(false))}
+          activeDevice={activeCastDevice}
+          onActiveDeviceChange={(dev, streamUrl, mode) => {
+            setActiveCastDevice(dev);
+            if (dev) {
+              setSharedCastSession({
+                activeDevice: dev,
+                mode: mode || getSharedCastSession().mode || "mirror",
+                streamUrl: streamUrl || getSharedCastSession().streamUrl,
+              });
+            } else {
+              clearSharedCastSession();
+            }
+          }}
+          defaultMode="mirror"
+          allowMirrorOnly={true}
+        />
+      )}
     </div>
   );
 };
