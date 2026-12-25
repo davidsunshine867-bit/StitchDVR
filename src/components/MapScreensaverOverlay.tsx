@@ -70,6 +70,7 @@ interface MapScreensaverOverlayProps {
   ) => void;
   onPhaseChange?: (phase: ScreensaverPhase, point: PlottedMediaPoint | null) => void;
   onCounterChange?: (index: number, total: number, cycle: number) => void;
+  onMemoryShown?: (point: PlottedMediaPoint) => void;
 }
 
 /**
@@ -90,6 +91,7 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
   onFocusMemory,
   onPhaseChange,
   onCounterChange,
+  onMemoryShown,
 }) => {
   const [currentPoint, setCurrentPoint] = useState<PlottedMediaPoint | null>(null);
   const [phase, setPhase] = useState<ScreensaverPhase>("idle");
@@ -235,6 +237,7 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
       setPhase("fly");
       onPhaseChange?.("fly", target);
       onCounterChange?.(nextIdx + 1, deckRef.current.length, cycleRef.current);
+      onMemoryShown?.(target);
 
       // Prepare media URL smoothly during the map fly animation
       const cachedThumb = thumbnailCache.get(target.video.id) || "";
@@ -292,6 +295,7 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
       onFocusMemory,
       onPhaseChange,
       onCounterChange,
+      onMemoryShown,
       schedulePhase,
       startProgressLoop,
     ],

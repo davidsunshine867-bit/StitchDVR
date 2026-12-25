@@ -40,6 +40,8 @@ import {
   VolumeX,
   Minimize2,
   Box,
+  History,
+  Square,
 } from "lucide-react";
 import { Album, MapAlbumFilterState, VideoFile, isYouTubeAlbum } from "../types";
 import {
@@ -122,6 +124,11 @@ import {
   ScreensaverPace,
   ScreensaverPhase,
 } from "./MapScreensaverOverlay";
+import {
+  MemoryShowHistoryEntry,
+  MemoryShowHistoryPanel,
+} from "./MemoryShowHistoryPanel";
+import { useContextMenu } from "../context/ContextMenuContext";
 
 const WorldGlobe3DCanvas = React.lazy(() => import("./WorldGlobe3DCanvas"));
 
@@ -650,8 +657,14 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   }>({ from: null, to: null });
   const [screensaverPulseCoords, setScreensaverPulseCoords] = useState<GpsCoordinates | null>(null);
   const [fsHudVisible, setFsHudVisible] = useState(true);
+  const [screensaverHistory, setScreensaverHistory] = useState<MemoryShowHistoryEntry[]>([]);
+  const [historyPanelOpen, setHistoryPanelOpen] = useState(false);
+  const [historyExpanded, setHistoryExpanded] = useState(false);
+  const [useViewportForShow, setUseViewportForShow] = useState(false);
+  const historyUidRef = useRef(0);
   const mapRootRef = useRef<HTMLDivElement | null>(null);
   const fsHudTimerRef = useRef<number | null>(null);
+  const { openModalForTarget } = useContextMenu();
 
   // Keep savedMapSession synchronized continuously for instant tab restore
   useEffect(() => {
@@ -740,15 +753,22 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && (isFullscreen || screensaverActive)) {
-        if (document.fullscreenElement) {
-          void document.exitFullscreen().catch(() => {});
+      if (e.key === "Escape") {
+        if (historyExpanded) {
+          setHistoryExpanded(false);
+          return;
         }
-        setScreensaverActive(false);
-        setScreensaverPaused(false);
-        setScreensaverArc({ from: null, to: null });
-        setScreensaverPulseCoords(null);
-        setIsFullscreen(false);
+        if (historyPanelOpen) {
+          setHistoryPanelOpen(false);
+          return;
+        }
+        if (isFullscreen) {
+          if (document.fullscreenElement) {
+            void document.exitFullscreen().catch(() => {});
+          }
+          // Exit Full Screen while KEEPING Memory Show running!
+          setIsFullscreen(false);
+        }
       }
     };
     document.addEventListener("fullscreenchange", onFsChange);
@@ -757,12 +777,13 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       document.removeEventListener("fullscreenchange", onFsChange);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [isFullscreen, screensaverActive]);
+  }, [isFullscreen, historyExpanded, historyPanelOpen]);
 
-  const enterFullscreen = useCallback((startScreensaver: boolean) => {
+  const enterFullscreen = useCallback((startScreensaver: boolean, filteredOnly: boolean = false) => {
     setIsFullscreen(true);
     setFsHudVisible(true);
     if (startScreensaver) {
+      setUseViewportForShow(filteredOnly);
       setScreensaverPaused(false);
       setScreensaverActive(true);
       setSelectedClusterKey(null);
@@ -776,15 +797,21 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     }
   }, []);
 
+  // Exits Full Screen ONLY; Memory Show continues playing smoothly in non-fullscreen view
   const exitFullscreen = useCallback(() => {
-    setScreensaverActive(false);
-    setScreensaverPaused(false);
-    setScreensaverArc({ from: null, to: null });
-    setScreensaverPulseCoords(null);
     setIsFullscreen(false);
     if (document.fullscreenElement) {
       void document.exitFullscreen().catch(() => {});
     }
+  }, []);
+
+  const stopScreensaver = useCallback(() => {
+    setScreensaverActive(false);
+    setScreensaverPaused(false);
+    setScreensaverArc({ from: null, to: null });
+    setScreensaverPulseCoords(null);
+    setHistoryPanelOpen(false);
+    setHistoryExpanded(false);
   }, []);
 
   const bumpFsHud = useCallback(() => {
@@ -1930,16 +1957,79 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             <span className="hidden md:inline">Full Screen</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => enterFullscreen(true)}
-            disabled={filteredPoints.length === 0}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-sky-600 hover:from-emerald-500 hover:to-sky-500 disabled:opacity-40 text-white text-[11px] font-semibold cursor-pointer transition-colors shadow"
-            title="Launch Full Screen World View Memory Map Screensaver"
-          >
-            <Play className="w-3.5 h-3.5" />
-            <span>Memory Show</span>
-          </button>
+          {screensaverActive ? (
+            <div className="flex items-center gap-1 bg-zinc-950 border border-emerald-500/40 rounded-lg p-0.5">
+              <button
+                type="button"
+                onClick={() => setScreensaverPaused((p) => !p)}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold cursor-pointer transition-colors"
+                title={screensaverPaused ? "Resume Memory Show" : "Pause Memory Show"}
+              >
+                {screensaverPaused ? (
+                  <Play className="w-3.5 h-3.5" />
+                ) : (
+                  <Pause className="w-3.5 h-3.5" />
+                )}
+                <span>{screensaverPaused ? "Resume" : "Pause"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setHistoryPanelOpen((o) => !o);
+                  setHistoryExpanded(false);
+                }}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
+                  historyPanelOpen
+                    ? "bg-sky-600/35 text-sky-100"
+                    : "bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
+                }`}
+                title="View Memory Show history"
+              >
+                <History className="w-3.5 h-3.5 text-sky-300" />
+                <span className="hidden sm:inline">History</span>
+                {screensaverHistory.length > 0 && (
+                  <span className="text-[9.5px] font-mono opacity-80">
+                    ({screensaverHistory.length})
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setScreensaverNav((n) => ({ seq: n.seq + 1, dir: -1 }))}
+                className="p-1 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer"
+                title="Previous memory"
+              >
+                <SkipBack className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setScreensaverNav((n) => ({ seq: n.seq + 1, dir: 1 }))}
+                className="p-1 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer"
+                title="Next memory"
+              >
+                <SkipForward className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={stopScreensaver}
+                className="p-1 rounded-md bg-zinc-800 hover:bg-red-600/80 text-zinc-200 hover:text-white cursor-pointer"
+                title="Stop Memory Show"
+              >
+                <Square className="w-3 h-3" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => enterFullscreen(true, false)}
+              disabled={filteredPoints.length === 0}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-sky-600 hover:from-emerald-500 hover:to-sky-500 disabled:opacity-40 text-white text-[11px] font-semibold cursor-pointer transition-colors shadow"
+              title="Launch Full Screen World View Memory Map Screensaver"
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>Memory Show</span>
+            </button>
+          )}
         </div>
       </div>
       )}
@@ -2133,83 +2223,97 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 </button>
               </div>
 
-              {/* Open All Filtered Files in New Album Scrub Bar (Update 5) */}
-              {onOpenFilteredAsAlbum && listPoints.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    let savedPolygon: Array<{ lat: number; lng: number }> | undefined;
-                    let savedBounds: MapAlbumFilterState["bounds"] = null;
+              {/* Split Actions Row: Open in Album (Left) | Open in Memory Show (Right) for Filtered Media */}
+              {listPoints.length > 0 && (
+                <div className="grid grid-cols-2 gap-1.5">
+                  {onOpenFilteredAsAlbum && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        let savedPolygon: Array<{ lat: number; lng: number }> | undefined;
+                        let savedBounds: MapAlbumFilterState["bounds"] = null;
 
-                    if (isPolygonClosed && polygonPts.length >= 3) {
-                      savedPolygon = polygonPts.map((p) => ({ lat: p.lat, lng: p.lng }));
-                    } else if (filterToViewport && currentBounds) {
-                      savedBounds = {
-                        minLat: currentBounds.minLat,
-                        maxLat: currentBounds.maxLat,
-                        minLng: currentBounds.minLng,
-                        maxLng: currentBounds.maxLng,
-                      };
-                      // Store as a 4-point editable rectangle so reopening shows an adjustable box
-                      savedPolygon = [
-                        { lat: currentBounds.maxLat, lng: currentBounds.minLng },
-                        { lat: currentBounds.maxLat, lng: currentBounds.maxLng },
-                        { lat: currentBounds.minLat, lng: currentBounds.maxLng },
-                        { lat: currentBounds.minLat, lng: currentBounds.minLng },
-                      ];
-                    } else if (listPoints.length > 0) {
-                      let minLat = Infinity;
-                      let maxLat = -Infinity;
-                      let minLng = Infinity;
-                      let maxLng = -Infinity;
-                      for (const p of listPoints) {
-                        if (p.coords.lat < minLat) minLat = p.coords.lat;
-                        if (p.coords.lat > maxLat) maxLat = p.coords.lat;
-                        if (p.coords.lng < minLng) minLng = p.coords.lng;
-                        if (p.coords.lng > maxLng) maxLng = p.coords.lng;
-                      }
-                      const latPad = Math.max(0.01, (maxLat - minLat) * 0.08);
-                      const lngPad = Math.max(0.01, (maxLng - minLng) * 0.08);
-                      savedBounds = {
-                        minLat: Math.max(-85, minLat - latPad),
-                        maxLat: Math.min(85, maxLat + latPad),
-                        minLng: Math.max(-180, minLng - lngPad),
-                        maxLng: Math.min(180, maxLng + lngPad),
-                      };
-                      savedPolygon = [
-                        { lat: savedBounds.maxLat, lng: savedBounds.minLng },
-                        { lat: savedBounds.maxLat, lng: savedBounds.maxLng },
-                        { lat: savedBounds.minLat, lng: savedBounds.maxLng },
-                        { lat: savedBounds.minLat, lng: savedBounds.minLng },
-                      ];
-                    }
+                        if (isPolygonClosed && polygonPts.length >= 3) {
+                          savedPolygon = polygonPts.map((p) => ({ lat: p.lat, lng: p.lng }));
+                        } else if (filterToViewport && currentBounds) {
+                          savedBounds = {
+                            minLat: currentBounds.minLat,
+                            maxLat: currentBounds.maxLat,
+                            minLng: currentBounds.minLng,
+                            maxLng: currentBounds.maxLng,
+                          };
+                          savedPolygon = [
+                            { lat: currentBounds.maxLat, lng: currentBounds.minLng },
+                            { lat: currentBounds.maxLat, lng: currentBounds.maxLng },
+                            { lat: currentBounds.minLat, lng: currentBounds.maxLng },
+                            { lat: currentBounds.minLat, lng: currentBounds.minLng },
+                          ];
+                        } else if (listPoints.length > 0) {
+                          let minLat = Infinity;
+                          let maxLat = -Infinity;
+                          let minLng = Infinity;
+                          let maxLng = -Infinity;
+                          for (const p of listPoints) {
+                            if (p.coords.lat < minLat) minLat = p.coords.lat;
+                            if (p.coords.lat > maxLat) maxLat = p.coords.lat;
+                            if (p.coords.lng < minLng) minLng = p.coords.lng;
+                            if (p.coords.lng > maxLng) maxLng = p.coords.lng;
+                          }
+                          const latPad = Math.max(0.01, (maxLat - minLat) * 0.08);
+                          const lngPad = Math.max(0.01, (maxLng - minLng) * 0.08);
+                          savedBounds = {
+                            minLat: Math.max(-85, minLat - latPad),
+                            maxLat: Math.min(85, maxLat + latPad),
+                            minLng: Math.max(-180, minLng - lngPad),
+                            maxLng: Math.min(180, maxLng + lngPad),
+                          };
+                          savedPolygon = [
+                            { lat: savedBounds.maxLat, lng: savedBounds.minLng },
+                            { lat: savedBounds.maxLat, lng: savedBounds.maxLng },
+                            { lat: savedBounds.minLat, lng: savedBounds.maxLng },
+                            { lat: savedBounds.minLat, lng: savedBounds.minLng },
+                          ];
+                        }
 
-                    const snapshot: MapAlbumFilterState = {
-                      itemCount: listPoints.length,
-                      polygonPts: savedPolygon,
-                      isPolygonClosed: Boolean(savedPolygon && savedPolygon.length >= 3),
-                      bounds: savedBounds,
-                      camera: savedMapSession.camera ? { ...savedMapSession.camera } : null,
-                      filterToViewport,
-                      selectedAlbumIds: selectedAlbumIds ? Array.from(selectedAlbumIds) : null,
-                      selectedCityNames: selectedCityNames ? Array.from(selectedCityNames) : null,
-                      sourceFilter,
-                      mediaFilter,
-                      searchQuery,
-                    };
-                    onOpenFilteredAsAlbum(
-                      listPoints.map((p) => p.video),
-                      snapshot,
-                    );
-                  }}
-                  className="w-full px-2.5 py-1.5 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 text-white text-[11px] font-semibold flex items-center justify-center gap-1.5 shadow-sm cursor-pointer transition-colors"
-                  title="Create a new temporary album (e.g. Map View Album #1) containing all filtered items and open it in the player scrub bar"
-                >
-                  <FolderPlus className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">
-                    Open in Album ({listPoints.length.toLocaleString()})
-                  </span>
-                </button>
+                        const snapshot: MapAlbumFilterState = {
+                          itemCount: listPoints.length,
+                          polygonPts: savedPolygon,
+                          isPolygonClosed: Boolean(savedPolygon && savedPolygon.length >= 3),
+                          bounds: savedBounds,
+                          camera: savedMapSession.camera ? { ...savedMapSession.camera } : null,
+                          filterToViewport,
+                          selectedAlbumIds: selectedAlbumIds ? Array.from(selectedAlbumIds) : null,
+                          selectedCityNames: selectedCityNames ? Array.from(selectedCityNames) : null,
+                          sourceFilter,
+                          mediaFilter,
+                          searchQuery,
+                        };
+                        onOpenFilteredAsAlbum(
+                          listPoints.map((p) => p.video),
+                          snapshot,
+                        );
+                      }}
+                      className="px-2 py-1.5 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 text-white text-[10.5px] font-semibold flex items-center justify-center gap-1 shadow-sm cursor-pointer transition-colors min-w-0"
+                      title="Create a new temporary album (e.g. Map View Album #1) containing all filtered items and open it in the player scrub bar"
+                    >
+                      <FolderPlus className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">
+                        Open in Album ({listPoints.length.toLocaleString()})
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => enterFullscreen(true, true)}
+                    className={`${
+                      onOpenFilteredAsAlbum ? "" : "col-span-2"
+                    } px-2 py-1.5 rounded-lg bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white text-[10.5px] font-semibold flex items-center justify-center gap-1 shadow-sm cursor-pointer transition-colors min-w-0`}
+                    title={`Launch Memory Show playing only these ${listPoints.length.toLocaleString()} filtered memories`}
+                  >
+                    <Play className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Open in Memory Show</span>
+                  </button>
+                </div>
               )}
 
               {/* 4. Area Toggle + Filmstrip + List/Thumbnail Toggles */}
@@ -2933,25 +3037,98 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             </div>
           )}
 
-          {/* World View Memory Map Full-Screen Screensaver Overlay */}
+          {/* World View Memory Map Screensaver Overlay (runs in both Full Screen and normal views!) */}
           <MapScreensaverOverlay
             active={screensaverActive}
             paused={screensaverPaused}
             muted={screensaverMuted}
             pace={screensaverPace}
-            points={filteredPoints}
+            points={useViewportForShow ? listPoints : filteredPoints}
             navSeq={screensaverNav.seq}
             navDir={screensaverNav.dir}
             onFocusMemory={handleScreensaverFocus}
             onPhaseChange={handleScreensaverPhase}
             onCounterChange={handleScreensaverCounter}
+            onMemoryShown={(pt) => {
+              historyUidRef.current += 1;
+              const entry: MemoryShowHistoryEntry = {
+                uid: historyUidRef.current,
+                point: pt,
+                playedAtMs: Date.now(),
+              };
+              setScreensaverHistory((prev) => {
+                if (prev[0]?.point.video.id === pt.video.id) return prev;
+                const next = [entry, ...prev];
+                return next.length > 500 ? next.slice(0, 500) : next;
+              });
+            }}
           />
+
+          {/* Memory Show History Panel (compact Current + Last 5 OR Expanded full searchable list) */}
+          {historyPanelOpen && (
+            <MemoryShowHistoryPanel
+              entries={screensaverHistory}
+              expanded={historyExpanded}
+              onToggleExpand={setHistoryExpanded}
+              onClose={() => {
+                setHistoryExpanded(false);
+                setHistoryPanelOpen(false);
+              }}
+              resolveMatchingAlbums={resolveMatchingAlbums}
+              onOpenInList={(pt) => {
+                setHistoryExpanded(false);
+                setHistoryPanelOpen(false);
+                setScreensaverPaused(true);
+                setIsFullscreen(false);
+                if (document.fullscreenElement) {
+                  void document.exitFullscreen().catch(() => {});
+                }
+                setSidebarOpen(true);
+                setShowAllListItems(true);
+                handleSelectPoint(pt);
+              }}
+              onOpenInAlbum={(alb, pt) => {
+                setHistoryExpanded(false);
+                setHistoryPanelOpen(false);
+                setScreensaverPaused(true);
+                setIsFullscreen(false);
+                if (document.fullscreenElement) {
+                  void document.exitFullscreen().catch(() => {});
+                }
+                handleOpenInAlbumAction(alb, pt.video, 0);
+              }}
+              onPlay={(pt) => {
+                setScreensaverPaused(true);
+                handleOpenPopup(pt, 0);
+              }}
+              onInfo={(pt) => {
+                setScreensaverPaused(true);
+                if (document.fullscreenElement) {
+                  setIsFullscreen(false);
+                  void document.exitFullscreen().catch(() => {});
+                }
+                openModalForTarget({
+                  kind: "mediaInfo",
+                  target: {
+                    type: "file",
+                    path: pt.video.file?.path || pt.video.id,
+                    name: pt.video.name,
+                    mediaType: pt.isPhotoItem ? "photo" : "video",
+                    video: pt.video,
+                  },
+                });
+              }}
+              anchorClassName={isFullscreen ? "top-16 right-4" : "top-24 right-4"}
+            />
+          )}
 
           {/* Auto-hiding Minimal Floating Corner Controls in Full Screen Mode */}
           {isFullscreen && (
             <div
               className={`absolute top-4 left-4 right-4 z-40 flex flex-wrap items-center justify-between gap-2 transition-opacity duration-500 ${
-                fsHudVisible ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
+                fsHudVisible || historyPanelOpen
+                  ? "opacity-100 pointer-events-auto"
+                  : "opacity-0 pointer-events-none"
               }`}
             >
               <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-zinc-950/80 border border-white/15 backdrop-blur-md shadow-2xl">
@@ -2987,6 +3164,28 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                     <Play className="w-3.5 h-3.5" />
                   )}
                   <span>{screensaverActive ? (screensaverPaused ? "Resume" : "Pause") : "Play Show"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHistoryPanelOpen((o) => !o);
+                    setHistoryExpanded(false);
+                  }}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg font-medium cursor-pointer transition-colors ${
+                    historyPanelOpen
+                      ? "bg-sky-600 text-white"
+                      : "bg-zinc-800 hover:bg-zinc-700 text-zinc-100"
+                  }`}
+                  title="Show current and last 5 played memories (expandable)"
+                >
+                  <History className="w-3.5 h-3.5" />
+                  <span>History</span>
+                  {screensaverHistory.length > 0 && (
+                    <span className="text-[10px] font-mono opacity-80">
+                      {screensaverHistory.length}
+                    </span>
+                  )}
                 </button>
 
                 {screensaverActive && (
@@ -3081,12 +3280,27 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 <button
                   type="button"
                   onClick={exitFullscreen}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-red-600/80 text-zinc-100 cursor-pointer"
-                  title="Exit Full Screen (Esc)"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 cursor-pointer"
+                  title="Exit Full Screen (keeps Memory Show playing)"
                 >
                   <Minimize2 className="w-3.5 h-3.5" />
-                  <span>Exit</span>
+                  <span>Exit FS</span>
                 </button>
+
+                {screensaverActive && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopScreensaver();
+                      exitFullscreen();
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-zinc-800 hover:bg-red-600/85 text-zinc-100 cursor-pointer"
+                    title="Stop Memory Show and exit Full Screen"
+                  >
+                    <Square className="w-3 h-3" />
+                    <span>Stop</span>
+                  </button>
+                )}
               </div>
             </div>
           )}

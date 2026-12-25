@@ -122,7 +122,7 @@ export const MapMediaPopupModal: React.FC<MapMediaPopupModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[150] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-[250] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
