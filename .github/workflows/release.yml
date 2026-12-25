@@ -255,4 +255,5 @@ jobs:
           Copy-Item -Path $exe.FullName -Destination $copyPath -Force
 
           Write-Host "Uploading StitchDVR-Setup.exe ($([math]::Round((Get-Item $copyPath).Length / 1MB, 1)) MB) to release tag $tag..."
+          
           gh release upload "$tag" "$copyPath" --clobber
