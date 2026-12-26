@@ -44,6 +44,8 @@ export interface FocusMemoryMeta {
   originLabel?: string | null;
   distanceKm?: number;
   zoomHint?: number;
+  focusXFrac?: number;
+  focusYFrac?: number;
 }
 
 export interface ExploreModeStatus {
@@ -166,6 +168,7 @@ interface MapScreensaverOverlayProps {
   points: PlottedMediaPoint[];
   navSeq: number;
   navDir: 1 | -1;
+  pulseScreenPosRef?: React.MutableRefObject<{ x: number; y: number } | null>;
   onFocusMemory: (
     point: PlottedMediaPoint,
     prevPoint: PlottedMediaPoint | null,
@@ -201,6 +204,7 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
   points,
   navSeq,
   navDir,
+  pulseScreenPosRef,
   onFocusMemory,
   onPhaseChange,
   onCounterChange,
@@ -243,6 +247,8 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
   const [albumMenuOpen, setAlbumMenuOpen] = useState(false);
   const [controlsHovered, setControlsHovered] = useState(false);
   const [exploreStatus, setExploreStatus] = useState<ExploreModeStatus | null>(null);
+  const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({ w: 1280, h: 720 });
+  const [mediaAspectState, setMediaAspectState] = useState<{ videoId: string; aspect: number } | null>(null);
 
   const effectivePaused =
     paused || albumMenuOpen || (allowHoverPause && (hoverPaused || controlsHovered));
@@ -285,6 +291,18 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
   const lastPaceRef = useRef<ScreensaverPace>(pace);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
   const albumDropdownRef = useRef<HTMLDivElement | null>(null);
+  const overlayRootRef = useRef<HTMLDivElement | null>(null);
+  const frameCardRef = useRef<HTMLDivElement | null>(null);
+  const calloutGroupRef = useRef<SVGGElement | null>(null);
+  const reticleGroupRef = useRef<SVGGElement | null>(null);
+  const leaderGroupRef = useRef<SVGGElement | null>(null);
+  const leaderWedgeRef = useRef<SVGPolygonElement | null>(null);
+  const leaderTopBgRef = useRef<SVGLineElement | null>(null);
+  const leaderTopFgRef = useRef<SVGLineElement | null>(null);
+  const leaderBotBgRef = useRef<SVGLineElement | null>(null);
+  const leaderBotFgRef = useRef<SVGLineElement | null>(null);
+  const leaderTopDotRef = useRef<SVGCircleElement | null>(null);
+  const leaderBotDotRef = useRef<SVGCircleElement | null>(null);
 
   effectivePausedRef.current = effectivePaused;
   paceRef.current = pace;
@@ -1044,11 +1062,144 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
     }
   }, [showOverlayControls, controlsHovered]);
 
+  // Measure map viewport container cleanly on resize for right-aligned vertical maximization
+  useEffect(() => {
+    if (!active) return;
+    const el = overlayRootRef.current;
+    if (!el) return;
+    const syncSize = () => {
+      const r = el.getBoundingClientRect();
+      const w = Math.max(240, Math.round(r.width));
+      const h = Math.max(200, Math.round(r.height));
+      setViewportSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+    syncSize();
+    const ro = new ResizeObserver(syncSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [active, currentPoint?.video.id]);
+
+  // 60fps SVG cartographic reticle & callout leader-line tracking with zero React re-renders
+  useEffect(() => {
+    if (!active) return;
+    let rafId = 0;
+    const tick = () => {
+      const root = overlayRootRef.current;
+      const card = frameCardRef.current;
+      const callout = calloutGroupRef.current;
+      const reticle = reticleGroupRef.current;
+      const leaders = leaderGroupRef.current;
+      const pulse = pulseScreenPosRef?.current || null;
+
+      if (root && callout && reticle && leaders && pulse) {
+        const rr = root.getBoundingClientRect();
+        const px = pulse.x;
+        const py = pulse.y;
+        const inViewport = px >= -48 && px <= rr.width + 48 && py >= -48 && py <= rr.height + 48;
+
+        if (!inViewport || phaseRef.current === "idle") {
+          callout.style.opacity = "0";
+        } else {
+          callout.style.opacity = "1";
+          reticle.setAttribute("transform", `translate(${px.toFixed(1)}, ${py.toFixed(1)})`);
+
+          const ph = phaseRef.current;
+          const cardVisible = ph === "reveal" || ph === "hold";
+          if (card && cardVisible && rr.width >= 620) {
+            const cr = card.getBoundingClientRect();
+            const cardLeft = cr.left - rr.left;
+            const cardTop = cr.top - rr.top;
+            const cardBot = cr.bottom - rr.top;
+            const cardH = Math.max(40, cr.height);
+            const insetY = Math.min(20, Math.max(8, cardH * 0.08));
+            const tx1 = cardLeft + 1;
+            const ty1 = cardTop + insetY;
+            const tx2 = cardLeft + 1;
+            const ty2 = cardBot - insetY;
+
+            if (px < cardLeft - 26 && cr.width > 40) {
+              const dTop = Math.hypot(tx1 - px, ty1 - py) || 1;
+              const dBot = Math.hypot(tx2 - px, ty2 - py) || 1;
+              const ringOffset = 20;
+              const sx1 = px + ((tx1 - px) / dTop) * ringOffset;
+              const sy1 = py + ((ty1 - py) / dTop) * ringOffset;
+              const sx2 = px + ((tx2 - px) / dBot) * ringOffset;
+              const sy2 = py + ((ty2 - py) / dBot) * ringOffset;
+
+              leaderWedgeRef.current?.setAttribute(
+                "points",
+                `${px.toFixed(1)},${py.toFixed(1)} ${tx1.toFixed(1)},${ty1.toFixed(1)} ${tx2.toFixed(1)},${ty2.toFixed(1)}`,
+              );
+              const setLine = (el: SVGLineElement | null, x1: number, y1: number, x2: number, y2: number) => {
+                if (!el) return;
+                el.setAttribute("x1", x1.toFixed(1));
+                el.setAttribute("y1", y1.toFixed(1));
+                el.setAttribute("x2", x2.toFixed(1));
+                el.setAttribute("y2", y2.toFixed(1));
+              };
+              setLine(leaderTopBgRef.current, sx1, sy1, tx1, ty1);
+              setLine(leaderTopFgRef.current, sx1, sy1, tx1, ty1);
+              setLine(leaderBotBgRef.current, sx2, sy2, tx2, ty2);
+              setLine(leaderBotFgRef.current, sx2, sy2, tx2, ty2);
+
+              leaderTopDotRef.current?.setAttribute("cx", tx1.toFixed(1));
+              leaderTopDotRef.current?.setAttribute("cy", ty1.toFixed(1));
+              leaderBotDotRef.current?.setAttribute("cx", tx2.toFixed(1));
+              leaderBotDotRef.current?.setAttribute("cy", ty2.toFixed(1));
+              leaders.style.opacity = "1";
+            } else {
+              leaders.style.opacity = "0";
+            }
+          } else {
+            leaders.style.opacity = "0";
+          }
+        }
+      } else if (callout) {
+        callout.style.opacity = "0";
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [active, pulseScreenPosRef]);
+
   if (!active || !currentPoint) return null;
 
   const isVisible = phase === "reveal" || phase === "hold";
   const isLeaving = phase === "fade";
   const showCardButtons = isVisible && (showOverlayControls || albumMenuOpen || controlsHovered);
+
+  // Compute responsive split layout: map city open on left, image maximized vertically on right (10px buffer)
+  const vw = viewportSize.w || 1280;
+  const vh = viewportSize.h || 720;
+  const verticalBufferPx = 10;
+  const availH = Math.max(180, vh - verticalBufferPx * 2);
+  const isWideSplit = vw >= 620;
+  const rightGapPx = isWideSplit ? Math.max(22, Math.min(38, Math.round(vw * 0.022))) : 12;
+  const leftMapReservePx = isWideSplit
+    ? Math.max(210, Math.min(440, Math.round(vw * 0.27)))
+    : 12;
+  const availW = Math.max(220, vw - leftMapReservePx - rightGapPx);
+  const activeAspect =
+    mediaAspectState && mediaAspectState.videoId === currentPoint.video.id
+      ? mediaAspectState.aspect
+      : currentPoint.isPhotoItem
+        ? 4 / 3
+        : 16 / 9;
+
+  let frameH = availH;
+  let frameW = Math.round(frameH * activeAspect);
+  if (frameW > availW) {
+    frameW = availW;
+    frameH = Math.max(160, Math.round(frameW / activeAspect));
+  }
+  const frameTopPx = Math.max(verticalBufferPx, Math.round((vh - frameH) / 2));
+  const frameLeftPx = isWideSplit
+    ? Math.max(leftMapReservePx, vw - rightGapPx - frameW)
+    : Math.max(12, Math.round((vw - frameW) / 2));
+  const isCalculatedOrigin = currentPoint.isCalculated;
+  const accentHex = isCalculatedOrigin ? "#fbbf24" : "#34d399";
+  const accentRgb = isCalculatedOrigin ? "251, 191, 36" : "52, 211, 153";
 
   const kbStart =
     kenBurnsDir === 0
@@ -1166,22 +1317,147 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
 
   return (
     <div
-      className="absolute inset-0 z-30 flex items-center justify-center pointer-events-none select-none overflow-hidden"
+      ref={overlayRootRef}
+      className="absolute inset-0 z-30 pointer-events-none select-none overflow-hidden"
       style={{
         backgroundColor:
           isVisible || phase === "chapter-intro"
             ? phase === "chapter-intro"
-              ? "rgba(2, 6, 14, 0.24)"
-              : "rgba(2, 6, 14, 0.36)"
+              ? "rgba(2, 6, 14, 0.16)"
+              : "rgba(2, 6, 14, 0.2)"
             : "rgba(2, 6, 14, 0)",
         transition: isLeaving
           ? "background-color 1100ms ease-in-out"
           : "background-color 850ms ease-out",
       }}
     >
+      {/* Subtle scrim fading softly across the right showcase stage while keeping the left map bright & legible */}
+      <div
+        className="absolute inset-0 pointer-events-none transition-opacity duration-700"
+        style={{
+          opacity: isVisible && isWideSplit ? 1 : 0,
+          background:
+            "linear-gradient(90deg, rgba(2,6,14,0) 0%, rgba(2,6,14,0.08) 28%, rgba(2,6,14,0.42) 55%, rgba(2,6,14,0.52) 100%)",
+        }}
+      />
+
+      {/* Elegant Cartographic Locator Reticle & Callout Leader Lines */}
+      <svg
+        className="absolute inset-0 w-full h-full pointer-events-none z-20"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id="callout-line-grad" x1="0%" y1="50%" x2="100%" y2="50%">
+            <stop offset="0%" stopColor={`rgba(${accentRgb}, 0.85)`} />
+            <stop offset="55%" stopColor="rgba(255, 255, 255, 0.48)" />
+            <stop offset="100%" stopColor="rgba(255, 255, 255, 0.62)" />
+          </linearGradient>
+          <linearGradient id="callout-wedge-grad" x1="0%" y1="50%" x2="100%" y2="50%">
+            <stop offset="0%" stopColor={`rgba(${accentRgb}, 0.12)`} />
+            <stop offset="100%" stopColor="rgba(255, 255, 255, 0.025)" />
+          </linearGradient>
+          <filter id="reticle-glow" x="-60%" y="-60%" width="220%" height="220%">
+            <feDropShadow dx="0" dy="0" stdDeviation="2.5" floodColor={accentHex} floodOpacity="0.65" />
+          </filter>
+        </defs>
+
+        <g
+          ref={calloutGroupRef}
+          style={{
+            opacity: 0,
+            transition: "opacity 280ms ease-out",
+          }}
+        >
+          {/* Radiating projection beam + precision corner callout lines */}
+          <g
+            ref={leaderGroupRef}
+            style={{
+              opacity: 0,
+              transition: isLeaving ? "opacity 500ms ease-out" : "opacity 360ms ease-out",
+            }}
+          >
+            <polygon ref={leaderWedgeRef} fill="url(#callout-wedge-grad)" />
+            <line
+              ref={leaderTopBgRef}
+              stroke="rgba(0, 0, 0, 0.45)"
+              strokeWidth="2.8"
+              strokeLinecap="round"
+            />
+            <line
+              ref={leaderTopFgRef}
+              stroke="url(#callout-line-grad)"
+              strokeWidth="1.25"
+              strokeLinecap="round"
+            />
+            <line
+              ref={leaderBotBgRef}
+              stroke="rgba(0, 0, 0, 0.45)"
+              strokeWidth="2.8"
+              strokeLinecap="round"
+            />
+            <line
+              ref={leaderBotFgRef}
+              stroke="url(#callout-line-grad)"
+              strokeWidth="1.25"
+              strokeLinecap="round"
+            />
+            <circle
+              ref={leaderTopDotRef}
+              r="2.6"
+              fill="#ffffff"
+              stroke={accentHex}
+              strokeWidth="1.2"
+            />
+            <circle
+              ref={leaderBotDotRef}
+              r="2.6"
+              fill="#ffffff"
+              stroke={accentHex}
+              strokeWidth="1.2"
+            />
+          </g>
+
+          {/* Precision Locator Reticle around the source city */}
+          <g ref={reticleGroupRef} filter="url(#reticle-glow)">
+            <circle
+              cx="0"
+              cy="0"
+              r="20"
+              fill="none"
+              stroke="rgba(255, 255, 255, 0.36)"
+              strokeWidth="1"
+              strokeDasharray="6 5"
+            />
+            <circle
+              cx="0"
+              cy="0"
+              r="11.5"
+              fill={`rgba(${accentRgb}, 0.12)`}
+              stroke={accentHex}
+              strokeWidth="1.6"
+            />
+            <line x1="-25" y1="0" x2="-14.5" y2="0" stroke="rgba(255, 255, 255, 0.65)" strokeWidth="1.15" strokeLinecap="round" />
+            <line x1="14.5" y1="0" x2="25" y2="0" stroke="rgba(255, 255, 255, 0.65)" strokeWidth="1.15" strokeLinecap="round" />
+            <line x1="0" y1="-25" x2="0" y2="-14.5" stroke="rgba(255, 255, 255, 0.65)" strokeWidth="1.15" strokeLinecap="round" />
+            <line x1="0" y1="14.5" x2="0" y2="25" stroke="rgba(255, 255, 255, 0.65)" strokeWidth="1.15" strokeLinecap="round" />
+            <circle
+              cx="0"
+              cy="0"
+              r="3.2"
+              fill="#ffffff"
+              stroke={accentHex}
+              strokeWidth="1.4"
+            />
+          </g>
+        </g>
+      </svg>
+
       {/* Animated Flight Path Banner during long hops */}
       {phase === "fly" && flightBanner && (
-        <div className="absolute bottom-14 left-1/2 -translate-x-1/2 px-5 py-2.5 rounded-full bg-zinc-950/78 border border-amber-300/35 backdrop-blur-md shadow-2xl flex items-center gap-2.5 animate-fade-in">
+        <div
+          className="absolute bottom-14 -translate-x-1/2 px-5 py-2.5 rounded-full bg-zinc-950/78 border border-amber-300/35 backdrop-blur-md shadow-2xl flex items-center gap-2.5 animate-fade-in"
+          style={{ left: isWideSplit ? `${Math.round(leftMapReservePx + availW * 0.5)}px` : "50%" }}
+        >
           <Plane className="w-4 h-4 text-amber-300 shrink-0" />
           <span className="text-sm sm:text-base font-medium tracking-wide text-amber-50 whitespace-nowrap">
             {flightBanner.originLabel} to {flightBanner.destLabel}
@@ -1196,7 +1472,10 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
 
       {/* Subtle floating destination whisper while gliding between locations */}
       {phase === "fly" && !flightBanner && (
-        <div className="absolute bottom-14 left-1/2 -translate-x-1/2 px-5 py-2.5 rounded-full bg-zinc-950/65 border border-white/15 backdrop-blur-md shadow-2xl flex items-center gap-2.5 animate-fade-in">
+        <div
+          className="absolute bottom-14 -translate-x-1/2 px-5 py-2.5 rounded-full bg-zinc-950/65 border border-white/15 backdrop-blur-md shadow-2xl flex items-center gap-2.5 animate-fade-in"
+          style={{ left: isWideSplit ? `${Math.round(leftMapReservePx + availW * 0.5)}px` : "50%" }}
+        >
           {currentPoint.geo.isOcean ? (
             <Waves className="w-4 h-4 text-cyan-300 shrink-0" />
           ) : (
@@ -1213,28 +1492,36 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
         </div>
       )}
 
-      {/* Discovery Mode / Explore Memory Chapter Title Card */}
+      {/* Discovery Mode / Explore Memory Chapter Title Card (positioned over right stage so left city remains unobstructed) */}
       {phase === "chapter-intro" && chapterCard && (
-        <div className="absolute inset-0 flex items-center justify-center p-6 pointer-events-none">
+        <div
+          className="absolute inset-0 flex items-center justify-center p-6 pointer-events-none"
+          style={{
+            paddingLeft: isWideSplit ? `${leftMapReservePx}px` : undefined,
+            paddingRight: isWideSplit ? `${rightGapPx}px` : undefined,
+          }}
+        >
           {renderChapterIntroCard(chapterCard)}
         </div>
       )}
 
-      {/* Main ~80% Screen Memory Showcase Card */}
+      {/* Right-Aligned Vertically Maximized Memory Showcase Card (10px top/bottom buffer, true aspect ratio) */}
       <div
-        className={`relative rounded-2xl overflow-hidden shadow-[0_32px_90px_rgba(0,0,0,0.85)] border border-white/15 bg-black/90 ${
+        ref={frameCardRef}
+        className={`absolute z-30 rounded-2xl overflow-hidden shadow-[0_32px_90px_rgba(0,0,0,0.88)] border border-white/20 bg-black/95 ${
           isVisible ? "pointer-events-auto" : "pointer-events-none"
         }`}
         style={{
-          maxWidth: "82vw",
-          maxHeight: "78vh",
-          minWidth: "min(44vw, 340px)",
-          minHeight: "min(34vh, 220px)",
+          left: `${frameLeftPx}px`,
+          top: `${frameTopPx}px`,
+          width: `${frameW}px`,
+          height: `${frameH}px`,
+          transformOrigin: "left center",
           opacity: isVisible ? 1 : 0,
-          transform: isVisible ? "scale(1)" : isLeaving ? "scale(0.86)" : "scale(0.28)",
+          transform: isVisible ? "scale(1)" : isLeaving ? "scale(0.88)" : "scale(0.32)",
           transition: isLeaving
             ? "opacity 1150ms cubic-bezier(0.4, 0, 0.2, 1), transform 1150ms cubic-bezier(0.4, 0, 0.2, 1)"
-            : "opacity 950ms cubic-bezier(0.16, 1, 0.3, 1), transform 1050ms cubic-bezier(0.16, 1, 0.3, 1)",
+            : "opacity 950ms cubic-bezier(0.16, 1, 0.3, 1), transform 1050ms cubic-bezier(0.16, 1, 0.3, 1), width 380ms cubic-bezier(0.16, 1, 0.3, 1), height 380ms cubic-bezier(0.16, 1, 0.3, 1), left 380ms cubic-bezier(0.16, 1, 0.3, 1), top 380ms cubic-bezier(0.16, 1, 0.3, 1)",
         }}
         onMouseEnter={() => {
           setControlsHovered(true);
@@ -1245,12 +1532,12 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
           onControlHoverChange?.(false);
         }}
       >
-        <div className="relative flex items-center justify-center bg-black">
+        <div className="relative w-full h-full flex items-center justify-center bg-black">
           {/* Outgoing slide kept visible underneath during seamless crossfade so there are no blank frames */}
           {outgoingSlide && (
             <div
               key={outgoingSlide.key}
-              className="flex items-center justify-center pointer-events-none"
+              className="w-full h-full flex items-center justify-center pointer-events-none"
               aria-hidden="true"
             >
               {outgoingSlide.isPhotoItem || outgoingSlide.videoFailed || !outgoingSlide.mediaUrl ? (
@@ -1258,10 +1545,10 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
                   <img
                     src={outgoingSlide.imgSrc}
                     alt=""
-                    className="block w-auto h-auto max-w-[82vw] max-h-[78vh] object-contain"
+                    className="block w-full h-full object-cover"
                   />
                 ) : (
-                  <div className="w-[56vw] h-[44vh] flex flex-col items-center justify-center gap-3 text-zinc-400">
+                  <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-zinc-400">
                     <MapPin className="w-8 h-8 text-emerald-400/70" />
                     <div className="text-sm font-medium text-zinc-200">{outgoingSlide.point.locationLabel}</div>
                     <div className="text-xs font-mono opacity-75">{outgoingSlide.point.video.name}</div>
@@ -1273,7 +1560,7 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
                   muted
                   playsInline
                   autoPlay={false}
-                  className="block w-auto h-auto max-w-[82vw] max-h-[78vh] object-contain bg-black"
+                  className="block w-full h-full object-cover bg-black"
                 />
               )}
             </div>
@@ -1283,8 +1570,8 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
           <div
             className={
               outgoingSlide
-                ? "absolute inset-0 flex items-center justify-center bg-black"
-                : "flex items-center justify-center"
+                ? "absolute inset-0 w-full h-full flex items-center justify-center bg-black"
+                : "w-full h-full flex items-center justify-center"
             }
             style={{
               opacity: isSeamlessSwap && outgoingSlide ? (incomingReady ? 1 : 0) : 1,
@@ -1297,16 +1584,23 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
                   key={`img-${currentPoint.video.id}`}
                   src={imgSrc}
                   alt={currentPoint.video.name}
-                  onLoad={markIncomingReady}
+                  onLoad={(e) => {
+                    const nw = e.currentTarget.naturalWidth;
+                    const nh = e.currentTarget.naturalHeight;
+                    if (nw > 0 && nh > 0) {
+                      setMediaAspectState({ videoId: currentPoint.video.id, aspect: nw / nh });
+                    }
+                    markIncomingReady();
+                  }}
                   onError={markIncomingReady}
-                  className="block w-auto h-auto max-w-[82vw] max-h-[78vh] object-contain"
+                  className="block w-full h-full object-cover"
                   style={{
                     transform: phase === "hold" ? kbEnd : kbStart,
                     transition: `transform ${Math.max(4000, holdDurationRef.current)}ms ease-in-out`,
                   }}
                 />
               ) : (
-                <div className="w-[56vw] h-[44vh] flex flex-col items-center justify-center gap-3 text-zinc-400">
+                <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-zinc-400">
                   <MapPin className="w-8 h-8 text-emerald-400/70" />
                   <div className="text-sm font-medium text-zinc-200">{currentPoint.locationLabel}</div>
                   <div className="text-xs font-mono opacity-75">{currentPoint.video.name}</div>
@@ -1326,6 +1620,12 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
                 onCanPlay={markIncomingReady}
                 onLoadedMetadata={(e) => {
                   const v = e.currentTarget;
+                  if (v.videoWidth > 0 && v.videoHeight > 0) {
+                    setMediaAspectState({
+                      videoId: currentPoint.video.id,
+                      aspect: v.videoWidth / v.videoHeight,
+                    });
+                  }
                   if (Number.isFinite(v.duration) && v.duration > 12) {
                     try {
                       v.currentTime = Math.min(v.duration * 0.15, 5);
@@ -1341,7 +1641,7 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
                   setVideoFailed(true);
                   markIncomingReady();
                 }}
-                className="block w-auto h-auto max-w-[82vw] max-h-[78vh] object-contain bg-black"
+                className="block w-full h-full object-cover bg-black"
               />
             )}
           </div>

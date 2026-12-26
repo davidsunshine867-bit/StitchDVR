@@ -718,6 +718,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     durationMs?: number;
   }>({ from: null, to: null, isFlight: false, durationMs: 2600 });
   const [screensaverPulseCoords, setScreensaverPulseCoords] = useState<GpsCoordinates | null>(null);
+  const pulseScreenPosRef = useRef<{ x: number; y: number } | null>(null);
   const [fsHudVisible, setFsHudVisible] = useState(true);
   const [screensaverHoverPaused, setScreensaverHoverPaused] = useState(false);
   const [screensaverControlHover, setScreensaverControlHover] = useState(false);
@@ -898,6 +899,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     setExploreStatus(null);
     setScreensaverArc({ from: null, to: null, isFlight: false, durationMs: 2600 });
     setScreensaverPulseCoords(null);
+    pulseScreenPosRef.current = null;
     setHistoryPanelOpen(false);
     setHistoryExpanded(false);
     if (hoverPauseTimerRef.current !== null) {
@@ -2027,6 +2029,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         zoom: meta?.zoomHint ?? (pt.geo.isOcean ? 4.8 : 7.4),
         seq: cameraSeqRef.current,
         durationMs: flyDurationMs,
+        focusXFrac: meta?.focusXFrac ?? 0.155,
+        focusYFrac: meta?.focusYFrac ?? 0.5,
       });
     },
     [],
@@ -2035,6 +2039,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const handleScreensaverPhase = useCallback((phase: ScreensaverPhase, pt: PlottedMediaPoint | null) => {
     if (phase === "idle" || !pt) {
       setScreensaverPulseCoords(null);
+      pulseScreenPosRef.current = null;
     }
   }, []);
 
@@ -3154,6 +3159,9 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 arcIsFlight={Boolean(screensaverArc.isFlight)}
                 arcFlightDurationMs={screensaverArc.durationMs || 2600}
                 activePulseCoords={screensaverPulseCoords}
+                onActivePulseScreenPos={(pos) => {
+                  pulseScreenPosRef.current = pos;
+                }}
                 slowAutoRotate={isFullscreen && !screensaverActive}
                 renderSelectedPopup={({ x, y, width, height }) => {
                   if (!selectedCluster || !selectedPoint) return null;
@@ -3256,6 +3264,9 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             arcIsFlight={Boolean(screensaverArc.isFlight)}
             arcFlightDurationMs={screensaverArc.durationMs || 2600}
             activePulseCoords={screensaverPulseCoords}
+            onActivePulseScreenPos={(pos) => {
+              pulseScreenPosRef.current = pos;
+            }}
             renderSelectedPopup={({ x, y, width, height }) => {
               if (!selectedCluster || !selectedPoint) return null;
               const cardW = 300;
@@ -3504,6 +3515,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             points={useViewportForShow ? listPoints : filteredPoints}
             navSeq={screensaverNav.seq}
             navDir={screensaverNav.dir}
+            pulseScreenPosRef={pulseScreenPosRef}
             onFocusMemory={handleScreensaverFocus}
             onPhaseChange={handleScreensaverPhase}
             onCounterChange={handleScreensaverCounter}
