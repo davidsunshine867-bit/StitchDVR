@@ -11,7 +11,7 @@ import {
   Dices, ArrowUpDown, Eye, Film, Youtube, Link2, Pause, Database, MapPin
 } from 'lucide-react';
 import { VideoFile, Album, AlbumScanStats, Flag, AlbumGroup, isYouTubeAlbum, YouTubeAlbum, YouTubeVideoItem, YouTubeWatchFilter } from '../types';
-import { isPhoto, isSteamDashFragmentName, createPlayableMediaUrl, doesMediaMatchAlbumEntry, formatBytes, formatDuration, safeLocalStorage, safePrompt, safeConfirm, safeAlert, getMobileFiles, saveMobileFiles, getMediaRotations, setMediaRotation, ThumbnailPrioritization, generateConfigExportFilename, exportMediaDatabaseLines, importMediaDatabaseEntry, generateThumb, isThumbDecoderBusy } from '../utils';
+import { isPhoto, isSteamDashFragmentName, createPlayableMediaUrl, doesMediaMatchAlbumEntry, compileAlbumEntryMatcher, doesVideoMatchCompiledEntries, formatBytes, formatDuration, safeLocalStorage, safePrompt, safeConfirm, safeAlert, getMobileFiles, saveMobileFiles, getMediaRotations, setMediaRotation, ThumbnailPrioritization, generateConfigExportFilename, exportMediaDatabaseLines, importMediaDatabaseEntry, generateThumb, isThumbDecoderBusy } from '../utils';
 import { ensurePictureModesPersisted } from '../videoAdjustments';
 import { useAppVersion } from '../config/version';
 import { SystemDriveInfo, isTauriDesktop, scanPathMediaSummary, scanNativePaths, createNativeFileProxy } from '../platformFs';
@@ -52,6 +52,21 @@ import { addManualVideosToYouTubeAlbum, syncAllYouTubeSources, syncSingleYouTube
 import { showAppToast } from '../toastUtils';
 import { YouTubeSearchModal } from './youtube/YouTubeSearchModal';
 import { YouTubeAlbumManagerModal } from './youtube/YouTubeAlbumManagerModal';
+
+interface CachedAlbumCoreEntry {
+  albumVids: VideoFile[];
+  sortedVids: VideoFile[];
+  anchorSamples: VideoFile[];
+  durationTotal: number;
+  sizeTotal: number;
+  photoCount: number;
+  videoCount: number;
+  earliest: number | null;
+  latest: number | null;
+}
+
+const albumCoreArrayCache = new WeakMap<VideoFile[], Map<string, CachedAlbumCoreEntry>>();
+const SCRUB_ANCHOR_LIMIT = 300;
 
 interface AlbumManagerProps {
   albums: Album[];
@@ -460,6 +475,8 @@ export default function AlbumManager({
   const [albumScrubIndexCache, setAlbumScrubIndexCache] = useState<
     Record<string, { samples: AlbumScrubSample[]; totalCount: number }>
   >({});
+  const albumScrubIndexCacheRef = useRef(albumScrubIndexCache);
+  albumScrubIndexCacheRef.current = albumScrubIndexCache;
   const syncedScrubSigRef = useRef<Map<string, string>>(new Map());
   const hoverThumbTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hoverThumbFailedRef = useRef<Set<string>>(new Set());
@@ -1078,7 +1095,7 @@ export default function AlbumManager({
     }
   };
 
-  // Helper matching function (memoized)
+  // Helper matching function (memoized, avoids rescanning unrelated albums against active album's videos array)
   const getAlbumVideos = useCallback((album: Album): VideoFile[] => {
     if (isYouTubeAlbum(album)) {
       return buildVideoFilesForYouTubeAlbum(album);
@@ -1087,7 +1104,13 @@ export default function AlbumManager({
       return [];
     }
 
-    const sourceVideos = albumVideosCache[album.id] || videos;
+    const cachedList = albumVideosCache[album.id];
+    const hasCachedForAlbum = Boolean(cachedList && cachedList.length > 0);
+    // Only fall back to scanning App's active `videos` array if this IS the active album (or no active album is loaded)
+    if (!hasCachedForAlbum && activeAlbumId && activeAlbumId !== album.id) {
+      return [];
+    }
+    const sourceVideos = hasCachedForAlbum ? cachedList! : videos;
     if (sourceVideos.length === 0) {
       return [];
     }
@@ -1097,14 +1120,23 @@ export default function AlbumManager({
     const entries = album.directories.map((d) => d.trim()).filter(Boolean);
     if (entries.length === 0) return [];
 
+    if (hasCachedForAlbum) {
+      // Cached list already belongs strictly to this album; only filter media type if needed
+      if (albumIncludePhotos && albumIncludeVideos) return sourceVideos;
+      return sourceVideos.filter((v) => {
+        const isPic = isPhoto(v.file);
+        return isPic ? albumIncludePhotos : albumIncludeVideos;
+      });
+    }
+
+    const matcher = compileAlbumEntryMatcher(entries);
     return sourceVideos.filter((v) => {
       const isPic = isPhoto(v.file);
       if (isPic && !albumIncludePhotos) return false;
       if (!isPic && !albumIncludeVideos) return false;
-
-      return entries.some((entry) => doesMediaMatchAlbumEntry(v, entry));
+      return doesVideoMatchCompiledEntries(v, matcher);
     });
-  }, [isMobileView, albumVideosCache, videos]);
+  }, [isMobileView, albumVideosCache, videos, activeAlbumId]);
 
   // Real-time multi-word search (matches ANY word)
   const searchTerms = useMemo(() => {
@@ -1160,7 +1192,175 @@ export default function AlbumManager({
     };
   }, []);
 
-  // Pre-compute metrics once per album so sorting and cards do O(1) lookups instead of O(N log N) rescans per frame
+  // Stage 1: Heavy album media metrics cached in WeakMap per VideoFile[] reference so thumbnail/scrub updates NEVER re-scan 330k items
+  const albumCoreMetricsById = useMemo(() => {
+    const coreMap: Record<string, CachedAlbumCoreEntry> = {};
+    const anchorTarget = Math.max(SCRUB_ANCHOR_LIMIT, albumScrubMaxStops || 0);
+
+    for (const album of albums) {
+      if (isYouTubeAlbum(album)) {
+        const ytVids = buildVideoFilesForYouTubeAlbum(album);
+        const sortedVids = [...ytVids].sort((a, b) => a.startTime - b.startTime);
+        let durationTotal = 0;
+        let sizeTotal = 0;
+        for (let i = 0; i < sortedVids.length; i++) {
+          durationTotal += sortedVids[i].duration || 0;
+          sizeTotal += sortedVids[i].size || 0;
+        }
+        coreMap[album.id] = {
+          albumVids: ytVids,
+          sortedVids,
+          anchorSamples: downsampleChronologicalItems(sortedVids, anchorTarget),
+          durationTotal,
+          sizeTotal,
+          photoCount: 0,
+          videoCount: sortedVids.length,
+          earliest: sortedVids.length > 0 ? sortedVids[0].startTime : null,
+          latest: sortedVids.length > 0 ? sortedVids[sortedVids.length - 1].startTime : null,
+        };
+        continue;
+      }
+
+      if (isMobileView || album.directories.length === 0) {
+        coreMap[album.id] = {
+          albumVids: [],
+          sortedVids: [],
+          anchorSamples: [],
+          durationTotal: 0,
+          sizeTotal: 0,
+          photoCount: 0,
+          videoCount: 0,
+          earliest: null,
+          latest: null,
+        };
+        continue;
+      }
+
+      const cachedList = albumVideosCache[album.id];
+      const hasCached = Boolean(cachedList && cachedList.length > 0);
+      if (!hasCached && activeAlbumId && activeAlbumId !== album.id) {
+        coreMap[album.id] = {
+          albumVids: [],
+          sortedVids: [],
+          anchorSamples: [],
+          durationTotal: album.scanStats?.totalDurationSec || 0,
+          sizeTotal: album.scanStats?.totalBytes || 0,
+          photoCount: album.scanStats?.totalPhotos || 0,
+          videoCount: album.scanStats?.totalVideos || 0,
+          earliest: album.scanStats?.earliestTimestamp ?? null,
+          latest: album.scanStats?.latestTimestamp ?? null,
+        };
+        continue;
+      }
+
+      const sourceArray = hasCached ? cachedList! : videos;
+      if (sourceArray.length === 0) {
+        coreMap[album.id] = {
+          albumVids: [],
+          sortedVids: [],
+          anchorSamples: [],
+          durationTotal: album.scanStats?.totalDurationSec || 0,
+          sizeTotal: album.scanStats?.totalBytes || 0,
+          photoCount: album.scanStats?.totalPhotos || 0,
+          videoCount: album.scanStats?.totalVideos || 0,
+          earliest: album.scanStats?.earliestTimestamp ?? null,
+          latest: album.scanStats?.latestTimestamp ?? null,
+        };
+        continue;
+      }
+
+      const albumIncludePhotos = album.includePhotos !== undefined ? album.includePhotos : false;
+      const albumIncludeVideos = album.includeVideos !== undefined ? album.includeVideos : true;
+      const entriesKey = hasCached ? 'cached' : album.directories.map((d) => d.trim()).filter(Boolean).join('|');
+      const cacheKey = `${album.id}::${albumIncludePhotos ? 1 : 0}${albumIncludeVideos ? 1 : 0}::${anchorTarget}::${entriesKey}`;
+
+      let arrayBucket = albumCoreArrayCache.get(sourceArray);
+      if (!arrayBucket) {
+        arrayBucket = new Map();
+        albumCoreArrayCache.set(sourceArray, arrayBucket);
+      }
+      const hit = arrayBucket.get(cacheKey);
+      if (hit) {
+        coreMap[album.id] = hit;
+        continue;
+      }
+
+      let albumVids: VideoFile[];
+      if (hasCached) {
+        if (albumIncludePhotos && albumIncludeVideos) {
+          albumVids = sourceArray;
+        } else {
+          albumVids = sourceArray.filter((v) => {
+            const isPic = isPhoto(v.file);
+            return isPic ? albumIncludePhotos : albumIncludeVideos;
+          });
+        }
+      } else {
+        const entries = album.directories.map((d) => d.trim()).filter(Boolean);
+        if (entries.length === 0) {
+          albumVids = [];
+        } else {
+          const matcher = compileAlbumEntryMatcher(entries);
+          albumVids = sourceArray.filter((v) => {
+            const isPic = isPhoto(v.file);
+            if (isPic && !albumIncludePhotos) return false;
+            if (!isPic && !albumIncludeVideos) return false;
+            return doesVideoMatchCompiledEntries(v, matcher);
+          });
+        }
+      }
+
+      if (albumVids.length === 0) {
+        const emptyCore: CachedAlbumCoreEntry = {
+          albumVids: [],
+          sortedVids: [],
+          anchorSamples: [],
+          durationTotal: 0,
+          sizeTotal: 0,
+          photoCount: 0,
+          videoCount: 0,
+          earliest: null,
+          latest: null,
+        };
+        arrayBucket.set(cacheKey, emptyCore);
+        coreMap[album.id] = emptyCore;
+        continue;
+      }
+
+      let isSorted = true;
+      let prevStart = -Infinity;
+      let durationTotal = 0;
+      let sizeTotal = 0;
+      let photoCount = 0;
+      for (let i = 0; i < albumVids.length; i++) {
+        const v = albumVids[i];
+        if (v.startTime < prevStart) isSorted = false;
+        prevStart = v.startTime;
+        durationTotal += v.duration || 0;
+        sizeTotal += v.size || 0;
+        if (isPhoto(v.file as unknown as File)) photoCount++;
+      }
+
+      const sortedVids = isSorted ? albumVids : [...albumVids].sort((a, b) => a.startTime - b.startTime);
+      const computedCore: CachedAlbumCoreEntry = {
+        albumVids,
+        sortedVids,
+        anchorSamples: downsampleChronologicalItems(sortedVids, anchorTarget),
+        durationTotal,
+        sizeTotal,
+        photoCount,
+        videoCount: sortedVids.length - photoCount,
+        earliest: sortedVids[0].startTime,
+        latest: sortedVids[sortedVids.length - 1].startTime,
+      };
+      arrayBucket.set(cacheKey, computedCore);
+      coreMap[album.id] = computedCore;
+    }
+
+    return coreMap;
+  }, [albums, isMobileView, albumVideosCache, videos, activeAlbumId, albumScrubMaxStops]);
+
+  // Stage 2: Lightweight overlay combining cached core metrics with scrub samples & thumb overlays (O(<=300) per album)
   const albumMetricsById = useMemo(() => {
     const map: Record<string, {
       albumVids: VideoFile[];
@@ -1178,12 +1378,12 @@ export default function AlbumManager({
     }> = {};
 
     for (const album of albums) {
-      const albumVids = getAlbumVideos(album);
+      const core = albumCoreMetricsById[album.id];
       const indexed = albumScrubIndexCache[album.id];
       const videoThumbsMap = albumVideoThumbCache[album.id];
       const albumThumbCount = getAlbumThumbCount(album);
 
-      if (albumVids.length === 0) {
+      if (!core || core.sortedVids.length === 0) {
         const rawIndexedSamples: AlbumScrubSample[] = indexed?.samples || [];
         const scrubEntries: AlbumScrubSample[] =
           albumScrubMaxStops === 0
@@ -1191,58 +1391,48 @@ export default function AlbumManager({
             : downsampleChronologicalItems<AlbumScrubSample>(rawIndexedSamples, albumScrubMaxStops);
         const sampledStripStops = downsampleChronologicalItems<AlbumScrubSample>(scrubEntries, albumThumbCount);
         const scrubTotalCount = indexed?.totalCount || scrubEntries.length;
-        const earliest = scrubEntries.length > 0 ? scrubEntries[0].startTime : null;
-        const latest = scrubEntries.length > 0 ? scrubEntries[scrubEntries.length - 1].startTime : null;
+        const earliest = core?.earliest ?? (scrubEntries.length > 0 ? scrubEntries[0].startTime : null);
+        const latest = core?.latest ?? (scrubEntries.length > 0 ? scrubEntries[scrubEntries.length - 1].startTime : null);
         map[album.id] = {
-          albumVids,
-          sortedVids: albumVids,
+          albumVids: core?.albumVids || [],
+          sortedVids: core?.sortedVids || [],
           scrubEntries,
           sampledStripStops,
           scrubTotalCount,
           scrubSource: scrubEntries.length > 0 ? 'index' : 'none',
-          durationTotal: 0,
-          sizeTotal: 0,
-          photoCount: 0,
-          videoCount: 0,
+          durationTotal: core?.durationTotal || 0,
+          sizeTotal: core?.sizeTotal || 0,
+          photoCount: core?.photoCount || 0,
+          videoCount: core?.videoCount || 0,
           earliest,
           latest,
         };
         continue;
       }
 
-      const sortedVids = [...albumVids].sort((a, b) => a.startTime - b.startTime);
-      let durationTotal = 0;
-      let sizeTotal = 0;
-      let photoCount = 0;
-      for (let i = 0; i < sortedVids.length; i++) {
-        const v = sortedVids[i];
-        durationTotal += v.duration;
-        sizeTotal += v.size;
-        if (isPhoto(v.file as unknown as File)) {
-          photoCount++;
-        }
-      }
-      const downsampled = downsampleChronologicalItems(sortedVids, albumScrubMaxStops);
+      const downsampled = albumScrubMaxStops === 0
+        ? []
+        : downsampleChronologicalItems(core.anchorSamples, albumScrubMaxStops);
       const scrubEntries = downsampled.map((v) => videoFileToScrubSample(v, videoThumbsMap));
       const sampledStripStops = downsampleChronologicalItems<AlbumScrubSample>(scrubEntries, albumThumbCount);
       map[album.id] = {
-        albumVids,
-        sortedVids,
+        albumVids: core.albumVids,
+        sortedVids: core.sortedVids,
         scrubEntries,
         sampledStripStops,
-        scrubTotalCount: sortedVids.length,
+        scrubTotalCount: core.sortedVids.length,
         scrubSource: 'live',
-        durationTotal,
-        sizeTotal,
-        photoCount,
-        videoCount: sortedVids.length - photoCount,
-        earliest: sortedVids[0].startTime,
-        latest: sortedVids[sortedVids.length - 1].startTime,
+        durationTotal: core.durationTotal,
+        sizeTotal: core.sizeTotal,
+        photoCount: core.photoCount,
+        videoCount: core.videoCount,
+        earliest: core.earliest,
+        latest: core.latest,
       };
     }
 
     return map;
-  }, [albums, getAlbumVideos, albumScrubIndexCache, albumVideoThumbCache, videoFileToScrubSample, albumScrubMaxStops, getAlbumThumbCount]);
+  }, [albums, albumCoreMetricsById, albumScrubIndexCache, albumVideoThumbCache, videoFileToScrubSample, albumScrubMaxStops, getAlbumThumbCount]);
 
   const thumbReadiness = useMemo(() => {
     void scrubSlotFailTick;
@@ -1289,6 +1479,7 @@ export default function AlbumManager({
   useEffect(() => {
     if (isMobileView || !thumbsHydrated) return;
     const updates: Record<string, { samples: AlbumScrubSample[]; totalCount: number }> = {};
+    const curIndexCache = albumScrubIndexCacheRef.current;
     for (const album of albums) {
       const m = albumMetricsById[album.id];
       if (!m || m.scrubSource !== 'live') continue;
@@ -1296,7 +1487,7 @@ export default function AlbumManager({
       const first = m.scrubEntries[0];
       const last = m.scrubEntries[m.scrubEntries.length - 1];
       const sig = `${albumScrubMaxStops}:${m.scrubTotalCount}:${first?.id || ''}:${last?.id || ''}:${first?.startTime || 0}:${last?.startTime || 0}`;
-      const existingIdx = albumScrubIndexCache[album.id];
+      const existingIdx = curIndexCache[album.id];
       if (
         syncedScrubSigRef.current.get(album.id) === sig &&
         existingIdx &&
@@ -1315,7 +1506,7 @@ export default function AlbumManager({
     if (Object.keys(updates).length > 0) {
       setAlbumScrubIndexCache((prev) => ({ ...prev, ...updates }));
     }
-  }, [isMobileView, thumbsHydrated, albums, albumMetricsById, albumScrubIndexCache, albumScrubMaxStops]);
+  }, [isMobileView, thumbsHydrated, albums, albumMetricsById, albumScrubMaxStops]);
 
   // Silent Auto-Adjust Album Stops: measure Album view load duration (mount/open -> hydrated & painted)
   // Target: ~750ms (600-900ms equilibrium, max 300 stops), adjusts silently without toast/alerts once per Album view load.
@@ -1460,13 +1651,14 @@ export default function AlbumManager({
     };
   }, [isMobileView, isViewActive, thumbsHydrated, albums, albumMetricsById]);
 
-  // Real-time background GPS progress ticker
+  // Real-time background GPS progress ticker (only re-render when Album Manager view is visible)
   const [gpsProgressTick, setGpsProgressTick] = useState(0);
   useEffect(() => {
+    if (!isViewActive) return;
     const onGpsUpdate = () => setGpsProgressTick((t) => t + 1);
     window.addEventListener(ALBUM_GPS_PROGRESS_EVENT, onGpsUpdate);
     return () => window.removeEventListener(ALBUM_GPS_PROGRESS_EVENT, onGpsUpdate);
-  }, []);
+  }, [isViewActive]);
 
   // Library-wide totals (Albums, Videos, Photos) displayed beside "STITCH DVR ALBUM LIBRARY"
   const libraryTotals = useMemo(() => {

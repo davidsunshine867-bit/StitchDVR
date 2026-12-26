@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
-import { VirtuosoGrid, GridComponents, GridListProps, ContextProp } from 'react-virtuoso';
+import { Virtuoso, VirtuosoGrid, GridComponents, GridListProps, ContextProp } from 'react-virtuoso';
 import { VideoFile } from '../types';
 import {
   formatBytes,
@@ -8,6 +8,8 @@ import {
   formatFolderDisplay,
   thumbnailCache,
   filmstripCache,
+  setThumbnailCacheEntry,
+  setFilmstripCacheEntry,
   generateThumb,
   generateFilmstrip,
   isPhoto,
@@ -20,6 +22,7 @@ import {
   getGlobalTimeFormat,
   ThumbnailPrioritization,
   isUiBusy,
+  isQueuesPausedForUiOrPlayback,
   isMouseMoving,
   getMouseIdleRemainingMs,
   getThumbIdleConfig,
@@ -28,6 +31,11 @@ import {
   isBackgroundProcessingPaused,
   invalidateThumbnailCount,
 } from '../utils';
+import {
+  uploadThumbDatasetToWorker,
+  runThumbQueryInWorker,
+  WorkerThumbItem,
+} from '../workers/mediaQueryClient';
 import {
   SearchScope,
   isVideoMatchingSearch,
@@ -121,7 +129,7 @@ function scheduleThumbQueueRetry(delayMs: number = 300) {
 }
 
 function pumpThumbQueue() {
-  if (typeof window !== 'undefined' && isBackgroundProcessingPaused()) {
+  if (typeof window !== 'undefined' && (isBackgroundProcessingPaused() || isQueuesPausedForUiOrPlayback())) {
     scheduleThumbQueueRetry(350);
     return;
   }
@@ -170,17 +178,17 @@ function pumpThumbQueue() {
     generateThumb(job.file, 1, undefined, 'visible')
       .then((url) => {
         if (url) {
-          thumbnailCache.set(job.id, url);
+          setThumbnailCacheEntry(job.id, url);
           invalidateThumbnailCount();
           window.dispatchEvent(new CustomEvent('thumb-generated', { detail: { id: job.id, videoId: job.id, url } }));
           job.resolve(url);
         } else {
-          thumbnailCache.set(job.id, 'error');
+          setThumbnailCacheEntry(job.id, 'error');
           job.resolve('error');
         }
       })
       .catch(() => {
-        thumbnailCache.set(job.id, 'error');
+        setThumbnailCacheEntry(job.id, 'error');
         job.resolve('error');
       })
       .finally(() => {
@@ -232,14 +240,25 @@ export function requestQueuedThumbnail(id: string, file: File): Promise<string> 
   });
 }
 
+const THUMB_NUMERIC_COLLATOR = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: 'base',
+});
+const folderDisplayPathCache = new WeakMap<VideoFile, string>();
+
 function getFolderDisplayPath(v: VideoFile): string {
+  const cached = folderDisplayPathCache.get(v);
+  if (cached !== undefined) return cached;
+  let result = 'Root Folder';
   const clean = getCleanFolderPath(v);
-  if (clean) return clean;
-  if (v.relativePath) {
+  if (clean) {
+    result = clean;
+  } else if (v.relativePath) {
     const parts = v.relativePath.replace(/\\/g, '/').split('/');
-    if (parts.length > 1) return parts.slice(0, -1).join('/');
+    if (parts.length > 1) result = parts.slice(0, -1).join('/');
   }
-  return 'Root Folder';
+  folderDisplayPathCache.set(v, result);
+  return result;
 }
 
 function formatCardTimestamp(ts: number, timeFormat: '12h' | '24h'): string {
@@ -472,7 +491,7 @@ const ThumbnailCard: React.FC<ThumbnailCardProps> = React.memo(
       }
       const triggerHoverStrip = () => {
         const idleCfg = getThumbIdleConfig();
-        if (!video.file || isBackgroundProcessingPaused() || (ThumbnailPrioritization.isPlaying && !isActivePlaying)) return;
+        if (!video.file || isBackgroundProcessingPaused() || isQueuesPausedForUiOrPlayback() || (ThumbnailPrioritization.isPlaying && !isActivePlaying)) return;
         if (!isActivePlaying && (isUiBusy() || (idleCfg.mouseIdleHaltEnabled && isMouseMoving(idleCfg.mouseIdleDelayMs)))) {
           hoverTimerRef.current = window.setTimeout(
             triggerHoverStrip,
@@ -483,7 +502,7 @@ const ThumbnailCard: React.FC<ThumbnailCardProps> = React.memo(
         generateFilmstrip(video.file, 6, video.startTime || 0, undefined, undefined, isActivePlaying)
           .then((url) => {
             if (url) {
-              filmstripCache.set(video.id, url);
+              setFilmstripCacheEntry(video.id, url);
               invalidateThumbnailCount();
               setFilmstripUrl(url);
               window.dispatchEvent(new CustomEvent('filmstrip-generated', { detail: { id: video.id } }));
@@ -774,10 +793,18 @@ export default function ThumbnailGridView({
   });
   const [showExcluded, setShowExcluded] = useState<boolean>(false);
   const gridContentContainerRef = useRef<HTMLDivElement | null>(null);
+  const [containerWidth, setContainerWidth] = useState<number>(1200);
 
   useEffect(() => {
     const el = gridContentContainerRef.current;
     if (!el) return;
+    const measure = () => {
+      const w = el.clientWidth;
+      if (w > 0) setContainerWidth(w);
+    };
+    measure();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
     const onWheel = (e: WheelEvent) => {
       const target = e.target as HTMLElement | null;
       if (!target || !target.closest('[data-thumb-zoom-target="true"]')) return;
@@ -788,7 +815,10 @@ export default function ThumbnailGridView({
       setTileWidth((prev) => Math.max(130, Math.min(420, prev + step)));
     };
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
+    return () => {
+      ro?.disconnect();
+      el.removeEventListener('wheel', onWheel);
+    };
   }, []);
   const [respectTimeRange, setRespectTimeRange] = useState<boolean>(true);
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
@@ -855,37 +885,88 @@ export default function ThumbnailGridView({
     [searchQuery, aiSearchMode]
   );
 
-  // Distinct folder list for quick jump dropdown
+  // Upload large datasets to Web Worker so filtering & sorting never block main thread
+  const thumbDatasetVersionRef = useRef(0);
+  const [workerDatasetVersion, setWorkerDatasetVersion] = useState(0);
+  const [workerFilteredResult, setWorkerFilteredResult] = useState<{
+    version: number;
+    items: VideoFile[];
+    bytes: number;
+    duration: number;
+  } | null>(null);
+  const useWorkerQuery = videos.length >= 5000;
+
+  useEffect(() => {
+    if (!isActive || !useWorkerQuery) return;
+    const nextVer = ++thumbDatasetVersionRef.current;
+    let cancelled = false;
+    // Build lightweight worker rows in idle slice so initial paint happens first
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      const items: WorkerThumbItem[] = new Array(videos.length);
+      for (let i = 0; i < videos.length; i++) {
+        const v = videos[i];
+        const folder = getFolderDisplayPath(v);
+        items[i] = {
+          idx: i,
+          name: v.name || '',
+          folder,
+          folderLower: folder.toLowerCase(),
+          nameLower: (v.file?.name || v.name || '').toLowerCase(),
+          startTime: v.startTime || 0,
+          size: v.size || 0,
+          duration: v.duration || 0,
+          isPic: isPhoto(v.file as any),
+          excluded: Boolean(v.excluded),
+          hour: new Date(v.startTime || 0).getHours(),
+        };
+      }
+      if (uploadThumbDatasetToWorker('thumbs-main', nextVer, items)) {
+        setWorkerDatasetVersion(nextVer);
+      }
+    }, 0);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isActive, useWorkerQuery, videos]);
+
+  // Distinct folder list for quick jump dropdown (deferred when view inactive)
   const availableFolders = useMemo(() => {
+    if (!isActive) return [];
     const counts = new Map<string, number>();
-    videos.forEach((v) => {
-      if (!showExcluded && v.excluded) return;
+    for (let i = 0; i < videos.length; i++) {
+      const v = videos[i];
+      if (!showExcluded && v.excluded) continue;
       const fp = getFolderDisplayPath(v);
       counts.set(fp, (counts.get(fp) || 0) + 1);
-    });
+    }
     return Array.from(counts.entries())
       .map(([path, count]) => ({ path, count, display: formatFolderDisplay(path, 48) }))
-      .sort((a, b) => a.display.localeCompare(b.display));
-  }, [videos, showExcluded]);
+      .sort((a, b) => THUMB_NUMERIC_COLLATOR.compare(a.display, b.display));
+  }, [isActive, videos, showExcluded]);
 
   // Base counts for type toggle
   const mediaCounts = useMemo(() => {
+    if (!isActive) return { vidCount: 0, photoCount: 0, excludedCount: 0, total: 0 };
     let vidCount = 0;
     let photoCount = 0;
     let excludedCount = 0;
-    videos.forEach((v) => {
+    for (let i = 0; i < videos.length; i++) {
+      const v = videos[i];
       if (v.excluded) {
         excludedCount++;
-        if (!showExcluded) return;
+        if (!showExcluded) continue;
       }
       if (isPhoto(v.file as any)) photoCount++;
       else vidCount++;
-    });
+    }
     return { vidCount, photoCount, excludedCount, total: vidCount + photoCount };
-  }, [videos, showExcluded]);
+  }, [isActive, videos, showExcluded]);
 
   // Pre-filter candidate pool (respects type, timeRange, daypart, folder, excluded)
   const scopeCandidateVideos = useMemo(() => {
+    if (!isActive) return [];
     const useRange = respectTimeRange && !isEntireTimelineView && timeRange !== null;
     return videos.filter((v) => {
       if (!showExcluded && v.excluded) return false;
@@ -910,6 +991,7 @@ export default function ThumbnailGridView({
       return true;
     });
   }, [
+    isActive,
     videos,
     showExcluded,
     mediaType,
@@ -922,8 +1004,97 @@ export default function ThumbnailGridView({
 
   const hasAiResults = Object.keys(aiResultsMap).length > 0 || aiActiveQuery !== '';
 
-  // Filtered & sorted list
-  const filteredVideos = useMemo(() => {
+  // Run large-library filter+sort on Web Worker when dataset is uploaded
+  useEffect(() => {
+    if (!isActive || !useWorkerQuery || workerDatasetVersion === 0) return;
+    let cancelled = false;
+    const useRange = respectTimeRange && !isEntireTimelineView && timeRange !== null;
+    const hasSearch = !!(searchQuery && searchQuery.trim());
+    const hasAdvancedOps =
+      hasSearch && /[:*?"()|]|(\bAND\b|\bOR\b|\bNOT\b)/i.test(searchQuery);
+
+    let allowedMask: Uint8Array | null = null;
+    if (aiActiveQuery) {
+      allowedMask = new Uint8Array(videos.length);
+      for (let i = 0; i < videos.length; i++) {
+        allowedMask[i] = !aiShowMatchesOnly || aiResultsMap[videos[i].id]?.match === true ? 1 : 0;
+      }
+    } else if (!aiSearchMode && hasAdvancedOps) {
+      allowedMask = new Uint8Array(videos.length);
+      for (let i = 0; i < videos.length; i++) {
+        allowedMask[i] = isVideoMatchingSearch(videos[i], searchQuery, searchScope).matches ? 1 : 0;
+      }
+    }
+
+    let aiConfidenceByIdx: Float32Array | null = null;
+    if (aiActiveQuery && aiShowMatchesOnly) {
+      aiConfidenceByIdx = new Float32Array(videos.length);
+      for (let i = 0; i < videos.length; i++) {
+        aiConfidenceByIdx[i] = aiResultsMap[videos[i].id]?.confidence ?? 0;
+      }
+    }
+
+    void runThumbQueryInWorker({
+      datasetKey: 'thumbs-main',
+      datasetVersion: workerDatasetVersion,
+      showExcluded,
+      mediaType,
+      timeRange: useRange && timeRange ? { start: timeRange.start, end: timeRange.end } : null,
+      daypart: daypartFilter,
+      selectedFolder,
+      searchQuery: aiSearchMode ? '' : searchQuery,
+      includeFiles: searchScope.includeFiles,
+      includeFolders: searchScope.includeFolders,
+      sortField,
+      sortDir,
+      allowedMask,
+      aiConfidenceByIdx,
+    }).then((res) => {
+      if (cancelled || res.stale || !res.indices) return;
+      const idxArr = res.indices;
+      const mapped: VideoFile[] = new Array(idxArr.length);
+      for (let i = 0; i < idxArr.length; i++) {
+        mapped[i] = videos[idxArr[i]];
+      }
+      setWorkerFilteredResult({
+        version: workerDatasetVersion,
+        items: mapped,
+        bytes: res.bytes || 0,
+        duration: res.duration || 0,
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isActive,
+    useWorkerQuery,
+    workerDatasetVersion,
+    videos,
+    showExcluded,
+    mediaType,
+    respectTimeRange,
+    isEntireTimelineView,
+    timeRange,
+    daypartFilter,
+    selectedFolder,
+    searchQuery,
+    searchScope,
+    sortField,
+    sortDir,
+    aiActiveQuery,
+    aiShowMatchesOnly,
+    aiResultsMap,
+    aiSearchMode,
+  ]);
+
+  // Filtered & sorted list (sync fast path for <5k items or initial render before worker completes)
+  const syncFilteredVideos = useMemo(() => {
+    if (!isActive) return [];
+    if (useWorkerQuery && workerFilteredResult && workerFilteredResult.version === workerDatasetVersion) {
+      return workerFilteredResult.items;
+    }
     const hasSearch = !!(searchQuery && searchQuery.trim());
 
     const list = scopeCandidateVideos.filter((v) => {
@@ -954,20 +1125,17 @@ export default function ThumbnailGridView({
       if (sortField === 'date') {
         cmp = a.startTime - b.startTime;
       } else if (sortField === 'name') {
-        cmp = a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+        cmp = THUMB_NUMERIC_COLLATOR.compare(a.name, b.name);
       } else if (sortField === 'size') {
         cmp = (a.size || 0) - (b.size || 0);
       } else if (sortField === 'duration') {
         cmp = (a.duration || 0) - (b.duration || 0);
       } else if (sortField === 'folder') {
-        cmp = getFolderDisplayPath(a).localeCompare(getFolderDisplayPath(b), undefined, {
-          numeric: true,
-          sensitivity: 'base',
-        });
+        cmp = THUMB_NUMERIC_COLLATOR.compare(getFolderDisplayPath(a), getFolderDisplayPath(b));
       } else if (sortField === 'type') {
         const aType = isPhoto(a.file as any) ? 'photo' : 'video';
         const bType = isPhoto(b.file as any) ? 'photo' : 'video';
-        cmp = aType.localeCompare(bType);
+        cmp = aType < bType ? -1 : aType > bType ? 1 : 0;
       }
       if (cmp === 0) cmp = a.startTime - b.startTime;
       return cmp * dirMult;
@@ -975,6 +1143,10 @@ export default function ThumbnailGridView({
 
     return list;
   }, [
+    isActive,
+    useWorkerQuery,
+    workerFilteredResult,
+    workerDatasetVersion,
     scopeCandidateVideos,
     aiActiveQuery,
     aiShowMatchesOnly,
@@ -985,6 +1157,8 @@ export default function ThumbnailGridView({
     sortField,
     sortDir,
   ]);
+
+  const filteredVideos = syncFilteredVideos;
 
   const aiMatchCount = useMemo(
     () => (Object.values(aiResultsMap) as AiVisionMatchResult[]).filter((r) => r.match).length,
@@ -1062,18 +1236,22 @@ export default function ThumbnailGridView({
   }, [aiConfig, searchQuery, scopeCandidateVideos]);
 
   const summaryStats = useMemo(() => {
+    if (useWorkerQuery && workerFilteredResult && workerFilteredResult.version === workerDatasetVersion) {
+      return { bytes: workerFilteredResult.bytes, duration: workerFilteredResult.duration };
+    }
     let bytes = 0;
     let duration = 0;
-    for (const v of filteredVideos) {
+    for (let i = 0; i < filteredVideos.length; i++) {
+      const v = filteredVideos[i];
       bytes += v.size || 0;
       duration += v.duration || 0;
     }
     return { bytes, duration };
-  }, [filteredVideos]);
+  }, [filteredVideos, useWorkerQuery, workerFilteredResult, workerDatasetVersion]);
 
   // Grouped sections when groupBy !== 'none'
   const groupedSections = useMemo(() => {
-    if (groupBy === 'none') return [];
+    if (!isActive || groupBy === 'none') return [];
     const map = new Map<
       string,
       {
@@ -1145,12 +1323,51 @@ export default function ThumbnailGridView({
     if (groupBy === 'daypart') {
       sections.sort((a, b) => a.sortOrder - b.sortOrder);
     } else if (groupBy === 'folder') {
-      sections.sort((a, b) => a.title.localeCompare(b.title));
+      sections.sort((a, b) => THUMB_NUMERIC_COLLATOR.compare(a.title, b.title));
     } else {
       sections.sort((a, b) => (sortDir === 'asc' ? a.sortOrder - b.sortOrder : b.sortOrder - a.sortOrder));
     }
     return sections;
-  }, [filteredVideos, groupBy, sortDir]);
+  }, [isActive, filteredVideos, groupBy, sortDir]);
+
+  type GroupedVirtualRow =
+    | {
+        kind: 'header';
+        key: string;
+        sec: {
+          key: string;
+          title: string;
+          subtitle?: string;
+          items: VideoFile[];
+          size: number;
+          duration: number;
+        };
+      }
+    | { kind: 'gridRow'; key: string; items: VideoFile[] };
+
+  const groupedColumnCount = useMemo(() => {
+    const usable = Math.max(240, containerWidth - 32);
+    return Math.max(1, Math.floor((usable + 12) / (tileWidth + 12)));
+  }, [containerWidth, tileWidth]);
+
+  const groupedVirtualRows = useMemo<GroupedVirtualRow[]>(() => {
+    if (!isActive || groupBy === 'none' || groupedSections.length === 0) return [];
+    const rows: GroupedVirtualRow[] = [];
+    for (let s = 0; s < groupedSections.length; s++) {
+      const sec = groupedSections[s];
+      rows.push({ kind: 'header', key: `hdr:${sec.key}`, sec });
+      if (!collapsedGroups[sec.key]) {
+        for (let i = 0; i < sec.items.length; i += groupedColumnCount) {
+          rows.push({
+            kind: 'gridRow',
+            key: `row:${sec.key}:${i}`,
+            items: sec.items.slice(i, i + groupedColumnCount),
+          });
+        }
+      }
+    }
+    return rows;
+  }, [isActive, groupBy, groupedSections, collapsedGroups, groupedColumnCount]);
 
   // Quick Preview Modal media object URL management
   useEffect(() => {
@@ -1780,123 +1997,128 @@ export default function ThumbnailGridView({
               )}
             </div>
           </div>
+        ) : !isActive ? (
+          <div className="w-full h-full" />
         ) : groupBy === 'none' ? (
-          isActive ? (
-            <VirtuosoGrid
-              style={{ height: '100%', width: '100%' }}
-              data={filteredVideos}
-              context={gridContext}
-              components={VIRTUOSO_GRID_COMPONENTS}
-              overscan={350}
-              computeItemKey={(_index, item) => item.id}
-              itemContent={renderGridItem}
-            />
-          ) : (
-            <div className="w-full h-full" />
-          )
+          <VirtuosoGrid
+            style={{ height: '100%', width: '100%' }}
+            data={filteredVideos}
+            context={gridContext}
+            components={VIRTUOSO_GRID_COMPONENTS}
+            overscan={350}
+            computeItemKey={(_index, item) => item.id}
+            itemContent={renderGridItem}
+          />
         ) : (
-          <div className="h-full overflow-y-auto px-4 py-3 space-y-5">
-            {groupedSections.map((sec) => {
-              const isCollapsed = !!collapsedGroups[sec.key];
-              return (
-                <section key={sec.key} className="space-y-2.5">
-                  <div
-                    onContextMenu={(e) => {
-                      if (groupBy !== 'folder') return;
-                      const folderPath = normalizeContextPathForDisplay(sec.subtitle || sec.key);
-                      openContextMenu(e, {
-                        type: 'folder',
-                        path: folderPath,
-                        name: sec.title,
-                        videosInScope: sec.items,
-                        sourceView: 'thumbnail-grid-group',
-                        onOpenBrowse: () =>
-                          setSelectedFolder((prev) => (prev === sec.key ? null : sec.key)),
-                      });
-                    }}
-                    className="sticky top-0 z-10 flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-zinc-900/95 backdrop-blur border border-zinc-800 shadow-sm"
-                  >
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setCollapsedGroups((prev) => ({ ...prev, [sec.key]: !prev[sec.key] }))
-                      }
-                      className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer group"
-                      title={sec.subtitle || sec.title}
+          <Virtuoso
+            style={{ height: '100%', width: '100%' }}
+            data={groupedVirtualRows}
+            overscan={420}
+            computeItemKey={(_index, row) => row.key}
+            itemContent={(_index, row) => {
+              if (row.kind === 'header') {
+                const sec = row.sec;
+                const isCollapsed = !!collapsedGroups[sec.key];
+                return (
+                  <div className="px-4 pt-3 pb-2">
+                    <div
+                      onContextMenu={(e) => {
+                        if (groupBy !== 'folder') return;
+                        const folderPath = normalizeContextPathForDisplay(sec.subtitle || sec.key);
+                        openContextMenu(e, {
+                          type: 'folder',
+                          path: folderPath,
+                          name: sec.title,
+                          videosInScope: sec.items,
+                          sourceView: 'thumbnail-grid-group',
+                          onOpenBrowse: () =>
+                            setSelectedFolder((prev) => (prev === sec.key ? null : sec.key)),
+                        });
+                      }}
+                      className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-zinc-900/95 border border-zinc-800 shadow-sm"
                     >
-                      {isCollapsed ? (
-                        <ChevronRight className="w-4 h-4 text-zinc-400 shrink-0" />
-                      ) : (
-                        <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
-                      )}
-                      <span className="text-xs font-semibold text-zinc-100 group-hover:text-white truncate">
-                        {sec.title}
-                      </span>
-                      <span className="text-[11px] font-mono text-zinc-400 tabular-nums shrink-0">
-                        {sec.items.length} {sec.items.length === 1 ? 'item' : 'items'} ·{' '}
-                        {formatBytes(sec.size)} · {formatDuration(sec.duration)}
-                      </span>
-                    </button>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {groupBy === 'folder' && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSelectedFolder((prev) => (prev === sec.key ? null : sec.key))
-                          }
-                          className={`px-2 py-1 rounded-md text-[11px] font-mono border cursor-pointer transition-colors whitespace-nowrap ${
-                            selectedFolder === sec.key
-                              ? 'bg-blue-600 border-blue-500 text-white'
-                              : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:text-white'
-                          }`}
-                        >
-                          {selectedFolder === sec.key ? 'Showing Folder' : 'Isolate Folder'}
-                        </button>
-                      )}
                       <button
                         type="button"
-                        onClick={() => onPlayVideo(sec.items[0])}
-                        className="px-2 py-1 rounded-md bg-blue-600/90 hover:bg-blue-500 text-white text-[11px] font-mono cursor-pointer transition-colors whitespace-nowrap flex items-center gap-1"
+                        onClick={() =>
+                          setCollapsedGroups((prev) => ({ ...prev, [sec.key]: !prev[sec.key] }))
+                        }
+                        className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer group"
+                        title={sec.subtitle || sec.title}
                       >
-                        <Play className="w-3 h-3 fill-current" />
-                        <span>Play First</span>
+                        {isCollapsed ? (
+                          <ChevronRight className="w-4 h-4 text-zinc-400 shrink-0" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
+                        )}
+                        <span className="text-xs font-semibold text-zinc-100 group-hover:text-white truncate">
+                          {sec.title}
+                        </span>
+                        <span className="text-[11px] font-mono text-zinc-400 tabular-nums shrink-0">
+                          {sec.items.length} {sec.items.length === 1 ? 'item' : 'items'} ·{' '}
+                          {formatBytes(sec.size)} · {formatDuration(sec.duration)}
+                        </span>
                       </button>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {groupBy === 'folder' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedFolder((prev) => (prev === sec.key ? null : sec.key))
+                            }
+                            className={`px-2 py-1 rounded-md text-[11px] font-mono border cursor-pointer transition-colors whitespace-nowrap ${
+                              selectedFolder === sec.key
+                                ? 'bg-blue-600 border-blue-500 text-white'
+                                : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:text-white'
+                            }`}
+                          >
+                            {selectedFolder === sec.key ? 'Showing Folder' : 'Isolate Folder'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onPlayVideo(sec.items[0])}
+                          className="px-2 py-1 rounded-md bg-blue-600/90 hover:bg-blue-500 text-white text-[11px] font-mono cursor-pointer transition-colors whitespace-nowrap flex items-center gap-1"
+                        >
+                          <Play className="w-3 h-3 fill-current" />
+                          <span>Play First</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
-
-                  {!isCollapsed && (
-                    <div
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: `repeat(auto-fill, minmax(${tileWidth}px, 1fr))`,
-                        gap: '12px',
-                      }}
-                    >
-                      {sec.items.map((item) => (
-                        <ThumbnailCard
-                          key={item.id}
-                          video={item}
-                          tileWidth={tileWidth}
-                          aspect={aspect}
-                          isActivePlaying={activePlayingVideo?.id === item.id}
-                          highlightTokens={highlightTokens}
-                          timeFormat={timeFormat}
-                          aiResult={aiResultsMap[item.id]}
-                          onPreview={setPreviewVideo}
-                          onPlay={onPlayVideo}
-                          onToggleExclude={onToggleExclude}
-                          onFilterFolder={(fp) =>
-                            setSelectedFolder((prev) => (prev === fp ? null : fp))
-                          }
-                        />
-                      ))}
-                    </div>
-                  )}
-                </section>
+                );
+              }
+              return (
+                <div
+                  className="px-4 pb-3"
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: `repeat(${groupedColumnCount}, minmax(0, 1fr))`,
+                    gap: '12px',
+                  }}
+                >
+                  {row.items.map((item) => (
+                    <ThumbnailCard
+                      key={item.id}
+                      video={item}
+                      tileWidth={tileWidth}
+                      aspect={aspect}
+                      isActivePlaying={activePlayingVideo?.id === item.id}
+                      highlightTokens={highlightTokens}
+                      timeFormat={timeFormat}
+                      aiResult={aiResultsMap[item.id]}
+                      onPreview={setPreviewVideo}
+                      onPlay={onPlayVideo}
+                      onToggleExclude={onToggleExclude}
+                      onFilterFolder={(fp) =>
+                        setSelectedFolder((prev) => (prev === fp ? null : fp))
+                      }
+                    />
+                  ))}
+                </div>
               );
-            })}
-          </div>
+            }}
+          />
         )}
       </div>
 

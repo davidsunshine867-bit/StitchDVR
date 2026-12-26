@@ -74,10 +74,12 @@ import {
   startBackgroundGpsScanner,
 } from "../gpsIndexStore";
 import { loadAlbumMediaCache, rehydrateCachedVideos } from "../albumMediaCache";
+import { Virtuoso, VirtuosoHandle } from "react-virtuoso";
 import {
   isPhoto,
   thumbnailCache,
   filmstripCache,
+  setFilmstripCacheEntry,
   generateFilmstrip,
   createPlayableMediaUrl,
   revokePlayableMediaUrl,
@@ -85,7 +87,17 @@ import {
   safeLocalStorage,
   formatDuration,
   isBackgroundProcessingPaused,
+  isQueuesPausedForUiOrPlayback,
+  isViewTransitionBusy,
+  isUiBusy,
+  setMapWorkBusy,
+  isMapWorkBusy,
 } from "../utils";
+import {
+  uploadMapDatasetToWorker,
+  runMapClusterInWorker,
+  WorkerMapPoint,
+} from "../workers/mediaQueryClient";
 import { isVideoMatchingSearch } from "../searchUtils";
 import {
   AgeSearchConfig,
@@ -169,6 +181,7 @@ interface MarkerClusterGroup {
   key: string;
   coords: GpsCoordinates;
   items: PlottedMediaPoint[];
+  totalCount?: number;
   hasReal: boolean;
   hasCalculated: boolean;
 }
@@ -375,13 +388,13 @@ const MapItemFilmstrip: React.FC<MapItemFilmstripProps> = ({
       };
     }
 
-    if (isBackgroundProcessingPaused() || pendingMapFilmstrips.has(video.id)) return;
+    if (isBackgroundProcessingPaused() || isQueuesPausedForUiOrPlayback() || pendingMapFilmstrips.has(video.id)) return;
     let active = true;
     pendingMapFilmstrips.add(video.id);
     void generateFilmstrip(video.file, 6, video.startTime || 0, undefined, undefined, false)
       .then((url) => {
         if (url) {
-          filmstripCache.set(video.id, url);
+          setFilmstripCacheEntry(video.id, url);
           if (active) setStripUrl(url);
         }
       })
@@ -604,9 +617,6 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   // City Filter (Update 7)
   const [selectedCityNames, setSelectedCityNames] = useState<Set<string> | null>(null);
   const [citiesModalOpen, setCitiesModalOpen] = useState(false);
-
-  // Expand All List View (Update 6)
-  const [showAllListItems, setShowAllListItems] = useState(false);
 
   // Map Navigation: Box Zoom & Editable Polygon Filter (Update 3)
   const [interactionMode, setInteractionMode] = useState<OfflineMapInteractionMode>("pan");
@@ -995,13 +1005,49 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     [sidebarWidth],
   );
 
-  // Listen to GPS & details updates
+  // Listen to GPS & details updates (throttled >= 2000ms so background scans never stall UI)
   useEffect(() => {
-    const onDetails = () => setDetailsTick((t) => t + 1);
-    const onGps = () => setGpsTick((t) => t + 1);
+    let lastDetailsAt = 0;
+    let lastGpsAt = 0;
+    let detailsTimer: number | null = null;
+    let gpsTimer: number | null = null;
+
+    const triggerDetails = () => {
+      detailsTimer = null;
+      if (isViewTransitionBusy() || isMapWorkBusy()) {
+        detailsTimer = window.setTimeout(triggerDetails, 600);
+        return;
+      }
+      lastDetailsAt = Date.now();
+      setDetailsTick((t) => t + 1);
+    };
+
+    const triggerGps = () => {
+      gpsTimer = null;
+      if (isViewTransitionBusy() || isMapWorkBusy()) {
+        gpsTimer = window.setTimeout(triggerGps, 600);
+        return;
+      }
+      lastGpsAt = Date.now();
+      setGpsTick((t) => t + 1);
+    };
+
+    const onDetails = () => {
+      const wait = Math.max(0, 2000 - (Date.now() - lastDetailsAt));
+      if (detailsTimer !== null) return;
+      detailsTimer = window.setTimeout(triggerDetails, wait);
+    };
+    const onGps = () => {
+      const wait = Math.max(0, 2000 - (Date.now() - lastGpsAt));
+      if (gpsTimer !== null) return;
+      gpsTimer = window.setTimeout(triggerGps, wait);
+    };
+
     window.addEventListener(MEDIA_DETAILS_UPDATED_EVENT, onDetails);
     window.addEventListener(ALBUM_GPS_PROGRESS_EVENT, onGps);
     return () => {
+      if (detailsTimer !== null) window.clearTimeout(detailsTimer);
+      if (gpsTimer !== null) window.clearTimeout(gpsTimer);
       window.removeEventListener(MEDIA_DETAILS_UPDATED_EVENT, onDetails);
       window.removeEventListener(ALBUM_GPS_PROGRESS_EVENT, onGps);
     };
@@ -1021,23 +1067,27 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     };
   }, []);
 
-  // Hydrate ALL local albums' media & GPS records from permanent IndexedDB caches
-  // with cooperative yields so Player -> Map transitions never freeze the UI thread.
+  // Hydrate unloaded local albums' media & GPS records from IndexedDB with yields and heap bounds
   useEffect(() => {
     if (localAlbums.length === 0) return;
     let cancelled = false;
     let bgTimer: ReturnType<typeof setTimeout> | null = null;
     void (async () => {
-      // Let first paint complete cleanly before starting bulk IDB rehydration
-      await new Promise((r) => setTimeout(r, 16));
+      // Let first paint & transition complete cleanly before starting bulk IDB rehydration
+      await new Promise((r) => setTimeout(r, 36));
+      let addedCount = 0;
       const additions: Record<string, VideoFile[]> = {};
       for (let i = 0; i < localAlbums.length; i++) {
         const alb = localAlbums[i];
         if (cancelled) return;
+        while (!cancelled && (isViewTransitionBusy() || isUiBusy())) {
+          await new Promise((r) => setTimeout(r, 60));
+        }
+        if (cancelled) return;
         await ensureAlbumGpsItemsLoaded(alb.id);
         const ram = cacheRef.current?.[alb.id];
         if (ram && ram.length > 0) {
-          additions[alb.id] = ram;
+          // Already live in albumVideosCache; avoid duplicating references inside hydratedAlbumVideos
           continue;
         }
         if (hydratedRef.current[alb.id]?.length) {
@@ -1046,9 +1096,16 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         const rec = await loadAlbumMediaCache(alb.id);
         if (rec && rec.entries.length > 0) {
           additions[alb.id] = rehydrateCachedVideos(rec.entries);
+          addedCount++;
+        }
+        if (addedCount >= 3 && !cancelled) {
+          const flush = { ...additions };
+          for (const k of Object.keys(additions)) delete additions[k];
+          addedCount = 0;
+          setHydratedAlbumVideos((prev) => ({ ...prev, ...flush }));
         }
         // Yield to UI event loop after each IDB album rehydration
-        await new Promise((r) => setTimeout(r, 0));
+        await new Promise((r) => setTimeout(r, 4));
       }
       if (!cancelled) {
         if (Object.keys(additions).length > 0) {
@@ -1065,12 +1122,13 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               return hydratedRef.current[alb.id] || [];
             },
           );
-        }, 180);
+        }, 250);
       }
     })();
     return () => {
       cancelled = true;
       if (bgTimer) clearTimeout(bgTimer);
+      hydratedRef.current = {};
     };
   }, [localAlbums]);
 
@@ -1086,10 +1144,18 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     }
   }, []);
 
+  // Cache matching albums per PlottedMediaPoint so card/row renders are O(1)
+  const matchingAlbumsCache = useMemo(
+    () => new WeakMap<PlottedMediaPoint, Album[]>(),
+    [localAlbums],
+  );
+
   // Helper: map any video to all matching albums
   const resolveMatchingAlbums = useCallback(
     (pt: PlottedMediaPoint): Album[] => {
       if (localAlbums.length === 0) return [];
+      const cached = matchingAlbumsCache.get(pt);
+      if (cached) return cached;
       const byId = new Set<string>(pt.albumIds);
       for (const alb of localAlbums) {
         if (byId.has(alb.id)) continue;
@@ -1097,9 +1163,11 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           byId.add(alb.id);
         }
       }
-      return localAlbums.filter((a) => byId.has(a.id));
+      const res = localAlbums.filter((a) => byId.has(a.id));
+      matchingAlbumsCache.set(pt, res);
+      return res;
     },
-    [localAlbums],
+    [localAlbums, matchingAlbumsCache],
   );
 
   // Merge all albums' media into a deduplicated pool while respecting selectedAlbumIds
@@ -1408,43 +1476,194 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     });
   }, [cityQuery, citiesVersion, filteredPoints]);
 
-  // Group identical/near-identical coords (~1m) so pins never hide each other
-  const clusters = useMemo<MarkerClusterGroup[]>(() => {
-    const groups: Record<string, MarkerClusterGroup> = {};
-    for (const pt of filteredPoints) {
-      const key = `${pt.coords.lat.toFixed(5)},${pt.coords.lng.toFixed(5)}`;
-      if (!groups[key]) {
-        groups[key] = {
-          key,
-          coords: pt.coords,
-          items: [],
-          hasReal: false,
-          hasCalculated: false,
-        };
-      }
-      groups[key].items.push(pt);
-      if (pt.isCalculated) groups[key].hasCalculated = true;
-      else groups[key].hasReal = true;
+  // Upload compact coordinate dataset to Web Worker whenever allPoints updates
+  const mapDatasetVersionRef = useRef(0);
+  const pointIndexById = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < allPoints.length; i++) {
+      map.set(allPoints[i].video.id, i);
     }
-    return Object.values(groups);
-  }, [filteredPoints]);
+    return map;
+  }, [allPoints]);
 
-  const canvasClusters = useMemo<OfflineMapPinCluster[]>(() => {
-    return clusters.map((c) => {
-      const first = c.items[0];
-      return {
-        key: c.key,
-        coords: c.coords,
-        itemCount: c.items.length,
-        hasReal: c.hasReal,
-        hasCalculated: c.hasCalculated,
-        isOcean: Boolean(first?.geo.isOcean),
-        primaryLabel: first?.video.name || "Location",
-        primarySubLabel:
-          first?.locationLabel || formatGpsForGoogleMaps(c.coords) || "",
+  const [uploadedDatasetVersion, setUploadedDatasetVersion] = useState(0);
+  useEffect(() => {
+    const version = mapDatasetVersionRef.current + 1;
+    mapDatasetVersionRef.current = version;
+    const compact: WorkerMapPoint[] = new Array(allPoints.length);
+    for (let i = 0; i < allPoints.length; i++) {
+      const pt = allPoints[i];
+      compact[i] = {
+        idx: i,
+        lat: pt.coords.lat,
+        lng: pt.coords.lng,
+        isCalc: pt.isCalculated,
+        isOcean: Boolean(pt.geo.isOcean),
+        label: pt.video.name || "Location",
+        subLabel: pt.locationLabel || "",
       };
-    });
-  }, [clusters]);
+    }
+    uploadMapDatasetToWorker(version, compact);
+    setUploadedDatasetVersion(version);
+  }, [allPoints]);
+
+  // Debounce bounds slightly during panning when zoomed in (>= 5.2) so clustering doesn't thrash
+  const [clusterQueryBounds, setClusterQueryBounds] = useState<OfflineMapBounds | null>(null);
+  const mapZoomRaw = currentBounds?.zoom ?? savedMapSession.camera?.zoom ?? 2.2;
+  const clusterZoomBucket = Math.round(mapZoomRaw * 2) / 2;
+
+  useEffect(() => {
+    if (!currentBounds) return;
+    if (!clusterQueryBounds) {
+      setClusterQueryBounds(currentBounds);
+      return;
+    }
+    if (clusterZoomBucket < 5.2 && Math.abs(clusterQueryBounds.zoom - currentBounds.zoom) < 0.45) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setClusterQueryBounds(currentBounds);
+    }, 85);
+    return () => window.clearTimeout(timer);
+  }, [currentBounds, clusterZoomBucket, clusterQueryBounds]);
+
+  // Zoom-adaptive spatial clustering + viewport culling offloaded to Web Worker
+  const [clusters, setClusters] = useState<MarkerClusterGroup[]>([]);
+  const [canvasClusters, setCanvasClusters] = useState<OfflineMapPinCluster[]>([]);
+
+  useEffect(() => {
+    if (uploadedDatasetVersion === 0) return;
+    if (allPoints.length === 0 || filteredPoints.length === 0) {
+      setClusters([]);
+      setCanvasClusters([]);
+      setMapWorkBusy(false);
+      return;
+    }
+
+    let cancelled = false;
+    let filteredIndices: Int32Array | null = null;
+    if (filteredPoints.length !== allPoints.length) {
+      filteredIndices = new Int32Array(filteredPoints.length);
+      let writeIdx = 0;
+      for (let i = 0; i < filteredPoints.length; i++) {
+        const idx = pointIndexById.get(filteredPoints[i].video.id);
+        if (idx !== undefined) {
+          filteredIndices[writeIdx++] = idx;
+        }
+      }
+      if (writeIdx < filteredIndices.length) {
+        filteredIndices = filteredIndices.subarray(0, writeIdx);
+      }
+    }
+
+    setMapWorkBusy(true, 1800);
+    const boundsArg = clusterQueryBounds
+      ? {
+          minLat: clusterQueryBounds.minLat,
+          maxLat: clusterQueryBounds.maxLat,
+          minLng: clusterQueryBounds.minLng,
+          maxLng: clusterQueryBounds.maxLng,
+        }
+      : null;
+
+    void runMapClusterInWorker(
+      uploadedDatasetVersion,
+      clusterZoomBucket,
+      boundsArg,
+      filteredIndices,
+    )
+      .then((res) => {
+        if (cancelled) return;
+        if (!res.stale && res.clusters) {
+          const nextClusters: MarkerClusterGroup[] = new Array(res.clusters.length);
+          const nextCanvas: OfflineMapPinCluster[] = new Array(res.clusters.length);
+          for (let i = 0; i < res.clusters.length; i++) {
+            const c = res.clusters[i];
+            const items: PlottedMediaPoint[] = [];
+            for (let j = 0; j < c.memberIndices.length; j++) {
+              const pt = allPoints[c.memberIndices[j]];
+              if (pt) items.push(pt);
+            }
+            const coords = { lat: c.lat, lng: c.lng };
+            nextClusters[i] = {
+              key: c.key,
+              coords,
+              items,
+              totalCount: c.itemCount,
+              hasReal: c.hasReal,
+              hasCalculated: c.hasCalculated,
+            };
+            nextCanvas[i] = {
+              key: c.key,
+              coords,
+              itemCount: c.itemCount,
+              hasReal: c.hasReal,
+              hasCalculated: c.hasCalculated,
+              isOcean: c.isOcean,
+              primaryLabel: c.primaryLabel,
+              primarySubLabel: c.primarySubLabel || formatGpsForGoogleMaps(coords) || "",
+            };
+          }
+          setClusters(nextClusters);
+          setCanvasClusters(nextCanvas);
+          return;
+        }
+
+        if (res.stale && typeof Worker === "undefined") {
+          // Non-worker fallback with exact spatial grouping
+          const groups: Record<string, MarkerClusterGroup> = {};
+          for (let i = 0; i < filteredPoints.length; i++) {
+            const pt = filteredPoints[i];
+            const key = `${pt.coords.lat.toFixed(5)},${pt.coords.lng.toFixed(5)}`;
+            if (!groups[key]) {
+              groups[key] = {
+                key,
+                coords: pt.coords,
+                items: [],
+                hasReal: false,
+                hasCalculated: false,
+              };
+            }
+            groups[key].items.push(pt);
+            if (pt.isCalculated) groups[key].hasCalculated = true;
+            else groups[key].hasReal = true;
+          }
+          const vals = Object.values(groups);
+          setClusters(vals);
+          setCanvasClusters(
+            vals.map((c) => {
+              const first = c.items[0];
+              return {
+                key: c.key,
+                coords: c.coords,
+                itemCount: c.items.length,
+                hasReal: c.hasReal,
+                hasCalculated: c.hasCalculated,
+                isOcean: Boolean(first?.geo.isOcean),
+                primaryLabel: first?.video.name || "Location",
+                primarySubLabel:
+                  first?.locationLabel || formatGpsForGoogleMaps(c.coords) || "",
+              };
+            }),
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setMapWorkBusy(false);
+      });
+
+    return () => {
+      cancelled = true;
+      setMapWorkBusy(false);
+    };
+  }, [
+    uploadedDatasetVersion,
+    allPoints,
+    filteredPoints,
+    pointIndexById,
+    clusterZoomBucket,
+    clusterQueryBounds,
+  ]);
 
   const clusterMap = useMemo(() => {
     const m = new Map<string, MarkerClusterGroup>();
@@ -1533,10 +1752,36 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     };
   }, [activeHoverPoint?.video.id]);
 
-  const selectedCluster = useMemo(
-    () => clusterMap.get(selectedClusterKey || "") || null,
-    [clusterMap, selectedClusterKey],
-  );
+  const selectedCluster = useMemo<MarkerClusterGroup | null>(() => {
+    if (!selectedClusterKey) return null;
+    const fromClusterMap = clusterMap.get(selectedClusterKey);
+    if (fromClusterMap) return fromClusterMap;
+    // Fallback for exact "lat,lng" selection (from list click / Show on Map) when map zoom uses spatial g:* keys
+    if (!selectedClusterKey.startsWith("g:") && selectedClusterKey.includes(",")) {
+      const items: PlottedMediaPoint[] = [];
+      let hasReal = false;
+      let hasCalculated = false;
+      for (let i = 0; i < filteredPoints.length && items.length < 500; i++) {
+        const pt = filteredPoints[i];
+        if (`${pt.coords.lat.toFixed(5)},${pt.coords.lng.toFixed(5)}` === selectedClusterKey) {
+          items.push(pt);
+          if (pt.isCalculated) hasCalculated = true;
+          else hasReal = true;
+        }
+      }
+      if (items.length > 0) {
+        return {
+          key: selectedClusterKey,
+          coords: items[0].coords,
+          items,
+          totalCount: items.length,
+          hasReal,
+          hasCalculated,
+        };
+      }
+    }
+    return null;
+  }, [clusterMap, selectedClusterKey, filteredPoints]);
 
   const selectedPoint = useMemo(() => {
     if (!selectedCluster || selectedCluster.items.length === 0) return null;
@@ -1689,6 +1934,13 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     }, 1800);
   }, []);
 
+  const listVirtuosoRef = useRef<VirtuosoHandle | null>(null);
+  const thumbCols = sidebarWidth >= 600 ? 3 : 2;
+  const thumbRowCount = useMemo(
+    () => Math.ceil(listPoints.length / thumbCols),
+    [listPoints.length, thumbCols],
+  );
+
   const handleSelectPoint = useCallback(
     (pt: PlottedMediaPoint) => {
       const key = `${pt.coords.lat.toFixed(5)},${pt.coords.lng.toFixed(5)}`;
@@ -1700,9 +1952,14 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       } else {
         setClusterItemIndex(0);
       }
+      const listIdx = listPoints.findIndex((item) => item.video.id === pt.video.id);
+      if (listIdx >= 0) {
+        const targetIdx = listViewMode === "thumbnail" ? Math.floor(listIdx / thumbCols) : listIdx;
+        listVirtuosoRef.current?.scrollToIndex({ index: targetIdx, align: "center", behavior: "smooth" });
+      }
       flyTo(pt.coords, 11.5);
     },
-    [clusters, flyTo],
+    [clusters, listPoints, listViewMode, thumbCols, flyTo],
   );
 
   const handleOpenPopup = useCallback((pt: PlottedMediaPoint, offsetSec: number = 0) => {
@@ -2582,8 +2839,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               </div>
             </div>
 
-            {/* Area Media List */}
-            <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
+            {/* Area Media List (Virtualized for 330k+ libraries) */}
+            <div className="flex-1 min-h-0 flex flex-col">
               {listPoints.length === 0 ? (
                 <div className="text-center py-8 px-4 text-xs text-zinc-500 space-y-2">
                   <Compass className="w-7 h-7 mx-auto text-zinc-600" />
@@ -2599,67 +2856,240 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   </p>
                 </div>
               ) : listViewMode === "thumbnail" ? (
-                <div className={`grid gap-1.5 ${sidebarWidth >= 600 ? "grid-cols-3" : "grid-cols-2"}`}>
-                  {(showAllListItems ? listPoints : listPoints.slice(0, 240)).map((pt) => {
-                    const isSelected = selectedPoint?.video.id === pt.video.id;
-                    const thumbUrl = thumbnailCache.get(pt.video.id);
-                    const matchingAlbums = resolveMatchingAlbums(pt);
+                <Virtuoso
+                  ref={listVirtuosoRef}
+                  className="flex-1"
+                  totalCount={thumbRowCount}
+                  overscan={240}
+                  itemContent={(rowIdx) => {
+                    const start = rowIdx * thumbCols;
+                    const rowSlice = listPoints.slice(start, start + thumbCols);
                     return (
                       <div
-                        key={pt.video.id}
-                        onClick={() => handleSelectPoint(pt)}
-                        className={`rounded-lg border overflow-hidden cursor-pointer transition-colors flex flex-col ${
-                          isSelected
-                            ? pt.isCalculated
-                              ? "bg-amber-950/40 border-amber-500/70"
-                              : "bg-emerald-950/40 border-emerald-500/70"
-                            : "bg-zinc-950/80 border-zinc-800/90 hover:border-zinc-700"
+                        className={`grid gap-1.5 px-2 py-0.75 ${
+                          thumbCols === 3 ? "grid-cols-3" : "grid-cols-2"
                         }`}
                       >
-                        <div
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleOpenPopup(pt, 0);
-                          }}
-                          className="relative h-20 bg-zinc-900 flex items-center justify-center overflow-hidden group/th"
-                          title="Click to open in popup viewer"
-                        >
-                          {thumbUrl ? (
-                            <img
-                              src={thumbUrl}
-                              alt={pt.video.name}
-                              loading="lazy"
-                              decoding="async"
-                              className="w-full h-full object-cover"
-                            />
-                          ) : pt.isPhotoItem ? (
-                            <ImageIcon className="w-5 h-5 text-emerald-400/70" />
-                          ) : (
-                            <VideoIcon className="w-5 h-5 text-blue-400/70" />
-                          )}
-                          <span
-                            className={`absolute top-1 right-1 text-[8.5px] font-mono px-1 rounded bg-black/80 ${
-                              pt.isCalculated ? "text-amber-300" : "text-emerald-300"
+                        {rowSlice.map((pt) => {
+                          const isSelected = selectedPoint?.video.id === pt.video.id;
+                          const thumbUrl = thumbnailCache.get(pt.video.id);
+                          const matchingAlbums = resolveMatchingAlbums(pt);
+                          return (
+                            <div
+                              key={pt.video.id}
+                              onClick={() => handleSelectPoint(pt)}
+                              className={`rounded-lg border overflow-hidden cursor-pointer transition-colors flex flex-col ${
+                                isSelected
+                                  ? pt.isCalculated
+                                    ? "bg-amber-950/40 border-amber-500/70"
+                                    : "bg-emerald-950/40 border-emerald-500/70"
+                                  : "bg-zinc-950/80 border-zinc-800/90 hover:border-zinc-700"
+                              }`}
+                            >
+                              <div
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleOpenPopup(pt, 0);
+                                }}
+                                className="relative h-20 bg-zinc-900 flex items-center justify-center overflow-hidden group/th"
+                                title="Click to open in popup viewer"
+                              >
+                                {thumbUrl ? (
+                                  <img
+                                    src={thumbUrl}
+                                    alt={pt.video.name}
+                                    loading="lazy"
+                                    decoding="async"
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : pt.isPhotoItem ? (
+                                  <ImageIcon className="w-5 h-5 text-emerald-400/70" />
+                                ) : (
+                                  <VideoIcon className="w-5 h-5 text-blue-400/70" />
+                                )}
+                                <span
+                                  className={`absolute top-1 right-1 text-[8.5px] font-mono px-1 rounded bg-black/80 ${
+                                    pt.isCalculated ? "text-amber-300" : "text-emerald-300"
+                                  }`}
+                                >
+                                  {pt.isCalculated ? "Calc" : "Real"}
+                                </span>
+                                <div className="absolute inset-0 bg-black/0 group-hover/th:bg-black/35 flex items-center justify-center transition-colors">
+                                  <Play className="w-5 h-5 text-white opacity-0 group-hover/th:opacity-100" />
+                                </div>
+                              </div>
+                              <div className="p-1.5 space-y-1 flex-1 flex flex-col justify-between">
+                                <div className="text-[10.5px] font-semibold text-zinc-100 truncate" title={pt.video.name}>
+                                  {pt.video.name}
+                                </div>
+                                <div className="flex items-center gap-1 pt-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleOpenPopup(pt, 0);
+                                    }}
+                                    className="flex-1 inline-flex items-center justify-center gap-1 px-1.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white text-[9.5px] font-semibold cursor-pointer"
+                                  >
+                                    <Play className="w-2.5 h-2.5" />
+                                    <span>Play</span>
+                                  </button>
+                                  <OpenInAlbumButton
+                                    matchingAlbums={matchingAlbums}
+                                    onPickAlbum={(alb) => handleOpenInAlbumAction(alb, pt.video, 0)}
+                                    compact
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  }}
+                />
+              ) : (
+                <Virtuoso
+                  ref={listVirtuosoRef}
+                  className="flex-1"
+                  data={listPoints}
+                  overscan={260}
+                  computeItemKey={(_, pt) => pt.video.id}
+                  itemContent={(_, pt) => {
+                    const isSelected = selectedPoint?.video.id === pt.video.id;
+                    const coordText = formatGpsForGoogleMaps(pt.coords) || "";
+                    const matchingAlbums = resolveMatchingAlbums(pt);
+                    const useCompactSingleLine = !showFilmstrip && sidebarWidth >= 520;
+
+                    if (useCompactSingleLine) {
+                      return (
+                        <div className="px-2 py-0.75">
+                          <div
+                            onClick={() => handleSelectPoint(pt)}
+                            className={`w-full px-2 py-1 rounded-lg border transition-colors cursor-pointer flex items-center gap-2 text-[11px] min-w-0 ${
+                              isSelected
+                                ? pt.isCalculated
+                                  ? "bg-amber-950/40 border-amber-500/60"
+                                  : "bg-emerald-950/40 border-emerald-500/60"
+                                : "bg-zinc-950/70 border-zinc-800/80 hover:border-zinc-700 hover:bg-zinc-900"
                             }`}
                           >
-                            {pt.isCalculated ? "Calc" : "Real"}
-                          </span>
-                          <div className="absolute inset-0 bg-black/0 group-hover/th:bg-black/35 flex items-center justify-center transition-colors">
-                            <Play className="w-5 h-5 text-white opacity-0 group-hover/th:opacity-100" />
-                          </div>
-                        </div>
-                        <div className="p-1.5 space-y-1 flex-1 flex flex-col justify-between">
-                          <div className="text-[10.5px] font-semibold text-zinc-100 truncate" title={pt.video.name}>
-                            {pt.video.name}
-                          </div>
-                          <div className="flex items-center gap-1 pt-0.5">
+                            {pt.isPhotoItem ? (
+                              <ImageIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                            ) : (
+                              <VideoIcon className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                            )}
+                            <span
+                              className="font-semibold text-zinc-100 truncate min-w-0 flex-[1.2]"
+                              title={pt.video.name}
+                            >
+                              {pt.video.name}
+                            </span>
+                            <span className="text-zinc-400 truncate flex-1 min-w-0 flex items-center gap-1">
+                              {pt.geo.isOcean ? (
+                                <Waves className="w-3 h-3 text-cyan-400 shrink-0" />
+                              ) : (
+                                <MapPin className="w-3 h-3 text-zinc-500 shrink-0" />
+                              )}
+                              <span className="truncate">{pt.locationLabel || coordText}</span>
+                            </span>
+                            <span
+                              className={`text-[9.5px] font-mono font-semibold shrink-0 ${
+                                pt.isCalculated ? "text-amber-400" : "text-emerald-400"
+                              }`}
+                            >
+                              {pt.isCalculated ? "Calc" : "Real"}
+                            </span>
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 handleOpenPopup(pt, 0);
                               }}
-                              className="flex-1 inline-flex items-center justify-center gap-1 px-1.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white text-[9.5px] font-semibold cursor-pointer"
+                              className="inline-flex items-center justify-center gap-1 px-1.5 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-[9.5px] font-semibold cursor-pointer shrink-0"
+                              title="Open in local popup viewer"
+                            >
+                              <Play className="w-2.5 h-2.5" />
+                              <span>Play</span>
+                            </button>
+                            <OpenInAlbumButton
+                              matchingAlbums={matchingAlbums}
+                              onPickAlbum={(alb) => handleOpenInAlbumAction(alb, pt.video, 0)}
+                              compact
+                            />
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div className="px-2 py-0.75">
+                        <div
+                          onClick={() => handleSelectPoint(pt)}
+                          className={`w-full text-left p-2 rounded-xl border transition-colors cursor-pointer ${
+                            isSelected
+                              ? pt.isCalculated
+                                ? "bg-amber-950/40 border-amber-500/60"
+                                : "bg-emerald-950/40 border-emerald-500/60"
+                              : "bg-zinc-950/70 border-zinc-800/80 hover:border-zinc-700 hover:bg-zinc-900"
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {pt.isPhotoItem ? (
+                                <ImageIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                              ) : (
+                                <VideoIcon className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                              )}
+                              <span className="text-xs font-semibold text-zinc-100 truncate">
+                                {pt.video.name}
+                              </span>
+                            </div>
+                            <span
+                              className={`text-[9.5px] font-mono font-semibold shrink-0 ${
+                                pt.isCalculated ? "text-amber-400" : "text-emerald-400"
+                              }`}
+                            >
+                              {pt.isCalculated ? "Calc" : "Real"}
+                            </span>
+                          </div>
+
+                          <div className="mt-1 flex items-center gap-1 text-[10.5px] text-zinc-300 min-w-0">
+                            {pt.geo.isOcean ? (
+                              <Waves className="w-3 h-3 text-cyan-400 shrink-0" />
+                            ) : (
+                              <MapPin className="w-3 h-3 text-zinc-500 shrink-0" />
+                            )}
+                            <span className="truncate">{pt.locationLabel || coordText}</span>
+                          </div>
+
+                          <div className="mt-0.5 flex items-center justify-between gap-2 text-[9.5px] font-mono text-zinc-500">
+                            <span className="truncate tabular-nums">{coordText}</span>
+                            {pt.isCalculated && pt.calcMatch && (
+                              <span className="text-amber-400/90 shrink-0">
+                                {pt.calcMatch.folderSteps} step{pt.calcMatch.folderSteps === 1 ? "" : "s"} ·{" "}
+                                {formatTimeDeltaShort(pt.calcMatch.timeDiffMs)}
+                              </span>
+                            )}
+                          </div>
+
+                          {showFilmstrip && (
+                            <MapItemFilmstrip
+                              video={pt.video}
+                              isPhotoItem={pt.isPhotoItem}
+                              onPlayOffset={(offsetSec) => handleOpenPopup(pt, offsetSec)}
+                            />
+                          )}
+
+                          <div className="mt-1.5 flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenPopup(pt, 0);
+                              }}
+                              className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-semibold cursor-pointer"
+                              title="Open in local popup viewer"
                             >
                               <Play className="w-2.5 h-2.5" />
                               <span>Play</span>
@@ -2673,174 +3103,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                         </div>
                       </div>
                     );
-                  })}
-                </div>
-              ) : (
-                (showAllListItems ? listPoints : listPoints.slice(0, 300)).map((pt) => {
-                  const isSelected = selectedPoint?.video.id === pt.video.id;
-                  const coordText = formatGpsForGoogleMaps(pt.coords) || "";
-                  const matchingAlbums = resolveMatchingAlbums(pt);
-                  const useCompactSingleLine = !showFilmstrip && sidebarWidth >= 520;
-
-                  if (useCompactSingleLine) {
-                    return (
-                      <div
-                        key={pt.video.id}
-                        onClick={() => handleSelectPoint(pt)}
-                        className={`w-full px-2 py-1 rounded-lg border transition-colors cursor-pointer flex items-center gap-2 text-[11px] min-w-0 ${
-                          isSelected
-                            ? pt.isCalculated
-                              ? "bg-amber-950/40 border-amber-500/60"
-                              : "bg-emerald-950/40 border-emerald-500/60"
-                            : "bg-zinc-950/70 border-zinc-800/80 hover:border-zinc-700 hover:bg-zinc-900"
-                        }`}
-                      >
-                        {pt.isPhotoItem ? (
-                          <ImageIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                        ) : (
-                          <VideoIcon className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                        )}
-                        <span
-                          className="font-semibold text-zinc-100 truncate min-w-0 flex-[1.2]"
-                          title={pt.video.name}
-                        >
-                          {pt.video.name}
-                        </span>
-                        <span className="text-zinc-400 truncate flex-1 min-w-0 flex items-center gap-1">
-                          {pt.geo.isOcean ? (
-                            <Waves className="w-3 h-3 text-cyan-400 shrink-0" />
-                          ) : (
-                            <MapPin className="w-3 h-3 text-zinc-500 shrink-0" />
-                          )}
-                          <span className="truncate">{pt.locationLabel || coordText}</span>
-                        </span>
-                        <span
-                          className={`text-[9.5px] font-mono font-semibold shrink-0 ${
-                            pt.isCalculated ? "text-amber-400" : "text-emerald-400"
-                          }`}
-                        >
-                          {pt.isCalculated ? "Calc" : "Real"}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleOpenPopup(pt, 0);
-                          }}
-                          className="inline-flex items-center justify-center gap-1 px-1.5 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-[9.5px] font-semibold cursor-pointer shrink-0"
-                          title="Open in local popup viewer"
-                        >
-                          <Play className="w-2.5 h-2.5" />
-                          <span>Play</span>
-                        </button>
-                        <OpenInAlbumButton
-                          matchingAlbums={matchingAlbums}
-                          onPickAlbum={(alb) => handleOpenInAlbumAction(alb, pt.video, 0)}
-                          compact
-                        />
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <div
-                      key={pt.video.id}
-                      onClick={() => handleSelectPoint(pt)}
-                      className={`w-full text-left p-2 rounded-xl border transition-colors cursor-pointer ${
-                        isSelected
-                          ? pt.isCalculated
-                            ? "bg-amber-950/40 border-amber-500/60"
-                            : "bg-emerald-950/40 border-emerald-500/60"
-                          : "bg-zinc-950/70 border-zinc-800/80 hover:border-zinc-700 hover:bg-zinc-900"
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          {pt.isPhotoItem ? (
-                            <ImageIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                          ) : (
-                            <VideoIcon className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                          )}
-                          <span className="text-xs font-semibold text-zinc-100 truncate">
-                            {pt.video.name}
-                          </span>
-                        </div>
-                        <span
-                          className={`text-[9.5px] font-mono font-semibold shrink-0 ${
-                            pt.isCalculated ? "text-amber-400" : "text-emerald-400"
-                          }`}
-                        >
-                          {pt.isCalculated ? "Calc" : "Real"}
-                        </span>
-                      </div>
-
-                      <div className="mt-1 flex items-center gap-1 text-[10.5px] text-zinc-300 min-w-0">
-                        {pt.geo.isOcean ? (
-                          <Waves className="w-3 h-3 text-cyan-400 shrink-0" />
-                        ) : (
-                          <MapPin className="w-3 h-3 text-zinc-500 shrink-0" />
-                        )}
-                        <span className="truncate">{pt.locationLabel || coordText}</span>
-                      </div>
-
-                      <div className="mt-0.5 flex items-center justify-between gap-2 text-[9.5px] font-mono text-zinc-500">
-                        <span className="truncate tabular-nums">{coordText}</span>
-                        {pt.isCalculated && pt.calcMatch && (
-                          <span className="text-amber-400/90 shrink-0">
-                            {pt.calcMatch.folderSteps} step{pt.calcMatch.folderSteps === 1 ? "" : "s"} ·{" "}
-                            {formatTimeDeltaShort(pt.calcMatch.timeDiffMs)}
-                          </span>
-                        )}
-                      </div>
-
-                      {showFilmstrip && (
-                        <MapItemFilmstrip
-                          video={pt.video}
-                          isPhotoItem={pt.isPhotoItem}
-                          onPlayOffset={(offsetSec) => handleOpenPopup(pt, offsetSec)}
-                        />
-                      )}
-
-                      <div className="mt-1.5 flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleOpenPopup(pt, 0);
-                          }}
-                          className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-semibold cursor-pointer"
-                          title="Open in local popup viewer"
-                        >
-                          <Play className="w-2.5 h-2.5" />
-                          <span>Play</span>
-                        </button>
-                        <OpenInAlbumButton
-                          matchingAlbums={matchingAlbums}
-                          onPickAlbum={(alb) => handleOpenInAlbumAction(alb, pt.video, 0)}
-                          compact
-                        />
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-              {listPoints.length > (listViewMode === "thumbnail" ? 240 : 300) && (
-                <div className="text-center text-[10px] font-mono text-zinc-500 py-2 space-y-1.5">
-                  <div>
-                    {showAllListItems
-                      ? `Showing all ${listPoints.length.toLocaleString()} items.`
-                      : `Showing first ${listViewMode === "thumbnail" ? 240 : 300} of ${listPoints.length.toLocaleString()} items (all pins are on the map).`}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowAllListItems((prev) => !prev)}
-                    className="px-2.5 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 text-[10.5px] font-medium cursor-pointer transition-colors"
-                  >
-                    {showAllListItems
-                      ? `Collapse to First ${listViewMode === "thumbnail" ? 240 : 300}`
-                      : `Expand & View All (${listPoints.length.toLocaleString()})`}
-                  </button>
-                </div>
+                  }}
+                />
               )}
             </div>
           </div>
@@ -3256,7 +3520,6 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 void document.exitFullscreen().catch(() => {});
               }
               setSidebarOpen(true);
-              setShowAllListItems(true);
               handleSelectPoint(pt);
             }}
             onOpenInAlbum={(alb, pt) => {
@@ -3325,7 +3588,6 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   void document.exitFullscreen().catch(() => {});
                 }
                 setSidebarOpen(true);
-                setShowAllListItems(true);
                 handleSelectPoint(pt);
               }}
               onOpenInAlbum={(alb, pt) => {

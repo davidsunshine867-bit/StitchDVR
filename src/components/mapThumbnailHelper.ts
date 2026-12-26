@@ -4,7 +4,9 @@ import {
   filmstripCache,
   isBackgroundProcessingPaused,
   isPhoto,
+  isQueuesPausedForUiOrPlayback,
   revokePlayableMediaUrl,
+  setThumbnailCacheEntry,
   thumbnailCache,
 } from "../utils";
 
@@ -95,7 +97,7 @@ async function generateThumbFromPhoto(video: VideoFile): Promise<string | null> 
     if (!ok) return null;
     const dataUrl = drawImageToThumbDataUrl(img, img.naturalWidth, img.naturalHeight);
     if (dataUrl) {
-      thumbnailCache.set(video.id, dataUrl);
+      setThumbnailCacheEntry(video.id, dataUrl);
       return dataUrl;
     }
     return null;
@@ -166,7 +168,7 @@ async function generateThumbFromVideo(video: VideoFile): Promise<string | null> 
 
     const dataUrl = drawImageToThumbDataUrl(vid, vid.videoWidth, vid.videoHeight);
     if (dataUrl) {
-      thumbnailCache.set(video.id, dataUrl);
+      setThumbnailCacheEntry(video.id, dataUrl);
       return dataUrl;
     }
     return null;
@@ -190,7 +192,10 @@ export function requestMapThumbUrl(
   const existing = getCachedMapThumbUrl(video);
   if (existing) return Promise.resolve(existing);
   if (!video.file || failedIds.has(video.id)) return Promise.resolve(null);
-  if (!options?.allowWhileBackgroundPaused && isBackgroundProcessingPaused()) {
+  if (
+    !options?.allowWhileBackgroundPaused &&
+    (isBackgroundProcessingPaused() || isQueuesPausedForUiOrPlayback())
+  ) {
     return Promise.resolve(null);
   }
 

@@ -1,4 +1,5 @@
-import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useCallback, useDeferredValue } from 'react';
+import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
 import { VideoFile, Album } from '../types';
 import {
   formatInfoSize,
@@ -11,11 +12,14 @@ import {
   isPhoto,
   safeLocalStorage,
   filmstripCache,
+  setThumbnailCacheEntry,
+  setFilmstripCacheEntry,
   generateFilmstrip,
   generateThumb,
   safeCopyToClipboard,
   invalidateThumbnailCount,
   isUiBusy,
+  isQueuesPausedForUiOrPlayback,
   isMouseMoving,
   getMouseIdleRemainingMs,
   MOUSE_IDLE_EVENT,
@@ -180,7 +184,7 @@ const FileFilmstripBar: React.FC<FileFilmstripBarProps> = ({
 
     const attemptLoad = () => {
       if (cancelled) return;
-      if (isBackgroundProcessingPaused()) {
+      if (isBackgroundProcessingPaused() || isQueuesPausedForUiOrPlayback()) {
         scheduleRetry(400);
         return;
       }
@@ -205,7 +209,7 @@ const FileFilmstripBar: React.FC<FileFilmstripBarProps> = ({
           if (isPic) {
             const url = await generateThumb(video.file, 1, undefined, 'visible');
             if (url) {
-              thumbnailCache.set(video.id, url);
+              setThumbnailCacheEntry(video.id, url);
               invalidateThumbnailCount();
               if (!cancelled) setStripUrl(url);
               window.dispatchEvent(new CustomEvent('thumb-generated', { detail: { id: video.id, videoId: video.id, url } }));
@@ -214,7 +218,7 @@ const FileFilmstripBar: React.FC<FileFilmstripBarProps> = ({
             const isCurrentActive = ThumbnailPrioritization.activeVideo?.id === video.id;
             const url = await generateFilmstrip(video.file, 6, video.startTime || 0, undefined, undefined, isCurrentActive);
             if (url) {
-              filmstripCache.set(video.id, url);
+              setFilmstripCacheEntry(video.id, url);
               invalidateThumbnailCount();
               if (!cancelled) setStripUrl(url);
               window.dispatchEvent(new CustomEvent('filmstrip-generated', { detail: { id: video.id } }));
@@ -398,6 +402,8 @@ export const formatOffsetDisplay = (hours?: number): string => {
   return `${sign}${rounded}h`;
 };
 
+const LIST_NAME_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
 export default function DetailedListView({
   videos,
   onPlayVideo,
@@ -418,9 +424,11 @@ export default function DetailedListView({
   activeAlbum,
 }: DetailedListViewProps) {
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
   const [sortField, setSortField] = useState<SortField>('name');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
   const [currentFolder, setCurrentFolder] = useState<string>(folderFilterContext || '');
+  const virtuosoRef = useRef<VirtuosoHandle | null>(null);
   const [previewPaneWidth, setPreviewPaneWidth] = useState<number>(() => {
     try {
       const saved = safeLocalStorage.getItem('stitch_dvr_list_preview_width');
@@ -593,40 +601,41 @@ export default function DetailedListView({
     return 'E:';
   }, [videos, authorizedDrives]);
 
-  // Identify common root base directory
+  // Identify common root base directory in one streaming pass (zero huge intermediate string array)
   const commonBaseDir = useMemo(() => {
-    const rawDirs: string[] = [];
-    for (const v of videos) {
+    let common: string | null = null;
+    for (let i = 0; i < videos.length; i++) {
+      const v = videos[i];
       const abs = (v.absolutePath || (v.file as any)?.absolutePath || '').replace(/\//g, '\\');
+      let dir = '';
       if (abs && abs.includes('\\')) {
-        const parts = abs.split('\\');
-        parts.pop();
-        rawDirs.push(parts.join('\\'));
+        const lastIdx = abs.lastIndexOf('\\');
+        dir = abs.substring(0, lastIdx);
       } else {
         const rel = (v.relativePath || v.file?.webkitRelativePath || '').replace(/\//g, '\\');
         if (rel && rel.includes('\\')) {
-          const parts = rel.split('\\');
-          parts.pop();
-          rawDirs.push(`${rootDriveLetter}\\${parts.join('\\')}`);
+          const lastIdx = rel.lastIndexOf('\\');
+          dir = `${rootDriveLetter}\\${rel.substring(0, lastIdx)}`;
         } else {
-          rawDirs.push(`${rootDriveLetter}\\`);
+          dir = `${rootDriveLetter}\\`;
+        }
+      }
+
+      if (common === null) {
+        common = dir;
+      } else {
+        while (!dir.toLowerCase().startsWith(common.toLowerCase()) && common.length > 3) {
+          const lastSlash = common.lastIndexOf('\\');
+          if (lastSlash <= 2) {
+            common = common.substring(0, 3);
+            break;
+          }
+          common = common.substring(0, lastSlash);
         }
       }
     }
 
-    if (rawDirs.length === 0) return `${rootDriveLetter}\\`;
-
-    let common = rawDirs[0];
-    for (let i = 1; i < rawDirs.length; i++) {
-      while (!rawDirs[i].toLowerCase().startsWith(common.toLowerCase()) && common.length > 3) {
-        const lastSlash = common.lastIndexOf('\\');
-        if (lastSlash <= 2) {
-          common = common.substring(0, 3);
-          break;
-        }
-        common = common.substring(0, lastSlash);
-      }
-    }
+    if (!common) return `${rootDriveLetter}\\`;
     return common.endsWith('\\') && common.length > 3 ? common.slice(0, -1) : common;
   }, [videos, rootDriveLetter]);
 
@@ -767,49 +776,45 @@ export default function DetailedListView({
     totalCount: number;
   }
 
-  // Windows Explorer hierarchy & search engine
-  const { folderEntries, fileEntries, isSearching } = useMemo(() => {
-    const isSearchActive = !!search.trim();
+  // Windows Explorer hierarchy & search engine (single O(N) pass, skipped while tab inactive)
+  const { folderEntries, fileEntries, isSearching, includedFileCount } = useMemo(() => {
+    if (!isActive) {
+      return {
+        folderEntries: [] as FolderEntry[],
+        fileEntries: [] as VideoFile[],
+        isSearching: false,
+        includedFileCount: 0,
+      };
+    }
+
+    const qTrim = deferredSearch.trim();
+    const isSearchActive = !!qTrim;
 
     if (isSearchActive) {
-      const lowerSearch = search.toLowerCase();
+      const lowerSearch = qTrim.toLowerCase();
 
-      // 1. Collect all distinct subfolders across entire collection
+      // 1. Collect all distinct subfolders across entire collection in one pass
       const folderMap = new Map<string, VideoFile[]>();
-      videos.forEach((v) => {
+      const matchingFiles: VideoFile[] = [];
+      let includedFiles = 0;
+
+      for (let i = 0; i < videos.length; i++) {
+        const v = videos[i];
         const sub = getVideoSubfolder(v);
-        if (!sub) return;
-        // Add for all parent folder levels
-        const segments = sub.split('/');
-        let cur = '';
-        for (const seg of segments) {
-          cur = cur ? `${cur}/${seg}` : seg;
-          if (!folderMap.has(cur)) {
-            folderMap.set(cur, []);
+        if (sub) {
+          const segments = sub.split('/');
+          let cur = '';
+          for (let s = 0; s < segments.length; s++) {
+            cur = cur ? `${cur}/${segments[s]}` : segments[s];
+            let arr = folderMap.get(cur);
+            if (!arr) {
+              arr = [];
+              folderMap.set(cur, arr);
+            }
+            arr.push(v);
           }
-          folderMap.get(cur)!.push(v);
         }
-      });
 
-      // Filter folders matching search query (by folder name or full subfolder path)
-      const matchingFolders: FolderEntry[] = [];
-      folderMap.forEach((vids, fPath) => {
-        const folderName = fPath.split('/').pop() || fPath;
-        if (folderName.toLowerCase().includes(lowerSearch) || fPath.toLowerCase().includes(lowerSearch)) {
-          const included = vids.filter((v) => !v.excluded).length;
-          matchingFolders.push({
-            path: fPath,
-            name: folderName,
-            videos: vids,
-            latestModified: getFolderLatestModified(vids),
-            includedCount: included,
-            totalCount: vids.length,
-          });
-        }
-      });
-
-      // 2. Filter files matching search query (by file name or subfolder path)
-      const matchingFiles = videos.filter((v) => {
         const fullDir = (
           v.absolutePath ||
           (v.file as any)?.absolutePath ||
@@ -817,18 +822,45 @@ export default function DetailedListView({
           v.file?.webkitRelativePath ||
           ''
         ).toLowerCase();
-        const sub = getVideoSubfolder(v).toLowerCase();
-        return (
+        const subLow = sub.toLowerCase();
+        if (
           v.name.toLowerCase().includes(lowerSearch) ||
-          sub.includes(lowerSearch) ||
+          subLow.includes(lowerSearch) ||
           fullDir.includes(lowerSearch)
-        );
+        ) {
+          matchingFiles.push(v);
+          if (!v.excluded) includedFiles++;
+        }
+      }
+
+      // Filter folders matching search query
+      const matchingFolders: FolderEntry[] = [];
+      folderMap.forEach((vids, fPath) => {
+        const folderName = fPath.split('/').pop() || fPath;
+        if (folderName.toLowerCase().includes(lowerSearch) || fPath.toLowerCase().includes(lowerSearch)) {
+          let included = 0;
+          let maxT = 0;
+          for (let j = 0; j < vids.length; j++) {
+            if (!vids[j].excluded) included++;
+            if (vids[j].startTime > maxT) maxT = vids[j].startTime;
+          }
+          matchingFolders.push({
+            path: fPath,
+            name: folderName,
+            videos: vids,
+            latestModified: maxT,
+            includedCount: included,
+            totalCount: vids.length,
+          });
+        }
       });
 
       // Sort matching folders
       matchingFolders.sort((a, b) => {
         if (sortField === 'name') {
-          return sortDir === 'asc' ? a.name.localeCompare(b.name) : b.name.localeCompare(a.name);
+          return sortDir === 'asc'
+            ? LIST_NAME_COLLATOR.compare(a.name, b.name)
+            : LIST_NAME_COLLATOR.compare(b.name, a.name);
         } else if (sortField === 'offset') {
           const avgA = a.videos.length ? a.videos.reduce((acc, v) => acc + (v.timeOffsetHours || 0), 0) / a.videos.length : 0;
           const avgB = b.videos.length ? b.videos.reduce((acc, v) => acc + (v.timeOffsetHours || 0), 0) / b.videos.length : 0;
@@ -841,9 +873,11 @@ export default function DetailedListView({
       });
 
       // Sort matching files
-      const sortedFiles = [...matchingFiles].sort((a, b) => {
+      matchingFiles.sort((a, b) => {
         if (sortField === 'name') {
-          return sortDir === 'asc' ? a.name.localeCompare(b.name) : b.name.localeCompare(a.name);
+          return sortDir === 'asc'
+            ? LIST_NAME_COLLATOR.compare(a.name, b.name)
+            : LIST_NAME_COLLATOR.compare(b.name, a.name);
         } else if (sortField === 'offset') {
           return sortDir === 'asc'
             ? (a.timeOffsetHours || 0) - (b.timeOffsetHours || 0)
@@ -855,53 +889,82 @@ export default function DetailedListView({
 
       return {
         folderEntries: matchingFolders,
-        fileEntries: sortedFiles,
+        fileEntries: matchingFiles,
         isSearching: true,
+        includedFileCount: includedFiles,
       };
     }
 
-    // NORMAL DIRECTORY NAVIGATION (In currentFolder)
-    const childFolders = new Set<string>();
+    // NORMAL DIRECTORY NAVIGATION (Single O(N) pass: group direct child folders + files without O(F*N))
+    const childFolderBuckets = new Map<string, VideoFile[]>();
     const childFiles: VideoFile[] = [];
+    let includedFiles = 0;
+    const prefix = currentFolder ? `${currentFolder}/` : '';
 
-    videos.forEach((v) => {
+    for (let i = 0; i < videos.length; i++) {
+      const v = videos[i];
       const sub = getVideoSubfolder(v);
       if (currentFolder === '') {
         if (sub === '') {
           childFiles.push(v);
+          if (!v.excluded) includedFiles++;
         } else {
-          const topLevel = sub.split('/')[0];
-          if (topLevel) childFolders.add(topLevel);
+          const slashIdx = sub.indexOf('/');
+          const topLevel = slashIdx === -1 ? sub : sub.substring(0, slashIdx);
+          if (topLevel) {
+            let bucket = childFolderBuckets.get(topLevel);
+            if (!bucket) {
+              bucket = [];
+              childFolderBuckets.set(topLevel, bucket);
+            }
+            bucket.push(v);
+          }
         }
       } else {
         if (sub === currentFolder) {
           childFiles.push(v);
-        } else if (sub.startsWith(currentFolder + '/')) {
-          const remainder = sub.substring(currentFolder.length + 1);
-          const nextLevel = remainder.split('/')[0];
-          if (nextLevel) childFolders.add(`${currentFolder}/${nextLevel}`);
+          if (!v.excluded) includedFiles++;
+        } else if (sub.startsWith(prefix)) {
+          const slashIdx = sub.indexOf('/', prefix.length);
+          const nextSeg = slashIdx === -1 ? sub.substring(prefix.length) : sub.substring(prefix.length, slashIdx);
+          if (nextSeg) {
+            const fullChildPath = `${prefix}${nextSeg}`;
+            let bucket = childFolderBuckets.get(fullChildPath);
+            if (!bucket) {
+              bucket = [];
+              childFolderBuckets.set(fullChildPath, bucket);
+            }
+            bucket.push(v);
+          }
         }
       }
-    });
+    }
 
-    const foldersList: FolderEntry[] = Array.from(childFolders).map((fPath) => {
-      const vids = getVideosInFolder(fPath);
+    const foldersList: FolderEntry[] = [];
+    childFolderBuckets.forEach((vids, fPath) => {
       const folderName = fPath.split('/').pop() || fPath;
-      const included = vids.filter((v) => !v.excluded).length;
-      return {
+      let included = 0;
+      let maxT = 0;
+      for (let j = 0; j < vids.length; j++) {
+        if (!vids[j].excluded) included++;
+        if (vids[j].startTime > maxT) maxT = vids[j].startTime;
+      }
+      foldersList.push({
         path: fPath,
         name: folderName,
         videos: vids,
-        latestModified: getFolderLatestModified(vids),
+        latestModified: maxT,
         includedCount: included,
         totalCount: vids.length,
-      };
+      });
     });
 
     // Sort folders
     foldersList.sort((a, b) => {
       if (sortField === 'name') {
-        return sortDir === 'asc' ? a.name.localeCompare(b.name) : b.name.localeCompare(a.name);
+        return sortDir === 'asc'
+          ? LIST_NAME_COLLATOR.compare(a.name, b.name)
+          : LIST_NAME_COLLATOR.compare(b.name, a.name);
       } else if (sortField === 'offset') {
         const avgA = a.videos.length ? a.videos.reduce((acc, v) => acc + (v.timeOffsetHours || 0), 0) / a.videos.length : 0;
         const avgB = b.videos.length ? b.videos.reduce((acc, v) => acc + (v.timeOffsetHours || 0), 0) / b.videos.length : 0;
@@ -914,9 +977,11 @@ export default function DetailedListView({
     });
 
     // Sort files
-    const sortedFiles = [...childFiles].sort((a, b) => {
+    childFiles.sort((a, b) => {
       if (sortField === 'name') {
-        return sortDir === 'asc' ? a.name.localeCompare(b.name) : b.name.localeCompare(a.name);
+        return sortDir === 'asc'
+          ? LIST_NAME_COLLATOR.compare(a.name, b.name)
+          : LIST_NAME_COLLATOR.compare(b.name, a.name);
       } else if (sortField === 'offset') {
         return sortDir === 'asc'
           ? (a.timeOffsetHours || 0) - (b.timeOffsetHours || 0)
@@ -928,43 +993,66 @@ export default function DetailedListView({
 
     return {
       folderEntries: foldersList,
-      fileEntries: sortedFiles,
+      fileEntries: childFiles,
       isSearching: false,
+      includedFileCount: includedFiles,
     };
-  }, [videos, currentFolder, search, sortField, sortDir, getVideoSubfolder, getFolderLatestModified, getVideosInFolder]);
+  }, [isActive, videos, currentFolder, deferredSearch, sortField, sortDir, getVideoSubfolder]);
 
-  // Overall counts in current directory view
-  const currentViewFileIds = useMemo(() => {
-    return fileEntries.map((v) => v.id);
-  }, [fileEntries]);
+  type ExplorerListRow =
+    | { kind: 'folder'; key: string; folder: FolderEntry }
+    | { kind: 'file'; key: string; video: VideoFile };
 
-  // Total files currently visible in this view (direct files + files inside subfolders)
-  const allCurrentViewVideoIds = useMemo(() => {
-    const idSet = new Set<string>();
-    fileEntries.forEach((v) => idSet.add(v.id));
-    folderEntries.forEach((f) => {
-      f.videos.forEach((v) => idSet.add(v.id));
-    });
-    return Array.from(idSet);
-  }, [fileEntries, folderEntries]);
-
-  // Master Checkbox State for current view
-  const { isMasterAllIncluded, isMasterSomeIncluded } = useMemo(() => {
-    if (allCurrentViewVideoIds.length === 0) {
-      return { isMasterAllIncluded: false, isMasterSomeIncluded: false };
+  const explorerRows = useMemo<ExplorerListRow[]>(() => {
+    if (!isActive) return [];
+    const out: ExplorerListRow[] = new Array(folderEntries.length + fileEntries.length);
+    for (let i = 0; i < folderEntries.length; i++) {
+      const f = folderEntries[i];
+      out[i] = { kind: 'folder', key: `folder:${f.path}`, folder: f };
     }
-    const idSet = new Set(allCurrentViewVideoIds);
+    const offset = folderEntries.length;
+    for (let i = 0; i < fileEntries.length; i++) {
+      const v = fileEntries[i];
+      out[offset + i] = { kind: 'file', key: v.id, video: v };
+    }
+    return out;
+  }, [isActive, folderEntries, fileEntries]);
+
+  // Master Checkbox State + allCurrentViewVideoIds in current view
+  const { allCurrentViewVideoIds, isMasterAllIncluded, isMasterSomeIncluded } = useMemo(() => {
+    if (!isActive) {
+      return {
+        allCurrentViewVideoIds: [] as string[],
+        isMasterAllIncluded: false,
+        isMasterSomeIncluded: false,
+      };
+    }
+    const seen = new Set<string>();
     let includedCount = 0;
-    videos.forEach((v) => {
-      if (idSet.has(v.id) && !v.excluded) {
-        includedCount++;
+    for (let i = 0; i < fileEntries.length; i++) {
+      const v = fileEntries[i];
+      if (!seen.has(v.id)) {
+        seen.add(v.id);
+        if (!v.excluded) includedCount++;
       }
-    });
+    }
+    for (let f = 0; f < folderEntries.length; f++) {
+      const fv = folderEntries[f].videos;
+      for (let i = 0; i < fv.length; i++) {
+        const v = fv[i];
+        if (!seen.has(v.id)) {
+          seen.add(v.id);
+          if (!v.excluded) includedCount++;
+        }
+      }
+    }
+    const total = seen.size;
     return {
-      isMasterAllIncluded: includedCount === allCurrentViewVideoIds.length,
-      isMasterSomeIncluded: includedCount > 0 && includedCount < allCurrentViewVideoIds.length,
+      allCurrentViewVideoIds: Array.from(seen),
+      isMasterAllIncluded: total > 0 && includedCount === total,
+      isMasterSomeIncluded: includedCount > 0 && includedCount < total,
     };
-  }, [allCurrentViewVideoIds, videos]);
+  }, [isActive, fileEntries, folderEntries]);
 
   // Master Checkbox click handler
   const handleToggleMasterCheckbox = () => {
@@ -1017,8 +1105,7 @@ export default function DetailedListView({
     }
   };
 
-  // Target item for "Go to Last Viewed Item":
-  // Resolves to lastViewedVideoId, lastPlayedVideoName, or the most recent video file in the entire library!
+  // Target item for "Go to Last Viewed Item" (O(N) linear max scan instead of O(N log N) sort):
   const targetMediaItem = useMemo(() => {
     if (!videos || videos.length === 0) return null;
     if (lastViewedVideoId) {
@@ -1029,12 +1116,40 @@ export default function DetailedListView({
       const match = videos.find((v) => v.name === lastPlayedVideoName);
       if (match) return match;
     }
-    // Fallback: jump to the most recent video file!
-    const videoFiles = videos.filter((v) => !isPhoto(v.file as any));
-    const pool = videoFiles.length > 0 ? videoFiles : videos;
-    const sorted = [...pool].sort((a, b) => (b.startTime || 0) - (a.startTime || 0));
-    return sorted[0] || null;
+    let bestVideo: VideoFile | null = null;
+    let bestAny: VideoFile | null = null;
+    for (let i = 0; i < videos.length; i++) {
+      const v = videos[i];
+      if (!bestAny || (v.startTime || 0) > (bestAny.startTime || 0)) {
+        bestAny = v;
+      }
+      if (!isPhoto(v.file as any)) {
+        if (!bestVideo || (v.startTime || 0) > (bestVideo.startTime || 0)) {
+          bestVideo = v;
+        }
+      }
+    }
+    return bestVideo || bestAny;
   }, [videos, lastViewedVideoId, lastPlayedVideoName]);
+
+  const pendingJumpVideoIdRef = useRef<string | null>(null);
+
+  // Scroll Virtuoso to jumped item once explorerRows updates after folder change
+  useEffect(() => {
+    const jumpId = pendingJumpVideoIdRef.current;
+    if (!isActive || !jumpId || explorerRows.length === 0) return;
+    const rowIndex = explorerRows.findIndex((r) => r.kind === 'file' && r.video.id === jumpId);
+    if (rowIndex !== -1) {
+      pendingJumpVideoIdRef.current = null;
+      setTimeout(() => {
+        virtuosoRef.current?.scrollToIndex({
+          index: rowIndex,
+          align: 'center',
+          behavior: 'smooth',
+        });
+      }, 60);
+    }
+  }, [isActive, explorerRows]);
 
   // Handler to jump to the last viewed or most recent media item
   const handleJumpToLastViewedMedia = useCallback(() => {
@@ -1052,19 +1167,26 @@ export default function DetailedListView({
       }
     }
 
-    // 3. Highlight and select item
+    // 3. Highlight, select, and schedule virtualized scroll
     setHighlightedVideoId(targetMediaItem.id);
     setSelectedIds(new Set([targetMediaItem.id]));
     setLastSelectedId(targetMediaItem.id);
+    pendingJumpVideoIdRef.current = targetMediaItem.id;
 
-    // 4. Smooth scroll to element
-    setTimeout(() => {
-      const el = document.getElementById(`list-item-${targetMediaItem.id}`);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-    }, 120);
-  }, [targetMediaItem, getVideoSubfolder, search]);
+    const immediateIdx = explorerRows.findIndex(
+      (r) => r.kind === 'file' && r.video.id === targetMediaItem.id,
+    );
+    if (immediateIdx !== -1 && targetFolder === currentFolder) {
+      pendingJumpVideoIdRef.current = null;
+      setTimeout(() => {
+        virtuosoRef.current?.scrollToIndex({
+          index: immediateIdx,
+          align: 'center',
+          behavior: 'smooth',
+        });
+      }, 60);
+    }
+  }, [targetMediaItem, getVideoSubfolder, search, explorerRows, currentFolder]);
 
   // Auto-jump to last viewed item on initial mount or when listFocusSeq changes
   const prevFocusSeqRef = useRef<number | undefined>(undefined);
@@ -1713,584 +1835,127 @@ export default function DetailedListView({
         <div
           ref={listRef}
           onPointerDown={handleContainerPointerDown}
-          className="flex-grow overflow-y-auto min-h-0 bg-zinc-950 flex flex-col relative select-none"
+          className="flex-grow min-h-0 bg-zinc-950 flex flex-col relative select-none"
         >
-          <div className="flex flex-col items-stretch w-full min-w-full">
-            {/* Explorer Column Headers */}
+          {/* Explorer Column Headers (Pinned outside virtualized scroll container) */}
+          <div
+            className="shrink-0 bg-zinc-950/95 backdrop-blur z-10 w-full border-b border-zinc-800 flex items-center text-xs font-semibold text-zinc-400 select-none"
+            style={{ minHeight: '34px' }}
+          >
+            {/* Checkbox Header (Album Inclusion Master Checkbox) */}
             <div
-              className="sticky top-0 bg-zinc-950/95 backdrop-blur z-10 w-full border-b border-zinc-800 flex items-center text-xs font-semibold text-zinc-400 select-none"
-              style={{ minHeight: '34px' }}
+              className="w-11 shrink-0 flex items-center justify-center border-r border-zinc-850 h-full py-1.5"
+              title="Toggle Album inclusion for all items in current view"
             >
-              {/* Checkbox Header (Album Inclusion Master Checkbox) */}
-              <div
-                className="w-11 shrink-0 flex items-center justify-center border-r border-zinc-850 h-full py-1.5"
-                title="Toggle Album inclusion for all items in current view"
+              <button
+                onClick={handleToggleMasterCheckbox}
+                className="p-1 text-zinc-400 hover:text-white cursor-pointer transition-colors"
               >
-                <button
-                  onClick={handleToggleMasterCheckbox}
-                  className="p-1 text-zinc-400 hover:text-white cursor-pointer transition-colors"
-                >
-                  {isMasterAllIncluded ? (
-                    <CheckSquare className="w-4 h-4 text-emerald-400" />
-                  ) : isMasterSomeIncluded ? (
-                    <MinusSquare className="w-4 h-4 text-emerald-400" />
-                  ) : (
-                    <Square className="w-4 h-4 text-zinc-600 hover:text-zinc-400" />
-                  )}
-                </button>
-              </div>
-
-              {/* Name Column Header (Sortable & Resizable) */}
-              <div
-                style={{ width: `${nameColWidth}px` }}
-                className="relative flex items-center justify-between px-3 py-1.5 border-r border-zinc-850 h-full shrink-0 group/col"
-              >
-                <div
-                  onClick={() => handleSortToggle('name')}
-                  className="flex items-center gap-1.5 cursor-pointer hover:text-white transition-colors flex-1 min-w-0"
-                  title="Click to sort by Name"
-                >
-                  <span className="truncate">Name</span>
-                  {sortField === 'name' ? (
-                    sortDir === 'asc' ? (
-                      <ArrowDownAZ className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                    ) : (
-                      <ArrowUpZA className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                    )
-                  ) : (
-                    <ArrowUpDown className="w-3 h-3 text-zinc-600 opacity-0 group-hover/col:opacity-100 transition-opacity shrink-0" />
-                  )}
-                </div>
-                {/* Column Resizer Handle */}
-                <div
-                  onPointerDown={(e) => handleColumnResize(e, 'name')}
-                  className="absolute right-0 top-0 bottom-0 w-2 cursor-col-resize hover:bg-blue-500/60 transition-colors z-20"
-                  title="Drag to resize Name column"
-                />
-              </div>
-
-              {/* Date Modified Column Header (Sortable & Resizable) */}
-              <div
-                style={{ width: `${dateColWidth}px` }}
-                className="relative flex items-center justify-between px-3 py-1.5 border-r border-zinc-850 h-full shrink-0 group/col"
-              >
-                <div
-                  onClick={() => handleSortToggle('date')}
-                  className="flex items-center gap-1.5 cursor-pointer hover:text-white transition-colors flex-1 min-w-0"
-                  title="Click to sort by Date Modified"
-                >
-                  <span className="truncate">Date modified</span>
-                  {sortField === 'date' ? (
-                    sortDir === 'asc' ? (
-                      <ArrowDownAZ className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                    ) : (
-                      <ArrowUpZA className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                    )
-                  ) : (
-                    <ArrowUpDown className="w-3 h-3 text-zinc-600 opacity-0 group-hover/col:opacity-100 transition-opacity shrink-0" />
-                  )}
-                </div>
-                {/* Column Resizer Handle */}
-                <div
-                  onPointerDown={(e) => handleColumnResize(e, 'date')}
-                  className="absolute right-0 top-0 bottom-0 w-2 cursor-col-resize hover:bg-blue-500/60 transition-colors z-20"
-                  title="Drag to resize Date Modified column"
-                />
-              </div>
-
-              {/* Time Offset Column Header (Sortable & Resizable) */}
-              <div
-                style={{ width: `${offsetColWidth}px` }}
-                className="relative flex items-center justify-between px-3 py-1.5 border-r border-zinc-850 h-full shrink-0 group/col"
-              >
-                <div
-                  onClick={() => handleSortToggle('offset')}
-                  className="flex items-center gap-1.5 cursor-pointer hover:text-white transition-colors flex-1 min-w-0"
-                  title="Click to sort by Time Offset"
-                >
-                  <span className="truncate">Time Offset</span>
-                  {sortField === 'offset' ? (
-                    sortDir === 'asc' ? (
-                      <ArrowDownAZ className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                    ) : (
-                      <ArrowUpZA className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                    )
-                  ) : (
-                    <ArrowUpDown className="w-3 h-3 text-zinc-600 opacity-0 group-hover/col:opacity-100 transition-opacity shrink-0" />
-                  )}
-                </div>
-                <div
-                  onPointerDown={(e) => handleColumnResize(e, 'offset')}
-                  className="absolute right-0 top-0 bottom-0 w-2 cursor-col-resize hover:bg-blue-500/60 transition-colors z-20"
-                  title="Drag to resize Time Offset column"
-                />
-              </div>
-
-              {/* Details Column Header */}
-              <div className="flex-1 min-w-[140px] px-3 py-1.5 text-[11px] text-zinc-400 font-semibold truncate">
-                {isSearching ? `Search Results (${folderEntries.length} folders, ${fileEntries.length} files)` : 'Details'}
-              </div>
+                {isMasterAllIncluded ? (
+                  <CheckSquare className="w-4 h-4 text-emerald-400" />
+                ) : isMasterSomeIncluded ? (
+                  <MinusSquare className="w-4 h-4 text-emerald-400" />
+                ) : (
+                  <Square className="w-4 h-4 text-zinc-600 hover:text-zinc-400" />
+                )}
+              </button>
             </div>
 
-            {/* FOLDERS ROWS */}
-            {folderEntries.map((folder) => {
-              const rowId = `folder:${folder.path}`;
-              const isSelected = selectedIds.has(rowId);
-              const isAllIncluded = folder.totalCount > 0 && folder.includedCount === folder.totalCount;
-              const isSomeIncluded = folder.includedCount > 0 && folder.includedCount < folder.totalCount;
+            {/* Name Column Header (Sortable & Resizable) */}
+            <div
+              style={{ width: `${nameColWidth}px` }}
+              className="relative flex items-center justify-between px-3 py-1.5 border-r border-zinc-850 h-full shrink-0 group/col"
+            >
+              <div
+                onClick={() => handleSortToggle('name')}
+                className="flex items-center gap-1.5 cursor-pointer hover:text-white transition-colors flex-1 min-w-0"
+                title="Click to sort by Name"
+              >
+                <span className="truncate">Name</span>
+                {sortField === 'name' ? (
+                  sortDir === 'asc' ? (
+                    <ArrowDownAZ className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                  ) : (
+                    <ArrowUpZA className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                  )
+                ) : (
+                  <ArrowUpDown className="w-3 h-3 text-zinc-600 opacity-0 group-hover/col:opacity-100 transition-opacity shrink-0" />
+                )}
+              </div>
+              <div
+                onPointerDown={(e) => handleColumnResize(e, 'name')}
+                className="absolute right-0 top-0 bottom-0 w-2 cursor-col-resize hover:bg-blue-500/60 transition-colors z-20"
+                title="Drag to resize Name column"
+              />
+            </div>
 
-              const distinctOffsets = Array.from(
-                new Set<number>(folder.videos.map((fv) => Math.round((fv.timeOffsetHours || 0) * 100) / 100))
-              );
-              const folderOffsetLabel =
-                distinctOffsets.length === 0
-                  ? '0h'
-                  : distinctOffsets.length === 1
-                  ? formatOffsetDisplay(distinctOffsets[0])
-                  : 'Mixed';
-              const folderHasOffset = distinctOffsets.some((o) => o !== 0);
+            {/* Date Modified Column Header (Sortable & Resizable) */}
+            <div
+              style={{ width: `${dateColWidth}px` }}
+              className="relative flex items-center justify-between px-3 py-1.5 border-r border-zinc-850 h-full shrink-0 group/col"
+            >
+              <div
+                onClick={() => handleSortToggle('date')}
+                className="flex items-center gap-1.5 cursor-pointer hover:text-white transition-colors flex-1 min-w-0"
+                title="Click to sort by Date Modified"
+              >
+                <span className="truncate">Date modified</span>
+                {sortField === 'date' ? (
+                  sortDir === 'asc' ? (
+                    <ArrowDownAZ className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                  ) : (
+                    <ArrowUpZA className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                  )
+                ) : (
+                  <ArrowUpDown className="w-3 h-3 text-zinc-600 opacity-0 group-hover/col:opacity-100 transition-opacity shrink-0" />
+                )}
+              </div>
+              <div
+                onPointerDown={(e) => handleColumnResize(e, 'date')}
+                className="absolute right-0 top-0 bottom-0 w-2 cursor-col-resize hover:bg-blue-500/60 transition-colors z-20"
+                title="Drag to resize Date Modified column"
+              />
+            </div>
 
-              return (
-                <div
-                  key={rowId}
-                  data-explorer-item-id={rowId}
-                  onClick={(e) => handleRowClick(e, rowId)}
-                  onDoubleClick={() => {
-                    setCurrentFolder(folder.path);
-                    if (search.trim()) setSearch('');
-                    setSelectedIds(new Set());
-                  }}
-                  onContextMenu={(e) => {
-                    if (!selectedIds.has(rowId)) {
-                      setSelectedIds(new Set([rowId]));
-                    }
-                    const isAbs = /^[a-zA-Z]:[/\\]/.test(folder.path);
-                    const fullFolderPath = isAbs
-                      ? normalizeContextPathForDisplay(folder.path)
-                      : normalizeContextPathForDisplay(
-                          `${commonBaseDir.replace(/[\\/]+$/, '')}\\${folder.path.replace(/^[/\\]+/, '')}`
-                        );
-                    const folderVideoIds = folder.videos.map((v) => v.id);
-                    const nonPhotoVids = folder.videos.filter(
-                      (v) => !isPhoto(v.file as any)
-                    );
-                    openContextMenu(e, {
-                      type: 'folder',
-                      path: fullFolderPath,
-                      name: folder.name,
-                      videosInScope: folder.videos,
-                      albumId: activeAlbum?.id,
-                      sourceView: 'detailed-list-view',
-                      onOpenBrowse: () => setCurrentFolder(folder.path),
-                      extraActions: [
-                        {
-                          id: 'list-include-folder',
-                          label: 'Include Folder in Album',
-                          icon: 'check',
-                          accent: 'emerald',
-                          onClick: () => onBatchToggleExclude?.(folderVideoIds, false),
-                        },
-                        {
-                          id: 'list-exclude-folder',
-                          label: 'Exclude Folder from Album',
-                          icon: 'square',
-                          accent: 'red',
-                          onClick: () => onBatchToggleExclude?.(folderVideoIds, true),
-                        },
-                        {
-                          id: 'list-batch-rife-folder',
-                          label: 'Export Folder Videos with RIFE…',
-                          icon: 'rife',
-                          accent: 'blue',
-                          disabled: nonPhotoVids.length === 0,
-                          dividerBefore: true,
-                          onClick: () => setBatchRifeVideos(nonPhotoVids),
-                        },
-                      ],
-                    });
-                  }}
-                  className={`flex items-center text-xs border-b border-zinc-900 transition-colors group cursor-pointer h-8.5 select-none ${
-                    isSelected
-                      ? 'bg-blue-950/60 border-blue-600/60 text-white'
-                      : 'hover:bg-zinc-900/70 text-zinc-300'
-                  }`}
-                >
-                  {/* Album Inclusion Checkbox */}
-                  <div
-                    className="w-11 shrink-0 flex items-center justify-center h-full"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <button
-                      type="button"
-                      onClick={(e) => handleToggleFolderAlbum(folder, e)}
-                      className="p-1 rounded cursor-pointer transition-colors"
-                      title={
-                        isAllIncluded
-                          ? `All ${folder.totalCount} files included in Album (Click to exclude)`
-                          : isSomeIncluded
-                          ? `${folder.includedCount}/${folder.totalCount} files included in Album (Click to include all)`
-                          : `Folder excluded from Album (Click to include all ${folder.totalCount} files)`
-                      }
-                    >
-                      {isAllIncluded ? (
-                        <CheckSquare className="w-4 h-4 text-emerald-400" />
-                      ) : isSomeIncluded ? (
-                        <MinusSquare className="w-4 h-4 text-emerald-400" />
-                      ) : (
-                        <Square className="w-4 h-4 text-zinc-600 hover:text-zinc-400" />
-                      )}
-                    </button>
-                  </div>
+            {/* Time Offset Column Header (Sortable & Resizable) */}
+            <div
+              style={{ width: `${offsetColWidth}px` }}
+              className="relative flex items-center justify-between px-3 py-1.5 border-r border-zinc-850 h-full shrink-0 group/col"
+            >
+              <div
+                onClick={() => handleSortToggle('offset')}
+                className="flex items-center gap-1.5 cursor-pointer hover:text-white transition-colors flex-1 min-w-0"
+                title="Click to sort by Time Offset"
+              >
+                <span className="truncate">Time Offset</span>
+                {sortField === 'offset' ? (
+                  sortDir === 'asc' ? (
+                    <ArrowDownAZ className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                  ) : (
+                    <ArrowUpZA className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                  )
+                ) : (
+                  <ArrowUpDown className="w-3 h-3 text-zinc-600 opacity-0 group-hover/col:opacity-100 transition-opacity shrink-0" />
+                )}
+              </div>
+              <div
+                onPointerDown={(e) => handleColumnResize(e, 'offset')}
+                className="absolute right-0 top-0 bottom-0 w-2 cursor-col-resize hover:bg-blue-500/60 transition-colors z-20"
+                title="Drag to resize Time Offset column"
+              />
+            </div>
 
-                  {/* Folder Name */}
-                  <div
-                    style={{ width: `${nameColWidth}px` }}
-                    className="flex items-center gap-2 px-3 h-full shrink-0 min-w-0"
-                  >
-                    <Folder className="w-4 h-4 text-amber-400 fill-amber-400/25 shrink-0" />
-                    <span
-                      className={`truncate font-medium text-xs ${
-                        isSelected ? 'text-white font-semibold' : 'text-zinc-200 group-hover:text-blue-300'
-                      }`}
-                      title={folder.name}
-                    >
-                      {folder.name}
-                    </span>
+            {/* Details Column Header */}
+            <div className="flex-1 min-w-[140px] px-3 py-1.5 text-[11px] text-zinc-400 font-semibold truncate">
+              {isSearching ? `Search Results (${folderEntries.length} folders, ${fileEntries.length} files)` : 'Details'}
+            </div>
+          </div>
 
-                    {/* Album Inclusion Indicator Badge */}
-                    <span
-                      className={`text-[10px] px-1.5 py-0.2 rounded font-mono font-medium shrink-0 ml-auto border ${
-                        isAllIncluded
-                          ? 'bg-emerald-950/50 text-emerald-300 border-emerald-700/40'
-                          : isSomeIncluded
-                          ? 'bg-amber-950/50 text-amber-300 border-amber-700/40'
-                          : 'bg-zinc-900 text-zinc-500 border-zinc-800'
-                      }`}
-                      title={`${folder.includedCount} of ${folder.totalCount} files included in Album`}
-                    >
-                      {folder.includedCount}/{folder.totalCount} in Album
-                    </span>
-                  </div>
-
-                  {/* Date Modified */}
-                  <div
-                    style={{ width: `${dateColWidth}px` }}
-                    className="px-3 text-zinc-400 font-mono text-xs truncate shrink-0 h-full flex items-center"
-                    title={folder.latestModified ? formatWindowsExplorerDate(folder.latestModified) : '--'}
-                  >
-                    {formatWindowsExplorerDate(folder.latestModified)}
-                  </div>
-
-                  {/* Time Offset Summary for Folder */}
-                  <div
-                    style={{ width: `${offsetColWidth}px` }}
-                    className="px-3 font-mono text-xs truncate shrink-0 h-full flex items-center"
-                  >
-                    <span
-                      className={
-                        folderHasOffset
-                          ? 'px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-700/40 text-amber-300 text-[11px]'
-                          : 'text-zinc-500 text-[11px]'
-                      }
-                    >
-                      {folderOffsetLabel}
-                    </span>
-                  </div>
-
-                  {/* Details (folder item count & path in search mode) */}
-                  <div className="flex-1 min-w-[140px] px-3 text-[11px] font-mono text-zinc-500 truncate h-full flex items-center gap-2">
-                    <span>{folder.totalCount} item{folder.totalCount === 1 ? '' : 's'}</span>
-                    {isSearching && (
-                      <span className="text-zinc-600 truncate">• \{folder.path.replace(/\//g, '\\')}</span>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-
-            {/* FILES ROWS (Videos & Photos) */}
-            {fileEntries.map((video) => {
-              const isSelected = selectedIds.has(video.id);
-              const isIncluded = !video.excluded;
-              const isLastViewed =
-                (highlightedVideoId && highlightedVideoId === video.id) ||
-                (lastViewedVideoId && lastViewedVideoId === video.id) ||
-                (lastPlayedVideoName && lastPlayedVideoName === video.name);
-
-              const isPic = isPhoto(video.file as any);
-              const subfolder = getVideoSubfolder(video);
-              const hasNonZeroOffset = Boolean(video.timeOffsetHours && Math.abs(video.timeOffsetHours) > 0.0001);
-              const isActivePreviewRow = activePreview === video.id;
-
-              return (
-                <div
-                  key={video.id}
-                  id={`list-item-${video.id}`}
-                  data-explorer-item-id={video.id}
-                  data-list-item-id={video.id}
-                  onClick={(e) => handleRowClick(e, video.id)}
-                  onDoubleClick={() => {
-                    ThumbnailPrioritization.tagPriorityRange(videos, video, 3);
-                    handlePlayVideo(video, video.startTime);
-                  }}
-                  onContextMenu={(e) => {
-                    const hasMulti = selectedIds.has(video.id) && selectedIds.size > 1;
-                    if (!selectedIds.has(video.id)) {
-                      setSelectedIds(new Set([video.id]));
-                    }
-                    const fullPath = normalizeContextPathForDisplay(
-                      getVideoFullPath(video)
-                    );
-                    openContextMenu(e, {
-                      type: 'file',
-                      path: fullPath,
-                      name: video.name,
-                      mediaType: isPic ? 'photo' : 'video',
-                      video,
-                      albumId: activeAlbum?.id,
-                      selectedCount: hasMulti ? selectedIds.size : 1,
-                      selectedVideos: hasMulti ? getSelectedVideosList() : [video],
-                      sourceView: 'detailed-list-view',
-                      onPlayPrimary: () => {
-                        ThumbnailPrioritization.tagPriorityRange(videos, video, 3);
-                        handlePlayVideo(video, video.startTime);
-                      },
-                      extraActions: [
-                        {
-                          id: 'list-toggle-exclude-file',
-                          label: video.excluded
-                            ? 'Include in Album'
-                            : 'Exclude from Album',
-                          icon: video.excluded ? 'check' : 'square',
-                          accent: video.excluded ? 'emerald' : 'red',
-                          onClick: () => onToggleExclude?.(video),
-                        },
-                        {
-                          id: 'list-adjust-offset',
-                          label: 'Adjust Time Offset…',
-                          icon: 'clock',
-                          accent: 'amber',
-                          onClick: () => {
-                            setEditingOffsetVideo(video);
-                            setOffsetInputText(
-                              formatOffsetDisplay(video.timeOffsetHours)
-                            );
-                          },
-                        },
-                        ...(hasMulti && !isPic
-                          ? [
-                              {
-                                id: 'list-batch-rife-selected',
-                                label: `Export Selected (${selectedIds.size}) with RIFE…`,
-                                icon: 'rife' as const,
-                                accent: 'blue' as const,
-                                dividerBefore: true,
-                                onClick: () =>
-                                  setBatchRifeVideos(getSelectedVideosList()),
-                              },
-                            ]
-                          : []),
-                      ],
-                    });
-                  }}
-                  className={`flex flex-col text-xs border-b border-zinc-900 transition-colors group cursor-pointer select-none ${
-                    isActivePreviewRow
-                      ? 'bg-blue-950/55 border-blue-500/70 text-white'
-                      : isSelected
-                      ? 'bg-blue-950/60 border-blue-600/70 text-white shadow-sm'
-                      : isLastViewed
-                      ? 'bg-blue-950/30 border-blue-500/50'
-                      : !isIncluded
-                      ? 'opacity-65 hover:opacity-100 bg-zinc-950/40 hover:bg-zinc-900/60 text-zinc-400'
-                      : 'hover:bg-zinc-900/70 text-zinc-300'
-                  }`}
-                >
-                  {/* Primary Explorer Row */}
-                  <div className="flex items-center h-8.5 w-full">
-                    {/* Album Inclusion Checkbox */}
-                    <div
-                      className="w-11 shrink-0 flex items-center justify-center h-full"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        onClick={(e) => handleToggleFileAlbum(video, e)}
-                        className="p-1 rounded cursor-pointer transition-colors"
-                        title={
-                          isIncluded
-                            ? 'Included in Album (Click to exclude)'
-                            : 'Excluded from Album (Click to include)'
-                        }
-                      >
-                        {isIncluded ? (
-                          <CheckSquare className="w-4 h-4 text-emerald-400" />
-                        ) : (
-                          <Square className="w-4 h-4 text-zinc-600 hover:text-zinc-400" />
-                        )}
-                      </button>
-                    </div>
-
-                    {/* Name (File Name with video/photo icon) */}
-                    <div
-                      style={{ width: `${nameColWidth}px` }}
-                      className="flex items-center gap-2 px-3 h-full shrink-0 min-w-0 pr-2"
-                    >
-                      {isPic ? (
-                        <ImageIcon className="w-4 h-4 text-emerald-400 shrink-0" />
-                      ) : (
-                        <FileVideo className="w-4 h-4 text-blue-400 shrink-0" />
-                      )}
-
-                      <span
-                        className={`truncate font-mono text-xs ${
-                          isSelected || isActivePreviewRow
-                            ? 'text-white font-semibold'
-                            : isLastViewed
-                            ? isPic
-                              ? 'text-emerald-300 font-bold'
-                              : 'text-blue-300 font-bold'
-                            : !isIncluded
-                            ? 'text-zinc-400'
-                            : 'text-zinc-200 group-hover:text-blue-300'
-                        }`}
-                        title={video.name}
-                      >
-                        {video.name}
-                      </span>
-
-                      {/* LAST VIEWED Badge */}
-                      {isLastViewed && (
-                        <span
-                          className={`text-[9px] border px-1.5 py-0.2 rounded font-mono font-bold shrink-0 flex items-center gap-1 shadow-sm ${
-                            isPic
-                              ? 'bg-emerald-950/90 text-emerald-300 border-emerald-500/60'
-                              : 'bg-blue-950/90 text-blue-300 border-blue-500/60'
-                          }`}
-                        >
-                          <Target className="w-2.5 h-2.5" />
-                          <span>LAST VIEWED</span>
-                        </span>
-                      )}
-
-                      {/* Excluded Badge */}
-                      {!isIncluded && (
-                        <span className="text-[9px] bg-red-950/70 text-red-300 border border-red-800/60 px-1 py-0.2 rounded uppercase font-bold shrink-0 font-mono">
-                          Excluded
-                        </span>
-                      )}
-
-                      {/* Quick Preview & Quick Play buttons on row hover */}
-                      <div className="ml-auto opacity-0 group-hover:opacity-100 flex items-center gap-1 transition-opacity shrink-0">
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleFilmstripClick(video, 0);
-                          }}
-                          className="p-1 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 cursor-pointer shadow-sm"
-                          title={isPic ? 'Preview photo in side panel' : 'Preview video in side panel'}
-                        >
-                          <Eye className="w-2.5 h-2.5" />
-                        </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            ThumbnailPrioritization.tagPriorityRange(videos, video, 3);
-                            handlePlayVideo(video, video.startTime);
-                          }}
-                          className="p-1 rounded-md bg-blue-600 hover:bg-blue-500 text-white cursor-pointer shadow-sm"
-                          title={isPic ? 'View photo in Player' : 'Play video in Timeline Player'}
-                        >
-                          <Play className="w-2.5 h-2.5 fill-current" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Date Modified (Formatted as "17-Jun-2026 3:48 PM") */}
-                    <div
-                      style={{ width: `${dateColWidth}px` }}
-                      className="px-3 text-zinc-400 font-mono text-xs truncate shrink-0 h-full flex items-center"
-                      title={formatWindowsExplorerDate(video.startTime)}
-                    >
-                      {formatWindowsExplorerDate(video.startTime)}
-                    </div>
-
-                    {/* Time Offset Column */}
-                    <div
-                      style={{ width: `${offsetColWidth}px` }}
-                      className="px-3 font-mono text-xs shrink-0 h-full flex items-center"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingOffsetVideo(video);
-                          setOffsetInputText(formatOffsetDisplay(video.timeOffsetHours));
-                        }}
-                        className={`px-1.5 py-0.5 rounded font-mono text-[11px] flex items-center gap-1 transition-colors cursor-pointer border ${
-                          hasNonZeroOffset
-                            ? 'bg-amber-950/70 text-amber-300 border-amber-600/50 hover:bg-amber-900/70 font-semibold'
-                            : 'bg-zinc-900/60 text-zinc-400 border-zinc-800 hover:border-zinc-700 hover:text-zinc-200'
-                        }`}
-                        title="Click to adjust Time Offset for this video"
-                      >
-                        <Clock className={`w-2.5 h-2.5 ${hasNonZeroOffset ? 'text-amber-400' : 'text-zinc-500'}`} />
-                        <span>{formatOffsetDisplay(video.timeOffsetHours)}</span>
-                      </button>
-                    </div>
-
-                    {/* Details Column (Type, Duration, File Size & Path in search mode) */}
-                    <div className="flex-1 min-w-[140px] px-3 text-[11px] font-mono text-zinc-400 truncate h-full flex items-center gap-2">
-                      <span
-                        className={`px-1.5 py-0.2 rounded text-[10px] border shrink-0 ${
-                          isPic
-                            ? 'bg-emerald-950/40 text-emerald-300 border-emerald-800/50'
-                            : 'bg-zinc-900 text-zinc-300 border-zinc-800'
-                        }`}
-                      >
-                        {isPic ? 'Photo' : 'Video'}
-                      </span>
-                      {!isPic && video.duration ? (
-                        <span className="text-zinc-300 shrink-0">{formatInfoDuration(video.duration)}</span>
-                      ) : null}
-                      {video.size ? (
-                        <span className="text-zinc-500 shrink-0">{formatInfoSize(video.size)}</span>
-                      ) : null}
-                      {(() => {
-                        const loc = getEffectiveLocationText(video);
-                        return (
-                          <span
-                            className={`inline-flex items-center gap-0.5 text-[10px] shrink-0 max-w-[180px] truncate ${
-                              loc ? 'text-emerald-400' : 'text-zinc-600'
-                            }`}
-                            title={loc || 'GPS: N/A'}
-                          >
-                            <MapPin className="w-2.5 h-2.5 shrink-0" />
-                            <span className="truncate">{loc || 'N/A'}</span>
-                          </span>
-                        );
-                      })()}
-                      {isSearching && subfolder ? (
-                        <span className="text-zinc-500 truncate">• \{subfolder.replace(/\//g, '\\')}</span>
-                      ) : null}
-                    </div>
-                  </div>
-
-                  {/* Interactive Filmstrip Row (when Filmstrip toggle is enabled) */}
-                  {showFilmstrip && (
-                    <FileFilmstripBar
-                      video={video}
-                      isActivePreview={isActivePreviewRow}
-                      previewCurrentTime={previewCurrentTime}
-                      previewDuration={previewDuration}
-                      onSeekClick={handleFilmstripClick}
-                    />
-                  )}
-                </div>
-              );
-            })}
-
-            {/* Empty view state */}
-            {folderEntries.length === 0 && fileEntries.length === 0 && (
+          {/* Virtualized Folders & Files List */}
+          <div className="flex-1 min-h-0">
+            {!isActive ? (
+              <div className="w-full h-full" />
+            ) : explorerRows.length === 0 ? (
               <div className="p-12 text-zinc-500 text-sm font-mono flex flex-col items-center justify-center gap-2">
                 <FolderOpen className="w-8 h-8 text-zinc-700" />
                 <span>
@@ -2307,6 +1972,464 @@ export default function DetailedListView({
                   </button>
                 )}
               </div>
+            ) : (
+              <Virtuoso
+                ref={virtuosoRef}
+                style={{ height: '100%', width: '100%' }}
+                data={explorerRows}
+                overscan={350}
+                computeItemKey={(_index, row) => row.key}
+                itemContent={(_index, row) => {
+                  if (row.kind === 'folder') {
+                    const folder = row.folder;
+                    const rowId = row.key;
+                    const isSelected = selectedIds.has(rowId);
+                    const isAllIncluded = folder.totalCount > 0 && folder.includedCount === folder.totalCount;
+                    const isSomeIncluded = folder.includedCount > 0 && folder.includedCount < folder.totalCount;
+
+                    const distinctOffsets = Array.from(
+                      new Set<number>(folder.videos.map((fv) => Math.round((fv.timeOffsetHours || 0) * 100) / 100))
+                    );
+                    const folderOffsetLabel =
+                      distinctOffsets.length === 0
+                        ? '0h'
+                        : distinctOffsets.length === 1
+                        ? formatOffsetDisplay(distinctOffsets[0])
+                        : 'Mixed';
+                    const folderHasOffset = distinctOffsets.some((o) => o !== 0);
+
+                    return (
+                      <div
+                        data-explorer-item-id={rowId}
+                        onClick={(e) => handleRowClick(e, rowId)}
+                        onDoubleClick={() => {
+                          setCurrentFolder(folder.path);
+                          if (search.trim()) setSearch('');
+                          setSelectedIds(new Set());
+                        }}
+                        onContextMenu={(e) => {
+                          if (!selectedIds.has(rowId)) {
+                            setSelectedIds(new Set([rowId]));
+                          }
+                          const isAbs = /^[a-zA-Z]:[/\\]/.test(folder.path);
+                          const fullFolderPath = isAbs
+                            ? normalizeContextPathForDisplay(folder.path)
+                            : normalizeContextPathForDisplay(
+                                `${commonBaseDir.replace(/[\\/]+$/, '')}\\${folder.path.replace(/^[/\\]+/, '')}`
+                              );
+                          const folderVideoIds = folder.videos.map((v) => v.id);
+                          const nonPhotoVids = folder.videos.filter(
+                            (v) => !isPhoto(v.file as any)
+                          );
+                          openContextMenu(e, {
+                            type: 'folder',
+                            path: fullFolderPath,
+                            name: folder.name,
+                            videosInScope: folder.videos,
+                            albumId: activeAlbum?.id,
+                            sourceView: 'detailed-list-view',
+                            onOpenBrowse: () => setCurrentFolder(folder.path),
+                            extraActions: [
+                              {
+                                id: 'list-include-folder',
+                                label: 'Include Folder in Album',
+                                icon: 'check',
+                                accent: 'emerald',
+                                onClick: () => onBatchToggleExclude?.(folderVideoIds, false),
+                              },
+                              {
+                                id: 'list-exclude-folder',
+                                label: 'Exclude Folder from Album',
+                                icon: 'square',
+                                accent: 'red',
+                                onClick: () => onBatchToggleExclude?.(folderVideoIds, true),
+                              },
+                              {
+                                id: 'list-batch-rife-folder',
+                                label: 'Export Folder Videos with RIFE…',
+                                icon: 'rife',
+                                accent: 'blue',
+                                disabled: nonPhotoVids.length === 0,
+                                dividerBefore: true,
+                                onClick: () => setBatchRifeVideos(nonPhotoVids),
+                              },
+                            ],
+                          });
+                        }}
+                        className={`flex items-center text-xs border-b border-zinc-900 transition-colors group cursor-pointer h-8.5 select-none ${
+                          isSelected
+                            ? 'bg-blue-950/60 border-blue-600/60 text-white'
+                            : 'hover:bg-zinc-900/70 text-zinc-300'
+                        }`}
+                      >
+                        {/* Album Inclusion Checkbox */}
+                        <div
+                          className="w-11 shrink-0 flex items-center justify-center h-full"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={(e) => handleToggleFolderAlbum(folder, e)}
+                            className="p-1 rounded cursor-pointer transition-colors"
+                            title={
+                              isAllIncluded
+                                ? `All ${folder.totalCount} files included in Album (Click to exclude)`
+                                : isSomeIncluded
+                                ? `${folder.includedCount}/${folder.totalCount} files included in Album (Click to include all)`
+                                : `Folder excluded from Album (Click to include all ${folder.totalCount} files)`
+                            }
+                          >
+                            {isAllIncluded ? (
+                              <CheckSquare className="w-4 h-4 text-emerald-400" />
+                            ) : isSomeIncluded ? (
+                              <MinusSquare className="w-4 h-4 text-emerald-400" />
+                            ) : (
+                              <Square className="w-4 h-4 text-zinc-600 hover:text-zinc-400" />
+                            )}
+                          </button>
+                        </div>
+
+                        {/* Folder Name */}
+                        <div
+                          style={{ width: `${nameColWidth}px` }}
+                          className="flex items-center gap-2 px-3 h-full shrink-0 min-w-0"
+                        >
+                          <Folder className="w-4 h-4 text-amber-400 fill-amber-400/25 shrink-0" />
+                          <span
+                            className={`truncate font-medium text-xs ${
+                              isSelected ? 'text-white font-semibold' : 'text-zinc-200 group-hover:text-blue-300'
+                            }`}
+                            title={folder.name}
+                          >
+                            {folder.name}
+                          </span>
+
+                          {/* Album Inclusion Indicator Badge */}
+                          <span
+                            className={`text-[10px] px-1.5 py-0.2 rounded font-mono font-medium shrink-0 ml-auto border ${
+                              isAllIncluded
+                                ? 'bg-emerald-950/50 text-emerald-300 border-emerald-700/40'
+                                : isSomeIncluded
+                                ? 'bg-amber-950/50 text-amber-300 border-amber-700/40'
+                                : 'bg-zinc-900 text-zinc-500 border-zinc-800'
+                            }`}
+                            title={`${folder.includedCount} of ${folder.totalCount} files included in Album`}
+                          >
+                            {folder.includedCount}/{folder.totalCount} in Album
+                          </span>
+                        </div>
+
+                        {/* Date Modified */}
+                        <div
+                          style={{ width: `${dateColWidth}px` }}
+                          className="px-3 text-zinc-400 font-mono text-xs truncate shrink-0 h-full flex items-center"
+                          title={folder.latestModified ? formatWindowsExplorerDate(folder.latestModified) : '--'}
+                        >
+                          {formatWindowsExplorerDate(folder.latestModified)}
+                        </div>
+
+                        {/* Time Offset Summary for Folder */}
+                        <div
+                          style={{ width: `${offsetColWidth}px` }}
+                          className="px-3 font-mono text-xs truncate shrink-0 h-full flex items-center"
+                        >
+                          <span
+                            className={
+                              folderHasOffset
+                                ? 'px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-700/40 text-amber-300 text-[11px]'
+                                : 'text-zinc-500 text-[11px]'
+                            }
+                          >
+                            {folderOffsetLabel}
+                          </span>
+                        </div>
+
+                        {/* Details (folder item count & path in search mode) */}
+                        <div className="flex-1 min-w-[140px] px-3 text-[11px] font-mono text-zinc-500 truncate h-full flex items-center gap-2">
+                          <span>{folder.totalCount} item{folder.totalCount === 1 ? '' : 's'}</span>
+                          {isSearching && (
+                            <span className="text-zinc-600 truncate">• \{folder.path.replace(/\//g, '\\')}</span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  const video = row.video;
+                  const isSelected = selectedIds.has(video.id);
+                  const isIncluded = !video.excluded;
+                  const isLastViewed =
+                    (highlightedVideoId && highlightedVideoId === video.id) ||
+                    (lastViewedVideoId && lastViewedVideoId === video.id) ||
+                    (lastPlayedVideoName && lastPlayedVideoName === video.name);
+
+                  const isPic = isPhoto(video.file as any);
+                  const subfolder = getVideoSubfolder(video);
+                  const hasNonZeroOffset = Boolean(video.timeOffsetHours && Math.abs(video.timeOffsetHours) > 0.0001);
+                  const isActivePreviewRow = activePreview === video.id;
+                  const loc = getEffectiveLocationText(video);
+
+                  return (
+                    <div
+                      id={`list-item-${video.id}`}
+                      data-explorer-item-id={video.id}
+                      data-list-item-id={video.id}
+                      onClick={(e) => handleRowClick(e, video.id)}
+                      onDoubleClick={() => {
+                        ThumbnailPrioritization.tagPriorityRange(videos, video, 3);
+                        handlePlayVideo(video, video.startTime);
+                      }}
+                      onContextMenu={(e) => {
+                        const hasMulti = selectedIds.has(video.id) && selectedIds.size > 1;
+                        if (!selectedIds.has(video.id)) {
+                          setSelectedIds(new Set([video.id]));
+                        }
+                        const fullPath = normalizeContextPathForDisplay(
+                          getVideoFullPath(video)
+                        );
+                        openContextMenu(e, {
+                          type: 'file',
+                          path: fullPath,
+                          name: video.name,
+                          mediaType: isPic ? 'photo' : 'video',
+                          video,
+                          albumId: activeAlbum?.id,
+                          selectedCount: hasMulti ? selectedIds.size : 1,
+                          selectedVideos: hasMulti ? getSelectedVideosList() : [video],
+                          sourceView: 'detailed-list-view',
+                          onPlayPrimary: () => {
+                            ThumbnailPrioritization.tagPriorityRange(videos, video, 3);
+                            handlePlayVideo(video, video.startTime);
+                          },
+                          extraActions: [
+                            {
+                              id: 'list-toggle-exclude-file',
+                              label: video.excluded
+                                ? 'Include in Album'
+                                : 'Exclude from Album',
+                              icon: video.excluded ? 'check' : 'square',
+                              accent: video.excluded ? 'emerald' : 'red',
+                              onClick: () => onToggleExclude?.(video),
+                            },
+                            {
+                              id: 'list-adjust-offset',
+                              label: 'Adjust Time Offset…',
+                              icon: 'clock',
+                              accent: 'amber',
+                              onClick: () => {
+                                setEditingOffsetVideo(video);
+                                setOffsetInputText(
+                                  formatOffsetDisplay(video.timeOffsetHours)
+                                );
+                              },
+                            },
+                            ...(hasMulti && !isPic
+                              ? [
+                                  {
+                                    id: 'list-batch-rife-selected',
+                                    label: `Export Selected (${selectedIds.size}) with RIFE…`,
+                                    icon: 'rife' as const,
+                                    accent: 'blue' as const,
+                                    dividerBefore: true,
+                                    onClick: () =>
+                                      setBatchRifeVideos(getSelectedVideosList()),
+                                  },
+                                ]
+                              : []),
+                          ],
+                        });
+                      }}
+                      className={`flex flex-col text-xs border-b border-zinc-900 transition-colors group cursor-pointer select-none ${
+                        isActivePreviewRow
+                          ? 'bg-blue-950/55 border-blue-500/70 text-white'
+                          : isSelected
+                          ? 'bg-blue-950/60 border-blue-600/70 text-white shadow-sm'
+                          : isLastViewed
+                          ? 'bg-blue-950/30 border-blue-500/50'
+                          : !isIncluded
+                          ? 'opacity-65 hover:opacity-100 bg-zinc-950/40 hover:bg-zinc-900/60 text-zinc-400'
+                          : 'hover:bg-zinc-900/70 text-zinc-300'
+                      }`}
+                    >
+                      {/* Primary Explorer Row */}
+                      <div className="flex items-center h-8.5 w-full">
+                        {/* Album Inclusion Checkbox */}
+                        <div
+                          className="w-11 shrink-0 flex items-center justify-center h-full"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={(e) => handleToggleFileAlbum(video, e)}
+                            className="p-1 rounded cursor-pointer transition-colors"
+                            title={
+                              isIncluded
+                                ? 'Included in Album (Click to exclude)'
+                                : 'Excluded from Album (Click to include)'
+                            }
+                          >
+                            {isIncluded ? (
+                              <CheckSquare className="w-4 h-4 text-emerald-400" />
+                            ) : (
+                              <Square className="w-4 h-4 text-zinc-600 hover:text-zinc-400" />
+                            )}
+                          </button>
+                        </div>
+
+                        {/* Name (File Name with video/photo icon) */}
+                        <div
+                          style={{ width: `${nameColWidth}px` }}
+                          className="flex items-center gap-2 px-3 h-full shrink-0 min-w-0 pr-2"
+                        >
+                          {isPic ? (
+                            <ImageIcon className="w-4 h-4 text-emerald-400 shrink-0" />
+                          ) : (
+                            <FileVideo className="w-4 h-4 text-blue-400 shrink-0" />
+                          )}
+
+                          <span
+                            className={`truncate font-mono text-xs ${
+                              isSelected || isActivePreviewRow
+                                ? 'text-white font-semibold'
+                                : isLastViewed
+                                ? isPic
+                                  ? 'text-emerald-300 font-bold'
+                                  : 'text-blue-300 font-bold'
+                                : !isIncluded
+                                ? 'text-zinc-400'
+                                : 'text-zinc-200 group-hover:text-blue-300'
+                            }`}
+                            title={video.name}
+                          >
+                            {video.name}
+                          </span>
+
+                          {/* LAST VIEWED Badge */}
+                          {isLastViewed && (
+                            <span
+                              className={`text-[9px] border px-1.5 py-0.2 rounded font-mono font-bold shrink-0 flex items-center gap-1 shadow-sm ${
+                                isPic
+                                  ? 'bg-emerald-950/90 text-emerald-300 border-emerald-500/60'
+                                  : 'bg-blue-950/90 text-blue-300 border-blue-500/60'
+                              }`}
+                            >
+                              <Target className="w-2.5 h-2.5" />
+                              <span>LAST VIEWED</span>
+                            </span>
+                          )}
+
+                          {/* Excluded Badge */}
+                          {!isIncluded && (
+                            <span className="text-[9px] bg-red-950/70 text-red-300 border border-red-800/60 px-1 py-0.2 rounded uppercase font-bold shrink-0 font-mono">
+                              Excluded
+                            </span>
+                          )}
+
+                          {/* Quick Preview & Quick Play buttons on row hover */}
+                          <div className="ml-auto opacity-0 group-hover:opacity-100 flex items-center gap-1 transition-opacity shrink-0">
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleFilmstripClick(video, 0);
+                              }}
+                              className="p-1 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 cursor-pointer shadow-sm"
+                              title={isPic ? 'Preview photo in side panel' : 'Preview video in side panel'}
+                            >
+                              <Eye className="w-2.5 h-2.5" />
+                            </button>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                ThumbnailPrioritization.tagPriorityRange(videos, video, 3);
+                                handlePlayVideo(video, video.startTime);
+                              }}
+                              className="p-1 rounded-md bg-blue-600 hover:bg-blue-500 text-white cursor-pointer shadow-sm"
+                              title={isPic ? 'View photo in Player' : 'Play video in Timeline Player'}
+                            >
+                              <Play className="w-2.5 h-2.5 fill-current" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Date Modified (Formatted as "17-Jun-2026 3:48 PM") */}
+                        <div
+                          style={{ width: `${dateColWidth}px` }}
+                          className="px-3 text-zinc-400 font-mono text-xs truncate shrink-0 h-full flex items-center"
+                          title={formatWindowsExplorerDate(video.startTime)}
+                        >
+                          {formatWindowsExplorerDate(video.startTime)}
+                        </div>
+
+                        {/* Time Offset Column */}
+                        <div
+                          style={{ width: `${offsetColWidth}px` }}
+                          className="px-3 font-mono text-xs shrink-0 h-full flex items-center"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingOffsetVideo(video);
+                              setOffsetInputText(formatOffsetDisplay(video.timeOffsetHours));
+                            }}
+                            className={`px-1.5 py-0.5 rounded font-mono text-[11px] flex items-center gap-1 transition-colors cursor-pointer border ${
+                              hasNonZeroOffset
+                                ? 'bg-amber-950/70 text-amber-300 border-amber-600/50 hover:bg-amber-900/70 font-semibold'
+                                : 'bg-zinc-900/60 text-zinc-400 border-zinc-800 hover:border-zinc-700 hover:text-zinc-200'
+                            }`}
+                            title="Click to adjust Time Offset for this video"
+                          >
+                            <Clock className={`w-2.5 h-2.5 ${hasNonZeroOffset ? 'text-amber-400' : 'text-zinc-500'}`} />
+                            <span>{formatOffsetDisplay(video.timeOffsetHours)}</span>
+                          </button>
+                        </div>
+
+                        {/* Details Column (Type, Duration, File Size & Path in search mode) */}
+                        <div className="flex-1 min-w-[140px] px-3 text-[11px] font-mono text-zinc-400 truncate h-full flex items-center gap-2">
+                          <span
+                            className={`px-1.5 py-0.2 rounded text-[10px] border shrink-0 ${
+                              isPic
+                                ? 'bg-emerald-950/40 text-emerald-300 border-emerald-800/50'
+                                : 'bg-zinc-900 text-zinc-300 border-zinc-800'
+                            }`}
+                          >
+                            {isPic ? 'Photo' : 'Video'}
+                          </span>
+                          {!isPic && video.duration ? (
+                            <span className="text-zinc-300 shrink-0">{formatInfoDuration(video.duration)}</span>
+                          ) : null}
+                          {video.size ? (
+                            <span className="text-zinc-500 shrink-0">{formatInfoSize(video.size)}</span>
+                          ) : null}
+                          <span
+                            className={`inline-flex items-center gap-0.5 text-[10px] shrink-0 max-w-[180px] truncate ${
+                              loc ? 'text-emerald-400' : 'text-zinc-600'
+                            }`}
+                            title={loc || 'GPS: N/A'}
+                          >
+                            <MapPin className="w-2.5 h-2.5 shrink-0" />
+                            <span className="truncate">{loc || 'N/A'}</span>
+                          </span>
+                          {isSearching && subfolder ? (
+                            <span className="text-zinc-500 truncate">• \{subfolder.replace(/\//g, '\\')}</span>
+                          ) : null}
+                        </div>
+                      </div>
+
+                      {/* Interactive Filmstrip Row (when Filmstrip toggle is enabled) */}
+                      {showFilmstrip && (
+                        <FileFilmstripBar
+                          video={video}
+                          isActivePreview={isActivePreviewRow}
+                          previewCurrentTime={previewCurrentTime}
+                          previewDuration={previewDuration}
+                          onSeekClick={handleFilmstripClick}
+                        />
+                      )}
+                    </div>
+                  );
+                }}
+              />
             )}
           </div>
         </div>
@@ -2321,9 +2444,7 @@ export default function DetailedListView({
             <span className="text-zinc-600">•</span>
             <span>
               Album included:{' '}
-              <strong className="text-emerald-400">
-                {fileEntries.filter((v) => !v.excluded).length}
-              </strong>{' '}
+              <strong className="text-emerald-400">{includedFileCount}</strong>{' '}
               of <strong className="text-zinc-300">{fileEntries.length}</strong> files
             </span>
           </div>

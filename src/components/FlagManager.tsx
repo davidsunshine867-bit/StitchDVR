@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { Virtuoso } from 'react-virtuoso';
 import {
   Flag,
   Search,
@@ -1073,10 +1074,10 @@ export default function FlagManager({
         </div>
       )}
 
-      {/* Flag List View */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+      {/* Flag List View (Virtualized) */}
+      <div className="flex-1 min-h-0">
         {filteredFlags.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-16 text-center text-zinc-500 space-y-3">
+          <div className="flex flex-col items-center justify-center py-16 px-4 text-center text-zinc-500 space-y-3">
             <div className="p-4 rounded-full bg-zinc-900 border border-zinc-800 text-zinc-600">
               <Flag className="w-8 h-8" />
             </div>
@@ -1090,300 +1091,305 @@ export default function FlagManager({
             </div>
           </div>
         ) : (
-          filteredFlags.map((flag) => {
-            const isSelected = selectedFlagIds.has(flag.id);
-            const isCurrentlyPlaying = activePlayingFlagId === flag.id;
-            const mediaCount = flag.mediaFiles?.length || 0;
-            const videoCount = flag.mediaFiles?.filter((m) => !m.isPhoto).length || 0;
-            const photoCount = flag.mediaFiles?.filter((m) => m.isPhoto).length || 0;
+          <Virtuoso
+            style={{ height: '100%', width: '100%' }}
+            data={filteredFlags}
+            overscan={300}
+            computeItemKey={(_index, flag) => flag.id}
+            itemContent={(_index, flag) => {
+              const isSelected = selectedFlagIds.has(flag.id);
+              const isCurrentlyPlaying = activePlayingFlagId === flag.id;
+              const mediaCount = flag.mediaFiles?.length || 0;
+              const videoCount = flag.mediaFiles?.filter((m) => !m.isPhoto).length || 0;
+              const photoCount = flag.mediaFiles?.filter((m) => m.isPhoto).length || 0;
 
-            const verification = verifyFlagInCurrentAlbum(flag, activeAlbum, videos);
-            const isDirectlyPlayableInAlbum = verification.valid;
-            const resolvedParentAlbum = resolveFlagParentAlbum(flag, allAlbums);
-            const canOpenInAlbum = Boolean(resolvedParentAlbum || flag.albumId);
-            const folderDisplayName = flag.albumName || resolvedParentAlbum?.name || (flag.directoryNames && flag.directoryNames[0]) || (flag.mediaFiles && flag.mediaFiles[0]?.folderPath) || 'Loose Files';
+              const verification = verifyFlagInCurrentAlbum(flag, activeAlbum, videos);
+              const isDirectlyPlayableInAlbum = verification.valid;
+              const resolvedParentAlbum = resolveFlagParentAlbum(flag, allAlbums);
+              const canOpenInAlbum = Boolean(resolvedParentAlbum || flag.albumId);
+              const folderDisplayName = flag.albumName || resolvedParentAlbum?.name || (flag.directoryNames && flag.directoryNames[0]) || (flag.mediaFiles && flag.mediaFiles[0]?.folderPath) || 'Loose Files';
 
-            return (
-              <div
-                key={flag.id}
-                onClick={() => onPlaySingleFlag(flag, effectiveLoop)}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setContextMenu({
-                    flag,
-                    x: e.clientX,
-                    y: e.clientY,
-                  });
-                }}
-                className={`group relative rounded-xl border transition-all px-3 py-2.5 flex flex-col gap-1.5 cursor-pointer select-none ${
-                  isCurrentlyPlaying
-                    ? 'bg-emerald-950/30 border-emerald-500 shadow-[0_0_20px_rgba(16,185,129,0.3)] ring-1 ring-emerald-500/50'
-                    : isSelected
-                    ? 'bg-zinc-900/90 border-emerald-500/80 shadow-[0_0_12px_rgba(16,185,129,0.2)] ring-1 ring-emerald-500/30'
-                    : 'bg-zinc-900/60 hover:bg-zinc-800/90 hover:border-zinc-700 border-zinc-800/90'
-                }`}
-                title={`${flag.title}${flag.notes ? `\n\nNotes:\n${flag.notes}` : ''}\n\nClick to Play Flag (${flag.isPoint ? '3s Point' : `${flag.duration}s Range`}) • Right-click for options`}
-              >
-                {/* Row 1 (Top): Checkbox, Play/Stop Button, Flag Title + Open in Album + Edit/Delete */}
-                <div className="flex items-center gap-2 min-w-0">
-                  {/* Checkbox */}
-                  <button
-                    type="button"
-                    onClick={(e) => {
+              return (
+                <div className="px-4 py-1.5">
+                  <div
+                    onClick={() => onPlaySingleFlag(flag, effectiveLoop)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
                       e.stopPropagation();
-                      handleToggleSelectFlag(flag.id);
+                      setContextMenu({
+                        flag,
+                        x: e.clientX,
+                        y: e.clientY,
+                      });
                     }}
-                    className="text-zinc-500 hover:text-white cursor-pointer shrink-0"
-                    title={isSelected ? 'Deselect flag' : 'Select flag for multi-flag playback'}
-                  >
-                    {isSelected ? (
-                      <CheckSquare className="w-4 h-4 text-emerald-400" />
-                    ) : (
-                      <Square className="w-4 h-4 text-zinc-600" />
-                    )}
-                  </button>
-
-                  {/* Play Flag / Stop Button */}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (isCurrentlyPlaying && onCancelFlagPlayback) {
-                        onCancelFlagPlayback();
-                      } else {
-                        onPlaySingleFlag(flag, effectiveLoop);
-                      }
-                    }}
-                    className={`px-2.5 py-0.5 rounded-lg transition-all flex items-center gap-1 font-bold text-xs cursor-pointer shrink-0 shadow-sm ${
+                    className={`group relative rounded-xl border transition-all px-3 py-2.5 flex flex-col gap-1.5 cursor-pointer select-none ${
                       isCurrentlyPlaying
-                        ? 'bg-red-500 hover:bg-red-400 text-white shadow-[0_0_12px_rgba(239,68,68,0.6)]'
-                        : isDirectlyPlayableInAlbum
-                        ? 'bg-emerald-500 hover:bg-emerald-400 text-black shadow-[0_0_8px_rgba(16,185,129,0.3)]'
-                        : 'bg-zinc-800 hover:bg-zinc-700 text-emerald-400 border border-zinc-700'
+                        ? 'bg-emerald-950/30 border-emerald-500 shadow-[0_0_20px_rgba(16,185,129,0.3)] ring-1 ring-emerald-500/50'
+                        : isSelected
+                        ? 'bg-zinc-900/90 border-emerald-500/80 shadow-[0_0_12px_rgba(16,185,129,0.2)] ring-1 ring-emerald-500/30'
+                        : 'bg-zinc-900/60 hover:bg-zinc-800/90 hover:border-zinc-700 border-zinc-800/90'
                     }`}
-                    title={
-                      isCurrentlyPlaying
-                        ? 'Stop active flag playback and return to previous view'
-                        : `Play strictly this ${flag.isPoint ? '3s point' : `${flag.duration}s`} flag`
-                    }
+                    title={`${flag.title}${flag.notes ? `\n\nNotes:\n${flag.notes}` : ''}\n\nClick to Play Flag (${flag.isPoint ? '3s Point' : `${flag.duration}s Range`}) • Right-click for options`}
                   >
-                    {isCurrentlyPlaying ? (
-                      <>
-                        <StopCircle className="w-3 h-3" />
-                        <span>Stop</span>
-                      </>
-                    ) : (
-                      <>
-                        <Play className="w-3 h-3 fill-current" />
-                        <span>Play Flag</span>
-                      </>
-                    )}
-                  </button>
-
-                  {/* Flag Title */}
-                  <div className="flex-1 min-w-0">
-                    <span className="text-xs sm:text-sm font-bold text-white tracking-wide group-hover:text-emerald-300 transition-colors break-words">
-                      {flag.title}
-                    </span>
-                  </div>
-
-                  {/* Direct Action buttons (Open in Album, Edit & Delete) */}
-                  <div className="flex items-center gap-1 shrink-0 opacity-85 group-hover:opacity-100 transition-opacity">
-                    {canOpenInAlbum && (onOpenFlagInAlbum || onOpenAlbum) && (
+                    {/* Row 1 (Top): Checkbox, Play/Stop Button, Flag Title + Open in Album + Edit/Delete */}
+                    <div className="flex items-center gap-2 min-w-0">
+                      {/* Checkbox */}
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          if (onOpenFlagInAlbum) {
-                            onOpenFlagInAlbum(flag);
-                          } else if (flag.albumId && onOpenAlbum) {
-                            onOpenAlbum(flag.albumId, flag.startMs);
+                          handleToggleSelectFlag(flag.id);
+                        }}
+                        className="text-zinc-500 hover:text-white cursor-pointer shrink-0"
+                        title={isSelected ? 'Deselect flag' : 'Select flag for multi-flag playback'}
+                      >
+                        {isSelected ? (
+                          <CheckSquare className="w-4 h-4 text-emerald-400" />
+                        ) : (
+                          <Square className="w-4 h-4 text-zinc-600" />
+                        )}
+                      </button>
+
+                      {/* Play Flag / Stop Button */}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (isCurrentlyPlaying && onCancelFlagPlayback) {
+                            onCancelFlagPlayback();
+                          } else {
+                            onPlaySingleFlag(flag, effectiveLoop);
                           }
                         }}
-                        className="px-2 py-0.5 rounded-md bg-blue-950/70 hover:bg-blue-600 text-blue-300 hover:text-white border border-blue-700/70 text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
-                        title="Load parent album and jump in-place to play full video / album timeline"
+                        className={`px-2.5 py-0.5 rounded-lg transition-all flex items-center gap-1 font-bold text-xs cursor-pointer shrink-0 shadow-sm ${
+                          isCurrentlyPlaying
+                            ? 'bg-red-500 hover:bg-red-400 text-white shadow-[0_0_12px_rgba(239,68,68,0.6)]'
+                            : isDirectlyPlayableInAlbum
+                            ? 'bg-emerald-500 hover:bg-emerald-400 text-black shadow-[0_0_8px_rgba(16,185,129,0.3)]'
+                            : 'bg-zinc-800 hover:bg-zinc-700 text-emerald-400 border border-zinc-700'
+                        }`}
+                        title={
+                          isCurrentlyPlaying
+                            ? 'Stop active flag playback and return to previous view'
+                            : `Play strictly this ${flag.isPoint ? '3s point' : `${flag.duration}s`} flag`
+                        }
                       >
-                        <ExternalLink className="w-3 h-3 shrink-0" />
-                        <span className="hidden sm:inline">Open in Album</span>
+                        {isCurrentlyPlaying ? (
+                          <>
+                            <StopCircle className="w-3 h-3" />
+                            <span>Stop</span>
+                          </>
+                        ) : (
+                          <>
+                            <Play className="w-3 h-3 fill-current" />
+                            <span>Play Flag</span>
+                          </>
+                        )}
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleOpenEdit(flag);
-                      }}
-                      className="p-1 rounded text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
-                      title="Edit flag duration, times, notes"
-                    >
-                      <Edit2 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        promptDeleteFlag(flag);
-                      }}
-                      className="p-1 rounded text-zinc-400 hover:text-red-400 hover:bg-zinc-800 cursor-pointer"
-                      title="Delete flag"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
 
-                {/* Dedicated description / notes line (matching SessionManager, fully visible and never cut off) */}
-                {flag.notes && (
-                  <p className="text-xs text-zinc-400 font-mono italic break-words pl-6 mt-0.5">
-                    "{flag.notes}"
-                  </p>
-                )}
+                      {/* Flag Title */}
+                      <div className="flex-1 min-w-0">
+                        <span className="text-xs sm:text-sm font-bold text-white tracking-wide group-hover:text-emerald-300 transition-colors break-words">
+                          {flag.title}
+                        </span>
+                      </div>
 
-                {/* Row 2 (Middle): Date & Time Range with Range badge */}
-                <div className="flex items-center gap-2 text-[11px] text-zinc-400 pl-6 flex-wrap">
-                  <span className="flex items-center gap-1 font-mono shrink-0 text-zinc-300">
-                    <Calendar className="w-3 h-3 text-zinc-500" />
-                    <span>{formatDateStr(flag.startMs)}</span>
-                  </span>
-
-                  <span className="text-zinc-600">·</span>
-
-                  <span className="flex items-center gap-1 font-mono text-[11px] text-zinc-300 shrink-0">
-                    <Clock className="w-3 h-3 text-zinc-500" />
-                    <span>
-                      {formatTimeStr(flag.startMs)}
-                      {!flag.isPoint && ` → ${formatTimeStr(flag.endMs)}`}
-                    </span>
-                  </span>
-
-                  {/* Range badge */}
-                  <span
-                    className={`text-[10px] font-mono px-1.5 py-0.5 rounded font-bold shrink-0 ${
-                      flag.isPoint
-                        ? 'bg-emerald-950/80 text-emerald-400 border border-emerald-800/80'
-                        : 'bg-blue-950/80 text-blue-400 border border-blue-800/80'
-                    }`}
-                  >
-                    {flag.isPoint ? 'Point 3s' : `Range ${formatDuration(flag.duration)}`}
-                  </span>
-
-                  {isCurrentlyPlaying && (
-                    <span className="text-[10px] font-mono text-emerald-400 font-bold ml-auto flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                      <span>{flagPlaybackElapsedSec.toFixed(1)}s / {flag.duration.toFixed(1)}s</span>
-                    </span>
-                  )}
-                </div>
-
-                {/* Mini Scrub Bar within Flag Item (V22.7) - Click or Drag to scrub back and forth */}
-                {isCurrentlyPlaying && (
-                  <div
-                    className="pl-6 w-full flex flex-col gap-1 select-none pt-0.5 pb-1"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <div
-                      className="relative w-full h-3 bg-zinc-950/90 hover:h-3.5 rounded-full border border-emerald-500/50 hover:border-emerald-400 cursor-pointer overflow-hidden shadow-inner touch-none group/miniscrub transition-all duration-150"
-                      title={`Flag Scrub: ${(flagPlaybackElapsedSec || 0).toFixed(1)}s / ${flag.duration.toFixed(1)}s (${Math.round(Math.min(100, Math.max(0, (flagPlaybackProgress || 0) * 100)))}%) • Click anywhere or drag to scrub flag`}
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                        e.preventDefault();
-                        const target = e.currentTarget;
-                        target.setPointerCapture(e.pointerId);
-                        const rect = target.getBoundingClientRect();
-                        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-                        if (onScrubFlag) {
-                          onScrubFlag(flag, ratio * flag.duration);
-                        }
-                      }}
-                      onPointerMove={(e) => {
-                        if (e.buttons === 1) {
-                          e.stopPropagation();
-                          e.preventDefault();
-                          const rect = e.currentTarget.getBoundingClientRect();
-                          const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-                          if (onScrubFlag) {
-                            onScrubFlag(flag, ratio * flag.duration);
-                          }
-                        }
-                      }}
-                      onPointerUp={(e) => {
-                        try {
-                          e.currentTarget.releasePointerCapture(e.pointerId);
-                        } catch {}
-                      }}
-                    >
-                      {/* Played Progress Gradient Bar */}
-                      <div
-                        className="h-full bg-gradient-to-r from-emerald-600 via-teal-400 to-emerald-300 transition-all duration-75"
-                        style={{ width: `${Math.min(100, Math.max(0, (flagPlaybackProgress || 0) * 100))}%` }}
-                      />
-                      {/* Interactive Scrubber Knob Handle */}
-                      <div
-                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-white border border-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.9)] pointer-events-none group-hover/miniscrub:scale-110 transition-transform"
-                        style={{ left: `${Math.min(100, Math.max(0, (flagPlaybackProgress || 0) * 100))}%` }}
-                      />
+                      {/* Direct Action buttons (Open in Album, Edit & Delete) */}
+                      <div className="flex items-center gap-1 shrink-0 opacity-85 group-hover:opacity-100 transition-opacity">
+                        {canOpenInAlbum && (onOpenFlagInAlbum || onOpenAlbum) && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (onOpenFlagInAlbum) {
+                                onOpenFlagInAlbum(flag);
+                              } else if (flag.albumId && onOpenAlbum) {
+                                onOpenAlbum(flag.albumId, flag.startMs);
+                              }
+                            }}
+                            className="px-2 py-0.5 rounded-md bg-blue-950/70 hover:bg-blue-600 text-blue-300 hover:text-white border border-blue-700/70 text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                            title="Load parent album and jump in-place to play full video / album timeline"
+                          >
+                            <ExternalLink className="w-3 h-3 shrink-0" />
+                            <span className="hidden sm:inline">Open in Album</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenEdit(flag);
+                          }}
+                          className="p-1 rounded text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
+                          title="Edit flag duration, times, notes"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            promptDeleteFlag(flag);
+                          }}
+                          className="p-1 rounded text-zinc-400 hover:text-red-400 hover:bg-zinc-800 cursor-pointer"
+                          title="Delete flag"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                )}
 
-                {/* Row 3 (Bottom): Filename(s) -> Folder Box -> Category */}
-                <div className="flex items-center justify-between gap-2 text-[11px] pl-6 pt-1 border-t border-zinc-800/40 min-w-0 flex-wrap">
-                  <div className="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
-                    {/* Media Filename(s) */}
-                    {mediaCount > 0 ? (
-                      <span
-                        className="flex items-center gap-1 text-[11px] text-zinc-300 truncate max-w-[200px] sm:max-w-[260px] font-mono"
-                        title={(flag.fileNames || flag.mediaFiles.map((m) => m.name)).join('\n')}
-                      >
-                        {videoCount > 0 && <Film className="w-3 h-3 text-blue-400 shrink-0" />}
-                        {photoCount > 0 && <ImageIcon className="w-3 h-3 text-pink-400 shrink-0" />}
-                        <span className="truncate">
-                          {flag.fileNames && flag.fileNames.length === 1
-                            ? flag.fileNames[0]
-                            : `${mediaCount} files (${videoCount} vids, ${photoCount} pics)`}
+                    {/* Dedicated description / notes line */}
+                    {flag.notes && (
+                      <p className="text-xs text-zinc-400 font-mono italic break-words pl-6 mt-0.5">
+                        "{flag.notes}"
+                      </p>
+                    )}
+
+                    {/* Row 2 (Middle): Date & Time Range with Range badge */}
+                    <div className="flex items-center gap-2 text-[11px] text-zinc-400 pl-6 flex-wrap">
+                      <span className="flex items-center gap-1 font-mono shrink-0 text-zinc-300">
+                        <Calendar className="w-3 h-3 text-zinc-500" />
+                        <span>{formatDateStr(flag.startMs)}</span>
+                      </span>
+
+                      <span className="text-zinc-600">·</span>
+
+                      <span className="flex items-center gap-1 font-mono text-[11px] text-zinc-300 shrink-0">
+                        <Clock className="w-3 h-3 text-zinc-500" />
+                        <span>
+                          {formatTimeStr(flag.startMs)}
+                          {!flag.isPoint && ` → ${formatTimeStr(flag.endMs)}`}
                         </span>
                       </span>
-                    ) : (
-                      <span className="text-[10px] text-zinc-500 italic">No files attached</span>
-                    )}
 
-                    {/* Album / Folder Tag (Interactive Button calling Open in Album) */}
-                    {canOpenInAlbum && (onOpenFlagInAlbum || onOpenAlbum) ? (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (onOpenFlagInAlbum) {
-                            onOpenFlagInAlbum(flag);
-                          } else if (flag.albumId && onOpenAlbum) {
-                            onOpenAlbum(flag.albumId, flag.startMs);
-                          }
-                        }}
-                        className="px-2 py-0.5 rounded-full bg-zinc-800 hover:bg-blue-950 text-zinc-300 hover:text-blue-300 border border-zinc-700 hover:border-blue-500/60 text-[10px] truncate max-w-[160px] font-mono cursor-pointer transition-all flex items-center gap-1 active:scale-95 group/albumtag shadow-xs"
-                        title={`Open in Album: ${folderDisplayName}`}
-                      >
-                        <FolderOpen className="w-2.5 h-2.5 text-zinc-400 group-hover/albumtag:text-blue-400 shrink-0" />
-                        <span className="truncate">{folderDisplayName}</span>
-                      </button>
-                    ) : (
+                      {/* Range badge */}
                       <span
-                        className="px-2 py-0.5 rounded-full bg-zinc-850 text-zinc-400 border border-zinc-750 text-[10px] truncate max-w-[150px] font-mono"
-                        title={`Album: ${folderDisplayName}`}
+                        className={`text-[10px] font-mono px-1.5 py-0.5 rounded font-bold shrink-0 ${
+                          flag.isPoint
+                            ? 'bg-emerald-950/80 text-emerald-400 border border-emerald-800/80'
+                            : 'bg-blue-950/80 text-blue-400 border border-blue-800/80'
+                        }`}
                       >
-                        {folderDisplayName}
+                        {flag.isPoint ? 'Point 3s' : `Range ${formatDuration(flag.duration)}`}
                       </span>
-                    )}
-                  </div>
 
-                  {/* Category Chip */}
-                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-zinc-800 text-emerald-400 border border-emerald-900/60 shrink-0">
-                    {flag.category}
-                  </span>
+                      {isCurrentlyPlaying && (
+                        <span className="text-[10px] font-mono text-emerald-400 font-bold ml-auto flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                          <span>{flagPlaybackElapsedSec.toFixed(1)}s / {flag.duration.toFixed(1)}s</span>
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Mini Scrub Bar within Flag Item */}
+                    {isCurrentlyPlaying && (
+                      <div
+                        className="pl-6 w-full flex flex-col gap-1 select-none pt-0.5 pb-1"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div
+                          className="relative w-full h-3 bg-zinc-950/90 hover:h-3.5 rounded-full border border-emerald-500/50 hover:border-emerald-400 cursor-pointer overflow-hidden shadow-inner touch-none group/miniscrub transition-all duration-150"
+                          title={`Flag Scrub: ${(flagPlaybackElapsedSec || 0).toFixed(1)}s / ${flag.duration.toFixed(1)}s (${Math.round(Math.min(100, Math.max(0, (flagPlaybackProgress || 0) * 100)))}%) • Click anywhere or drag to scrub flag`}
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            e.preventDefault();
+                            const target = e.currentTarget;
+                            target.setPointerCapture(e.pointerId);
+                            const rect = target.getBoundingClientRect();
+                            const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                            if (onScrubFlag) {
+                              onScrubFlag(flag, ratio * flag.duration);
+                            }
+                          }}
+                          onPointerMove={(e) => {
+                            if (e.buttons === 1) {
+                              e.stopPropagation();
+                              e.preventDefault();
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                              if (onScrubFlag) {
+                                onScrubFlag(flag, ratio * flag.duration);
+                              }
+                            }
+                          }}
+                          onPointerUp={(e) => {
+                            try {
+                              e.currentTarget.releasePointerCapture(e.pointerId);
+                            } catch {}
+                          }}
+                        >
+                          <div
+                            className="h-full bg-gradient-to-r from-emerald-600 via-teal-400 to-emerald-300 transition-all duration-75"
+                            style={{ width: `${Math.min(100, Math.max(0, (flagPlaybackProgress || 0) * 100))}%` }}
+                          />
+                          <div
+                            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-white border border-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.9)] pointer-events-none group-hover/miniscrub:scale-110 transition-transform"
+                            style={{ left: `${Math.min(100, Math.max(0, (flagPlaybackProgress || 0) * 100))}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Row 3 (Bottom): Filename(s) -> Folder Box -> Category */}
+                    <div className="flex items-center justify-between gap-2 text-[11px] pl-6 pt-1 border-t border-zinc-800/40 min-w-0 flex-wrap">
+                      <div className="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
+                        {/* Media Filename(s) */}
+                        {mediaCount > 0 ? (
+                          <span
+                            className="flex items-center gap-1 text-[11px] text-zinc-300 truncate max-w-[200px] sm:max-w-[260px] font-mono"
+                            title={(flag.fileNames || flag.mediaFiles.map((m) => m.name)).join('\n')}
+                          >
+                            {videoCount > 0 && <Film className="w-3 h-3 text-blue-400 shrink-0" />}
+                            {photoCount > 0 && <ImageIcon className="w-3 h-3 text-pink-400 shrink-0" />}
+                            <span className="truncate">
+                              {flag.fileNames && flag.fileNames.length === 1
+                                ? flag.fileNames[0]
+                                : `${mediaCount} files (${videoCount} vids, ${photoCount} pics)`}
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="text-[10px] text-zinc-500 italic">No files attached</span>
+                        )}
+
+                        {/* Album / Folder Tag */}
+                        {canOpenInAlbum && (onOpenFlagInAlbum || onOpenAlbum) ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (onOpenFlagInAlbum) {
+                                onOpenFlagInAlbum(flag);
+                              } else if (flag.albumId && onOpenAlbum) {
+                                onOpenAlbum(flag.albumId, flag.startMs);
+                              }
+                            }}
+                            className="px-2 py-0.5 rounded-full bg-zinc-800 hover:bg-blue-950 text-zinc-300 hover:text-blue-300 border border-zinc-700 hover:border-blue-500/60 text-[10px] truncate max-w-[160px] font-mono cursor-pointer transition-all flex items-center gap-1 active:scale-95 group/albumtag shadow-xs"
+                            title={`Open in Album: ${folderDisplayName}`}
+                          >
+                            <FolderOpen className="w-2.5 h-2.5 text-zinc-400 group-hover/albumtag:text-blue-400 shrink-0" />
+                            <span className="truncate">{folderDisplayName}</span>
+                          </button>
+                        ) : (
+                          <span
+                            className="px-2 py-0.5 rounded-full bg-zinc-850 text-zinc-400 border border-zinc-750 text-[10px] truncate max-w-[150px] font-mono"
+                            title={`Album: ${folderDisplayName}`}
+                          >
+                            {folderDisplayName}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Category Chip */}
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-zinc-800 text-emerald-400 border border-emerald-900/60 shrink-0">
+                        {flag.category}
+                      </span>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            );
-          })
+              );
+            }}
+          />
         )}
       </div>
 
