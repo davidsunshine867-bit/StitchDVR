@@ -799,6 +799,51 @@ export default function UnifiedPlayer({
     return map;
   }, [sortedVideos]);
 
+  // O(log N) lookup for a video's exact index in sortedVideos, preferring object reference
+  // and disambiguating overlapping timestamps before falling back to ID match.
+  const findExactSortedIndex = (list: VideoFile[], item: VideoFile | null | undefined): number => {
+    if (!list || list.length === 0 || !item) return -1;
+    let low = 0;
+    let high = list.length - 1;
+    const targetStart = item.startTime;
+    while (low <= high) {
+      const mid = (low + high) >>> 1;
+      if (list[mid].startTime < targetStart) low = mid + 1;
+      else high = mid - 1;
+    }
+    let firstIdIdx = -1;
+    for (let i = Math.max(0, low); i < list.length && list[i].startTime === targetStart; i++) {
+      if (list[i] === item) return i;
+      if (firstIdIdx === -1 && list[i].id === item.id) firstIdIdx = i;
+    }
+    if (firstIdIdx !== -1) return firstIdIdx;
+    const refIdx = list.indexOf(item);
+    if (refIdx !== -1) return refIdx;
+    return list.findIndex((v) => v.id === item.id);
+  };
+
+  // Resolve the next distinct playable item after `curItem` (skipping consecutive duplicate-ID entries
+  // unless advancing between distinct trimmed flag segments of the same underlying source file).
+  const findNextPlayableInSorted = (
+    list: VideoFile[],
+    curItem: VideoFile | null | undefined,
+  ): VideoFile | undefined => {
+    if (!list || list.length === 0 || !curItem) return undefined;
+    const curIdx = findExactSortedIndex(list, curItem);
+    const curIsFlag = (curItem as any)?.flagId !== undefined || (curItem as any)?.flagStartOffsetSec !== undefined;
+    if (curIdx !== -1) {
+      for (let i = curIdx + 1; i < list.length; i++) {
+        const cand = list[i];
+        const candIsFlag = (cand as any)?.flagId !== undefined || (cand as any)?.flagStartOffsetSec !== undefined;
+        if (cand.id !== curItem.id || (curIsFlag && candIsFlag && cand !== curItem)) {
+          return cand;
+        }
+      }
+      return undefined;
+    }
+    return list.find((v) => v.startTime > curItem.startTime && v.id !== curItem.id);
+  };
+
   const allVideosIndex = useMemo(() => {
     const list = allVideos && allVideos.length > 0 ? allVideos : sortedVideos;
     const byId = new Map<string, VideoFile>();
@@ -8495,7 +8540,7 @@ export default function UnifiedPlayer({
   const handleSkip = useCallback((dir: 1 | -1) => {
     if (!activeVideo) return;
     const timelineList = sortedVideos.length > 0 ? sortedVideos : videos;
-    const currentIndex = timelineList.findIndex((v) => v.id === activeVideo.id);
+    const currentIndex = findExactSortedIndex(timelineList, activeVideo);
     if (currentIndex === -1) return;
 
     clearGapHold();
@@ -8507,10 +8552,10 @@ export default function UnifiedPlayer({
     let targetOffsetSec = 0;
 
     if (dir === 1) {
-      if (currentIndex < timelineList.length - 1) {
-        const nextV = timelineList[currentIndex + 1];
-        targetVideo = nextV;
-        targetTime = nextV.startTime;
+      const nextDistinct = findNextPlayableInSorted(timelineList, activeVideo);
+      if (nextDistinct) {
+        targetVideo = nextDistinct;
+        targetTime = nextDistinct.startTime;
         targetOffsetSec = 0;
       } else {
         const lastV = timelineList[currentIndex];
@@ -8539,8 +8584,17 @@ export default function UnifiedPlayer({
         targetOffsetSec = 0;
         targetTime = activeVideo.startTime;
       } else if (currentIndex > 0) {
-        // Within 5s of beginning: jump back to ~10s from the end of the previous video
-        const prevVideo = timelineList[currentIndex - 1];
+        // Within 5s of beginning: jump back to ~10s from the end of the previous distinct video
+        const curIsFlag = (activeVideo as any)?.flagId !== undefined || (activeVideo as any)?.flagStartOffsetSec !== undefined;
+        let prevVideo = timelineList[currentIndex - 1];
+        for (let i = currentIndex - 1; i >= 0; i--) {
+          const cand = timelineList[i];
+          const candIsFlag = (cand as any)?.flagId !== undefined || (cand as any)?.flagStartOffsetSec !== undefined;
+          if (cand.id !== activeVideo.id || (curIsFlag && candIsFlag && cand !== activeVideo)) {
+            prevVideo = cand;
+            break;
+          }
+        }
         const prevDurSec = Math.max(0, getEffectiveDurationSec(prevVideo) || prevVideo.duration || 0);
         targetVideo = prevVideo;
         targetOffsetSec = Math.max(0, prevDurSec - 10);
@@ -12396,10 +12450,8 @@ export default function UnifiedPlayer({
 
     let nextVid = explicitNextVid || null;
     if (!nextVid && curActive) {
-      const idx = curSorted.findIndex((v) => v.id === curActive.id);
-      if (idx !== -1 && idx + 1 < curSorted.length) {
-        nextVid = curSorted[idx + 1];
-      } else if (forceContinuousPlay && curSorted.length > 0 && curSorted[0].id !== curActive.id) {
+      nextVid = findNextPlayableInSorted(curSorted, curActive) || null;
+      if (!nextVid && forceContinuousPlay && curSorted.length > 0 && curSorted[0].id !== curActive.id) {
         nextVid = curSorted[0];
       }
     }
@@ -12485,6 +12537,8 @@ export default function UnifiedPlayer({
 
   const advanceImmediatelyToVideo = useCallback((nextVid: VideoFile, reason: string) => {
     gapHoldRef.current = null;
+    const prevActiveId = activeVideoRef.current?.id;
+    const curActiveEl = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
     const nextIsPhoto = isPhoto(nextVid.file as any) || isPhoto(nextVid.name);
     const nextIsFlag = (nextVid as any)?.flagId !== undefined || (nextVid as any)?.flagStartOffsetSec !== undefined;
     const nextBaseOffset = (nextVid as any)?.flagStartOffsetSec || 0;
@@ -12510,11 +12564,16 @@ export default function UnifiedPlayer({
 
     const el1 = videoRef1.current;
     const el2 = videoRef2.current;
-    const preloadedEl =
+    const candidateEl =
       el1?.dataset.videoId === nextVid.id && el1.src
         ? el1
         : el2?.dataset.videoId === nextVid.id && el2.src
         ? el2
+        : null;
+    // Never treat the just-finished active <video> element as a pre-buffered next clip unless intentionally seeking a flag segment
+    const preloadedEl =
+      candidateEl && (candidateEl !== curActiveEl || nextIsFlag || prevActiveId !== nextVid.id)
+        ? candidateEl
         : null;
 
     if (preloadedEl) {
@@ -12666,12 +12725,7 @@ export default function UnifiedPlayer({
       if (queuedVid) {
         nextVid = queuedVid;
       } else {
-        const curIdx = curSorted.findIndex((v) => v.id === finishedVid.id);
-        if (curIdx !== -1 && curIdx + 1 < curSorted.length) {
-          nextVid = curSorted[curIdx + 1];
-        } else if (curSorted.length > 0) {
-          nextVid = curSorted.find((v) => v.startTime > finishedVid.startTime);
-        }
+        nextVid = findNextPlayableInSorted(curSorted, finishedVid);
 
         if (nextVid && timeRangeEnd > 0 && nextVid.startTime >= timeRangeEnd) {
           nextVid = undefined;
@@ -14063,8 +14117,7 @@ export default function UnifiedPlayer({
                   !curActiveVideo.isYouTube &&
                   (codecWarningRef.current || (activeElMatchesItem && activeEl!.error !== null));
                 if (isCodecUnsupported) {
-                  const currentIdx = curSortedVideos.findIndex((v) => v.id === curActiveVideo.id);
-                  const nextItem = currentIdx !== -1 && currentIdx + 1 < curSortedVideos.length ? curSortedVideos[currentIdx + 1] : undefined;
+                  const nextItem = findNextPlayableInSorted(curSortedVideos, curActiveVideo);
                   if (nextItem) {
                     reportAdvancedDiagnostic("WARN", "PLAYER", `[CODEC-UNSUPPORTED] Video "${curActiveVideo.name}" cannot be decoded. Auto-skipping to "${nextItem.name}" to prevent player lockup.`);
                     setActiveVideoId(nextItem.id);
@@ -14397,16 +14450,15 @@ export default function UnifiedPlayer({
                     next = loopStartTime;
                   }
                 } else {
-                  const currentIdx = curActiveVideo ? curSortedVideos.findIndex(v => v.id === curActiveVideo.id) : -1;
-                  let nextVid: VideoFile | undefined = undefined;
-
-                  if (currentIdx !== -1 && currentIdx + 1 < curSortedVideos.length) {
-                    nextVid = curSortedVideos[currentIdx + 1];
-                  }
+                  let nextVid: VideoFile | undefined = curActiveVideo
+                    ? findNextPlayableInSorted(curSortedVideos, curActiveVideo)
+                    : undefined;
 
                   if (!nextVid && curSortedVideos.length > 0) {
                     const curStart = curActiveVideo ? curActiveVideo.startTime : prev;
-                    nextVid = curSortedVideos.find(v => v.startTime > curStart);
+                    nextVid = curSortedVideos.find(
+                      (v) => v.startTime > curStart && v.id !== curActiveVideo?.id,
+                    );
                   }
 
                   if (nextVid) {

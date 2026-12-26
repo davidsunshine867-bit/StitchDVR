@@ -1257,24 +1257,43 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         // Stage 0 (0 -> 28%): Hydrate Albums from RAM/IndexedDB & Deduplicate Pool
         type CompactPoolEntry = { video: VideoFile; albumIds: string | string[] };
         const byKey = new Map<string, CompactPoolEntry>();
+        const byMediaIdentity = new Map<string, CompactPoolEntry>();
+        const getCanonicalIdentity = (v: VideoFile): string => {
+          const normName = (v.name || v.file?.name || "").trim().toLowerCase();
+          const sz = Number.isFinite(v.size) ? v.size : v.file?.size || 0;
+          const lm = Number.isFinite(v.lastModified) ? v.lastModified : v.file?.lastModified || 0;
+          if (sz > 0 && lm > 0 && normName) {
+            return `sig:${normName}|${sz}|${lm}|${Math.round((v.startTime || 0) / 1000)}`;
+          }
+          if (v.id) return `id:${v.id}`;
+          return getGpsFileKey(v);
+        };
+        const mergeAlbumId = (entry: CompactPoolEntry, albumId?: string) => {
+          if (!albumId) return;
+          if (!entry.albumIds) {
+            entry.albumIds = albumId;
+          } else if (typeof entry.albumIds === "string") {
+            if (entry.albumIds !== albumId) {
+              entry.albumIds = [entry.albumIds, albumId];
+            }
+          } else if (!entry.albumIds.includes(albumId)) {
+            entry.albumIds.push(albumId);
+          }
+        };
         const addVideo = (v: VideoFile, albumId?: string) => {
           const key = getGpsFileKey(v);
-          const existing = byKey.get(key);
+          const idKey = getCanonicalIdentity(v);
+          const existing = byKey.get(key) || byMediaIdentity.get(idKey);
           if (existing) {
-            if (albumId) {
-              if (!existing.albumIds) {
-                existing.albumIds = albumId;
-              } else if (typeof existing.albumIds === "string") {
-                if (existing.albumIds !== albumId) {
-                  existing.albumIds = [existing.albumIds, albumId];
-                }
-              } else if (!existing.albumIds.includes(albumId)) {
-                existing.albumIds.push(albumId);
-              }
-            }
+            mergeAlbumId(existing, albumId);
             if (!existing.video.gps && v.gps) existing.video.gps = v.gps;
+            if (!existing.video.locationName && v.locationName) existing.video.locationName = v.locationName;
+            if (!byKey.has(key)) byKey.set(key, existing);
+            if (!byMediaIdentity.has(idKey)) byMediaIdentity.set(idKey, existing);
           } else {
-            byKey.set(key, { video: v, albumIds: albumId || "" });
+            const entry: CompactPoolEntry = { video: v, albumIds: albumId || "" };
+            byKey.set(key, entry);
+            byMediaIdentity.set(idKey, entry);
           }
         };
 

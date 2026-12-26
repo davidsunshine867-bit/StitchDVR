@@ -177,6 +177,56 @@ const getVideoDedupeKey = (v: VideoFile): string =>
       ? `rel_${v.relativePath.toLowerCase()}_${v.size}_${v.lastModified}`
       : `id_${v.id}`;
 
+// Deduplicate overlapping files (e.g. across albums/backups) and guarantee strictly unique IDs
+// so UnifiedPlayer's stitched timeline, ping-pong pre-buffer, and scrub bar advance cleanly across clips.
+const prepareMapAlbumVideos = (items: VideoFile[]): VideoFile[] => {
+  if (!items || items.length === 0) return [];
+  const sorted = [...items].sort(fastCompareVideos);
+  const seenKeys = new Set<string>();
+  const seenSigs = new Set<string>();
+  const seenIds = new Set<string>();
+  const out: VideoFile[] = [];
+
+  for (let i = 0; i < sorted.length; i++) {
+    const v = sorted[i];
+    if (!v) continue;
+    const dedupeKey = getVideoDedupeKey(v);
+    if (seenKeys.has(dedupeKey)) continue;
+
+    const normName = (v.name || v.file?.name || "").trim().toLowerCase();
+    const sz = Number.isFinite(v.size) ? v.size : v.file?.size || 0;
+    const lm = Number.isFinite(v.lastModified) ? v.lastModified : v.file?.lastModified || 0;
+    const sigKey =
+      sz > 0 && lm > 0 && normName
+        ? `${normName}|${sz}|${lm}|${Math.round((v.startTime || 0) / 1000)}`
+        : "";
+    if (sigKey && seenSigs.has(sigKey)) continue;
+
+    seenKeys.add(dedupeKey);
+    if (sigKey) seenSigs.add(sigKey);
+
+    let item = v;
+    const baseId = v.id || `${v.name || "media"}-${sz}-${lm}`;
+    if (seenIds.has(baseId)) {
+      let dupIdx = 2;
+      let uniqueId = `${baseId}__mapdup${dupIdx}`;
+      while (seenIds.has(uniqueId)) {
+        dupIdx += 1;
+        uniqueId = `${baseId}__mapdup${dupIdx}`;
+      }
+      seenIds.add(uniqueId);
+      item = { ...v, id: uniqueId };
+    } else {
+      seenIds.add(baseId);
+      if (!v.id) {
+        item = { ...v, id: baseId };
+      }
+    }
+    out.push(item);
+  }
+  return out;
+};
+
 const FAST_PHOTO_EXT_RE = /\.(jpg|jpeg|png|heic|gif)$/i;
 
 const yieldToEventLoop = (): Promise<void> =>
@@ -4228,16 +4278,33 @@ export default function App() {
           logTerminal(`[MAP ALBUM] Could not scan appended folders for "${album.name}": ${String(err)}`);
         }
       }
-      colVideos = [...colVideos].sort(fastCompareVideos);
+      const rawColVideos = colVideos;
+      colVideos = prepareMapAlbumVideos(rawColVideos);
+      let didRepair = colVideos.length !== rawColVideos.length;
+      if (!didRepair) {
+        for (let i = 0; i < colVideos.length; i++) {
+          if (colVideos[i].id !== rawColVideos[i]?.id) {
+            didRepair = true;
+            break;
+          }
+        }
+      }
+      const effectiveAlbum = album.stitch === false ? { ...album, stitch: true } : album;
+      if (didRepair || effectiveAlbum !== album) {
+        albumVideosCacheRef.current[effectiveAlbum.id] = colVideos;
+        if (didRepair) {
+          void saveAlbumMediaCacheNow(effectiveAlbum, colVideos, effectiveAlbum.scanStats);
+        }
+      }
       const openToken = beginOpeningAlbum();
-      setActiveAlbum(album);
-      activeAlbumIdRef.current = album.id;
-      setIncludePhotos(album.includePhotos !== false);
-      setIncludeVideos(album.includeVideos !== false);
+      setActiveAlbum(effectiveAlbum);
+      activeAlbumIdRef.current = effectiveAlbum.id;
+      setIncludePhotos(effectiveAlbum.includePhotos !== false);
+      setIncludeVideos(effectiveAlbum.includeVideos !== false);
       setFolderFilterContext(null);
       setVideos(colVideos);
       videosRef.current = colVideos;
-      cacheAlbumLru(album.id, colVideos);
+      cacheAlbumLru(effectiveAlbum.id, colVideos);
       if (colVideos.length > 0) {
         let minT = Infinity;
         let maxT = -Infinity;
@@ -8100,6 +8167,8 @@ export default function App() {
       let keep = true;
       if (isMobileView) {
         keep = (v as any).albumId === targetAlbumId;
+      } else if (activeAlbum.isMapCollection) {
+        keep = true;
       } else if (activeAlbumMatcher && activeAlbumMatcher.entries.length > 0) {
         keep = doesVideoMatchCompiledEntries(v, activeAlbumMatcher);
       } else {
@@ -11038,7 +11107,8 @@ export default function App() {
                         idx += 1;
                         albumName = `Map View Album #${idx}`;
                       }
-                      const sorted = [...filteredVids].sort(fastCompareVideos);
+                      const sorted = prepareMapAlbumVideos(filteredVids);
+                      if (sorted.length === 0) return;
                       let totalVideos = 0;
                       let totalPhotos = 0;
                       let totalBytes = 0;
