@@ -50,7 +50,7 @@ import {
   getCalculatedGpsSettings,
   setActiveAlbumVideosForCalculatedGps,
 } from "./gpsUtils";
-import { resolveVideoGpsForMapAsync } from "./gpsIndexStore";
+import { resolveRealGpsForVideoSync, resolveVideoGpsForMapAsync } from "./gpsIndexStore";
 import { SavedFlag, verifyFlagInCurrentAlbum, buildStitchedPlaylistForFlags, resolveFlagParentAlbum } from "./flagsUtils";
 import { isVideoMatchingSearch, getSearchEngineConfig, SearchScope, WatchHistoryItem, resolveHistoryItemAlbum } from "./searchUtils";
 import {
@@ -808,33 +808,15 @@ export default function App() {
 
     const currentMedia = activePlayingVideoRef.current;
     if (currentMedia) {
-      const candidatePool: VideoFile[] = [];
-      const seenIds = new Set<string>();
-      const pushPool = (arr?: VideoFile[] | null) => {
-        if (!arr) return;
-        for (let i = 0; i < arr.length; i++) {
-          const item = arr[i];
-          if (!seenIds.has(item.id)) {
-            seenIds.add(item.id);
-            candidatePool.push(item);
-          }
-        }
-      };
-      pushPool(videosRef.current);
-      for (const cachedList of Object.values(albumVideosCacheRef.current) as unknown as VideoFile[][]) {
-        pushPool(cachedList);
-      }
-
-      const gpsMatch = await resolveVideoGpsForMapAsync(
-        currentMedia,
-        candidatePool,
-        calculatedGpsSettings,
-        activeAlbumRef.current?.id || null,
-      );
-      if (gpsMatch) {
-        handleOpenLocationOnMap(currentMedia.id, gpsMatch.coords, 10.5);
+      const fastReal = resolveRealGpsForVideoSync(currentMedia);
+      if (fastReal) {
+        handleOpenLocationOnMap(currentMedia.id, fastReal, 10.5);
         return;
       }
+      // Transition to Map immediately without blocking the main thread;
+      // WorldMapView will asynchronously build the map and focus this item once ready.
+      handleOpenLocationOnMap(currentMedia.id, null, 10.5);
+      return;
     }
 
     recordSubsystemActivity(
@@ -843,7 +825,7 @@ export default function App() {
     );
     setViewMode("map");
     if (isMobileView) setIsMobileMenuOpen(false);
-  }, [calculatedGpsSettings, handleOpenLocationOnMap, isMobileView, viewMode]);
+  }, [handleOpenLocationOnMap, isMobileView, viewMode]);
 
   useEffect(() => {
     const onQuota = () => setGmpQuotaExceeded(true);
@@ -9861,33 +9843,52 @@ export default function App() {
           return;
         }
 
-        const candidatePool: VideoFile[] = [];
-        const seenIds = new Set<string>();
-        const pushPool = (arr?: VideoFile[] | null) => {
-          if (!arr) return;
-          for (let i = 0; i < arr.length; i++) {
-            const item = arr[i];
-            if (!seenIds.has(item.id)) {
-              seenIds.add(item.id);
-              candidatePool.push(item);
+        const primaryScope =
+          target.videosInScope ||
+          (target.albumId ? albumVideosCacheRef.current[target.albumId] : null) ||
+          videosRef.current ||
+          [];
+        const scopeAlbumId = target.albumId || activeAlbumRef.current?.id || null;
+
+        let gpsMatch = await resolveVideoGpsForMapAsync(
+          resolvedVideo,
+          primaryScope,
+          calculatedGpsSettings,
+          scopeAlbumId,
+        );
+
+        if (!gpsMatch && calculatedGpsSettings.enabled) {
+          const candidatePool: VideoFile[] = [];
+          const seenIds = new Set<string>();
+          const pushChunked = async (arr?: VideoFile[] | null) => {
+            if (!arr) return;
+            for (let i = 0; i < arr.length; i++) {
+              const item = arr[i];
+              if (!seenIds.has(item.id)) {
+                seenIds.add(item.id);
+                candidatePool.push(item);
+              }
+              if (i > 0 && i % 15000 === 0) {
+                await new Promise((r) => setTimeout(r, 0));
+              }
             }
+          };
+          await pushChunked(target.videosInScope);
+          if (target.albumId) {
+            await pushChunked(albumVideosCacheRef.current[target.albumId]);
           }
-        };
-        pushPool(target.videosInScope);
-        if (target.albumId) {
-          pushPool(albumVideosCacheRef.current[target.albumId]);
-        }
-        pushPool(videosRef.current);
-        for (const cachedList of Object.values(albumVideosCacheRef.current) as unknown as VideoFile[][]) {
-          pushPool(cachedList);
+          await pushChunked(videosRef.current);
+          for (const cachedList of Object.values(albumVideosCacheRef.current) as unknown as VideoFile[][]) {
+            await pushChunked(cachedList);
+          }
+          gpsMatch = await resolveVideoGpsForMapAsync(
+            resolvedVideo,
+            candidatePool,
+            calculatedGpsSettings,
+            scopeAlbumId,
+          );
         }
 
-        const gpsMatch = await resolveVideoGpsForMapAsync(
-          resolvedVideo,
-          candidatePool,
-          calculatedGpsSettings,
-          target.albumId || activeAlbumRef.current?.id || null,
-        );
         if (gpsMatch) {
           handleOpenLocationOnMap(resolvedVideo.id, gpsMatch.coords, 11.5);
         } else {

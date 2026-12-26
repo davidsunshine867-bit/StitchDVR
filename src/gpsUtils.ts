@@ -1,6 +1,6 @@
 import { getMediaFileDetails, isTauriDesktop, readNativeFileSlice } from "./platformFs";
 import { isPhoto } from "./utils";
-import { findNearestOfflineCity } from "./map/offlineMapData";
+import { findNearestOfflineCity, getOfflineCitiesSync } from "./map/offlineMapData";
 
 export interface GpsCoordinates {
   lat: number;
@@ -671,6 +671,9 @@ function formatOceanResult(
   };
 }
 
+const REVERSE_GEO_CACHE_MAX = 30_000;
+const reverseGeoCache = new Map<string, ReverseGeocodeResult>();
+
 export function reverseGeocodeCoords(
   coords: GpsCoordinates | null | undefined,
 ): ReverseGeocodeResult {
@@ -679,16 +682,33 @@ export function reverseGeocodeCoords(
     return { city: null, country: null, label: null };
   }
 
+  const citiesReady = getOfflineCitiesSync().length > 0 ? 1 : 0;
+  const cacheKey = `${citiesReady}:${Math.round(valid.lat * 1000)}:${Math.round(valid.lng * 1000)}`;
+  const cached = reverseGeoCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const storeResult = (res: ReverseGeocodeResult): ReverseGeocodeResult => {
+    if (reverseGeoCache.size >= REVERSE_GEO_CACHE_MAX) {
+      reverseGeoCache.clear();
+    }
+    reverseGeoCache.set(cacheKey, res);
+    return res;
+  };
+
   // Prefer the built-in 7,342-city global offline database when hydrated
-  const offlineNearest = findNearestOfflineCity(valid.lat, valid.lng);
-  if (offlineNearest) {
-    const matchRadius = getOfflineCityRadiusKm(offlineNearest.city.pop);
-    if (offlineNearest.distanceKm <= matchRadius) {
-      const c = offlineNearest.city;
-      const country = c.country === "United States of America" ? "United States" : c.country;
-      const city = c.state && c.state !== c.name ? `${c.name}, ${c.state}` : c.name;
-      const label = country ? `${city}, ${country}` : city;
-      return { city, country: country || null, label, isOcean: false };
+  if (citiesReady) {
+    const offlineNearest = findNearestOfflineCity(valid.lat, valid.lng);
+    if (offlineNearest) {
+      const matchRadius = getOfflineCityRadiusKm(offlineNearest.city.pop);
+      if (offlineNearest.distanceKm <= matchRadius) {
+        const c = offlineNearest.city;
+        const country = c.country === "United States of America" ? "United States" : c.country;
+        const city = c.state && c.state !== c.name ? `${c.name}, ${c.state}` : c.name;
+        const label = country ? `${city}, ${country}` : city;
+        return storeResult({ city, country: country || null, label, isOcean: false });
+      }
     }
   }
 
@@ -705,7 +725,7 @@ export function reverseGeocodeCoords(
 
   if (bestCity) {
     const label = `${bestCity.city}, ${bestCity.country}`;
-    return { city: bestCity.city, country: bestCity.country, label, isOcean: false };
+    return storeResult({ city: bestCity.city, country: bestCity.country, label, isOcean: false });
   }
 
   // Check explicit open-water cruise seas/gulfs before coarse rectangular country bounds
@@ -731,7 +751,7 @@ export function reverseGeocodeCoords(
           valid.lng <= b.maxLng,
       );
       if (!inSmallIsland) {
-        return formatOceanResult(box.name, valid.lat, valid.lng);
+        return storeResult(formatOceanResult(box.name, valid.lat, valid.lng));
       }
     }
   }
@@ -744,13 +764,13 @@ export function reverseGeocodeCoords(
       valid.lng <= b.maxLng
     ) {
       const label = b.region ? `${b.region}, ${b.country}` : b.country;
-      return { city: b.region || null, country: b.country, label, isOcean: false };
+      return storeResult({ city: b.region || null, country: b.country, label, isOcean: false });
     }
   }
 
   // Outside all land regions -> Ocean location with nearest major city for cruises
   const oceanName = detectOceanName(valid.lat, valid.lng);
-  return formatOceanResult(oceanName, valid.lat, valid.lng);
+  return storeResult(formatOceanResult(oceanName, valid.lat, valid.lng));
 }
 
 // ============================================================================
@@ -761,7 +781,7 @@ async function readFileSliceFast(
   file: File,
   start: number,
   end: number,
-  timeoutMs: number = 1500,
+  timeoutMs: number = 3000,
 ): Promise<ArrayBuffer> {
   const fileSize = file.size || 0;
   const safeStart = Math.max(0, start);
@@ -1471,6 +1491,22 @@ interface IndexedGpsDonor {
   folder: string;
   segments: string[];
   timeMs: number;
+  cachedGeo?: ReverseGeocodeResult;
+  cachedLabel?: string;
+}
+
+const folderSegsGlobalCache = new Map<string, string[]>();
+function getCachedFolderSegments(folderPath: string): string[] {
+  if (!folderPath) return [];
+  let segs = folderSegsGlobalCache.get(folderPath);
+  if (!segs) {
+    segs = getFolderPathSegments(folderPath);
+    if (folderSegsGlobalCache.size >= 20_000) {
+      folderSegsGlobalCache.clear();
+    }
+    folderSegsGlobalCache.set(folderPath, segs);
+  }
+  return segs;
 }
 
 function stepDistanceSegments(segA: string[], segB: string[]): number {
@@ -1481,6 +1517,24 @@ function stepDistanceSegments(segA: string[], segB: string[]): number {
     common += 1;
   }
   return segA.length - common + (segB.length - common);
+}
+
+function resolveDonorLocation(bestDonor: IndexedGpsDonor): {
+  geo: ReverseGeocodeResult;
+  locationLabel: string;
+} {
+  if (!bestDonor.cachedGeo) {
+    bestDonor.cachedGeo = reverseGeocodeCoords(bestDonor.coords);
+    bestDonor.cachedLabel =
+      bestDonor.item.locationName?.trim() ||
+      bestDonor.cachedGeo.label ||
+      formatGpsForGoogleMaps(bestDonor.coords) ||
+      "";
+  }
+  return {
+    geo: bestDonor.cachedGeo,
+    locationLabel: bestDonor.cachedLabel || "",
+  };
 }
 
 function findBestDonorForItem(
@@ -1494,7 +1548,7 @@ function findBestDonorForItem(
   if (!targetTime || targetTime <= 0) return null;
 
   const targetFolder = getItemFolderPath(target);
-  const targetSegs = getFolderPathSegments(targetFolder);
+  const targetSegs = getCachedFolderSegments(targetFolder);
 
   // Binary search lower bound for (targetTime - maxTimeDiffMs)
   const minTime = targetTime - maxTimeDiffMs;
@@ -1528,12 +1582,7 @@ function findBestDonorForItem(
   }
 
   if (!bestDonor) return null;
-  const geo = reverseGeocodeCoords(bestDonor.coords);
-  const locationLabel =
-    bestDonor.item.locationName?.trim() ||
-    geo.label ||
-    formatGpsForGoogleMaps(bestDonor.coords) ||
-    "";
+  const { geo, locationLabel } = resolveDonorLocation(bestDonor);
 
   return {
     coords: bestDonor.coords,
@@ -1576,7 +1625,7 @@ export function computeCalculatedGpsLookup(
           item,
           coords: real,
           folder,
-          segments: getFolderPathSegments(folder),
+          segments: getCachedFolderSegments(folder),
           timeMs,
         });
       }
@@ -1592,6 +1641,100 @@ export function computeCalculatedGpsLookup(
     const match = findBestDonorForItem(item, donors, maxTimeDiffMs, maxSteps);
     if (match) {
       result[item.id] = match;
+    }
+  }
+
+  return result;
+}
+
+export interface AsyncCalculatedGpsOptions {
+  isCancelled?: () => boolean;
+  onProgress?: (processed: number, total: number, matched: number) => void;
+  chunkSize?: number;
+}
+
+function yieldControl(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/**
+ * Cooperative, non-blocking Calculated GPS matching across huge (100k–500k+) libraries.
+ * Yields to the browser event loop every ~10ms so animations and interactions stay smooth.
+ */
+export async function computeCalculatedGpsLookupAsync(
+  items: GpsMediaItemLike[],
+  settings: CalculatedGpsSettings,
+  getRealGps?: (item: GpsMediaItemLike) => GpsCoordinates | null,
+  options?: AsyncCalculatedGpsOptions,
+): Promise<Map<string, CalculatedGpsMatch>> {
+  const result = new Map<string, CalculatedGpsMatch>();
+  if (!settings.enabled || items.length === 0) return result;
+
+  const isCancelled = options?.isCancelled;
+  const onProgress = options?.onProgress;
+  const chunkSize = options?.chunkSize ?? 3000;
+  const maxTimeDiffMs = Math.max(0.25, settings.maxHours) * 3600 * 1000;
+  const maxSteps = Math.max(0, Math.round(settings.maxFolderSteps));
+  const resolveGps = getRealGps || ((item: GpsMediaItemLike) => normalizeGpsInput(item.gps));
+
+  const donors: IndexedGpsDonor[] = [];
+  const missing: GpsMediaItemLike[] = [];
+
+  let lastYield = performance.now();
+  for (let i = 0; i < items.length; i++) {
+    if (isCancelled?.()) return result;
+    const item = items[i];
+    const real = resolveGps(item);
+    if (real) {
+      const timeMs = getItemTimestampMs(item);
+      if (timeMs > 0) {
+        const folder = getItemFolderPath(item);
+        donors.push({
+          item,
+          coords: real,
+          folder,
+          segments: getCachedFolderSegments(folder),
+          timeMs,
+        });
+      }
+    } else {
+      missing.push(item);
+    }
+    if ((i + 1) % chunkSize === 0 && performance.now() - lastYield >= 10) {
+      await yieldControl();
+      if (isCancelled?.()) return result;
+      lastYield = performance.now();
+    }
+  }
+
+  if (donors.length === 0 || missing.length === 0) {
+    onProgress?.(missing.length, missing.length, 0);
+    return result;
+  }
+
+  donors.sort((a, b) => a.timeMs - b.timeMs);
+  await yieldControl();
+  if (isCancelled?.()) return result;
+
+  lastYield = performance.now();
+  let matchedCount = 0;
+  const totalMissing = missing.length;
+
+  for (let i = 0; i < totalMissing; i++) {
+    if (isCancelled?.()) return result;
+    const item = missing[i];
+    const match = findBestDonorForItem(item, donors, maxTimeDiffMs, maxSteps);
+    if (match) {
+      result.set(item.id, match);
+      matchedCount += 1;
+    }
+    if ((i + 1) % chunkSize === 0 || i + 1 === totalMissing) {
+      if (i + 1 === totalMissing || performance.now() - lastYield >= 10) {
+        onProgress?.(i + 1, totalMissing, matchedCount);
+        await yieldControl();
+        if (isCancelled?.()) return result;
+        lastYield = performance.now();
+      }
     }
   }
 
@@ -1616,7 +1759,7 @@ export function computeCalculatedGpsForItem(
   const maxTimeDiffMs = Math.max(0.25, settings.maxHours) * 3600 * 1000;
   const maxSteps = Math.max(0, Math.round(settings.maxFolderSteps));
   const targetFolder = getItemFolderPath(target);
-  const targetSegs = getFolderPathSegments(targetFolder);
+  const targetSegs = getCachedFolderSegments(targetFolder);
 
   let startIdx = 0;
   let endIdx = allItems.length;
@@ -1658,7 +1801,105 @@ export function computeCalculatedGpsForItem(
     if (!coords) continue;
 
     const folder = getItemFolderPath(item);
-    const steps = stepDistanceSegments(targetSegs, getFolderPathSegments(folder));
+    const steps = stepDistanceSegments(targetSegs, getCachedFolderSegments(folder));
+    if (steps > maxSteps) continue;
+
+    if (!best || steps < best.steps || (steps === best.steps && dt < best.dt)) {
+      best = { item, coords, folder, steps, dt };
+    }
+  }
+
+  if (!best) return null;
+  const geo = reverseGeocodeCoords(best.coords);
+  const locationLabel =
+    best.item.locationName?.trim() ||
+    geo.label ||
+    formatGpsForGoogleMaps(best.coords) ||
+    "";
+
+  return {
+    coords: best.coords,
+    geo,
+    locationLabel,
+    sourceVideoId: best.item.id,
+    sourceVideoName: best.item.name,
+    sourceFolder: best.folder,
+    folderSteps: best.steps,
+    timeDiffMs: best.dt,
+  };
+}
+
+/**
+ * Cooperative async version of computeCalculatedGpsForItem that yields on huge pools
+ * so clicking Map while playing never blocks the UI thread.
+ */
+export async function computeCalculatedGpsForItemAsync(
+  target: GpsMediaItemLike | null | undefined,
+  allItems: GpsMediaItemLike[],
+  settings: CalculatedGpsSettings,
+  getRealGps?: (item: GpsMediaItemLike) => GpsCoordinates | null,
+  alreadySorted: boolean = false,
+  isCancelled?: () => boolean,
+): Promise<CalculatedGpsMatch | null> {
+  if (!target || !settings.enabled || allItems.length === 0) return null;
+  const resolveGps = getRealGps || ((item: GpsMediaItemLike) => normalizeGpsInput(item.gps));
+  if (resolveGps(target)) return null;
+
+  const targetTime = getItemTimestampMs(target);
+  if (!targetTime || targetTime <= 0) return null;
+
+  const maxTimeDiffMs = Math.max(0.25, settings.maxHours) * 3600 * 1000;
+  const maxSteps = Math.max(0, Math.round(settings.maxFolderSteps));
+  const targetFolder = getItemFolderPath(target);
+  const targetSegs = getCachedFolderSegments(targetFolder);
+
+  let startIdx = 0;
+  let endIdx = allItems.length;
+
+  if (alreadySorted && allItems.length > 256) {
+    const minT = targetTime - maxTimeDiffMs;
+    const maxT = targetTime + maxTimeDiffMs;
+    let lo = 0;
+    let hi = allItems.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (getItemTimestampMs(allItems[mid]) < minT) lo = mid + 1;
+      else hi = mid;
+    }
+    startIdx = lo;
+
+    lo = startIdx;
+    hi = allItems.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (getItemTimestampMs(allItems[mid]) <= maxT) lo = mid + 1;
+      else hi = mid;
+    }
+    endIdx = lo;
+  }
+
+  let best: { item: GpsMediaItemLike; coords: GpsCoordinates; folder: string; steps: number; dt: number } | null = null;
+  let lastYield = performance.now();
+
+  for (let i = startIdx; i < endIdx; i++) {
+    if (isCancelled?.()) return null;
+    if ((i - startIdx + 1) % 8000 === 0 && performance.now() - lastYield >= 10) {
+      await yieldControl();
+      if (isCancelled?.()) return null;
+      lastYield = performance.now();
+    }
+    const item = allItems[i];
+    if (item.id === target.id) continue;
+    const t = getItemTimestampMs(item);
+    if (!t || t <= 0) continue;
+    const dt = Math.abs(t - targetTime);
+    if (dt > maxTimeDiffMs) continue;
+
+    const coords = resolveGps(item);
+    if (!coords) continue;
+
+    const folder = getItemFolderPath(item);
+    const steps = stepDistanceSegments(targetSegs, getCachedFolderSegments(folder));
     if (steps > maxSteps) continue;
 
     if (!best || steps < best.steps || (steps === best.steps && dt < best.dt)) {
