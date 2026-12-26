@@ -43,6 +43,7 @@ interface WorldGlobe3DCanvasProps {
   arcIsFlight?: boolean;
   arcFlightDurationMs?: number;
   activePulseCoords?: GpsCoordinates | null;
+  onActivePulseScreenPos?: (pos: { x: number; y: number } | null) => void;
   slowAutoRotate?: boolean;
   renderSelectedPopup?: (pos: { x: number; y: number; width: number; height: number }) => React.ReactNode;
 }
@@ -637,6 +638,7 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
   arcIsFlight = false,
   arcFlightDurationMs = 2800,
   activePulseCoords,
+  onActivePulseScreenPos,
   slowAutoRotate = false,
   renderSelectedPopup,
 }) => {
@@ -662,6 +664,11 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
   getThumbRef.current = getClusterThumbUrl;
   const slowAutoRotateRef = useRef(slowAutoRotate);
   slowAutoRotateRef.current = slowAutoRotate;
+  const activePulseCoordsRef = useRef(activePulseCoords);
+  activePulseCoordsRef.current = activePulseCoords;
+  const onPulseScreenPosRef = useRef(onActivePulseScreenPos);
+  onPulseScreenPosRef.current = onActivePulseScreenPos;
+  const viewFocusFracRef = useRef<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
 
   // Spherical camera state in refs for silky 60fps orbiting
   const camSphRef = useRef({
@@ -998,6 +1005,25 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
       renderer.render(scene, camera);
       updateSelectedPopupScreenPos();
 
+      const pulseTarget = activePulseCoordsRef.current;
+      if (pulseTarget) {
+        const p3 = latLngToVec3(pulseTarget.lat, pulseTarget.lng, GLOBE_RADIUS * 1.015);
+        const camDir = camera.position.clone().normalize();
+        if (p3.clone().normalize().dot(camDir) >= 0.05) {
+          tmpProj.copy(p3).project(camera);
+          const cw = container.clientWidth;
+          const ch = container.clientHeight;
+          onPulseScreenPosRef.current?.({
+            x: (tmpProj.x * 0.5 + 0.5) * cw,
+            y: (-tmpProj.y * 0.5 + 0.5) * ch,
+          });
+        } else {
+          onPulseScreenPosRef.current?.(null);
+        }
+      } else {
+        onPulseScreenPosRef.current?.(null);
+      }
+
       if (keepLooping || !isSoftwareGl) {
         if (keepLooping && !isSoftwareGl) {
           rafId = requestAnimationFrame(renderFrame);
@@ -1038,6 +1064,12 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
         const rw = Math.max(100, entry.contentRect.width);
         const rh = Math.max(100, entry.contentRect.height);
         camera.aspect = rw / rh;
+        const vf = viewFocusFracRef.current;
+        if (Math.abs(vf.x - 0.5) > 0.01 || Math.abs(vf.y - 0.5) > 0.01) {
+          camera.setViewOffset(rw, rh, (0.5 - vf.x) * rw, (0.5 - vf.y) * rh, rw, rh);
+        } else {
+          camera.clearViewOffset();
+        }
         camera.updateProjectionMatrix();
         renderer.setSize(rw, rh);
         requestRender();
@@ -1262,6 +1294,11 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
         ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
         refs.pulseGroup.add(ring);
       }
+    } else if (Math.abs(viewFocusFracRef.current.x - 0.5) > 0.01 || Math.abs(viewFocusFracRef.current.y - 0.5) > 0.01) {
+      viewFocusFracRef.current = { x: 0.5, y: 0.5 };
+      refs.camera.clearViewOffset();
+      refs.camera.updateProjectionMatrix();
+      onPulseScreenPosRef.current?.(null);
     }
     refs.requestRender();
   }, [activePulseCoords]);
@@ -1270,6 +1307,21 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
   useEffect(() => {
     if (!cameraTarget || cameraTarget.seq === lastCameraSeqRef.current) return;
     lastCameraSeqRef.current = cameraTarget.seq;
+    const fx = cameraTarget.focusXFrac ?? 0.5;
+    const fy = cameraTarget.focusYFrac ?? 0.5;
+    viewFocusFracRef.current = { x: fx, y: fy };
+    const refs = sceneRefs.current;
+    const el = containerRef.current;
+    if (refs && el) {
+      const rw = Math.max(100, el.clientWidth);
+      const rh = Math.max(100, el.clientHeight);
+      if (Math.abs(fx - 0.5) > 0.01 || Math.abs(fy - 0.5) > 0.01) {
+        refs.camera.setViewOffset(rw, rh, (0.5 - fx) * rw, (0.5 - fy) * rh, rw, rh);
+      } else {
+        refs.camera.clearViewOffset();
+      }
+      refs.camera.updateProjectionMatrix();
+    }
     const z = cameraTarget.zoom ?? 6;
     // Map Mercator zoom [1.5..14] -> globe orbit distance [4.1..1.45]
     const norm = Math.max(0, Math.min(1, (z - 1.5) / 10.5));

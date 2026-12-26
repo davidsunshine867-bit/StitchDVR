@@ -28,6 +28,8 @@ export interface OfflineMapCameraTarget {
   zoom?: number;
   seq: number;
   durationMs?: number;
+  focusXFrac?: number;
+  focusYFrac?: number;
 }
 
 export interface OfflineMapFitTarget {
@@ -99,6 +101,7 @@ interface OfflineVectorMapCanvasProps {
   arcIsFlight?: boolean;
   arcFlightDurationMs?: number;
   activePulseCoords?: GpsCoordinates | null;
+  onActivePulseScreenPos?: (pos: { x: number; y: number } | null) => void;
 }
 
 interface ThemePalette {
@@ -522,6 +525,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   arcIsFlight = false,
   arcFlightDurationMs = 2600,
   activePulseCoords = null,
+  onActivePulseScreenPos,
 }) => {
   const onHoverClusterRef = useRef(onHoverClusterChange);
   onHoverClusterRef.current = onHoverClusterChange;
@@ -538,6 +542,8 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   const arcStartTimeRef = useRef<number>(0);
   const activePulseRef = useRef(activePulseCoords);
   activePulseRef.current = activePulseCoords;
+  const onPulseScreenPosRef = useRef(onActivePulseScreenPos);
+  onPulseScreenPosRef.current = onActivePulseScreenPos;
   const onBoundsChangeRef = useRef(onBoundsChange);
   onBoundsChangeRef.current = onBoundsChange;
   const onCameraChangeRef = useRef(onCameraChange);
@@ -552,6 +558,8 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     : 2.2;
   const [bundle, setBundle] = useState<OfflineMapBundle>(() => getOfflineMapBundle());
   const [size, setSize] = useState<{ width: number; height: number }>({ width: 800, height: 500 });
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
   const [cursorCoords, setCursorCoords] = useState<GpsCoordinates | null>(null);
   const [hoveredCluster, setHoveredCluster] = useState<ScreenCluster | null>(null);
   const [hudZoom, setHudZoom] = useState(initZoom);
@@ -1625,9 +1633,10 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       }
     }
 
-    // Active pulsing beacon ring during screensaver
+    // Active pulsing beacon ring during screensaver + live screen position broadcast
     if (activePulseRef.current) {
       const pp = projectPoint(activePulseRef.current.lng, activePulseRef.current.lat, cam, w, h);
+      onPulseScreenPosRef.current?.({ x: pp.x, y: pp.y });
       const t = (performance.now() * 0.0014) % 1;
       for (let i = 0; i < 2; i++) {
         const pt = (t + i * 0.5) % 1;
@@ -1638,6 +1647,8 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         ctx.lineWidth = 2.4;
         ctx.stroke();
       }
+    } else {
+      onPulseScreenPosRef.current?.(null);
     }
 
     // Draw active polygon boundary overlay (editable vertices & edges)
@@ -1763,9 +1774,16 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     };
   }, []);
 
-  // Smooth camera fly animation
+  // Smooth camera fly animation (with optional horizontal/vertical viewport offset)
   const animateCameraTo = useCallback(
-    (targetLng: number, targetLat: number, targetZoom: number, durationMs: number = 380) => {
+    (
+      targetLng: number,
+      targetLat: number,
+      targetZoom: number,
+      durationMs: number = 380,
+      focusXFrac: number = 0.5,
+      focusYFrac: number = 0.5,
+    ) => {
       if (animRef.current) {
         cancelAnimationFrame(animRef.current.rafId);
         animRef.current = null;
@@ -1773,13 +1791,24 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       const fromMx = camRef.current.mx;
       const fromMy = camRef.current.my;
       const fromZoom = camRef.current.zoom;
-      let toMx = lngToMercX(wrapLng(targetLng));
+      const toZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, targetZoom));
+      const targetWorldPx = TILE_SIZE * Math.pow(2, toZoom);
+      const curSize = sizeRef.current;
+      let toMx =
+        lngToMercX(wrapLng(targetLng)) +
+        (0.5 - focusXFrac) * (curSize.width / targetWorldPx);
+      toMx = ((toMx % 1) + 1) % 1;
       // Take shortest horizontal path across antimeridian
-      let dx = toMx - fromMx;
+      const dx = toMx - fromMx;
       if (dx > 0.5) toMx -= 1;
       else if (dx < -0.5) toMx += 1;
-      const toMy = Math.max(0.05, Math.min(0.95, latToMercY(targetLat)));
-      const toZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, targetZoom));
+      const toMy = Math.max(
+        0.05,
+        Math.min(
+          0.95,
+          latToMercY(targetLat) + (0.5 - focusYFrac) * (curSize.height / targetWorldPx),
+        ),
+      );
 
       const startTime = performance.now();
       const step = (now: number) => {
@@ -1819,7 +1848,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         toZoom,
       };
     },
-    [draw],
+    [draw, emitCameraSnapshotNow],
   );
 
   // External camera focus requests (selecting a pin, jumping to a searched city, or screensaver fly)
@@ -1832,6 +1861,8 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       cameraTarget.coords.lat,
       z,
       cameraTarget.durationMs ?? 420,
+      cameraTarget.focusXFrac ?? 0.5,
+      cameraTarget.focusYFrac ?? 0.5,
     );
   }, [cameraTarget, animateCameraTo]);
 
