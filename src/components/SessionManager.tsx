@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { Virtuoso } from 'react-virtuoso';
 import { SessionsPhotosIcon } from './SessionsPhotosIcon';
 import {
   Activity,
@@ -354,41 +355,65 @@ export default function SessionManager({
     return items;
   }, [detectedSessions, favorites]);
 
+  // Precompute category counts in O(S)
+  const categoryCountMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < unifiedSessions.length; i++) {
+      const cat = unifiedSessions[i].category?.toLowerCase();
+      if (cat) map.set(cat, (map.get(cat) || 0) + 1);
+    }
+    return map;
+  }, [unifiedSessions]);
+
+  // Precompute Set<videoId> per album so albumOptions & filters are O(1) per video check
+  const albumVideoIdSets = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    if (!allAlbums) return map;
+    for (const alb of allAlbums) {
+      if (alb.videoIds && alb.videoIds.length > 0) {
+        map.set(alb.id, new Set(alb.videoIds));
+      }
+    }
+    return map;
+  }, [allAlbums]);
+
   // Compute Album Filter Options
   const albumOptions = useMemo(() => {
     if (!allAlbums || allAlbums.length === 0) return [];
     return allAlbums.map((alb) => {
+      const idSet = albumVideoIdSets.get(alb.id);
       const count = unifiedSessions.filter((s) => {
         if (!s.videos || s.videos.length === 0) return false;
         return s.videos.some((v) => {
-          if (alb.videoIds && alb.videoIds.includes(v.id)) return true;
+          if (idSet && idSet.has(v.id)) return true;
           if (alb.folderPath && v.fullPath && v.fullPath.startsWith(alb.folderPath)) return true;
           return false;
         });
       }).length;
       return { id: alb.id, name: alb.name, count };
     });
-  }, [allAlbums, unifiedSessions]);
+  }, [allAlbums, albumVideoIdSets, unifiedSessions]);
 
   // Filtered & Sorted Sessions
   const filteredSessions = useMemo(() => {
+    const selectedAlb =
+      selectedAlbumFilter !== 'all' ? allAlbums?.find((a) => a.id === selectedAlbumFilter) : null;
+    const selectedAlbSet = selectedAlb ? albumVideoIdSets.get(selectedAlb.id) : undefined;
+    const q = searchQuery.trim().toLowerCase();
+
     return unifiedSessions
       .filter((s) => {
         if (filterMode === 'favorites' && !s.isFavorite) return false;
         if (selectedCategory !== 'all' && s.category !== selectedCategory) return false;
-        if (selectedAlbumFilter !== 'all') {
-          const alb = allAlbums?.find((a) => a.id === selectedAlbumFilter);
-          if (alb) {
-            const hasAlbVideo = s.videos?.some((v) => {
-              if (alb.videoIds && alb.videoIds.includes(v.id)) return true;
-              if (alb.folderPath && v.fullPath && v.fullPath.startsWith(alb.folderPath)) return true;
-              return false;
-            });
-            if (!hasAlbVideo) return false;
-          }
+        if (selectedAlb) {
+          const hasAlbVideo = s.videos?.some((v) => {
+            if (selectedAlbSet && selectedAlbSet.has(v.id)) return true;
+            if (selectedAlb.folderPath && v.fullPath && v.fullPath.startsWith(selectedAlb.folderPath)) return true;
+            return false;
+          });
+          if (!hasAlbVideo) return false;
         }
-        if (searchQuery.trim() !== '') {
-          const q = searchQuery.toLowerCase();
+        if (q !== '') {
           const matchTitle = s.title.toLowerCase().includes(q);
           const matchCat = s.category ? s.category.toLowerCase().includes(q) : false;
           const matchNotes = s.notes ? s.notes.toLowerCase().includes(q) : false;
@@ -405,7 +430,7 @@ export default function SessionManager({
         if (sortBy === 'size-desc') return b.size - a.size;
         return 0;
       });
-  }, [unifiedSessions, filterMode, selectedCategory, selectedAlbumFilter, allAlbums, searchQuery, sortBy]);
+  }, [unifiedSessions, filterMode, selectedCategory, selectedAlbumFilter, allAlbums, albumVideoIdSets, searchQuery, sortBy]);
 
   // Open Favorite modal
   const handleOpenFavoriteModal = (session: {
@@ -954,7 +979,7 @@ export default function SessionManager({
 
           {/* Alphabetical A to Z Category Buttons */}
           {sortedCategories.map((cat) => {
-            const count = unifiedSessions.filter((s) => s.category?.toLowerCase() === cat.toLowerCase()).length;
+            const count = categoryCountMap.get(cat.toLowerCase()) || 0;
             const isSelected = selectedCategory.toLowerCase() === cat.toLowerCase();
             return (
               <button
@@ -1033,10 +1058,10 @@ export default function SessionManager({
         </div>
       </div>
 
-      {/* Session Cards List */}
-      <div data-font-group="sessions_panel" className="flex-1 overflow-y-auto p-4 space-y-3 min-h-0 font-group-hover-highlight">
+      {/* Session Cards List (Virtualized) */}
+      <div data-font-group="sessions_panel" className="flex-1 min-h-0 font-group-hover-highlight">
         {filteredSessions.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-48 text-center text-zinc-500 font-mono space-y-2">
+          <div className="flex flex-col items-center justify-center h-48 p-4 text-center text-zinc-500 font-mono space-y-2">
             <SessionsPhotosIcon className="w-8 h-8 opacity-40 text-zinc-600" />
             <p className="text-xs">No matching sessions found</p>
             {filterMode === 'favorites' && (
@@ -1046,133 +1071,140 @@ export default function SessionManager({
             )}
           </div>
         ) : (
-          filteredSessions.map((session) => (
-            <div
-              key={session.key}
-              className={`rounded-xl border p-3.5 transition-all group flex flex-col gap-2.5 ${
-                session.isFavorite
-                  ? 'bg-zinc-900/90 border-amber-500/50 shadow-[0_0_15px_rgba(245,158,11,0.12)]'
-                  : 'bg-zinc-900 border-zinc-800 hover:border-zinc-700'
-              }`}
-            >
-              <div className="flex items-start justify-between gap-3">
-                {/* Left: Title & Badges */}
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-sm font-bold text-white group-hover:text-blue-400 transition-colors">
-                      {session.title}
-                    </span>
-                    {session.category && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-950 border border-emerald-700 text-emerald-300 font-semibold">
-                        <Tag className="w-2.5 h-2.5" />
-                        {session.category}
-                      </span>
-                    )}
-                    {session.isFavorite && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-950 border border-amber-700 text-amber-300 font-semibold">
-                        <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
-                        Favourite
-                      </span>
-                    )}
+          <Virtuoso
+            style={{ height: '100%', width: '100%' }}
+            data={filteredSessions}
+            overscan={300}
+            computeItemKey={(_index, session) => session.key}
+            itemContent={(_index, session) => (
+              <div className="px-4 py-1.5">
+                <div
+                  className={`rounded-xl border p-3.5 transition-all group flex flex-col gap-2.5 ${
+                    session.isFavorite
+                      ? 'bg-zinc-900/90 border-amber-500/50 shadow-[0_0_15px_rgba(245,158,11,0.12)]'
+                      : 'bg-zinc-900 border-zinc-800 hover:border-zinc-700'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    {/* Left: Title & Badges */}
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-bold text-white group-hover:text-blue-400 transition-colors">
+                          {session.title}
+                        </span>
+                        {session.category && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-950 border border-emerald-700 text-emerald-300 font-semibold">
+                            <Tag className="w-2.5 h-2.5" />
+                            {session.category}
+                          </span>
+                        )}
+                        {session.isFavorite && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-950 border border-amber-700 text-amber-300 font-semibold">
+                            <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
+                            Favourite
+                          </span>
+                        )}
+                      </div>
+
+                      {session.notes && (
+                        <p className="text-xs text-zinc-400 font-mono mt-1 italic">
+                          "{session.notes}"
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Right: Favourite Star Button */}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenFavoriteModal(session)}
+                        className={`p-1.5 rounded-lg border transition-all cursor-pointer active:scale-90 flex items-center gap-1 text-xs font-mono ${
+                          session.isFavorite
+                            ? 'bg-amber-500/20 border-amber-500 text-amber-300 font-bold hover:bg-amber-500/30'
+                            : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-amber-300 hover:border-amber-500/50'
+                        }`}
+                        title={session.isFavorite ? 'Edit Favourite Title/Category' : 'Add to Favourites'}
+                      >
+                        <Star
+                          className={`w-4 h-4 ${
+                            session.isFavorite ? 'fill-amber-400 text-amber-400' : 'text-zinc-400'
+                          }`}
+                        />
+                        <span>{session.isFavorite ? 'Edit' : 'Favourite'}</span>
+                      </button>
+
+                      {session.isFavorite && session.favoriteId && (
+                        <button
+                          type="button"
+                          onClick={() => promptRemoveFavorite(session.favoriteId!)}
+                          className="p-1.5 rounded-lg bg-zinc-950 border border-zinc-800 hover:bg-rose-950 hover:border-rose-700 text-zinc-500 hover:text-rose-300 transition-colors cursor-pointer"
+                          title="Delete / Unfavourite session"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
 
-                  {session.notes && (
-                    <p className="text-xs text-zinc-400 font-mono mt-1 italic">
-                      "{session.notes}"
-                    </p>
-                  )}
-                </div>
+                  {/* Stats Bar & Play Action */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-zinc-800/80 text-xs font-mono">
+                    <div className="flex items-center gap-3 text-zinc-400">
+                      <div className="flex items-center gap-1.5">
+                        <Calendar className="w-3.5 h-3.5 text-blue-400" />
+                        <span>
+                          {formatDateStr(session.startMs)} ({formatTimeStr(session.startMs)} - {formatTimeStr(session.endMs)})
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <Clock className="w-3.5 h-3.5 text-zinc-500" />
+                        <span>{formatDuration(session.duration)}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <HardDrive className="w-3.5 h-3.5 text-zinc-500" />
+                        <span>{formatBytes(session.size)}</span>
+                      </div>
+                      <span className="text-zinc-500">({session.clipCount} clips)</span>
+                    </div>
 
-                {/* Right: Favourite Star Button */}
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => handleOpenFavoriteModal(session)}
-                    className={`p-1.5 rounded-lg border transition-all cursor-pointer active:scale-90 flex items-center gap-1 text-xs font-mono ${
-                      session.isFavorite
-                        ? 'bg-amber-500/20 border-amber-500 text-amber-300 font-bold hover:bg-amber-500/30'
-                        : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-amber-300 hover:border-amber-500/50'
-                    }`}
-                    title={session.isFavorite ? 'Edit Favourite Title/Category' : 'Add to Favourites'}
-                  >
-                    <Star
-                      className={`w-4 h-4 ${
-                        session.isFavorite ? 'fill-amber-400 text-amber-400' : 'text-zinc-400'
-                      }`}
-                    />
-                    <span>{session.isFavorite ? 'Edit' : 'Favourite'}</span>
-                  </button>
-
-                  {session.isFavorite && session.favoriteId && (
-                    <button
-                      type="button"
-                      onClick={() => promptRemoveFavorite(session.favoriteId!)}
-                      className="p-1.5 rounded-lg bg-zinc-950 border border-zinc-800 hover:bg-rose-950 hover:border-rose-700 text-zinc-500 hover:text-rose-300 transition-colors cursor-pointer"
-                      title="Delete / Unfavourite session"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+                    <div className="flex items-center gap-1.5 ml-auto">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          window.dispatchEvent(
+                            new CustomEvent('stitch-filter-origin-changed', {
+                              detail: { origin: 'session' },
+                            })
+                          );
+                          onSelectRange(session.startMs, session.endMs, 'player');
+                        }}
+                        className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs transition-colors cursor-pointer shadow-sm active:scale-95"
+                        title="Play Session in Player Timeline"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-white" />
+                        <span>Play Timeline</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          window.dispatchEvent(
+                            new CustomEvent('stitch-filter-origin-changed', {
+                              detail: { origin: 'session' },
+                            })
+                          );
+                          onSelectRange(session.startMs, session.endMs, 'list');
+                        }}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white text-xs transition-colors cursor-pointer"
+                        title="View Clips in List View"
+                      >
+                        <ListIcon className="w-3 h-3" />
+                        <span>List</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
-
-              {/* Stats Bar & Play Action */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-zinc-800/80 text-xs font-mono">
-                <div className="flex items-center gap-3 text-zinc-400">
-                  <div className="flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-blue-400" />
-                    <span>
-                      {formatDateStr(session.startMs)} ({formatTimeStr(session.startMs)} - {formatTimeStr(session.endMs)})
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-zinc-500" />
-                    <span>{formatDuration(session.duration)}</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <HardDrive className="w-3.5 h-3.5 text-zinc-500" />
-                    <span>{formatBytes(session.size)}</span>
-                  </div>
-                  <span className="text-zinc-500">({session.clipCount} clips)</span>
-                </div>
-
-                <div className="flex items-center gap-1.5 ml-auto">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      window.dispatchEvent(
-                        new CustomEvent('stitch-filter-origin-changed', {
-                          detail: { origin: 'session' },
-                        })
-                      );
-                      onSelectRange(session.startMs, session.endMs, 'player');
-                    }}
-                    className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs transition-colors cursor-pointer shadow-sm active:scale-95"
-                    title="Play Session in Player Timeline"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-white" />
-                    <span>Play Timeline</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      window.dispatchEvent(
-                        new CustomEvent('stitch-filter-origin-changed', {
-                          detail: { origin: 'session' },
-                        })
-                      );
-                      onSelectRange(session.startMs, session.endMs, 'list');
-                    }}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white text-xs transition-colors cursor-pointer"
-                    title="View Clips in List View"
-                  >
-                    <ListIcon className="w-3 h-3" />
-                    <span>List</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          ))
+            )}
+          />
         )}
       </div>
 

@@ -115,6 +115,8 @@ import {
   DaypartFilter,
   isVideoMatchingDaypart,
   isUiBusy,
+  markUiActivity,
+  beginViewTransitionBusy,
   isMouseMoving,
   getMouseIdleRemainingMs,
   getThumbIdleConfig,
@@ -716,9 +718,8 @@ export default function App() {
     safeLocalStorage.setItem("stitch_dvr_is_mobile", isMobileView.toString());
   }, [isMobileView]);
 
-  const [viewMode, setViewMode] = useState<
-    "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions" | "map" | "remix"
-  >(() => {
+  type AppViewMode = "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions" | "map" | "remix";
+  const [viewMode, setViewModeRaw] = useState<AppViewMode>(() => {
     if (startupLastState.cfg.restoreFullWorkspaceState && startupLastState.snap?.viewMode) {
       const savedMode = startupLastState.snap.viewMode;
       // Only launch straight into player view if reloadLastAlbum is active with a saved album
@@ -729,6 +730,11 @@ export default function App() {
     }
     return "albums";
   });
+  const setViewMode = useCallback((next: AppViewMode | ((prev: AppViewMode) => AppViewMode)) => {
+    beginViewTransitionBusy(550);
+    markUiActivity(450);
+    setViewModeRaw(next);
+  }, []);
   const viewModeRef = useRef(viewMode);
   useEffect(() => {
     viewModeRef.current = viewMode;
@@ -11298,11 +11304,15 @@ export default function App() {
                 isEntireTimelineView={isEntireAlbumRange}
                 onClearTimeRange={() => {
                   if (allAlbumMediaForThumbnails.length === 0) return;
-                  const sorted = [...allAlbumMediaForThumbnails].sort((a, b) => a.startTime - b.startTime);
-                  const minTime = sorted[0].startTime;
-                  const maxTime =
-                    sorted[sorted.length - 1].startTime +
-                    (sorted[sorted.length - 1].duration || 2) * 1000;
+                  let minTime = Infinity;
+                  let maxTime = -Infinity;
+                  for (let i = 0; i < allAlbumMediaForThumbnails.length; i++) {
+                    const item = allAlbumMediaForThumbnails[i];
+                    if (item.startTime < minTime) minTime = item.startTime;
+                    const itemEnd = item.startTime + (item.duration || 2) * 1000;
+                    if (itemEnd > maxTime) maxTime = itemEnd;
+                  }
+                  if (!Number.isFinite(minTime) || !Number.isFinite(maxTime)) return;
                   const fullRange = {
                     start: getStartOfDay(minTime),
                     end: getEndOfDay(maxTime),

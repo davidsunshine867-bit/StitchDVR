@@ -10,7 +10,13 @@ import {
 } from './gpsUtils';
 import { getCachedMediaDetails, getEffectiveGpsCoords } from './mediaDetailsCache';
 import { loadAlbumMediaCache, rehydrateCachedVideos } from './albumMediaCache';
-import { ThumbnailPrioritization, isBackgroundProcessingPaused, safeLocalStorage } from './utils';
+import {
+  ThumbnailPrioritization,
+  isBackgroundProcessingPaused,
+  isQueuesPausedForUiOrPlayback,
+  isUiBusy,
+  safeLocalStorage,
+} from './utils';
 
 export const ALBUM_GPS_PROGRESS_EVENT = 'stitch-album-gps-progress-updated';
 const GPS_SUMMARY_STORAGE_KEY = 'stitch_album_gps_summaries_v1';
@@ -99,7 +105,7 @@ function scheduleProgressEmit(): void {
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent(ALBUM_GPS_PROGRESS_EVENT));
     }
-  }, 350);
+  }, 1500);
 }
 
 function scheduleItemsPersist(albumId: string): void {
@@ -406,6 +412,8 @@ export function startBackgroundGpsScanner(
       while (!workerStopRequested) {
         if (
           isBackgroundProcessingPaused() ||
+          isQueuesPausedForUiOrPlayback() ||
+          isUiBusy() ||
           ThumbnailPrioritization.isFullscreenPriorityActive
         ) {
           await new Promise((r) => setTimeout(r, 900));
@@ -476,6 +484,8 @@ export function startBackgroundGpsScanner(
             if (workerStopRequested) break;
             if (
               isBackgroundProcessingPaused() ||
+              isQueuesPausedForUiOrPlayback() ||
+              isUiBusy() ||
               ThumbnailPrioritization.isFullscreenPriorityActive
             ) {
               break;

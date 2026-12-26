@@ -409,6 +409,10 @@ export const getMouseIdleHaltMs = (): number => {
 };
 
 let uiBusyUntil = 0;
+let viewTransitionBusyUntil = 0;
+let mapWorkBusyCount = 0;
+let mapWorkBusyUntil = 0;
+let playbackBufferingUntil = 0;
 let playbackSettlingUntil = 0;
 let playbackUnderPressureUntil = 0;
 let lastMouseMoveAt = 0;
@@ -538,6 +542,90 @@ export const getActiveVideoFilmstripDwellRemainingMs = (): number => {
   return Math.max(0, ACTIVE_VIDEO_FILMSTRIP_PLAYING_DWELL_MS - getActiveVideoUpDurationMs());
 };
 
+export const beginViewTransitionBusy = (durationMs: number = 550) => {
+  const now = performance.now();
+  const target = now + Math.max(150, durationMs);
+  if (target > viewTransitionBusyUntil) viewTransitionBusyUntil = target;
+  if (target > uiBusyUntil) uiBusyUntil = target;
+  setTimeout(() => {
+    if (!isQueuesPausedForUiOrPlayback()) {
+      pumpVideoThumbQueue();
+      pumpPhotoThumbQueue();
+      void processFilmstripQueue();
+    }
+  }, Math.max(160, durationMs + 25));
+};
+
+export const isViewTransitionBusy = (): boolean => {
+  return performance.now() < viewTransitionBusyUntil;
+};
+
+export const setMapWorkBusy = (busy: boolean, fallbackMs: number = 1200) => {
+  if (busy) {
+    mapWorkBusyCount += 1;
+    const target = performance.now() + Math.max(200, fallbackMs);
+    if (target > mapWorkBusyUntil) mapWorkBusyUntil = target;
+  } else {
+    mapWorkBusyCount = Math.max(0, mapWorkBusyCount - 1);
+    if (mapWorkBusyCount === 0) {
+      mapWorkBusyUntil = 0;
+      if (!isQueuesPausedForUiOrPlayback()) {
+        pumpVideoThumbQueue();
+        pumpPhotoThumbQueue();
+        void processFilmstripQueue();
+      }
+    }
+  }
+};
+
+export const isMapWorkBusy = (): boolean => {
+  if (mapWorkBusyCount <= 0) return false;
+  if (performance.now() >= mapWorkBusyUntil) {
+    mapWorkBusyCount = 0;
+    mapWorkBusyUntil = 0;
+    return false;
+  }
+  return true;
+};
+
+export const setPlaybackBuffering = (active: boolean, holdMs: number = 3500) => {
+  if (active) {
+    const target = performance.now() + Math.max(400, holdMs);
+    if (target > playbackBufferingUntil) playbackBufferingUntil = target;
+    ThumbnailPrioritization.isPlaybackBuffering = true;
+    reportPlaybackDecodePressure(Math.max(holdMs, 4500));
+  } else {
+    playbackBufferingUntil = 0;
+    ThumbnailPrioritization.isPlaybackBuffering = false;
+    clearPlaybackDecodePressure();
+    if (!isQueuesPausedForUiOrPlayback()) {
+      pumpVideoThumbQueue();
+      pumpPhotoThumbQueue();
+      void processFilmstripQueue();
+    }
+  }
+};
+
+export const isPlaybackBufferingActive = (): boolean => {
+  if (playbackBufferingUntil <= 0) return false;
+  if (performance.now() >= playbackBufferingUntil) {
+    playbackBufferingUntil = 0;
+    ThumbnailPrioritization.isPlaybackBuffering = false;
+    return false;
+  }
+  return true;
+};
+
+export const isQueuesPausedForUiOrPlayback = (): boolean => {
+  if (backgroundProcessingPausedState) return true;
+  if (isViewTransitionBusy() || isMapWorkBusy() || isPlaybackBufferingActive()) return true;
+  if (ThumbnailPrioritization.isScrubbing) return true;
+  if (ThumbnailPrioritization.isPlaying && shouldSuppressSecondaryDecodersDuringPlayback()) {
+    return true;
+  }
+  return false;
+};
+
 export const reportPlaybackDecodePressure = (holdMs: number = 5500) => {
   const target = performance.now() + holdMs;
   if (target > playbackUnderPressureUntil) playbackUnderPressureUntil = target;
@@ -553,6 +641,7 @@ export const isPlaybackPressureActive = (): boolean => {
 
 export const shouldSuppressSecondaryDecodersDuringPlayback = (): boolean => {
   if (!ThumbnailPrioritization.isPlaying) return false;
+  if (isPlaybackBufferingActive()) return true;
   if (isPlaybackPressureActive()) return true;
   if (ThumbnailPrioritization.prebufferInFlight) return true;
   if (ThumbnailPrioritization.controlsHiddenDuringPlayback) return true;
@@ -648,6 +737,7 @@ export const ThumbnailPrioritization = {
   isScrubbing: false,
   isPlaying: false,
   isFullscreenPriorityActive: false,
+  isPlaybackBuffering: false,
   controlsHiddenDuringPlayback: false,
   isActiveVideoHevcOr4k: false,
   prebufferInFlight: false,
@@ -1155,6 +1245,65 @@ export const thumbnailFailCountMap = new Map<string, number>();
 export const filmstripCache = new Map<string, string>();
 export const filmstripFailCountMap = new Map<string, number>();
 
+const MAX_THUMBNAIL_CACHE_ENTRIES = 2400;
+const MAX_FILMSTRIP_CACHE_ENTRIES = 450;
+
+export const trimBoundedMediaCaches = () => {
+  if (thumbnailCache.size > MAX_THUMBNAIL_CACHE_ENTRIES) {
+    const excess = thumbnailCache.size - MAX_THUMBNAIL_CACHE_ENTRIES;
+    let removed = 0;
+    for (const [k, url] of thumbnailCache) {
+      if (removed >= excess) break;
+      thumbnailCache.delete(k);
+      thumbnailStageMap.delete(k);
+      if (url && url.startsWith('blob:')) {
+        try { URL.revokeObjectURL(url); } catch {}
+      }
+      removed++;
+    }
+    invalidateThumbnailCount();
+  }
+  if (filmstripCache.size > MAX_FILMSTRIP_CACHE_ENTRIES) {
+    const excess = filmstripCache.size - MAX_FILMSTRIP_CACHE_ENTRIES;
+    let removed = 0;
+    for (const [k, url] of filmstripCache) {
+      if (removed >= excess) break;
+      filmstripCache.delete(k);
+      if (url && url.startsWith('blob:')) {
+        try { URL.revokeObjectURL(url); } catch {}
+      }
+      removed++;
+    }
+    invalidateThumbnailCount();
+  }
+};
+
+export const setThumbnailCacheEntry = (key: string, url: string) => {
+  if (!key) return;
+  if (thumbnailCache.has(key)) {
+    const prev = thumbnailCache.get(key);
+    if (prev && prev !== url && prev.startsWith('blob:')) {
+      try { URL.revokeObjectURL(prev); } catch {}
+    }
+    thumbnailCache.delete(key);
+  }
+  thumbnailCache.set(key, url);
+  trimBoundedMediaCaches();
+};
+
+export const setFilmstripCacheEntry = (key: string, url: string) => {
+  if (!key) return;
+  if (filmstripCache.has(key)) {
+    const prev = filmstripCache.get(key);
+    if (prev && prev !== url && prev.startsWith('blob:')) {
+      try { URL.revokeObjectURL(prev); } catch {}
+    }
+    filmstripCache.delete(key);
+  }
+  filmstripCache.set(key, url);
+  trimBoundedMediaCaches();
+};
+
 export const isNativeTauriFile = (file?: File | null): boolean => {
   if (!file) return false;
   const f = file as any;
@@ -1659,7 +1808,7 @@ export const syncQueuedVisibleThumbTiers = (
 export const pumpVideoThumbQueue = () => {
   if (videoThumbQueue.length === 0) return;
 
-  if (isBackgroundProcessingPaused()) {
+  if (isBackgroundProcessingPaused() || isQueuesPausedForUiOrPlayback()) {
     scheduleVideoThumbPump(350);
     return;
   }
@@ -1737,9 +1886,8 @@ export const pumpVideoThumbQueue = () => {
       scheduleVideoThumbPump(220);
       break;
     }
-    // During playback, allow strictly 'visible' gapless scrub bar thumbs ONLY after the active filmstrip is done;
-    // keep all off-screen 'background' thumbs paused.
-    if (isPlaying && bestWeight >= 2) {
+    // Strictly cap background decoders to 1 and block during active playback or busy UI
+    if (bestWeight >= 2 && (activeVideoThumbDecoders >= 1 || isPlaying || uiBusy || isQueuesPausedForUiOrPlayback())) {
       scheduleVideoThumbPump(400);
       break;
     }
@@ -1770,7 +1918,10 @@ export const pumpVideoThumbQueue = () => {
     const thumbT0 = performance.now();
     runVideoThumbDecode(task.file, task.stage, task.seekTimeSeconds)
       .then((res) => {
-        if (res) invalidateThumbnailCount();
+        if (res) {
+          invalidateThumbnailCount();
+          trimBoundedMediaCaches();
+        }
         const dt = Math.round(performance.now() - thumbT0);
         if (dt >= 12) {
           emitPerfSpan("ENGINE", `videoThumb(${task.priorityTier}, s${task.stage}) ${task.file.name}`, dt);
@@ -1796,7 +1947,7 @@ export const pumpVideoThumbQueue = () => {
 
 const pumpPhotoThumbQueue = () => {
   if (photoThumbQueue.length === 0) return;
-  if (isBackgroundProcessingPaused()) {
+  if (isBackgroundProcessingPaused() || isQueuesPausedForUiOrPlayback()) {
     schedulePhotoThumbPump(350);
     return;
   }
@@ -2082,7 +2233,7 @@ export const generateMultipleThumbsForFile = async (
         finish();
         return;
       }
-      if (isUiBusy() || (ThumbnailPrioritization.isPlaying && ThumbnailPrioritization.isFullscreenPriorityActive)) {
+      if (isUiBusy() || isQueuesPausedForUiOrPlayback() || (ThumbnailPrioritization.isPlaying && ThumbnailPrioritization.isFullscreenPriorityActive)) {
         scheduleNextSeek(350);
         return;
       }
@@ -2172,6 +2323,7 @@ const shouldPauseNonActiveFilmstrips = (): boolean => {
   const idleCfg = getThumbIdleConfig();
   return (
     isBackgroundProcessingPaused() ||
+    isQueuesPausedForUiOrPlayback() ||
     isUiBusy() ||
     ThumbnailPrioritization.isScrubbing ||
     (idleCfg.mouseIdleHaltEnabled && isMouseMoving(idleCfg.mouseIdleDelayMs)) ||
@@ -2204,7 +2356,7 @@ export const processFilmstripQueue = async () => {
 
   if (filmstripQueue.length === 0) return;
 
-  if (isBackgroundProcessingPaused()) {
+  if (isBackgroundProcessingPaused() || isQueuesPausedForUiOrPlayback()) {
     scheduleFilmstripQueueRetry(400);
     return;
   }
@@ -2433,6 +2585,10 @@ export interface RuntimeResourceSnapshot {
   activePhotoThumbDecoders: number;
   activeFilmstripWorkers: number;
   isBackgroundPaused: boolean;
+  isManualBackgroundPaused: boolean;
+  isTransitionBusy: boolean;
+  isMapBusy: boolean;
+  isPlaybackBuffering: boolean;
   isUiBusy: boolean;
   isMouseMoving: boolean;
   mouseIdleRemainingMs: number;
@@ -2452,6 +2608,11 @@ export const getRuntimeResourceSnapshot = (): RuntimeResourceSnapshot => {
   for (const url of filmstripCache.values()) {
     if (url && url !== 'error' && url.length > 20) validFilmstrips++;
   }
+  const manualPaused = isBackgroundProcessingPaused();
+  const transitionBusy = isViewTransitionBusy();
+  const mapBusy = isMapWorkBusy();
+  const playbackBuffering = isPlaybackBufferingActive();
+  const gatedPaused = manualPaused || isQueuesPausedForUiOrPlayback();
   return {
     thumbnailCacheSize: thumbnailCache.size,
     validThumbnailCount: validThumbs,
@@ -2468,7 +2629,11 @@ export const getRuntimeResourceSnapshot = (): RuntimeResourceSnapshot => {
     activeVideoThumbDecoders,
     activePhotoThumbDecoders,
     activeFilmstripWorkers,
-    isBackgroundPaused: isBackgroundProcessingPaused(),
+    isBackgroundPaused: gatedPaused,
+    isManualBackgroundPaused: manualPaused,
+    isTransitionBusy: transitionBusy,
+    isMapBusy: mapBusy,
+    isPlaybackBuffering: playbackBuffering,
     isUiBusy: isUiBusy(),
     isMouseMoving: isMouseMoving(),
     mouseIdleRemainingMs: Math.round(getMouseIdleRemainingMs()),

@@ -173,6 +173,7 @@ import {
   getActiveVideoFilmstripDwellRemainingMs,
   isActiveVideoFilmstripDoneForPlayback,
   reportPlaybackDecodePressure,
+  setPlaybackBuffering,
   isPlaybackPressureActive,
   shouldSuppressSecondaryDecodersDuringPlayback,
   pumpVideoThumbQueue,
@@ -11803,6 +11804,12 @@ export default function UnifiedPlayer({
         ? "WARN"
         : "INFO";
 
+      if (isElActive && isPlayingRef.current && (eventName === "waiting" || eventName === "stalled")) {
+        setPlaybackBuffering(true, 4500);
+      } else if (isElActive && eventName === "pause") {
+        setPlaybackBuffering(false);
+      }
+
       if (isElActive || eventName !== "pause") {
         reportAdvancedDiagnostic(
           level,
@@ -11845,6 +11852,9 @@ export default function UnifiedPlayer({
 
   const handlePlayingForIndex = useCallback(
     (index: number) => {
+      if (index === activeVideoIndex) {
+        setPlaybackBuffering(false);
+      }
       if (index !== activeVideoIndex) {
         swapToActiveIndex(index);
       }
@@ -13536,6 +13546,7 @@ export default function UnifiedPlayer({
 
               if (rawTimeMoved && !waitingOnOwnRecoverySeek) {
                 if (wd.stallStartWallMs > 0 && (now - wd.stallStartWallMs >= 450 || wd.recoveryAttempts > 0)) {
+                  setPlaybackBuffering(false);
                   const recoveredMs = Math.round(now - wd.stallStartWallMs);
                   stallStatsRef.current.recoveries += 1;
                   reportAdvancedDiagnostic(
@@ -13578,6 +13589,7 @@ export default function UnifiedPlayer({
                   stallDurationMs >= stuckThresholdMs &&
                   now - wd.lastRecoveryWallMs >= 2400
                 ) {
+                  setPlaybackBuffering(true, 5500);
                   wd.lastRecoveryWallMs = now;
                   if (wd.recoveryAttempts === 0) {
                     stallStatsRef.current.count += 1;

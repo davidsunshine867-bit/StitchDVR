@@ -20,6 +20,8 @@ import {
   generateThumb,
   isBackgroundProcessingPaused,
   isPhoto,
+  isQueuesPausedForUiOrPlayback,
+  isUiBusy,
   safeLocalStorage,
   scanFiles,
   thumbnailCache,
@@ -183,6 +185,7 @@ function sleep(ms: number): Promise<void> {
 
 function shouldYieldForPlayback(): boolean {
   if (isBackgroundProcessingPaused()) return true;
+  if (isQueuesPausedForUiOrPlayback() || isUiBusy()) return true;
   if (ThumbnailPrioritization.isFullscreenPriorityActive) return true;
   if (ThumbnailPrioritization.isPlaying) return true;
   if (typeof document !== "undefined" && document.visibilityState === "hidden") {
