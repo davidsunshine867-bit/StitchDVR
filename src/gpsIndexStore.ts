@@ -4,6 +4,7 @@ import {
   CalculatedGpsSettings,
   GpsCoordinates,
   computeCalculatedGpsForItem,
+  computeCalculatedGpsForItemAsync,
   extractRealMediaGps,
   normalizeGpsInput,
   reverseGeocodeCoords,
@@ -52,6 +53,29 @@ const albumItemsMap = new Map<string, Record<string, GpsItemRecord>>();
 const albumItemsLoaded = new Set<string>();
 const albumSummaries = new Map<string, AlbumGpsSummary>();
 const pendingIdbWriteTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+// O(1) cross-album secondary indexes so checking 350k+ items doesn't loop all albums repeatedly
+const globalRealGpsByKey = new Map<string, { coords: GpsCoordinates; loc?: string }>();
+const globalNoGpsKeys = new Set<string>();
+
+function indexGpsRecordGlobally(key: string, rec: GpsItemRecord): void {
+  if (rec.s === 'real' && typeof rec.lat === 'number' && typeof rec.lng === 'number') {
+    globalRealGpsByKey.set(key, { coords: { lat: rec.lat, lng: rec.lng }, loc: rec.loc });
+    globalNoGpsKeys.delete(key);
+  } else if (rec.s === 'na' && !globalRealGpsByKey.has(key)) {
+    globalNoGpsKeys.add(key);
+  }
+}
+
+function rebuildGlobalGpsIndexes(): void {
+  globalRealGpsByKey.clear();
+  globalNoGpsKeys.clear();
+  for (const [, map] of albumItemsMap) {
+    for (const key in map) {
+      indexGpsRecordGlobally(key, map[key]);
+    }
+  }
+}
 
 let summariesHydrated = false;
 let emitTimer: ReturnType<typeof setTimeout> | null = null;
@@ -144,6 +168,9 @@ export async function ensureAlbumGpsItemsLoaded(albumId: string): Promise<Record
       const existing = albumItemsMap.get(albumId) || {};
       const merged = { ...rec.items, ...existing };
       albumItemsMap.set(albumId, merged);
+      for (const key in merged) {
+        indexGpsRecordGlobally(key, merged[key]);
+      }
       return merged;
     }
   } catch {
@@ -163,24 +190,15 @@ export function getAlbumGpsRecord(albumId: string, v: VideoFile): GpsItemRecord 
 
 export function getAnyCachedGpsCoordsForVideo(v: VideoFile): { coords: GpsCoordinates; loc?: string } | null {
   const key = getGpsFileKey(v);
-  for (const [, map] of albumItemsMap) {
-    const rec = map[key] || map[v.id];
-    if (rec && rec.s === 'real' && typeof rec.lat === 'number' && typeof rec.lng === 'number') {
-      return { coords: { lat: rec.lat, lng: rec.lng }, loc: rec.loc };
-    }
-  }
-  return null;
+  return globalRealGpsByKey.get(key) || globalRealGpsByKey.get(v.id) || null;
 }
 
 export function isVideoExplicitlyMarkedNoGps(v: VideoFile): boolean {
   const key = getGpsFileKey(v);
-  for (const [, map] of albumItemsMap) {
-    const rec = map[key] || map[v.id];
-    if (rec) {
-      return rec.s === 'na';
-    }
+  if (globalRealGpsByKey.has(key) || globalRealGpsByKey.has(v.id)) {
+    return false;
   }
-  return false;
+  return globalNoGpsKeys.has(key) || globalNoGpsKeys.has(v.id);
 }
 
 export function resolveRealGpsForVideoSync(v: VideoFile): GpsCoordinates | null {
@@ -252,7 +270,19 @@ export async function resolveVideoGpsForMapAsync(
     }
   }
 
-  return resolveVideoGpsForMap(video, candidatePool, calculatedGpsSettings);
+  if (!calculatedGpsSettings.enabled || candidatePool.length === 0) {
+    return null;
+  }
+  const match = await computeCalculatedGpsForItemAsync(
+    video,
+    candidatePool,
+    calculatedGpsSettings,
+    (it) => resolveRealGpsForVideoSync(it as VideoFile),
+  );
+  if (match) {
+    return { coords: match.coords, isCalculated: true };
+  }
+  return null;
 }
 
 export function getAlbumGpsSummary(albumId: string): AlbumGpsSummary {
@@ -317,7 +347,7 @@ export function setAlbumGpsItemRecord(
     albumItemsMap.set(albumId, map);
   }
   const key = getGpsFileKey(v);
-  map[key] = coords
+  const rec: GpsItemRecord = coords
     ? {
         s: 'real',
         lat: coords.lat,
@@ -325,6 +355,8 @@ export function setAlbumGpsItemRecord(
         ...(locationName ? { loc: locationName } : {}),
       }
     : { s: 'na' };
+  map[key] = rec;
+  indexGpsRecordGlobally(key, rec);
 
   if (coords) {
     v.gps = coords;
@@ -367,6 +399,7 @@ export async function deleteAlbumGpsData(albumId: string): Promise<void> {
   albumItemsMap.delete(albumId);
   albumItemsLoaded.delete(albumId);
   albumSummaries.delete(albumId);
+  rebuildGlobalGpsIndexes();
   scheduleSummarySave();
   scheduleProgressEmit();
   try {

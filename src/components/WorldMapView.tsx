@@ -51,7 +51,7 @@ import {
   CalculatedGpsSettings,
   GpsCoordinates,
   ReverseGeocodeResult,
-  computeCalculatedGpsLookup,
+  computeCalculatedGpsLookupAsync,
   formatGpsForGoogleMaps,
   formatTimeDeltaShort,
   getGoogleMapsSearchUrl,
@@ -76,6 +76,9 @@ import {
 import { loadAlbumMediaCache, rehydrateCachedVideos } from "../albumMediaCache";
 import { Virtuoso, VirtuosoHandle } from "react-virtuoso";
 import {
+  CompiledAlbumMatcher,
+  compileAlbumEntryMatcher,
+  doesVideoMatchCompiledEntries,
   isPhoto,
   thumbnailCache,
   filmstripCache,
@@ -83,7 +86,6 @@ import {
   generateFilmstrip,
   createPlayableMediaUrl,
   revokePlayableMediaUrl,
-  doesMediaMatchAlbumEntry,
   safeLocalStorage,
   formatDuration,
   isBackgroundProcessingPaused,
@@ -161,6 +163,8 @@ import {
   FullscreenMouseBufferTracker,
   getFullscreenMouseBufferSettings,
 } from "../fullscreenMouseSettings";
+import { MapBuildingOverlay, MapBuildProgressState } from "./MapBuildingOverlay";
+import { useAppVersion } from "../config/version";
 
 const WorldGlobe3DCanvas = React.lazy(() => import("./WorldGlobe3DCanvas"));
 
@@ -777,16 +781,15 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     clusterItemIndex,
   ]);
 
-  // All albums media hydrated from RAM cache + permanent IndexedDB album cache
-  const [hydratedAlbumVideos, setHydratedAlbumVideos] = useState<Record<string, VideoFile[]>>({});
+  // All albums media hydrated from RAM cache + permanent IndexedDB album cache (stored in ref to prevent cascades)
+  const hydratedCacheRef = useRef<Record<string, VideoFile[]>>({});
   const cameraSeqRef = useRef(0);
   const fitSeqRef = useRef(0);
   const albumsRef = useRef(albums);
   albumsRef.current = albums;
   const cacheRef = useRef(albumVideosCache);
   cacheRef.current = albumVideosCache;
-  const hydratedRef = useRef(hydratedAlbumVideos);
-  hydratedRef.current = hydratedAlbumVideos;
+  const { displayVersion: appDisplayVersion } = useAppVersion();
 
   const localAlbums = useMemo(
     () => albums.filter((a) => !isYouTubeAlbum(a)),
@@ -1069,71 +1072,6 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     };
   }, []);
 
-  // Hydrate unloaded local albums' media & GPS records from IndexedDB with yields and heap bounds
-  useEffect(() => {
-    if (localAlbums.length === 0) return;
-    let cancelled = false;
-    let bgTimer: ReturnType<typeof setTimeout> | null = null;
-    void (async () => {
-      // Let first paint & transition complete cleanly before starting bulk IDB rehydration
-      await new Promise((r) => setTimeout(r, 36));
-      let addedCount = 0;
-      const additions: Record<string, VideoFile[]> = {};
-      for (let i = 0; i < localAlbums.length; i++) {
-        const alb = localAlbums[i];
-        if (cancelled) return;
-        while (!cancelled && (isViewTransitionBusy() || isUiBusy())) {
-          await new Promise((r) => setTimeout(r, 60));
-        }
-        if (cancelled) return;
-        await ensureAlbumGpsItemsLoaded(alb.id);
-        const ram = cacheRef.current?.[alb.id];
-        if (ram && ram.length > 0) {
-          // Already live in albumVideosCache; avoid duplicating references inside hydratedAlbumVideos
-          continue;
-        }
-        if (hydratedRef.current[alb.id]?.length) {
-          continue;
-        }
-        const rec = await loadAlbumMediaCache(alb.id);
-        if (rec && rec.entries.length > 0) {
-          additions[alb.id] = rehydrateCachedVideos(rec.entries);
-          addedCount++;
-        }
-        if (addedCount >= 3 && !cancelled) {
-          const flush = { ...additions };
-          for (const k of Object.keys(additions)) delete additions[k];
-          addedCount = 0;
-          setHydratedAlbumVideos((prev) => ({ ...prev, ...flush }));
-        }
-        // Yield to UI event loop after each IDB album rehydration
-        await new Promise((r) => setTimeout(r, 4));
-      }
-      if (!cancelled) {
-        if (Object.keys(additions).length > 0) {
-          setHydratedAlbumVideos((prev) => ({ ...prev, ...additions }));
-        }
-        setGpsTick((t) => t + 1);
-        bgTimer = setTimeout(() => {
-          if (cancelled) return;
-          startBackgroundGpsScanner(
-            () => albumsRef.current,
-            (alb) => {
-              const ram = cacheRef.current?.[alb.id];
-              if (ram && ram.length > 0) return ram;
-              return hydratedRef.current[alb.id] || [];
-            },
-          );
-        }, 250);
-      }
-    })();
-    return () => {
-      cancelled = true;
-      if (bgTimer) clearTimeout(bgTimer);
-      hydratedRef.current = {};
-    };
-  }, [localAlbums]);
-
   const handleBundleStatus = useCallback((bundle: OfflineMapBundle) => {
     if (bundle.cities.length > 0) {
       setCityCount((prev) => {
@@ -1145,6 +1083,16 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       });
     }
   }, []);
+
+  // Precompile album directory matchers once per localAlbums list (O(depth) lookups instead of O(N*M))
+  const albumMatchers = useMemo(() => {
+    const map = new Map<string, CompiledAlbumMatcher>();
+    for (let i = 0; i < localAlbums.length; i++) {
+      const alb = localAlbums[i];
+      map.set(alb.id, compileAlbumEntryMatcher(alb.directories || []));
+    }
+    return map;
+  }, [localAlbums]);
 
   // Cache matching albums per PlottedMediaPoint so card/row renders are O(1)
   const matchingAlbumsCache = useMemo(
@@ -1161,7 +1109,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       const byId = new Set<string>(pt.albumIds);
       for (const alb of localAlbums) {
         if (byId.has(alb.id)) continue;
-        if (alb.directories?.some((dir) => doesMediaMatchAlbumEntry(pt.video, dir))) {
+        const matcher = albumMatchers.get(alb.id);
+        if (matcher && doesVideoMatchCompiledEntries(pt.video, matcher)) {
           byId.add(alb.id);
         }
       }
@@ -1169,211 +1118,704 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       matchingAlbumsCache.set(pt, res);
       return res;
     },
-    [localAlbums, matchingAlbumsCache],
+    [localAlbums, albumMatchers, matchingAlbumsCache],
   );
 
-  // Merge all albums' media into a deduplicated pool while respecting selectedAlbumIds
-  const activePool = useMemo(() => {
-    const byKey = new Map<string, { video: VideoFile; albumIds: Set<string> }>();
-    const addVideo = (v: VideoFile, albumId?: string) => {
-      const key = getGpsFileKey(v);
-      const existing = byKey.get(key);
-      if (existing) {
-        if (albumId) existing.albumIds.add(albumId);
-        if (!existing.video.gps && v.gps) existing.video.gps = v.gps;
-      } else {
-        const set = new Set<string>();
-        if (albumId) set.add(albumId);
-        byKey.set(key, { video: v, albumIds: set });
-      }
+  interface BuiltMapDataset {
+    poolCount: number;
+    allPoints: PlottedMediaPoint[];
+    realCount: number;
+    calcCount: number;
+    missingCount: number;
+    cityFilterItems: FilterSelectionItem[];
+    pointIndexById: Map<string, number>;
+    datasetVersion: number;
+    totalGpsSummary: {
+      total: number;
+      checked: number;
+      realCount: number;
+      naCount: number;
+      isScanning: boolean;
     };
+  }
 
-    if (localAlbums.length > 0) {
-      const allowedAlbums =
-        selectedAlbumIds === null
-          ? localAlbums
-          : localAlbums.filter((a) => selectedAlbumIds.has(a.id));
+  const [builtData, setBuiltData] = useState<BuiltMapDataset>(() => ({
+    poolCount: 0,
+    allPoints: [],
+    realCount: 0,
+    calcCount: 0,
+    missingCount: 0,
+    cityFilterItems: [],
+    pointIndexById: new Map(),
+    datasetVersion: 0,
+    totalGpsSummary: {
+      total: 0,
+      checked: 0,
+      realCount: 0,
+      naCount: 0,
+      isScanning: false,
+    },
+  }));
 
-      for (const alb of allowedAlbums) {
-        const list =
-          (albumVideosCache?.[alb.id]?.length ? albumVideosCache[alb.id] : undefined) ||
-          hydratedAlbumVideos[alb.id] ||
-          [];
-        for (let i = 0; i < list.length; i++) {
-          addVideo(list[i], alb.id);
+  const [manualBuildSeq, setManualBuildSeq] = useState(0);
+  const [mapBuildProgress, setMapBuildProgress] = useState<MapBuildProgressState>({
+    isOpen: false,
+    isMinimized: false,
+    stageIndex: 0,
+    stageLabel: "Preparing map...",
+    percent: 0,
+    processed: 0,
+    total: 0,
+    realFound: 0,
+    calcFound: 0,
+    albumsLoaded: 0,
+    albumsTotal: 0,
+    startedAt: Date.now(),
+  });
+  const [isMapBuilding, setIsMapBuilding] = useState<boolean>(() => albums.some((a) => !isYouTubeAlbum(a)) || videos.length > 0);
+  const buildRunIdRef = useRef(0);
+  const mapDatasetVersionRef = useRef(0);
+  const hasBuiltOnceRef = useRef(false);
+  const lastExplicitTriggerRef = useRef<string>("");
+  const bgScannerStartedRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      hydratedCacheRef.current = {};
+    };
+  }, []);
+
+  // Cooperative asynchronous chunked Map Data Builder (prevents main-thread freezes & memory spikes on 350k+ items)
+  useEffect(() => {
+    const runId = buildRunIdRef.current + 1;
+    buildRunIdRef.current = runId;
+    let cancelled = false;
+    const isAborted = () => cancelled || runId !== buildRunIdRef.current;
+
+    const albumSelectionSig =
+      selectedAlbumIds === null
+        ? "ALL"
+        : Array.from(selectedAlbumIds).sort().join(",");
+    const explicitSig = [
+      localAlbums.map((a) => `${a.id}:${a.lastModified || 0}:${a.scanStats?.totalFiles || 0}`).join("|"),
+      albumSelectionSig,
+      `${calculatedGpsSettings.enabled ? 1 : 0}:${calculatedGpsSettings.maxHours}:${calculatedGpsSettings.maxFolderSteps}`,
+      String(manualBuildSeq),
+    ].join("::");
+    const isExplicitChange =
+      !hasBuiltOnceRef.current || explicitSig !== lastExplicitTriggerRef.current;
+    lastExplicitTriggerRef.current = explicitSig;
+
+    const estTotalItems =
+      localAlbums.reduce(
+        (sum, alb) =>
+          sum + Math.max(alb.scanStats?.totalFiles ?? 0, cacheRef.current?.[alb.id]?.length ?? 0),
+        0,
+      ) + videos.length;
+    const shouldShowOverlay =
+      isExplicitChange && (localAlbums.length > 0 || estTotalItems >= 300);
+
+    const buildStartedAt = Date.now();
+    setIsMapBuilding(true);
+    setMapWorkBusy(true, 30000);
+
+    if (shouldShowOverlay) {
+      setMapBuildProgress({
+        isOpen: true,
+        isMinimized: false,
+        stageIndex: 0,
+        stageLabel: "Hydrating album GPS indexes...",
+        percent: 2,
+        processed: 0,
+        total: estTotalItems,
+        realFound: 0,
+        calcFound: 0,
+        albumsLoaded: 0,
+        albumsTotal: localAlbums.length,
+        detailText: "Loading media & GPS records in non-blocking background chunks",
+        errorText: null,
+        startedAt: buildStartedAt,
+      });
+    }
+
+    const yieldFrame = (ms: number = 0) => new Promise<void>((r) => setTimeout(r, ms));
+    let overlayCloseTimer: number | null = null;
+
+    void (async () => {
+      try {
+        // Yield first so Map View shell & animated Map Building screen paint on frame 1
+        await yieldFrame(16);
+        if (isAborted()) return;
+
+        // Wait briefly for any active view transition before heavy IDB reads
+        const transWaitStart = Date.now();
+        while (!isAborted() && isViewTransitionBusy() && Date.now() - transWaitStart < 350) {
+          await yieldFrame(40);
         }
-      }
+        if (isAborted()) return;
 
-      // Also include currently loaded `videos` if they belong to an allowed album (or no albums match)
-      for (let i = 0; i < videos.length; i++) {
-        const v = videos[i];
-        const matchingIds: string[] = [];
-        for (const alb of localAlbums) {
-          if (alb.directories?.some((dir) => doesMediaMatchAlbumEntry(v, dir))) {
-            matchingIds.push(alb.id);
-          }
-        }
-        if (selectedAlbumIds === null) {
-          if (matchingIds.length > 0) {
-            matchingIds.forEach((aid) => addVideo(v, aid));
+        // Stage 0 (0 -> 28%): Hydrate Albums from RAM/IndexedDB & Deduplicate Pool
+        type CompactPoolEntry = { video: VideoFile; albumIds: string | string[] };
+        const byKey = new Map<string, CompactPoolEntry>();
+        const addVideo = (v: VideoFile, albumId?: string) => {
+          const key = getGpsFileKey(v);
+          const existing = byKey.get(key);
+          if (existing) {
+            if (albumId) {
+              if (!existing.albumIds) {
+                existing.albumIds = albumId;
+              } else if (typeof existing.albumIds === "string") {
+                if (existing.albumIds !== albumId) {
+                  existing.albumIds = [existing.albumIds, albumId];
+                }
+              } else if (!existing.albumIds.includes(albumId)) {
+                existing.albumIds.push(albumId);
+              }
+            }
+            if (!existing.video.gps && v.gps) existing.video.gps = v.gps;
           } else {
-            addVideo(v);
+            byKey.set(key, { video: v, albumIds: albumId || "" });
+          }
+        };
+
+        if (localAlbums.length > 0) {
+          const allowedSet =
+            selectedAlbumIds === null
+              ? null
+              : new Set(selectedAlbumIds);
+
+          for (let aIdx = 0; aIdx < localAlbums.length; aIdx++) {
+            if (isAborted()) return;
+            const alb = localAlbums[aIdx];
+
+            await ensureAlbumGpsItemsLoaded(alb.id);
+            if (isAborted()) return;
+
+            const isAllowed = allowedSet === null || allowedSet.has(alb.id);
+            if (isAllowed) {
+              let list = cacheRef.current?.[alb.id];
+              if (!list || list.length === 0) {
+                list = hydratedCacheRef.current[alb.id];
+              }
+              if (!list || list.length === 0) {
+                const rec = await loadAlbumMediaCache(alb.id);
+                if (isAborted()) return;
+                if (rec && rec.entries.length > 0) {
+                  list = rehydrateCachedVideos(rec.entries);
+                  hydratedCacheRef.current[alb.id] = list;
+                }
+              }
+
+              if (list && list.length > 0) {
+                let sliceStart = performance.now();
+                for (let i = 0; i < list.length; i++) {
+                  addVideo(list[i], alb.id);
+                  if ((i & 2047) === 2047 && performance.now() - sliceStart >= 10) {
+                    if (shouldShowOverlay) {
+                      const subFrac = (aIdx + (i + 1) / list.length) / Math.max(1, localAlbums.length);
+                      setMapBuildProgress((prev) => ({
+                        ...prev,
+                        stageIndex: 0,
+                        stageLabel: `Hydrating album: ${alb.name}`,
+                        percent: Math.min(25, Math.round(2 + subFrac * 23)),
+                        albumsLoaded: aIdx,
+                        albumsTotal: localAlbums.length,
+                        processed: byKey.size,
+                      }));
+                    }
+                    await yieldFrame(0);
+                    if (isAborted()) return;
+                    sliceStart = performance.now();
+                  }
+                }
+              }
+            }
+
+            if (shouldShowOverlay) {
+              const frac = (aIdx + 1) / localAlbums.length;
+              setMapBuildProgress((prev) => ({
+                ...prev,
+                stageIndex: 0,
+                stageLabel: `Hydrated ${aIdx + 1} of ${localAlbums.length} album${localAlbums.length === 1 ? "" : "s"}`,
+                percent: Math.min(26, Math.round(2 + frac * 24)),
+                albumsLoaded: aIdx + 1,
+                albumsTotal: localAlbums.length,
+                processed: byKey.size,
+              }));
+            }
+            await yieldFrame(0);
+          }
+
+          // Also include active loaded `videos` matched via O(depth) compiled album matchers
+          if (videos.length > 0) {
+            let sliceStart = performance.now();
+            for (let i = 0; i < videos.length; i++) {
+              const v = videos[i];
+              const matchingIds: string[] = [];
+              for (let aIdx = 0; aIdx < localAlbums.length; aIdx++) {
+                const alb = localAlbums[aIdx];
+                const matcher = albumMatchers.get(alb.id);
+                if (matcher && doesVideoMatchCompiledEntries(v, matcher)) {
+                  matchingIds.push(alb.id);
+                }
+              }
+              if (allowedSet === null) {
+                if (matchingIds.length > 0) {
+                  for (let k = 0; k < matchingIds.length; k++) addVideo(v, matchingIds[k]);
+                } else {
+                  addVideo(v);
+                }
+              } else {
+                for (let k = 0; k < matchingIds.length; k++) {
+                  if (allowedSet.has(matchingIds[k])) addVideo(v, matchingIds[k]);
+                }
+              }
+              if ((i & 2047) === 2047 && performance.now() - sliceStart >= 10) {
+                await yieldFrame(0);
+                if (isAborted()) return;
+                sliceStart = performance.now();
+              }
+            }
           }
         } else {
-          matchingIds
-            .filter((aid) => selectedAlbumIds.has(aid))
-            .forEach((aid) => addVideo(v, aid));
-        }
-      }
-    } else {
-      for (let i = 0; i < videos.length; i++) {
-        addVideo(videos[i]);
-      }
-    }
-
-    return Array.from(byKey.values()).map((entry) => ({
-      video: entry.video,
-      albumIds: Array.from(entry.albumIds),
-    }));
-  }, [localAlbums, selectedAlbumIds, albumVideosCache, hydratedAlbumVideos, videos]);
-
-  // Build real + calculated GPS plotted points
-  const { allPoints, realCount, calcCount, missingCount, totalGpsSummary } = useMemo(() => {
-    void detailsTick;
-    void gpsTick;
-    void citiesVersion;
-
-    const realPoints: PlottedMediaPoint[] = [];
-    const realMap: Record<string, GpsCoordinates | null> = {};
-    const poolVideos: VideoFile[] = [];
-
-    for (const item of activePool) {
-      const v = item.video;
-      poolVideos.push(v);
-      const det = getCachedMediaDetails(v);
-      let coords = getEffectiveGpsCoords(v, det);
-      let storedLoc: string | undefined;
-      if (!coords) {
-        for (const aid of item.albumIds) {
-          const rec = getAlbumGpsRecord(aid, v);
-          if (rec && rec.s === "real" && typeof rec.lat === "number" && typeof rec.lng === "number") {
-            coords = { lat: rec.lat, lng: rec.lng };
-            storedLoc = rec.loc;
-            break;
+          let sliceStart = performance.now();
+          for (let i = 0; i < videos.length; i++) {
+            addVideo(videos[i]);
+            if ((i & 4095) === 4095 && performance.now() - sliceStart >= 10) {
+              await yieldFrame(0);
+              if (isAborted()) return;
+              sliceStart = performance.now();
+            }
           }
         }
-      }
-      if (!coords) {
-        const shared = getAnyCachedGpsCoordsForVideo(v);
-        if (shared) {
-          coords = shared.coords;
-          storedLoc = shared.loc;
+
+        if (isAborted()) return;
+
+        // Kick off background GPS scanner once albums are hydrated
+        if (!bgScannerStartedRef.current && localAlbums.length > 0) {
+          bgScannerStartedRef.current = true;
+          startBackgroundGpsScanner(
+            () => albumsRef.current,
+            (alb) => {
+              const ram = cacheRef.current?.[alb.id];
+              if (ram && ram.length > 0) return ram;
+              return hydratedCacheRef.current[alb.id] || [];
+            },
+          );
         }
-      }
 
-      realMap[v.id] = coords;
-      if (coords) {
-        const geo = reverseGeocodeCoords(coords);
-        const locationLabel =
-          (geo.isOcean ? geo.label : v.locationName?.trim() || storedLoc || geo.label) ||
-          formatGpsForGoogleMaps(coords) ||
-          "";
-        realPoints.push({
-          video: v,
-          coords,
-          isCalculated: false,
-          isPhotoItem: isPhoto(v.file || v.name),
-          geo,
-          locationLabel,
-          folderPath: getItemFolderPath(v),
-          timestampMs: v.startTime > 0 ? v.startTime : v.lastModified || 0,
-          albumIds: item.albumIds,
+        // Convert dedupe Map to dense array & immediately release Map so heap stays lean
+        const poolCount = byKey.size;
+        const poolEntries: CompactPoolEntry[] = new Array(poolCount);
+        const poolVideos: VideoFile[] = new Array(poolCount);
+        let writeIdx = 0;
+        for (const entry of byKey.values()) {
+          poolEntries[writeIdx] = entry;
+          poolVideos[writeIdx] = entry.video;
+          writeIdx++;
+          if ((writeIdx & 16383) === 0) {
+            await yieldFrame(0);
+            if (isAborted()) return;
+          }
+        }
+        byKey.clear();
+
+        if (isAborted()) return;
+
+        // Stage 1 (28 -> 56%): Extract Real GPS & Geocode
+        const realPoints: PlottedMediaPoint[] = [];
+        const realMap = new Map<string, GpsCoordinates>();
+        let tSlice = performance.now();
+        let lastUiReport = 0;
+
+        if (shouldShowOverlay) {
+          setMapBuildProgress((prev) => ({
+            ...prev,
+            stageIndex: 1,
+            stageLabel: "Extracting Real GPS & geocoding cities...",
+            percent: 28,
+            processed: 0,
+            total: poolCount,
+            realFound: 0,
+            detailText: `Scanning ${poolCount.toLocaleString()} deduplicated media items`,
+          }));
+        }
+
+        for (let i = 0; i < poolCount; i++) {
+          const item = poolEntries[i];
+          const v = item.video;
+          const det = getCachedMediaDetails(v);
+          let coords = getEffectiveGpsCoords(v, det);
+          let storedLoc: string | undefined;
+
+          if (!coords && item.albumIds) {
+            if (typeof item.albumIds === "string") {
+              const rec = getAlbumGpsRecord(item.albumIds, v);
+              if (rec && rec.s === "real" && typeof rec.lat === "number" && typeof rec.lng === "number") {
+                coords = { lat: rec.lat, lng: rec.lng };
+                storedLoc = rec.loc;
+              }
+            } else {
+              for (let a = 0; a < item.albumIds.length; a++) {
+                const rec = getAlbumGpsRecord(item.albumIds[a], v);
+                if (rec && rec.s === "real" && typeof rec.lat === "number" && typeof rec.lng === "number") {
+                  coords = { lat: rec.lat, lng: rec.lng };
+                  storedLoc = rec.loc;
+                  break;
+                }
+              }
+            }
+          }
+
+          if (!coords) {
+            const shared = getAnyCachedGpsCoordsForVideo(v);
+            if (shared) {
+              coords = shared.coords;
+              storedLoc = shared.loc;
+            }
+          }
+
+          if (coords) {
+            realMap.set(v.id, coords);
+            const geo = reverseGeocodeCoords(coords);
+            const locationLabel =
+              (geo.isOcean ? geo.label : v.locationName?.trim() || storedLoc || geo.label) ||
+              formatGpsForGoogleMaps(coords) ||
+              "";
+            const albumIdsArr =
+              typeof item.albumIds === "string"
+                ? item.albumIds
+                  ? [item.albumIds]
+                  : []
+                : item.albumIds;
+            realPoints.push({
+              video: v,
+              coords,
+              isCalculated: false,
+              isPhotoItem: isPhoto(v.file || v.name),
+              geo,
+              locationLabel,
+              folderPath: getItemFolderPath(v),
+              timestampMs: v.startTime > 0 ? v.startTime : v.lastModified || 0,
+              albumIds: albumIdsArr,
+            });
+          }
+
+          if ((i & 2047) === 2047 && performance.now() - tSlice >= 10) {
+            const nowMs = performance.now();
+            if (shouldShowOverlay && nowMs - lastUiReport >= 60) {
+              lastUiReport = nowMs;
+              const pct = poolCount > 0 ? 28 + Math.round(((i + 1) / poolCount) * 28) : 56;
+              setMapBuildProgress((prev) => ({
+                ...prev,
+                stageIndex: 1,
+                stageLabel: "Extracting Real GPS & geocoding cities...",
+                percent: Math.min(56, pct),
+                processed: i + 1,
+                total: poolCount,
+                realFound: realPoints.length,
+              }));
+            }
+            await yieldFrame(0);
+            if (isAborted()) return;
+            tSlice = performance.now();
+          }
+        }
+
+        if (isAborted()) return;
+
+        // Stage 2 (56 -> 84%): Cooperative Calculated GPS Matching & Chronological Sort
+        const calcPoints: PlottedMediaPoint[] = [];
+        if (calculatedGpsSettings.enabled && realPoints.length > 0 && poolCount > 0) {
+          if (shouldShowOverlay) {
+            setMapBuildProgress((prev) => ({
+              ...prev,
+              stageIndex: 2,
+              stageLabel: "Matching Calculated GPS locations...",
+              percent: 56,
+              processed: 0,
+              total: poolCount,
+              realFound: realPoints.length,
+              calcFound: 0,
+              detailText: "Inferring folder & timestamp proximity without locking the UI",
+            }));
+          }
+
+          const calcLookup = await computeCalculatedGpsLookupAsync(
+            poolVideos,
+            calculatedGpsSettings,
+            (it) => realMap.get(it.id) || null,
+            {
+              chunkSize: 3000,
+              isCancelled: isAborted,
+              onProgress: (processed, total, matched) => {
+                if (!shouldShowOverlay || isAborted()) return;
+                const pct = total > 0 ? 56 + Math.round((processed / total) * 20) : 76;
+                setMapBuildProgress((prev) => ({
+                  ...prev,
+                  stageIndex: 2,
+                  stageLabel: "Matching Calculated GPS locations...",
+                  percent: Math.min(76, pct),
+                  processed,
+                  total,
+                  realFound: realPoints.length,
+                  calcFound: matched,
+                }));
+              },
+            },
+          );
+          if (isAborted()) return;
+
+          tSlice = performance.now();
+          for (let i = 0; i < poolCount; i++) {
+            const item = poolEntries[i];
+            const v = item.video;
+            if (realMap.has(v.id)) continue;
+            const match = calcLookup.get(v.id);
+            if (!match) continue;
+            const albumIdsArr =
+              typeof item.albumIds === "string"
+                ? item.albumIds
+                  ? [item.albumIds]
+                  : []
+                : item.albumIds;
+            calcPoints.push({
+              video: v,
+              coords: match.coords,
+              isCalculated: true,
+              isPhotoItem: isPhoto(v.file || v.name),
+              geo: match.geo,
+              locationLabel: match.locationLabel,
+              folderPath: getItemFolderPath(v),
+              timestampMs: v.startTime > 0 ? v.startTime : v.lastModified || 0,
+              albumIds: albumIdsArr,
+              calcMatch: match,
+            });
+            if ((i & 4095) === 4095 && performance.now() - tSlice >= 10) {
+              if (shouldShowOverlay) {
+                const pct = 76 + Math.round(((i + 1) / poolCount) * 5);
+                setMapBuildProgress((prev) => ({
+                  ...prev,
+                  stageIndex: 2,
+                  stageLabel: "Assembling calculated map markers...",
+                  percent: Math.min(81, pct),
+                  calcFound: calcPoints.length,
+                }));
+              }
+              await yieldFrame(0);
+              if (isAborted()) return;
+              tSlice = performance.now();
+            }
+          }
+          calcLookup.clear();
+        }
+
+        // Release intermediate structures cleanly before allocating combined array & worker payload
+        poolVideos.length = 0;
+        poolEntries.length = 0;
+        realMap.clear();
+
+        if (isAborted()) return;
+
+        if (shouldShowOverlay) {
+          setMapBuildProgress((prev) => ({
+            ...prev,
+            stageIndex: 2,
+            stageLabel: "Sorting chronological timeline...",
+            percent: 82,
+            realFound: realPoints.length,
+            calcFound: calcPoints.length,
+          }));
+        }
+        await yieldFrame(0);
+        if (isAborted()) return;
+
+        const combined = [...realPoints, ...calcPoints].sort(
+          (a, b) => a.timestampMs - b.timestampMs,
+        );
+        realPoints.length = 0;
+        calcPoints.length = 0;
+
+        await yieldFrame(0);
+        if (isAborted()) return;
+
+        // Stage 3 (84 -> 100%): Build City Index, Point Index & Upload Worker Dataset
+        if (shouldShowOverlay) {
+          setMapBuildProgress((prev) => ({
+            ...prev,
+            stageIndex: 3,
+            stageLabel: "Indexing cities & spatial map pins...",
+            percent: 85,
+            processed: 0,
+            total: combined.length,
+            detailText: "Preparing multi-zoom Web Worker clusters",
+          }));
+        }
+
+        const counts = new Map<string, { label: string; count: number; isOcean: boolean }>();
+        const pointIndexById = new Map<string, number>();
+        const compact: WorkerMapPoint[] = new Array(combined.length);
+
+        tSlice = performance.now();
+        for (let i = 0; i < combined.length; i++) {
+          const pt = combined[i];
+          pointIndexById.set(pt.video.id, i);
+
+          const key = getNormalizedCityKey(pt);
+          const cur = counts.get(key);
+          if (cur) cur.count += 1;
+          else counts.set(key, { label: key, count: 1, isOcean: Boolean(pt.geo.isOcean) });
+
+          compact[i] = {
+            idx: i,
+            lat: pt.coords.lat,
+            lng: pt.coords.lng,
+            isCalc: pt.isCalculated,
+            isOcean: Boolean(pt.geo.isOcean),
+            label: pt.video.name || "Location",
+            subLabel: pt.locationLabel || "",
+          };
+
+          if ((i & 4095) === 4095 && performance.now() - tSlice >= 10) {
+            if (shouldShowOverlay) {
+              const pct = combined.length > 0 ? 85 + Math.round(((i + 1) / combined.length) * 11) : 96;
+              setMapBuildProgress((prev) => ({
+                ...prev,
+                stageIndex: 3,
+                stageLabel: "Indexing cities & spatial map pins...",
+                percent: Math.min(96, pct),
+                processed: i + 1,
+                total: combined.length,
+              }));
+            }
+            await yieldFrame(0);
+            if (isAborted()) return;
+            tSlice = performance.now();
+          }
+        }
+
+        if (isAborted()) return;
+
+        const cityFilterItems: FilterSelectionItem[] = Array.from(counts.values())
+          .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+          .map((entry) => ({
+            id: entry.label,
+            label: entry.label,
+            subLabel: entry.isOcean ? "Ocean / Water" : undefined,
+            countText: entry.count.toLocaleString(),
+            countTone: "emerald" as const,
+          }));
+        counts.clear();
+
+        // Upload compact dataset to Web Worker BEFORE updating builtData state
+        const nextDatasetVersion = mapDatasetVersionRef.current + 1;
+        mapDatasetVersionRef.current = nextDatasetVersion;
+        uploadMapDatasetToWorker(nextDatasetVersion, compact);
+        compact.length = 0;
+
+        // Compute library-wide GPS summary
+        let libTotal = 0;
+        let libChecked = 0;
+        let libReal = 0;
+        let libNa = 0;
+        for (const alb of localAlbums) {
+          const sum = getAlbumGpsSummary(alb.id);
+          const t = Math.max(alb.scanStats?.totalFiles ?? 0, sum.total, sum.checked);
+          libTotal += t;
+          libChecked += Math.min(sum.checked, t);
+          libReal += sum.realCount;
+          libNa += sum.naCount;
+        }
+
+        const realCountFinal = combined.reduce((acc, p) => (p.isCalculated ? acc : acc + 1), 0);
+        const calcCountFinal = combined.length - realCountFinal;
+
+        if (isAborted()) return;
+
+        hasBuiltOnceRef.current = true;
+        setBuiltData({
+          poolCount,
+          allPoints: combined,
+          realCount: realCountFinal,
+          calcCount: calcCountFinal,
+          missingCount: Math.max(0, poolCount - combined.length),
+          cityFilterItems,
+          pointIndexById,
+          datasetVersion: nextDatasetVersion,
+          totalGpsSummary: {
+            total: libTotal,
+            checked: libChecked,
+            realCount: libReal,
+            naCount: libNa,
+            isScanning: Boolean(getActiveGpsScanAlbumId()),
+          },
         });
+        setIsMapBuilding(false);
+
+        if (shouldShowOverlay) {
+          setMapBuildProgress((prev) => ({
+            ...prev,
+            stageIndex: 4,
+            stageLabel: "World Map Ready",
+            percent: 100,
+            processed: combined.length,
+            total: combined.length,
+            realFound: realCountFinal,
+            calcFound: calcCountFinal,
+            albumsLoaded: localAlbums.length,
+            albumsTotal: localAlbums.length,
+            detailText: `Plotted ${combined.length.toLocaleString()} geotagged location${combined.length === 1 ? "" : "s"}`,
+          }));
+          overlayCloseTimer = window.setTimeout(() => {
+            setMapBuildProgress((prev) => (prev.stageIndex >= 4 ? { ...prev, isOpen: false } : prev));
+          }, 260);
+        }
+      } catch (err) {
+        if (isAborted()) return;
+        const message =
+          err instanceof Error ? err.message : "Unexpected error while building map index.";
+        setIsMapBuilding(false);
+        setMapWorkBusy(false);
+        setMapBuildProgress((prev) => ({
+          ...prev,
+          isOpen: true,
+          isMinimized: false,
+          errorText: message,
+        }));
       }
-    }
+    })();
 
-    const calcPoints: PlottedMediaPoint[] = [];
-    if (calculatedGpsSettings.enabled && realPoints.length > 0) {
-      const calcLookup = computeCalculatedGpsLookup(
-        poolVideos,
-        calculatedGpsSettings,
-        (it) => realMap[it.id] || null,
-      );
-      for (const item of activePool) {
-        const v = item.video;
-        if (realMap[v.id]) continue;
-        const match = calcLookup[v.id];
-        if (!match) continue;
-        calcPoints.push({
-          video: v,
-          coords: match.coords,
-          isCalculated: true,
-          isPhotoItem: isPhoto(v.file || v.name),
-          geo: match.geo,
-          locationLabel: match.locationLabel,
-          folderPath: getItemFolderPath(v),
-          timestampMs: v.startTime > 0 ? v.startTime : v.lastModified || 0,
-          albumIds: item.albumIds,
-          calcMatch: match,
-        });
-      }
-    }
-
-    const combined = [...realPoints, ...calcPoints].sort(
-      (a, b) => a.timestampMs - b.timestampMs,
-    );
-
-    // Total GPS processing status across the ENTIRE library
-    let libTotal = 0;
-    let libChecked = 0;
-    let libReal = 0;
-    let libNa = 0;
-    for (const alb of localAlbums) {
-      const sum = getAlbumGpsSummary(alb.id);
-      const t = Math.max(alb.scanStats?.totalFiles ?? 0, sum.total, sum.checked);
-      libTotal += t;
-      libChecked += Math.min(sum.checked, t);
-      libReal += sum.realCount;
-      libNa += sum.naCount;
-    }
-
-    return {
-      allPoints: combined,
-      realCount: realPoints.length,
-      calcCount: calcPoints.length,
-      missingCount: Math.max(0, activePool.length - combined.length),
-      totalGpsSummary: {
-        total: libTotal,
-        checked: libChecked,
-        realCount: libReal,
-        naCount: libNa,
-        isScanning: Boolean(getActiveGpsScanAlbumId()),
-      },
+    return () => {
+      cancelled = true;
+      if (overlayCloseTimer !== null) window.clearTimeout(overlayCloseTimer);
+      setMapWorkBusy(false);
     };
-  }, [activePool, localAlbums, calculatedGpsSettings, detailsTick, gpsTick, citiesVersion]);
+  }, [
+    localAlbums,
+    albumMatchers,
+    selectedAlbumIds,
+    albumVideosCache,
+    videos,
+    calculatedGpsSettings,
+    detailsTick,
+    gpsTick,
+    citiesVersion,
+    manualBuildSeq,
+  ]);
+
+  const {
+    poolCount: activePoolCount,
+    allPoints,
+    realCount,
+    calcCount,
+    missingCount,
+    cityFilterItems,
+    pointIndexById,
+    datasetVersion: uploadedDatasetVersion,
+    totalGpsSummary,
+  } = builtData;
 
   const isAgeSearchActive = ageSearchConfig.enabled && ageSearchConfig.ranges.length > 0;
-
-  // City counts derived from all currently available points (Update 7)
-  const cityFilterItems = useMemo<FilterSelectionItem[]>(() => {
-    const counts = new Map<string, { label: string; count: number; isOcean: boolean }>();
-    for (let i = 0; i < allPoints.length; i++) {
-      const pt = allPoints[i];
-      const key = getNormalizedCityKey(pt);
-      const cur = counts.get(key);
-      if (cur) cur.count += 1;
-      else counts.set(key, { label: key, count: 1, isOcean: Boolean(pt.geo.isOcean) });
-    }
-    return Array.from(counts.values())
-      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
-      .map((entry) => ({
-        id: entry.label,
-        label: entry.label,
-        subLabel: entry.isOcean ? "Ocean / Water" : undefined,
-        countText: entry.count.toLocaleString(),
-        countTone: "emerald" as const,
-      }));
-  }, [allPoints]);
 
   const albumFilterItems = useMemo<FilterSelectionItem[]>(() => {
     return localAlbums.map((alb) => {
@@ -1478,36 +1920,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     });
   }, [cityQuery, citiesVersion, filteredPoints]);
 
-  // Upload compact coordinate dataset to Web Worker whenever allPoints updates
-  const mapDatasetVersionRef = useRef(0);
-  const pointIndexById = useMemo(() => {
-    const map = new Map<string, number>();
-    for (let i = 0; i < allPoints.length; i++) {
-      map.set(allPoints[i].video.id, i);
-    }
-    return map;
-  }, [allPoints]);
-
-  const [uploadedDatasetVersion, setUploadedDatasetVersion] = useState(0);
-  useEffect(() => {
-    const version = mapDatasetVersionRef.current + 1;
-    mapDatasetVersionRef.current = version;
-    const compact: WorkerMapPoint[] = new Array(allPoints.length);
-    for (let i = 0; i < allPoints.length; i++) {
-      const pt = allPoints[i];
-      compact[i] = {
-        idx: i,
-        lat: pt.coords.lat,
-        lng: pt.coords.lng,
-        isCalc: pt.isCalculated,
-        isOcean: Boolean(pt.geo.isOcean),
-        label: pt.video.name || "Location",
-        subLabel: pt.locationLabel || "",
-      };
-    }
-    uploadMapDatasetToWorker(version, compact);
-    setUploadedDatasetVersion(version);
-  }, [allPoints]);
+  // Coordinate dataset indexing now runs cooperatively inside Stage 3 above
 
   // Debounce bounds slightly during panning when zoomed in (>= 5.2) so clustering doesn't thrash
   const [clusterQueryBounds, setClusterQueryBounds] = useState<OfflineMapBounds | null>(null);
@@ -1558,7 +1971,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       }
     }
 
-    setMapWorkBusy(true, 1800);
+    setMapWorkBusy(true, 15000);
     const boundsArg = clusterQueryBounds
       ? {
           minLat: clusterQueryBounds.minLat,
@@ -1878,14 +2291,21 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const autoFittedOnceRef = useRef(savedMapSession.camera !== null);
   useEffect(() => {
     if (!focusRequestId || focusRequestId === lastHandledFocusRef.current) return;
+    // Wait until initial async map build finishes before attempting focusedVideoId resolution without coords
+    if (focusedVideoId && !focusedCoords && (isMapBuilding || !hasBuiltOnceRef.current)) {
+      return;
+    }
+
     lastHandledFocusRef.current = focusRequestId;
     savedMapSession.lastConsumedFocusReqId = focusRequestId;
-    autoFittedOnceRef.current = true;
     const zoom = focusedZoom && Number.isFinite(focusedZoom) ? focusedZoom : 11.5;
 
     if (focusedVideoId) {
-      const found = allPoints.find((p) => p.video.id === focusedVideoId);
+      const foundIdx = pointIndexById.get(focusedVideoId);
+      const found =
+        foundIdx !== undefined ? allPoints[foundIdx] : allPoints.find((p) => p.video.id === focusedVideoId);
       if (found) {
+        autoFittedOnceRef.current = true;
         setSourceFilter("all");
         setMediaFilter("all");
         setSearchQuery("");
@@ -1902,6 +2322,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       }
     }
     if (focusedCoords) {
+      autoFittedOnceRef.current = true;
       setSourceFilter("all");
       setMediaFilter("all");
       setSearchQuery("");
@@ -1912,7 +2333,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       setClusterItemIndex(0);
       flyTo(focusedCoords, zoom);
     }
-  }, [focusRequestId, focusedVideoId, focusedCoords, focusedZoom, allPoints, flyTo]);
+  }, [focusRequestId, focusedVideoId, focusedCoords, focusedZoom, allPoints, pointIndexById, isMapBuilding, flyTo]);
 
   // Auto-fit once points appear if no saved camera or specific focus request is active
   useEffect(() => {
@@ -2853,11 +3274,13 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   <p className="text-[11px] leading-relaxed">
                     {filterToViewport
                       ? "No geotagged media found in the current map area. Zoom out or turn off 'This Area'."
-                      : activePool.length === 0
-                        ? "Select at least one album above or open an album so GPS data can load."
-                        : !calculatedGpsSettings.enabled && realCount === 0
-                          ? "No embedded GPS metadata found yet. Background GPS scanning is checking your albums."
-                          : "Adjust your album filter, search query, or Age filter above."}
+                      : isMapBuilding
+                        ? "Building World Map pins in non-blocking background chunks..."
+                        : activePoolCount === 0
+                          ? "Select at least one album above or open an album so GPS data can load."
+                          : !calculatedGpsSettings.enabled && realCount === 0
+                            ? "No embedded GPS metadata found yet. Background GPS scanning is checking your albums."
+                            : "Adjust your album filter, search query, or Age filter above."}
                   </p>
                 </div>
               ) : listViewMode === "thumbnail" ? (
@@ -3117,6 +3540,14 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
         {/* Map Viewport: 2D Offline/Real-World Vector Map OR Lazy-Loaded 3D Earth Globe */}
         <div className="flex-1 min-w-0 h-full min-h-0 relative">
+          <MapBuildingOverlay
+            state={mapBuildProgress}
+            versionLabel={appDisplayVersion}
+            onToggleMinimize={() =>
+              setMapBuildProgress((prev) => ({ ...prev, isMinimized: !prev.isMinimized }))
+            }
+            onRetry={() => setManualBuildSeq((s) => s + 1)}
+          />
           {is3DGlobe ? (
             <React.Suspense
               fallback={
