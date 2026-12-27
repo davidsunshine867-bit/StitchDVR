@@ -3,7 +3,7 @@ import UnifiedPlayer from "./components/UnifiedPlayer";
 import CalendarSidebar from "./components/CalendarSidebar";
 import DetailedListView from "./components/DetailedListView";
 import ThumbnailGridView from "./components/ThumbnailGridView";
-import WorldMapView from "./components/WorldMapView";
+import WorldMapView, { notifyMapAlbumFilesAdded } from "./components/WorldMapView";
 import { RemixStudioView } from "./components/RemixStudioView";
 import AlbumManager from "./components/AlbumManager";
 import { DriveAuthBar } from "./components/DriveAuthBar";
@@ -4124,6 +4124,9 @@ export default function App() {
       void saveAlbumMediaCacheNow(targetAlbum, merged, updatedStats);
 
       const totalAddedNow = addedPhotos + addedVideos;
+      if (totalAddedNow > 0) {
+        notifyMapAlbumFilesAdded(targetAlbum.id);
+      }
       logTerminal(
         `[ALBUM RESCAN] "${targetAlbum.name}" updated seamlessly (+${totalAddedNow}: ${futureAdded} ahead, ${pastAdded} earlier, -${removedCount} removed).`
       );

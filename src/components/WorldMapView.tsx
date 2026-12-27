@@ -203,7 +203,10 @@ interface MapViewSessionSnapshot {
   selectedClusterKey: string | null;
   clusterItemIndex: number;
   lastConsumedFocusReqId: number;
+  listDisplayLimit: number;
 }
+
+const DEFAULT_MAP_LIST_LIMIT = 300;
 
 const savedMapSession: MapViewSessionSnapshot = {
   camera: null,
@@ -218,7 +221,184 @@ const savedMapSession: MapViewSessionSnapshot = {
   selectedClusterKey: null,
   clusterItemIndex: 0,
   lastConsumedFocusReqId: 0,
+  listDisplayLimit: DEFAULT_MAP_LIST_LIMIT,
 };
+
+interface BuiltMapDataset {
+  poolCount: number;
+  allPoints: PlottedMediaPoint[];
+  realCount: number;
+  calcCount: number;
+  missingCount: number;
+  cityFilterItems: FilterSelectionItem[];
+  pointIndexById: Map<string, number>;
+  datasetVersion: number;
+  totalGpsSummary: {
+    total: number;
+    checked: number;
+    realCount: number;
+    naCount: number;
+    isScanning: boolean;
+  };
+}
+
+const EMPTY_BUILT_MAP_DATASET: BuiltMapDataset = {
+  poolCount: 0,
+  allPoints: [],
+  realCount: 0,
+  calcCount: 0,
+  missingCount: 0,
+  cityFilterItems: [],
+  pointIndexById: new Map(),
+  datasetVersion: 0,
+  totalGpsSummary: {
+    total: 0,
+    checked: 0,
+    realCount: 0,
+    naCount: 0,
+    isScanning: false,
+  },
+};
+
+export const MAP_ALBUM_FILES_ADDED_EVENT = "stitch-dvr-map-album-files-added";
+
+interface MapSessionDataCache {
+  builtData: BuiltMapDataset | null;
+  hydratedCache: Record<string, VideoFile[]>;
+  lastBuildSig: string;
+  lastHandledRescanRev: number;
+  rescanRev: number;
+  dirtyAlbumIds: Set<string>;
+  datasetVersion: number;
+  hasBuiltOnce: boolean;
+  bgScannerStarted: boolean;
+  lastManualBuildSeq: number;
+  lastClusterSig: string;
+  lastClusters: MarkerClusterGroup[];
+  lastCanvasClusters: OfflineMapPinCluster[];
+}
+
+const mapSessionDataCache: MapSessionDataCache = {
+  builtData: null,
+  hydratedCache: {},
+  lastBuildSig: "",
+  lastHandledRescanRev: 0,
+  rescanRev: 0,
+  dirtyAlbumIds: new Set<string>(),
+  datasetVersion: 0,
+  hasBuiltOnce: false,
+  bgScannerStarted: false,
+  lastManualBuildSeq: 0,
+  lastClusterSig: "",
+  lastClusters: [],
+  lastCanvasClusters: [],
+};
+
+/**
+ * Notify the persistent in-memory map cache that an album re-scan found new files.
+ * This is the only non-album-list-change trigger allowed to reload map data during a session.
+ */
+export function notifyMapAlbumFilesAdded(albumId?: string): void {
+  mapSessionDataCache.rescanRev += 1;
+  if (albumId) {
+    mapSessionDataCache.dirtyAlbumIds.add(albumId);
+    delete mapSessionDataCache.hydratedCache[albumId];
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(MAP_ALBUM_FILES_ADDED_EVENT, { detail: { albumId } }),
+    );
+  }
+}
+
+interface MapListFooterContext {
+  shownCount: number;
+  totalCount: number;
+  limit: number;
+  onAddLimit: (delta: number) => void;
+  onShowAll: () => void;
+  onResetLimit: () => void;
+}
+
+const MapListFooter: React.FC<{ context?: MapListFooterContext }> = ({ context }) => {
+  if (!context) return null;
+  const { shownCount, totalCount, limit, onAddLimit, onShowAll, onResetLimit } = context;
+  const remaining = Math.max(0, totalCount - shownCount);
+  const canReset = limit > DEFAULT_MAP_LIST_LIMIT && totalCount > DEFAULT_MAP_LIST_LIMIT;
+
+  if (remaining === 0 && !canReset) return null;
+
+  return (
+    <div className="px-2 py-3 pb-5 space-y-2 border-t border-zinc-800/80 bg-zinc-900/60 mt-1">
+      {remaining > 0 ? (
+        <>
+          <div className="text-[10.5px] font-mono text-zinc-400 text-center">
+            Showing <span className="text-zinc-100 font-semibold">{shownCount.toLocaleString()}</span> of{" "}
+            <span className="text-zinc-100 font-semibold">{totalCount.toLocaleString()}</span> items
+            <span className="text-zinc-500"> · {remaining.toLocaleString()} more</span>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            {remaining > 1000 && (
+              <button
+                type="button"
+                onClick={() => onAddLimit(1000)}
+                className="px-2.5 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 text-[10.5px] font-medium cursor-pointer transition-colors"
+                title="Reveal 1,000 more items in the list"
+              >
+                Reveal 1,000+
+              </button>
+            )}
+            {remaining > 5000 && (
+              <button
+                type="button"
+                onClick={() => onAddLimit(5000)}
+                className="px-2.5 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 text-[10.5px] font-medium cursor-pointer transition-colors"
+                title="Reveal 5,000 more items in the list"
+              >
+                5,000+
+              </button>
+            )}
+            {remaining > 20000 && (
+              <button
+                type="button"
+                onClick={() => onAddLimit(20000)}
+                className="px-2.5 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 text-[10.5px] font-medium cursor-pointer transition-colors"
+                title="Reveal 20,000 more items in the list"
+              >
+                20,000+
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onShowAll}
+              className="px-2.5 py-1 rounded-md bg-emerald-600/85 hover:bg-emerald-500 text-white text-[10.5px] font-semibold cursor-pointer transition-colors"
+              title={`Reveal all ${totalCount.toLocaleString()} items`}
+            >
+              Reveal All ({totalCount.toLocaleString()})
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className="text-[10px] font-mono text-zinc-500 text-center">
+          Showing all {totalCount.toLocaleString()} items
+        </div>
+      )}
+      {canReset && (
+        <div className="text-center">
+          <button
+            type="button"
+            onClick={onResetLimit}
+            className="text-[10px] text-zinc-400 hover:text-zinc-200 underline underline-offset-2 cursor-pointer"
+          >
+            Back to {DEFAULT_MAP_LIST_LIMIT} items
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const MAP_LIST_VIRTUOSO_COMPONENTS = { Footer: MapListFooter };
 
 export interface FocusedMapFilterRequest {
   filter: MapAlbumFilterState;
@@ -636,6 +816,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       ? "thumbnail"
       : "list";
   });
+  const [listDisplayLimit, setListDisplayLimit] = useState<number>(
+    () => savedMapSession.listDisplayLimit || DEFAULT_MAP_LIST_LIMIT,
+  );
+  const [rescanTick, setRescanTick] = useState(0);
 
   // Map appearance & UI state
   const [mapTheme, setMapTheme] = useState<OfflineMapTheme>(loadSavedTheme);
@@ -768,6 +952,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     savedMapSession.sidebarOpen = sidebarOpen;
     savedMapSession.selectedClusterKey = selectedClusterKey;
     savedMapSession.clusterItemIndex = clusterItemIndex;
+    savedMapSession.listDisplayLimit = listDisplayLimit;
   }, [
     sourceFilter,
     mediaFilter,
@@ -779,16 +964,21 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     sidebarOpen,
     selectedClusterKey,
     clusterItemIndex,
+    listDisplayLimit,
   ]);
 
-  // All albums media hydrated from RAM cache + permanent IndexedDB album cache (stored in ref to prevent cascades)
-  const hydratedCacheRef = useRef<Record<string, VideoFile[]>>({});
+  // All albums media hydrated from RAM cache + permanent IndexedDB album cache (persisted across view switches)
+  const hydratedCacheRef = useRef<Record<string, VideoFile[]>>(mapSessionDataCache.hydratedCache);
   const cameraSeqRef = useRef(0);
   const fitSeqRef = useRef(0);
   const albumsRef = useRef(albums);
   albumsRef.current = albums;
   const cacheRef = useRef(albumVideosCache);
   cacheRef.current = albumVideosCache;
+  const videosRef = useRef(videos);
+  videosRef.current = videos;
+  const calcSettingsRef = useRef(calculatedGpsSettings);
+  calcSettingsRef.current = calculatedGpsSettings;
   const { displayVersion: appDisplayVersion } = useAppVersion();
 
   const localAlbums = useMemo(
@@ -1048,13 +1238,19 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       gpsTimer = window.setTimeout(triggerGps, wait);
     };
 
+    const onRescanFilesAdded = () => {
+      setRescanTick((t) => t + 1);
+    };
+
     window.addEventListener(MEDIA_DETAILS_UPDATED_EVENT, onDetails);
     window.addEventListener(ALBUM_GPS_PROGRESS_EVENT, onGps);
+    window.addEventListener(MAP_ALBUM_FILES_ADDED_EVENT, onRescanFilesAdded);
     return () => {
       if (detailsTimer !== null) window.clearTimeout(detailsTimer);
       if (gpsTimer !== null) window.clearTimeout(gpsTimer);
       window.removeEventListener(MEDIA_DETAILS_UPDATED_EVENT, onDetails);
       window.removeEventListener(ALBUM_GPS_PROGRESS_EVENT, onGps);
+      window.removeEventListener(MAP_ALBUM_FILES_ADDED_EVENT, onRescanFilesAdded);
     };
   }, []);
 
@@ -1121,43 +1317,13 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     [localAlbums, albumMatchers, matchingAlbumsCache],
   );
 
-  interface BuiltMapDataset {
-    poolCount: number;
-    allPoints: PlottedMediaPoint[];
-    realCount: number;
-    calcCount: number;
-    missingCount: number;
-    cityFilterItems: FilterSelectionItem[];
-    pointIndexById: Map<string, number>;
-    datasetVersion: number;
-    totalGpsSummary: {
-      total: number;
-      checked: number;
-      realCount: number;
-      naCount: number;
-      isScanning: boolean;
-    };
-  }
+  const [builtData, setBuiltData] = useState<BuiltMapDataset>(
+    () => mapSessionDataCache.builtData || EMPTY_BUILT_MAP_DATASET,
+  );
 
-  const [builtData, setBuiltData] = useState<BuiltMapDataset>(() => ({
-    poolCount: 0,
-    allPoints: [],
-    realCount: 0,
-    calcCount: 0,
-    missingCount: 0,
-    cityFilterItems: [],
-    pointIndexById: new Map(),
-    datasetVersion: 0,
-    totalGpsSummary: {
-      total: 0,
-      checked: 0,
-      realCount: 0,
-      naCount: 0,
-      isScanning: false,
-    },
-  }));
-
-  const [manualBuildSeq, setManualBuildSeq] = useState(0);
+  const [manualBuildSeq, setManualBuildSeq] = useState(
+    () => mapSessionDataCache.lastManualBuildSeq,
+  );
   const [mapBuildProgress, setMapBuildProgress] = useState<MapBuildProgressState>({
     isOpen: false,
     isMinimized: false,
@@ -1172,48 +1338,86 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     albumsTotal: 0,
     startedAt: Date.now(),
   });
-  const [isMapBuilding, setIsMapBuilding] = useState<boolean>(() => albums.some((a) => !isYouTubeAlbum(a)) || videos.length > 0);
+  const [isMapBuilding, setIsMapBuilding] = useState<boolean>(() => {
+    const hasSources = albums.some((a) => !isYouTubeAlbum(a)) || videos.length > 0;
+    if (!hasSources) return false;
+    const initAlbumIdsSig = albums
+      .filter((a) => !isYouTubeAlbum(a))
+      .map((a) => a.id)
+      .sort()
+      .join("|");
+    const initNoAlbumSig = initAlbumIdsSig ? "" : `NOALB:${videos.length}`;
+    const initSig = `${initAlbumIdsSig}::${initNoAlbumSig}`;
+    const cacheValid =
+      mapSessionDataCache.hasBuiltOnce &&
+      mapSessionDataCache.builtData !== null &&
+      mapSessionDataCache.lastBuildSig === initSig &&
+      mapSessionDataCache.rescanRev === mapSessionDataCache.lastHandledRescanRev;
+    return !cacheValid;
+  });
   const buildRunIdRef = useRef(0);
-  const mapDatasetVersionRef = useRef(0);
-  const hasBuiltOnceRef = useRef(false);
-  const lastExplicitTriggerRef = useRef<string>("");
-  const bgScannerStartedRef = useRef(false);
+  const mapDatasetVersionRef = useRef(mapSessionDataCache.datasetVersion);
+  const hasBuiltOnceRef = useRef(mapSessionDataCache.hasBuiltOnce);
+  const bgScannerStartedRef = useRef(mapSessionDataCache.bgScannerStarted);
 
+  // Cooperative asynchronous chunked Map Data Builder (cached across view switches for the full session).
+  // ONLY rebuilds on: initial build, album added, album removed, album re-scan finding new files, or manual Retry.
   useEffect(() => {
-    return () => {
-      hydratedCacheRef.current = {};
-    };
-  }, []);
+    const albumIdsSig = localAlbums.map((a) => a.id).sort().join("|");
+    const activeVideos = videosRef.current;
+    const noAlbumSig = localAlbums.length === 0 ? `NOALB:${activeVideos.length}` : "";
+    const buildSig = `${albumIdsSig}::${noAlbumSig}`;
+    const hasRescanNewFiles =
+      mapSessionDataCache.rescanRev !== mapSessionDataCache.lastHandledRescanRev;
+    const isManualRetry = manualBuildSeq !== mapSessionDataCache.lastManualBuildSeq;
 
-  // Cooperative asynchronous chunked Map Data Builder (prevents main-thread freezes & memory spikes on 350k+ items)
-  useEffect(() => {
+    // Fast path: keep cached map data in memory until program quit unless an approved trigger occurred
+    if (
+      mapSessionDataCache.hasBuiltOnce &&
+      mapSessionDataCache.builtData !== null &&
+      buildSig === mapSessionDataCache.lastBuildSig &&
+      !hasRescanNewFiles &&
+      !isManualRetry
+    ) {
+      hasBuiltOnceRef.current = true;
+      setBuiltData((prev) =>
+        prev === mapSessionDataCache.builtData ? prev : mapSessionDataCache.builtData!,
+      );
+      setIsMapBuilding(false);
+      return;
+    }
+
     const runId = buildRunIdRef.current + 1;
     buildRunIdRef.current = runId;
     let cancelled = false;
     const isAborted = () => cancelled || runId !== buildRunIdRef.current;
 
-    const albumSelectionSig =
-      selectedAlbumIds === null
-        ? "ALL"
-        : Array.from(selectedAlbumIds).sort().join(",");
-    const explicitSig = [
-      localAlbums.map((a) => `${a.id}:${a.lastModified || 0}:${a.scanStats?.totalFiles || 0}`).join("|"),
-      albumSelectionSig,
-      `${calculatedGpsSettings.enabled ? 1 : 0}:${calculatedGpsSettings.maxHours}:${calculatedGpsSettings.maxFolderSteps}`,
-      String(manualBuildSeq),
-    ].join("::");
-    const isExplicitChange =
-      !hasBuiltOnceRef.current || explicitSig !== lastExplicitTriggerRef.current;
-    lastExplicitTriggerRef.current = explicitSig;
+    // Evict hydrated cache entries for removed albums or albums with newly rescanned files
+    const currentAlbumIdSet = new Set(localAlbums.map((a) => a.id));
+    for (const cachedAlbId of Object.keys(mapSessionDataCache.hydratedCache)) {
+      if (!currentAlbumIdSet.has(cachedAlbId)) {
+        delete mapSessionDataCache.hydratedCache[cachedAlbId];
+      }
+    }
+    if (mapSessionDataCache.dirtyAlbumIds.size > 0) {
+      mapSessionDataCache.dirtyAlbumIds.forEach((dirtyId) => {
+        delete mapSessionDataCache.hydratedCache[dirtyId];
+      });
+      mapSessionDataCache.dirtyAlbumIds.clear();
+    }
+
+    mapSessionDataCache.lastBuildSig = buildSig;
+    mapSessionDataCache.lastHandledRescanRev = mapSessionDataCache.rescanRev;
+    mapSessionDataCache.lastManualBuildSeq = manualBuildSeq;
 
     const estTotalItems =
       localAlbums.reduce(
         (sum, alb) =>
           sum + Math.max(alb.scanStats?.totalFiles ?? 0, cacheRef.current?.[alb.id]?.length ?? 0),
         0,
-      ) + videos.length;
-    const shouldShowOverlay =
-      isExplicitChange && (localAlbums.length > 0 || estTotalItems >= 300);
+      ) + (localAlbums.length === 0 ? activeVideos.length : 0);
+    const shouldShowOverlay = localAlbums.length > 0 || estTotalItems >= 300;
+    const calcSettings = calcSettingsRef.current;
 
     const buildStartedAt = Date.now();
     setIsMapBuilding(true);
@@ -1224,7 +1428,9 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         isOpen: true,
         isMinimized: false,
         stageIndex: 0,
-        stageLabel: "Hydrating album GPS indexes...",
+        stageLabel: hasRescanNewFiles
+          ? "Adding newly scanned files to map..."
+          : "Hydrating album GPS indexes...",
         percent: 2,
         processed: 0,
         total: estTotalItems,
@@ -1298,11 +1504,6 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         };
 
         if (localAlbums.length > 0) {
-          const allowedSet =
-            selectedAlbumIds === null
-              ? null
-              : new Set(selectedAlbumIds);
-
           for (let aIdx = 0; aIdx < localAlbums.length; aIdx++) {
             if (isAborted()) return;
             const alb = localAlbums[aIdx];
@@ -1310,42 +1511,39 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             await ensureAlbumGpsItemsLoaded(alb.id);
             if (isAborted()) return;
 
-            const isAllowed = allowedSet === null || allowedSet.has(alb.id);
-            if (isAllowed) {
-              let list = cacheRef.current?.[alb.id];
-              if (!list || list.length === 0) {
-                list = hydratedCacheRef.current[alb.id];
+            let list = cacheRef.current?.[alb.id];
+            if (!list || list.length === 0) {
+              list = hydratedCacheRef.current[alb.id];
+            }
+            if (!list || list.length === 0) {
+              const rec = await loadAlbumMediaCache(alb.id);
+              if (isAborted()) return;
+              if (rec && rec.entries.length > 0) {
+                list = rehydrateCachedVideos(rec.entries);
+                hydratedCacheRef.current[alb.id] = list;
               }
-              if (!list || list.length === 0) {
-                const rec = await loadAlbumMediaCache(alb.id);
-                if (isAborted()) return;
-                if (rec && rec.entries.length > 0) {
-                  list = rehydrateCachedVideos(rec.entries);
-                  hydratedCacheRef.current[alb.id] = list;
-                }
-              }
+            }
 
-              if (list && list.length > 0) {
-                let sliceStart = performance.now();
-                for (let i = 0; i < list.length; i++) {
-                  addVideo(list[i], alb.id);
-                  if ((i & 2047) === 2047 && performance.now() - sliceStart >= 10) {
-                    if (shouldShowOverlay) {
-                      const subFrac = (aIdx + (i + 1) / list.length) / Math.max(1, localAlbums.length);
-                      setMapBuildProgress((prev) => ({
-                        ...prev,
-                        stageIndex: 0,
-                        stageLabel: `Hydrating album: ${alb.name}`,
-                        percent: Math.min(25, Math.round(2 + subFrac * 23)),
-                        albumsLoaded: aIdx,
-                        albumsTotal: localAlbums.length,
-                        processed: byKey.size,
-                      }));
-                    }
-                    await yieldFrame(0);
-                    if (isAborted()) return;
-                    sliceStart = performance.now();
+            if (list && list.length > 0) {
+              let sliceStart = performance.now();
+              for (let i = 0; i < list.length; i++) {
+                addVideo(list[i], alb.id);
+                if ((i & 2047) === 2047 && performance.now() - sliceStart >= 10) {
+                  if (shouldShowOverlay) {
+                    const subFrac = (aIdx + (i + 1) / list.length) / Math.max(1, localAlbums.length);
+                    setMapBuildProgress((prev) => ({
+                      ...prev,
+                      stageIndex: 0,
+                      stageLabel: `Hydrating album: ${alb.name}`,
+                      percent: Math.min(25, Math.round(2 + subFrac * 23)),
+                      albumsLoaded: aIdx,
+                      albumsTotal: localAlbums.length,
+                      processed: byKey.size,
+                    }));
                   }
+                  await yieldFrame(0);
+                  if (isAborted()) return;
+                  sliceStart = performance.now();
                 }
               }
             }
@@ -1366,10 +1564,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           }
 
           // Also include active loaded `videos` matched via O(depth) compiled album matchers
-          if (videos.length > 0) {
+          if (activeVideos.length > 0) {
             let sliceStart = performance.now();
-            for (let i = 0; i < videos.length; i++) {
-              const v = videos[i];
+            for (let i = 0; i < activeVideos.length; i++) {
+              const v = activeVideos[i];
               const matchingIds: string[] = [];
               for (let aIdx = 0; aIdx < localAlbums.length; aIdx++) {
                 const alb = localAlbums[aIdx];
@@ -1378,16 +1576,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   matchingIds.push(alb.id);
                 }
               }
-              if (allowedSet === null) {
-                if (matchingIds.length > 0) {
-                  for (let k = 0; k < matchingIds.length; k++) addVideo(v, matchingIds[k]);
-                } else {
-                  addVideo(v);
-                }
+              if (matchingIds.length > 0) {
+                for (let k = 0; k < matchingIds.length; k++) addVideo(v, matchingIds[k]);
               } else {
-                for (let k = 0; k < matchingIds.length; k++) {
-                  if (allowedSet.has(matchingIds[k])) addVideo(v, matchingIds[k]);
-                }
+                addVideo(v);
               }
               if ((i & 2047) === 2047 && performance.now() - sliceStart >= 10) {
                 await yieldFrame(0);
@@ -1398,8 +1590,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           }
         } else {
           let sliceStart = performance.now();
-          for (let i = 0; i < videos.length; i++) {
-            addVideo(videos[i]);
+          for (let i = 0; i < activeVideos.length; i++) {
+            addVideo(activeVideos[i]);
             if ((i & 4095) === 4095 && performance.now() - sliceStart >= 10) {
               await yieldFrame(0);
               if (isAborted()) return;
@@ -1413,6 +1605,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         // Kick off background GPS scanner once albums are hydrated
         if (!bgScannerStartedRef.current && localAlbums.length > 0) {
           bgScannerStartedRef.current = true;
+          mapSessionDataCache.bgScannerStarted = true;
           startBackgroundGpsScanner(
             () => albumsRef.current,
             (alb) => {
@@ -1545,7 +1738,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
         // Stage 2 (56 -> 84%): Cooperative Calculated GPS Matching & Chronological Sort
         const calcPoints: PlottedMediaPoint[] = [];
-        if (calculatedGpsSettings.enabled && realPoints.length > 0 && poolCount > 0) {
+        if (calcSettings.enabled && realPoints.length > 0 && poolCount > 0) {
           if (shouldShowOverlay) {
             setMapBuildProgress((prev) => ({
               ...prev,
@@ -1562,7 +1755,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
           const calcLookup = await computeCalculatedGpsLookupAsync(
             poolVideos,
-            calculatedGpsSettings,
+            calcSettings,
             (it) => realMap.get(it.id) || null,
             {
               chunkSize: 3000,
@@ -1751,8 +1944,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
         if (isAborted()) return;
 
-        hasBuiltOnceRef.current = true;
-        setBuiltData({
+        const nextBuiltData: BuiltMapDataset = {
           poolCount,
           allPoints: combined,
           realCount: realCountFinal,
@@ -1768,7 +1960,16 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             naCount: libNa,
             isScanning: Boolean(getActiveGpsScanAlbumId()),
           },
-        });
+        };
+
+        hasBuiltOnceRef.current = true;
+        mapSessionDataCache.hasBuiltOnce = true;
+        mapSessionDataCache.datasetVersion = nextDatasetVersion;
+        mapSessionDataCache.builtData = nextBuiltData;
+        mapSessionDataCache.lastClusterSig = "";
+        mapSessionDataCache.lastClusters = [];
+        mapSessionDataCache.lastCanvasClusters = [];
+        setBuiltData(nextBuiltData);
         setIsMapBuilding(false);
 
         if (shouldShowOverlay) {
@@ -1793,6 +1994,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         if (isAborted()) return;
         const message =
           err instanceof Error ? err.message : "Unexpected error while building map index.";
+        // Allow retry after a failed build
+        mapSessionDataCache.lastBuildSig = "";
         setIsMapBuilding(false);
         setMapWorkBusy(false);
         setMapBuildProgress((prev) => ({
@@ -1812,27 +2015,68 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   }, [
     localAlbums,
     albumMatchers,
-    selectedAlbumIds,
-    albumVideosCache,
-    videos,
-    calculatedGpsSettings,
-    detailsTick,
-    gpsTick,
-    citiesVersion,
+    rescanTick,
     manualBuildSeq,
   ]);
 
   const {
     poolCount: activePoolCount,
     allPoints,
-    realCount,
-    calcCount,
+    realCount: allRealCount,
+    calcCount: allCalcCount,
     missingCount,
-    cityFilterItems,
+    cityFilterItems: allCityFilterItems,
     pointIndexById,
     datasetVersion: uploadedDatasetVersion,
     totalGpsSummary,
   } = builtData;
+
+  // Album-scoped subset computed instantaneously in memory (no rebuild when toggling album checkboxes)
+  const albumScopedPoints = useMemo(() => {
+    if (selectedAlbumIds === null || localAlbums.length === 0) return allPoints;
+    if (selectedAlbumIds.size === 0) return [];
+    return allPoints.filter((pt) => {
+      for (let k = 0; k < pt.albumIds.length; k++) {
+        if (selectedAlbumIds.has(pt.albumIds[k])) return true;
+      }
+      return false;
+    });
+  }, [allPoints, selectedAlbumIds, localAlbums.length]);
+
+  const realCount = useMemo(() => {
+    if (selectedAlbumIds === null || localAlbums.length === 0) return allRealCount;
+    let c = 0;
+    for (let i = 0; i < albumScopedPoints.length; i++) {
+      if (!albumScopedPoints[i].isCalculated) c += 1;
+    }
+    return c;
+  }, [selectedAlbumIds, localAlbums.length, allRealCount, albumScopedPoints]);
+
+  const calcCount = useMemo(() => {
+    if (selectedAlbumIds === null || localAlbums.length === 0) return allCalcCount;
+    return albumScopedPoints.length - realCount;
+  }, [selectedAlbumIds, localAlbums.length, allCalcCount, albumScopedPoints.length, realCount]);
+
+  const cityFilterItems = useMemo<FilterSelectionItem[]>(() => {
+    if (selectedAlbumIds === null || localAlbums.length === 0) return allCityFilterItems;
+    const counts = new Map<string, { label: string; count: number; isOcean: boolean }>();
+    for (let i = 0; i < albumScopedPoints.length; i++) {
+      const pt = albumScopedPoints[i];
+      const key = getNormalizedCityKey(pt);
+      const cur = counts.get(key);
+      if (cur) cur.count += 1;
+      else counts.set(key, { label: key, count: 1, isOcean: Boolean(pt.geo.isOcean) });
+    }
+    return Array.from(counts.values())
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+      .map((entry) => ({
+        id: entry.label,
+        label: entry.label,
+        subLabel: entry.isOcean ? "Ocean / Water" : undefined,
+        countText: entry.count.toLocaleString(),
+        countTone: "emerald" as const,
+      }));
+  }, [selectedAlbumIds, localAlbums.length, allCityFilterItems, albumScopedPoints]);
 
   const isAgeSearchActive = ageSearchConfig.enabled && ageSearchConfig.ranges.length > 0;
 
@@ -1860,7 +2104,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     const q = searchQuery.trim();
     const qLow = q.toLowerCase();
     const usePolygon = isPolygonClosed && polygonPts.length >= 3;
-    return allPoints.filter((pt) => {
+    return albumScopedPoints.filter((pt) => {
       if (sourceFilter === "real" && pt.isCalculated) return false;
       if (sourceFilter === "calculated" && !pt.isCalculated) return false;
       if (mediaFilter === "video" && pt.isPhotoItem) return false;
@@ -1901,7 +2145,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       return true;
     });
   }, [
-    allPoints,
+    albumScopedPoints,
     sourceFilter,
     mediaFilter,
     searchQuery,
@@ -1962,14 +2206,58 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   }, [currentBounds, clusterZoomBucket, clusterQueryBounds]);
 
   // Zoom-adaptive spatial clustering + viewport culling offloaded to Web Worker
-  const [clusters, setClusters] = useState<MarkerClusterGroup[]>([]);
-  const [canvasClusters, setCanvasClusters] = useState<OfflineMapPinCluster[]>([]);
+  const [clusters, setClusters] = useState<MarkerClusterGroup[]>(
+    () => (mapSessionDataCache.lastClusters.length > 0 ? mapSessionDataCache.lastClusters : []),
+  );
+  const [canvasClusters, setCanvasClusters] = useState<OfflineMapPinCluster[]>(
+    () =>
+      mapSessionDataCache.lastCanvasClusters.length > 0
+        ? mapSessionDataCache.lastCanvasClusters
+        : [],
+  );
+
+  const clusterFilterSig = useMemo(() => {
+    const albSig = selectedAlbumIds ? Array.from(selectedAlbumIds).sort().join(",") : "ALL";
+    const citySig = selectedCityNames ? Array.from(selectedCityNames).sort().join(",") : "ALL";
+    const polySig = isPolygonClosed ? `${polygonPts.length}` : "0";
+    const ageSig = isAgeSearchActive ? `${ageSearchConfig.ranges.length}` : "0";
+    return `${sourceFilter}|${mediaFilter}|${searchQuery}|${albSig}|${citySig}|${polySig}|${ageSig}|${filteredPoints.length}`;
+  }, [
+    sourceFilter,
+    mediaFilter,
+    searchQuery,
+    selectedAlbumIds,
+    selectedCityNames,
+    isPolygonClosed,
+    polygonPts.length,
+    isAgeSearchActive,
+    ageSearchConfig.ranges.length,
+    filteredPoints.length,
+  ]);
 
   useEffect(() => {
     if (uploadedDatasetVersion === 0) return;
     if (allPoints.length === 0 || filteredPoints.length === 0) {
+      mapSessionDataCache.lastClusterSig = "";
+      mapSessionDataCache.lastClusters = [];
+      mapSessionDataCache.lastCanvasClusters = [];
       setClusters([]);
       setCanvasClusters([]);
+      setMapWorkBusy(false);
+      return;
+    }
+
+    const boundsSig =
+      clusterQueryBounds && clusterZoomBucket >= 5.2
+        ? `${clusterQueryBounds.minLat.toFixed(2)},${clusterQueryBounds.maxLat.toFixed(2)},${clusterQueryBounds.minLng.toFixed(2)},${clusterQueryBounds.maxLng.toFixed(2)}`
+        : "WORLD";
+    const fullClusterSig = `${uploadedDatasetVersion}:${clusterZoomBucket}:${boundsSig}:${clusterFilterSig}`;
+    if (
+      fullClusterSig === mapSessionDataCache.lastClusterSig &&
+      mapSessionDataCache.lastCanvasClusters.length > 0
+    ) {
+      setClusters(mapSessionDataCache.lastClusters);
+      setCanvasClusters(mapSessionDataCache.lastCanvasClusters);
       setMapWorkBusy(false);
       return;
     }
@@ -2038,6 +2326,9 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               primarySubLabel: c.primarySubLabel || formatGpsForGoogleMaps(coords) || "",
             };
           }
+          mapSessionDataCache.lastClusterSig = fullClusterSig;
+          mapSessionDataCache.lastClusters = nextClusters;
+          mapSessionDataCache.lastCanvasClusters = nextCanvas;
           setClusters(nextClusters);
           setCanvasClusters(nextCanvas);
           return;
@@ -2097,6 +2388,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     pointIndexById,
     clusterZoomBucket,
     clusterQueryBounds,
+    clusterFilterSig,
   ]);
 
   const clusterMap = useMemo(() => {
@@ -2329,6 +2621,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         setMediaFilter("all");
         setSearchQuery("");
         setFilterToViewport(false);
+        setSelectedAlbumIds((prev) => (prev !== null ? null : prev));
+        setSelectedCityNames((prev) => (prev !== null ? null : prev));
         const key = `${found.coords.lat.toFixed(5)},${found.coords.lng.toFixed(5)}`;
         setSelectedClusterKey(key);
         const clusterItems = allPoints.filter(
@@ -2376,11 +2670,33 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     }, 1800);
   }, []);
 
+  const visibleListPoints = useMemo(() => {
+    if (!Number.isFinite(listDisplayLimit) || listPoints.length <= listDisplayLimit) {
+      return listPoints;
+    }
+    return listPoints.slice(0, listDisplayLimit);
+  }, [listPoints, listDisplayLimit]);
+
+  const listFooterContext = useMemo<MapListFooterContext>(
+    () => ({
+      shownCount: visibleListPoints.length,
+      totalCount: listPoints.length,
+      limit: listDisplayLimit,
+      onAddLimit: (delta: number) =>
+        setListDisplayLimit((prev) =>
+          Number.isFinite(prev) ? prev + delta : Infinity,
+        ),
+      onShowAll: () => setListDisplayLimit(Infinity),
+      onResetLimit: () => setListDisplayLimit(DEFAULT_MAP_LIST_LIMIT),
+    }),
+    [visibleListPoints.length, listPoints.length, listDisplayLimit],
+  );
+
   const listVirtuosoRef = useRef<VirtuosoHandle | null>(null);
   const thumbCols = sidebarWidth >= 600 ? 3 : 2;
   const thumbRowCount = useMemo(
-    () => Math.ceil(listPoints.length / thumbCols),
-    [listPoints.length, thumbCols],
+    () => Math.ceil(visibleListPoints.length / thumbCols),
+    [visibleListPoints.length, thumbCols],
   );
 
   const handleSelectPoint = useCallback(
@@ -2396,12 +2712,20 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       }
       const listIdx = listPoints.findIndex((item) => item.video.id === pt.video.id);
       if (listIdx >= 0) {
-        const targetIdx = listViewMode === "thumbnail" ? Math.floor(listIdx / thumbCols) : listIdx;
-        listVirtuosoRef.current?.scrollToIndex({ index: targetIdx, align: "center", behavior: "smooth" });
+        if (Number.isFinite(listDisplayLimit) && listIdx >= listDisplayLimit) {
+          setListDisplayLimit(listIdx + 100);
+          window.setTimeout(() => {
+            const targetIdx = listViewMode === "thumbnail" ? Math.floor(listIdx / thumbCols) : listIdx;
+            listVirtuosoRef.current?.scrollToIndex({ index: targetIdx, align: "center", behavior: "smooth" });
+          }, 60);
+        } else {
+          const targetIdx = listViewMode === "thumbnail" ? Math.floor(listIdx / thumbCols) : listIdx;
+          listVirtuosoRef.current?.scrollToIndex({ index: targetIdx, align: "center", behavior: "smooth" });
+        }
       }
       flyTo(pt.coords, 11.5);
     },
-    [clusters, listPoints, listViewMode, thumbCols, flyTo],
+    [clusters, listPoints, listDisplayLimit, listViewMode, thumbCols, flyTo],
   );
 
   const handleOpenPopup = useCallback((pt: PlottedMediaPoint, offsetSec: number = 0) => {
@@ -2924,7 +3248,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         {/* Sidebar: City Jump + Album Filter Checkboxes + Explorer/Age Search + Filmstrip/Thumb List */}
         {!isFullscreen && sidebarOpen && (
           <div
-            className="relative shrink-0 bg-zinc-900/95 border-r border-zinc-800 flex flex-col min-h-0"
+            className="relative shrink-0 h-full min-h-0 overflow-hidden bg-zinc-900/95 border-r border-zinc-800 flex flex-col"
             style={{ width: sidebarWidth }}
           >
             {/* Right-edge draggable resize handle (Update 4) */}
@@ -3265,11 +3589,12 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
               <div className="flex items-center justify-between text-[10px] font-mono text-zinc-500">
                 <span>
-                  {listPoints.length.toLocaleString()} shown
-                  {filterToViewport && listPoints.length !== filteredPoints.length
-                    ? ` of ${filteredPoints.length.toLocaleString()}`
+                  {visibleListPoints.length.toLocaleString()}
+                  {visibleListPoints.length < listPoints.length ||
+                  (filterToViewport && listPoints.length !== filteredPoints.length)
+                    ? ` of ${listPoints.length.toLocaleString()}`
                     : ""}{" "}
-                  · {clusters.length.toLocaleString()} pin{clusters.length === 1 ? "" : "s"}
+                  shown · {clusters.length.toLocaleString()} pin{clusters.length === 1 ? "" : "s"}
                 </span>
                 <span className="flex items-center gap-2">
                   <span className="inline-flex items-center gap-1 text-emerald-400">
@@ -3285,7 +3610,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             </div>
 
             {/* Area Media List (Virtualized for 330k+ libraries) */}
-            <div className="flex-1 min-h-0 flex flex-col">
+            <div className="flex-1 min-h-0 w-full relative overflow-hidden">
               {listPoints.length === 0 ? (
                 <div className="text-center py-8 px-4 text-xs text-zinc-500 space-y-2">
                   <Compass className="w-7 h-7 mx-auto text-zinc-600" />
@@ -3304,13 +3629,16 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 </div>
               ) : listViewMode === "thumbnail" ? (
                 <Virtuoso
+                  key="map-virtuoso-thumb"
                   ref={listVirtuosoRef}
-                  className="flex-1"
+                  style={{ height: "100%", width: "100%" }}
                   totalCount={thumbRowCount}
                   overscan={240}
+                  context={listFooterContext}
+                  components={MAP_LIST_VIRTUOSO_COMPONENTS}
                   itemContent={(rowIdx) => {
                     const start = rowIdx * thumbCols;
-                    const rowSlice = listPoints.slice(start, start + thumbCols);
+                    const rowSlice = visibleListPoints.slice(start, start + thumbCols);
                     return (
                       <div
                         className={`grid gap-1.5 px-2 py-0.75 ${
@@ -3397,10 +3725,13 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 />
               ) : (
                 <Virtuoso
+                  key="map-virtuoso-list"
                   ref={listVirtuosoRef}
-                  className="flex-1"
-                  data={listPoints}
+                  style={{ height: "100%", width: "100%" }}
+                  data={visibleListPoints}
                   overscan={260}
+                  context={listFooterContext}
+                  components={MAP_LIST_VIRTUOSO_COMPONENTS}
                   computeItemKey={(_, pt) => pt.video.id}
                   itemContent={(_, pt) => {
                     const isSelected = selectedPoint?.video.id === pt.video.id;
