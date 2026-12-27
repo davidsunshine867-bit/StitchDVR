@@ -15,9 +15,7 @@ import {
 } from "./OfflineVectorMapCanvas";
 import { getDecodedMapImage } from "./mapThumbnailHelper";
 import {
-  WHEEL_GESTURE_IDLE_MS,
   getMapThumbScale,
-  nudgeMapThumbScaleByWheel,
   subscribeMapThumbScale,
 } from "./mapThumbScale";
 
@@ -63,6 +61,7 @@ interface WorldGlobe3DCanvasProps {
   activePulseCoords?: GpsCoordinates | null;
   onActivePulseScreenPos?: (pos: { x: number; y: number } | null) => void;
   slowAutoRotate?: boolean;
+  onMapMoveOrZoomOut?: (reason: "pan" | "zoom-out") => void;
   renderSelectedPopup?: (pos: { x: number; y: number; width: number; height: number }) => React.ReactNode;
 }
 
@@ -684,6 +683,7 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
   activePulseCoords,
   onActivePulseScreenPos,
   slowAutoRotate = false,
+  onMapMoveOrZoomOut,
   renderSelectedPopup,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -704,6 +704,8 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
   onSelectClusterRef.current = onSelectCluster;
   const onHoverClusterRef = useRef(onHoverClusterChange);
   onHoverClusterRef.current = onHoverClusterChange;
+  const onMapMoveOrZoomOutRef = useRef(onMapMoveOrZoomOut);
+  onMapMoveOrZoomOutRef.current = onMapMoveOrZoomOut;
   const getThumbRef = useRef(getClusterThumbUrl);
   getThumbRef.current = getClusterThumbUrl;
   const slowAutoRotateRef = useRef(slowAutoRotate);
@@ -1408,8 +1410,7 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
   }, [cameraTarget, flyToCoords]);
 
   // Pointer dragging, wheel zoom, click & hover raycasting
-  const dragRef = useRef({ active: false, moved: false, lastX: 0, lastY: 0, pointerId: -1 });
-  const wheelGestureRef = useRef<{ mode: "map" | "thumbs"; until: number }>({ mode: "map", until: 0 });
+  const dragRef = useRef({ active: false, moved: false, lastX: 0, lastY: 0, pointerId: -1, panNotified: false });
   const raycasterRef = useRef(new THREE.Raycaster());
   const ptrNdcRef = useRef(new THREE.Vector2());
 
@@ -1447,6 +1448,7 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
       lastX: e.clientX,
       lastY: e.clientY,
       pointerId: e.pointerId,
+      panNotified: false,
     };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
@@ -1457,7 +1459,13 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
       const dy = e.clientY - dragRef.current.lastY;
       dragRef.current.lastX = e.clientX;
       dragRef.current.lastY = e.clientY;
-      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) dragRef.current.moved = true;
+      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+        dragRef.current.moved = true;
+        if (!dragRef.current.panNotified) {
+          dragRef.current.panNotified = true;
+          onMapMoveOrZoomOutRef.current?.("pan");
+        }
+      }
       const scale = 0.22 * (camSphRef.current.dist / 2.8);
       camSphRef.current.lng = ((camSphRef.current.lng - dx * scale + 540) % 360) - 180;
       camSphRef.current.lat = Math.max(-82, Math.min(82, camSphRef.current.lat + dy * scale));
@@ -1489,25 +1497,17 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     e.preventDefault();
-    // Wheel over a thumbnail resizes all thumbnails. A continuous scroll keeps its first target.
-    const now = performance.now();
-    const gesture = wheelGestureRef.current;
-    if (now > gesture.until) {
-      gesture.mode =
-        pinDisplayMode === "thumbnails" && raycastHit(e.clientX, e.clientY) ? "thumbs" : "map";
-    }
-    gesture.until = now + WHEEL_GESTURE_IDLE_MS;
-    if (gesture.mode === "thumbs") {
-      onHoverClusterRef.current?.(null);
-      nudgeMapThumbScaleByWheel(e);
-      return;
-    }
     camSphRef.current.isFlying = false;
+    const prevDist = camSphRef.current.dist;
     const factor = e.deltaY > 0 ? 1.12 : 0.89;
-    camSphRef.current.dist = Math.max(
+    const nextDist = Math.max(
       MIN_CAM_DIST,
-      Math.min(MAX_CAM_DIST, camSphRef.current.dist * factor),
+      Math.min(MAX_CAM_DIST, prevDist * factor),
     );
+    camSphRef.current.dist = nextDist;
+    if (nextDist > prevDist + 0.001) {
+      onMapMoveOrZoomOutRef.current?.("zoom-out");
+    }
     sceneRefs.current?.requestRender();
   };
 

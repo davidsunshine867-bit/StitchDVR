@@ -10,9 +10,7 @@ import {
 import { GpsCoordinates } from "../gpsUtils";
 import { getDecodedMapImage } from "./mapThumbnailHelper";
 import {
-  WHEEL_GESTURE_IDLE_MS,
   getMapThumbScale,
-  nudgeMapThumbScaleByWheel,
   subscribeMapThumbScale,
 } from "./mapThumbScale";
 
@@ -108,6 +106,7 @@ interface OfflineVectorMapCanvasProps {
   arcFlightDurationMs?: number;
   activePulseCoords?: GpsCoordinates | null;
   onActivePulseScreenPos?: (pos: { x: number; y: number } | null) => void;
+  onMapMoveOrZoomOut?: (reason: "pan" | "zoom-out") => void;
 }
 
 interface ThemePalette {
@@ -532,9 +531,12 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   arcFlightDurationMs = 2600,
   activePulseCoords = null,
   onActivePulseScreenPos,
+  onMapMoveOrZoomOut,
 }) => {
   const onHoverClusterRef = useRef(onHoverClusterChange);
   onHoverClusterRef.current = onHoverClusterChange;
+  const onMapMoveOrZoomOutRef = useRef(onMapMoveOrZoomOut);
+  onMapMoveOrZoomOutRef.current = onMapMoveOrZoomOut;
   const getThumbUrlRef = useRef(getClusterThumbUrl);
   getThumbUrlRef.current = getClusterThumbUrl;
   const arcFromRef = useRef(arcFrom);
@@ -620,7 +622,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   // Thumbnail cards in paint order (last = on top)
   const thumbCardsRef = useRef<ScreenCluster[]>([]);
   const hoveredKeyRef = useRef<string | null>(null);
-  const wheelGestureRef = useRef<{ mode: "map" | "thumbs"; until: number }>({ mode: "map", until: 0 });
+  const panDismissSentRef = useRef(false);
   const dragRef = useRef<{
     active: boolean;
     pointerId: number;
@@ -1967,7 +1969,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     return null;
   }, []);
 
-  // Wheel over a thumbnail resizes all thumbnails; anywhere else zooms the map centered on pointer
+  // Mouse wheel always zooms the map centered on the pointer (never resizes thumbnails)
   const handleWheel = useCallback(
     (e: React.WheelEvent<HTMLCanvasElement>) => {
       e.preventDefault();
@@ -1975,40 +1977,32 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       const px = e.clientX - rect.left;
       const py = e.clientY - rect.top;
 
-      // One continuous scroll keeps doing what it started with, even if a shrinking thumbnail
-      // slips out from under the pointer or a zooming map slides one underneath it.
-      const now = performance.now();
-      const gesture = wheelGestureRef.current;
-      if (now > gesture.until) gesture.mode = findHitThumbCard(px, py) ? "thumbs" : "map";
-      gesture.until = now + WHEEL_GESTURE_IDLE_MS;
-      if (gesture.mode === "thumbs") {
-        onHoverClusterRef.current?.(null);
-        nudgeMapThumbScaleByWheel(e);
-        return;
-      }
-
       if (animRef.current) {
         cancelAnimationFrame(animRef.current.rafId);
         animRef.current = null;
       }
 
       const cam = camRef.current;
-      const worldBefore = TILE_SIZE * Math.pow(2, cam.zoom);
+      const prevZoom = cam.zoom;
+      const worldBefore = TILE_SIZE * Math.pow(2, prevZoom);
       const anchorMx = cam.mx + (px - size.width / 2) / worldBefore;
       const anchorMy = cam.my + (py - size.height / 2) / worldBefore;
 
       const delta = -e.deltaY * (e.deltaMode === 1 ? 0.06 : 0.0022);
-      const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, cam.zoom + delta));
+      const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, prevZoom + delta));
       const worldAfter = TILE_SIZE * Math.pow(2, nextZoom);
 
       cam.zoom = nextZoom;
       cam.mx = (((anchorMx - (px - size.width / 2) / worldAfter) % 1) + 1) % 1;
       cam.my = Math.max(0.05, Math.min(0.95, anchorMy - (py - size.height / 2) / worldAfter));
       setHudZoom(nextZoom);
+      if (nextZoom < prevZoom - 0.001) {
+        onMapMoveOrZoomOutRef.current?.("zoom-out");
+      }
       emitCameraSnapshotNow();
       scheduleDraw();
     },
-    [size.width, size.height, emitCameraSnapshotNow, scheduleDraw, findHitThumbCard],
+    [size.width, size.height, emitCameraSnapshotNow, scheduleDraw],
   );
 
   const findHitCluster = useCallback((px: number, py: number): ScreenCluster | null => {
@@ -2250,6 +2244,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         return;
       }
 
+      panDismissSentRef.current = false;
       dragRef.current = {
         active: true,
         pointerId: e.pointerId,
@@ -2310,9 +2305,13 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
         if (pinchDistRef.current > 10 && dist > 10) {
           const factor = dist / pinchDistRef.current;
-          const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, camRef.current.zoom + Math.log2(factor)));
+          const prevZoom = camRef.current.zoom;
+          const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, prevZoom + Math.log2(factor)));
           camRef.current.zoom = nextZoom;
           setHudZoom(nextZoom);
+          if (nextZoom < prevZoom - 0.001) {
+            onMapMoveOrZoomOutRef.current?.("zoom-out");
+          }
           pinchDistRef.current = dist;
           scheduleDraw();
         }
@@ -2325,6 +2324,10 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
           dragRef.current.moved = true;
           if (polygonClickRef.current.active) polygonClickRef.current.moved = true;
+          if (!panDismissSentRef.current) {
+            panDismissSentRef.current = true;
+            onMapMoveOrZoomOutRef.current?.("pan");
+          }
         }
         const curWorld = TILE_SIZE * Math.pow(2, camRef.current.zoom);
         camRef.current.mx = (((dragRef.current.startMx - dx / curWorld) % 1) + 1) % 1;

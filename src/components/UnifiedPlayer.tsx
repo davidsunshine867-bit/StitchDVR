@@ -1,3 +1,4 @@
+import { AdvancedInfoPanel } from "./AdvancedInfoPanel";
 import {
   Play,
   Pause,
@@ -3217,9 +3218,13 @@ export default function UnifiedPlayer({
     const saved = safeLocalStorage.getItem("stitch_dvr_detailed_info_size");
     return (() => {
       try {
-        return saved ? JSON.parse(saved) : { w: 400, h: null };
+        const parsed = saved ? JSON.parse(saved) : null;
+        if (parsed && typeof parsed.w === "number" && parsed.w >= 540) {
+          return parsed;
+        }
+        return { w: 760, h: null };
       } catch (e) {
-        return { w: 400, h: null };
+        return { w: 760, h: null };
       }
     })();
   });
@@ -3645,7 +3650,7 @@ export default function UnifiedPlayer({
         } else if (infoViewMode === "full") {
           setDetailedInfoSize((prev) => ({
             ...prev,
-            w: Math.max(200, infoResizeRef.current!.startWidth * newScale),
+            w: Math.max(540, infoResizeRef.current!.startWidth * newScale),
           }));
         }
       }
@@ -17152,703 +17157,68 @@ export default function UnifiedPlayer({
                 )}
               </div>
             ) : (
-              <div
-                data-font-group="hud_video_info"
-                className={`bg-black/92 text-zinc-300 rounded-lg border border-zinc-800 flex flex-col shadow-2xl relative select-text font-mono leading-relaxed group font-group-hover-highlight ${
-                  shouldAutoHideControls && currentIsInfoPinned
-                    ? "bg-transparent border-transparent pointer-events-none"
-                    : ""
-                }`}
-                style={{
-                  width: currentInfoSize.w,
-                  height: currentInfoSize.h || "auto",
-                  maxHeight: `calc(100% - ${isExpandedMode ? lowerPanelHeight : 0}px - ${currentInfoPos.y}px - 16px)`,
-                  overflowY: "auto",
-                  padding: `${Math.max(16, 16 * (currentInfoSize.w / 320))}px`,
-                  gap: `${Math.max(10, 10 * (currentInfoSize.w / 320))}px`,
-                  fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${11 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
+              <AdvancedInfoPanel
+                video={activeVideo}
+                mode="hud"
+                currentTimestamp={currentTimestamp}
+                activeFps={activeFps || 30}
+                codecLabelOverride={activeVideo ? getCodecInfo(activeVideo) : undefined}
+                bitrateLabelOverride={activeVideo ? getBitrateInfo(activeVideo) : undefined}
+                fallbackDimensions={(() => {
+                  const el = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
+                  if (el && el.videoWidth > 0 && el.videoHeight > 0) {
+                    return { width: el.videoWidth, height: el.videoHeight };
+                  }
+                  return null;
+                })()}
+                realGpsOverride={activeVideoGpsInfo.coords}
+                locationLabelOverride={activeVideoGpsInfo.coords ? activeVideoGpsDisplay : null}
+                calculatedGpsOverride={!activeVideoGpsInfo.coords ? activeVideoCalculatedGps : null}
+                calcGpsSettings={calcGpsSettings}
+                calcGpsCalculating={calcGpsCalculating}
+                calcGpsFailed={Boolean(activeCalcFailure)}
+                onForceCalculateGps={() => void handleForceCalculateGps()}
+                onUpdateVideo={onUpdateVideo}
+                onGoToFolder={onGoToFolderView}
+                onOpenOnMap={onOpenOnMap}
+                onChangeTimeRange={onChangeTimeRange}
+                onSwitchToBasic={() => {
+                  setBasicInfoPos(currentInfoPos);
+                  setInfoViewMode("basic");
                 }}
-              >
-                <div
-                  className={`flex items-center justify-between pb-1.5 cursor-move ${
-                    shouldAutoHideControls && currentIsInfoPinned
-                      ? "hidden"
-                      : "border-b border-zinc-800"
-                  }`}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    setIsDraggingInfo(true);
-                    infoDragRef.current = {
-                      startX: e.clientX,
-                      startY: e.clientY,
-                      startPosX: currentInfoPos.x,
-                      startPosY: currentInfoPos.y,
-                    };
-                  }}
-                >
-                  <span
-                    className={`text-white font-semibold flex items-center gap-1.5 uppercase ${
-                      shouldAutoHideControls && currentIsInfoPinned
-                        ? "hidden"
-                        : ""
-                    }`}
-                    style={{ fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${12 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))` }}
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5 text-blue-400" /> Advanced Information
-                  </span>
-                  <div
-                    className="flex items-center gap-1.5 flex-row cursor-auto ml-auto"
-                    onMouseDown={(e) => e.stopPropagation()}
-                  >
-                    <button
-                      onClick={() => {
-                        setBasicInfoPos(currentInfoPos);
-                        setInfoViewMode("basic");
-                      }}
-                      className="flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white border border-zinc-700 transition-all cursor-pointer"
-                      title="Switch to Basic Information View"
-                    >
-                      <Minimize2 className="w-3.5 h-3.5" />
-                      <span>Basic Info</span>
-                    </button>
-                    <button
-                      onClick={toggleInfoPinned}
-                      className={`${currentIsInfoPinned ? "text-blue-400 bg-blue-500/20" : "text-zinc-500 hover:text-zinc-300"} p-1 rounded transition-all cursor-pointer`}
-                      title="Pin overlay during idle fullscreen"
-                    >
-                      {currentIsInfoPinned ? (
-                        <Pin className="w-3.5 h-3.5" />
-                      ) : (
-                        <PinOff className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                    <button
-                      onClick={() => {
-                        handleToggleInfoPanel(false);
-                        setInfoViewMode("basic");
-                      }}
-                      className="text-zinc-500 hover:text-white p-1 rounded transition-all hover:bg-white/10 cursor-pointer ml-0.5"
-                      title="Close Advanced Information Panel"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-              {activeVideo ? (
-                <div
-                  className={`flex flex-col gap-1.5 ${
-                    shouldAutoHideControls && currentIsInfoPinned
-                      ? "*:text-shadow-outline"
-                      : ""
-                  }`}
-                >
-                  <div className="flex flex-col gap-0.5">
-                    <span
-                      className="text-zinc-500 uppercase font-semibold"
-                      style={{
-                        fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                      }}
-                    >
-                      File Name
-                    </span>
-                    <span className="text-white break-all leading-normal select-all">
-                      <EditableText
-                        value={activeVideo.name}
-                        onSave={(val) => {
-                          if (onUpdateVideo) onUpdateVideo({ ...activeVideo, name: val });
-                        }}
-                      />
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 border-t border-zinc-800/50 pt-1.5">
-                    <div>
-                      <span
-                        className="text-zinc-500 uppercase font-semibold block"
-                        style={{
-                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                        }}
-                      >
-                        Duration
-                      </span>
-                      <span className="text-zinc-200">
-                        <EditableText
-                          value={activeVideo.duration.toString()}
-                          displayValue={formatInfoDuration(activeVideo.duration)}
-                          type="number"
-                          onSave={(val) => {
-                            const num = parseFloat(val);
-                            if (!isNaN(num) && onUpdateVideo) onUpdateVideo({ ...activeVideo, duration: num });
-                          }}
-                        />
-                      </span>
-                    </div>
-                    <div>
-                      <span
-                        className="text-zinc-500 uppercase font-semibold block"
-                        style={{
-                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                        }}
-                      >
-                        Size
-                      </span>
-                      <span className="text-zinc-200">
-                        <EditableText
-                          value={(activeVideo.size || (activeVideo.file as any)?.size || 0).toString()}
-                          displayValue={formatInfoSize(activeVideo.size || (activeVideo.file as any)?.size || 0)}
-                          type="number"
-                          onSave={(val) => {
-                            const num = parseInt(val, 10);
-                            if (!isNaN(num) && onUpdateVideo) onUpdateVideo({ ...activeVideo, size: num });
-                          }}
-                        />
-                      </span>
-                    </div>
-                    <div className="col-span-2">
-                      <span
-                        className="text-zinc-500 uppercase font-semibold block"
-                        style={{
-                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                        }}
-                      >
-                        Playback Date
-                      </span>
-                      <span className="text-zinc-200 break-words leading-none">
-                        {new Date(currentTimestamp).toLocaleString("en-US", {
-                          month: "short",
-                          day: "numeric",
-                          year: "numeric",
-                          hour: "numeric",
-                          minute: "2-digit",
-                          second: "2-digit",
-                          hour12: true,
-                        })}
-                      </span>
-                    </div>
-                    <div className="col-span-2">
-                      <span
-                        className="text-zinc-500 uppercase font-semibold block"
-                        style={{
-                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                        }}
-                      >
-                        Created At
-                      </span>
-                      <span className="text-zinc-200 break-words leading-none">
-                        <EditableText
-                          value={new Date(activeVideo.startTime).toISOString().slice(0, 16)}
-                          displayValue={(() => {
-                            const d = new Date(activeVideo.startTime);
-                            const y = d.getFullYear();
-                            const m = String(d.getMonth() + 1).padStart(2, "0");
-                            const day = String(d.getDate()).padStart(2, "0");
-                            const hours = d.getHours();
-                            const ampm = hours >= 12 ? "PM" : "AM";
-                            const h12 = hours % 12 || 12;
-                            const min = String(d.getMinutes()).padStart(2, "0");
-                            const sec = String(d.getSeconds()).padStart(2, "0");
-                            return `${y}-${m}-${day}, ${h12}:${min}:${sec} ${ampm}`;
-                          })()}
-                          type="datetime-local"
-                          onSave={(val) => {
-                            const time = new Date(val).getTime();
-                            if (!isNaN(time) && onUpdateVideo) onUpdateVideo({ ...activeVideo, startTime: time });
-                          }}
-                        />
-                      </span>
-                    </div>
-                    <div className="col-span-2">
-                      <span
-                        className="text-zinc-500 uppercase font-semibold block"
-                        style={{
-                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                        }}
-                      >
-                        Codec
-                      </span>
-                      <span className="text-zinc-200">
-                        {getCodecInfo(activeVideo)}
-                      </span>
-                    </div>
-                    <div>
-                      <span
-                        className="text-zinc-500 uppercase font-semibold block"
-                        style={{
-                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                        }}
-                      >
-                        Bitrate
-                      </span>
-                      <span
-                        className="text-zinc-200"
-                        style={{
-                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${11 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                        }}
-                      >
-                        {getBitrateInfo(activeVideo)}
-                      </span>
-                    </div>
-                    <div>
-                      <span
-                        className="text-zinc-500 uppercase font-semibold block"
-                        style={{
-                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                        }}
-                      >
-                        Framerate
-                      </span>
-                      <span
-                        className="text-zinc-200 font-mono"
-                        style={{
-                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${11 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                        }}
-                      >
-                        {activeVideo.fps && activeVideo.fps > 0
-                          ? `${Math.round(activeVideo.fps * 100) / 100} fps`
-                          : `${Math.round((activeFps || 30) * 100) / 100} fps`}
-                      </span>
-                    </div>
-                    <div className="col-span-2 space-y-1">
-                      <span
-                        className="text-zinc-500 uppercase font-semibold block"
-                        style={{
-                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                        }}
-                      >
-                        GPS Coordinates / City
-                      </span>
-                      {activeVideoGpsInfo.coords ? (
-                        <span
-                          className={`flex items-start gap-1 ${
-                            activeVideoGpsInfo.geo?.isOcean
-                              ? "text-cyan-300"
-                              : "text-emerald-300"
-                          }`}
-                          style={{
-                            fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                          }}
-                        >
-                          {activeVideoGpsInfo.geo?.isOcean && (
-                            <Waves className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
-                          )}
-                          <span className="break-words">{activeVideoGpsDisplay}</span>
-                        </span>
-                      ) : !calcGpsSettings.enabled ? (
-                        <span
-                          className="flex items-start gap-1 text-zinc-500"
-                          style={{
-                            fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                          }}
-                        >
-                          <span>N/A</span>
-                        </span>
-                      ) : activeVideoCalculatedGps ? (
-                        <span
-                          className="flex items-start gap-1 text-amber-300/90"
-                          style={{
-                            fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9.5 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                          }}
-                        >
-                          <span>No Embedded GPS · Calculated</span>
-                        </span>
-                      ) : (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span
-                            className={`break-words ${
-                              activeCalcFailure
-                                ? "text-rose-400 font-medium"
-                                : "text-amber-300/85"
-                            }`}
-                            style={{
-                              fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                            }}
-                          >
-                            {activeCalcFailure ? "Calculation Failed" : "Pending Calculation"}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => void handleForceCalculateGps()}
-                            disabled={calcGpsCalculating}
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-mono font-semibold transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait ${
-                              activeCalcFailure
-                                ? "bg-rose-950/60 hover:bg-rose-900/70 border-rose-700/70 text-rose-200"
-                                : "bg-amber-950/60 hover:bg-amber-900/75 border-amber-600/60 text-amber-200"
-                            }`}
-                            title="Force GPS location calculation using your Calculated GPS settings"
-                          >
-                            {calcGpsCalculating ? (
-                              <>
-                                <Loader2 className="w-3 h-3 animate-spin" />
-                                <span>Calculating…</span>
-                              </>
-                            ) : (
-                              <>
-                                <MapPin className="w-3 h-3" />
-                                <span>{activeCalcFailure ? "Retry Calculate" : "Calculate"}</span>
-                              </>
-                            )}
-                          </button>
-                        </div>
-                      )}
-
-                      {activeVideoGpsInfo.coords && (
-                        <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleCopyGpsForMaps(activeVideoGpsInfo.coords!, "real")
-                            }
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 text-[10px] font-mono cursor-pointer transition-colors"
-                            title={`Copy Google Maps coordinates: ${activeVideoGpsInfo.coordStr}`}
-                          >
-                            {gpsCopiedKey === "real" ? (
-                              <>
-                                <Check className="w-3 h-3 text-emerald-400" />
-                                <span>Copied</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3 h-3" />
-                                <span>Copy GPS</span>
-                              </>
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (onOpenOnMap) {
-                                onOpenOnMap(activeVideo.id, activeVideoGpsInfo.coords);
-                              } else {
-                                requestOpenLocationOnMap(activeVideo.id, activeVideoGpsInfo.coords);
-                              }
-                            }}
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-950/70 hover:bg-emerald-900/80 border border-emerald-700/60 text-emerald-200 text-[10px] font-mono cursor-pointer transition-colors"
-                            title="Open this location on the built-in World Map"
-                          >
-                            <MapPin className="w-3 h-3" />
-                            <span>Open Map</span>
-                          </button>
-                          {activeVideoGpsInfo.mapsUrl && (
-                            <a
-                              href={activeVideoGpsInfo.mapsUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 text-[10px] font-mono transition-colors"
-                              title="Open in Google Maps"
-                            >
-                              <ExternalLink className="w-3 h-3" />
-                            </a>
-                          )}
-                        </div>
-                      )}
-
-                      {!activeVideoGpsInfo.coords && activeVideoCalculatedGps && (
-                        <div className="mt-1.5 p-1.5 rounded-lg bg-amber-950/35 border border-amber-700/45 space-y-1">
-                          <span
-                            className="text-amber-400 uppercase font-semibold block"
-                            style={{
-                              fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${8.5 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                            }}
-                          >
-                            Calculated GPS Location
-                          </span>
-                          <span
-                            className="flex items-start gap-1 text-amber-200"
-                            style={{
-                              fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9.5 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                            }}
-                          >
-                            {activeVideoCalculatedGps.geo.isOcean && (
-                              <Waves className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
-                            )}
-                            <span className="break-words">
-                              {activeVideoCalculatedGps.locationLabel} (
-                              {formatGpsForGoogleMaps(activeVideoCalculatedGps.coords)})
-                            </span>
-                          </span>
-                          <span className="block text-[9.5px] font-mono text-amber-300/80 break-words">
-                            From {activeVideoCalculatedGps.sourceVideoName} ·{" "}
-                            {activeVideoCalculatedGps.folderSteps} step
-                            {activeVideoCalculatedGps.folderSteps === 1 ? "" : "s"} ·{" "}
-                            {formatTimeDeltaShort(activeVideoCalculatedGps.timeDiffMs)} apart
-                          </span>
-                          <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleCopyGpsForMaps(activeVideoCalculatedGps.coords, "calc")
-                              }
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 text-[10px] font-mono cursor-pointer transition-colors"
-                              title="Copy calculated coordinates for Google Maps"
-                            >
-                              {gpsCopiedKey === "calc" ? (
-                                <>
-                                  <Check className="w-3 h-3 text-emerald-400" />
-                                  <span>Copied</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="w-3 h-3" />
-                                  <span>Copy GPS</span>
-                                </>
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (onOpenOnMap) {
-                                  onOpenOnMap(activeVideo.id, activeVideoCalculatedGps.coords);
-                                } else {
-                                  requestOpenLocationOnMap(
-                                    activeVideo.id,
-                                    activeVideoCalculatedGps.coords,
-                                  );
-                                }
-                              }}
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-900/60 hover:bg-amber-800/70 border border-amber-600/60 text-amber-100 text-[10px] font-mono cursor-pointer transition-colors"
-                              title="Open calculated location on the built-in World Map"
-                            >
-                              <MapPin className="w-3 h-3" />
-                              <span>Open Map</span>
-                            </button>
-                            {(() => {
-                              const calcUrl = getGoogleMapsSearchUrl(
-                                activeVideoCalculatedGps.coords,
-                              );
-                              if (!calcUrl) return null;
-                              return (
-                                <a
-                                  href={calcUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 text-[10px] font-mono transition-colors"
-                                  title="Open in Google Maps"
-                                >
-                                  <ExternalLink className="w-3 h-3" />
-                                </a>
-                              );
-                            })()}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                    <div className="col-span-2">
-                      <span
-                        className="text-zinc-500 uppercase font-semibold block"
-                        style={{
-                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                        }}
-                      >
-                        Playback Time (Clock)
-                      </span>
-                      <span
-                        className="text-blue-400 font-bold"
-                        style={{
-                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10.5 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                        }}
-                      >
-                        {formatTimelineTime(currentTimestamp)}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Directory and Copy section */}
-                  <div
-                    className="border-t border-zinc-800/50 flex flex-col pt-1.5"
-                    style={{ gap: `${4 * (currentInfoSize.w / 320)}px` }}
-                  >
-                    <div
-                      className="text-zinc-500 uppercase font-semibold"
-                      style={{ fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))` }}
-                    >
-                      Directory Path
-                    </div>
-                    <div
-                      className="text-zinc-400 break-all bg-zinc-900/60 p-1 rounded border border-zinc-800/55 select-all"
-                      style={{
-                        fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                      }}
-                    >
-                      {getDirectoryPath(activeVideo)}
-                    </div>
-
-                    <div
-                      className="flex"
-                      style={{
-                        gap: `${4 * (currentInfoSize.w / 320)}px`,
-                        marginTop: `${6 * (currentInfoSize.w / 320)}px`,
-                      }}
-                    >
-                      <button
-                        onClick={() => {
-                          const dirPath = getDirectoryPath(activeVideo);
-                          void safeCopyToClipboard(dirPath);
-                          setCopiedStatus("dir");
-                          setTimeout(() => setCopiedStatus(null), 1500);
-                        }}
-                        className="flex-1 py-1 rounded bg-zinc-800 hover:bg-zinc-700 hover:text-white uppercase tracking-wider text-center transition-colors flex items-center justify-center cursor-pointer"
-                        style={{
-                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                          gap: `${4 * (currentInfoSize.w / 320)}px`,
-                        }}
-                        title="Copy parent directory path"
-                      >
-                        <Copy className="w-2.5 h-2.5" />{" "}
-                        {copiedStatus === "dir" ? "Copied Dir!" : "Copy Path"}
-                      </button>
-                      <button
-                        onClick={() => {
-                          void safeCopyToClipboard(activeVideo.name);
-                          setCopiedStatus("file");
-                          setTimeout(() => setCopiedStatus(null), 1500);
-                        }}
-                        className="flex-1 py-1 rounded bg-zinc-800 hover:bg-zinc-700 hover:text-white uppercase tracking-wider text-center transition-colors flex items-center justify-center cursor-pointer"
-                        style={{
-                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                          gap: `${4 * (currentInfoSize.w / 320)}px`,
-                        }}
-                        title="Copy active media filename"
-                      >
-                        <Copy className="w-2.5 h-2.5" />{" "}
-                        {copiedStatus === "file" ? "Copied File!" : "Copy Name"}
-                      </button>
-                      <button
-                        onClick={() => onGoToFolderView?.(activeVideo)}
-                        className="flex-1 py-1 rounded border border-blue-500/30 bg-blue-500/10 hover:bg-blue-500/20 text-blue-400 hover:text-blue-300 uppercase tracking-wider text-center transition-colors flex items-center justify-center cursor-pointer"
-                        style={{
-                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                          gap: `${4 * (currentInfoSize.w / 320)}px`,
-                        }}
-                        title="Go to parent directory list"
-                      >
-                        <FolderOpen className="w-2.5 h-2.5" /> Go Folder
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Pivot zoom section */}
-                  {onChangeTimeRange && (
-                    <div
-                      className="border-t border-zinc-800/50 flex flex-col pt-1.5"
-                      style={{ gap: `${6 * (currentInfoSize.w / 320)}px` }}
-                    >
-                      <span
-                        className="text-zinc-500 uppercase font-semibold"
-                        style={{
-                          fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${9 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                        }}
-                      >
-                        Pivot Timeline Zoom
-                      </span>
-                      <div
-                        className="grid grid-cols-4"
-                        style={{ gap: `${4 * (currentInfoSize.w / 320)}px` }}
-                      >
-                        <button
-                          onClick={() =>
-                            onChangeTimeRange(
-                              getStartOfYear(activeVideo.startTime),
-                              getEndOfYear(activeVideo.startTime),
-                            )
-                          }
-                          className="py-1 rounded bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 hover:text-white text-zinc-300 text-center transition-colors shadow-sm cursor-pointer"
-                          style={{
-                            fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                          }}
-                          title={`Pivot view to Year ${new Date(activeVideo.startTime).getFullYear()}`}
-                        >
-                          Year
-                        </button>
-
-                        <button
-                          onClick={() =>
-                            onChangeTimeRange(
-                              getStartOfMonth(activeVideo.startTime),
-                              getEndOfMonth(activeVideo.startTime),
-                            )
-                          }
-                          className="py-1 rounded bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 hover:text-white text-zinc-300 font-medium text-center transition-colors shadow-sm cursor-pointer"
-                          style={{
-                            fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                          }}
-                          title="Pivot view to Month"
-                        >
-                          Month
-                        </button>
-                        <button
-                          onClick={() =>
-                            onChangeTimeRange(
-                              getStartOfWeek(activeVideo.startTime),
-                              getEndOfWeek(activeVideo.startTime),
-                            )
-                          }
-                          className="py-1 rounded bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 hover:text-white text-zinc-300 font-medium text-center transition-colors shadow-sm cursor-pointer"
-                          style={{
-                            fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                          }}
-                          title="Pivot view to Week"
-                        >
-                          Week
-                        </button>
-                        <button
-                          onClick={() =>
-                            onChangeTimeRange(
-                              getStartOfDay(activeVideo.startTime),
-                              getEndOfDay(activeVideo.startTime),
-                            )
-                          }
-                          className="py-1 rounded bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 hover:text-white text-zinc-300 font-medium text-center transition-colors shadow-sm cursor-pointer"
-                          style={{
-                            fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * (currentInfoSize.w / 320)}px * var(--stitch-font-scale, 1)))`,
-                          }}
-                          title="Pivot view to Day"
-                        >
-                          Day
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="text-zinc-500 py-4 text-center">
-                  No active media file selected.
-                </div>
-              )}
-
-              {/* Resizer Handle */}
-              {!(shouldAutoHideControls && currentIsInfoPinned) && (
-                <div
-                  className="absolute bottom-0 right-0 w-4 h-4 cursor-se-resize flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setIsResizingInfo(true);
-                    infoResizeRef.current = {
-                      startX: e.clientX,
-                      startY: e.clientY,
-                      startWidth: currentInfoSize.w,
-                      startHeight: currentInfoSize.h || 0,
-                    };
-                  }}
-                >
-                  <svg
-                    className="w-2.5 h-2.5 text-zinc-500 rotate-90"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M4 8h16M4 16h16"
-                    />
-                  </svg>
-                </div>
-              )}
-            </div>
-          )}
+                isPinned={currentIsInfoPinned}
+                onTogglePinned={toggleInfoPinned}
+                shouldAutoHideControls={shouldAutoHideControls}
+                onClose={() => {
+                  handleToggleInfoPanel(false);
+                  setInfoViewMode("basic");
+                }}
+                width={currentInfoSize.w}
+                height={currentInfoSize.h}
+                maxHeightCss={`calc(100% - ${isExpandedMode ? lowerPanelHeight : 0}px - ${currentInfoPos.y}px - 16px)`}
+                onHeaderMouseDown={(e) => {
+                  e.preventDefault();
+                  setIsDraggingInfo(true);
+                  infoDragRef.current = {
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    startPosX: currentInfoPos.x,
+                    startPosY: currentInfoPos.y,
+                  };
+                }}
+                onResizeMouseDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsResizingInfo(true);
+                  infoResizeRef.current = {
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    startWidth: currentInfoSize.w,
+                    startHeight: currentInfoSize.h || 0,
+                  };
+                }}
+              />
+            )}
         </div>
       )}
           {(scrubState || scrubHoldMessage) && (

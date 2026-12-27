@@ -44,6 +44,8 @@ import {
   Square,
   Home,
   Cast,
+  Info,
+  Monitor,
 } from "lucide-react";
 import { Album, MapAlbumFilterState, VideoFile, isYouTubeAlbum } from "../types";
 import {
@@ -62,6 +64,7 @@ import {
   MEDIA_DETAILS_UPDATED_EVENT,
   getCachedMediaDetails,
   getEffectiveGpsCoords,
+  requestMediaFileDetails,
 } from "../mediaDetailsCache";
 import {
   ALBUM_GPS_PROGRESS_EVENT,
@@ -89,6 +92,7 @@ import {
   revokePlayableMediaUrl,
   safeLocalStorage,
   formatDuration,
+  formatInfoSize,
   isBackgroundProcessingPaused,
   isQueuesPausedForUiOrPlayback,
   isViewTransitionBusy,
@@ -112,6 +116,12 @@ import {
 import SearchHelpModal from "./SearchHelpModal";
 import { AgeSearchModal } from "./AgeSearchModal";
 import { MapMediaPopupModal } from "./MapMediaPopupModal";
+import { AdvancedInfoPanel, formatMediaResolution } from "./AdvancedInfoPanel";
+import {
+  FanoutMediaItem,
+  MapFanoutState,
+  MapGroupFanoutOverlay,
+} from "./MapGroupFanoutOverlay";
 import {
   OfflineCity,
   OfflineMapBundle,
@@ -1305,6 +1315,12 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const [hoverInfo, setHoverInfo] = useState<OfflineMapHoverPayload | null>(null);
   const [hoverPickIdx, setHoverPickIdx] = useState(0);
   const [hoverThumbUrl, setHoverThumbUrl] = useState<string | null>(null);
+  const [fanoutState, setFanoutState] = useState<MapFanoutState | null>(null);
+  const [advancedInfoTarget, setAdvancedInfoTarget] = useState<{
+    point: PlottedMediaPoint;
+    thumbUrl: string | null;
+  } | null>(null);
+  const [selectedDetailsTick, setSelectedDetailsTick] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [screensaverActive, setScreensaverActive] = useState(false);
   const [screensaverPaused, setScreensaverPaused] = useState(false);
@@ -2929,6 +2945,86 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     };
   }, [activeHoverPoint?.video.id]);
 
+  // Keep a smooth hover-intent timer so hovering a thumbnail group populates the whole map
+  // with fanned-out images & curved connector lines, persisting until pan / zoom-out / Esc / Clear.
+  useEffect(() => {
+    if (
+      screensaverActive ||
+      selectedClusterKey ||
+      pinDisplayMode !== "thumbnails" ||
+      !hoverInfo ||
+      hoverInfo.members.length === 0
+    ) {
+      return;
+    }
+
+    const groupKey = hoverInfo.members.map((m) => m.key).sort().join("|");
+    // Already showing this exact group — leave it up untouched
+    if (fanoutState?.clusterKey === groupKey) return;
+
+    const timer = window.setTimeout(() => {
+      const collected: FanoutMediaItem[] = [];
+      const seenIds = new Set<string>();
+      for (let i = 0; i < hoverInfo.members.length && collected.length < 220; i++) {
+        const grp = clusterMap.get(hoverInfo.members[i].key);
+        if (!grp) continue;
+        for (let j = 0; j < grp.items.length && collected.length < 220; j++) {
+          const p = grp.items[j];
+          if (seenIds.has(p.video.id)) continue;
+          seenIds.add(p.video.id);
+          collected.push({
+            video: p.video,
+            coords: p.coords,
+            isCalculated: p.isCalculated,
+            isPhotoItem: p.isPhotoItem,
+            geo: p.geo,
+            locationLabel: p.locationLabel,
+            timestampMs: p.timestampMs,
+            albumIds: p.albumIds,
+          });
+        }
+      }
+      if (collected.length === 0) return;
+      const hasReal = collected.some((c) => !c.isCalculated);
+      setFanoutState({
+        clusterKey: groupKey,
+        groupLabel: hoverInfo.primaryLabel || "Thumbnail Group",
+        originX: hoverInfo.x,
+        originY: hoverInfo.y,
+        width: hoverInfo.width,
+        height: hoverInfo.height,
+        totalCount: hoverInfo.itemCount || collected.length,
+        hasReal,
+        items: collected,
+      });
+    }, 150);
+
+    return () => window.clearTimeout(timer);
+  }, [hoverInfo, clusterMap, pinDisplayMode, selectedClusterKey, screensaverActive, fanoutState?.clusterKey]);
+
+  // Dismiss fan-out immediately when switching out of thumbnails mode or entering screensaver / selecting a pin
+  useEffect(() => {
+    if (pinDisplayMode !== "thumbnails" || screensaverActive || selectedClusterKey) {
+      setFanoutState(null);
+    }
+  }, [pinDisplayMode, screensaverActive, selectedClusterKey]);
+
+  const handleMapMoveOrZoomOut = useCallback(() => {
+    setFanoutState(null);
+  }, []);
+
+  // Probe media details (resolution, codec, size) for active hovered or selected point
+  const activePreviewPointId = activeHoverPoint?.video.id || null;
+  useEffect(() => {
+    if (!activePreviewPointId || !activeHoverPoint) return;
+    const cached = getCachedMediaDetails(activeHoverPoint.video);
+    if (!cached || (!cached.width && !cached.height)) {
+      void requestMediaFileDetails(activeHoverPoint.video, true)
+        .then(() => setSelectedDetailsTick((n) => n + 1))
+        .catch(() => undefined);
+    }
+  }, [activePreviewPointId]);
+
   const selectedCluster = useMemo<MarkerClusterGroup | null>(() => {
     if (!selectedClusterKey) return null;
     const fromClusterMap = clusterMap.get(selectedClusterKey);
@@ -4407,17 +4503,22 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   pulseScreenPosRef.current = pos;
                 }}
                 slowAutoRotate={isFullscreen && !screensaverActive}
+                onMapMoveOrZoomOut={handleMapMoveOrZoomOut}
                 renderSelectedPopup={({ x, y, width, height }) => {
                   if (!selectedCluster || !selectedPoint) return null;
-                  const cardW = 300;
-                  const cardH = 290;
+                  const cardW = 316;
+                  const cardH = 310;
                   const left = Math.max(12, Math.min(width - cardW - 12, x - cardW / 2));
                   const showAbove = y > cardH + 24;
                   const top = showAbove
                     ? Math.max(12, y - 22)
                     : Math.min(height - 12, y + 22);
-                  const thumbUrl = thumbnailCache.get(selectedPoint.video.id);
+                  const thumbUrl = getCachedMapThumbUrl(selectedPoint.video) || thumbnailCache.get(selectedPoint.video.id) || null;
                   const matchingAlbums = resolveMatchingAlbums(selectedPoint);
+                  const det = getCachedMediaDetails(selectedPoint.video);
+                  void selectedDetailsTick;
+                  const res = formatMediaResolution(det?.width, det?.height);
+                  const sz = selectedPoint.video.size || (selectedPoint.video.file as any)?.size || det?.sizeBytes || 0;
                   return (
                     <div
                       className="absolute z-30 rounded-xl bg-zinc-950/95 border border-zinc-700 shadow-2xl p-2.5 text-zinc-100 space-y-2 backdrop-blur-md"
@@ -4434,8 +4535,16 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                           <div className="text-xs font-semibold text-white truncate">
                             {selectedPoint.video.name}
                           </div>
-                          <div className="text-[10px] font-mono text-zinc-400">
-                            {selectedPoint.locationLabel}
+                          <div className="text-[10px] font-mono text-zinc-400 flex flex-wrap items-center gap-1.5 mt-0.5">
+                            <span className={selectedPoint.isCalculated ? "text-amber-400" : "text-emerald-400"}>
+                              {selectedPoint.isCalculated ? "Calc GPS" : "Real GPS"}
+                            </span>
+                            {selectedPoint.timestampMs > 0 && (
+                              <>
+                                <span>·</span>
+                                <span>{new Date(selectedPoint.timestampMs).toLocaleDateString()}</span>
+                              </>
+                            )}
                           </div>
                         </div>
                         <button
@@ -4449,11 +4558,41 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                       {thumbUrl && (
                         <div
                           onClick={() => handleOpenPopup(selectedPoint, 0)}
-                          className="w-full h-24 rounded-lg overflow-hidden bg-zinc-900 border border-zinc-800 cursor-pointer"
+                          className="relative w-full h-24 rounded-lg overflow-hidden bg-zinc-900 border border-zinc-800 cursor-pointer"
                         >
-                          <img src={thumbUrl} alt={selectedPoint.video.name} className="w-full h-full object-cover" />
+                          <img src={thumbUrl} alt={selectedPoint.video.name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                          {!selectedPoint.isPhotoItem && selectedPoint.video.duration > 0 && (
+                            <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/80 text-[9.5px] font-mono text-sky-200">
+                              {formatDuration(selectedPoint.video.duration)}
+                            </span>
+                          )}
+                          {res && (
+                            <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/80 text-[9.5px] font-mono text-cyan-200 flex items-center gap-1">
+                              <Monitor className="w-2.5 h-2.5" />
+                              {res.short}
+                            </span>
+                          )}
                         </div>
                       )}
+                      <div className="rounded-lg bg-zinc-900/70 border border-zinc-800/80 px-2 py-1.5 space-y-0.5 text-[10.5px]">
+                        <div className="text-zinc-200 truncate">{selectedPoint.locationLabel}</div>
+                        <div className="flex flex-wrap items-center gap-x-2 font-mono text-[10px] text-zinc-400">
+                          {sz > 0 && <span>{formatInfoSize(sz)}</span>}
+                          {selectedPoint.timestampMs > 0 && (
+                            <span>
+                              {new Date(selectedPoint.timestampMs).toLocaleTimeString([], {
+                                hour: "numeric",
+                                minute: "2-digit",
+                              })}
+                            </span>
+                          )}
+                          {matchingAlbums.length > 0 && (
+                            <span className="truncate max-w-[150px] text-zinc-300">
+                              {matchingAlbums.map((a) => a.name).join(", ")}
+                            </span>
+                          )}
+                        </div>
+                      </div>
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
@@ -4467,6 +4606,15 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                           matchingAlbums={matchingAlbums}
                           onPickAlbum={(alb) => handleOpenInAlbumAction(alb, selectedPoint.video, 0)}
                         />
+                        <button
+                          type="button"
+                          onClick={() => setAdvancedInfoTarget({ point: selectedPoint, thumbUrl })}
+                          className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 text-[11px] font-medium cursor-pointer"
+                          title="Open Advanced Info Panel"
+                        >
+                          <Info className="w-3 h-3 text-cyan-400" />
+                          <span>Info</span>
+                        </button>
                       </div>
                     </div>
                   );
@@ -4511,18 +4659,23 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             onActivePulseScreenPos={(pos) => {
               pulseScreenPosRef.current = pos;
             }}
+            onMapMoveOrZoomOut={handleMapMoveOrZoomOut}
             renderSelectedPopup={({ x, y, width, height }) => {
               if (!selectedCluster || !selectedPoint) return null;
-              const cardW = 300;
-              const cardH = 290;
+              const cardW = 324;
+              const cardH = 330;
               const left = Math.max(12, Math.min(width - cardW - 12, x - cardW / 2));
               const showAbove = y > cardH + 24;
               const top = showAbove
                 ? Math.max(12, y - 22)
                 : Math.min(height - 12, y + 22);
-              const thumbUrl = thumbnailCache.get(selectedPoint.video.id);
+              const thumbUrl = getCachedMapThumbUrl(selectedPoint.video) || thumbnailCache.get(selectedPoint.video.id) || null;
               const gmUrl = getGoogleMapsSearchUrl(selectedPoint.coords);
               const matchingAlbums = resolveMatchingAlbums(selectedPoint);
+              const selDet = getCachedMediaDetails(selectedPoint.video);
+              void selectedDetailsTick;
+              const selRes = formatMediaResolution(selDet?.width, selDet?.height);
+              const selSize = selectedPoint.video.size || (selectedPoint.video.file as any)?.size || selDet?.sizeBytes || 0;
 
               return (
                 <div
@@ -4610,11 +4763,23 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                       <img
                         src={thumbUrl}
                         alt={selectedPoint.video.name}
+                        referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
                       />
                       <div className="absolute inset-0 bg-black/0 group-hover/popth:bg-black/30 flex items-center justify-center transition-colors">
                         <Play className="w-6 h-6 text-white opacity-0 group-hover/popth:opacity-100" />
                       </div>
+                      {!selectedPoint.isPhotoItem && selectedPoint.video.duration > 0 && (
+                        <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/80 text-[9.5px] font-mono text-sky-200">
+                          {formatDuration(selectedPoint.video.duration)}
+                        </span>
+                      )}
+                      {selRes && (
+                        <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/80 text-[9.5px] font-mono text-cyan-200 flex items-center gap-1">
+                          <Monitor className="w-2.5 h-2.5" />
+                          {selRes.short}
+                        </span>
+                      )}
                     </div>
                   )}
 
@@ -4634,6 +4799,23 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                     )}
                     <div className="font-mono text-[10.5px] text-zinc-400 tabular-nums">
                       {formatGpsForGoogleMaps(selectedPoint.coords)}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pt-1 border-t border-zinc-800/80 font-mono text-[10px] text-zinc-400">
+                      {selSize > 0 && <span>{formatInfoSize(selSize)}</span>}
+                      {selectedPoint.timestampMs > 0 && (
+                        <span>
+                          {new Date(selectedPoint.timestampMs).toLocaleTimeString([], {
+                            hour: "numeric",
+                            minute: "2-digit",
+                          })}
+                        </span>
+                      )}
+                      {selRes && <span className="text-cyan-300">{selRes.dims}</span>}
+                      {matchingAlbums.length > 0 && (
+                        <span className="text-zinc-300 truncate max-w-[190px]">
+                          {matchingAlbums.map((a) => a.name).join(", ")}
+                        </span>
+                      )}
                     </div>
                     {selectedPoint.isCalculated && selectedPoint.calcMatch && (
                       <div className="pt-1 border-t border-zinc-800 text-[10px] text-amber-300 leading-snug">
@@ -4661,6 +4843,15 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                         handleOpenInAlbumAction(alb, selectedPoint.video, 0)
                       }
                     />
+                    <button
+                      type="button"
+                      onClick={() => setAdvancedInfoTarget({ point: selectedPoint, thumbUrl })}
+                      className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 text-[11px] font-medium cursor-pointer"
+                      title="Open Advanced Info Panel"
+                    >
+                      <Info className="w-3 h-3 text-cyan-400" />
+                      <span>Info</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() =>
@@ -4705,55 +4896,108 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             />
           )}
 
-          {/* Upgraded Mouse-Over Random Thumbnail Preview Card (works across both 2D & 3D maps!) */}
-          {!screensaverActive && hoverInfo && !selectedClusterKey && (
-            <div
-              className="absolute z-20 pointer-events-none rounded-xl overflow-hidden bg-zinc-950/94 border border-zinc-700/90 shadow-2xl backdrop-blur-md w-[232px]"
-              style={{
-                left: Math.min(Math.max(8, hoverInfo.width - 244), Math.max(8, hoverInfo.x + 16)),
-                top:
-                  hoverInfo.y > 190
-                    ? Math.max(8, hoverInfo.y - 178)
-                    : Math.min(hoverInfo.height - 176, hoverInfo.y + 18),
+          {/* Thumbnail Group Fan-Out Overlay (lines + clickable full-map images) */}
+          {!screensaverActive && fanoutState && !selectedClusterKey && (
+            <MapGroupFanoutOverlay
+              fanout={fanoutState}
+              onDismiss={() => setFanoutState(null)}
+              onPlay={(item) => {
+                const pt: PlottedMediaPoint = {
+                  ...item,
+                  folderPath: getItemFolderPath(item.video),
+                };
+                handleOpenPopup(pt, 0);
               }}
-            >
-              <div className="relative h-[126px] w-full bg-zinc-900 overflow-hidden">
-                {hoverThumbUrl ? (
-                  <img
-                    src={hoverThumbUrl}
-                    alt={activeHoverPoint?.video.name || hoverInfo.primaryLabel}
-                    className="w-full h-full object-cover transition-opacity duration-300"
-                  />
-                ) : (
-                  <div className="w-full h-full flex flex-col items-center justify-center text-zinc-500 gap-1">
-                    <MapPin className="w-5 h-5 text-emerald-500/70" />
-                    <span className="text-[10px] font-mono">Loading preview...</span>
-                  </div>
-                )}
-                {hoverInfo.itemCount > 1 && (
-                  <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/80 border border-white/15 text-[9.5px] font-mono text-white">
-                    {hoverInfo.itemCount.toLocaleString()} items
-                  </span>
-                )}
-                {activeHoverPoint && !activeHoverPoint.isPhotoItem && (
-                  <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/80 border border-white/15 text-[9.5px] font-mono text-sky-200 flex items-center gap-1">
-                    <Film className="w-2.5 h-2.5 text-sky-400" />
-                    <span>{activeHoverPoint.video.duration > 0 ? formatDuration(activeHoverPoint.video.duration) : "Video"}</span>
-                  </span>
-                )}
-              </div>
-              <div className="px-2.5 py-1.5 space-y-0.5">
-                <div className="text-[11px] font-semibold text-white truncate">
-                  {activeHoverPoint?.locationLabel || hoverInfo.primaryLabel}
-                </div>
-                <div className="text-[10px] font-mono text-zinc-400 truncate">
-                  {activeHoverPoint?.timestampMs
-                    ? `${new Date(activeHoverPoint.timestampMs).toLocaleDateString()} · ${activeHoverPoint.video.name}`
-                    : hoverInfo.primarySubLabel}
-                </div>
-              </div>
-            </div>
+              onOpenInAlbum={(alb, item) => {
+                handleOpenInAlbumAction(alb, item.video, 0);
+              }}
+              onOpenInfo={(item, thumbUrl) => {
+                const pt: PlottedMediaPoint = {
+                  ...item,
+                  folderPath: getItemFolderPath(item.video),
+                };
+                setAdvancedInfoTarget({ point: pt, thumbUrl });
+              }}
+              resolveMatchingAlbums={(item) => {
+                const pt: PlottedMediaPoint = {
+                  ...item,
+                  folderPath: getItemFolderPath(item.video),
+                };
+                return resolveMatchingAlbums(pt);
+              }}
+            />
           )}
+
+          {/* Upgraded Mouse-Over Thumbnail Preview Card (hidden while fan-out covers the map) */}
+          {!screensaverActive && hoverInfo && !selectedClusterKey && !fanoutState && (() => {
+            const hDet = activeHoverPoint ? getCachedMediaDetails(activeHoverPoint.video) : null;
+            void selectedDetailsTick;
+            const hRes = formatMediaResolution(hDet?.width, hDet?.height);
+            const hSize = activeHoverPoint
+              ? activeHoverPoint.video.size || (activeHoverPoint.video.file as any)?.size || hDet?.sizeBytes || 0
+              : 0;
+            return (
+              <div
+                className="absolute z-20 pointer-events-none rounded-xl overflow-hidden bg-zinc-950/94 border border-zinc-700/90 shadow-2xl backdrop-blur-md w-[248px]"
+                style={{
+                  left: Math.min(Math.max(8, hoverInfo.width - 260), Math.max(8, hoverInfo.x + 16)),
+                  top:
+                    hoverInfo.y > 210
+                      ? Math.max(8, hoverInfo.y - 196)
+                      : Math.min(hoverInfo.height - 196, hoverInfo.y + 18),
+                }}
+              >
+                <div className="relative h-[126px] w-full bg-zinc-900 overflow-hidden">
+                  {hoverThumbUrl ? (
+                    <img
+                      src={hoverThumbUrl}
+                      alt={activeHoverPoint?.video.name || hoverInfo.primaryLabel}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover transition-opacity duration-300"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex flex-col items-center justify-center text-zinc-500 gap-1">
+                      <MapPin className="w-5 h-5 text-emerald-500/70" />
+                      <span className="text-[10px] font-mono">Loading preview...</span>
+                    </div>
+                  )}
+                  {hoverInfo.itemCount > 1 && (
+                    <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/80 border border-white/15 text-[9.5px] font-mono text-white">
+                      {hoverInfo.itemCount.toLocaleString()} items
+                    </span>
+                  )}
+                  {activeHoverPoint && !activeHoverPoint.isPhotoItem && (
+                    <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/80 border border-white/15 text-[9.5px] font-mono text-sky-200 flex items-center gap-1">
+                      <Film className="w-2.5 h-2.5 text-sky-400" />
+                      <span>{activeHoverPoint.video.duration > 0 ? formatDuration(activeHoverPoint.video.duration) : "Video"}</span>
+                    </span>
+                  )}
+                  {hRes && (
+                    <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/80 border border-white/15 text-[9.5px] font-mono text-cyan-200 flex items-center gap-1">
+                      <Monitor className="w-2.5 h-2.5" />
+                      {hRes.short}
+                    </span>
+                  )}
+                </div>
+                <div className="px-2.5 py-1.5 space-y-0.5">
+                  <div className="text-[11px] font-semibold text-white truncate">
+                    {activeHoverPoint?.locationLabel || hoverInfo.primaryLabel}
+                  </div>
+                  <div className="text-[10px] font-mono text-zinc-400 truncate">
+                    {activeHoverPoint?.timestampMs
+                      ? `${new Date(activeHoverPoint.timestampMs).toLocaleDateString()} · ${activeHoverPoint.video.name}`
+                      : hoverInfo.primarySubLabel}
+                  </div>
+                  {hSize > 0 && (
+                    <div className="text-[9.5px] font-mono text-zinc-500">
+                      {formatInfoSize(hSize)}
+                      {pinDisplayMode === "thumbnails" ? " · Hover to expand group" : ""}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* World View Memory Map Screensaver Overlay (runs in both Full Screen and normal views!) */}
           <MapScreensaverOverlay
@@ -5219,6 +5463,35 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           }}
           defaultMode="mirror"
           allowMirrorOnly={true}
+        />
+      )}
+      {advancedInfoTarget && (
+        <AdvancedInfoPanel
+          video={advancedInfoTarget.point.video}
+          mode="modal"
+          thumbUrl={advancedInfoTarget.thumbUrl}
+          realGpsOverride={!advancedInfoTarget.point.isCalculated ? advancedInfoTarget.point.coords : null}
+          locationLabelOverride={advancedInfoTarget.point.locationLabel}
+          calculatedGpsOverride={advancedInfoTarget.point.isCalculated ? advancedInfoTarget.point.calcMatch || null : null}
+          calcGpsSettings={calculatedGpsSettings}
+          matchingAlbums={resolveMatchingAlbums(advancedInfoTarget.point)}
+          onClose={() => setAdvancedInfoTarget(null)}
+          onPlayMedia={() => {
+            const pt = advancedInfoTarget.point;
+            setAdvancedInfoTarget(null);
+            handleOpenPopup(pt, 0);
+          }}
+          onOpenInAlbum={(alb) => {
+            const pt = advancedInfoTarget.point;
+            setAdvancedInfoTarget(null);
+            handleOpenInAlbumAction(alb, pt.video, 0);
+          }}
+          onOpenOnMap={(_, coords) => {
+            setAdvancedInfoTarget(null);
+            if (coords) {
+              setCameraTarget({ coords, zoom: 12, reqId: Date.now() });
+            }
+          }}
         />
       )}
     </div>
