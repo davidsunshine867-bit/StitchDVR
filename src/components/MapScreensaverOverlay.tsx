@@ -1647,155 +1647,157 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
           </div>
         </div>
 
-        {/* Interactive Discovery Buttons directly on the presented photo/video */}
-        <div
-          className={`absolute top-3 left-3 right-3 flex flex-wrap items-start justify-between gap-2 transition-opacity duration-300 ${
-            showCardButtons ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
-          }`}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {/* Left side: Explore status / Return to Show OR subtle paused indicator */}
-          <div className="flex items-center gap-1.5">
-            {exploreStatus?.active ? (
-              <button
-                type="button"
-                onClick={exitExploreMemory}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600/90 hover:bg-amber-500 text-white text-xs font-semibold shadow-lg backdrop-blur-md cursor-pointer transition-colors"
-                title="Return to main Memory Show right where you left off"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Return to Show</span>
-              </button>
-            ) : (
-              allowHoverPause &&
-              hoverPaused &&
-              !paused && (
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-950/75 border border-white/15 text-[11px] font-mono text-zinc-200 backdrop-blur-md">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                  <span>Paused</span>
-                </div>
-              )
-            )}
-          </div>
-
-          {/* Right side: Main discovery action bar */}
-          <div className="flex flex-wrap items-center justify-end gap-1.5 p-1 rounded-xl bg-zinc-950/78 border border-white/15 backdrop-blur-md shadow-2xl">
-            <button
-              type="button"
-              onClick={() => startExploreMemory(currentPoint)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-sky-600 hover:from-emerald-500 hover:to-sky-500 text-white text-xs font-semibold shadow cursor-pointer transition-colors"
-              title="Zoom into this city and watch a 30 to 90 second story of surrounding memories"
-            >
-              <Compass className="w-3.5 h-3.5" />
-              <span>Explore Memory</span>
-            </button>
-
-            {onOpenInAlbum && matchingAlbums.length > 0 && (
-              <div className="relative" ref={albumDropdownRef}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (matchingAlbums.length === 1) {
-                      onOpenInAlbum(matchingAlbums[0], currentPoint);
-                    } else {
-                      setAlbumMenuOpen((o) => !o);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800/95 hover:bg-zinc-700 text-zinc-100 text-xs font-medium cursor-pointer transition-colors"
-                  title={
-                    matchingAlbums.length === 1
-                      ? `Open in ${matchingAlbums[0].name}`
-                      : "Choose an album to open this memory in"
-                  }
-                >
-                  <FolderOpen className="w-3.5 h-3.5 text-amber-300" />
-                  <span>Album</span>
-                  {matchingAlbums.length > 1 && <ChevronDown className="w-3 h-3 opacity-80" />}
-                </button>
-                {albumMenuOpen && matchingAlbums.length > 1 && (
-                  <div className="absolute right-0 mt-1.5 min-w-[210px] max-h-[220px] overflow-y-auto rounded-xl bg-zinc-950/95 border border-zinc-700 shadow-2xl p-1 z-50">
-                    {matchingAlbums.map((alb) => (
-                      <button
-                        key={alb.id}
-                        type="button"
-                        onClick={() => {
-                          setAlbumMenuOpen(false);
-                          onOpenInAlbum(alb, currentPoint);
-                        }}
-                        className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-zinc-800 text-xs text-zinc-100 truncate cursor-pointer"
-                      >
-                        {alb.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {onOpenInList && (
-              <button
-                type="button"
-                onClick={() => onOpenInList(currentPoint)}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800/95 hover:bg-zinc-700 text-zinc-100 text-xs font-medium cursor-pointer transition-colors"
-                title="Open in List View"
-              >
-                <ListIcon className="w-3.5 h-3.5 text-sky-300" />
-                <span className="hidden sm:inline">List</span>
-              </button>
-            )}
-
-            {onPlayFull && (
-              <button
-                type="button"
-                onClick={() => onPlayFull(currentPoint)}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800/95 hover:bg-zinc-700 text-zinc-100 text-xs font-medium cursor-pointer transition-colors"
-                title={currentPoint.isPhotoItem ? "Open full photo viewer" : "Play full video"}
-              >
-                <Play className="w-3.5 h-3.5 text-emerald-300" />
-                <span className="hidden sm:inline">Play</span>
-              </button>
-            )}
-
-            {onInfo && (
-              <button
-                type="button"
-                onClick={() => onInfo(currentPoint)}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800/95 hover:bg-zinc-700 text-zinc-100 text-xs font-medium cursor-pointer transition-colors"
-                title="View detailed file & GPS info"
-              >
-                <Info className="w-3.5 h-3.5 text-zinc-300" />
-                <span className="hidden sm:inline">Info</span>
-              </button>
-            )}
-          </div>
-        </div>
-
         {/* Elegant bottom caption gradient */}
-        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/88 via-black/48 to-transparent px-5 pt-12 pb-3.5 pointer-events-none">
-          <div className="flex items-end justify-between gap-4">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 text-white drop-shadow">
-                {currentPoint.geo.isOcean ? (
-                  <Waves className="w-4 h-4 text-cyan-300 shrink-0" />
-                ) : (
-                  <MapPin className="w-4 h-4 text-emerald-400 shrink-0" />
-                )}
-                <span className="text-base sm:text-lg font-semibold tracking-tight truncate">
-                  {currentPoint.locationLabel || "Memory Location"}
-                </span>
-              </div>
-              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-zinc-200/85 font-mono">
-                {dateText && <span>{dateText}</span>}
-                {dateText && <span aria-hidden="true">·</span>}
-                <span className="truncate max-w-[46vw] opacity-80">{currentPoint.video.name}</span>
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
+        <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/88 via-black/48 to-transparent pointer-events-none" />
+
+        {/* Caption (bottom left) and discovery buttons (bottom right), clear of the full screen control bar at the top.
+            On narrow pictures wrap-reverse puts the buttons on their own line above the caption. */}
+        <div className="absolute inset-x-0 bottom-0 pl-5 pr-3 pb-3 flex flex-wrap-reverse items-start justify-between gap-x-4 gap-y-2 pointer-events-none">
+          <div className="min-w-0 flex-[1_1_220px]">
+            <div className="flex items-center gap-2 text-white drop-shadow">
+              {currentPoint.geo.isOcean ? (
+                <Waves className="w-4 h-4 text-cyan-300 shrink-0" />
+              ) : (
+                <MapPin className="w-4 h-4 text-emerald-400 shrink-0" />
+              )}
+              <span className="text-base sm:text-lg font-semibold tracking-tight truncate">
+                {currentPoint.locationLabel || "Memory Location"}
+              </span>
               {!currentPoint.isPhotoItem && (
-                <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/60 border border-white/15 text-[10.5px] font-mono text-sky-200">
+                <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/60 border border-white/15 text-[10.5px] font-mono text-sky-200 shrink-0">
                   <Film className="w-3 h-3 text-sky-400" />
                   <span>Video</span>
                 </div>
+              )}
+            </div>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-zinc-200/85 font-mono">
+              {dateText && <span>{dateText}</span>}
+              {dateText && <span aria-hidden="true">·</span>}
+              <span className="truncate max-w-full opacity-80">{currentPoint.video.name}</span>
+            </div>
+          </div>
+
+          <div
+            className={`ml-auto max-w-full flex flex-wrap items-center justify-end gap-2 transition-opacity duration-300 ${
+              showCardButtons ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
+            }`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Explore status / Return to Show OR subtle paused indicator */}
+            <div className="flex items-center gap-1.5">
+              {exploreStatus?.active ? (
+                <button
+                  type="button"
+                  onClick={exitExploreMemory}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600/90 hover:bg-amber-500 text-white text-xs font-semibold shadow-lg backdrop-blur-md cursor-pointer transition-colors"
+                  title="Return to main Memory Show right where you left off"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Return to Show</span>
+                </button>
+              ) : (
+                allowHoverPause &&
+                hoverPaused &&
+                !paused && (
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-950/75 border border-white/15 text-[11px] font-mono text-zinc-200 backdrop-blur-md">
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                    <span>Paused</span>
+                  </div>
+                )
+              )}
+            </div>
+
+            {/* Main discovery action bar */}
+            <div className="flex flex-wrap items-center justify-end gap-1.5 p-1 rounded-xl bg-zinc-950/78 border border-white/15 backdrop-blur-md shadow-2xl">
+              <button
+                type="button"
+                onClick={() => startExploreMemory(currentPoint)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-sky-600 hover:from-emerald-500 hover:to-sky-500 text-white text-xs font-semibold shadow cursor-pointer transition-colors"
+                title="Zoom into this city and watch a 30 to 90 second story of surrounding memories"
+              >
+                <Compass className="w-3.5 h-3.5" />
+                <span>Explore Memory</span>
+              </button>
+
+              {onOpenInAlbum && matchingAlbums.length > 0 && (
+                <div className="relative" ref={albumDropdownRef}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (matchingAlbums.length === 1) {
+                        onOpenInAlbum(matchingAlbums[0], currentPoint);
+                      } else {
+                        setAlbumMenuOpen((o) => !o);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800/95 hover:bg-zinc-700 text-zinc-100 text-xs font-medium cursor-pointer transition-colors"
+                    title={
+                      matchingAlbums.length === 1
+                        ? `Open in ${matchingAlbums[0].name}`
+                        : "Choose an album to open this memory in"
+                    }
+                  >
+                    <FolderOpen className="w-3.5 h-3.5 text-amber-300" />
+                    <span>Album</span>
+                    {matchingAlbums.length > 1 && <ChevronDown className="w-3 h-3 opacity-80" />}
+                  </button>
+                  {albumMenuOpen && matchingAlbums.length > 1 && (
+                    <div
+                      className="absolute right-0 bottom-full mb-1.5 min-w-[210px] overflow-y-auto rounded-xl bg-zinc-950/95 border border-zinc-700 shadow-2xl p-1 z-50"
+                      style={{ maxHeight: `${Math.max(90, Math.min(220, frameH - 180))}px` }}
+                    >
+                      {matchingAlbums.map((alb) => (
+                        <button
+                          key={alb.id}
+                          type="button"
+                          onClick={() => {
+                            setAlbumMenuOpen(false);
+                            onOpenInAlbum(alb, currentPoint);
+                          }}
+                          className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-zinc-800 text-xs text-zinc-100 truncate cursor-pointer"
+                        >
+                          {alb.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {onOpenInList && (
+                <button
+                  type="button"
+                  onClick={() => onOpenInList(currentPoint)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800/95 hover:bg-zinc-700 text-zinc-100 text-xs font-medium cursor-pointer transition-colors"
+                  title="Open in List View"
+                >
+                  <ListIcon className="w-3.5 h-3.5 text-sky-300" />
+                  <span className="hidden sm:inline">List</span>
+                </button>
+              )}
+
+              {onPlayFull && (
+                <button
+                  type="button"
+                  onClick={() => onPlayFull(currentPoint)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800/95 hover:bg-zinc-700 text-zinc-100 text-xs font-medium cursor-pointer transition-colors"
+                  title={currentPoint.isPhotoItem ? "Open full photo viewer" : "Play full video"}
+                >
+                  <Play className="w-3.5 h-3.5 text-emerald-300" />
+                  <span className="hidden sm:inline">Play</span>
+                </button>
+              )}
+
+              {onInfo && (
+                <button
+                  type="button"
+                  onClick={() => onInfo(currentPoint)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800/95 hover:bg-zinc-700 text-zinc-100 text-xs font-medium cursor-pointer transition-colors"
+                  title="View detailed file & GPS info"
+                >
+                  <Info className="w-3.5 h-3.5 text-zinc-300" />
+                  <span className="hidden sm:inline">Info</span>
+                </button>
               )}
             </div>
           </div>
