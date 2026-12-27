@@ -1,5 +1,6 @@
 import { VideoFile } from "../types";
 import {
+  applyMediaCorsForUrl,
   createPlayableMediaUrl,
   filmstripCache,
   isBackgroundProcessingPaused,
@@ -28,6 +29,10 @@ function drainQueue(): void {
     const job = queue.shift();
     if (job) job();
   }
+}
+
+export function clearMapThumbFailedIds(): void {
+  failedIds.clear();
 }
 
 export function getCachedMapThumbUrl(video: VideoFile | null | undefined): string | null {
@@ -74,35 +79,55 @@ function drawImageToThumbDataUrl(
   }
 }
 
+function loadPhotoElement(url: string, withCors: boolean, timeoutMs: number): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.decoding = "async";
+    if (withCors) {
+      applyMediaCorsForUrl(img, url);
+    }
+    let settled = false;
+    const finish = (result: HTMLImageElement | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = window.setTimeout(() => finish(null), timeoutMs);
+    img.onload = () => finish(img);
+    img.onerror = () => finish(null);
+    img.src = url;
+  });
+}
+
 async function generateThumbFromPhoto(video: VideoFile): Promise<string | null> {
   if (!video.file) return null;
   const url = createPlayableMediaUrl(video.file);
   if (!url) return null;
-  const isBlob = url.startsWith("blob:");
+  const isBlob = url.startsWith("blob:") || url.startsWith("data:");
+  let keepUrl = false;
   try {
-    const img = new Image();
-    img.decoding = "async";
-    const ok = await new Promise<boolean>((resolve) => {
-      const timer = window.setTimeout(() => resolve(false), 6000);
-      img.onload = () => {
-        window.clearTimeout(timer);
-        resolve(true);
-      };
-      img.onerror = () => {
-        window.clearTimeout(timer);
-        resolve(false);
-      };
-      img.src = url;
-    });
-    if (!ok) return null;
+    // First attempt with proper CORS so canvas.toDataURL() can export without tainting
+    let img = await loadPhotoElement(url, true, 6000);
+    // Some desktop asset protocols reject CORS headers — retry without crossOrigin if needed
+    if (!img && !isBlob) {
+      img = await loadPhotoElement(url, false, 6000);
+    }
+    if (!img) return null;
     const dataUrl = drawImageToThumbDataUrl(img, img.naturalWidth, img.naturalHeight);
     if (dataUrl) {
       setThumbnailCacheEntry(video.id, dataUrl);
       return dataUrl;
     }
+    // If canvas export is blocked by tainting, return the stable playable URL for non-blob sources
+    if (!isBlob) {
+      keepUrl = true;
+      setThumbnailCacheEntry(video.id, url);
+      return url;
+    }
     return null;
   } finally {
-    if (isBlob) revokePlayableMediaUrl(url);
+    if (isBlob && !keepUrl) revokePlayableMediaUrl(url);
   }
 }
 
@@ -110,11 +135,12 @@ async function generateThumbFromVideo(video: VideoFile): Promise<string | null> 
   if (!video.file) return null;
   const url = createPlayableMediaUrl(video.file);
   if (!url) return null;
-  const isBlob = url.startsWith("blob:");
+  const isBlob = url.startsWith("blob:") || url.startsWith("data:");
   const vid = document.createElement("video");
   vid.muted = true;
   vid.playsInline = true;
   vid.preload = "metadata";
+  applyMediaCorsForUrl(vid, url);
 
   try {
     const loadedMeta = await new Promise<boolean>((resolve) => {
@@ -191,7 +217,10 @@ export function requestMapThumbUrl(
   if (!video) return Promise.resolve(null);
   const existing = getCachedMapThumbUrl(video);
   if (existing) return Promise.resolve(existing);
-  if (!video.file || failedIds.has(video.id)) return Promise.resolve(null);
+  if (!video.file) return Promise.resolve(null);
+  if (failedIds.has(video.id) && !options?.allowWhileBackgroundPaused) {
+    return Promise.resolve(null);
+  }
   if (
     !options?.allowWhileBackgroundPaused &&
     (isBackgroundProcessingPaused() || isQueuesPausedForUiOrPlayback())
@@ -209,6 +238,7 @@ export function requestMapThumbUrl(
       task
         .then((res) => {
           if (!res) failedIds.add(video.id);
+          else failedIds.delete(video.id);
           resolve(res);
         })
         .catch(() => {
@@ -226,7 +256,7 @@ export function requestMapThumbUrl(
       run();
     } else {
       // Cap queue length so fast panning never builds an unbounded backlog
-      if (queue.length >= 24) {
+      if (queue.length >= 28) {
         queue.shift();
       }
       queue.push(run);
@@ -253,10 +283,23 @@ export function getDecodedMapImage(
 
   const img = new Image();
   img.decoding = "async";
+  applyMediaCorsForUrl(img, url);
+  let retriedPlain = false;
   img.onload = () => {
     onReady?.();
   };
   img.onerror = () => {
+    // If CORS load fails on a custom desktop asset protocol, retry once without crossorigin
+    if (!retriedPlain && !/^(blob|data):/i.test(url)) {
+      retriedPlain = true;
+      try {
+        img.removeAttribute("crossorigin");
+      } catch {
+        // ignore
+      }
+      img.src = url;
+      return;
+    }
     imageCache.delete(url);
   };
   img.src = url;
@@ -269,6 +312,58 @@ export function getDecodedMapImage(
     }
   }
   return img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+/**
+ * Gently pre-warm a bounded set of map cluster thumbnails (default 25 max)
+ * for instant World View rendering. Never throws; respects deadline & cancel signal.
+ */
+export async function prewarmMapClusterThumbnails(
+  videos: VideoFile[],
+  maxCount: number = 25,
+  deadlineMs?: number,
+  shouldCancel?: () => boolean,
+): Promise<number> {
+  if (!videos || videos.length === 0 || maxCount <= 0) return 0;
+  const limit = Math.min(maxCount, 25, videos.length);
+  let readyCount = 0;
+
+  for (let i = 0; i < limit; i++) {
+    if (shouldCancel?.()) break;
+    if (deadlineMs && Date.now() >= deadlineMs) break;
+    const v = videos[i];
+    if (!v) continue;
+
+    // Fast path: already cached in memory / hydrated from persisted album records
+    const cached = getCachedMapThumbUrl(v);
+    if (cached) {
+      getDecodedMapImage(cached);
+      readyCount++;
+      continue;
+    }
+
+    // Only attempt direct generation when a File object is available
+    if (!v.file) continue;
+    try {
+      const remaining = deadlineMs ? deadlineMs - Date.now() : 4000;
+      if (remaining < 180) break;
+      const url = await Promise.race<string | null>([
+        requestMapThumbUrl(v, { allowWhileBackgroundPaused: true }),
+        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), Math.min(remaining, 2200))),
+      ]);
+      if (url) {
+        getDecodedMapImage(url);
+        readyCount++;
+      }
+    } catch {
+      // ignore individual thumb failure
+    }
+
+    // Tiny cooperative yield so startup / video playback stays smooth
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 18));
+  }
+
+  return readyCount;
 }
 
 export function pickRandomIndex(length: number, excludeIndex: number = -1): number {

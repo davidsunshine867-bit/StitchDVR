@@ -1471,7 +1471,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     // 11. Draw pins OR framed thumbnail cards
     let foundSelectedPos: { x: number; y: number } | null = null;
     const placedThumbBoxes: Box2D[] = [];
-    const maxThumbCards = 65;
+    const maxThumbCards = cam.zoom < 4.5 ? 25 : 48;
     let drawnThumbCount = 0;
 
     // In thumbnails mode draw high-count/selected items last so they render on top cleanly

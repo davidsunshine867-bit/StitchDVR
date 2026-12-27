@@ -3,7 +3,19 @@ import UnifiedPlayer from "./components/UnifiedPlayer";
 import CalendarSidebar from "./components/CalendarSidebar";
 import DetailedListView from "./components/DetailedListView";
 import ThumbnailGridView from "./components/ThumbnailGridView";
-import WorldMapView, { notifyMapAlbumFilesAdded } from "./components/WorldMapView";
+import WorldMapView, { notifyMapAlbumFilesAdded, prewarmMapSessionCache } from "./components/WorldMapView";
+import {
+  BootStageItem,
+  SafeModePromptModal,
+  StartupSplashOverlay,
+} from "./components/StartupSplashOverlay";
+import {
+  clearCrashStateAndResumeNormal,
+  exportSafeModeConfigTxt,
+  inspectAndRecordBootStart,
+  markBootHealthy,
+  startBootLockupWatchdog,
+} from "./bootSafety";
 import { RemixStudioView } from "./components/RemixStudioView";
 import AlbumManager from "./components/AlbumManager";
 import { DriveAuthBar } from "./components/DriveAuthBar";
@@ -138,8 +150,9 @@ import {
   collectMatchedAlbumEntriesForVideo,
   clearAllBackgroundMediaQueuesAndCaches,
   getMobileFiles,
+  setThumbnailCacheEntry,
 } from "./utils";
-import type { AlbumScrubSample } from "./albumThumbStore";
+import { loadAllAlbumThumbRecords, type AlbumScrubSample } from "./albumThumbStore";
 
 const getMediaDurationMs = (v?: VideoFile | null, photoDurationSec: number = 1): number => {
   if (!v) return 1000;
@@ -369,8 +382,27 @@ export default function App() {
     const raw = new URLSearchParams(window.location.search).get("standaloneMedia");
     return raw && raw.trim() ? raw.trim() : null;
   }, []);
+  const [bootInspection] = useState(() => inspectAndRecordBootStart());
+  const [bootMode, setBootMode] = useState<"prompt" | "normal" | "safe" | "no-map">(() =>
+    bootInspection.shouldPromptSafeMode ? "prompt" : "normal",
+  );
+  const [bootMapDisabled, setBootMapDisabled] = useState(false);
+  const [splashVisible, setSplashVisible] = useState(() => !bootInspection.shouldPromptSafeMode && !standaloneMediaPath);
+  const [splashFadingOut, setSplashFadingOut] = useState(false);
+  const [bootProgressPct, setBootProgressPct] = useState(6);
+  const [bootStages, setBootStages] = useState<BootStageItem[]>([
+    { id: "album", label: "Loading Album", status: "pending" },
+    { id: "config", label: "Player Configuration", status: "pending" },
+    { id: "map", label: "Map", status: "pending" },
+  ]);
+  const [bootRunSeq, setBootRunSeq] = useState(0);
+  const bootBgCancelRef = useRef(false);
+  const bootStartedRef = useRef(false);
+  const isSafeModeActive = bootMode === "safe";
+
   const isRestoringLastStateRef = useRef<boolean>(
-    !standaloneMediaPath &&
+    !bootInspection.shouldPromptSafeMode &&
+      !standaloneMediaPath &&
       Boolean(startupLastState.cfg.reloadLastAlbum && startupLastState.snap?.albumId)
   );
   const isOpeningAlbumRef = useRef<boolean>(false);
@@ -770,6 +802,9 @@ export default function App() {
 
   type AppViewMode = "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions" | "map" | "remix";
   const [viewMode, setViewModeRaw] = useState<AppViewMode>(() => {
+    if (bootInspection.shouldPromptSafeMode) {
+      return "albums";
+    }
     if (startupLastState.cfg.restoreFullWorkspaceState && startupLastState.snap?.viewMode) {
       const savedMode = startupLastState.snap.viewMode;
       // Only launch straight into player view if reloadLastAlbum is active with a saved album
@@ -7820,7 +7855,207 @@ export default function App() {
   }, [persistCurrentLastStateNow]);
 
   const didAttemptStartupRestoreRef = useRef(false);
+  // Boot orchestration: 3s max visible loading screen, up to 10s silent low-priority background warm,
+  // lock-up watchdog, and healthy-boot marking.
   useEffect(() => {
+    const stopWatchdog = startBootLockupWatchdog();
+    const handleCleanUnload = () => {
+      bootBgCancelRef.current = true;
+      markBootHealthy();
+    };
+    window.addEventListener("beforeunload", handleCleanUnload);
+    window.addEventListener("pagehide", handleCleanUnload);
+    return () => {
+      stopWatchdog();
+      window.removeEventListener("beforeunload", handleCleanUnload);
+      window.removeEventListener("pagehide", handleCleanUnload);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (bootMode === "prompt" || bootMode === "safe") {
+      return;
+    }
+    if (standaloneMediaPath) {
+      setSplashVisible(false);
+      markBootHealthy();
+      return;
+    }
+    if (bootStartedRef.current) return;
+    bootStartedRef.current = true;
+    bootBgCancelRef.current = false;
+
+    const SPLASH_MAX_MS = 3000;
+    const BG_MAX_MS = 10000;
+    const startedAt = Date.now();
+    const bgDeadlineMs = startedAt + BG_MAX_MS;
+    const skipMap = bootMode === "no-map" || bootMapDisabled;
+
+    let splashDismissed = false;
+    const updateStage = (
+      id: BootStageItem["id"],
+      status: BootStageItem["status"],
+      detail?: string,
+    ) => {
+      setBootStages((prev) =>
+        prev.map((s) => (s.id === id ? { ...s, status, detail } : s)),
+      );
+    };
+
+    const dismissSplash = (fromTimeout: boolean) => {
+      if (splashDismissed) return;
+      splashDismissed = true;
+      setBootProgressPct(100);
+      if (fromTimeout) {
+        setBootStages((prev) =>
+          prev.map((s) =>
+            s.status === "loading" || s.status === "pending"
+              ? { ...s, status: "background", detail: "Background" }
+              : s,
+          ),
+        );
+      }
+      setSplashFadingOut(true);
+      window.setTimeout(() => {
+        setSplashVisible(false);
+        setSplashFadingOut(false);
+      }, 360);
+    };
+
+    // Hard 3-second maximum for the visible loading screen
+    const splashTimer = window.setTimeout(() => {
+      dismissSplash(true);
+    }, SPLASH_MAX_MS);
+
+    // Hard 10-second maximum for silent low-priority background warming
+    const bgSafetyTimer = window.setTimeout(() => {
+      if (!bootBgCancelRef.current) {
+        bootBgCancelRef.current = true;
+        console.warn("[StitchDVR Boot] Background cache warm reached 10s limit and was stopped cleanly.");
+      }
+    }, BG_MAX_MS);
+
+    // Mark boot healthy shortly after startup settles without locking up
+    const healthyTimer = window.setTimeout(() => {
+      markBootHealthy();
+    }, 4500);
+
+    const runWarmup = async () => {
+      try {
+        // Stage 1: Load already-cached album records & persisted thumbnails (NEVER generate new ones)
+        updateStage("album", "loading", "Loading cache...");
+        setBootProgressPct(18);
+        const albumIds = albums.map((a) => a.id);
+        let hydratedThumbs = 0;
+        if (albumIds.length > 0) {
+          const recs = await Promise.race([
+            loadAllAlbumThumbRecords(albumIds),
+            new Promise<Record<string, never>>((resolve) =>
+              window.setTimeout(() => resolve({}), Math.max(400, bgDeadlineMs - Date.now())),
+            ),
+          ]);
+          for (const rec of Object.values(recs) as Array<{ videoThumbs?: Record<string, string> }>) {
+            const thumbs = rec?.videoThumbs;
+            if (!thumbs) continue;
+            for (const [vidId, dataUrl] of Object.entries(thumbs)) {
+              if (bootBgCancelRef.current) break;
+              if (dataUrl && !thumbnailCache.has(vidId)) {
+                setThumbnailCacheEntry(vidId, dataUrl);
+                hydratedThumbs++;
+              }
+            }
+          }
+        }
+        updateStage(
+          "album",
+          "done",
+          albumIds.length === 0
+            ? "Ready"
+            : hydratedThumbs > 0
+              ? `${hydratedThumbs.toLocaleString()} cached`
+              : `${albumIds.length} album${albumIds.length === 1 ? "" : "s"}`,
+        );
+        setBootProgressPct(48);
+
+        // Stage 2: Player Configuration & resume snapshot check
+        updateStage("config", "loading", "Restoring...");
+        await new Promise<void>((r) => window.setTimeout(r, 40));
+        const resumeLabel =
+          startupLastState.cfg.restoreFullWorkspaceState && startupLastState.snap?.viewMode
+            ? `Resume ${startupLastState.snap.viewMode}`
+            : "Ready";
+        updateStage("config", "done", resumeLabel);
+        setBootProgressPct(66);
+
+        // Stage 3: Map cache pre-warm & 6–25 World View preview thumbnails
+        if (skipMap) {
+          updateStage("map", "skipped", "Disabled");
+          setBootProgressPct(100);
+          window.clearTimeout(splashTimer);
+          dismissSplash(false);
+          return;
+        }
+
+        updateStage("map", "loading", "Warming index...");
+        setBootProgressPct(76);
+        const mapResult = await prewarmMapSessionCache(
+          albums,
+          albumVideosCacheRef.current,
+          calculatedGpsSettings,
+          {
+            deadlineMs: bgDeadlineMs,
+            maxThumbnails: 25,
+            shouldCancel: () => bootBgCancelRef.current,
+            onStatus: (label, frac) => {
+              if (!splashDismissed) {
+                updateStage("map", "loading", label.length > 22 ? "Warming..." : label);
+                setBootProgressPct(66 + Math.round(frac * 32));
+              }
+            },
+          },
+        );
+
+        if (mapResult.timedOut) {
+          console.warn("[StitchDVR Boot] Map pre-warm hit 10s background budget and stopped cleanly.");
+          updateStage("map", "done", "Timed out");
+        } else if (mapResult.cancelled) {
+          updateStage("map", "skipped", "Stopped");
+        } else {
+          updateStage(
+            "map",
+            "done",
+            mapResult.thumbsWarmed > 0
+              ? `${mapResult.thumbsWarmed} thumbs`
+              : mapResult.pointCount > 0
+                ? `${mapResult.pointCount.toLocaleString()} pins`
+                : "Ready",
+          );
+        }
+
+        window.clearTimeout(splashTimer);
+        if (!splashDismissed) {
+          dismissSplash(false);
+        }
+      } catch (err) {
+        console.warn("[StitchDVR Boot] Startup warm encountered an error:", err);
+        window.clearTimeout(splashTimer);
+        dismissSplash(false);
+      } finally {
+        window.clearTimeout(bgSafetyTimer);
+      }
+    };
+
+    void runWarmup();
+
+    return () => {
+      window.clearTimeout(splashTimer);
+      window.clearTimeout(bgSafetyTimer);
+      window.clearTimeout(healthyTimer);
+    };
+  }, [bootMode, bootRunSeq, bootMapDisabled, standaloneMediaPath]);
+
+  useEffect(() => {
+    if (bootMode === "prompt" || bootMode === "safe") return;
     if (didAttemptStartupRestoreRef.current) return;
     didAttemptStartupRestoreRef.current = true;
 
@@ -7845,6 +8080,12 @@ export default function App() {
     }
 
     if (!cfg.reloadLastAlbum || !snap.albumId) {
+      if (cfg.restoreFullWorkspaceState && snap.viewMode) {
+        const nextMode = bootMode === "no-map" && snap.viewMode === "map" ? "albums" : snap.viewMode;
+        if (nextMode !== "player") {
+          setViewMode(nextMode);
+        }
+      }
       isRestoringLastStateRef.current = false;
       return;
     }
@@ -7948,7 +8189,8 @@ export default function App() {
         }
 
         if (cfg.restoreFullWorkspaceState) {
-          setViewMode(snap.viewMode || "player");
+          const desiredMode = snap.viewMode || "player";
+          setViewMode(bootMode === "no-map" && desiredMode === "map" ? "albums" : desiredMode);
           setIsFlagsOpen(Boolean(snap.isFlagsOpen));
           setIsSessionsOpen(Boolean(snap.isSessionsOpen));
           setIsBookmarksOpen(Boolean(snap.isBookmarksOpen));
@@ -7969,7 +8211,7 @@ export default function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, []);
+  }, [bootMode]);
 
   const handleSelectNonStitchedMedia = useCallback(
     (v: VideoFile, offsetSec?: number) => {
@@ -10048,6 +10290,58 @@ export default function App() {
     <div
       className="flex flex-col h-screen bg-zinc-950 overflow-hidden font-sans text-zinc-50 relative"
     >
+      {isSafeModeActive && (
+        <div className="bg-amber-950/90 border-b border-amber-500/40 text-amber-100 px-4 py-2 text-xs flex flex-wrap items-center justify-between gap-2 shrink-0 z-50">
+          <div className="font-medium">
+            Safe Mode active — auto-loading and map startup are disabled so you can recover safely.
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  exportSafeModeConfigTxt(albums, appDisplayVersion);
+                  showAppToast("Config exported successfully", "success");
+                } catch {
+                  showAppToast("Failed to export config", "error");
+                }
+              }}
+              className="px-2.5 py-1 rounded-md bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-100 text-[11px] font-semibold cursor-pointer transition-colors"
+            >
+              Export Config
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("albums")}
+              className="px-2.5 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-100 text-[11px] font-medium cursor-pointer transition-colors"
+            >
+              Manage Albums
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                clearCrashStateAndResumeNormal();
+                setBootMapDisabled(false);
+                bootStartedRef.current = false;
+                didAttemptStartupRestoreRef.current = false;
+                setBootStages([
+                  { id: "album", label: "Loading Album", status: "pending" },
+                  { id: "config", label: "Player Configuration", status: "pending" },
+                  { id: "map", label: "Map", status: "pending" },
+                ]);
+                setBootProgressPct(6);
+                setSplashVisible(true);
+                setSplashFadingOut(false);
+                setBootMode("normal");
+                setBootRunSeq((n) => n + 1);
+              }}
+              className="px-2.5 py-1 rounded-md bg-emerald-600/80 hover:bg-emerald-500 text-white text-[11px] font-semibold cursor-pointer transition-colors"
+            >
+              Exit Safe Mode
+            </button>
+          </div>
+        </div>
+      )}
       {gmpQuotaExceeded && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm shrink-0">
           <span>
@@ -12548,6 +12842,64 @@ export default function App() {
         </div>
       )}
       <GlobalToast />
+      <StartupSplashOverlay
+        visible={splashVisible}
+        fadingOut={splashFadingOut}
+        stages={bootStages}
+        progressPercent={bootProgressPct}
+        versionLabel={appDisplayVersion}
+        onSkip={() => {
+          setSplashFadingOut(true);
+          window.setTimeout(() => {
+            setSplashVisible(false);
+            setSplashFadingOut(false);
+          }, 220);
+        }}
+      />
+      <SafeModePromptModal
+        visible={bootMode === "prompt"}
+        crashCount={bootInspection.crashCount}
+        lastReason={bootInspection.lastReason}
+        onChooseSafeMode={() => {
+          markBootHealthy();
+          setBootMapDisabled(true);
+          setSplashVisible(false);
+          setViewMode("albums");
+          setBootMode("safe");
+        }}
+        onChooseNoMap={() => {
+          clearCrashStateAndResumeNormal();
+          setBootMapDisabled(true);
+          bootStartedRef.current = false;
+          didAttemptStartupRestoreRef.current = false;
+          setBootStages([
+            { id: "album", label: "Loading Album", status: "pending" },
+            { id: "config", label: "Player Configuration", status: "pending" },
+            { id: "map", label: "Map", status: "skipped", detail: "Disabled" },
+          ]);
+          setBootProgressPct(6);
+          setSplashVisible(true);
+          setSplashFadingOut(false);
+          setBootMode("no-map");
+          setBootRunSeq((n) => n + 1);
+        }}
+        onChooseNormal={() => {
+          clearCrashStateAndResumeNormal();
+          setBootMapDisabled(false);
+          bootStartedRef.current = false;
+          didAttemptStartupRestoreRef.current = false;
+          setBootStages([
+            { id: "album", label: "Loading Album", status: "pending" },
+            { id: "config", label: "Player Configuration", status: "pending" },
+            { id: "map", label: "Map", status: "pending" },
+          ]);
+          setBootProgressPct(6);
+          setSplashVisible(true);
+          setSplashFadingOut(false);
+          setBootMode("normal");
+          setBootRunSeq((n) => n + 1);
+        }}
+      />
       </div>
     </div>
     </ContextMenuProvider>

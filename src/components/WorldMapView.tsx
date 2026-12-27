@@ -142,6 +142,7 @@ import {
   getCachedMapThumbUrl,
   hashStringDeterministic,
   pickRandomIndex,
+  prewarmMapClusterThumbnails,
   requestMapThumbUrl,
 } from "./mapThumbnailHelper";
 import {
@@ -311,6 +312,370 @@ export function notifyMapAlbumFilesAdded(albumId?: string): void {
   }
 }
 
+export interface PrewarmMapSessionOptions {
+  deadlineMs?: number;
+  shouldCancel?: () => boolean;
+  maxThumbnails?: number;
+  onStatus?: (label: string, progress01: number) => void;
+}
+
+export interface PrewarmMapSessionResult {
+  completed: boolean;
+  timedOut: boolean;
+  cancelled: boolean;
+  pointCount: number;
+  thumbsWarmed: number;
+}
+
+let activePrewarmPromise: Promise<PrewarmMapSessionResult> | null = null;
+
+/**
+ * Cooperatively pre-warm the session map index and 6–25 representative World View thumbnails
+ * into `mapSessionDataCache`. Safe to run silently in the background with a strict deadline.
+ */
+export function prewarmMapSessionCache(
+  albums: Album[],
+  albumVideosCache: Record<string, VideoFile[]> | undefined,
+  calculatedGpsSettings: CalculatedGpsSettings,
+  options?: PrewarmMapSessionOptions,
+): Promise<PrewarmMapSessionResult> {
+  if (activePrewarmPromise) return activePrewarmPromise;
+
+  const localAlbums = albums.filter((a) => !isYouTubeAlbum(a));
+  const albumIdsSig = localAlbums.map((a) => a.id).sort().join("|");
+  const buildSig = `${albumIdsSig}::`;
+  const hasRescanNewFiles =
+    mapSessionDataCache.rescanRev !== mapSessionDataCache.lastHandledRescanRev;
+  const maxThumbs = Math.min(options?.maxThumbnails ?? 25, 25);
+  const deadlineMs = options?.deadlineMs ?? Date.now() + 10000;
+  const shouldCancel = () => Boolean(options?.shouldCancel?.());
+  const isTimedOut = () => Date.now() >= deadlineMs;
+
+  const pickWorldViewSampleVideos = (points: PlottedMediaPoint[]): VideoFile[] => {
+    if (points.length === 0) return [];
+    // Group into coarse geographic buckets so the 6–25 prepared thumbnails span different regions
+    const buckets = new Map<string, { count: number; sample: VideoFile; hasReal: boolean; hasThumb: boolean }>();
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i];
+      const latB = Math.round(p.coords.lat / 10);
+      const lngB = Math.round(p.coords.lng / 10);
+      const k = `${latB},${lngB}`;
+      const existing = buckets.get(k);
+      const hasThumb = Boolean(getCachedMapThumbUrl(p.video));
+      if (!existing) {
+        buckets.set(k, { count: 1, sample: p.video, hasReal: !p.isCalculated, hasThumb });
+      } else {
+        existing.count += 1;
+        if (!existing.hasThumb && hasThumb) {
+          existing.sample = p.video;
+          existing.hasThumb = true;
+        } else if (!existing.hasReal && !p.isCalculated) {
+          existing.sample = p.video;
+          existing.hasReal = true;
+        }
+      }
+    }
+    const sorted = Array.from(buckets.values()).sort((a, b) => {
+      if (a.hasThumb !== b.hasThumb) return a.hasThumb ? -1 : 1;
+      if (a.hasReal !== b.hasReal) return a.hasReal ? -1 : 1;
+      return b.count - a.count;
+    });
+    return sorted.slice(0, maxThumbs).map((b) => b.sample);
+  };
+
+  const run = async (): Promise<PrewarmMapSessionResult> => {
+    try {
+      // Fast path: map data is already cached in memory
+      if (
+        mapSessionDataCache.hasBuiltOnce &&
+        mapSessionDataCache.builtData !== null &&
+        mapSessionDataCache.lastBuildSig === buildSig &&
+        !hasRescanNewFiles
+      ) {
+        const samples = pickWorldViewSampleVideos(mapSessionDataCache.builtData.allPoints);
+        options?.onStatus?.("Preparing map preview thumbnails...", 0.78);
+        const thumbsWarmed = await prewarmMapClusterThumbnails(samples, maxThumbs, deadlineMs, shouldCancel);
+        options?.onStatus?.("Map ready", 1);
+        return {
+          completed: true,
+          timedOut: isTimedOut(),
+          cancelled: shouldCancel(),
+          pointCount: mapSessionDataCache.builtData.allPoints.length,
+          thumbsWarmed,
+        };
+      }
+
+      if (localAlbums.length === 0) {
+        options?.onStatus?.("Map ready", 1);
+        return { completed: true, timedOut: false, cancelled: false, pointCount: 0, thumbsWarmed: 0 };
+      }
+
+      const yieldLow = (ms: number = 10) => new Promise<void>((r) => window.setTimeout(r, ms));
+
+      // Stage 0: Hydrate albums from RAM/IndexedDB + load persisted GPS index
+      type CompactEntry = { video: VideoFile; albumIds: string[] };
+      const byKey = new Map<string, CompactEntry>();
+      const addVideo = (v: VideoFile, albumId: string) => {
+        const key = getGpsFileKey(v);
+        const existing = byKey.get(key);
+        if (existing) {
+          if (!existing.albumIds.includes(albumId)) existing.albumIds.push(albumId);
+          if (!existing.video.gps && v.gps) existing.video.gps = v.gps;
+          if (!existing.video.locationName && v.locationName) existing.video.locationName = v.locationName;
+        } else {
+          byKey.set(key, { video: v, albumIds: [albumId] });
+        }
+      };
+
+      for (let aIdx = 0; aIdx < localAlbums.length; aIdx++) {
+        if (shouldCancel()) {
+          return { completed: false, timedOut: false, cancelled: true, pointCount: 0, thumbsWarmed: 0 };
+        }
+        if (isTimedOut()) {
+          return { completed: false, timedOut: true, cancelled: false, pointCount: 0, thumbsWarmed: 0 };
+        }
+        const alb = localAlbums[aIdx];
+        options?.onStatus?.(`Warming map data (${aIdx + 1}/${localAlbums.length})...`, 0.08 + (aIdx / Math.max(1, localAlbums.length)) * 0.3);
+        await ensureAlbumGpsItemsLoaded(alb.id).catch(() => undefined);
+
+        let list = albumVideosCache?.[alb.id];
+        if (!list || list.length === 0) {
+          if (mapSessionDataCache.hydratedCache[alb.id]) {
+            list = mapSessionDataCache.hydratedCache[alb.id];
+          } else {
+            const cachedEntries = await loadAlbumMediaCache(alb.id).catch(() => null);
+            if (cachedEntries && cachedEntries.length > 0) {
+              list = rehydrateCachedVideos(cachedEntries);
+              mapSessionDataCache.hydratedCache[alb.id] = list;
+            }
+          }
+        }
+        if (list && list.length > 0) {
+          let tSlice = performance.now();
+          for (let i = 0; i < list.length; i++) {
+            addVideo(list[i], alb.id);
+            if ((i & 2047) === 2047 && performance.now() - tSlice >= 10) {
+              await yieldLow(10);
+              if (shouldCancel() || isTimedOut()) {
+                return { completed: false, timedOut: isTimedOut(), cancelled: shouldCancel(), pointCount: 0, thumbsWarmed: 0 };
+              }
+              tSlice = performance.now();
+            }
+          }
+        }
+        await yieldLow(12);
+      }
+
+      const poolCount = byKey.size;
+      const poolEntries = Array.from(byKey.values());
+      const poolVideos = poolEntries.map((e) => e.video);
+      byKey.clear();
+
+      // Stage 1: Extract real GPS coordinates
+      options?.onStatus?.("Indexing map coordinates...", 0.45);
+      const realPoints: PlottedMediaPoint[] = [];
+      const realMap = new Map<string, GpsCoordinates>();
+      let tSlice = performance.now();
+      for (let i = 0; i < poolEntries.length; i++) {
+        const item = poolEntries[i];
+        const v = item.video;
+        const det = getCachedMediaDetails(v);
+        let coords = getEffectiveGpsCoords(v, det);
+        let storedLoc: string | undefined;
+        if (!coords) {
+          for (let a = 0; a < item.albumIds.length; a++) {
+            const rec = getAlbumGpsRecord(item.albumIds[a], v);
+            if (rec && rec.s === "real" && typeof rec.lat === "number" && typeof rec.lng === "number") {
+              coords = { lat: rec.lat, lng: rec.lng };
+              storedLoc = rec.loc;
+              break;
+            }
+          }
+        }
+        if (!coords) {
+          const shared = getAnyCachedGpsCoordsForVideo(v);
+          if (shared) {
+            coords = shared.coords;
+            storedLoc = shared.loc;
+          }
+        }
+        if (coords) {
+          realMap.set(v.id, coords);
+          const geo = reverseGeocodeCoords(coords);
+          const locationLabel =
+            (geo.isOcean ? geo.label : v.locationName?.trim() || storedLoc || geo.label) ||
+            formatGpsForGoogleMaps(coords) ||
+            "";
+          realPoints.push({
+            video: v,
+            coords,
+            isCalculated: false,
+            isPhotoItem: isPhoto(v.file || v.name),
+            geo,
+            locationLabel,
+            folderPath: getItemFolderPath(v),
+            timestampMs: v.startTime > 0 ? v.startTime : v.lastModified || 0,
+            albumIds: item.albumIds,
+          });
+        }
+        if ((i & 2047) === 2047 && performance.now() - tSlice >= 10) {
+          await yieldLow(10);
+          if (shouldCancel() || isTimedOut()) {
+            return { completed: false, timedOut: isTimedOut(), cancelled: shouldCancel(), pointCount: 0, thumbsWarmed: 0 };
+          }
+          tSlice = performance.now();
+        }
+      }
+
+      // Stage 2: Optional calculated GPS (cooperative, respects deadline)
+      const calcPoints: PlottedMediaPoint[] = [];
+      if (calculatedGpsSettings.enabled && realPoints.length > 0 && poolCount > 0 && !isTimedOut()) {
+        options?.onStatus?.("Matching map clusters...", 0.62);
+        const calcLookup = await computeCalculatedGpsLookupAsync(
+          poolVideos,
+          calculatedGpsSettings,
+          (it) => realMap.get(it.id) || null,
+          {
+            chunkSize: 2500,
+            isCancelled: () => shouldCancel() || isTimedOut(),
+          },
+        );
+        if (shouldCancel() || isTimedOut()) {
+          return { completed: false, timedOut: isTimedOut(), cancelled: shouldCancel(), pointCount: 0, thumbsWarmed: 0 };
+        }
+        for (let i = 0; i < poolEntries.length; i++) {
+          const item = poolEntries[i];
+          const v = item.video;
+          if (realMap.has(v.id)) continue;
+          const match = calcLookup.get(v.id);
+          if (!match) continue;
+          calcPoints.push({
+            video: v,
+            coords: match.coords,
+            isCalculated: true,
+            isPhotoItem: isPhoto(v.file || v.name),
+            geo: match.geo,
+            locationLabel: match.locationLabel,
+            folderPath: getItemFolderPath(v),
+            timestampMs: v.startTime > 0 ? v.startTime : v.lastModified || 0,
+            albumIds: item.albumIds,
+            calcMatch: match,
+          });
+          if ((i & 4095) === 4095) {
+            await yieldLow(8);
+            if (shouldCancel() || isTimedOut()) {
+              return { completed: false, timedOut: isTimedOut(), cancelled: shouldCancel(), pointCount: 0, thumbsWarmed: 0 };
+            }
+          }
+        }
+        calcLookup.clear();
+      }
+
+      const combined = [...realPoints, ...calcPoints].sort((a, b) => a.timestampMs - b.timestampMs);
+      const counts = new Map<string, { label: string; count: number; isOcean: boolean }>();
+      const pointIndexById = new Map<string, number>();
+      const compact: WorkerMapPoint[] = new Array(combined.length);
+
+      for (let i = 0; i < combined.length; i++) {
+        const pt = combined[i];
+        pointIndexById.set(pt.video.id, i);
+        const key = getNormalizedCityKey(pt);
+        const cur = counts.get(key);
+        if (cur) cur.count += 1;
+        else counts.set(key, { label: key, count: 1, isOcean: Boolean(pt.geo.isOcean) });
+        compact[i] = {
+          idx: i,
+          lat: pt.coords.lat,
+          lng: pt.coords.lng,
+          isCalc: pt.isCalculated,
+          isOcean: Boolean(pt.geo.isOcean),
+          label: pt.video.name || "Location",
+          subLabel: pt.locationLabel || "",
+        };
+      }
+
+      const cityFilterItems: FilterSelectionItem[] = Array.from(counts.values())
+        .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+        .map((entry) => ({
+          id: entry.label,
+          label: entry.label,
+          subLabel: entry.isOcean ? "Ocean / Water" : undefined,
+          countText: entry.count.toLocaleString(),
+          countTone: "emerald" as const,
+        }));
+
+      const nextDatasetVersion = mapSessionDataCache.datasetVersion + 1;
+      uploadMapDatasetToWorker(nextDatasetVersion, compact);
+
+      let libTotal = 0;
+      let libChecked = 0;
+      let libReal = 0;
+      let libNa = 0;
+      for (const alb of localAlbums) {
+        const sum = getAlbumGpsSummary(alb.id);
+        const t = Math.max(alb.scanStats?.totalFiles ?? 0, sum.total, sum.checked);
+        libTotal += t;
+        libChecked += Math.min(sum.checked, t);
+        libReal += sum.realCount;
+        libNa += sum.naCount;
+      }
+
+      const realCountFinal = combined.reduce((acc, p) => (p.isCalculated ? acc : acc + 1), 0);
+      const built: BuiltMapDataset = {
+        poolCount,
+        allPoints: combined,
+        realCount: realCountFinal,
+        calcCount: combined.length - realCountFinal,
+        missingCount: Math.max(0, poolCount - combined.length),
+        cityFilterItems,
+        pointIndexById,
+        datasetVersion: nextDatasetVersion,
+        totalGpsSummary: {
+          total: libTotal,
+          checked: libChecked,
+          realCount: libReal,
+          naCount: libNa,
+          isScanning: Boolean(getActiveGpsScanAlbumId()),
+        },
+      };
+
+      // Commit to persistent session cache ONLY if not aborted
+      if (shouldCancel()) {
+        return { completed: false, timedOut: false, cancelled: true, pointCount: 0, thumbsWarmed: 0 };
+      }
+      mapSessionDataCache.hasBuiltOnce = true;
+      mapSessionDataCache.datasetVersion = nextDatasetVersion;
+      mapSessionDataCache.builtData = built;
+      mapSessionDataCache.lastBuildSig = buildSig;
+      mapSessionDataCache.lastHandledRescanRev = mapSessionDataCache.rescanRev;
+      mapSessionDataCache.lastClusterSig = "";
+      mapSessionDataCache.lastClusters = [];
+      mapSessionDataCache.lastCanvasClusters = [];
+
+      // Stage 3: Pre-warm 6–25 representative World View thumbnails within remaining budget
+      options?.onStatus?.("Preparing map thumbnails...", 0.82);
+      const samples = pickWorldViewSampleVideos(combined);
+      const thumbsWarmed = await prewarmMapClusterThumbnails(samples, maxThumbs, deadlineMs, shouldCancel);
+      options?.onStatus?.("Map ready", 1);
+
+      return {
+        completed: true,
+        timedOut: isTimedOut(),
+        cancelled: shouldCancel(),
+        pointCount: combined.length,
+        thumbsWarmed,
+      };
+    } catch {
+      return { completed: false, timedOut: false, cancelled: false, pointCount: 0, thumbsWarmed: 0 };
+    } finally {
+      activePrewarmPromise = null;
+    }
+  };
+
+  activePrewarmPromise = run();
+  return activePrewarmPromise;
+}
+
 interface MapListFooterContext {
   shownCount: number;
   totalCount: number;
@@ -399,6 +764,48 @@ const MapListFooter: React.FC<{ context?: MapListFooterContext }> = ({ context }
 };
 
 const MAP_LIST_VIRTUOSO_COMPONENTS = { Footer: MapListFooter };
+
+const MapSidebarThumb: React.FC<{
+  video: VideoFile;
+  isPhotoItem: boolean;
+}> = React.memo(({ video, isPhotoItem }) => {
+  const [url, setUrl] = useState<string | null>(() => getCachedMapThumbUrl(video));
+
+  useEffect(() => {
+    const cached = getCachedMapThumbUrl(video);
+    if (cached) {
+      setUrl(cached);
+      return;
+    }
+    setUrl(null);
+    if (!video.file) return;
+    let alive = true;
+    void requestMapThumbUrl(video, { allowWhileBackgroundPaused: true }).then((res) => {
+      if (alive && res) setUrl(res);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [video]);
+
+  if (url) {
+    return (
+      <img
+        src={url}
+        alt={video.name}
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        className="w-full h-full object-cover"
+      />
+    );
+  }
+  return isPhotoItem ? (
+    <ImageIcon className="w-5 h-5 text-emerald-400/70" />
+  ) : (
+    <VideoIcon className="w-5 h-5 text-blue-400/70" />
+  );
+});
 
 export interface FocusedMapFilterRequest {
   filter: MapAlbumFilterState;
@@ -2397,6 +2804,16 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     return m;
   }, [clusters]);
 
+  const thumbTickTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (thumbTickTimerRef.current !== null) {
+        window.clearTimeout(thumbTickTimerRef.current);
+        thumbTickTimerRef.current = null;
+      }
+    };
+  }, []);
+
   // Resolve a thumbnail URL for a map pin/cluster (used by both 2D and 3D Thumbnail pin modes)
   const getClusterThumbUrl = useCallback(
     (cluster: OfflineMapPinCluster, shuffleIdx: number): string | null => {
@@ -2408,8 +2825,14 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       const cached = getCachedMapThumbUrl(item.video);
       if (cached) return cached;
       // Kick off lazy generation in the background (capped concurrency = 2)
-      void requestMapThumbUrl(item.video).then((url) => {
-        if (url) setThumbTick((t) => (t + 1) % 100000);
+      void requestMapThumbUrl(item.video, { allowWhileBackgroundPaused: true }).then((url) => {
+        if (!url) return;
+        if (thumbTickTimerRef.current === null) {
+          thumbTickTimerRef.current = window.setTimeout(() => {
+            thumbTickTimerRef.current = null;
+            setThumbTick((t) => (t + 1) % 100000);
+          }, 140);
+        }
       });
       // Fallback to any already-cached thumbnail in this cluster so it looks rich instantly
       for (let i = 0; i < Math.min(grp.items.length, 16); i++) {
@@ -3647,7 +4070,6 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                       >
                         {rowSlice.map((pt) => {
                           const isSelected = selectedPoint?.video.id === pt.video.id;
-                          const thumbUrl = thumbnailCache.get(pt.video.id);
                           const matchingAlbums = resolveMatchingAlbums(pt);
                           return (
                             <div
@@ -3669,19 +4091,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                                 className="relative h-20 bg-zinc-900 flex items-center justify-center overflow-hidden group/th"
                                 title="Click to open in popup viewer"
                               >
-                                {thumbUrl ? (
-                                  <img
-                                    src={thumbUrl}
-                                    alt={pt.video.name}
-                                    loading="lazy"
-                                    decoding="async"
-                                    className="w-full h-full object-cover"
-                                  />
-                                ) : pt.isPhotoItem ? (
-                                  <ImageIcon className="w-5 h-5 text-emerald-400/70" />
-                                ) : (
-                                  <VideoIcon className="w-5 h-5 text-blue-400/70" />
-                                )}
+                                <MapSidebarThumb video={pt.video} isPhotoItem={pt.isPhotoItem} />
                                 <span
                                   className={`absolute top-1 right-1 text-[8.5px] font-mono px-1 rounded bg-black/80 ${
                                     pt.isCalculated ? "text-amber-300" : "text-emerald-300"

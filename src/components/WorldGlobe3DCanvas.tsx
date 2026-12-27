@@ -1139,7 +1139,7 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
     refs.disposeSpriteTextures();
     refs.hitMeshes = [];
 
-    const maxPins = pinDisplayMode === "thumbnails" ? 90 : 380;
+    const maxPins = pinDisplayMode === "thumbnails" ? 25 : 380;
     const sorted = clusters.slice().sort((a, b) => {
       if (a.key === selectedClusterKey) return -1;
       if (b.key === selectedClusterKey) return 1;
