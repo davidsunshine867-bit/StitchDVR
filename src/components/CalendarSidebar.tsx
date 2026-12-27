@@ -1,6 +1,6 @@
 import { Calendar, HardDrive, Database, Clock, ChevronRight, Search, X, ChevronLeft, Folder, FileText, List, History as HistoryIcon, Layers, HelpCircle, Info, Activity, FolderTree, Sun, Moon, Sunrise, Sunset, Sparkles, SlidersHorizontal, Filter, Star, Plus, Hourglass, Square, Sliders, PanelLeftClose } from 'lucide-react';
 import { Album, VideoFile } from '../types';
-import { formatBytes, formatDuration, formatWindowsPath, formatFolderDisplay, getStartOfDay, getEndOfDay, getStartOfWeek, getEndOfWeek, getStartOfMonth, getEndOfMonth, getStartOfYear, getEndOfYear, getGlobalFocusTime, safeLocalStorage, DaypartFilter, isHourMatchingDaypart, isVideoMatchingDaypart, getDaypartMeta } from '../utils';
+import { formatBytes, formatDuration, formatInfoDuration, formatWindowsPath, formatFolderDisplay, getStartOfDay, getEndOfDay, getStartOfWeek, getEndOfWeek, getStartOfMonth, getEndOfMonth, getStartOfYear, getEndOfYear, getGlobalFocusTime, safeLocalStorage, DaypartFilter, isHourMatchingDaypart, isVideoMatchingDaypart, getDaypartMeta } from '../utils';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
 import { SearchScope, isVideoMatchingSearch, getWatchHistory, addSearchHistoryItem, getSearchEngineConfig, SearchEngineConfig, WatchHistoryItem } from '../searchUtils';
@@ -1303,18 +1303,21 @@ export default function CalendarSidebar({
 
         {/* 3 stats on same row: Total Storage (left), Total Footage (center), Items (right) */}
         <div data-font-group="sidebar_album_stats" className="font-group-hover-highlight flex flex-col gap-1 pt-1 border-t border-zinc-800/60 min-w-0">
-          <div className="grid grid-cols-3 items-center text-xs font-mono text-zinc-400 gap-1 min-w-0">
-            <div className="text-left truncate min-w-0" title="Total Storage">
-              <span className="text-zinc-500 block text-[10px] uppercase tracking-wider truncate">Storage</span>
-              <span className="text-zinc-200 font-semibold truncate block">{formatBytes(stats.size)}</span>
+          {/* Each stat stays whole; the row wraps when the sidebar is too narrow for all three */}
+          <div className="flex flex-wrap items-center justify-between text-xs font-mono gap-x-3 gap-y-0.5 min-w-0">
+            <div className="whitespace-nowrap" title={`Total Storage: ${formatBytes(stats.size)}`}>
+              <span className="text-zinc-500">Storage: </span>
+              <span className="text-zinc-200 font-semibold">{formatBytes(stats.size).replace(' ', '')}</span>
             </div>
-            <div className="text-center truncate min-w-0" title="Total Footage">
-              <span className="text-zinc-500 block text-[10px] uppercase tracking-wider truncate">Footage</span>
-              <span className="text-zinc-200 font-semibold truncate block">{formatDuration(stats.duration)}</span>
+            <div className="whitespace-nowrap" title={`Total Footage: ${formatDuration(stats.duration)}`}>
+              <span className="text-zinc-500">Footage: </span>
+              <span className="text-zinc-200 font-semibold">
+                {stats.duration >= 100 * 3600 ? `${Math.floor(stats.duration / 3600).toLocaleString()}h` : formatInfoDuration(stats.duration)}
+              </span>
             </div>
-            <div className="text-right truncate min-w-0" title="Total Items">
-              <span className="text-zinc-500 block text-[10px] uppercase tracking-wider truncate">Items</span>
-              <span className="text-zinc-200 font-semibold truncate block">{stats.count}</span>
+            <div className="whitespace-nowrap" title={`Total Items: ${stats.count.toLocaleString()}`}>
+              <span className="text-zinc-500">Items: </span>
+              <span className="text-zinc-200 font-semibold">{stats.count.toLocaleString()}</span>
             </div>
           </div>
 
