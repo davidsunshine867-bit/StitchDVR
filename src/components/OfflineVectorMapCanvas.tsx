@@ -9,6 +9,12 @@ import {
 } from "../map/offlineMapData";
 import { GpsCoordinates } from "../gpsUtils";
 import { getDecodedMapImage } from "./mapThumbnailHelper";
+import {
+  WHEEL_GESTURE_IDLE_MS,
+  getMapThumbScale,
+  nudgeMapThumbScaleByWheel,
+  subscribeMapThumbScale,
+} from "./mapThumbScale";
 
 export type OfflineMapTheme = "dark" | "atlas" | "blueprint" | "real";
 
@@ -611,6 +617,10 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
 
   const renderRafRef = useRef<number>(0);
   const screenClustersRef = useRef<ScreenCluster[]>([]);
+  // Thumbnail cards in paint order (last = on top)
+  const thumbCardsRef = useRef<ScreenCluster[]>([]);
+  const hoveredKeyRef = useRef<string | null>(null);
+  const wheelGestureRef = useRef<{ mode: "map" | "thumbs"; until: number }>({ mode: "map", until: 0 });
   const dragRef = useRef<{
     active: boolean;
     pointerId: number;
@@ -1352,11 +1362,14 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     // 11. Screen-space clustering & rendering of media GPS pins
     const clusterRadiusPx = cam.zoom >= 15.5 ? 0 : cam.zoom >= 12 ? 18 : 26;
     const screenClusters: ScreenCluster[] = [];
+    const thumbScale = getMapThumbScale();
+    // Large cards stay visible while their exact location is just outside the viewport
+    const cullPx = pinDisplayMode === "thumbnails" ? 40 * Math.max(1, thumbScale) : 40;
 
     for (let i = 0; i < clusters.length; i++) {
       const c = clusters[i];
       const p = projectPoint(c.coords.lng, c.coords.lat, cam, w, h);
-      if (p.x < -40 || p.x > w + 40 || p.y < -40 || p.y > h + 40) continue;
+      if (p.x < -cullPx || p.x > w + cullPx || p.y < -cullPx || p.y > h + cullPx) continue;
 
       if (clusterRadiusPx > 0 && c.key !== selectedClusterKey) {
         let merged = false;
@@ -1479,7 +1492,9 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     let foundSelectedPos: { x: number; y: number } | null = null;
     const placedThumbBoxes: Box2D[] = [];
     const maxThumbCards = cam.zoom < 4.5 ? 25 : 48;
-    let drawnThumbCount = 0;
+    const thumbCards: Array<{ sc: ScreenCluster; idx: number; isSelected: boolean; accent: string }> = [];
+    // Card trim (corners, badge) grows more gently than the picture itself
+    const trimScale = Math.max(1, Math.min(2, Math.sqrt(thumbScale)));
 
     // In thumbnails mode draw high-count/selected items last so they render on top cleanly
     for (let idx = 0; idx < screenClusters.length; idx++) {
@@ -1493,95 +1508,27 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       const accent = sc.hasReal ? "#10b981" : "#f59e0b";
 
       if (pinDisplayMode === "thumbnails") {
-        const cardW = isSelected ? 78 : sc.itemCount > 10 ? 64 : 54;
+        const baseW = isSelected ? 78 : sc.itemCount > 10 ? 64 : 54;
+        const cardW = baseW * thumbScale;
         const cardH = Math.round(cardW * 0.66);
         const cx = sc.x;
         const cy = sc.y - cardH * 0.5 - 6;
+        // Crowding is judged at normal size at most, so enlarging never makes thumbnails disappear:
+        // they grow over each other instead.
+        const boxW = baseW * Math.min(1, thumbScale);
+        const boxH = Math.round(boxW * 0.66);
+        const boxCy = sc.y - boxH * 0.5 - 6;
         const box: Box2D = {
-          x1: cx - cardW / 2 - 3,
-          y1: cy - cardH / 2 - 3,
-          x2: cx + cardW / 2 + 3,
-          y2: cy + cardH / 2 + 3,
+          x1: cx - boxW / 2 - 3,
+          y1: boxCy - boxH / 2 - 3,
+          x2: cx + boxW / 2 + 3,
+          y2: boxCy + boxH / 2 + 3,
         };
         const overlaps = placedThumbBoxes.some((b) => boxesOverlap(box, b));
-        if ((isSelected || (!overlaps && drawnThumbCount < maxThumbCards)) && getThumbUrlRef.current) {
+        if ((isSelected || (!overlaps && thumbCards.length < maxThumbCards)) && getThumbUrlRef.current) {
           placedThumbBoxes.push(box);
-          drawnThumbCount++;
           sc.thumbRect = { x: cx - cardW / 2, y: cy - cardH / 2, w: cardW, h: cardH };
-
-          // Pointer tip stem dot on exact coordinates
-          ctx.beginPath();
-          ctx.arc(sc.x, sc.y, isSelected ? 4.5 : 3.5, 0, Math.PI * 2);
-          ctx.fillStyle = accent;
-          ctx.fill();
-          ctx.strokeStyle = "#ffffff";
-          ctx.lineWidth = 1.4;
-          ctx.stroke();
-
-          // Soft shadow
-          ctx.save();
-          ctx.shadowColor = "rgba(0,0,0,0.7)";
-          ctx.shadowBlur = isSelected ? 14 : 8;
-          ctx.fillStyle = "#09090b";
-          ctx.beginPath();
-          ctx.roundRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 7);
-          ctx.fill();
-          ctx.restore();
-
-          // Thumbnail image
-          const shuffleIdx = animateThumbnails ? thumbTick + idx : 0;
-          const url = getThumbUrlRef.current(sc.members[0], shuffleIdx);
-          const img = url ? getDecodedMapImage(url, () => scheduleDrawRef.current()) : null;
-          ctx.save();
-          ctx.beginPath();
-          ctx.roundRect(cx - cardW / 2 + 1.5, cy - cardH / 2 + 1.5, cardW - 3, cardH - 3, 5.5);
-          ctx.clip();
-          if (img) {
-            const sr = img.naturalWidth / img.naturalHeight;
-            const dr = cardW / cardH;
-            let sx = 0;
-            let sy = 0;
-            let sw = img.naturalWidth;
-            let sh = img.naturalHeight;
-            if (sr > dr) {
-              sw = img.naturalHeight * dr;
-              sx = (img.naturalWidth - sw) / 2;
-            } else {
-              sh = img.naturalWidth / dr;
-              sy = (img.naturalHeight - sh) / 2;
-            }
-            ctx.drawImage(img, sx, sy, sw, sh, cx - cardW / 2, cy - cardH / 2, cardW, cardH);
-          } else {
-            ctx.fillStyle = sc.hasReal ? "#064e3b" : "#78350f";
-            ctx.fillRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH);
-          }
-          ctx.restore();
-
-          // Colored rim border
-          ctx.beginPath();
-          ctx.roundRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 7);
-          ctx.strokeStyle = isSelected ? "#ffffff" : accent;
-          ctx.lineWidth = isSelected ? 2.5 : 1.8;
-          ctx.stroke();
-
-          // Count badge
-          if (sc.itemCount > 1) {
-            const txt = sc.itemCount > 999 ? "999+" : String(sc.itemCount);
-            ctx.font = "700 9px ui-monospace, SFMono-Regular, monospace";
-            const tw = ctx.measureText(txt).width;
-            const bw = tw + 6;
-            const bh = 13;
-            const bx = cx + cardW / 2 - bw - 2;
-            const by = cy - cardH / 2 + 2;
-            ctx.fillStyle = "rgba(9, 9, 11, 0.88)";
-            ctx.beginPath();
-            ctx.roundRect(bx, by, bw, bh, 4);
-            ctx.fill();
-            ctx.fillStyle = "#ffffff";
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.fillText(txt, bx + bw / 2, by + bh / 2 + 0.5);
-          }
+          thumbCards.push({ sc, idx, isSelected, accent });
           continue;
         }
         // Fallback compact dot for crowded overlapping clusters in thumbnails mode
@@ -1637,6 +1584,91 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         ctx.arc(sc.x, sc.y, 2.75, 0, Math.PI * 2);
         ctx.fillStyle = "#ffffff";
         ctx.fill();
+      }
+    }
+
+    // Paint thumbnail cards above the compact dots: selected on top, then the one under the pointer
+    const paintRank = (card: { sc: ScreenCluster; isSelected: boolean }) =>
+      card.isSelected ? 2 : card.sc.key === hoveredKeyRef.current ? 1 : 0;
+    thumbCards.sort((a, b) => paintRank(a) - paintRank(b));
+    thumbCardsRef.current = thumbCards.map((card) => card.sc);
+    for (const { sc, idx, isSelected, accent } of thumbCards) {
+      const { x: cardX, y: cardY, w: cardW, h: cardH } = sc.thumbRect!;
+      const cx = cardX + cardW / 2;
+      const cy = cardY + cardH / 2;
+
+      // Pointer tip stem dot on exact coordinates
+      ctx.beginPath();
+      ctx.arc(sc.x, sc.y, isSelected ? 4.5 : 3.5, 0, Math.PI * 2);
+      ctx.fillStyle = accent;
+      ctx.fill();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Soft shadow
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,0.7)";
+      ctx.shadowBlur = isSelected ? 14 : 8;
+      ctx.fillStyle = "#09090b";
+      ctx.beginPath();
+      ctx.roundRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 7 * trimScale);
+      ctx.fill();
+      ctx.restore();
+
+      // Thumbnail image
+      const shuffleIdx = animateThumbnails ? thumbTick + idx : 0;
+      const url = getThumbUrlRef.current(sc.members[0], shuffleIdx);
+      const img = url ? getDecodedMapImage(url, () => scheduleDrawRef.current()) : null;
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(cx - cardW / 2 + 1.5, cy - cardH / 2 + 1.5, cardW - 3, cardH - 3, 7 * trimScale - 1.5);
+      ctx.clip();
+      if (img) {
+        const sr = img.naturalWidth / img.naturalHeight;
+        const dr = cardW / cardH;
+        let sx = 0;
+        let sy = 0;
+        let sw = img.naturalWidth;
+        let sh = img.naturalHeight;
+        if (sr > dr) {
+          sw = img.naturalHeight * dr;
+          sx = (img.naturalWidth - sw) / 2;
+        } else {
+          sh = img.naturalWidth / dr;
+          sy = (img.naturalHeight - sh) / 2;
+        }
+        ctx.drawImage(img, sx, sy, sw, sh, cx - cardW / 2, cy - cardH / 2, cardW, cardH);
+      } else {
+        ctx.fillStyle = sc.hasReal ? "#064e3b" : "#78350f";
+        ctx.fillRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH);
+      }
+      ctx.restore();
+
+      // Colored rim border
+      ctx.beginPath();
+      ctx.roundRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 7 * trimScale);
+      ctx.strokeStyle = isSelected ? "#ffffff" : accent;
+      ctx.lineWidth = isSelected ? 2.5 : 1.8;
+      ctx.stroke();
+
+      // Count badge
+      if (sc.itemCount > 1) {
+        const txt = sc.itemCount > 999 ? "999+" : String(sc.itemCount);
+        ctx.font = `700 ${9 * trimScale}px ui-monospace, SFMono-Regular, monospace`;
+        const tw = ctx.measureText(txt).width;
+        const bw = tw + 6 * trimScale;
+        const bh = 13 * trimScale;
+        const bx = cx + cardW / 2 - bw - 2;
+        const by = cy - cardH / 2 + 2;
+        ctx.fillStyle = "rgba(9, 9, 11, 0.88)";
+        ctx.beginPath();
+        ctx.roundRect(bx, by, bw, bh, 4 * trimScale);
+        ctx.fill();
+        ctx.fillStyle = "#ffffff";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(txt, bx + bw / 2, by + bh / 2 + 0.5);
       }
     }
 
@@ -1764,6 +1796,18 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   useEffect(() => {
     scheduleDraw();
   }, [scheduleDraw]);
+
+  // Redraw when the thumbnail size changes
+  useEffect(() => {
+    if (pinDisplayMode !== "thumbnails") return;
+    return subscribeMapThumbScale(() => scheduleDrawRef.current());
+  }, [pinDisplayMode]);
+
+  // Bring the thumbnail under the pointer to the front when cards overlap
+  useEffect(() => {
+    hoveredKeyRef.current = hoveredCluster?.key ?? null;
+    if (pinDisplayMode === "thumbnails") scheduleDrawRef.current();
+  }, [hoveredCluster?.key, pinDisplayMode]);
 
   // Reset flight clock when a new arc begins
   useEffect(() => {
@@ -1912,17 +1956,41 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     animateCameraTo(centerLng, centerLat, targetZoom, 460);
   }, [fitTarget, size.width, size.height, animateCameraTo]);
 
-  // Wheel zoom centered cleanly on pointer
+  const findHitThumbCard = useCallback((px: number, py: number): ScreenCluster | null => {
+    const cards = thumbCardsRef.current;
+    for (let i = cards.length - 1; i >= 0; i--) {
+      const tr = cards[i].thumbRect;
+      if (tr && px >= tr.x - 2 && px <= tr.x + tr.w + 2 && py >= tr.y - 2 && py <= tr.y + tr.h + 2) {
+        return cards[i];
+      }
+    }
+    return null;
+  }, []);
+
+  // Wheel over a thumbnail resizes all thumbnails; anywhere else zooms the map centered on pointer
   const handleWheel = useCallback(
     (e: React.WheelEvent<HTMLCanvasElement>) => {
       e.preventDefault();
+      const rect = e.currentTarget.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+
+      // One continuous scroll keeps doing what it started with, even if a shrinking thumbnail
+      // slips out from under the pointer or a zooming map slides one underneath it.
+      const now = performance.now();
+      const gesture = wheelGestureRef.current;
+      if (now > gesture.until) gesture.mode = findHitThumbCard(px, py) ? "thumbs" : "map";
+      gesture.until = now + WHEEL_GESTURE_IDLE_MS;
+      if (gesture.mode === "thumbs") {
+        onHoverClusterRef.current?.(null);
+        nudgeMapThumbScaleByWheel(e);
+        return;
+      }
+
       if (animRef.current) {
         cancelAnimationFrame(animRef.current.rafId);
         animRef.current = null;
       }
-      const rect = e.currentTarget.getBoundingClientRect();
-      const px = e.clientX - rect.left;
-      const py = e.clientY - rect.top;
 
       const cam = camRef.current;
       const worldBefore = TILE_SIZE * Math.pow(2, cam.zoom);
@@ -1940,20 +2008,16 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       emitCameraSnapshotNow();
       scheduleDraw();
     },
-    [size.width, size.height, emitCameraSnapshotNow, scheduleDraw],
+    [size.width, size.height, emitCameraSnapshotNow, scheduleDraw, findHitThumbCard],
   );
 
   const findHitCluster = useCallback((px: number, py: number): ScreenCluster | null => {
+    const card = findHitThumbCard(px, py);
+    if (card) return card;
     const arr = screenClustersRef.current;
-    // Search top-down (selected / thumbnails drawn last)
+    // Search top-down (selected drawn last)
     for (let i = arr.length - 1; i >= 0; i--) {
       const sc = arr[i];
-      if (sc.thumbRect) {
-        const tr = sc.thumbRect;
-        if (px >= tr.x - 2 && px <= tr.x + tr.w + 2 && py >= tr.y - 2 && py <= tr.y + tr.h + 2) {
-          return sc;
-        }
-      }
       const r = sc.itemCount > 1 ? Math.min(18, 12 + Math.log2(sc.itemCount) * 2.2) + 5 : 14;
       const dx = px - sc.x;
       const dy = py - sc.y;
@@ -1962,7 +2026,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       }
     }
     return null;
-  }, []);
+  }, [findHitThumbCard]);
 
   const screenToCoords = useCallback(
     (px: number, py: number): GpsCoordinates => {

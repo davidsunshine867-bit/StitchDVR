@@ -14,10 +14,18 @@ import {
   OfflineMapTheme,
 } from "./OfflineVectorMapCanvas";
 import { getDecodedMapImage } from "./mapThumbnailHelper";
+import {
+  WHEEL_GESTURE_IDLE_MS,
+  getMapThumbScale,
+  nudgeMapThumbScaleByWheel,
+  subscribeMapThumbScale,
+} from "./mapThumbScale";
 
 const GLOBE_RADIUS = 1.0;
 const MIN_CAM_DIST = 1.38;
 const MAX_CAM_DIST = 4.5;
+// Above this thumbnail size, cards are painted at double resolution so they stay sharp
+const HI_RES_THUMB_SCALE = 1.5;
 
 export interface GlobeHoverPayload {
   cluster: OfflineMapPinCluster;
@@ -536,13 +544,15 @@ function drawRoundedThumbCardTexture(
   hasReal: boolean,
   itemCount: number,
   isSelected: boolean,
+  resolution: number,
 ): THREE.CanvasTexture {
   const W = 192;
   const H = 128;
   const c = document.createElement("canvas");
-  c.width = W;
-  c.height = H;
+  c.width = W * resolution;
+  c.height = H * resolution;
   const ctx = c.getContext("2d")!;
+  ctx.scale(resolution, resolution);
   ctx.clearRect(0, 0, W, H);
 
   const pad = 8;
@@ -630,6 +640,28 @@ function drawRoundedThumbCardTexture(
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
+}
+
+/** Sizes every thumbnail card for the current slider value and camera position. */
+function layoutThumbSprites(pinsGroup: THREE.Group, camera: THREE.PerspectiveCamera): void {
+  const scale = getMapThumbScale();
+  const enlarged = scale > 1;
+  const viewHeightPerDist = 2 * Math.tan((camera.fov * Math.PI) / 360);
+  for (const child of pinsGroup.children) {
+    const base = child.userData.thumbBaseSize as number | undefined;
+    if (!base) continue;
+    const sprite = child as THREE.Sprite;
+    // Keep an enlarged card within about half the view height when the camera is very close
+    const maxSize = 0.55 * viewHeightPerDist * camera.position.distanceTo(sprite.position);
+    const size = Math.min(base * scale, Math.max(base, maxSize));
+    sprite.scale.set(size * 1.5, size, 1);
+    // Grow upward from the location instead of over it
+    sprite.center.set(0.5, 0.5 * Math.min(1, base / size));
+    // Enlarged cards would be cut by the globe's curve, so hide the far side here instead
+    sprite.material.depthTest = !enlarged;
+    const facing = (child.userData.surfaceNormal as THREE.Vector3).dot(camera.position);
+    sprite.visible = facing > GLOBE_RADIUS * (enlarged ? 0.97 : 0.8);
+  }
 }
 
 const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
@@ -1030,6 +1062,7 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
         keepLooping = true;
       }
 
+      layoutThumbSprites(pinsGroup, camera);
       renderer.render(scene, camera);
       updateSelectedPopupScreenPos();
 
@@ -1160,6 +1193,20 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
     refs.requestRender();
   }, [bundle.baseReady, theme]);
 
+  // Resize thumbnail cards live; repaint their textures only when crossing the sharpness threshold
+  useEffect(() => {
+    if (pinDisplayMode !== "thumbnails") return;
+    let hiRes = getMapThumbScale() > HI_RES_THUMB_SCALE;
+    return subscribeMapThumbScale(() => {
+      const nextHiRes = getMapThumbScale() > HI_RES_THUMB_SCALE;
+      if (nextHiRes !== hiRes) {
+        hiRes = nextHiRes;
+        setThumbRebuildSeq((n) => n + 1);
+      }
+      sceneRefs.current?.requestRender();
+    });
+  }, [pinDisplayMode]);
+
   // Build 3D Pins OR Floating Framed Thumbnail Cards
   useEffect(() => {
     const refs = sceneRefs.current;
@@ -1175,6 +1222,7 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
       return a.hasReal === b.hasReal ? 0 : a.hasReal ? -1 : 1;
     });
     const visible = sorted.slice(0, maxPins);
+    const thumbResolution = getMapThumbScale() > HI_RES_THUMB_SCALE ? 2 : 1;
 
     for (let i = 0; i < visible.length; i++) {
       const c = visible[i];
@@ -1188,7 +1236,7 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
         const img = url
           ? getDecodedMapImage(url, () => setThumbRebuildSeq((n) => n + 1))
           : null;
-        const tex = drawRoundedThumbCardTexture(img, c.hasReal, c.itemCount, isSelected);
+        const tex = drawRoundedThumbCardTexture(img, c.hasReal, c.itemCount, isSelected, thumbResolution);
         const mat = new THREE.SpriteMaterial({
           map: tex,
           transparent: true,
@@ -1198,6 +1246,8 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
         const sprite = new THREE.Sprite(mat);
         const sizeScale = isSelected ? 0.145 : c.itemCount > 10 ? 0.125 : 0.105;
         sprite.scale.set(sizeScale * 1.5, sizeScale, 1);
+        sprite.userData.thumbBaseSize = sizeScale;
+        sprite.userData.surfaceNormal = normal;
         sprite.position.copy(surfacePos).addScaledVector(normal, sizeScale * 0.45);
         refs.pinsGroup.add(sprite);
         refs.hitMeshes.push({ mesh: sprite, cluster: c });
@@ -1359,6 +1409,7 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
 
   // Pointer dragging, wheel zoom, click & hover raycasting
   const dragRef = useRef({ active: false, moved: false, lastX: 0, lastY: 0, pointerId: -1 });
+  const wheelGestureRef = useRef<{ mode: "map" | "thumbs"; until: number }>({ mode: "map", until: 0 });
   const raycasterRef = useRef(new THREE.Raycaster());
   const ptrNdcRef = useRef(new THREE.Vector2());
 
@@ -1373,7 +1424,7 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
     ptrNdcRef.current.y = -(py / rect.height) * 2 + 1;
     raycasterRef.current.setFromCamera(ptrNdcRef.current, refs.camera);
 
-    const objs = refs.hitMeshes.map((h) => h.mesh);
+    const objs = refs.hitMeshes.map((h) => h.mesh).filter((m) => m.visible);
     const hits = raycasterRef.current.intersectObjects(objs, false);
     if (hits.length === 0) return null;
     const hitObj = hits[0].object;
@@ -1438,6 +1489,19 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     e.preventDefault();
+    // Wheel over a thumbnail resizes all thumbnails. A continuous scroll keeps its first target.
+    const now = performance.now();
+    const gesture = wheelGestureRef.current;
+    if (now > gesture.until) {
+      gesture.mode =
+        pinDisplayMode === "thumbnails" && raycastHit(e.clientX, e.clientY) ? "thumbs" : "map";
+    }
+    gesture.until = now + WHEEL_GESTURE_IDLE_MS;
+    if (gesture.mode === "thumbs") {
+      onHoverClusterRef.current?.(null);
+      nudgeMapThumbScaleByWheel(e);
+      return;
+    }
     camSphRef.current.isFlying = false;
     const factor = e.deltaY > 0 ? 1.12 : 0.89;
     camSphRef.current.dist = Math.max(

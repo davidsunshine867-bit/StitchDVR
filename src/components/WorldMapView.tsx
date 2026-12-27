@@ -146,6 +146,7 @@ import {
   prewarmMapClusterThumbnails,
   requestMapThumbUrl,
 } from "./mapThumbnailHelper";
+import MapThumbSizeSlider from "./MapThumbSizeSlider";
 import {
   ExploreModeStatus,
   FocusMemoryMeta,
@@ -4690,6 +4691,18 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               );
             }}
           />
+          )}
+
+          {/* Thumbnail size slider (2D map & 3D globe, only while thumbnails are shown) */}
+          {pinDisplayMode === "thumbnails" && (
+            <MapThumbSizeSlider
+              visible={!isFullscreen || fsHudVisible}
+              onInteract={() => {
+                if (!isFullscreen) return;
+                setFsHudVisible(true);
+                scheduleFsHudHide();
+              }}
+            />
           )}
 
           {/* Upgraded Mouse-Over Random Thumbnail Preview Card (works across both 2D & 3D maps!) */}
