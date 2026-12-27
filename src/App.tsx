@@ -333,7 +333,7 @@ import {
   useAppVersion,
 } from "./config/version";
 import {
-  ALWAYS_CHECK_INTERVAL_MS,
+  getBackgroundCheckIntervalMs,
   AvailableUpdateInfo,
   OPEN_UPDATE_MODAL_EVENT,
   UPDATER_PREFS_EVENT,
@@ -512,7 +512,7 @@ export default function App() {
     }
 
     // 24/7 periodic background update scheduler:
-    // - Always Check enabled: calls home once every 4 hours.
+    // - Always Check enabled: calls home once every 4 hours (every 30 minutes with automatic install).
     // - Otherwise: checks every 15 minutes whether an active snooze expired or the configured N-week interval elapsed.
     let alwaysCheckTimer: ReturnType<typeof setInterval> | null = null;
     let snoozeHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
@@ -532,7 +532,7 @@ export default function App() {
       if (prefs.alwaysCheck) {
         if (
           triggerImmediateIfDue &&
-          Date.now() - getLastUpdateCheckAt() >= ALWAYS_CHECK_INTERVAL_MS
+          Date.now() - getLastUpdateCheckAt() >= getBackgroundCheckIntervalMs(prefs)
         ) {
           runBackgroundUpdateCheck(true);
         }
@@ -540,7 +540,7 @@ export default function App() {
           if (getUpdaterPrefs().alwaysCheck) {
             runBackgroundUpdateCheck(true);
           }
-        }, ALWAYS_CHECK_INTERVAL_MS);
+        }, getBackgroundCheckIntervalMs(prefs));
       } else {
         const HEARTBEAT_MS = 15 * 60 * 1000;
         snoozeHeartbeatTimer = setInterval(() => {

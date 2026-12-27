@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Download,
   RefreshCw,
@@ -10,7 +10,8 @@ import {
   Loader2,
   ShieldCheck,
 } from "lucide-react";
-import { formatBytes } from "../utils";
+import { formatBytes, ThumbnailPrioritization } from "../utils";
+import { hasActiveLongJobs } from "../services/longJobTracker";
 import {
   AvailableUpdateInfo,
   UpdateDownloadProgress,
@@ -27,6 +28,8 @@ interface UpdatePromptModalProps {
   onClose: () => void;
 }
 
+const AUTO_INSTALL_IDLE_SECONDS = 20;
+
 const WEEK_OPTIONS = Array.from({ length: 52 }, (_, idx) => idx + 1);
 
 export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
@@ -39,6 +42,8 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
   const [isInstalling, setIsInstalling] = useState(false);
   const [progress, setProgress] = useState<UpdateDownloadProgress | null>(null);
   const [installError, setInstallError] = useState<string | null>(null);
+  const [autoInstallIn, setAutoInstallIn] = useState<number | null>(null);
+  const installRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
     if (!update) return;
@@ -46,6 +51,38 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
     setIsInstalling(false);
     setProgress(null);
     setInstallError(null);
+  }, [update]);
+
+  // Automatic install: starts after a stretch with no input, no playback and no running export.
+  // Any input restarts the countdown, closing the prompt cancels it, and a failed attempt is not retried.
+  useEffect(() => {
+    if (!update || !getUpdaterPrefs().autoInstall) {
+      setAutoInstallIn(null);
+      return;
+    }
+    let lastBusyAt = Date.now();
+    const markBusy = () => {
+      lastBusyAt = Date.now();
+    };
+    const inputEvents = ["pointerdown", "pointermove", "wheel", "keydown"] as const;
+    inputEvents.forEach((name) => window.addEventListener(name, markBusy, { capture: true, passive: true }));
+    setAutoInstallIn(AUTO_INSTALL_IDLE_SECONDS);
+    const timer = window.setInterval(() => {
+      if (ThumbnailPrioritization.isPlaying || hasActiveLongJobs()) markBusy();
+      const left = AUTO_INSTALL_IDLE_SECONDS - Math.floor((Date.now() - lastBusyAt) / 1000);
+      if (left > 0) {
+        setAutoInstallIn(left);
+        return;
+      }
+      stop();
+      setAutoInstallIn(null);
+      void installRef.current();
+    }, 1000);
+    const stop = () => {
+      window.clearInterval(timer);
+      inputEvents.forEach((name) => window.removeEventListener(name, markBusy, { capture: true }));
+    };
+    return stop;
   }, [update]);
 
   if (!update) return null;
@@ -80,6 +117,8 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
       setIsInstalling(false);
     }
   };
+
+  installRef.current = handleInstallAndRestart;
 
   const handleSnooze = async () => {
     if (isInstalling) return;
@@ -174,6 +213,12 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
               Your albums, flags, sessions, settings, and local cache stay completely intact across updates.
             </span>
           </div>
+
+          {autoInstallIn !== null && !isInstalling && (
+            <p className="text-xs text-zinc-400" role="status">
+              Installs and restarts by itself after {autoInstallIn}s with nothing playing or exporting. Close this to skip it.
+            </p>
+          )}
 
           {/* Live Download & Install Progress Bar */}
           {progress && (

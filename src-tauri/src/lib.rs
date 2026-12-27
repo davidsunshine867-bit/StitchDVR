@@ -430,12 +430,12 @@ fn enumerate_windows_drives() -> Vec<SystemDriveInfo> {
   }]
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_system_drives() -> Vec<SystemDriveInfo> {
   enumerate_windows_drives()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_directory_entries(path: String) -> Result<Vec<DirEntryInfo>, String> {
   let target = Path::new(&path);
   let read_dir = fs::read_dir(target).map_err(|e| format!("Cannot open {}: {}", path, e))?;
@@ -499,8 +499,24 @@ fn list_directory_entries(path: String) -> Result<Vec<DirEntryInfo>, String> {
   Ok(entries)
 }
 
+// Tauri runs plain (non-async) commands on the window's own thread, so any command that touches
+// the disk or starts a process must be `async`; otherwise the whole window freezes until it returns.
+// Walking a large library can take many seconds, so it gets a dedicated blocking thread.
 #[tauri::command]
-fn scan_native_paths(
+async fn scan_native_paths(
+  paths: Vec<String>,
+  include_photos: bool,
+  include_videos: bool,
+  include_subfolders: bool,
+) -> Result<Vec<NativeMediaEntry>, String> {
+  tauri::async_runtime::spawn_blocking(move || {
+    scan_native_paths_blocking(paths, include_photos, include_videos, include_subfolders)
+  })
+  .await
+  .map_err(|e| format!("Folder scan failed: {e}"))?
+}
+
+fn scan_native_paths_blocking(
   paths: Vec<String>,
   include_photos: bool,
   include_videos: bool,
@@ -712,7 +728,7 @@ fn scan_native_paths(
   Ok(results)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn read_native_file_slice(path: String, start: u64, end: u64) -> Result<tauri::ipc::Response, String> {
   if end <= start {
     return Ok(tauri::ipc::Response::new(Vec::<u8>::new()));
@@ -2239,7 +2255,7 @@ fn set_webview2_compositor_preset(preset: String) -> Result<(), String> {
   Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_desktop_gpu_capabilities() -> DesktopNativeProbeResult {
   let persisted_gpu_mode = read_persisted_gpu_mode();
   let persisted_webview2_preset = read_persisted_webview2_preset();
@@ -2409,7 +2425,7 @@ fn sample_nvidia_gpu_cached() -> (bool, Option<f64>, Option<f64>, Option<f64>, O
   parsed
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_system_resource_usage() -> SystemResourceUsage {
   #[cfg(target_os = "windows")]
   let (cpu_usage_pct, ram_used_mb, ram_total_mb) = sample_windows_cpu_and_ram();
@@ -3404,7 +3420,7 @@ async fn interpolate_clip_fps(
   .map_err(|e| format!("LiquidFlow background worker failed: {e}"))?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn verify_rife_video_files(paths: Vec<String>) -> Vec<String> {
   let mut valid = Vec::new();
   for raw in paths {
@@ -3420,7 +3436,7 @@ fn verify_rife_video_files(paths: Vec<String>) -> Vec<String> {
   valid
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_rife_video_file(app: tauri::AppHandle, path: String) -> Result<bool, String> {
   let clean = normalize_win_cli_str(path.trim());
   if clean.is_empty() {
@@ -4127,7 +4143,7 @@ fn reveal_in_file_explorer(path: String) -> Result<(), String> {
   open_in_explorer(path, Some(true))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_drive_properties(path: String) -> Result<DrivePropertiesInfo, String> {
   let clean = normalize_win_cli_str(path.trim());
   if clean.is_empty() {
@@ -4670,7 +4686,7 @@ fn validate_entry_filename(name: &str) -> Result<String, String> {
   Ok(trimmed.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn rename_filesystem_entry(path: String, new_name: String) -> Result<RenameEntryResult, String> {
   let clean = normalize_win_cli_str(path.trim());
   if clean.is_empty() {
@@ -4761,7 +4777,7 @@ fn send_to_windows_recycle_bin(target: &Path) -> Result<(), String> {
   Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_filesystem_entry(path: String, move_to_recycle_bin: Option<bool>) -> Result<(), String> {
   let clean = normalize_win_cli_str(path.trim());
   if clean.is_empty() {
@@ -4789,7 +4805,7 @@ fn delete_filesystem_entry(path: String, move_to_recycle_bin: Option<bool>) -> R
   Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn check_paths_exist(paths: Vec<String>) -> Vec<bool> {
   paths
     .into_iter()
@@ -4969,7 +4985,7 @@ fn subtitle_stem_matches(media_stem: &str, candidate_file_name: &str) -> bool {
   false
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn discover_local_subtitles(media_path: String) -> Vec<DiscoveredSubtitleFile> {
   let clean = normalize_win_cli_str(media_path.trim());
   if clean.is_empty() {
@@ -6789,7 +6805,7 @@ async fn diag_pick_log_file(default_path: Option<String>) -> Result<Option<Strin
   }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn diag_get_temp_status(temp_dir: Option<String>) -> Result<DiagTempStatus, String> {
   let dir = resolve_diag_temp_dir(temp_dir.as_deref())?;
   let files = list_sorted_diag_files(&dir);
@@ -6817,7 +6833,7 @@ fn diag_open_temp_folder(temp_dir: Option<String>) -> Result<String, String> {
   Ok(dir_str)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn diag_clear_temp_folder(temp_dir: Option<String>) -> Result<(), String> {
   let dir = resolve_diag_temp_dir(temp_dir.as_deref())?;
   for (path, _, _) in list_sorted_diag_files(&dir) {
@@ -6826,7 +6842,7 @@ fn diag_clear_temp_folder(temp_dir: Option<String>) -> Result<(), String> {
   Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn diag_append_rolling_log(
   chunk: String,
   temp_dir: Option<String>,
@@ -6835,6 +6851,9 @@ fn diag_append_rolling_log(
   max_files: u32,
 ) -> Result<DiagLogWriteResult, String> {
   use std::io::Write;
+  // Appends now run off the window thread: keep them in order and rotation single-file.
+  static LOG_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+  let _guard = LOG_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
   let max_bytes = max_file_bytes.max(102_400);
   let keep_files = (max_files.max(1)).min(200) as usize;
   let chunk_bytes = chunk.as_bytes();
@@ -7062,7 +7081,7 @@ async fn remix_pick_save_path(
   }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn remix_write_temp_audio(filename: String, bytes: Vec<u8>) -> Result<String, String> {
   let clean_name: String = filename
     .chars()

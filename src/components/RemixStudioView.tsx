@@ -1,3 +1,4 @@
+import { trackLongJob } from "../services/longJobTracker";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AudioLines,
@@ -1267,7 +1268,7 @@ export const RemixStudioView: React.FC<RemixStudioViewProps> = ({
       });
 
       try {
-        const result = await invokeTauriCommand<{
+        const result = await trackLongJob(invokeTauriCommand<{
           outputPath: string;
           durationSec: number;
           clipCount: number;
@@ -1281,7 +1282,7 @@ export const RemixStudioView: React.FC<RemixStudioViewProps> = ({
           width: 1920,
           height: 1080,
           fps: 30,
-        });
+        }));
         return result.outputPath;
       } finally {
         unlisten();

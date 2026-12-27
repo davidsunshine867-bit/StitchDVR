@@ -171,6 +171,7 @@ import {
   clearSnooze,
   getUpdaterPrefs,
   setAlwaysCheck,
+  setAutoInstall,
   setSnoozeWeeks,
   triggerOpenUpdateModal,
 } from "../services/updaterService";
@@ -10848,7 +10849,8 @@ export default function SettingsManager({
                 {updaterPrefs.alwaysCheck ? (
                   <p className="text-[11px] text-emerald-400">
                     <span className="font-semibold">Always Check</span> enabled, checks for updates on launch and every{" "}
-                    <span className="font-mono font-semibold">4 hours</span> while running 24/7.
+                    <span className="font-mono font-semibold">{updaterPrefs.autoInstall ? "30 minutes" : "4 hours"}</span> while running 24/7.
+                    {updaterPrefs.autoInstall && " Updates install and restart StitchDVR by themselves when nothing is playing or exporting."}
                   </p>
                 ) : (
                   <p className="text-[11px] text-zinc-400">
@@ -10889,6 +10891,23 @@ export default function SettingsManager({
                   />
                   <RefreshCw className="w-3 h-3" />
                   <span>Always Check</span>
+                </label>
+
+                <label
+                  className={`flex items-center gap-2 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
+                    updaterPrefs.autoInstall
+                      ? "bg-emerald-500/15 border-emerald-500/45 text-emerald-300"
+                      : "bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:text-white"
+                  }`}
+                  title="Install new versions and restart StitchDVR without asking, when nothing is playing or exporting"
+                >
+                  <input
+                    type="checkbox"
+                    checked={updaterPrefs.autoInstall}
+                    onChange={(e) => setUpdaterPrefs(setAutoInstall(e.target.checked))}
+                    className="accent-emerald-500 w-3.5 h-3.5 rounded cursor-pointer"
+                  />
+                  <span>Install Automatically</span>
                 </label>
 
                 <label className="flex items-center gap-1.5 text-[11px] text-zinc-400">

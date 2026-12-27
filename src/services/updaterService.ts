@@ -14,11 +14,14 @@ export const OPEN_UPDATE_MODAL_EVENT = "stitchdvr-open-update-modal";
 
 export const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 export const ALWAYS_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
+export const AUTO_INSTALL_CHECK_INTERVAL_MS = 30 * 60 * 1000;
 
 export interface UpdaterPrefs {
   alwaysCheck: boolean;
   snoozeWeeks: number;
   snoozedUntil: number | null;
+  /** Install found updates and restart without a click, once the app is idle. Implies alwaysCheck. */
+  autoInstall: boolean;
 }
 
 export interface AvailableUpdateInfo {
@@ -79,6 +82,7 @@ export function recordUpdateCheckAt(timestamp: number = Date.now()): void {
 
 function writeUpdaterPrefs(prefs: UpdaterPrefs): UpdaterPrefs {
   const alwaysCheck = Boolean(prefs.alwaysCheck);
+  const autoInstall = alwaysCheck && Boolean(prefs.autoInstall);
   const normalized: UpdaterPrefs = {
     alwaysCheck,
     snoozeWeeks: clampSnoozeWeeks(prefs.snoozeWeeks),
@@ -89,6 +93,7 @@ function writeUpdaterPrefs(prefs: UpdaterPrefs): UpdaterPrefs {
       prefs.snoozedUntil > 0
         ? prefs.snoozedUntil
         : null,
+    autoInstall,
   };
   safeLocalStorage.setItem(UPDATER_PREFS_STORAGE_KEY, JSON.stringify(normalized));
   if (typeof window !== "undefined") {
@@ -100,7 +105,7 @@ function writeUpdaterPrefs(prefs: UpdaterPrefs): UpdaterPrefs {
 }
 
 export function getUpdaterPrefs(): UpdaterPrefs {
-  const fallback: UpdaterPrefs = { alwaysCheck: false, snoozeWeeks: 1, snoozedUntil: null };
+  const fallback: UpdaterPrefs = { alwaysCheck: false, snoozeWeeks: 1, snoozedUntil: null, autoInstall: false };
   try {
     const raw = safeLocalStorage.getItem(UPDATER_PREFS_STORAGE_KEY);
     if (!raw) return fallback;
@@ -117,6 +122,7 @@ export function getUpdaterPrefs(): UpdaterPrefs {
         parsed.snoozedUntil > 0
           ? parsed.snoozedUntil
           : null,
+      autoInstall: alwaysCheck && Boolean(parsed.autoInstall),
     };
   } catch {
     return fallback;
@@ -130,6 +136,20 @@ export function setAlwaysCheck(enabled: boolean): UpdaterPrefs {
     alwaysCheck: Boolean(enabled),
     snoozedUntil: enabled ? null : current.snoozedUntil,
   });
+}
+
+export function setAutoInstall(enabled: boolean): UpdaterPrefs {
+  const current = getUpdaterPrefs();
+  return writeUpdaterPrefs({
+    ...current,
+    alwaysCheck: enabled ? true : current.alwaysCheck,
+    snoozedUntil: enabled ? null : current.snoozedUntil,
+    autoInstall: Boolean(enabled),
+  });
+}
+
+export function getBackgroundCheckIntervalMs(prefs: UpdaterPrefs = getUpdaterPrefs()): number {
+  return prefs.autoInstall ? AUTO_INSTALL_CHECK_INTERVAL_MS : ALWAYS_CHECK_INTERVAL_MS;
 }
 
 export function setSnoozeWeeks(
@@ -148,6 +168,7 @@ export function snoozeCurrentUpdate(weeks?: number): UpdaterPrefs {
   const current = getUpdaterPrefs();
   const clamped = clampSnoozeWeeks(weeks ?? current.snoozeWeeks);
   return writeUpdaterPrefs({
+    ...current,
     alwaysCheck: false,
     snoozeWeeks: clamped,
     snoozedUntil: Date.now() + clamped * WEEK_MS,

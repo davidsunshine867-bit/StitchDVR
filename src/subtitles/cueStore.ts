@@ -1,3 +1,4 @@
+import { trackLongJob } from "../services/longJobTracker";
 import type React from "react";
 import { safeLocalStorage } from "../utils";
 import { isTauriEnvironment } from "../tauriWindowUtils";
@@ -926,10 +927,10 @@ export async function generateLocalWhisperTrack(
     };
   }
   try {
-    const item = await invokeTauriCommand<ExtractedSubtitleDto>(
+    const item = await trackLongJob(invokeTauriCommand<ExtractedSubtitleDto>(
       "generate_whisper_subtitles",
       { mediaPath, language: language || null },
-    );
+    ));
     const { format, cues } = parseSubtitleFile("whisper.srt", item.content);
     if (cues.length === 0) {
       return { ok: false, error: "Whisper completed but produced no subtitle cues." };

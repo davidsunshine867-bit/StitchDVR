@@ -1,3 +1,4 @@
+import { trackLongJob } from "./services/longJobTracker";
 import { safeLocalStorage } from "./utils";
 import { isTauriEnvironment } from "./tauriWindowUtils";
 
@@ -626,12 +627,12 @@ export async function invokeExportRifeVideo(params: {
 }): Promise<RifeExportResult> {
   const clampedFps = clampCustomFps(params.targetFps, 60);
   const clampedGpu = clampGpuIndex(params.gpuIndex, 0);
-  return invokeTauriCommand<RifeExportResult>("export_rife_video", {
+  return trackLongJob(invokeTauriCommand<RifeExportResult>("export_rife_video", {
     sourcePath: params.sourcePath,
     outputPath: params.outputPath && params.outputPath.trim() ? params.outputPath.trim() : null,
     targetFps: clampedFps,
     gpuIndex: clampedGpu,
-  });
+  }));
 }
 
 export async function invokeCancelRifeExportJob(): Promise<void> {

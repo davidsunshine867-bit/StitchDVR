@@ -200,9 +200,13 @@ export const useSystemDrives = () => {
   const [isScanningDrives, setIsScanningDrives] = useState(false);
   const isTauri = isTauriDesktop();
   const lastSignatureRef = useRef<string>("");
+  const silentPollInFlightRef = useRef(false);
 
   const rescanDrives = useCallback(async (silent: boolean = false) => {
     if (!isTauri) return [];
+    // A sleeping or failing drive can take longer than the poll interval to answer; never stack polls.
+    if (silent && silentPollInFlightRef.current) return [];
+    if (silent) silentPollInFlightRef.current = true;
     if (!silent) setIsScanningDrives(true);
     try {
       const list = await listSystemDrives();
@@ -213,6 +217,7 @@ export const useSystemDrives = () => {
       }
       return list;
     } finally {
+      if (silent) silentPollInFlightRef.current = false;
       if (!silent) setIsScanningDrives(false);
     }
   }, [isTauri]);

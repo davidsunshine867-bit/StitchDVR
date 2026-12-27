@@ -1,3 +1,4 @@
+import { trackLongJob } from "../services/longJobTracker";
 import { isTauriDesktop } from "../platformFs";
 import type { SubtitleTrack } from "../subtitles/types";
 import { parseVtt } from "../subtitles/parsers";
@@ -455,11 +456,11 @@ export async function cacheYouTubeVideoLocally(
   }
   const invoke = await getTauriInvoke();
   const targetRes = maxResolution || getYouTubeSettings().defaultCacheResolution;
-  const res = await invoke<YouTubeCacheStatusResult>("yt_cache_video_locally", {
+  const res = await trackLongJob(invoke<YouTubeCacheStatusResult>("yt_cache_video_locally", {
     videoId,
     maxResolution: targetRes,
     forceRedownload: Boolean(forceRedownload),
-  });
+  }));
   void refreshYouTubeBackendDiagnosticsSnapshot();
   return res;
 }
