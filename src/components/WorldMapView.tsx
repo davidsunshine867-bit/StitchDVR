@@ -74,7 +74,8 @@ import {
   startBackgroundGpsScanner,
 } from "../gpsIndexStore";
 import { loadAlbumMediaCache, rehydrateCachedVideos } from "../albumMediaCache";
-import { Virtuoso, VirtuosoHandle } from "react-virtuoso";
+import { Virtuoso, VirtuosoHandle, type StateSnapshot } from "react-virtuoso";
+import type { GlobeOrbitSnapshot } from "./WorldGlobe3DCanvas";
 import {
   CompiledAlbumMatcher,
   compileAlbumEntryMatcher,
@@ -204,7 +205,14 @@ interface MapViewSessionSnapshot {
   selectedClusterKey: string | null;
   clusterItemIndex: number;
   lastConsumedFocusReqId: number;
+  lastConsumedMapFilterReqId: number;
   listDisplayLimit: number;
+  selectedCityNames: string[] | null;
+  interactionMode: OfflineMapInteractionMode;
+  polygonPts: GpsCoordinates[];
+  isPolygonClosed: boolean;
+  globeOrbit: GlobeOrbitSnapshot | null;
+  listScroll: { mode: "list" | "thumbnail"; state: StateSnapshot } | null;
 }
 
 const DEFAULT_MAP_LIST_LIMIT = 300;
@@ -222,7 +230,14 @@ const savedMapSession: MapViewSessionSnapshot = {
   selectedClusterKey: null,
   clusterItemIndex: 0,
   lastConsumedFocusReqId: 0,
+  lastConsumedMapFilterReqId: 0,
   listDisplayLimit: DEFAULT_MAP_LIST_LIMIT,
+  selectedCityNames: null,
+  interactionMode: "pan",
+  polygonPts: [],
+  isPolygonClosed: false,
+  globeOrbit: null,
+  listScroll: null,
 };
 
 interface BuiltMapDataset {
@@ -1206,13 +1221,17 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const sidebarResizeRef = useRef<{ startX: number; initW: number } | null>(null);
 
   // City Filter (Update 7)
-  const [selectedCityNames, setSelectedCityNames] = useState<Set<string> | null>(null);
+  const [selectedCityNames, setSelectedCityNames] = useState<Set<string> | null>(() =>
+    savedMapSession.selectedCityNames ? new Set(savedMapSession.selectedCityNames) : null,
+  );
   const [citiesModalOpen, setCitiesModalOpen] = useState(false);
 
   // Map Navigation: Box Zoom & Editable Polygon Filter (Update 3)
-  const [interactionMode, setInteractionMode] = useState<OfflineMapInteractionMode>("pan");
-  const [polygonPts, setPolygonPts] = useState<GpsCoordinates[]>([]);
-  const [isPolygonClosed, setIsPolygonClosed] = useState(false);
+  const [interactionMode, setInteractionMode] = useState<OfflineMapInteractionMode>(
+    () => savedMapSession.interactionMode,
+  );
+  const [polygonPts, setPolygonPts] = useState<GpsCoordinates[]>(() => savedMapSession.polygonPts);
+  const [isPolygonClosed, setIsPolygonClosed] = useState(() => savedMapSession.isPolygonClosed);
 
   // Left List View Options: Filmstrip & List/Thumbnail toggle
   const [showFilmstrip, setShowFilmstrip] = useState<boolean>(() => {
@@ -1360,6 +1379,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     savedMapSession.selectedClusterKey = selectedClusterKey;
     savedMapSession.clusterItemIndex = clusterItemIndex;
     savedMapSession.listDisplayLimit = listDisplayLimit;
+    savedMapSession.selectedCityNames = selectedCityNames ? Array.from(selectedCityNames) : null;
+    savedMapSession.interactionMode = interactionMode;
+    savedMapSession.polygonPts = polygonPts;
+    savedMapSession.isPolygonClosed = isPolygonClosed;
   }, [
     sourceFilter,
     mediaFilter,
@@ -1372,6 +1395,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     selectedClusterKey,
     clusterItemIndex,
     listDisplayLimit,
+    selectedCityNames,
+    interactionMode,
+    polygonPts,
+    isPolygonClosed,
   ]);
 
   // All albums media hydrated from RAM cache + permanent IndexedDB album cache (persisted across view switches)
@@ -2974,11 +3001,12 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   }, [cityQuery, cityMatches, handleJumpToCity]);
 
   // Restore saved Map View filter boundary when user clicks "(N) From Map View Filter, Click to Open"
-  const lastHandledMapFilterReqRef = useRef<number>(0);
+  const lastHandledMapFilterReqRef = useRef<number>(savedMapSession.lastConsumedMapFilterReqId);
   useEffect(() => {
     if (!focusedMapFilter || !focusedMapFilter.reqId) return;
     if (focusedMapFilter.reqId === lastHandledMapFilterReqRef.current) return;
     lastHandledMapFilterReqRef.current = focusedMapFilter.reqId;
+    savedMapSession.lastConsumedMapFilterReqId = focusedMapFilter.reqId;
     const f = focusedMapFilter.filter;
     autoFittedOnceRef.current = true;
     setSelectedClusterKey(null);
@@ -3116,6 +3144,22 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   );
 
   const listVirtuosoRef = useRef<VirtuosoHandle | null>(null);
+  // List scroll position: restored once when the map reopens, saved whenever scrolling settles
+  const restoreListScrollRef = useRef(savedMapSession.listScroll);
+  useEffect(() => {
+    restoreListScrollRef.current = null;
+  }, []);
+  const restoredListState =
+    restoreListScrollRef.current?.mode === listViewMode ? restoreListScrollRef.current.state : undefined;
+  const handleListScrolling = useCallback(
+    (scrolling: boolean) => {
+      if (scrolling) return;
+      listVirtuosoRef.current?.getState((state) => {
+        savedMapSession.listScroll = { mode: listViewMode, state };
+      });
+    },
+    [listViewMode],
+  );
   const thumbCols = sidebarWidth >= 600 ? 3 : 2;
   const thumbRowCount = useMemo(
     () => Math.ceil(visibleListPoints.length / thumbCols),
@@ -4054,6 +4098,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 <Virtuoso
                   key="map-virtuoso-thumb"
                   ref={listVirtuosoRef}
+                  restoreStateFrom={restoredListState}
+                  isScrolling={handleListScrolling}
                   style={{ height: "100%", width: "100%" }}
                   totalCount={thumbRowCount}
                   overscan={240}
@@ -4137,6 +4183,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 <Virtuoso
                   key="map-virtuoso-list"
                   ref={listVirtuosoRef}
+                  restoreStateFrom={restoredListState}
+                  isScrolling={handleListScrolling}
                   style={{ height: "100%", width: "100%" }}
                   data={visibleListPoints}
                   overscan={260}
@@ -4325,6 +4373,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   setClusterItemIndex(0);
                 }}
                 cameraTarget={cameraTarget}
+                initialOrbit={savedMapSession.globeOrbit}
+                onOrbitSave={(orbit) => {
+                  savedMapSession.globeOrbit = orbit;
+                }}
                 pinDisplayMode={pinDisplayMode}
                 animateThumbnails={animateThumbnails}
                 thumbTick={thumbTick}

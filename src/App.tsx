@@ -854,6 +854,12 @@ export default function App() {
   } | null>(null);
 
   const lastOpenedMediaFromMapAtRef = useRef<number>(0);
+  // True from opening the map until the player is shown: Map then reopens exactly as it was left
+  const keepMapViewRef = useRef(false);
+  useEffect(() => {
+    if (viewMode === "map") keepMapViewRef.current = true;
+    else if (viewMode === "player") keepMapViewRef.current = false;
+  }, [viewMode]);
 
   const handleOpenLocationOnMap = useCallback(
     (videoId?: string | null, coords?: GpsCoordinates | null, zoom?: number | null) => {
@@ -891,7 +897,8 @@ export default function App() {
       return;
     }
 
-    const currentMedia = activePlayingVideoRef.current;
+    // Only jump to the playing item when coming from the player, not back from Settings etc.
+    const currentMedia = keepMapViewRef.current ? null : activePlayingVideoRef.current;
     if (currentMedia) {
       const fastReal = resolveRealGpsForVideoSync(currentMedia);
       if (fastReal) {

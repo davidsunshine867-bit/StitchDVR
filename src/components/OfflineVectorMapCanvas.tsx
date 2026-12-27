@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from "react";
 import { Plus, Minus, Globe, Layers } from "lucide-react";
 import {
   OfflineCity,
@@ -587,6 +587,13 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   useEffect(() => {
     return () => {
       if (boundsEmitTimerRef.current) clearTimeout(boundsEmitTimerRef.current);
+      // Leaving mid-flight: save where the camera was heading, not a half-way frame
+      const anim = animRef.current;
+      if (anim) {
+        camRef.current.mx = ((anim.toMx % 1) + 1) % 1;
+        camRef.current.my = anim.toMy;
+        camRef.current.zoom = anim.toZoom;
+      }
       emitCameraSnapshotNow();
     };
   }, [emitCameraSnapshotNow]);
@@ -658,8 +665,8 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     return unsub;
   }, [onBundleStatusChange]);
 
-  // Observe container resize
-  useEffect(() => {
+  // Observe container resize (layout effect so the first paint already uses the real size)
+  useLayoutEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const updateSize = () => {
@@ -1739,12 +1746,17 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     }
   }, [bundle, size.width, size.height, palette, theme, layerOptions, clusters, selectedClusterKey, projectPoint, polygon, isPolygonClosed, pinDisplayMode, animateThumbnails, thumbTick, arcFrom, arcTo, activePulseCoords]);
 
+  // Queued frames must call the latest draw: a frame queued before a resize would otherwise
+  // paint at the old size and stay stretched until the next interaction.
+  const drawRef = useRef(draw);
+  drawRef.current = draw;
+
   const scheduleDrawRef = useRef<() => void>(() => {});
   const scheduleDraw = useCallback(() => {
     if (renderRafRef.current) return;
     renderRafRef.current = requestAnimationFrame(() => {
       renderRafRef.current = 0;
-      draw();
+      drawRef.current();
     });
   }, [draw]);
   scheduleDrawRef.current = scheduleDraw;
@@ -1817,7 +1829,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         camRef.current.mx = (((fromMx + (toMx - fromMx) * ease) % 1) + 1) % 1;
         camRef.current.my = fromMy + (toMy - fromMy) * ease;
         camRef.current.zoom = fromZoom + (toZoom - fromZoom) * ease;
-        draw();
+        drawRef.current();
         if (t < 1) {
           animRef.current = {
             rafId: requestAnimationFrame(step),
@@ -1848,7 +1860,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         toZoom,
       };
     },
-    [draw, emitCameraSnapshotNow],
+    [emitCameraSnapshotNow],
   );
 
   // External camera focus requests (selecting a pin, jumping to a searched city, or screensaver fly)

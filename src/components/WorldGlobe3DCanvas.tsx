@@ -27,12 +27,22 @@ export interface GlobeHoverPayload {
   height: number;
 }
 
+export interface GlobeOrbitSnapshot {
+  lat: number;
+  lng: number;
+  dist: number;
+}
+
 interface WorldGlobe3DCanvasProps {
   theme: OfflineMapTheme;
   clusters: OfflineMapPinCluster[];
   selectedClusterKey: string | null;
   onSelectCluster: (key: string | null) => void;
   cameraTarget?: OfflineMapCameraTarget | null;
+  /** Orbit position to start from (restores the previous view) */
+  initialOrbit?: GlobeOrbitSnapshot | null;
+  /** Reports the orbit position when the globe is closed */
+  onOrbitSave?: (orbit: GlobeOrbitSnapshot) => void;
   pinDisplayMode: "pins" | "thumbnails";
   animateThumbnails: boolean;
   thumbTick: number;
@@ -628,6 +638,8 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
   selectedClusterKey,
   onSelectCluster,
   cameraTarget,
+  initialOrbit = null,
+  onOrbitSave,
   pinDisplayMode,
   animateThumbnails,
   thumbTick,
@@ -672,9 +684,9 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
 
   // Spherical camera state in refs for silky 60fps orbiting
   const camSphRef = useRef({
-    lat: 20,
-    lng: 10,
-    dist: 2.9,
+    lat: initialOrbit?.lat ?? 20,
+    lng: initialOrbit?.lng ?? 10,
+    dist: initialOrbit?.dist ?? 2.9,
     targetLat: 20,
     targetLng: 10,
     targetDist: 2.9,
@@ -688,6 +700,19 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
     velLat: 0,
     velLng: 0,
   });
+
+  const onOrbitSaveRef = useRef(onOrbitSave);
+  onOrbitSaveRef.current = onOrbitSave;
+  useEffect(() => {
+    return () => {
+      const s = camSphRef.current;
+      onOrbitSaveRef.current?.(
+        s.isFlying
+          ? { lat: s.targetLat, lng: s.targetLng, dist: s.targetDist }
+          : { lat: s.lat, lng: s.lng, dist: s.dist },
+      );
+    };
+  }, []);
 
   const sceneRefs = useRef<{
     renderer: THREE.WebGLRenderer;
@@ -722,6 +747,9 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
     s.toVec.copy(latLngToVec3(lat, lng, 1)).normalize();
     s.fromDist = s.dist;
     s.toDist = Math.max(MIN_CAM_DIST, Math.min(MAX_CAM_DIST, dist));
+    s.targetLat = lat;
+    s.targetLng = lng;
+    s.targetDist = s.toDist;
     s.flyStart = performance.now();
     s.flyDur = durationMs;
     s.isFlying = true;
