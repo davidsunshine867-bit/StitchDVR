@@ -299,7 +299,7 @@ import { get, set, keys, del } from "idb-keyval";
 import {
   CachedAlbumMediaRecord,
   loadAlbumMediaCache,
-  rehydrateCachedVideos,
+  rehydrateCachedVideosAsync,
   saveAlbumMediaCacheNow,
   scheduleAlbumMediaCacheSave,
 } from "./albumMediaCache";
@@ -4265,7 +4265,7 @@ export default function App() {
       if (colVideos.length === 0) {
         const rec = await loadAlbumMediaCache(album.id);
         if (rec && rec.entries.length > 0) {
-          colVideos = rehydrateCachedVideos(rec.entries);
+          colVideos = await rehydrateCachedVideosAsync(rec.entries);
           albumVideosCacheRef.current[album.id] = colVideos;
         }
       }
@@ -4887,7 +4887,11 @@ export default function App() {
       persistedRecord = await loadAlbumMediaCache(album.id);
       if (thisScanId !== currentAlbumScanIdRef.current) return false;
       if (persistedRecord && persistedRecord.entries.length > 0) {
-        const rehydrated = rehydrateCachedVideos(persistedRecord.entries);
+        const rehydrated = await rehydrateCachedVideosAsync(
+          persistedRecord.entries,
+          () => thisScanId !== currentAlbumScanIdRef.current,
+        );
+        if (thisScanId !== currentAlbumScanIdRef.current) return false;
         if (rehydrated.length > 0) {
           cached = rehydrated;
           albumVideosCacheRef.current[album.id] = rehydrated;
@@ -6871,7 +6875,7 @@ export default function App() {
       try {
         const persisted = await loadAlbumMediaCache(album.id);
         if (persisted && persisted.entries.length > 0) {
-          const rehydrated = rehydrateCachedVideos(persisted.entries);
+          const rehydrated = await rehydrateCachedVideosAsync(persisted.entries);
           if (rehydrated.length > 0) {
             albumVideosCacheRef.current[album.id] = rehydrated;
             cacheAlbumLru(album.id, rehydrated);

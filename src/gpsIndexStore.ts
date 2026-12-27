@@ -10,7 +10,7 @@ import {
   reverseGeocodeCoords,
 } from './gpsUtils';
 import { getCachedMediaDetails, getEffectiveGpsCoords } from './mediaDetailsCache';
-import { loadAlbumMediaCache, rehydrateCachedVideos } from './albumMediaCache';
+import { loadAlbumMediaCache, rehydrateCachedVideosAsync } from './albumMediaCache';
 import {
   ThumbnailPrioritization,
   isBackgroundProcessingPaused,
@@ -481,7 +481,8 @@ export function startBackgroundGpsScanner(
           if (vids.length === 0) {
             const cachedRec = await loadAlbumMediaCache(album.id);
             if (cachedRec && cachedRec.entries.length > 0) {
-              vids = rehydrateCachedVideos(cachedRec.entries);
+              vids = await rehydrateCachedVideosAsync(cachedRec.entries, () => workerStopRequested);
+              if (workerStopRequested) break;
             }
           }
 

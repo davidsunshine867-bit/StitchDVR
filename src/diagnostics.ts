@@ -539,6 +539,31 @@ export function installPerformanceDiagnostics(): void {
     }
   }
 
+  // 1b. Long frames name the functions that ran, which the longtask entries above cannot do
+  if (typeof PerformanceObserver !== "undefined" && PerformanceObserver.supportedEntryTypes?.includes("long-animation-frame")) {
+    const longFrameObs = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries() as any[]) {
+        if (entry.duration < 400) continue;
+        const scripts = ((entry.scripts || []) as any[])
+          .filter((s) => s.duration >= 50)
+          .sort((a, b) => b.duration - a.duration)
+          .slice(0, 4)
+          .map((s) => {
+            const where = String(s.sourceURL || "").split("/").pop() || "?";
+            const layout = Math.round(s.forcedStyleAndLayoutDuration || 0);
+            return `${s.sourceFunctionName || s.invoker || "anonymous"}@${where}:${s.sourceCharPosition ?? "?"} ${Math.round(s.duration)}ms${layout >= 20 ? ` (layout ${layout}ms)` : ""}`;
+          });
+        reportDiagnostic(
+          "WARN",
+          "PERF",
+          `[SLOW-FRAME] ${Math.round(entry.duration)}ms, busiest: ${scripts.join("; ") || "no script (rendering or waiting on Windows)"}`,
+          { durationMs: Math.round(entry.duration), startTime: Math.round(entry.startTime) },
+        );
+      }
+    });
+    longFrameObs.observe({ type: "long-animation-frame", buffered: true });
+  }
+
   // 2. Automatic Click / Menu-Open Latency Tracer
   // Measures pointerdown -> microtask -> rAF -> post-paint rAF and lists all processes in between
   let lastClickPerfTs = 0;

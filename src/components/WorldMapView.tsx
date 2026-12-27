@@ -73,7 +73,7 @@ import {
   getGpsFileKey,
   startBackgroundGpsScanner,
 } from "../gpsIndexStore";
-import { loadAlbumMediaCache, rehydrateCachedVideos } from "../albumMediaCache";
+import { loadAlbumMediaCache, rehydrateCachedVideosAsync } from "../albumMediaCache";
 import { Virtuoso, VirtuosoHandle, type StateSnapshot } from "react-virtuoso";
 import type { GlobeOrbitSnapshot } from "./WorldGlobe3DCanvas";
 import {
@@ -459,9 +459,14 @@ export function prewarmMapSessionCache(
           if (mapSessionDataCache.hydratedCache[alb.id]) {
             list = mapSessionDataCache.hydratedCache[alb.id];
           } else {
-            const cachedEntries = await loadAlbumMediaCache(alb.id).catch(() => null);
-            if (cachedEntries && cachedEntries.length > 0) {
-              list = rehydrateCachedVideos(cachedEntries);
+            const rec = await loadAlbumMediaCache(alb.id).catch(() => null);
+            if (rec && rec.entries.length > 0) {
+              const mustStop = () => shouldCancel() || isTimedOut();
+              list = await rehydrateCachedVideosAsync(rec.entries, mustStop);
+              // A stopped run leaves a partial list, which must never be kept as the whole album
+              if (mustStop()) {
+                return { completed: false, timedOut: isTimedOut(), cancelled: shouldCancel(), pointCount: 0, thumbsWarmed: 0 };
+              }
               mapSessionDataCache.hydratedCache[alb.id] = list;
             }
           }
@@ -1954,7 +1959,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               const rec = await loadAlbumMediaCache(alb.id);
               if (isAborted()) return;
               if (rec && rec.entries.length > 0) {
-                list = rehydrateCachedVideos(rec.entries);
+                list = await rehydrateCachedVideosAsync(rec.entries, isAborted);
+                if (isAborted()) return;
                 hydratedCacheRef.current[alb.id] = list;
               }
             }

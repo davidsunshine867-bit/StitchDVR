@@ -6,6 +6,7 @@ import {
   hexToRgb01,
   areSettingsNeutral,
 } from "../videoAdjustments";
+import { reportDiagnostic } from "../diagnostics";
 
 export interface FastFlowRuntimeStats {
   active: boolean;
@@ -779,9 +780,15 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
         }
       };
 
+      const contextStartedAt = performance.now();
       const gl =
         tryContext("webgl2", baseAttrs) ||
         tryContext("webgl", baseAttrs);
+      const contextMs = Math.round(performance.now() - contextStartedAt);
+      if (contextMs >= 300) {
+        // Creating the context waits on the GPU process and blocks the screen meanwhile
+        reportDiagnostic("WARN", "PERF", `[WEBGL-INIT] Creating the video surface blocked for ${contextMs}ms`, { durationMs: contextMs });
+      }
 
       if (!gl) {
         setWebglReady(false);

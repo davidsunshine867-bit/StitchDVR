@@ -127,7 +127,39 @@ export const serializeVideoToCacheEntry = (v: VideoFile): CachedAlbumMediaEntry 
 
 export const rehydrateCachedVideos = (entries: CachedAlbumMediaEntry[]): VideoFile[] => {
   const out: VideoFile[] = [];
-  for (let i = 0; i < entries.length; i++) {
+  rehydrateRange(entries, 0, entries.length, out);
+  return out;
+};
+
+/**
+ * Same result as rehydrateCachedVideos, in short slices so a library with hundreds of thousands
+ * of items does not freeze the screen. Stops early (with a partial list) once shouldStop() is true.
+ */
+export const rehydrateCachedVideosAsync = async (
+  entries: CachedAlbumMediaEntry[],
+  shouldStop?: () => boolean,
+): Promise<VideoFile[]> => {
+  const out: VideoFile[] = [];
+  const STEP = 500;
+  let sliceStart = performance.now();
+  for (let i = 0; i < entries.length; i += STEP) {
+    rehydrateRange(entries, i, Math.min(entries.length, i + STEP), out);
+    if (performance.now() - sliceStart >= 12) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      if (shouldStop?.()) return out;
+      sliceStart = performance.now();
+    }
+  }
+  return out;
+};
+
+const rehydrateRange = (
+  entries: CachedAlbumMediaEntry[],
+  from: number,
+  to: number,
+  out: VideoFile[],
+): void => {
+  for (let i = from; i < to; i++) {
     const e = entries[i];
     if (!e || !e.absolutePath) continue;
     const nativeEntry: NativeMediaEntry = {
@@ -189,7 +221,6 @@ export const rehydrateCachedVideos = (entries: CachedAlbumMediaEntry[]): VideoFi
     }
     out.push(vf);
   }
-  return out;
 };
 
 /**
