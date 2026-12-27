@@ -1,6 +1,6 @@
 import { Calendar, HardDrive, Database, Clock, ChevronRight, Search, X, ChevronLeft, Folder, FileText, List, History as HistoryIcon, Layers, HelpCircle, Info, Activity, FolderTree, Sun, Moon, Sunrise, Sunset, Sparkles, SlidersHorizontal, Filter, Star, Plus, Hourglass, Square, Sliders, PanelLeftClose } from 'lucide-react';
 import { Album, VideoFile } from '../types';
-import { formatBytes, formatDuration, formatInfoDuration, formatWindowsPath, formatFolderDisplay, getStartOfDay, getEndOfDay, getStartOfWeek, getEndOfWeek, getStartOfMonth, getEndOfMonth, getStartOfYear, getEndOfYear, getGlobalFocusTime, safeLocalStorage, DaypartFilter, isHourMatchingDaypart, isVideoMatchingDaypart, getDaypartMeta } from '../utils';
+import { formatBytes, formatDuration, formatWindowsPath, formatFolderDisplay, getStartOfDay, getEndOfDay, getStartOfWeek, getEndOfWeek, getStartOfMonth, getEndOfMonth, getStartOfYear, getEndOfYear, getGlobalFocusTime, safeLocalStorage, DaypartFilter, isHourMatchingDaypart, isVideoMatchingDaypart, getDaypartMeta } from '../utils';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
 import { SearchScope, isVideoMatchingSearch, getWatchHistory, addSearchHistoryItem, getSearchEngineConfig, SearchEngineConfig, WatchHistoryItem } from '../searchUtils';
@@ -1307,13 +1307,11 @@ export default function CalendarSidebar({
           <div className="flex flex-wrap items-center justify-between text-xs font-mono gap-x-3 gap-y-0.5 min-w-0">
             <div className="whitespace-nowrap" title={`Total Storage: ${formatBytes(stats.size)}`}>
               <span className="text-zinc-500">Storage: </span>
-              <span className="text-zinc-200 font-semibold">{formatBytes(stats.size).replace(' ', '')}</span>
+              <span className="text-zinc-200 font-semibold">{formatBytes(stats.size)}</span>
             </div>
             <div className="whitespace-nowrap" title={`Total Footage: ${formatDuration(stats.duration)}`}>
               <span className="text-zinc-500">Footage: </span>
-              <span className="text-zinc-200 font-semibold">
-                {stats.duration >= 100 * 3600 ? `${Math.floor(stats.duration / 3600).toLocaleString()}h` : formatInfoDuration(stats.duration)}
-              </span>
+              <span className="text-zinc-200 font-semibold">{formatDuration(stats.duration)}</span>
             </div>
             <div className="whitespace-nowrap" title={`Total Items: ${stats.count.toLocaleString()}`}>
               <span className="text-zinc-500">Items: </span>
