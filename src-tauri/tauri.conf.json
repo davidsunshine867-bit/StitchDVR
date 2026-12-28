@@ -47,7 +47,9 @@
       "binaries/exiftool"
     ],
     "resources": [
-      "binaries/rife-v4.6/**/*"
+      "binaries/rife-v4.6/**/*",
+      "exiftool_files/**/*",
+      "binaries/exiftool-LICENSE.txt"
     ]
   },
   "plugins": {

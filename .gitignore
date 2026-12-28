@@ -12,6 +12,8 @@ dist
 src-tauri/target
 
 src-tauri/binaries/*.exe
+src-tauri/exiftool_files/
+src-tauri/binaries/exiftool-LICENSE.txt
 
 # AI Studio chat attachments (diagnostic logs and screenshots contain private paths and file names)
 public/assets/aistudio/

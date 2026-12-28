@@ -217,6 +217,270 @@ jobs:
           $ytVersion = (& $ytDest --version).Trim()
           Write-Host "Staged verified yt-dlp sidecar v$ytVersion ($([math]::Round((Get-Item $ytDest).Length / 1MB, 1)) MB, SHA-256: $actualHash)"
 
+      - name: Download ExifTool sidecar binary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          if (-not (Get-Command 7z -ErrorAction SilentlyContinue)) {
+            throw "7z is not available on this runner."
+          }
+
+          New-Item -ItemType Directory -Force -Path "src-tauri/binaries" | Out-Null
+          $exeDest = "src-tauri/binaries/exiftool-x86_64-pc-windows-msvc.exe"
+          $filesDest = "src-tauri/exiftool_files"
+          $licenseDest = "src-tauri/binaries/exiftool-LICENSE.txt"
+          $extractDir = Join-Path $env:TEMP "exiftool_extracted"
+          $pinnedVersion = "13.71"
+          $userAgent = "Mozilla/5.0 StitchDVR-CI"
+
+          Remove-Item -Force -ErrorAction SilentlyContinue $exeDest
+          Remove-Item -Force -ErrorAction SilentlyContinue $licenseDest
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $filesDest
+          New-Item -ItemType Directory -Force -Path $filesDest | Out-Null
+
+          function Get-ExpectedExifToolHash {
+            param(
+              [string[]]$ChecksumUrls,
+              [string]$FileName
+            )
+            $escaped = [regex]::Escape($FileName)
+            foreach ($csUrl in $ChecksumUrls) {
+              $csPath = Join-Path $env:TEMP "exiftool_checksums.txt"
+              Remove-Item -Force -ErrorAction SilentlyContinue $csPath
+              try {
+                & curl.exe -fL -A $userAgent --retry 2 --retry-delay 3 --connect-timeout 20 "$csUrl" -o "$csPath"
+                if ($LASTEXITCODE -ne 0 -or !(Test-Path $csPath)) {
+                  continue
+                }
+                $lines = Get-Content -Path $csPath
+                foreach ($line in $lines) {
+                  if ($line -match "SHA2?-?256\([^)]*$escaped\)\s*=\s*([0-9a-fA-F]{64})") {
+                    return @{ Algorithm = "SHA256"; Hash = $Matches[1].ToLower(); Source = $csUrl }
+                  }
+                  if ($line -match "^([0-9a-fA-F]{64})\s+\*?.*$escaped") {
+                    return @{ Algorithm = "SHA256"; Hash = $Matches[1].ToLower(); Source = $csUrl }
+                  }
+                }
+                foreach ($line in $lines) {
+                  if ($line -match "SHA1\([^)]*$escaped\)\s*=\s*([0-9a-fA-F]{40})") {
+                    return @{ Algorithm = "SHA1"; Hash = $Matches[1].ToLower(); Source = $csUrl }
+                  }
+                }
+              }
+              catch {
+                Write-Warning "Could not fetch checksum file ${csUrl}: $_"
+              }
+            }
+            return $null
+          }
+
+          $detectedVersion = $null
+          $versionUrls = @(
+            "https://exiftool.org/ver.txt",
+            "https://oliverbetz.de/cms/files/Artikel/ExifTool-for-Windows/exiftool_latest_version.txt"
+          )
+          foreach ($vUrl in $versionUrls) {
+            try {
+              $verPath = Join-Path $env:TEMP "exiftool_ver.txt"
+              Remove-Item -Force -ErrorAction SilentlyContinue $verPath
+              & curl.exe -fL -A $userAgent --retry 2 --retry-delay 3 --connect-timeout 20 "$vUrl" -o "$verPath"
+              if ($LASTEXITCODE -eq 0 -and (Test-Path $verPath)) {
+                $candidateVer = (Get-Content -Path $verPath -Raw).Trim()
+                if ($candidateVer -match '^\d+\.\d+$') {
+                  $detectedVersion = $candidateVer
+                  Write-Host "Detected latest ExifTool version: $detectedVersion (from $vUrl)"
+                  break
+                }
+              }
+            }
+            catch {
+              Write-Warning "Version lookup failed (${vUrl}): $_"
+            }
+          }
+
+          $versionsToTry = @()
+          if ($detectedVersion) {
+            $versionsToTry += $detectedVersion
+          }
+          if ($versionsToTry -notcontains $pinnedVersion) {
+            $versionsToTry += $pinnedVersion
+          }
+
+          $sources = @()
+          foreach ($ver in $versionsToTry) {
+            $fileName = "exiftool-${ver}_64.zip"
+            $officialChecksums = @(
+              "https://exiftool.org/checksums.txt",
+              "https://sourceforge.net/projects/exiftool/files/checksums-${ver}.txt/download",
+              "https://sourceforge.net/projects/exiftool/files/checksums.txt/download"
+            )
+            $sources += @{
+              Name         = "SourceForge Official ExifTool v$ver"
+              Version      = $ver
+              FileName     = $fileName
+              Url          = "https://sourceforge.net/projects/exiftool/files/${fileName}/download"
+              ChecksumUrls = $officialChecksums
+            }
+            $sources += @{
+              Name         = "exiftool.org Official Direct v$ver"
+              Version      = $ver
+              FileName     = $fileName
+              Url          = "https://exiftool.org/${fileName}"
+              ChecksumUrls = $officialChecksums
+            }
+            $sources += @{
+              Name         = "Oliver Betz Official Windows Package v$ver"
+              Version      = $ver
+              FileName     = $fileName
+              Url          = "https://oliverbetz.de/cms/files/Artikel/ExifTool-for-Windows/${fileName}"
+              ChecksumUrls = @()
+            }
+          }
+
+          $staged = $false
+          $stagedSourceName = ""
+          $stagedVersion = ""
+          $stagedSha256 = ""
+          $stagedReadme = ""
+
+          foreach ($source in $sources) {
+            $archivePath = Join-Path $env:TEMP "exiftool_archive.zip"
+            Write-Host "Trying ExifTool source: $($source.Name) ($($source.Url))"
+            try {
+              Remove-Item -Force -ErrorAction SilentlyContinue $archivePath
+              Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $extractDir
+
+              & curl.exe -fL -A $userAgent --retry 3 --retry-delay 5 --connect-timeout 30 "$($source.Url)" -o "$archivePath"
+              if ($LASTEXITCODE -ne 0 -or !(Test-Path $archivePath) -or ((Get-Item $archivePath).Length -lt 1MB)) {
+                throw "Download failed or returned an invalid file (<1MB) from $($source.Url)"
+              }
+
+              $zipMagic = [System.IO.File]::ReadAllBytes($archivePath)
+              if ($zipMagic.Length -lt 4 -or $zipMagic[0] -ne 0x50 -or $zipMagic[1] -ne 0x4B) {
+                throw "Downloaded file from $($source.Url) is not a valid ZIP archive (bad magic bytes)."
+              }
+
+              $actualSha256 = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLower()
+
+              if ($source.ChecksumUrls.Count -gt 0) {
+                $expected = Get-ExpectedExifToolHash -ChecksumUrls $source.ChecksumUrls -FileName $source.FileName
+                if ($null -ne $expected) {
+                  $actualForCheck = if ($expected.Algorithm -eq "SHA1") {
+                    (Get-FileHash -Path $archivePath -Algorithm SHA1).Hash.ToLower()
+                  } else {
+                    $actualSha256
+                  }
+                  if ($actualForCheck -ne $expected.Hash) {
+                    throw "$($expected.Algorithm) mismatch! Expected: $($expected.Hash), Actual: $actualForCheck (from $($expected.Source))"
+                  }
+                  Write-Host "Verified $($expected.Algorithm) checksum from $($expected.Source): $actualForCheck"
+                }
+                else {
+                  Write-Warning "No checksum entry published for $($source.FileName); proceeding with archive/PE/runtime smoke-test verification."
+                }
+              }
+              else {
+                Write-Host "No upstream checksum file for $($source.Name); archive SHA-256: $actualSha256"
+              }
+
+              & 7z x "$archivePath" "-o$extractDir" -y | Out-Null
+              if ($LASTEXITCODE -ne 0) {
+                throw "7z extraction failed for $archivePath"
+              }
+
+              $extractedExe = Get-ChildItem -Path $extractDir -Recurse -File -Filter "exiftool(-k).exe" | Select-Object -First 1
+              if ($null -eq $extractedExe) {
+                $extractedExe = Get-ChildItem -Path $extractDir -Recurse -File -Filter "exiftool.exe" | Select-Object -First 1
+              }
+              if ($null -eq $extractedExe) {
+                throw "ExifTool executable (exiftool(-k).exe / exiftool.exe) not found inside archive."
+              }
+
+              $exeBytes = [System.IO.File]::ReadAllBytes($extractedExe.FullName)
+              if ($exeBytes.Length -lt 50KB -or $exeBytes[0] -ne 0x4D -or $exeBytes[1] -ne 0x5A) {
+                throw "Extracted ExifTool executable failed PE header validation."
+              }
+
+              $extractedFilesDir = Join-Path $extractedExe.DirectoryName "exiftool_files"
+              if (!(Test-Path $extractedFilesDir -PathType Container)) {
+                throw "Companion 'exiftool_files' directory not found next to $($extractedExe.FullName)."
+              }
+              $companionFileCount = (Get-ChildItem -Path $extractedFilesDir -Recurse -File).Count
+              if ($companionFileCount -lt 10) {
+                throw "Companion 'exiftool_files' directory looks incomplete ($companionFileCount file(s))."
+              }
+
+              # Rename to exiftool.exe (removing '(-k)' so it never blocks on keypress) and smoke-test in place
+              $smokeExe = Join-Path $extractedExe.DirectoryName "exiftool.exe"
+              if ($extractedExe.FullName -ne $smokeExe) {
+                Copy-Item -Path $extractedExe.FullName -Destination $smokeExe -Force
+              }
+              $smokeOutput = (& $smokeExe -ver 2>&1 | Out-String).Trim()
+              if ($LASTEXITCODE -ne 0 -or -not ($smokeOutput -match '^\d+\.\d+')) {
+                throw "ExifTool smoke test failed (exit=$LASTEXITCODE, output='$smokeOutput')."
+              }
+
+              Copy-Item -Path $smokeExe -Destination $exeDest -Force
+              Copy-Item -Path (Join-Path $extractedFilesDir "*") -Destination $filesDest -Recurse -Force
+
+              $stagedFileCount = (Get-ChildItem -Path $filesDest -Recurse -File).Count
+              if ($stagedFileCount -lt 10) {
+                throw "Staged src-tauri/exiftool_files is incomplete ($stagedFileCount file(s))."
+              }
+
+              $readmeCandidate = Get-ChildItem -Path $extractDir -Recurse -File -Include "README.txt","README","readme.txt","LICENSE","LICENSE.txt" | Select-Object -First 1
+              if ($null -ne $readmeCandidate) {
+                $stagedReadme = Get-Content -Path $readmeCandidate.FullName -Raw -ErrorAction SilentlyContinue
+              }
+
+              $staged = $true
+              $stagedSourceName = $source.Name
+              $stagedVersion = $smokeOutput
+              $stagedSha256 = $actualSha256
+              Write-Host "Successfully staged ExifTool v$stagedVersion from $stagedSourceName (exe: $([math]::Round((Get-Item $exeDest).Length / 1KB, 1)) KB, exiftool_files: $stagedFileCount files, archive SHA-256: $stagedSha256)"
+              break
+            }
+            catch {
+              Write-Warning "ExifTool source failed ($($source.Name)): $_"
+            }
+          }
+
+          if (-not $staged) {
+            Write-Error "All ExifTool download sources failed."
+            exit 1
+          }
+
+          $licenseNotice = @"
+          ExifTool by Phil Harvey — Third-Party Software & License Notice
+          ================================================================
+          Bundled Version: $stagedVersion
+          Source:          $stagedSourceName
+          Archive SHA-256: $stagedSha256
+
+          Upstream Project:
+            - https://exiftool.org/
+            - https://sourceforge.net/projects/exiftool/
+            - https://oliverbetz.de/pages/Artikel/ExifTool-for-Windows
+
+          Copyright (c) 2003-2026 Phil Harvey. All rights reserved.
+
+          ExifTool is free software; you can redistribute it and/or modify it under
+          the same terms as Perl itself — dual-licensed under either:
+            1. The Artistic License 1.0 (https://dev.perl.org/licenses/artistic.html)
+            2. The GNU General Public License v1 or later (https://www.gnu.org/licenses/)
+
+          Redistributed unmodified as an external sidecar executable and companion
+          exiftool_files/ runtime directory.
+          "@
+
+          if ($stagedReadme) {
+            $licenseNotice += "`r`n`r`n--- Upstream README / License Excerpt ---`r`n$stagedReadme"
+          }
+
+          Set-Content -Path $licenseDest -Value $licenseNotice -Encoding UTF8
+          Write-Host "Wrote ExifTool license notice to $licenseDest"
+
       - name: Install frontend dependencies
         run: npm install
 
