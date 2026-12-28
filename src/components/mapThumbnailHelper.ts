@@ -11,14 +11,38 @@ import {
   thumbnailCache,
 } from "../utils";
 
-const MAX_CONCURRENT_NORMAL = 2;
-const MAX_CONCURRENT_HIGH = 4;
-const MAX_CONCURRENT_VIDEOS = 2;
+import {
+  getMediaQualitySettings,
+  MEDIA_QUALITY_SETTINGS_EVENT,
+} from "./mediaQualitySettings";
+
 const MAX_NORMAL_QUEUE = 28;
 const MAX_HIGH_QUEUE = 96;
-const MAX_LOADED_IMAGES = 220;
-const THUMB_W = 224;
-const THUMB_H = 126;
+
+function getThumbQualityConfig() {
+  const s = getMediaQualitySettings();
+  const w = Math.max(96, Math.round(s.thumbMapWidth || 224));
+  const h = Math.max(54, Math.round((w * 9) / 16));
+  return {
+    thumbW: w,
+    thumbH: h,
+    jpegQuality: Math.max(0.45, Math.min(0.98, s.thumbJpegQuality || 0.78)),
+    maxConcurrentNormal: Math.max(1, s.mapConcurrentNormal || 2),
+    maxConcurrentHigh: Math.max(1, s.mapConcurrentHigh || 4),
+    maxConcurrentVideos: Math.max(1, s.mapConcurrentVideos || 2),
+    maxLoadedImages: Math.max(80, s.mapMaxLoadedImages || 220),
+  };
+}
+
+function getPreviewQualityConfig() {
+  const s = getMediaQualitySettings();
+  return {
+    maxDim: Math.max(480, Math.round(s.previewMaxDim || 1280)),
+    jpegQuality: Math.max(0.5, Math.min(0.98, s.previewJpegQuality || 0.88)),
+    nativePhotos: Boolean(s.previewNativePhotos),
+    maxCache: Math.max(6, Math.round(s.previewCacheCount || 24)),
+  };
+}
 
 export type MapThumbPriority = "normal" | "high";
 
@@ -42,12 +66,12 @@ const normalQueue: QueuedThumbJob[] = [];
 // Bounded LRU cache of decoded HTMLImageElement instances for canvas 2D & 3D drawing
 const imageCache = new Map<string, HTMLImageElement>();
 
-function pickNextRunnableJob(list: QueuedThumbJob[]): QueuedThumbJob | null {
+function pickNextRunnableJob(list: QueuedThumbJob[], maxVideos: number): QueuedThumbJob | null {
   if (list.length === 0) return null;
-  // Prefer the first runnable job (photos can always run up to max total; videos capped at MAX_CONCURRENT_VIDEOS)
+  // Prefer the first runnable job (photos can always run up to max total; videos capped at maxVideos)
   for (let i = 0; i < list.length; i++) {
     const job = list[i];
-    if (job.isPhotoJob || activeVideoCount < MAX_CONCURRENT_VIDEOS) {
+    if (job.isPhotoJob || activeVideoCount < maxVideos) {
       list.splice(i, 1);
       queuedJobsById.delete(job.id);
       return job;
@@ -57,15 +81,16 @@ function pickNextRunnableJob(list: QueuedThumbJob[]): QueuedThumbJob | null {
 }
 
 function drainQueue(): void {
+  const caps = getThumbQualityConfig();
   // Always drain high-priority (expanded view / hover preload) jobs first, with higher concurrency
-  while (activeCount < MAX_CONCURRENT_HIGH && highQueue.length > 0) {
-    const job = pickNextRunnableJob(highQueue);
+  while (activeCount < caps.maxConcurrentHigh && highQueue.length > 0) {
+    const job = pickNextRunnableJob(highQueue, caps.maxConcurrentVideos);
     if (!job) break;
     job.run();
   }
-  // Then drain normal background map-pin jobs up to MAX_CONCURRENT_NORMAL
-  while (activeCount < MAX_CONCURRENT_NORMAL && normalQueue.length > 0) {
-    const job = pickNextRunnableJob(normalQueue);
+  // Then drain normal background map-pin jobs up to maxConcurrentNormal
+  while (activeCount < caps.maxConcurrentNormal && normalQueue.length > 0) {
+    const job = pickNextRunnableJob(normalQueue, caps.maxConcurrentVideos);
     if (!job) break;
     job.run();
   }
@@ -131,15 +156,18 @@ function drawImageToThumbDataUrl(
   srcH: number,
 ): string | null {
   if (srcW <= 0 || srcH <= 0) return null;
+  const { thumbW, thumbH, jpegQuality } = getThumbQualityConfig();
   const canvas = document.createElement("canvas");
-  canvas.width = THUMB_W;
-  canvas.height = THUMB_H;
+  canvas.width = thumbW;
+  canvas.height = thumbH;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = thumbW >= 280 ? "high" : "medium";
 
   // Center-crop cover fit
   const srcRatio = srcW / srcH;
-  const dstRatio = THUMB_W / THUMB_H;
+  const dstRatio = thumbW / thumbH;
   let sx = 0;
   let sy = 0;
   let sw = srcW;
@@ -151,9 +179,9 @@ function drawImageToThumbDataUrl(
     sh = srcW / dstRatio;
     sy = (srcH - sh) / 2;
   }
-  ctx.drawImage(source, sx, sy, sw, sh, 0, 0, THUMB_W, THUMB_H);
+  ctx.drawImage(source, sx, sy, sw, sh, 0, 0, thumbW, thumbH);
   try {
-    return canvas.toDataURL("image/jpeg", 0.78);
+    return canvas.toDataURL("image/jpeg", jpegQuality);
   } catch {
     return null;
   }
@@ -362,9 +390,10 @@ export function requestMapThumbUrl(
       finish(null);
     };
 
+    const caps = getThumbQualityConfig();
     const canRunImmediately =
-      (priority === "high" ? activeCount < MAX_CONCURRENT_HIGH : activeCount < MAX_CONCURRENT_NORMAL) &&
-      (isPhotoJob || activeVideoCount < MAX_CONCURRENT_VIDEOS);
+      (priority === "high" ? activeCount < caps.maxConcurrentHigh : activeCount < caps.maxConcurrentNormal) &&
+      (isPhotoJob || activeVideoCount < caps.maxConcurrentVideos);
 
     if (canRunImmediately) {
       run();
@@ -475,13 +504,20 @@ export function getDecodedMapImage(
   img.src = url;
   imageCache.set(url, img);
 
-  if (imageCache.size > MAX_LOADED_IMAGES) {
+  const maxLoaded = getThumbQualityConfig().maxLoadedImages;
+  while (imageCache.size > maxLoaded) {
     const oldestKey = imageCache.keys().next().value;
     if (oldestKey !== undefined) {
       imageCache.delete(oldestKey);
+    } else {
+      break;
     }
   }
   return img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+export function clearMapImageElementCache(): void {
+  imageCache.clear();
 }
 
 /**
@@ -566,10 +602,28 @@ export interface HighResMapPreviewEntry {
   isBlob: boolean;
 }
 
-const MAX_HIGHRES_CACHE = 24;
-const HIGHRES_MAX_DIM = 1280;
 const highResCache = new Map<string, HighResMapPreviewEntry>();
 const highResPending = new Map<string, Promise<HighResMapPreviewEntry | null>>();
+
+export function clearHighResMapPreviewCache(): void {
+  for (const entry of highResCache.values()) {
+    if (entry.isBlob) {
+      try {
+        revokePlayableMediaUrl(entry.url);
+      } catch {
+        // ignore
+      }
+    }
+  }
+  highResCache.clear();
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener(MEDIA_QUALITY_SETTINGS_EVENT, () => {
+    clearHighResMapPreviewCache();
+    drainQueue();
+  });
+}
 
 function setHighResCacheEntry(videoId: string, entry: HighResMapPreviewEntry): void {
   const existing = highResCache.get(videoId);
@@ -582,7 +636,8 @@ function setHighResCacheEntry(videoId: string, entry: HighResMapPreviewEntry): v
   }
   highResCache.delete(videoId);
   highResCache.set(videoId, entry);
-  while (highResCache.size > MAX_HIGHRES_CACHE) {
+  const maxCache = getPreviewQualityConfig().maxCache;
+  while (highResCache.size > maxCache) {
     const oldestKey = highResCache.keys().next().value;
     if (oldestKey === undefined) break;
     const evicted = highResCache.get(oldestKey);
@@ -614,6 +669,7 @@ async function captureHighResPhotoPreview(video: VideoFile): Promise<HighResMapP
   const url = createPlayableMediaUrl(video.file);
   if (!url) return null;
   const isBlob = url.startsWith("blob:");
+  const pCfg = getPreviewQualityConfig();
   // Pre-decode so the big preview renders instantaneously with zero flash
   let img = await loadPhotoElement(url, true, 5000);
   if (!img && !isBlob) {
@@ -623,10 +679,41 @@ async function captureHighResPhotoPreview(video: VideoFile): Promise<HighResMapP
     if (isBlob) revokePlayableMediaUrl(url);
     return null;
   }
+
+  const natW = img.naturalWidth || 0;
+  const natH = img.naturalHeight || 0;
+  if (!pCfg.nativePhotos && natW > 0 && natH > 0 && Math.max(natW, natH) > pCfg.maxDim) {
+    try {
+      const scale = pCfg.maxDim / Math.max(natW, natH);
+      const dstW = Math.max(1, Math.round(natW * scale));
+      const dstH = Math.max(1, Math.round(natH * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = dstW;
+      canvas.height = dstH;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = pCfg.maxDim >= 1024 ? "high" : "medium";
+        ctx.drawImage(img, 0, 0, dstW, dstH);
+        const dataUrl = canvas.toDataURL("image/jpeg", pCfg.jpegQuality);
+        if (isBlob) revokePlayableMediaUrl(url);
+        return {
+          url: dataUrl,
+          width: dstW,
+          height: dstH,
+          isNativePhoto: false,
+          isBlob: false,
+        };
+      }
+    } catch {
+      // fall through to native URL if canvas scaling blocked by CORS
+    }
+  }
+
   return {
     url,
-    width: img.naturalWidth || 0,
-    height: img.naturalHeight || 0,
+    width: natW,
+    height: natH,
     isNativePhoto: true,
     isBlob,
   };
@@ -693,9 +780,10 @@ async function captureHighResVideoPreview(video: VideoFile): Promise<HighResMapP
       });
     }
 
+    const pCfg = getPreviewQualityConfig();
     const srcW = vid.videoWidth;
     const srcH = vid.videoHeight;
-    const scale = Math.min(1, HIGHRES_MAX_DIM / Math.max(srcW, srcH));
+    const scale = Math.min(1, pCfg.maxDim / Math.max(srcW, srcH));
     const dstW = Math.max(1, Math.round(srcW * scale));
     const dstH = Math.max(1, Math.round(srcH * scale));
     const canvas = document.createElement("canvas");
@@ -703,8 +791,10 @@ async function captureHighResVideoPreview(video: VideoFile): Promise<HighResMapP
     canvas.height = dstH;
     const ctx = canvas.getContext("2d");
     if (!ctx) return null;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = pCfg.maxDim >= 1024 ? "high" : "medium";
     ctx.drawImage(vid, 0, 0, srcW, srcH, 0, 0, dstW, dstH);
-    const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
+    const dataUrl = canvas.toDataURL("image/jpeg", pCfg.jpegQuality);
     return {
       url: dataUrl,
       width: dstW,

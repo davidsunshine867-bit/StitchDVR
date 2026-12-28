@@ -37,6 +37,7 @@ import {
 } from "./mapThumbnailHelper";
 import { useMapExpandSettings } from "./mapExpandSettings";
 import { MapAnimateMode, useMapAnimateSettings } from "./mapAnimateSettings";
+import { useMediaQualitySettings } from "./mediaQualitySettings";
 import type { MapScreenThumbRect } from "./OfflineVectorMapCanvas";
 
 function getRevealFilePath(video: VideoFile, matchingAlbums: Album[] = []): string {
@@ -807,6 +808,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
 }) => {
   const expandSettings = useMapExpandSettings();
   const animateSettings = useMapAnimateSettings();
+  const qualitySettings = useMediaQualitySettings();
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [previewIdx, setPreviewIdx] = useState<number | null>(null);
   const [previewLocked, setPreviewLocked] = useState(false);
@@ -1115,6 +1117,9 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
     batchTag,
     expandSettings.highResPreview,
     expandSettings.autoPlayPreviewVideos,
+    qualitySettings.previewMaxDim,
+    qualitySettings.previewJpegQuality,
+    qualitySettings.previewNativePhotos,
   ]);
 
   useEffect(() => {
@@ -1562,8 +1567,12 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
                             : "HD")}
                       </span>
                       {expandSettings.highResPreview && previewHighRes && (
-                        <span className="text-[9.5px] font-bold px-1 py-0 rounded bg-amber-500/25 text-amber-200 border border-amber-400/40">
-                          {previewHighRes.isNativePhoto ? "FULL" : "HD"}
+                        <span className="text-[9.5px] font-bold px-1 py-0 rounded bg-amber-500/25 text-amber-200 border border-amber-400/40 uppercase">
+                          {previewHighRes.isNativePhoto
+                            ? "FULL"
+                            : qualitySettings.previewTier === "custom"
+                              ? `${qualitySettings.previewMaxDim}p`
+                              : qualitySettings.previewTier}
                         </span>
                       )}
                     </span>

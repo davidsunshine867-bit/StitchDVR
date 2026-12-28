@@ -17,6 +17,8 @@ import {
   saveMapExpandSettings,
   useMapExpandSettings,
 } from "./mapExpandSettings";
+import { useMediaQualitySettings } from "./mediaQualitySettings";
+import { MediaQualitySettingsPanel } from "./MediaQualitySettingsPanel";
 
 interface MapExpandSettingsPanelProps {
   compact?: boolean;
@@ -63,6 +65,7 @@ export const MapExpandSettingsPanel: React.FC<MapExpandSettingsPanelProps> = ({
   className = "",
 }) => {
   const s: MapExpandSettings = useMapExpandSettings();
+  const q = useMediaQualitySettings();
 
   const update = (patch: Partial<MapExpandSettings>) => {
     saveMapExpandSettings(patch);
@@ -278,7 +281,7 @@ export const MapExpandSettingsPanel: React.FC<MapExpandSettingsPanelProps> = ({
                   <span>High-Resolution Big Preview</span>
                 </div>
                 <p className="text-[10.5px] text-zinc-500 mt-0.5 leading-snug">
-                  Loads full-resolution native photos and crisp HD video frames (up to 1280px).
+                  Loads {q.previewNativePhotos ? "native photos" : `up to ${q.previewMaxDim}px photos`} and {q.previewMaxDim}px HD video frames.
                 </p>
               </div>
               <input
@@ -305,6 +308,12 @@ export const MapExpandSettingsPanel: React.FC<MapExpandSettingsPanelProps> = ({
           </div>
         </div>
       </div>
+
+      {compact && (
+        <div className="pt-2.5 border-t border-zinc-800/80">
+          <MediaQualitySettingsPanel compact />
+        </div>
+      )}
     </div>
   );
 };

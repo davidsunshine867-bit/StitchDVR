@@ -100,6 +100,7 @@ import { DecoderSwitchSettingsCard } from "./DecoderSwitchSettingsCard";
 import { StorageCacheManager } from "./StorageCacheManager";
 import { MapExpandSettingsPanel } from "./MapExpandSettingsPanel";
 import { MapAnimateSettingsPanel } from "./MapAnimateSettingsPanel";
+import { MediaQualitySettingsPanel } from "./MediaQualitySettingsPanel";
 import {
   BG_IDLE_PROGRESS_EVENT,
   BG_IDLE_SETTINGS_EVENT,
@@ -663,6 +664,13 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     tabLabel: "Engine Options",
     title: "Map Thumbnail Expansion, Animate Tour & Video Preview",
     keywords: "map thumbnail expand animate tour preview autoplay video prevent cover explorer circle delay 750ms 500ms 75ms hover click sequential random all timing 0.1s 5s 5m30s high resolution hd native photo",
+  },
+  {
+    id: "eng_media_quality",
+    tabId: "engine_options",
+    tabLabel: "Engine Options",
+    title: "Thumbnail & Preview Image Quality (Auto-Detect Hardware)",
+    keywords: "thumbnail image quality preview image quality auto adjust hardware cpu gpu rtx 3090 5900x low balanced high ultra snappy resolution jpeg downscale slow pc",
   },
   {
     id: "eng_bg_idle",
@@ -7152,6 +7160,30 @@ export default function SettingsManager({
                   </div>
                   <MapAnimateSettingsPanel />
                 </div>
+              </div>
+            </SearchableSettingCard>
+
+            {/* Thumbnail & Preview Image Quality (Hardware Auto-Adjust) */}
+            <SearchableSettingCard
+              sectionId="eng_media_quality"
+              isSearching={isSettingsSearching}
+              isMatched={matchingSectionIds.has("eng_media_quality")}
+              onOpenTab={handleSelectSettingsTab}
+            >
+              <div
+                id="settings-section-eng_media_quality"
+                className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4"
+              >
+                <div>
+                  <h3 className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
+                    <Cpu className="w-4 h-4 text-emerald-400" />
+                    <span>Thumbnail &amp; Preview Image Quality</span>
+                  </h3>
+                  <p className="text-xs text-zinc-400 mt-1 max-w-2xl leading-relaxed">
+                    Independently tune thumbnail decode size/JPEG compression and large hover-preview resolution. Auto-Adjust inspects your CPU threads and GPU so fast workstations run snappy High quality (not sluggish Ultra), while older PCs stay smooth on Low.
+                  </p>
+                </div>
+                <MediaQualitySettingsPanel />
               </div>
             </SearchableSettingCard>
 

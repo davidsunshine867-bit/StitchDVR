@@ -1,6 +1,7 @@
 import { VideoFile, ScanProgress, AlbumScanStats } from './types';
 import { formatDisplayVersion, getCurrentDisplayVersion } from './config/version';
 import { convertNativeFileSrc, readNativeFileSlice, extractSteamDashThumbnail } from './platformFs';
+import { getMediaQualitySettings } from './components/mediaQualitySettings';
 
 export const safeSessionStorage = {
   getItem: (key: string): string | null => {
@@ -1424,18 +1425,22 @@ const getStageThumbDimensions = (stage: number, srcWidth: number, srcHeight: num
   const s2 = s2Str ? parseFloat(s2Str) : 2.0;
   const s3 = s3Str ? parseFloat(s3Str) : 5.0;
 
+  const qCfg = getMediaQualitySettings();
+  const qScale = Math.max(0.5, Math.min(2.5, qCfg.thumbStageScale || 1.0));
+  const baseJpeg = Math.max(0.45, Math.min(0.96, qCfg.thumbJpegQuality || 0.8));
+
   let width = 160;
   if (stage <= 1) {
-    width = Math.min(280, Math.max(96, Math.round(160 * (isFinite(s1) && s1 > 0 ? s1 : 1.0))));
+    width = Math.min(440, Math.max(96, Math.round(160 * (isFinite(s1) && s1 > 0 ? s1 : 1.0) * qScale)));
   } else if (stage === 2) {
-    width = Math.min(480, Math.max(192, Math.round(160 * Math.min(3.0, isFinite(s2) && s2 > 0 ? s2 : 2.0))));
+    width = Math.min(680, Math.max(160, Math.round(160 * Math.min(3.5, isFinite(s2) && s2 > 0 ? s2 : 2.0) * qScale)));
   } else {
-    width = Math.min(720, Math.max(240, Math.round(100 * Math.min(7.2, isFinite(s3) && s3 > 0 ? s3 : 5.0))));
+    width = Math.min(960, Math.max(220, Math.round(100 * Math.min(7.5, isFinite(s3) && s3 > 0 ? s3 : 5.0) * qScale)));
   }
   const safeW = srcWidth > 0 ? srcWidth : 640;
   const safeH = srcHeight > 0 ? srcHeight : 360;
   const height = Math.max(36, Math.round((safeH / safeW) * width));
-  const quality = stage <= 1 ? 0.8 : 0.86;
+  const quality = stage <= 1 ? baseJpeg : Math.min(0.97, baseJpeg + 0.05);
   return { width, height, quality };
 };
 
@@ -2878,16 +2883,18 @@ const attemptGenerateFilmstrip = (
         ThumbnailPrioritization.isPlaying &&
         (ThumbnailPrioritization.isFullscreenPriorityActive ||
           safeLocalStorage.getItem("stitch_dvr_playback_priority") === "ultra");
+      const qCfg = getMediaQualitySettings();
+      const targetStripWidth = Math.round(Math.max(192, Math.min(460, 280 * (qCfg.thumbStageScale || 1.0))));
       // Slightly lighter frame dimensions during active fullscreen/ultra playback keep GPU compositing effortless
-      const frameWidth = isGentlePlaybackMode ? 256 : 320;
-      const frameHeight = Math.round(((video.videoHeight || 360) / (video.videoWidth || 640)) * frameWidth) || (isGentlePlaybackMode ? 144 : 180);
+      const frameWidth = isGentlePlaybackMode ? Math.min(256, targetStripWidth) : targetStripWidth;
+      const frameHeight = Math.round(((video.videoHeight || 360) / (video.videoWidth || 640)) * frameWidth) || Math.round((frameWidth * 9) / 16);
 
       canvas.width = frameWidth * actualFrames;
       canvas.height = frameHeight;
       const ctx = canvas.getContext('2d');
       if (ctx) {
         ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = isGentlePlaybackMode ? 'low' : 'medium';
+        ctx.imageSmoothingQuality = isGentlePlaybackMode ? 'low' : (qCfg.thumbStageScale >= 1.25 ? 'high' : 'medium');
       }
 
       let currentFrame = 0;
@@ -2973,7 +2980,10 @@ const attemptGenerateFilmstrip = (
             const exportStrip = () => {
               if (isCleanedUp) return;
               try {
-                const dataUrl = canvas.toDataURL('image/jpeg', isGentlePlaybackMode ? 0.8 : 0.85);
+                const stripJpegQ = isGentlePlaybackMode
+                  ? Math.min(0.8, qCfg.thumbJpegQuality || 0.78)
+                  : Math.min(0.95, (qCfg.thumbJpegQuality || 0.8) + 0.05);
+                const dataUrl = canvas.toDataURL('image/jpeg', stripJpegQ);
                 cleanup();
                 resolve({ dataUrl, shouldRetryBlob: false });
               } catch (err: any) {
