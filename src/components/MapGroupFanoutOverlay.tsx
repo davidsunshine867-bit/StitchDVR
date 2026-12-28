@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   Film,
@@ -42,10 +42,10 @@ export interface MapFanoutState {
   totalCount: number;
   hasReal: boolean;
   items: FanoutMediaItem[];
+  sourceMode?: "hover" | "animate";
 }
 
-interface PositionedFanoutCard {
-  item: FanoutMediaItem;
+interface PositionedSlot {
   x: number;
   y: number;
   w: number;
@@ -64,17 +64,8 @@ interface Rect {
 
 const MIN_PREFERRED_CARDS = 24;
 const MAX_FANOUT_CARDS = 36;
-const CARD_ASPECT = 1.56; // crisp landscape photo/video framing
-
-function sampleGroupItems(items: FanoutMediaItem[], maxCount: number): FanoutMediaItem[] {
-  if (items.length <= maxCount) return items;
-  const out: FanoutMediaItem[] = [];
-  const stride = (items.length - 1) / (maxCount - 1);
-  for (let i = 0; i < maxCount; i++) {
-    out.push(items[Math.min(items.length - 1, Math.round(i * stride))]);
-  }
-  return out;
-}
+const CARD_ASPECT = 1.56; // crisp landscape framing
+const PREVIEW_HIDE_DELAY_MS = 1000;
 
 function rectsOverlap(a: Rect, b: Rect): boolean {
   return a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
@@ -88,12 +79,12 @@ function buildObstacleRects(
 ): Rect[] {
   const out: Rect[] = [];
 
-  // Keep the highlighted source thumbnail + its top-right X button clear
+  // Keep the highlighted source thumbnail + its top-right X button + bottom badge clear
   out.push({
-    x1: originRect.x - 14,
-    y1: originRect.y - 20,
-    x2: originRect.x + originRect.w + 22,
-    y2: originRect.y + originRect.h + 14,
+    x1: Math.max(0, originRect.x - 12),
+    y1: Math.max(0, originRect.y - 18),
+    x2: Math.min(width, originRect.x + originRect.w + 20),
+    y2: Math.min(height, originRect.y + originRect.h + 30),
   });
 
   // Keep every other visible map thumbnail clear so user can hover them directly
@@ -103,28 +94,38 @@ function buildObstacleRects(
       const o = obstacles[i];
       if (o.key === originRect.key) continue;
       out.push({
-        x1: o.x - obsMargin,
-        y1: o.y - obsMargin,
-        x2: o.x + o.w + obsMargin,
-        y2: o.y + o.h + obsMargin,
+        x1: Math.max(0, o.x - obsMargin),
+        y1: Math.max(0, o.y - obsMargin),
+        x2: Math.min(width, o.x + o.w + obsMargin),
+        y2: Math.min(height, o.y + o.h + obsMargin),
       });
     }
   }
 
   // Keep top-center status pill clear
-  const pillHalfW = Math.min(280, width * 0.34);
+  const pillHalfW = Math.min(290, width * 0.36);
   out.push({
-    x1: width * 0.5 - pillHalfW,
+    x1: Math.max(0, width * 0.5 - pillHalfW),
     y1: 0,
-    x2: width * 0.5 + pillHalfW,
-    y2: 46,
+    x2: Math.min(width, width * 0.5 + pillHalfW),
+    y2: 44,
   });
+
+  // Keep right zoom/slider bar clear on desktop-sized maps
+  if (width > 560) {
+    out.push({
+      x1: width - 58,
+      y1: 0,
+      x2: width,
+      y2: height,
+    });
+  }
 
   // Keep bottom-right scale bar clear on desktop-sized maps
   if (width > 560 && height > 300) {
     out.push({
       x1: width - 196,
-      y1: height - 52,
+      y1: height - 50,
       x2: width,
       y2: height,
     });
@@ -134,9 +135,168 @@ function buildObstacleRects(
 }
 
 /**
- * Selects up to `targetCount` slots from a pool of valid open grid slots
- * with even spatial coverage across the entire map viewport (including corners like top-left).
+ * Finds the largest axis-aligned rectangle of size at least (w x h)
+ * inside `bounds` that does NOT overlap any rect in `blocked`.
+ * Actually searches exact obstacle-derived coordinate grid so small counts (1-12)
+ * maximize their size inside odd/L-shaped open regions (top-left, bottom-right, etc.).
  */
+function findFreeRectForCard(
+  w: number,
+  h: number,
+  bounds: Rect,
+  blocked: Rect[],
+  preferCenter?: { x: number; y: number },
+): Rect | null {
+  const xs = new Set<number>([bounds.x1, Math.max(bounds.x1, bounds.x2 - w)]);
+  const ys = new Set<number>([bounds.y1, Math.max(bounds.y1, bounds.y2 - h)]);
+  for (let i = 0; i < blocked.length; i++) {
+    const b = blocked[i];
+    if (b.x2 >= bounds.x1 && b.x2 + w <= bounds.x2) xs.add(b.x2);
+    if (b.x1 - w >= bounds.x1 && b.x1 <= bounds.x2) xs.add(b.x1 - w);
+    if (b.y2 >= bounds.y1 && b.y2 + h <= bounds.y2) ys.add(b.y2);
+    if (b.y1 - h >= bounds.y1 && b.y1 <= bounds.y2) ys.add(b.y1 - h);
+  }
+  const xArr = Array.from(xs).sort((a, b) => a - b);
+  const yArr = Array.from(ys).sort((a, b) => a - b);
+
+  // Also add midpoints of large free gaps so cards sit naturally centered
+  const bestX: number[] = xArr;
+  const bestY: number[] = yArr;
+
+  let best: Rect | null = null;
+  let bestScore = -Infinity;
+
+  for (let yi = 0; yi < bestY.length; yi++) {
+    const y1 = bestY[yi];
+    const y2 = y1 + h;
+    if (y2 > bounds.y2 + 0.5) continue;
+    for (let xi = 0; xi < bestX.length; xi++) {
+      const x1 = bestX[xi];
+      const x2 = x1 + w;
+      if (x2 > bounds.x2 + 0.5) continue;
+      const cand: Rect = { x1, y1, x2, y2 };
+      let hit = false;
+      for (let k = 0; k < blocked.length; k++) {
+        if (rectsOverlap(cand, blocked[k])) {
+          hit = true;
+          break;
+        }
+      }
+      if (hit) continue;
+
+      // Measure how much breathing room this slot has around it so we place in the BIGGEST open zone
+      let freeLeft = x1 - bounds.x1;
+      let freeRight = bounds.x2 - x2;
+      let freeTop = y1 - bounds.y1;
+      let freeBot = bounds.y2 - y2;
+      for (let k = 0; k < blocked.length; k++) {
+        const b = blocked[k];
+        if (b.y1 < y2 && b.y2 > y1) {
+          if (b.x2 <= x1) freeLeft = Math.min(freeLeft, x1 - b.x2);
+          if (b.x1 >= x2) freeRight = Math.min(freeRight, b.x1 - x2);
+        }
+        if (b.x1 < x2 && b.x2 > x1) {
+          if (b.y2 <= y1) freeTop = Math.min(freeTop, y1 - b.y2);
+          if (b.y1 >= y2) freeBot = Math.min(freeBot, b.y1 - y2);
+        }
+      }
+      const openness = Math.min(freeLeft + freeRight, widthClamp(bounds)) + Math.min(freeTop + freeBot, heightClamp(bounds));
+      // Slight preference to spread away from previously placed cards
+      const distBias = preferCenter
+        ? Math.hypot((x1 + x2) * 0.5 - preferCenter.x, (y1 + y2) * 0.5 - preferCenter.y) * 0.25
+        : 0;
+      const score = openness + distBias;
+      if (score > bestScore) {
+        bestScore = score;
+        best = cand;
+      }
+    }
+  }
+  return best;
+}
+
+function widthClamp(b: Rect): number {
+  return Math.max(0, b.x2 - b.x1);
+}
+function heightClamp(b: Rect): number {
+  return Math.max(0, b.y2 - b.y1);
+}
+
+/**
+ * After finding a valid placement inside a large free region, gently center the card
+ * inside its local unobstructed box so small counts (like 2 photos!) look balanced and intentional.
+ */
+function centerRectInFreeSpace(r: Rect, bounds: Rect, blocked: Rect[]): Rect {
+  const w = r.x2 - r.x1;
+  const h = r.y2 - r.y1;
+  let minX = bounds.x1;
+  let maxX = bounds.x2;
+  let minY = bounds.y1;
+  let maxY = bounds.y2;
+  for (let k = 0; k < blocked.length; k++) {
+    const b = blocked[k];
+    if (b.y1 < r.y2 && b.y2 > r.y1) {
+      if (b.x2 <= r.x1) minX = Math.max(minX, b.x2);
+      if (b.x1 >= r.x2) maxX = Math.min(maxX, b.x1);
+    }
+  }
+  const cx = minX + (maxX - minX - w) * 0.5;
+  const nx1 = Math.max(bounds.x1, Math.min(bounds.x2 - w, cx));
+  const nx2 = nx1 + w;
+  for (let k = 0; k < blocked.length; k++) {
+    const b = blocked[k];
+    if (b.x1 < nx2 && b.x2 > nx1) {
+      if (b.y2 <= r.y1) minY = Math.max(minY, b.y2);
+      if (b.y1 >= r.y2) maxY = Math.min(maxY, b.y1);
+    }
+  }
+  const cy = minY + (maxY - minY - h) * 0.5;
+  const ny1 = Math.max(bounds.y1, Math.min(bounds.y2 - h, cy));
+  const candidate: Rect = { x1: nx1, y1: ny1, x2: nx2, y2: ny1 + h };
+  for (let k = 0; k < blocked.length; k++) {
+    if (rectsOverlap(candidate, blocked[k])) return r;
+  }
+  return candidate;
+}
+
+/**
+ * Uses binary search over card width + greedy obstacle-avoiding placement to fit
+ * small sets (1..12) at the ABSOLUTE LARGEST balanced size possible around map thumbnails.
+ */
+function tryGreedyFreeSpacePack(
+  count: number,
+  w: number,
+  h: number,
+  bounds: Rect,
+  obstacles: Rect[],
+  gap: number,
+): Array<{ x: number; y: number }> | null {
+  const blocked = obstacles.slice();
+  const placed: Array<{ x: number; y: number }> = [];
+  let sumX = 0;
+  let sumY = 0;
+
+  for (let i = 0; i < count; i++) {
+    const preferCenter =
+      placed.length > 0 ? { x: sumX / placed.length, y: sumY / placed.length } : undefined;
+    const slot = findFreeRectForCard(w, h, bounds, blocked, preferCenter);
+    if (!slot) return null;
+    const centered = centerRectInFreeSpace(slot, bounds, blocked);
+    const cx = (centered.x1 + centered.x2) * 0.5;
+    const cy = (centered.y1 + centered.y2) * 0.5;
+    placed.push({ x: cx, y: cy });
+    sumX += cx;
+    sumY += cy;
+    blocked.push({
+      x1: centered.x1 - gap,
+      y1: centered.y1 - gap,
+      x2: centered.x2 + gap,
+      y2: centered.y2 + gap,
+    });
+  }
+  return placed;
+}
+
 function pickSpreadSlots(
   slots: Array<{ x: number; y: number }>,
   targetCount: number,
@@ -144,7 +304,6 @@ function pickSpreadSlots(
   height: number,
 ): Array<{ x: number; y: number }> {
   if (slots.length <= targetCount) return slots;
-  // Sort deterministically in reading order, then sample evenly across the list
   const ordered = slots.slice().sort((a, b) => {
     const rowA = Math.round(a.y / Math.max(24, height * 0.08));
     const rowB = Math.round(b.y / Math.max(24, height * 0.08));
@@ -162,7 +321,6 @@ function pickSpreadSlots(
       picked.push(ordered[idx]);
     }
   }
-  // Ensure corners are balanced if any slots remain unused
   if (picked.length < targetCount) {
     const cx = width * 0.5;
     const cy = height * 0.5;
@@ -176,166 +334,253 @@ function pickSpreadSlots(
   return picked;
 }
 
-function layoutFanoutCards(
+function layoutFanoutSlots(
   originRect: MapScreenThumbRect,
   obstacles: MapScreenThumbRect[] | undefined,
   width: number,
   height: number,
-  allItems: FanoutMediaItem[],
-): { cards: PositionedFanoutCard[]; cardW: number; cardH: number } {
-  const totalAvailable = allItems.length;
+  totalAvailable: number,
+): { slots: PositionedSlot[]; cardW: number; cardH: number } {
   if (totalAvailable === 0 || width < 180 || height < 140) {
-    return { cards: [], cardW: 0, cardH: 0 };
+    return { slots: [], cardW: 0, cardH: 0 };
   }
 
   const originCX = originRect.x + originRect.w * 0.5;
   const originCY = originRect.y + originRect.h * 0.5;
-
-  const minTarget = Math.min(MIN_PREFERRED_CARDS, totalAvailable);
-  const maxTarget = Math.min(MAX_FANOUT_CARDS, totalAvailable);
   const obstacleRects = buildObstacleRects(width, height, originRect, obstacles);
 
   const safeLeft = 14;
   const safeRight = width - (width > 560 ? 64 : 14);
-  const safeTop = 18;
-  const safeBottom = height - 16;
+  const safeTop = 14;
+  const safeBottom = height - 14;
+  const bounds: Rect = { x1: safeLeft, y1: safeTop, x2: safeRight, y2: safeBottom };
   const usableW = Math.max(120, safeRight - safeLeft);
   const usableH = Math.max(100, safeBottom - safeTop);
 
-  // Track best layout by total visible photo area while guaranteeing >= minTarget (24) whenever possible
-  let bestSlots: Array<{ x: number; y: number }> = [];
+  let bestCoords: Array<{ x: number; y: number }> = [];
   let bestW = 92;
   let bestH = Math.round(92 / CARD_ASPECT);
-  let bestCount = 0;
-  let bestScore = -1;
-  let bestMeetsMin = false;
 
-  const minW = 78;
-  const maxW = Math.min(256, Math.floor(usableW * 0.34));
-
-  for (let w = maxW; w >= minW; w -= 4) {
-    const h = Math.round(w / CARD_ASPECT);
-    const gap = w >= 150 ? 11 : w >= 115 ? 9 : 7;
-    const stepX = w + gap;
-    const stepY = h + gap;
-    const cols = Math.floor((usableW + gap) / stepX);
-    const rows = Math.floor((usableH + gap) / stepY);
-    if (cols < 1 || rows < 1) continue;
-
-    // Quick upper bound prune
-    if (cols * rows < minTarget && bestMeetsMin) continue;
-
-    const totalGridW = cols * w + (cols - 1) * gap;
-    const totalGridH = rows * h + (rows - 1) * gap;
-    const baseLeft = safeLeft + (usableW - totalGridW) * 0.5;
-    const baseTop = safeTop + (usableH - totalGridH) * 0.5;
-
-    // Try a couple of clean grid alignments so obstacle gaps are maximized
-    const offsets: Array<[number, number]> = [
-      [0, 0],
-      [-gap * 0.5, 0],
-      [gap * 0.5, 0],
-      [0, gap * 0.5],
-    ];
-
-    for (let oi = 0; oi < offsets.length; oi++) {
-      const [ox, oy] = offsets[oi];
-      const openSlots: Array<{ x: number; y: number }> = [];
-      for (let r = 0; r < rows; r++) {
-        const y1 = baseTop + oy + r * stepY;
-        const y2 = y1 + h;
-        if (y1 < safeTop - 4 || y2 > safeBottom + 4) continue;
-        for (let c = 0; c < cols; c++) {
-          const x1 = baseLeft + ox + c * stepX;
-          const x2 = x1 + w;
-          if (x1 < safeLeft - 4 || x2 > safeRight + 4) continue;
-          const rect: Rect = { x1, y1, x2, y2 };
-          let hit = false;
-          for (let k = 0; k < obstacleRects.length; k++) {
-            if (rectsOverlap(rect, obstacleRects[k])) {
-              hit = true;
-              break;
-            }
-          }
-          if (!hit) {
-            openSlots.push({ x: (x1 + x2) * 0.5, y: (y1 + y2) * 0.5 });
-          }
-        }
+  // Strategy A: For small counts (1..12), binary-search the MAXIMUM balanced card size
+  // using exact free-space rectangle fitting so 1-2 photos fill giant open map regions!
+  if (totalAvailable <= 12) {
+    const gap = totalAvailable <= 3 ? 16 : 12;
+    let lo = 72;
+    let hi = Math.floor(Math.min(usableW, usableH * CARD_ASPECT));
+    let foundCoords: Array<{ x: number; y: number }> | null = null;
+    let foundW = lo;
+    // Fast binary search (~9 iterations max)
+    for (let iter = 0; iter < 11 && lo <= hi; iter++) {
+      const mid = (lo + hi) >> 1;
+      const midH = Math.round(mid / CARD_ASPECT);
+      const attempt = tryGreedyFreeSpacePack(totalAvailable, mid, midH, bounds, obstacleRects, gap);
+      if (attempt) {
+        foundCoords = attempt;
+        foundW = mid;
+        lo = mid + 6;
+      } else {
+        hi = mid - 6;
       }
-
-      const fitCount = Math.min(maxTarget, openSlots.length);
-      if (fitCount === 0) continue;
-
-      const meetsMin = fitCount >= minTarget;
-      // Score maximizes total visible picture pixel area, slightly preferring bigger cards
-      const score = w * h * fitCount * Math.pow(w / 100, 0.25);
-
-      if (
-        (meetsMin && !bestMeetsMin) ||
-        (meetsMin === bestMeetsMin &&
-          (score > bestScore || (score === bestScore && fitCount > bestCount)))
-      ) {
-        bestMeetsMin = meetsMin;
-        bestScore = score;
-        bestSlots = openSlots;
-        bestW = w;
-        bestH = h;
-        bestCount = fitCount;
-      }
+    }
+    if (foundCoords && foundCoords.length === totalAvailable) {
+      bestCoords = foundCoords;
+      bestW = foundW;
+      bestH = Math.round(foundW / CARD_ASPECT);
     }
   }
 
-  // Absolute fallback if map is completely jammed with thumbnails
-  if (bestSlots.length === 0) {
-    const w = 96;
+  // Strategy B: Uncapped uniform grid packer (used for >12 items, or compared for <=12 to beat greedy if denser)
+  if (bestCoords.length === 0 || totalAvailable > 12) {
+    const minTarget = Math.min(MIN_PREFERRED_CARDS, totalAvailable);
+    const maxTarget = Math.min(MAX_FANOUT_CARDS, totalAvailable);
+    let gridSlots: Array<{ x: number; y: number }> = [];
+    let gridW = 84;
+    let gridH = Math.round(84 / CARD_ASPECT);
+    let gridCount = 0;
+    let gridScore = -1;
+    let gridMeetsMin = false;
+
+    const minW = 72;
+    const maxW = Math.floor(Math.min(usableW, usableH * CARD_ASPECT));
+    // Larger step above 260px so giant open layouts stay instantaneous
+    const widths: number[] = [];
+    for (let w = maxW; w >= minW; ) {
+      widths.push(w);
+      w -= w > 280 ? 18 : w > 180 ? 8 : 4;
+    }
+
+    for (let wi = 0; wi < widths.length; wi++) {
+      const w = widths[wi];
+      const h = Math.round(w / CARD_ASPECT);
+      const gap = w >= 200 ? 14 : w >= 140 ? 10 : w >= 105 ? 8 : 6;
+      const stepX = w + gap;
+      const stepY = h + gap;
+      const cols = Math.floor((usableW + gap) / stepX);
+      const rows = Math.floor((usableH + gap) / stepY);
+      if (cols < 1 || rows < 1) continue;
+      if (cols * rows < minTarget && gridMeetsMin) continue;
+
+      const totalGridW = cols * w + (cols - 1) * gap;
+      const totalGridH = rows * h + (rows - 1) * gap;
+      const baseLeft = safeLeft + (usableW - totalGridW) * 0.5;
+      const baseTop = safeTop + (usableH - totalGridH) * 0.5;
+
+      const offsets: Array<[number, number]> = [
+        [0, 0],
+        [-gap * 0.5, 0],
+        [gap * 0.5, 0],
+        [0, gap * 0.5],
+      ];
+
+      for (let oi = 0; oi < offsets.length; oi++) {
+        const [ox, oy] = offsets[oi];
+        const openSlots: Array<{ x: number; y: number }> = [];
+        for (let r = 0; r < rows; r++) {
+          const y1 = baseTop + oy + r * stepY;
+          const y2 = y1 + h;
+          if (y1 < safeTop - 4 || y2 > safeBottom + 4) continue;
+          for (let c = 0; c < cols; c++) {
+            const x1 = baseLeft + ox + c * stepX;
+            const x2 = x1 + w;
+            if (x1 < safeLeft - 4 || x2 > safeRight + 4) continue;
+            const rect: Rect = { x1, y1, x2, y2 };
+            let hit = false;
+            for (let k = 0; k < obstacleRects.length; k++) {
+              if (rectsOverlap(rect, obstacleRects[k])) {
+                hit = true;
+                break;
+              }
+            }
+            if (!hit) openSlots.push({ x: (x1 + x2) * 0.5, y: (y1 + y2) * 0.5 });
+          }
+        }
+
+        const fitCount = Math.min(maxTarget, openSlots.length);
+        if (fitCount === 0) continue;
+        const meetsMin = fitCount >= minTarget;
+        const score = w * h * fitCount * Math.pow(w / 100, 0.3);
+
+        if (
+          (meetsMin && !gridMeetsMin) ||
+          (meetsMin === gridMeetsMin &&
+            (score > gridScore || (score === gridScore && fitCount > gridCount)))
+        ) {
+          gridMeetsMin = meetsMin;
+          gridScore = score;
+          gridSlots = openSlots;
+          gridW = w;
+          gridH = h;
+          gridCount = fitCount;
+        }
+      }
+    }
+
+    if (gridSlots.length > 0 && (bestCoords.length === 0 || (gridCount >= bestCoords.length && gridW > bestW) || totalAvailable > 12)) {
+      bestCoords = pickSpreadSlots(gridSlots, gridCount, width, height);
+      bestW = gridW;
+      bestH = gridH;
+    }
+  }
+
+  // Fallback if viewport is completely jammed with map thumbnails
+  if (bestCoords.length === 0) {
+    const w = 84;
     const h = Math.round(w / CARD_ASPECT);
-    const stepX = w + 10;
-    const stepY = h + 10;
-    for (let y = safeTop + h * 0.5 + 36; y < safeBottom - h * 0.5; y += stepY) {
-      for (let x = safeLeft + w * 0.5; x < safeRight - w * 0.5; x += stepX) {
-        const d = Math.hypot(x - originCX, y - originCY);
-        if (d > w * 0.9) bestSlots.push({ x, y });
+    const stepX = w + 8;
+    const stepY = h + 8;
+    const maxTarget = Math.min(MAX_FANOUT_CARDS, totalAvailable);
+    for (let y = safeTop + h * 0.5 + 36; y < safeBottom - h * 0.5 && bestCoords.length < maxTarget; y += stepY) {
+      for (let x = safeLeft + w * 0.5; x < safeRight - w * 0.5 && bestCoords.length < maxTarget; x += stepX) {
+        if (Math.hypot(x - originCX, y - originCY) > w * 0.8) bestCoords.push({ x, y });
       }
     }
     bestW = w;
     bestH = h;
-    bestCount = Math.min(maxTarget, bestSlots.length);
   }
 
-  const chosenSlots = pickSpreadSlots(bestSlots, bestCount, width, height);
-  const chosenItems = sampleGroupItems(allItems, chosenSlots.length);
-
-  // Assign items in reading order so fanning feels intentional and balanced
-  const orderedSlots = chosenSlots.slice().sort((a, b) => {
-    const rowA = Math.round(a.y / Math.max(24, bestH * 0.6));
-    const rowB = Math.round(b.y / Math.max(24, bestH * 0.6));
+  // Sort slots in natural book-reading order (top-left -> right -> next row)
+  const orderedCoords = bestCoords.slice().sort((a, b) => {
+    const rowA = Math.round(a.y / Math.max(24, bestH * 0.55));
+    const rowB = Math.round(b.y / Math.max(24, bestH * 0.55));
     if (rowA !== rowB) return rowA - rowB;
     return a.x - b.x;
   });
 
-  const cards: PositionedFanoutCard[] = orderedSlots.map((pos, idx) => {
+  const slots: PositionedSlot[] = orderedCoords.map((pos, idx) => {
     const dx = pos.x - originCX;
     const dy = pos.y - originCY;
     const dist = Math.max(1, Math.hypot(dx, dy));
     const curveSign = idx % 2 === 0 ? 1 : -1;
-    const bow = Math.min(40, dist * 0.11) * curveSign;
+    const bow = Math.min(40, dist * 0.1) * curveSign;
     const nx = -dy / dist;
     const ny = dx / dist;
-    const ctrlX = (originCX + pos.x) * 0.5 + nx * bow;
-    const ctrlY = (originCY + pos.y) * 0.5 + ny * bow;
     return {
-      item: chosenItems[idx],
       x: pos.x,
       y: pos.y,
       w: bestW,
       h: bestH,
-      ctrlX,
-      ctrlY,
-      delayMs: Math.min(260, idx * 10),
+      ctrlX: (originCX + pos.x) * 0.5 + nx * bow,
+      ctrlY: (originCY + pos.y) * 0.5 + ny * bow,
+      delayMs: Math.min(220, idx * 8),
     };
   });
 
-  return { cards, cardW: bestW, cardH: bestH };
+  return { slots, cardW: bestW, cardH: bestH };
+}
+
+/**
+ * Computes the largest possible mega-preview box inside the map viewport
+ * that does NOT overlap the hovered thumbnail card itself (can extend to map edges!).
+ */
+function computeMegaPreviewRect(
+  card: PositionedSlot,
+  viewW: number,
+  viewH: number,
+): { left: number; top: number; width: number; height: number } {
+  const pad = 10;
+  const gap = 12;
+  const footerH = 74;
+  const cardRect: Rect = {
+    x1: card.x - card.w * 0.5,
+    y1: card.y - card.h * 0.5,
+    x2: card.x + card.w * 0.5,
+    y2: card.y + card.h * 0.5,
+  };
+
+  const regions: Rect[] = [
+    // Right of hovered card
+    { x1: cardRect.x2 + gap, y1: pad, x2: viewW - pad, y2: viewH - pad },
+    // Left of hovered card
+    { x1: pad, y1: pad, x2: cardRect.x1 - gap, y2: viewH - pad },
+    // Below hovered card
+    { x1: pad, y1: cardRect.y2 + gap, x2: viewW - pad, y2: viewH - pad },
+    // Above hovered card
+    { x1: pad, y1: pad, x2: viewW - pad, y2: cardRect.y1 - gap },
+  ];
+
+  let best = { left: pad, top: pad, width: Math.min(480, viewW - pad * 2), height: Math.min(360, viewH - pad * 2), imgArea: -1 };
+
+  for (const r of regions) {
+    const rw = r.x2 - r.x1;
+    const rh = r.y2 - r.y1;
+    if (rw < 240 || rh < 170) continue;
+
+    // Fill the entire available region so the image expands as large as possible without touching the card!
+    const imgW = rw;
+    const imgH = Math.max(80, rh - footerH);
+    const area = imgW * imgH;
+    if (area > best.imgArea) {
+      best = {
+        left: r.x1,
+        top: r.y1,
+        width: rw,
+        height: rh,
+        imgArea: area,
+      };
+    }
+  }
+
+  return { left: best.left, top: best.top, width: best.width, height: best.height };
 }
 
 const FanoutCardThumb: React.FC<{
@@ -374,9 +619,9 @@ const FanoutCardThumb: React.FC<{
   return (
     <div className="w-full h-full flex items-center justify-center bg-zinc-900">
       {item.isPhotoItem ? (
-        <ImageIcon className="w-5 h-5 text-emerald-400/70" />
+        <ImageIcon className="w-6 h-6 text-emerald-400/70" />
       ) : (
-        <Film className="w-5 h-5 text-sky-400/70" />
+        <Film className="w-6 h-6 text-sky-400/70" />
       )}
     </div>
   );
@@ -389,6 +634,10 @@ interface MapGroupFanoutOverlayProps {
   onOpenInAlbum: (album: Album, item: FanoutMediaItem) => void;
   onOpenInfo: (item: FanoutMediaItem, thumbUrl: string | null) => void;
   resolveMatchingAlbums: (item: FanoutMediaItem) => Album[];
+  animateCycleStep?: number;
+  isAnimating?: boolean;
+  onVisibleSlotCountChange?: (slotCount: number) => void;
+  onInteractionPauseChange?: (paused: boolean) => void;
 }
 
 export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
@@ -398,20 +647,53 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
   onOpenInAlbum,
   onOpenInfo,
   resolveMatchingAlbums,
+  animateCycleStep = 0,
+  isAnimating = false,
+  onVisibleSlotCountChange,
+  onInteractionPauseChange,
 }) => {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
-  const [activeIdx, setActiveIdx] = useState<number | null>(null);
+  const [previewIdx, setPreviewIdx] = useState<number | null>(null);
+  const [previewLocked, setPreviewLocked] = useState(false);
   const [albumMenuOpen, setAlbumMenuOpen] = useState(false);
   const [detailsTick, setDetailsTick] = useState(0);
+  const hideTimerRef = useRef<number | null>(null);
+  const isPointerOverCardOrPreviewRef = useRef(false);
+
+  const clearHideTimer = useCallback(() => {
+    if (hideTimerRef.current !== null) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleHidePreview = useCallback(() => {
+    clearHideTimer();
+    hideTimerRef.current = window.setTimeout(() => {
+      hideTimerRef.current = null;
+      if (!isPointerOverCardOrPreviewRef.current) {
+        setPreviewIdx((cur) => (previewLocked ? cur : null));
+        setHoveredIdx(null);
+        setAlbumMenuOpen(false);
+        onInteractionPauseChange?.(false);
+      }
+    }, PREVIEW_HIDE_DELAY_MS);
+  }, [clearHideTimer, previewLocked, onInteractionPauseChange]);
+
+  useEffect(() => () => clearHideTimer(), [clearHideTimer]);
 
   // Reset active card when group changes
   useEffect(() => {
+    clearHideTimer();
+    isPointerOverCardOrPreviewRef.current = false;
     setHoveredIdx(null);
-    setActiveIdx(null);
+    setPreviewIdx(null);
+    setPreviewLocked(false);
     setAlbumMenuOpen(false);
-  }, [fanout?.clusterKey]);
+    onInteractionPauseChange?.(false);
+  }, [fanout?.clusterKey, clearHideTimer, onInteractionPauseChange]);
 
-  // ESC dismisses fan-out
+  // ESC dismisses fan-out (or closes locked preview first)
   useEffect(() => {
     if (!fanout) return;
     const onKey = (e: KeyboardEvent) => {
@@ -426,7 +708,6 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
   const originRect = useMemo<MapScreenThumbRect>(() => {
     if (!fanout) return { key: "", x: 0, y: 0, w: 64, h: 42 };
     if (fanout.originRect) return fanout.originRect;
-    // Graceful fallback when canvas didn't supply exact rect (e.g. pin hover)
     return {
       key: fanout.clusterKey,
       x: fanout.originX - 36,
@@ -436,20 +717,66 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
     };
   }, [fanout]);
 
-  const { cards } = useMemo(() => {
-    if (!fanout) return { cards: [] as PositionedFanoutCard[], cardW: 0, cardH: 0 };
-    return layoutFanoutCards(
+  const { slots, cardW } = useMemo(() => {
+    if (!fanout) return { slots: [] as PositionedSlot[], cardW: 0, cardH: 0 };
+    return layoutFanoutSlots(
       originRect,
       fanout.obstacles,
       fanout.width,
       fanout.height,
-      fanout.items,
+      fanout.items.length,
     );
   }, [fanout, originRect]);
 
-  const focusedCard = activeIdx !== null ? cards[activeIdx] ?? null : null;
+  // Report visible slot count to parent so Animate knows whether to book-read cycle or hold 2500ms
+  useEffect(() => {
+    onVisibleSlotCountChange?.(slots.length);
+  }, [slots.length, onVisibleSlotCountChange]);
 
-  // Probe details (for resolution) when a fan-out card is clicked
+  // Book-reading-order slot assignment during Animate when total items > visible slots
+  const { cards, recentlyUpdatedSlot } = useMemo(() => {
+    if (!fanout || slots.length === 0) {
+      return {
+        cards: [] as Array<{ slot: PositionedSlot; item: FanoutMediaItem }>,
+        recentlyUpdatedSlot: -1,
+      };
+    }
+    const items = fanout.items;
+    const slotCount = slots.length;
+    const total = items.length;
+
+    if (!isAnimating || animateCycleStep <= 0 || total <= slotCount) {
+      // Static initial view: keep items in exact order (item[0] is top-left!)
+      const out = slots.map((slot, idx) => ({
+        slot,
+        item: items[idx % total],
+      }));
+      return { cards: out, recentlyUpdatedSlot: -1 };
+    }
+
+    // Start with items[0..slotCount-1]. Each step replaces the next slot in reading order (0,1,2...slotCount-1,0...)
+    const assigned = new Array<FanoutMediaItem>(slotCount);
+    for (let i = 0; i < slotCount; i++) {
+      assigned[i] = items[i];
+    }
+    let lastSlot = -1;
+    for (let step = 1; step <= animateCycleStep; step++) {
+      const slotIdx = (step - 1) % slotCount;
+      const itemIdx = (slotCount + step - 1) % total;
+      assigned[slotIdx] = items[itemIdx];
+      lastSlot = slotIdx;
+    }
+
+    const out = slots.map((slot, idx) => ({
+      slot,
+      item: assigned[idx],
+    }));
+    return { cards: out, recentlyUpdatedSlot: lastSlot };
+  }, [fanout, slots, isAnimating, animateCycleStep]);
+
+  const focusedCard = previewIdx !== null ? cards[previewIdx] ?? null : null;
+
+  // Probe details (resolution, size) when previewing a card
   useEffect(() => {
     if (!focusedCard) return;
     const v = focusedCard.item.video;
@@ -461,6 +788,26 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
     }
   }, [focusedCard?.item.video.id]);
 
+  // Pre-warm mega-preview image if not cached
+  const [previewThumbUrl, setPreviewThumbUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!focusedCard) {
+      setPreviewThumbUrl(null);
+      return;
+    }
+    const cached = getCachedMapThumbUrl(focusedCard.item.video);
+    setPreviewThumbUrl(cached);
+    if (!cached && focusedCard.item.video.file) {
+      let alive = true;
+      void requestMapThumbUrl(focusedCard.item.video, { allowWhileBackgroundPaused: true }).then((res) => {
+        if (alive && res) setPreviewThumbUrl(res);
+      });
+      return () => {
+        alive = false;
+      };
+    }
+  }, [focusedCard?.item.video.id]);
+
   if (!fanout || cards.length === 0) return null;
 
   const originCX = originRect.x + originRect.w * 0.5;
@@ -469,6 +816,11 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
   const accentHex = fanout.hasReal ? "#34d399" : "#fbbf24";
   const closeLeft = Math.min(fanout.width - 28, Math.max(4, originRect.x + originRect.w - 11));
   const closeTop = Math.min(fanout.height - 28, Math.max(4, originRect.y - 11));
+
+  const shownProgress =
+    isAnimating && fanout.items.length > slots.length && animateCycleStep > 0
+      ? Math.min(fanout.items.length, slots.length + animateCycleStep)
+      : cards.length;
 
   return (
     <div className="absolute inset-0 z-[18] pointer-events-none overflow-hidden">
@@ -492,24 +844,24 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
         </defs>
 
         {cards.map((c, idx) => {
-          const isHot = hoveredIdx === idx || activeIdx === idx;
-          const isDim = (hoveredIdx !== null || activeIdx !== null) && !isHot;
+          const isHot = hoveredIdx === idx || previewIdx === idx;
+          const isDim = (hoveredIdx !== null || previewIdx !== null) && !isHot;
           const rgb = c.item.isCalculated ? "245, 158, 11" : "16, 185, 129";
-          const d = `M ${originCX.toFixed(1)} ${originCY.toFixed(1)} Q ${c.ctrlX.toFixed(1)} ${c.ctrlY.toFixed(1)} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`;
+          const d = `M ${originCX.toFixed(1)} ${originCY.toFixed(1)} Q ${c.slot.ctrlX.toFixed(1)} ${c.slot.ctrlY.toFixed(1)} ${c.slot.x.toFixed(1)} ${c.slot.y.toFixed(1)}`;
           return (
-            <g key={c.item.video.id + "_" + idx}>
+            <g key={`line_${idx}`}>
               <path
                 d={d}
                 fill="none"
-                stroke={`rgba(${rgb}, ${isHot ? 0.6 : isDim ? 0.06 : 0.18})`}
-                strokeWidth={isHot ? 5 : 2.2}
+                stroke={`rgba(${rgb}, ${isHot ? 0.6 : isDim ? 0.05 : 0.16})`}
+                strokeWidth={isHot ? 5 : 2}
                 strokeLinecap="round"
                 style={{ transition: "stroke-opacity 160ms ease, stroke-width 160ms ease" }}
               />
               <path
                 d={d}
                 fill="none"
-                stroke={`rgba(${rgb}, ${isHot ? 0.98 : isDim ? 0.14 : 0.52})`}
+                stroke={`rgba(${rgb}, ${isHot ? 0.98 : isDim ? 0.12 : 0.48})`}
                 strokeWidth={isHot ? 2 : 1.05}
                 strokeDasharray={isHot ? undefined : "4 4"}
                 strokeLinecap="round"
@@ -517,8 +869,8 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
                 style={{ transition: "stroke-opacity 160ms ease" }}
               />
               <circle
-                cx={c.x}
-                cy={c.y}
+                cx={c.slot.x}
+                cy={c.slot.y}
                 r={isHot ? 4 : 2.5}
                 fill={c.item.isCalculated ? "#fbbf24" : "#34d399"}
                 opacity={isDim ? 0.2 : 0.85}
@@ -549,7 +901,9 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
             color: accentHex,
           }}
         >
-          {cards.length} of {fanout.totalCount.toLocaleString()} expanded
+          {isAnimating && fanout.items.length > slots.length
+            ? `${shownProgress} / ${fanout.totalCount.toLocaleString()} cycling`
+            : `${cards.length} of ${fanout.totalCount.toLocaleString()} expanded`}
         </div>
       </div>
 
@@ -575,21 +929,23 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
 
       {/* Top-center discrete status pill bar to dismiss manually */}
       <div
-        className="absolute top-2.5 left-1/2 -translate-x-1/2 pointer-events-auto z-30 flex items-center gap-2 px-3 py-1 rounded-full bg-zinc-950/92 border border-zinc-700/80 shadow-xl backdrop-blur-md text-[11px] text-zinc-200"
+        className="absolute top-2 left-1/2 -translate-x-1/2 pointer-events-auto z-30 flex items-center gap-2 px-3 py-1 rounded-full bg-zinc-950/92 border border-zinc-700/80 shadow-xl backdrop-blur-md text-[11px] text-zinc-200"
         onPointerDown={(e) => e.stopPropagation()}
       >
         <span
-          className="w-2 h-2 rounded-full shrink-0"
+          className={`w-2 h-2 rounded-full shrink-0 ${isAnimating ? "animate-pulse" : ""}`}
           style={{ backgroundColor: accentHex }}
         />
-        <span className="truncate max-w-[260px] font-medium">
+        <span className="truncate max-w-[230px] font-medium">
           {fanout.groupLabel}
         </span>
         <span className="font-mono text-[10px] text-zinc-400">
-          {cards.length} of {fanout.totalCount.toLocaleString()} shown
+          {isAnimating && fanout.items.length > slots.length
+            ? `${shownProgress} / ${fanout.totalCount.toLocaleString()} shown`
+            : `${cards.length} of ${fanout.totalCount.toLocaleString()} shown`}
         </span>
         <span className="text-[10px] text-zinc-500 hidden md:inline">
-          · Hover another thumbnail to switch, or move map / zoom out
+          {isAnimating ? "· Auto-touring (hover card to pause)" : "· Hover card to enlarge · move map to clear"}
         </span>
         <button
           type="button"
@@ -602,61 +958,86 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
       </div>
 
       {/* Interactive maximized fanned-out thumbnail cards */}
-      {cards.map((c, idx) => {
-        const isHot = hoveredIdx === idx || activeIdx === idx;
-        const isLarge = c.w >= 132;
+      {cards.map(({ slot, item }, idx) => {
+        const isHot = hoveredIdx === idx || previewIdx === idx;
+        const isJustUpdated = isAnimating && recentlyUpdatedSlot === idx && !isHot;
+        const isLarge = cardW >= 132;
+        const isHuge = cardW >= 240;
         const borderClass = isHot
-          ? c.item.isCalculated
-            ? "border-amber-300 ring-2 ring-amber-400/70"
-            : "border-emerald-300 ring-2 ring-emerald-400/70"
-          : c.item.isCalculated
-            ? "border-amber-500/80 hover:border-amber-300"
-            : "border-emerald-500/80 hover:border-emerald-300";
+          ? cBorderHot(item.isCalculated)
+          : isJustUpdated
+            ? "border-sky-300 ring-2 ring-sky-400/75"
+            : item.isCalculated
+              ? "border-amber-500/80 hover:border-amber-300"
+              : "border-emerald-500/80 hover:border-emerald-300";
 
         return (
           <button
-            key={c.item.video.id + "_card_" + idx}
+            key={`slot_${idx}`}
             type="button"
             onPointerDown={(e) => e.stopPropagation()}
-            onMouseEnter={() => setHoveredIdx(idx)}
-            onMouseLeave={() => setHoveredIdx((cur) => (cur === idx ? null : cur))}
+            onMouseEnter={() => {
+              isPointerOverCardOrPreviewRef.current = true;
+              clearHideTimer();
+              setAlbumMenuOpen(false);
+              setPreviewLocked(false);
+              setHoveredIdx(idx);
+              setPreviewIdx(idx);
+              onInteractionPauseChange?.(true);
+            }}
+            onMouseLeave={() => {
+              isPointerOverCardOrPreviewRef.current = false;
+              setHoveredIdx((cur) => (cur === idx ? null : cur));
+              scheduleHidePreview();
+            }}
             onClick={(e) => {
               e.stopPropagation();
+              isPointerOverCardOrPreviewRef.current = true;
+              clearHideTimer();
               setAlbumMenuOpen(false);
-              setActiveIdx((cur) => (cur === idx ? null : idx));
+              if (previewIdx === idx && previewLocked) {
+                setPreviewLocked(false);
+                setPreviewIdx(null);
+                onInteractionPauseChange?.(false);
+              } else {
+                setPreviewIdx(idx);
+                setPreviewLocked(true);
+                onInteractionPauseChange?.(true);
+              }
             }}
-            className={`absolute pointer-events-auto rounded-lg overflow-hidden border bg-zinc-950 shadow-[0_12px_32px_rgba(0,0,0,0.78)] cursor-pointer transition-transform duration-150 group ${borderClass}`}
+            className={`absolute pointer-events-auto rounded-lg overflow-hidden border bg-zinc-950 shadow-[0_12px_32px_rgba(0,0,0,0.78)] cursor-pointer transition-all duration-150 group ${borderClass}`}
             style={{
-              left: c.x - c.w / 2,
-              top: c.y - c.h / 2,
-              width: c.w,
-              height: c.h,
-              transform: isHot ? "scale(1.06)" : "scale(1)",
-              zIndex: isHot ? 26 : 20,
-              animationDelay: `${c.delayMs}ms`,
+              left: slot.x - slot.w / 2,
+              top: slot.y - slot.h / 2,
+              width: slot.w,
+              height: slot.h,
+              transform: isHot ? "scale(1.03)" : "scale(1)",
+              zIndex: isHot ? 28 : isJustUpdated ? 24 : 20,
+              animationDelay: `${slot.delayMs}ms`,
             }}
-            title={`${c.item.video.name}${c.item.timestampMs > 0 ? " · " + new Date(c.item.timestampMs).toLocaleDateString() : ""}`}
+            title={`${item.video.name}${item.timestampMs > 0 ? " · " + new Date(item.timestampMs).toLocaleDateString() : ""}`}
           >
-            <FanoutCardThumb item={c.item} />
+            <FanoutCardThumb item={item} />
             <div
-              className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/92 via-black/55 to-transparent flex items-center justify-between gap-1.5 font-mono text-zinc-100 ${
-                isLarge ? "px-2 py-1 text-[10px]" : "px-1.5 py-0.5 text-[9px]"
+              className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/92 via-black/55 to-transparent flex items-center justify-between gap-2 font-mono text-zinc-100 ${
+                isHuge ? "px-3 py-1.5 text-[12px]" : isLarge ? "px-2 py-1 text-[10px]" : "px-1.5 py-0.5 text-[9px]"
               }`}
             >
               <span className="truncate">
-                {c.item.timestampMs > 0
-                  ? new Date(c.item.timestampMs).toLocaleDateString(undefined, {
+                {isHuge ? `${item.video.name} · ` : ""}
+                {item.timestampMs > 0
+                  ? new Date(item.timestampMs).toLocaleDateString(undefined, {
                       month: "short",
                       day: "numeric",
                       ...(isLarge ? { year: "2-digit" as const } : {}),
                     })
-                  : c.item.isPhotoItem
+                  : item.isPhotoItem
                     ? "Photo"
                     : "Video"}
               </span>
-              {!c.item.isPhotoItem && c.item.video.duration > 0 && (
+              {!item.isPhotoItem && item.video.duration > 0 && (
                 <span className="text-sky-300 shrink-0">
-                  {formatDuration(c.item.video.duration)}
+                  {formatDuration(item.video.duration)}
                 </span>
               )}
             </div>
@@ -664,174 +1045,188 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
         );
       })}
 
-      {/* Focused fanned-out item preview card (Play, Open in Album, Info, rich metadata) */}
+      {/* Giant Hover / Click Expanded Preview — fills open map right to the edge without overlapping the thumbnail itself */}
       {focusedCard && (() => {
-        const { item } = focusedCard;
+        const { item, slot } = focusedCard;
         const details = getCachedMediaDetails(item.video);
         void detailsTick;
         const res = formatMediaResolution(details?.width, details?.height);
         const sz = item.video.size || (item.video.file as any)?.size || details?.sizeBytes || 0;
         const matchingAlbums = resolveMatchingAlbums(item);
-        const thumbUrl = getCachedMapThumbUrl(item.video);
-        const cardW = 320;
-        const left = Math.max(12, Math.min(fanout.width - cardW - 12, focusedCard.x - cardW / 2));
-        const showAbove = focusedCard.y > fanout.height * 0.54;
-        const top = showAbove
-          ? Math.max(54, focusedCard.y - focusedCard.h / 2 - 12)
-          : Math.min(fanout.height - 245, focusedCard.y + focusedCard.h / 2 + 12);
+        const box = computeMegaPreviewRect(slot, fanout.width, fanout.height);
 
         return (
           <div
-            className="absolute z-40 pointer-events-auto rounded-xl bg-zinc-950/96 border border-zinc-700/90 shadow-[0_18px_50px_rgba(0,0,0,0.85)] backdrop-blur-md p-2.5 text-zinc-100 space-y-2"
+            className="absolute z-40 pointer-events-auto rounded-xl bg-zinc-950/97 border border-zinc-600/90 shadow-[0_24px_70px_rgba(0,0,0,0.92)] backdrop-blur-md overflow-hidden flex flex-col text-zinc-100"
             style={{
-              width: cardW,
-              left,
-              top,
-              transform: showAbove ? "translateY(-100%)" : "none",
+              left: box.left,
+              top: box.top,
+              width: box.width,
+              height: box.height,
             }}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
+            onMouseEnter={() => {
+              isPointerOverCardOrPreviewRef.current = true;
+              clearHideTimer();
+              onInteractionPauseChange?.(true);
+            }}
+            onMouseLeave={() => {
+              isPointerOverCardOrPreviewRef.current = false;
+              scheduleHidePreview();
+            }}
           >
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-[12px] font-semibold text-white truncate" title={item.video.name}>
-                  {item.video.name}
-                </div>
-                <div className="text-[10px] font-mono text-zinc-400 flex items-center gap-1.5 mt-0.5">
-                  <span className={item.isCalculated ? "text-amber-400" : "text-emerald-400"}>
-                    {item.isCalculated ? "Calc GPS" : "Real GPS"}
-                  </span>
-                  {item.timestampMs > 0 && (
-                    <>
-                      <span>·</span>
-                      <span>{new Date(item.timestampMs).toLocaleDateString()}</span>
-                    </>
-                  )}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveIdx(null)}
-                className="p-0.5 rounded text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer shrink-0"
-                title="Close preview"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
+            {/* Full-bleed crisp image area */}
             <div
               onClick={() => onPlay(item)}
-              className="relative h-32 w-full rounded-lg overflow-hidden bg-zinc-900 border border-zinc-800 cursor-pointer group/fp"
+              className="relative flex-1 min-h-0 w-full bg-black cursor-pointer group/fp overflow-hidden flex items-center justify-center"
             >
-              {thumbUrl ? (
+              {previewThumbUrl ? (
                 <img
-                  src={thumbUrl}
+                  src={previewThumbUrl}
                   alt={item.video.name}
                   referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-contain"
                 />
               ) : (
-                <div className="w-full h-full flex items-center justify-center text-zinc-500">
-                  <Film className="w-6 h-6" />
+                <div className="flex flex-col items-center gap-2 text-zinc-500">
+                  <Film className="w-10 h-10" />
+                  <span className="text-[11px] font-mono">Loading preview…</span>
                 </div>
               )}
-              <div className="absolute inset-0 bg-black/0 group-hover/fp:bg-black/35 flex items-center justify-center transition-colors">
-                <Play className="w-7 h-7 text-white opacity-0 group-hover/fp:opacity-100 drop-shadow" />
+
+              <div className="absolute inset-0 bg-black/0 group-hover/fp:bg-black/20 flex items-center justify-center transition-colors">
+                <Play className="w-12 h-12 text-white opacity-0 group-hover/fp:opacity-95 drop-shadow-[0_4px_18px_rgba(0,0,0,0.85)] transition-opacity" />
               </div>
+
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  clearHideTimer();
+                  setPreviewLocked(false);
+                  setPreviewIdx(null);
+                  setHoveredIdx(null);
+                  onInteractionPauseChange?.(false);
+                }}
+                className="absolute top-2.5 right-2.5 p-1.5 rounded-full bg-black/75 border border-zinc-600 text-zinc-200 hover:text-white hover:bg-zinc-800 cursor-pointer"
+                title="Close preview"
+              >
+                <X className="w-4 h-4" />
+              </button>
+
               {!item.isPhotoItem && item.video.duration > 0 && (
-                <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/80 text-[9.5px] font-mono text-sky-200">
+                <span className="absolute bottom-2.5 left-2.5 px-2 py-0.5 rounded bg-black/82 text-[11px] font-mono text-sky-200 border border-sky-500/30">
                   {formatDuration(item.video.duration)}
                 </span>
               )}
               {res && (
-                <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/80 text-[9.5px] font-mono text-cyan-200 flex items-center gap-1">
-                  <Monitor className="w-2.5 h-2.5" />
+                <span className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded bg-black/82 text-[11px] font-mono text-cyan-200 border border-cyan-500/30 flex items-center gap-1">
+                  <Monitor className="w-3 h-3" />
                   {res.short}
                 </span>
               )}
             </div>
 
-            <div className="rounded-lg bg-zinc-900/70 border border-zinc-800/80 px-2 py-1.5 space-y-1 text-[10.5px]">
-              <div className="flex items-start gap-1.5 text-zinc-200">
-                {item.geo.isOcean ? (
-                  <Waves className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
-                ) : (
-                  <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-                )}
-                <span className="truncate">{item.locationLabel || formatGpsForGoogleMaps(item.coords)}</span>
-              </div>
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10px] text-zinc-400">
-                {sz > 0 && <span>{formatInfoSize(sz)}</span>}
-                {item.timestampMs > 0 && (
-                  <span>
-                    {new Date(item.timestampMs).toLocaleTimeString([], {
-                      hour: "numeric",
-                      minute: "2-digit",
-                    })}
+            {/* Compact high-density metadata + action bar */}
+            <div className="shrink-0 bg-zinc-950/98 border-t border-zinc-800 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-[12.5px] font-semibold text-white truncate" title={item.video.name}>
+                    {item.video.name}
                   </span>
-                )}
-                {matchingAlbums.length > 0 && (
-                  <span className="truncate max-w-[160px] text-zinc-300">
-                    {matchingAlbums.map((a) => a.name).join(", ")}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => onPlay(item)}
-                className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold cursor-pointer"
-              >
-                <Play className="w-3 h-3" />
-                <span>Play</span>
-              </button>
-
-              {matchingAlbums.length > 0 && (
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (matchingAlbums.length === 1) onOpenInAlbum(matchingAlbums[0], item);
-                      else setAlbumMenuOpen((v) => !v);
-                    }}
-                    className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md bg-emerald-700/85 hover:bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer"
-                    title="Open in Album"
+                  <span
+                    className={`shrink-0 text-[10px] font-mono px-1.5 py-0.5 rounded ${
+                      item.isCalculated
+                        ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                        : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                    }`}
                   >
-                    <FolderOpen className="w-3 h-3" />
-                    <span>Album</span>
-                    {matchingAlbums.length > 1 && <ChevronDown className="w-3 h-3" />}
-                  </button>
-                  {albumMenuOpen && matchingAlbums.length > 1 && (
-                    <div className="absolute bottom-full right-0 mb-1 w-48 rounded-lg bg-zinc-950 border border-zinc-700 shadow-2xl py-1 z-50">
-                      {matchingAlbums.map((alb) => (
-                        <button
-                          key={alb.id}
-                          type="button"
-                          onClick={() => {
-                            setAlbumMenuOpen(false);
-                            onOpenInAlbum(alb, item);
-                          }}
-                          className="w-full text-left px-2.5 py-1.5 text-[11px] text-zinc-200 hover:bg-zinc-800 hover:text-white truncate cursor-pointer"
-                        >
-                          {alb.name}
-                        </button>
-                      ))}
-                    </div>
+                    {item.isCalculated ? "Calc GPS" : "Real GPS"}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10.5px] text-zinc-400 font-mono">
+                  <span className="inline-flex items-center gap-1 text-zinc-200 truncate max-w-[260px]">
+                    {item.geo.isOcean ? (
+                      <Waves className="w-3 h-3 text-cyan-400 shrink-0" />
+                    ) : (
+                      <MapPin className="w-3 h-3 text-emerald-400 shrink-0" />
+                    )}
+                    <span className="truncate">{item.locationLabel || formatGpsForGoogleMaps(item.coords)}</span>
+                  </span>
+                  {item.timestampMs > 0 && (
+                    <span>
+                      {new Date(item.timestampMs).toLocaleDateString()}{" "}
+                      {new Date(item.timestampMs).toLocaleTimeString([], {
+                        hour: "numeric",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                  )}
+                  {sz > 0 && <span>{formatInfoSize(sz)}</span>}
+                  {matchingAlbums.length > 0 && (
+                    <span className="text-zinc-300 truncate max-w-[180px]">
+                      {matchingAlbums.map((a) => a.name).join(", ")}
+                    </span>
                   )}
                 </div>
-              )}
+              </div>
 
-              <button
-                type="button"
-                onClick={() => onOpenInfo(item, thumbUrl)}
-                className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 text-[11px] font-medium cursor-pointer"
-                title="Open Advanced Info Panel"
-              >
-                <Info className="w-3 h-3 text-cyan-400" />
-                <span>Info</span>
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onPlay(item)}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[11.5px] font-semibold cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  <span>Play</span>
+                </button>
+
+                {matchingAlbums.length > 0 && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (matchingAlbums.length === 1) onOpenInAlbum(matchingAlbums[0], item);
+                        else setAlbumMenuOpen((v) => !v);
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-700/90 hover:bg-emerald-600 text-white text-[11.5px] font-semibold cursor-pointer"
+                      title="Open in Album"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" />
+                      <span>Open in Album</span>
+                      {matchingAlbums.length > 1 && <ChevronDown className="w-3.5 h-3.5" />}
+                    </button>
+                    {albumMenuOpen && matchingAlbums.length > 1 && (
+                      <div className="absolute bottom-full right-0 mb-1.5 w-52 rounded-lg bg-zinc-950 border border-zinc-700 shadow-2xl py-1 z-50">
+                        {matchingAlbums.map((alb) => (
+                          <button
+                            key={alb.id}
+                            type="button"
+                            onClick={() => {
+                              setAlbumMenuOpen(false);
+                              onOpenInAlbum(alb, item);
+                            }}
+                            className="w-full text-left px-3 py-1.5 text-[11px] text-zinc-200 hover:bg-zinc-800 hover:text-white truncate cursor-pointer"
+                          >
+                            {alb.name}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => onOpenInfo(item, previewThumbUrl)}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-zinc-100 text-[11.5px] font-medium cursor-pointer"
+                  title="Open Advanced Info Panel"
+                >
+                  <Info className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Info</span>
+                </button>
+              </div>
             </div>
           </div>
         );
@@ -839,3 +1234,9 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
     </div>
   );
 };
+
+function cBorderHot(isCalculated: boolean): string {
+  return isCalculated
+    ? "border-amber-200 ring-2 ring-amber-400/80"
+    : "border-emerald-200 ring-2 ring-emerald-400/80";
+}

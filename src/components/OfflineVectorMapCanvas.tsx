@@ -72,6 +72,23 @@ export interface MapScreenThumbRect {
   h: number;
 }
 
+export interface VisibleMapThumbEntry {
+  key: string;
+  members: OfflineMapPinCluster[];
+  itemCount: number;
+  primaryLabel: string;
+  primarySubLabel: string;
+  x: number;
+  y: number;
+  thumbRect: MapScreenThumbRect;
+}
+
+export interface VisibleMapThumbSnapshot {
+  width: number;
+  height: number;
+  items: VisibleMapThumbEntry[];
+}
+
 export interface OfflineMapHoverPayload {
   members: OfflineMapPinCluster[];
   itemCount: number;
@@ -117,6 +134,7 @@ interface OfflineVectorMapCanvasProps {
   activePulseCoords?: GpsCoordinates | null;
   onActivePulseScreenPos?: (pos: { x: number; y: number } | null) => void;
   onMapMoveOrZoomOut?: (reason: "pan" | "zoom-out") => void;
+  visibleThumbsGetterRef?: React.MutableRefObject<(() => VisibleMapThumbSnapshot | null) | null>;
 }
 
 interface ThemePalette {
@@ -542,6 +560,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   activePulseCoords = null,
   onActivePulseScreenPos,
   onMapMoveOrZoomOut,
+  visibleThumbsGetterRef,
 }) => {
   const onHoverClusterRef = useRef(onHoverClusterChange);
   onHoverClusterRef.current = onHoverClusterChange;
@@ -578,6 +597,43 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   const [size, setSize] = useState<{ width: number; height: number }>({ width: 800, height: 500 });
   const sizeRef = useRef(size);
   sizeRef.current = size;
+
+  useEffect(() => {
+    if (!visibleThumbsGetterRef) return;
+    visibleThumbsGetterRef.current = () => {
+      const s = sizeRef.current;
+      const cards = thumbCardsRef.current;
+      if (!cards || cards.length === 0 || s.width < 100 || s.height < 100) return null;
+      const items: VisibleMapThumbEntry[] = [];
+      for (let i = 0; i < cards.length; i++) {
+        const sc = cards[i];
+        if (!sc.thumbRect) continue;
+        const r = sc.thumbRect;
+        if (r.x + r.w < 0 || r.x > s.width || r.y + r.h < 0 || r.y > s.height) continue;
+        items.push({
+          key: sc.key,
+          members: sc.members,
+          itemCount: sc.itemCount,
+          primaryLabel: sc.primaryLabel,
+          primarySubLabel: sc.primarySubLabel,
+          x: sc.x,
+          y: sc.y,
+          thumbRect: { key: sc.key, x: r.x, y: r.y, w: r.w, h: r.h },
+        });
+      }
+      // Reading order (top-left to bottom-right)
+      items.sort((a, b) => {
+        const rowA = Math.round(a.thumbRect.y / 64);
+        const rowB = Math.round(b.thumbRect.y / 64);
+        if (rowA !== rowB) return rowA - rowB;
+        return a.thumbRect.x - b.thumbRect.x;
+      });
+      return { width: s.width, height: s.height, items };
+    };
+    return () => {
+      if (visibleThumbsGetterRef) visibleThumbsGetterRef.current = null;
+    };
+  }, [visibleThumbsGetterRef]);
   const [cursorCoords, setCursorCoords] = useState<GpsCoordinates | null>(null);
   const [hoveredCluster, setHoveredCluster] = useState<ScreenCluster | null>(null);
   const [hudZoom, setHudZoom] = useState(initZoom);

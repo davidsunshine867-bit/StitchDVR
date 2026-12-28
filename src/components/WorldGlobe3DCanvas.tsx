@@ -13,6 +13,8 @@ import {
   OfflineMapCameraTarget,
   OfflineMapPinCluster,
   OfflineMapTheme,
+  VisibleMapThumbEntry,
+  VisibleMapThumbSnapshot,
 } from "./OfflineVectorMapCanvas";
 import { getDecodedMapImage } from "./mapThumbnailHelper";
 import {
@@ -66,6 +68,7 @@ interface WorldGlobe3DCanvasProps {
   slowAutoRotate?: boolean;
   onMapMoveOrZoomOut?: (reason: "pan" | "zoom-out") => void;
   renderSelectedPopup?: (pos: { x: number; y: number; width: number; height: number }) => React.ReactNode;
+  visibleThumbsGetterRef?: React.MutableRefObject<(() => VisibleMapThumbSnapshot | null) | null>;
 }
 
 function latLngToVec3(lat: number, lng: number, radius: number = GLOBE_RADIUS): THREE.Vector3 {
@@ -688,6 +691,7 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
   slowAutoRotate = false,
   onMapMoveOrZoomOut,
   renderSelectedPopup,
+  visibleThumbsGetterRef,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [bundle, setBundle] = useState<OfflineMapBundle>(() => getOfflineMapBundle());
@@ -1485,6 +1489,65 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
       allThumbRects,
     };
   }, []);
+
+  useEffect(() => {
+    if (!visibleThumbsGetterRef) return;
+    visibleThumbsGetterRef.current = () => {
+      const refs = sceneRefs.current;
+      const el = containerRef.current;
+      if (!refs || !el || refs.hitMeshes.length === 0) return null;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 100 || rect.height < 100) return null;
+      const camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(refs.camera.quaternion);
+      const camUp = new THREE.Vector3(0, 1, 0).applyQuaternion(refs.camera.quaternion);
+      const camDir = new THREE.Vector3();
+      refs.camera.getWorldPosition(camDir).normalize();
+      const items: VisibleMapThumbEntry[] = [];
+      for (let i = 0; i < refs.hitMeshes.length; i++) {
+        const hm = refs.hitMeshes[i];
+        if (!hm.mesh.visible || !(hm.mesh instanceof THREE.Sprite)) continue;
+        const center = new THREE.Vector3();
+        hm.mesh.getWorldPosition(center);
+        // Only sprites facing the camera hemisphere
+        if (center.clone().normalize().dot(camDir) < 0.08) continue;
+        const pC = center.clone().project(refs.camera);
+        if (pC.z > 1 || pC.z < -1) continue;
+        const hw = hm.mesh.scale.x * 0.5;
+        const hh = hm.mesh.scale.y * 0.5;
+        const pL = center.clone().addScaledVector(camRight, -hw).project(refs.camera);
+        const pR = center.clone().addScaledVector(camRight, hw).project(refs.camera);
+        const pT = center.clone().addScaledVector(camUp, hh).project(refs.camera);
+        const pB = center.clone().addScaledVector(camUp, -hh).project(refs.camera);
+        const sx1 = (Math.min(pL.x, pR.x) * 0.5 + 0.5) * rect.width;
+        const sx2 = (Math.max(pL.x, pR.x) * 0.5 + 0.5) * rect.width;
+        const sy1 = (-Math.max(pT.y, pB.y) * 0.5 + 0.5) * rect.height;
+        const sy2 = (-Math.min(pT.y, pB.y) * 0.5 + 0.5) * rect.height;
+        const w = sx2 - sx1;
+        const h = sy2 - sy1;
+        if (w < 8 || h < 8 || sx2 < 0 || sx1 > rect.width || sy2 < 0 || sy1 > rect.height) continue;
+        items.push({
+          key: hm.cluster.key,
+          members: [hm.cluster],
+          itemCount: hm.cluster.itemCount,
+          primaryLabel: hm.cluster.primaryLabel,
+          primarySubLabel: hm.cluster.primarySubLabel,
+          x: (sx1 + sx2) * 0.5,
+          y: (sy1 + sy2) * 0.5,
+          thumbRect: { key: hm.cluster.key, x: sx1, y: sy1, w, h },
+        });
+      }
+      items.sort((a, b) => {
+        const rowA = Math.round(a.thumbRect.y / 64);
+        const rowB = Math.round(b.thumbRect.y / 64);
+        if (rowA !== rowB) return rowA - rowB;
+        return a.thumbRect.x - b.thumbRect.x;
+      });
+      return { width: rect.width, height: rect.height, items };
+    };
+    return () => {
+      if (visibleThumbsGetterRef) visibleThumbsGetterRef.current = null;
+    };
+  }, [visibleThumbsGetterRef]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     camSphRef.current.isFlying = false;
