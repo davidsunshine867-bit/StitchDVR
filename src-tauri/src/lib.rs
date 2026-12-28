@@ -189,6 +189,16 @@ fn set_caption_priority_boost(boost: bool) -> bool {
   }
   boost
 }
+
+fn terminate_active_caption_pids() {
+  let pids: Vec<u32> = active_caption_pids()
+    .lock()
+    .map(|guard| guard.clone())
+    .unwrap_or_default();
+  for pid in pids {
+    win_instance_isolation::terminate_pid(pid);
+  }
+}
 static ACTIVE_RIFE_EXPORT_GEN: AtomicU64 = AtomicU64::new(0);
 static ACTIVE_CACHE_WORK_NAMES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 static ACTIVE_PLAYBACK_MP4_NAME: OnceLock<Mutex<Option<String>>> = OnceLock::new();
@@ -1188,6 +1198,18 @@ fn cleanup_rife_cache_dir(cache_root: &Path, preserve_active: bool) -> (u64, u64
       skipped_active = skipped_active.saturating_add(1);
       continue;
     }
+    if preserve_active {
+      if let Ok(meta) = entry.metadata() {
+        if let Ok(modified) = meta.modified() {
+          if let Ok(age) = modified.elapsed() {
+            if age < Duration::from_secs(60) {
+              skipped_active = skipped_active.saturating_add(1);
+              continue;
+            }
+          }
+        }
+      }
+    }
     if p.is_file() {
       let sz = entry.metadata().map(|m| m.len()).unwrap_or(0);
       if fs::remove_file(&p).is_ok() {
@@ -1266,11 +1288,16 @@ fn cleanup_all_rife_caches_lifecycle(app: &tauri::AppHandle) {
   if let Ok(app_cache) = app.path().app_cache_dir() {
     let legacy_selftest = normalize_win_pathbuf(app_cache.join("rife_selftest"));
     if legacy_selftest.exists() {
-      let _ = fs::remove_dir_all(&legacy_selftest);
+      if let Ok(meta) = fs::metadata(&legacy_selftest) {
+        let recent = meta.modified().ok().and_then(|t| t.elapsed().ok()).map(|a| a < Duration::from_secs(60)).unwrap_or(false);
+        if !recent {
+          let _ = fs::remove_dir_all(&legacy_selftest);
+        }
+      }
     }
   }
   for dir in dirs {
-    let _ = cleanup_rife_cache_dir(&dir, false);
+    let _ = cleanup_rife_cache_dir(&dir, true);
   }
   cleanup_stitch_temp_dir_files();
 }
@@ -2098,6 +2125,510 @@ fn set_pin_lock_kiosk_guard(app: tauri::AppHandle, locked: bool, maintain_fullsc
   win_kiosk_lock::apply_guard(&app, locked, maintain_fullscreen);
 }
 
+#[cfg(target_os = "windows")]
+mod win_instance_isolation {
+  use std::collections::HashSet;
+  use std::ffi::c_void;
+  use std::fs;
+  use std::path::{Path, PathBuf};
+  use std::sync::OnceLock;
+  use std::time::{Duration, Instant, UNIX_EPOCH};
+
+  #[repr(C)]
+  struct ProcessEntry32W {
+    dw_size: u32,
+    cnt_usage: u32,
+    th32_process_id: u32,
+    th32_default_heap_id: usize,
+    th32_module_id: u32,
+    cnt_threads: u32,
+    th32_parent_process_id: u32,
+    pc_pri_class_base: i32,
+    dw_flags: u32,
+    sz_exe_file: [u16; 260],
+  }
+
+  #[link(name = "kernel32")]
+  unsafe extern "system" {
+    fn OpenProcess(dw_desired_access: u32, b_inherit_handle: i32, dw_process_id: u32) -> *mut c_void;
+    fn GetExitCodeProcess(h_process: *mut c_void, lp_exit_code: *mut u32) -> i32;
+    fn TerminateProcess(h_process: *mut c_void, u_exit_code: u32) -> i32;
+    fn CloseHandle(h_object: *mut c_void) -> i32;
+    fn CreateToolhelp32Snapshot(dw_flags: u32, th32_process_id: u32) -> *mut c_void;
+    fn Process32FirstW(h_snapshot: *mut c_void, lppe: *mut ProcessEntry32W) -> i32;
+    fn Process32NextW(h_snapshot: *mut c_void, lppe: *mut ProcessEntry32W) -> i32;
+  }
+
+  const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+  const PROCESS_TERMINATE: u32 = 0x0001;
+  const STILL_ACTIVE: u32 = 259;
+  const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+
+  #[derive(Clone, Debug)]
+  struct InstanceMarker {
+    pid: u32,
+    state: String,
+    updated_ms: u64,
+    isolated: bool,
+  }
+
+  static SESSION_DISK_CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
+  static CURRENT_ISOLATED: OnceLock<bool> = OnceLock::new();
+
+  fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+      .duration_since(UNIX_EPOCH)
+      .map(|d| d.as_millis() as u64)
+      .unwrap_or(0)
+  }
+
+  fn app_local_root() -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")?;
+    Some(PathBuf::from(base).join("com.ds867.stitchdvr"))
+  }
+
+  fn is_pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+      return false;
+    }
+    unsafe {
+      let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+      if h.is_null() {
+        return false;
+      }
+      let mut code: u32 = 0;
+      let ok = GetExitCodeProcess(h, &mut code as *mut u32);
+      let _ = CloseHandle(h);
+      ok != 0 && code == STILL_ACTIVE
+    }
+  }
+
+  pub fn terminate_pid(pid: u32) {
+    if pid == 0 || pid == std::process::id() {
+      return;
+    }
+    unsafe {
+      let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
+      if !h.is_null() {
+        let _ = TerminateProcess(h, 1);
+        let _ = CloseHandle(h);
+      }
+    }
+  }
+
+  fn snapshot_processes() -> Vec<(u32, u32, String)> {
+    let mut out = Vec::new();
+    let invalid_handle_value = (-1isize) as *mut c_void;
+    unsafe {
+      let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+      if snap.is_null() || snap == invalid_handle_value {
+        return out;
+      }
+      let mut entry: ProcessEntry32W = std::mem::zeroed();
+      entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
+      if Process32FirstW(snap, &mut entry) != 0 {
+        loop {
+          let len = entry
+            .sz_exe_file
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(entry.sz_exe_file.len());
+          let exe = String::from_utf16_lossy(&entry.sz_exe_file[..len]).to_ascii_lowercase();
+          out.push((entry.th32_process_id, entry.th32_parent_process_id, exe));
+          entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
+          if Process32NextW(snap, &mut entry) == 0 {
+            break;
+          }
+        }
+      }
+      let _ = CloseHandle(snap);
+    }
+    out
+  }
+
+  fn find_webview_descendants(root_pid: u32, procs: &[(u32, u32, String)]) -> Vec<u32> {
+    let mut result = Vec::new();
+    let mut frontier = vec![root_pid];
+    let mut seen = HashSet::new();
+    seen.insert(root_pid);
+    while let Some(parent) = frontier.pop() {
+      for (pid, ppid, exe) in procs {
+        if *ppid == parent && *pid != 0 && seen.insert(*pid) {
+          if exe.contains("msedgewebview2") || exe.contains("ffmpeg") || exe.contains("rife-ncnn") || exe.contains("yt-dlp") {
+            result.push(*pid);
+          }
+          frontier.push(*pid);
+        }
+      }
+    }
+    result
+  }
+
+  fn marker_path(root: &Path, pid: u32) -> PathBuf {
+    root.join("instances").join(format!("inst_{pid}.txt"))
+  }
+
+  fn read_markers(root: &Path) -> Vec<InstanceMarker> {
+    let dir = root.join("instances");
+    let Ok(entries) = fs::read_dir(&dir) else {
+      return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+      let Ok(raw) = fs::read_to_string(entry.path()) else {
+        continue;
+      };
+      let mut pid: u32 = 0;
+      let mut state = String::new();
+      let mut updated_ms: u64 = 0;
+      let mut isolated = false;
+      for line in raw.lines() {
+        if let Some((k, v)) = line.split_once('=') {
+          match k.trim() {
+            "pid" => pid = v.trim().parse::<u32>().unwrap_or(0),
+            "state" => state = v.trim().to_string(),
+            "updated_ms" => updated_ms = v.trim().parse::<u64>().unwrap_or(0),
+            "isolated" => isolated = v.trim() == "1",
+            _ => {}
+          }
+        }
+      }
+      if pid != 0 {
+        out.push(InstanceMarker {
+          pid,
+          state,
+          updated_ms,
+          isolated,
+        });
+      }
+    }
+    out
+  }
+
+  fn write_marker(state: &str, isolated: bool) {
+    let Some(root) = app_local_root() else {
+      return;
+    };
+    let instances_dir = root.join("instances");
+    let _ = fs::create_dir_all(&instances_dir);
+    let pid = std::process::id();
+    let payload = format!(
+      "pid={pid}\nstate={state}\nupdated_ms={}\nisolated={}\n",
+      now_ms(),
+      if isolated { "1" } else { "0" }
+    );
+    let _ = fs::write(marker_path(&root, pid), payload);
+  }
+
+  fn seed_isolated_profile(primary_ebwebview: &Path, isolated_dir: &Path) {
+    let _ = fs::create_dir_all(isolated_dir.join("Default").join("Local Storage").join("leveldb"));
+    let copy_if_exists = |src: PathBuf, dst: PathBuf| {
+      if src.is_file() {
+        if let Some(p) = dst.parent() {
+          let _ = fs::create_dir_all(p);
+        }
+        let _ = fs::copy(src, dst);
+      }
+    };
+    copy_if_exists(primary_ebwebview.join("Local State"), isolated_dir.join("Local State"));
+    copy_if_exists(
+      primary_ebwebview.join("Default").join("Preferences"),
+      isolated_dir.join("Default").join("Preferences"),
+    );
+
+    let src_ldb = primary_ebwebview.join("Default").join("Local Storage").join("leveldb");
+    let dst_ldb = isolated_dir.join("Default").join("Local Storage").join("leveldb");
+    if let Ok(entries) = fs::read_dir(&src_ldb) {
+      for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.eq_ignore_ascii_case("LOCK") || name.ends_with(".tmp") {
+          continue;
+        }
+        let p = entry.path();
+        if p.is_file() {
+          let _ = fs::copy(&p, dst_ldb.join(entry.file_name()));
+        }
+      }
+    }
+  }
+
+  fn is_file_exclusively_locked(path: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    if !path.is_file() {
+      return false;
+    }
+    match fs::OpenOptions::new()
+      .read(true)
+      .write(true)
+      .share_mode(0)
+      .open(path)
+    {
+      Ok(_) => false,
+      Err(e) => e.raw_os_error() == Some(32), // ERROR_SHARING_VIOLATION
+    }
+  }
+
+  fn is_webview_profile_locked(ebwebview_dir: &Path) -> bool {
+    is_file_exclusively_locked(&ebwebview_dir.join("lockfile"))
+      || is_file_exclusively_locked(
+        &ebwebview_dir
+          .join("Default")
+          .join("Local Storage")
+          .join("leveldb")
+          .join("LOCK"),
+      )
+  }
+
+  fn clear_stale_webview_lockfiles(ebwebview_dir: &Path) {
+    for fname in ["SingletonLock", "SingletonCookie", "SingletonSocket", "lockfile"] {
+      let p = ebwebview_dir.join(fname);
+      if p.exists() {
+        let _ = fs::remove_file(&p);
+      }
+    }
+  }
+
+  pub fn session_disk_cache_dir() -> Option<PathBuf> {
+    SESSION_DISK_CACHE_DIR.get().cloned()
+  }
+
+  pub fn prepare_on_launch() {
+    let Some(root) = app_local_root() else {
+      return;
+    };
+    let my_pid = std::process::id();
+    let launch_ms = now_ms();
+    let run_tag = format!("run_{my_pid}_{launch_ms}");
+
+    // Always isolate Chromium's HTTP/Code/Media disk cache per launch so rapid close/reopen never collides on cache files
+    let my_cache_dir = root.join("session_caches").join(&run_tag);
+    let _ = fs::create_dir_all(&my_cache_dir);
+    let _ = SESSION_DISK_CACHE_DIR.set(my_cache_dir);
+
+    let primary_ebwebview = root.join("EBWebView");
+    let my_exe_lower = std::env::current_exe()
+      .ok()
+      .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()))
+      .unwrap_or_else(|| "stitchdvr.exe".to_string());
+
+    let markers = read_markers(&root);
+    let other_primary: Vec<InstanceMarker> = markers
+      .into_iter()
+      .filter(|m| m.pid != my_pid && !m.isolated)
+      .collect();
+
+    // Wait briefly if a just-closed StitchDVR instance (or its orphaned msedgewebview2.exe children)
+    // is still flushing EBWebView, so the new instance opens cleanly without a blank/white screen.
+    let deadline = Instant::now() + Duration::from_millis(2200);
+    let mut primary_busy_by_live_app = false;
+
+    loop {
+      let procs = snapshot_processes();
+      let mut any_host_alive = false;
+      let mut any_webview_descendant = false;
+      let mut orphan_webview_pids: Vec<(u32, u64)> = Vec::new();
+
+      for m in &other_primary {
+        let host_alive = procs.iter().any(|(pid, _, exe)| {
+          *pid == m.pid && (exe == &my_exe_lower || exe.contains("stitchdvr"))
+        }) && is_pid_alive(m.pid);
+
+        let desc = find_webview_descendants(m.pid, &procs);
+        if host_alive {
+          any_host_alive = true;
+        }
+        if !desc.is_empty() {
+          any_webview_descendant = true;
+          if !host_alive {
+            let age_ms = now_ms().saturating_sub(m.updated_ms);
+            for dpid in desc {
+              orphan_webview_pids.push((dpid, age_ms));
+            }
+          }
+        }
+      }
+
+      let profile_locked = is_webview_profile_locked(&primary_ebwebview);
+
+      if !any_host_alive && !any_webview_descendant && !profile_locked {
+        break;
+      }
+
+      // If parent StitchDVR already exited and its orphaned msedgewebview2.exe subprocesses have
+      // already had >850ms to flush and are still stuck holding EBWebView locks, clear them.
+      if !any_host_alive && !orphan_webview_pids.is_empty() {
+        let mut terminated_any = false;
+        for (dpid, age_ms) in &orphan_webview_pids {
+          if *age_ms >= 850 || Instant::now() + Duration::from_millis(350) >= deadline {
+            terminate_pid(*dpid);
+            terminated_any = true;
+          }
+        }
+        if terminated_any {
+          std::thread::sleep(Duration::from_millis(120));
+          continue;
+        }
+      }
+
+      // If another StitchDVR window is actively "running" (not closing), do not stall waiting 2s;
+      // immediately spin up an isolated session profile so both instances stay crash-free.
+      let actively_running_other = other_primary.iter().any(|m| {
+        m.state == "running"
+          && procs.iter().any(|(pid, _, exe)| *pid == m.pid && (exe == &my_exe_lower || exe.contains("stitchdvr")))
+          && is_pid_alive(m.pid)
+      });
+      if actively_running_other {
+        primary_busy_by_live_app = true;
+        break;
+      }
+
+      if Instant::now() >= deadline {
+        primary_busy_by_live_app = any_host_alive || any_webview_descendant || profile_locked;
+        break;
+      }
+
+      std::thread::sleep(Duration::from_millis(35));
+    }
+
+    let mut use_isolated = false;
+    if primary_busy_by_live_app && std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
+      let isolated_dir = root.join("EBWebView_sessions").join(&run_tag);
+      seed_isolated_profile(&primary_ebwebview, &isolated_dir);
+      unsafe {
+        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &isolated_dir);
+      }
+      use_isolated = true;
+    } else if !primary_busy_by_live_app {
+      clear_stale_webview_lockfiles(&primary_ebwebview);
+    }
+
+    let _ = CURRENT_ISOLATED.set(use_isolated);
+    write_marker("running", use_isolated);
+  }
+
+  pub fn mark_closing() {
+    let isolated = CURRENT_ISOLATED.get().copied().unwrap_or(false);
+    write_marker("closing", isolated);
+  }
+
+  pub fn mark_exited() {
+    let isolated = CURRENT_ISOLATED.get().copied().unwrap_or(false);
+    write_marker("exited", isolated);
+  }
+
+  pub fn has_other_live_primary_instance() -> bool {
+    let Some(root) = app_local_root() else {
+      return false;
+    };
+    let my_pid = std::process::id();
+    let procs = snapshot_processes();
+    for m in read_markers(&root) {
+      if m.pid == my_pid || m.isolated {
+        continue;
+      }
+      let alive = procs.iter().any(|(pid, _, exe)| *pid == m.pid && exe.contains("stitchdvr")) && is_pid_alive(m.pid);
+      if alive {
+        return true;
+      }
+    }
+    false
+  }
+
+  fn parse_run_pid(folder_name: &str) -> Option<u32> {
+    let rest = folder_name.strip_prefix("run_")?;
+    let (pid_str, _) = rest.split_once('_')?;
+    pid_str.parse::<u32>().ok()
+  }
+
+  pub fn prune_stale_sessions() {
+    let Some(root) = app_local_root() else {
+      return;
+    };
+    let my_pid = std::process::id();
+    let procs = snapshot_processes();
+
+    // 1. Clean dead inst_<pid>.txt markers older than 20s whose descendants are gone
+    let markers_dir = root.join("instances");
+    if let Ok(entries) = fs::read_dir(&markers_dir) {
+      for entry in entries.flatten() {
+        let p = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        let pid_opt = name
+          .strip_prefix("inst_")
+          .and_then(|s| s.strip_suffix(".txt"))
+          .and_then(|s| s.parse::<u32>().ok());
+        let Some(pid) = pid_opt else {
+          continue;
+        };
+        if pid == my_pid {
+          continue;
+        }
+        let host_alive = procs.iter().any(|(p_id, _, exe)| *p_id == pid && exe.contains("stitchdvr")) && is_pid_alive(pid);
+        let desc = find_webview_descendants(pid, &procs);
+        if host_alive || !desc.is_empty() {
+          continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+          if let Ok(modified) = meta.modified() {
+            if let Ok(age) = modified.elapsed() {
+              if age >= Duration::from_secs(20) {
+                let _ = fs::remove_file(&p);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Clean old per-run session_caches & fallback EBWebView_sessions for exited PIDs
+    for sub in ["session_caches", "EBWebView_sessions"] {
+      let dir = root.join(sub);
+      let Ok(entries) = fs::read_dir(&dir) else {
+        continue;
+      };
+      for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_dir() {
+          continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        let Some(pid) = parse_run_pid(&name) else {
+          continue;
+        };
+        if pid == my_pid {
+          continue;
+        }
+        let host_alive = is_pid_alive(pid);
+        let desc = find_webview_descendants(pid, &procs);
+        if host_alive || !desc.is_empty() {
+          continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+          if let Ok(modified) = meta.modified() {
+            if let Ok(age) = modified.elapsed() {
+              if age >= Duration::from_secs(10) {
+                let _ = fs::remove_dir_all(&p);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod win_instance_isolation {
+  use std::path::PathBuf;
+  pub fn terminate_pid(_pid: u32) {}
+  pub fn session_disk_cache_dir() -> Option<PathBuf> { None }
+  pub fn prepare_on_launch() {}
+  pub fn mark_closing() {}
+  pub fn mark_exited() {}
+  pub fn has_other_live_primary_instance() -> bool { false }
+  pub fn prune_stale_sessions() {}
+}
+
 fn apply_windows_webview2_gpu_flags() {
   #[cfg(target_os = "windows")]
   {
@@ -2111,7 +2642,7 @@ fn apply_windows_webview2_gpu_flags() {
     let persisted_preset = read_persisted_webview2_preset();
     let effective_preset = resolve_effective_webview2_preset(persisted_preset.as_deref());
     let anti_throttle_base = "--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding";
-    let args = if mode == "software" {
+    let mut args = if mode == "software" {
       let compat_disable = "CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess,DirectCompositionPreferOverlays,DCompPresenter,DirectCompositionLetterboxVideoOptimization";
       format!("--disable-gpu --disable-gpu-compositing {anti_throttle_base} --disable-features={compat_disable}")
     } else if effective_preset == "native-dcomp" {
@@ -2124,6 +2655,15 @@ fn apply_windows_webview2_gpu_flags() {
       let compat_disable = "CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess,DirectCompositionPreferOverlays,DCompPresenter,DirectCompositionLetterboxVideoOptimization";
       format!("--ignore-gpu-blocklist --use-angle=d3d11 --enable-gpu-rasterization --disable-direct-composition-video-overlays --enable-features=D3D11VideoDecoder,PlatformHEVCDecoderSupport,CanvasOopRasterization {anti_throttle_base} --disable-features={compat_disable}")
     };
+
+    if let Some(cache_dir) = win_instance_isolation::session_disk_cache_dir() {
+      let clean_cache = normalize_win_path_str(&cache_dir);
+      let trimmed = clean_cache.trim_end_matches('\\');
+      if !trimmed.is_empty() {
+        args.push_str(&format!(" --disk-cache-dir=\"{trimmed}\""));
+      }
+    }
+
     unsafe {
       std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", args);
     }
@@ -8192,6 +8732,7 @@ async fn clear_app_disk_bucket(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+  win_instance_isolation::prepare_on_launch();
   apply_windows_webview2_gpu_flags();
   tauri::Builder::default()
     .plugin(tauri_plugin_process::init())
@@ -8303,10 +8844,15 @@ pub fn run() {
       let _ = youtube::start_youtube_proxy_server();
       youtube::spawn_background_auto_setup();
 
-      // Automatic startup cleanup of any leftover RIFE cache from previous crash or abrupt close
+      // Delayed startup cleanup of leftover temp/session folders & old RIFE scratch from previous crashes
+      // (delayed 5s so startup stays instant and a closing previous instance never collides with cleanup).
       let startup_app = app.handle().clone();
       std::thread::spawn(move || {
-        cleanup_all_rife_caches_lifecycle(&startup_app);
+        std::thread::sleep(Duration::from_secs(5));
+        win_instance_isolation::prune_stale_sessions();
+        if !win_instance_isolation::has_other_live_primary_instance() {
+          cleanup_all_rife_caches_lifecycle(&startup_app);
+        }
       });
       Ok(())
     })
@@ -8324,28 +8870,27 @@ pub fn run() {
       }
       if window.label() == "main" {
         if let tauri::WindowEvent::CloseRequested { .. } = event {
+          // Non-blocking fast exit: mark instance closing immediately so any rapid reopen waits cleanly,
+          // kill active child workers, and defer heavy disk cleanup to startup background.
+          win_instance_isolation::mark_closing();
           win_kiosk_lock::force_release_guard();
           ACTIVE_LIQUIDFLOW_JOB_GEN.fetch_add(1, Ordering::SeqCst);
           ACTIVE_RIFE_EXPORT_GEN.fetch_add(1, Ordering::SeqCst);
-          if has_any_active_cache_job() {
-            std::thread::sleep(Duration::from_millis(120));
-          }
-          cleanup_all_rife_caches_lifecycle(window.app_handle());
+          terminate_active_caption_pids();
+          let _ = window.hide();
         }
       }
     })
     .build(tauri::generate_context!())
     .expect("error while building tauri application")
-    .run(|app_handle, event| {
+    .run(|_app_handle, event| {
       if let tauri::RunEvent::Exit = event {
+        win_instance_isolation::mark_exited();
         win_kiosk_lock::force_release_guard();
         let _ = apply_native_playback_power_state(false, false);
         ACTIVE_LIQUIDFLOW_JOB_GEN.fetch_add(1, Ordering::SeqCst);
         ACTIVE_RIFE_EXPORT_GEN.fetch_add(1, Ordering::SeqCst);
-        if has_any_active_cache_job() {
-          std::thread::sleep(Duration::from_millis(120));
-        }
-        cleanup_all_rife_caches_lifecycle(app_handle);
+        terminate_active_caption_pids();
       }
     });
 }
