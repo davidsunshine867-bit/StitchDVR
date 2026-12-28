@@ -62,7 +62,13 @@ import {
   getCalculatedGpsSettings,
   setActiveAlbumVideosForCalculatedGps,
 } from "./gpsUtils";
-import { resolveRealGpsForVideoSync, resolveVideoGpsForMapAsync } from "./gpsIndexStore";
+import {
+  AlbumGpsSeedInput,
+  getGpsFileKey,
+  resolveRealGpsForVideoSync,
+  resolveVideoGpsForMapAsync,
+  seedAlbumGpsRecordsBulk,
+} from "./gpsIndexStore";
 import { SavedFlag, verifyFlagInCurrentAlbum, buildStitchedPlaylistForFlags, resolveFlagParentAlbum } from "./flagsUtils";
 import { isVideoMatchingSearch, getSearchEngineConfig, SearchScope, WatchHistoryItem, resolveHistoryItemAlbum } from "./searchUtils";
 import {
@@ -11421,7 +11427,7 @@ export default function App() {
                       });
                       setViewMode("player");
                     }}
-                    onOpenFilteredAsAlbum={(filteredVids, mapFilter) => {
+                    onOpenFilteredAsAlbum={(filteredVids, mapFilter, gpsSeeds) => {
                       if (!filteredVids || filteredVids.length === 0) return;
                       lastOpenedMediaFromMapAtRef.current = Date.now();
                       // Generate next available "Map View Album #N" name (user can rename anytime)
@@ -11488,6 +11494,35 @@ export default function App() {
                       };
                       albumVideosCacheRef.current[newAlbum.id] = sorted;
                       cacheAlbumLru(newAlbum.id, sorted);
+                      // Immediately seed known real/calculated GPS records so the new Map album displays GPS: N/N right away
+                      const seedByKey = new Map<string, AlbumGpsSeedInput>();
+                      if (gpsSeeds && gpsSeeds.length > 0) {
+                        for (let sIdx = 0; sIdx < gpsSeeds.length; sIdx++) {
+                          const s = gpsSeeds[sIdx];
+                          if (!s.video) continue;
+                          seedByKey.set(getGpsFileKey(s.video), s);
+                          if (s.video.id) seedByKey.set(s.video.id, s);
+                        }
+                      }
+                      const bulkSeeds: AlbumGpsSeedInput[] = sorted.map((v) => {
+                        const matched = seedByKey.get(getGpsFileKey(v)) || seedByKey.get(v.id);
+                        if (matched && matched.coords) {
+                          return {
+                            video: v,
+                            coords: matched.coords,
+                            isCalculated: Boolean(matched.isCalculated),
+                            locationName: matched.locationName || v.locationName || null,
+                          };
+                        }
+                        const knownReal = resolveRealGpsForVideoSync(v);
+                        return {
+                          video: v,
+                          coords: knownReal,
+                          isCalculated: false,
+                          locationName: v.locationName || null,
+                        };
+                      });
+                      seedAlbumGpsRecordsBulk(newAlbum.id, bulkSeeds, sorted.length);
                       setAlbums((prev) => [newAlbum, ...prev]);
                       void saveAlbumMediaCacheNow(newAlbum, sorted, stats);
                       showAppToast(

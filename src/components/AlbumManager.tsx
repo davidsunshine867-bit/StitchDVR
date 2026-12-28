@@ -5243,7 +5243,7 @@ export default function AlbumManager({
                                           ? 'text-amber-300/90'
                                           : 'text-zinc-400'
                                       }`}
-                                      title={`GPS metadata check progress: ${gpsChecked.toLocaleString()} of ${gpsTotal.toLocaleString()} items checked\n• Real GPS found: ${gpsSum.realCount.toLocaleString()}\n• N/A (no GPS): ${gpsSum.naCount.toLocaleString()}\n• Remaining: ${Math.max(0, gpsTotal - gpsChecked).toLocaleString()}${isGpsScanningThis ? '\n• Currently scanning in background...' : ''}`}
+                                      title={`GPS metadata check progress: ${gpsChecked.toLocaleString()} of ${gpsTotal.toLocaleString()} items checked\n• Real GPS found: ${gpsSum.realCount.toLocaleString()}${(gpsSum.calcCount ?? 0) > 0 ? `\n• Calculated GPS (reused): ${(gpsSum.calcCount ?? 0).toLocaleString()}` : ''}\n• N/A (no GPS): ${gpsSum.naCount.toLocaleString()}\n• Remaining: ${Math.max(0, gpsTotal - gpsChecked).toLocaleString()}${isGpsScanningThis ? '\n• Currently scanning in background...' : ''}`}
                                     >
                                       GPS: {gpsChecked.toLocaleString()}/{gpsTotal.toLocaleString()}
                                     </span>

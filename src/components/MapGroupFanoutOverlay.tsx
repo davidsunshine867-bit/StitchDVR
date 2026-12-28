@@ -17,10 +17,14 @@ import { getCachedMediaDetails, requestMediaFileDetails } from "../mediaDetailsC
 import { formatDuration, formatInfoSize } from "../utils";
 import { formatMediaResolution } from "./AdvancedInfoPanel";
 import {
+  HighResMapPreviewEntry,
+  getCachedHighResMapPreview,
   getCachedMapThumbUrl,
   prioritizeMapThumbnails,
+  requestHighResMapPreview,
   requestMapThumbUrl,
 } from "./mapThumbnailHelper";
+import { useMapExpandSettings } from "./mapExpandSettings";
 import type { MapScreenThumbRect } from "./OfflineVectorMapCanvas";
 
 export interface FanoutMediaItem {
@@ -587,6 +591,96 @@ function computeMegaPreviewRect(
   return { left: best.left, top: best.top, width: best.width, height: best.height };
 }
 
+const PREVIEW_RING_RADIUS = 8;
+const PREVIEW_RING_CIRC = 2 * Math.PI * PREVIEW_RING_RADIUS;
+
+const PreviewProgressBadge: React.FC<{
+  slot: PositionedSlot;
+  viewW: number;
+  viewH: number;
+  durationMs: number;
+  triggerKey: string;
+  isCalculated: boolean;
+}> = React.memo(({ slot, viewW, viewH, durationMs, triggerKey, isCalculated }) => {
+  const circleRef = useRef<SVGCircleElement | null>(null);
+
+  useEffect(() => {
+    const el = circleRef.current;
+    if (!el || typeof el.animate !== "function") return;
+    const anim = el.animate(
+      [
+        { strokeDashoffset: PREVIEW_RING_CIRC },
+        { strokeDashoffset: 0 },
+      ],
+      {
+        duration: Math.max(80, durationMs),
+        easing: "linear",
+        fill: "forwards",
+      },
+    );
+    return () => {
+      try {
+        anim.cancel();
+      } catch {
+        // ignore
+      }
+    };
+  }, [triggerKey, durationMs]);
+
+  const badgeW = 108;
+  const badgeH = 28;
+  const cardTop = slot.y - slot.h * 0.5;
+  const cardBottom = slot.y + slot.h * 0.5;
+  const left = Math.min(Math.max(8, viewW - badgeW - 8), Math.max(8, slot.x - badgeW * 0.5));
+  const top =
+    cardTop > badgeH + 12
+      ? cardTop - badgeH - 6
+      : Math.min(viewH - badgeH - 8, cardBottom + 6);
+  const strokeColor = isCalculated ? "#fbbf24" : "#38bdf8";
+  const borderClass = isCalculated
+    ? "border-amber-400/70 shadow-[0_6px_18px_rgba(245,158,11,0.3)]"
+    : "border-sky-400/70 shadow-[0_6px_18px_rgba(56,189,248,0.3)]";
+
+  return (
+    <div
+      className={`absolute z-[35] pointer-events-none flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-950/94 border backdrop-blur-md ${borderClass}`}
+      style={{ left, top }}
+    >
+      <span className="text-[10.5px] font-semibold tracking-wide text-zinc-100 whitespace-nowrap">
+        Expanding:
+      </span>
+      <svg
+        width="20"
+        height="20"
+        viewBox="0 0 22 22"
+        className="shrink-0 -rotate-90"
+        aria-hidden="true"
+      >
+        <circle
+          cx="11"
+          cy="11"
+          r={PREVIEW_RING_RADIUS}
+          fill="none"
+          stroke="rgba(255,255,255,0.18)"
+          strokeWidth="2.6"
+        />
+        <circle
+          ref={circleRef}
+          cx="11"
+          cy="11"
+          r={PREVIEW_RING_RADIUS}
+          fill="none"
+          stroke={strokeColor}
+          strokeWidth="2.6"
+          strokeLinecap="round"
+          strokeDasharray={PREVIEW_RING_CIRC}
+          strokeDashoffset={PREVIEW_RING_CIRC}
+        />
+      </svg>
+    </div>
+  );
+});
+
 const FanoutCardThumb: React.FC<{
   item: FanoutMediaItem;
   batchTag: string;
@@ -661,13 +755,28 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
   onVisibleSlotCountChange,
   onInteractionPauseChange,
 }) => {
+  const expandSettings = useMapExpandSettings();
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [previewIdx, setPreviewIdx] = useState<number | null>(null);
   const [previewLocked, setPreviewLocked] = useState(false);
   const [albumMenuOpen, setAlbumMenuOpen] = useState(false);
   const [detailsTick, setDetailsTick] = useState(0);
+  const [pendingPreview, setPendingPreview] = useState<{
+    idx: number;
+    triggerKey: string;
+    durationMs: number;
+  } | null>(null);
   const hideTimerRef = useRef<number | null>(null);
+  const previewDelayTimerRef = useRef<number | null>(null);
   const isPointerOverCardOrPreviewRef = useRef(false);
+
+  const clearPreviewDelayTimer = useCallback(() => {
+    if (previewDelayTimerRef.current !== null) {
+      window.clearTimeout(previewDelayTimerRef.current);
+      previewDelayTimerRef.current = null;
+    }
+    setPendingPreview(null);
+  }, []);
 
   const clearHideTimer = useCallback(() => {
     if (hideTimerRef.current !== null) {
@@ -678,6 +787,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
 
   const scheduleHidePreview = useCallback(() => {
     clearHideTimer();
+    const delay = expandSettings.previewHideDelayMs;
     hideTimerRef.current = window.setTimeout(() => {
       hideTimerRef.current = null;
       if (!isPointerOverCardOrPreviewRef.current) {
@@ -686,21 +796,27 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
         setAlbumMenuOpen(false);
         onInteractionPauseChange?.(false);
       }
-    }, PREVIEW_HIDE_DELAY_MS);
-  }, [clearHideTimer, previewLocked, onInteractionPauseChange]);
+    }, delay);
+  }, [clearHideTimer, previewLocked, onInteractionPauseChange, expandSettings.previewHideDelayMs]);
 
-  useEffect(() => () => clearHideTimer(), [clearHideTimer]);
+  useEffect(() => {
+    return () => {
+      clearHideTimer();
+      clearPreviewDelayTimer();
+    };
+  }, [clearHideTimer, clearPreviewDelayTimer]);
 
   // Reset active card when group changes
   useEffect(() => {
     clearHideTimer();
+    clearPreviewDelayTimer();
     isPointerOverCardOrPreviewRef.current = false;
     setHoveredIdx(null);
     setPreviewIdx(null);
     setPreviewLocked(false);
     setAlbumMenuOpen(false);
     onInteractionPauseChange?.(false);
-  }, [fanout?.clusterKey, clearHideTimer, onInteractionPauseChange]);
+  }, [fanout?.clusterKey, clearHideTimer, clearPreviewDelayTimer, onInteractionPauseChange]);
 
   // ESC dismisses fan-out (or closes locked preview first)
   useEffect(() => {
@@ -813,18 +929,21 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
     prioritizeMapThumbnails(toWarm, batchTag, toWarm.length);
   }, [fanout, cards, batchTag, isAnimating, animateCycleStep]);
 
-  // Pre-warm mega-preview image at the very front of the high-priority queue
+  // Pre-warm mega-preview image (instant cached thumb + high-res upgrade when enabled)
   const [previewThumbUrl, setPreviewThumbUrl] = useState<string | null>(null);
+  const [previewHighRes, setPreviewHighRes] = useState<HighResMapPreviewEntry | null>(null);
   useEffect(() => {
     if (!focusedCard) {
       setPreviewThumbUrl(null);
+      setPreviewHighRes(null);
       return;
     }
-    const cached = getCachedMapThumbUrl(focusedCard.item.video);
-    setPreviewThumbUrl(cached);
-    if (!cached && focusedCard.item.video.file) {
-      let alive = true;
-      void requestMapThumbUrl(focusedCard.item.video, {
+    const video = focusedCard.item.video;
+    const cachedThumb = getCachedMapThumbUrl(video);
+    setPreviewThumbUrl(cachedThumb);
+    let alive = true;
+    if (!cachedThumb && video.file) {
+      void requestMapThumbUrl(video, {
         allowWhileBackgroundPaused: true,
         priority: "high",
         batchTag,
@@ -832,11 +951,24 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
       }).then((res) => {
         if (alive && res) setPreviewThumbUrl(res);
       });
-      return () => {
-        alive = false;
-      };
     }
-  }, [focusedCard?.item.video.id, batchTag]);
+
+    if (expandSettings.highResPreview && video.file) {
+      const cachedHi = getCachedHighResMapPreview(video);
+      setPreviewHighRes(cachedHi);
+      if (!cachedHi) {
+        void requestHighResMapPreview(video).then((entry) => {
+          if (alive && entry) setPreviewHighRes(entry);
+        });
+      }
+    } else {
+      setPreviewHighRes(null);
+    }
+
+    return () => {
+      alive = false;
+    };
+  }, [focusedCard?.item.video.id, batchTag, expandSettings.highResPreview]);
 
   if (!fanout || cards.length === 0) return null;
 
@@ -975,7 +1107,11 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
             : `${cards.length} of ${fanout.totalCount.toLocaleString()} shown`}
         </span>
         <span className="text-[10px] text-zinc-500 hidden md:inline">
-          {isAnimating ? "· Auto-touring (hover card to pause)" : "· Hover card to enlarge · move map to clear"}
+          {isAnimating
+            ? "· Auto-touring (hover card to pause)"
+            : expandSettings.previewExpandMode === "click"
+              ? "· Click card to enlarge · move map to clear"
+              : `· Hold card ${(expandSettings.previewExpandDelayMs / 1000).toFixed(expandSettings.previewExpandDelayMs % 100 === 0 ? 1 : 2)}s to enlarge · move map to clear`}
         </span>
         <button
           type="button"
@@ -1009,14 +1145,48 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
             onMouseEnter={() => {
               isPointerOverCardOrPreviewRef.current = true;
               clearHideTimer();
+              clearPreviewDelayTimer();
               setAlbumMenuOpen(false);
-              setPreviewLocked(false);
               setHoveredIdx(idx);
-              setPreviewIdx(idx);
               onInteractionPauseChange?.(true);
+
+              // Immediately warm the high-resolution preview in the background while hovering / ring fills
+              if (item.video.file) {
+                if (expandSettings.highResPreview && !getCachedHighResMapPreview(item.video)) {
+                  void requestHighResMapPreview(item.video);
+                }
+                if (!getCachedMapThumbUrl(item.video)) {
+                  void requestMapThumbUrl(item.video, {
+                    allowWhileBackgroundPaused: true,
+                    priority: "high",
+                    batchTag,
+                    front: true,
+                  });
+                }
+              }
+
+              if (expandSettings.previewExpandMode === "hover") {
+                setPreviewLocked(false);
+                if (previewIdx === idx) {
+                  // Already showing this exact card's preview
+                  return;
+                }
+                const delay = expandSettings.previewExpandDelayMs;
+                setPendingPreview({
+                  idx,
+                  triggerKey: `${idx}:${item.video.id}:${Date.now()}`,
+                  durationMs: delay,
+                });
+                previewDelayTimerRef.current = window.setTimeout(() => {
+                  previewDelayTimerRef.current = null;
+                  setPendingPreview(null);
+                  setPreviewIdx(idx);
+                }, delay);
+              }
             }}
             onMouseLeave={() => {
               isPointerOverCardOrPreviewRef.current = false;
+              clearPreviewDelayTimer();
               setHoveredIdx((cur) => (cur === idx ? null : cur));
               scheduleHidePreview();
             }}
@@ -1024,6 +1194,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
               e.stopPropagation();
               isPointerOverCardOrPreviewRef.current = true;
               clearHideTimer();
+              clearPreviewDelayTimer();
               setAlbumMenuOpen(false);
               if (previewIdx === idx && previewLocked) {
                 setPreviewLocked(false);
@@ -1075,6 +1246,18 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
         );
       })}
 
+      {/* 500ms (configurable) "Preview: (Circle)" progress indicator on hovered expanded card */}
+      {pendingPreview && cards[pendingPreview.idx] && (
+        <PreviewProgressBadge
+          slot={cards[pendingPreview.idx].slot}
+          viewW={fanout.width}
+          viewH={fanout.height}
+          durationMs={pendingPreview.durationMs}
+          triggerKey={pendingPreview.triggerKey}
+          isCalculated={cards[pendingPreview.idx].item.isCalculated}
+        />
+      )}
+
       {/* Giant Hover / Click Expanded Preview — fills open map right to the edge without overlapping the thumbnail itself */}
       {focusedCard && (() => {
         const { item, slot } = focusedCard;
@@ -1111,19 +1294,24 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
               onClick={() => onPlay(item)}
               className="relative flex-1 min-h-0 w-full bg-black cursor-pointer group/fp overflow-hidden flex items-center justify-center"
             >
-              {previewThumbUrl ? (
-                <img
-                  src={previewThumbUrl}
-                  alt={item.video.name}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-contain"
-                />
-              ) : (
-                <div className="flex flex-col items-center gap-2 text-zinc-500">
-                  <Film className="w-10 h-10" />
-                  <span className="text-[11px] font-mono">Loading preview…</span>
-                </div>
-              )}
+              {(() => {
+                const displayUrl =
+                  (expandSettings.highResPreview ? previewHighRes?.url : null) || previewThumbUrl;
+                return displayUrl ? (
+                  <img
+                    src={displayUrl}
+                    alt={item.video.name}
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-contain"
+                  />
+                ) : (
+                  <div className="flex flex-col items-center gap-2 text-zinc-500">
+                    <Film className="w-10 h-10" />
+                    <span className="text-[11px] font-mono">Loading preview…</span>
+                  </div>
+                );
+              })()}
 
               <div className="absolute inset-0 bg-black/0 group-hover/fp:bg-black/20 flex items-center justify-center transition-colors">
                 <Play className="w-12 h-12 text-white opacity-0 group-hover/fp:opacity-95 drop-shadow-[0_4px_18px_rgba(0,0,0,0.85)] transition-opacity" />
@@ -1134,6 +1322,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
                 onClick={(e) => {
                   e.stopPropagation();
                   clearHideTimer();
+                  clearPreviewDelayTimer();
                   setPreviewLocked(false);
                   setPreviewIdx(null);
                   setHoveredIdx(null);
@@ -1150,10 +1339,20 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
                   {formatDuration(item.video.duration)}
                 </span>
               )}
-              {res && (
-                <span className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded bg-black/82 text-[11px] font-mono text-cyan-200 border border-cyan-500/30 flex items-center gap-1">
+              {(res || (expandSettings.highResPreview && previewHighRes)) && (
+                <span className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded bg-black/82 text-[11px] font-mono text-cyan-200 border border-cyan-500/30 flex items-center gap-1.5">
                   <Monitor className="w-3 h-3" />
-                  {res.short}
+                  <span>
+                    {res?.short ||
+                      (previewHighRes && previewHighRes.width > 0
+                        ? `${previewHighRes.width}×${previewHighRes.height}`
+                        : "HD")}
+                  </span>
+                  {expandSettings.highResPreview && previewHighRes && (
+                    <span className="text-[9.5px] font-bold px-1 py-0 rounded bg-amber-500/25 text-amber-200 border border-amber-400/40">
+                      {previewHighRes.isNativePhoto ? "FULL" : "HD"}
+                    </span>
+                  )}
                 </span>
               )}
             </div>

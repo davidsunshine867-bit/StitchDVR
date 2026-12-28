@@ -69,6 +69,7 @@ import {
 } from "../mediaDetailsCache";
 import {
   ALBUM_GPS_PROGRESS_EVENT,
+  AlbumGpsSeedInput,
   ensureAlbumGpsItemsLoaded,
   getActiveGpsScanAlbumId,
   getAlbumGpsRecord,
@@ -161,6 +162,11 @@ import {
   requestMapThumbUrl,
 } from "./mapThumbnailHelper";
 import MapThumbSizeSlider from "./MapThumbSizeSlider";
+import {
+  saveMapExpandSettings,
+  useMapExpandSettings,
+} from "./mapExpandSettings";
+import { MapExpandSettingsPanel } from "./MapExpandSettingsPanel";
 import {
   ExploreModeStatus,
   FocusMemoryMeta,
@@ -866,7 +872,11 @@ interface WorldMapViewProps {
   focusedMapFilter?: FocusedMapFilterRequest | null;
   onOpenInPlayer: (video: VideoFile) => void;
   onOpenInAlbum?: (album: Album, video: VideoFile, startOffsetSec?: number) => void;
-  onOpenFilteredAsAlbum?: (videos: VideoFile[], mapFilter: MapAlbumFilterState) => void;
+  onOpenFilteredAsAlbum?: (
+    videos: VideoFile[],
+    mapFilter: MapAlbumFilterState,
+    gpsSeeds?: AlbumGpsSeedInput[],
+  ) => void;
   onOpenCalculatedGpsSettings?: () => void;
   activeAlbumName?: string | null;
 }
@@ -879,10 +889,8 @@ const MAP_SIDEBAR_WIDTH_KEY = "stitch_dvr_map_sidebar_width_v1";
 const MAP_PIN_MODE_KEY = "stitch_dvr_map_pin_mode_v1";
 const MAP_ANIMATE_THUMBS_KEY = "stitch_dvr_map_animate_thumbs_v1";
 const MAP_ROTATE_THUMBS_KEY = "stitch_dvr_map_rotate_thumbs_v1";
-const MAP_EXPAND_THUMBS_KEY = "stitch_dvr_map_expand_thumbs_v1";
 const MAP_3D_GLOBE_KEY = "stitch_dvr_map_3d_globe_v1";
 const MAP_SCREENSAVER_PACE_KEY = "stitch_dvr_map_screensaver_pace_v1";
-const EXPAND_HOVER_DELAY_MS = 750;
 
 interface ExpandingIndicatorState {
   groupKey: string;
@@ -894,6 +902,7 @@ interface ExpandingIndicatorState {
   thumbRect?: { x: number; y: number; w: number; h: number };
   hasReal: boolean;
   itemCount: number;
+  durationMs: number;
 }
 
 const EXPAND_RING_RADIUS = 8;
@@ -912,7 +921,7 @@ const ExpandingProgressBadge: React.FC<{ indicator: ExpandingIndicatorState }> =
           { strokeDashoffset: 0 },
         ],
         {
-          duration: EXPAND_HOVER_DELAY_MS,
+          duration: Math.max(80, indicator.durationMs),
           easing: "linear",
           fill: "forwards",
         },
@@ -1430,9 +1439,9 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const [rotateThumbnails, setRotateThumbnails] = useState<boolean>(() => {
     return safeLocalStorage.getItem(MAP_ROTATE_THUMBS_KEY) === "true";
   });
-  const [expandOnHover, setExpandOnHover] = useState<boolean>(() => {
-    return safeLocalStorage.getItem(MAP_EXPAND_THUMBS_KEY) !== "false";
-  });
+  const expandSettings = useMapExpandSettings();
+  const expandOnHover = expandSettings.groupExpandEnabled;
+  const [expandPopoverOpen, setExpandPopoverOpen] = useState(false);
   const rotateThumbnailsRef = useRef(rotateThumbnails);
   rotateThumbnailsRef.current = rotateThumbnails;
   const rotateTickRef = useRef(0);
@@ -1600,9 +1609,6 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   useEffect(() => {
     safeLocalStorage.setItem(MAP_ROTATE_THUMBS_KEY, String(rotateThumbnails));
   }, [rotateThumbnails]);
-  useEffect(() => {
-    safeLocalStorage.setItem(MAP_EXPAND_THUMBS_KEY, String(expandOnHover));
-  }, [expandOnHover]);
   useEffect(() => {
     safeLocalStorage.setItem(MAP_3D_GLOBE_KEY, String(is3DGlobe));
   }, [is3DGlobe]);
@@ -3192,10 +3198,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       ? hoverInfo.members.map((m) => m.key).sort().join("|")
       : "";
 
-  // Hover-to-expand with 750ms "Expanding:" progress ring:
+  // Hover-to-expand with configurable "Expanding:" progress ring (default 750ms):
   // Keyed on hoverGroupKey so slight mouse movements inside the same thumbnail never reset the ring.
   // While the ring fills, thumbnails for that group are prioritized & preloaded in the background
-  // so they are ready when the expanded view opens at 750ms. Moving away cancels both the expansion
+  // so they are ready when the expanded view opens. Moving away cancels both the expansion
   // and any unstarted preload jobs for that group.
   useEffect(() => {
     const curHover = hoverInfoRef.current;
@@ -3205,7 +3211,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       return;
     }
     if (
-      !expandOnHover ||
+      !expandSettings.groupExpandEnabled ||
+      expandSettings.groupExpandMode !== "hover" ||
       screensaverActive ||
       selectedClusterKey ||
       pinDisplayMode !== "thumbnails" ||
@@ -3237,7 +3244,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     }
     const hasReal = collected.some((c) => !c.isCalculated);
     const batchTag = `group:${groupKey}`;
-    // Immediately prioritize thumbnail generation in the background while the 750ms ring fills
+    const delayMs = expandSettings.groupExpandDelayMs;
+    // Immediately prioritize thumbnail generation in the background while the ring fills
     prioritizeMapThumbnails(
       collected.slice(0, 48).map((c) => c.video),
       batchTag,
@@ -3254,6 +3262,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       thumbRect: curHover.thumbRect,
       hasReal,
       itemCount: curHover.itemCount || collected.length,
+      durationMs: delayMs,
     });
 
     let opened = false;
@@ -3286,19 +3295,21 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           if (foundIdx >= 0) animateTourIdxRef.current = foundIdx;
         }
       }
-    }, EXPAND_HOVER_DELAY_MS);
+    }, delayMs);
 
     return () => {
       window.clearTimeout(timer);
       setExpandingIndicator((cur) => (cur?.groupKey === groupKey ? null : cur));
-      // If pointer left before 750ms and this group isn't currently displayed, cancel its queued preloads
+      // If pointer left before ring completed and this group isn't currently displayed, cancel its queued preloads
       if (!opened && activeFanoutKeyRef.current !== groupKey) {
         cancelHighPriorityBatch(batchTag);
       }
     };
   }, [
     hoverGroupKey,
-    expandOnHover,
+    expandSettings.groupExpandEnabled,
+    expandSettings.groupExpandMode,
+    expandSettings.groupExpandDelayMs,
     buildFanoutItemsForMembers,
     pinDisplayMode,
     selectedClusterKey,
@@ -3416,15 +3427,74 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   }, [pinDisplayMode]);
 
   const handleToggleExpandOnHover = useCallback(() => {
-    setExpandOnHover((prev) => {
-      const next = !prev;
-      if (!next) {
-        setExpandingIndicator(null);
-        setFanoutState((cur) => (cur?.sourceMode === "hover" ? null : cur));
+    const next = !expandSettings.groupExpandEnabled;
+    saveMapExpandSettings({ groupExpandEnabled: next });
+    if (!next) {
+      setExpandingIndicator(null);
+      setFanoutState((cur) => (cur?.sourceMode === "hover" ? null : cur));
+    }
+  }, [expandSettings.groupExpandEnabled]);
+
+  const handleSelectMapCluster = useCallback(
+    (key: string) => {
+      // When Click-to-Expand is enabled in Thumbnails mode, clicking a map thumbnail expands its group
+      if (
+        pinDisplayMode === "thumbnails" &&
+        expandSettings.groupExpandEnabled &&
+        expandSettings.groupExpandMode === "click" &&
+        !screensaverActive
+      ) {
+        const snap = visibleThumbsGetterRef.current?.();
+        const hitEntry = snap?.items.find((it) =>
+          it.members.some((m) => m.key === key),
+        );
+        if (hitEntry && snap) {
+          const groupKey = hitEntry.members.map((m) => m.key).sort().join("|");
+          if (fanoutState?.clusterKey === groupKey) {
+            setFanoutState(null);
+            return;
+          }
+          const collected = buildFanoutItemsForMembers(hitEntry.members);
+          if (collected.length > 0) {
+            const hasReal = collected.some((c) => !c.isCalculated);
+            prioritizeMapThumbnails(
+              collected.slice(0, 48).map((c) => c.video),
+              `group:${groupKey}`,
+              48,
+            );
+            setSelectedClusterKey(null);
+            setExpandingIndicator(null);
+            setAnimateCycleStep(0);
+            setFanoutState({
+              clusterKey: groupKey,
+              groupLabel: hitEntry.primaryLabel || "Thumbnail Group",
+              originX: hitEntry.x,
+              originY: hitEntry.y,
+              originRect: hitEntry.thumbRect,
+              obstacles: snap.items.map((it) => it.thumbRect),
+              width: snap.width,
+              height: snap.height,
+              totalCount: hitEntry.itemCount || collected.length,
+              hasReal,
+              items: collected,
+              sourceMode: "hover",
+            });
+            return;
+          }
+        }
       }
-      return next;
-    });
-  }, []);
+      setSelectedClusterKey(key);
+      setClusterItemIndex(0);
+    },
+    [
+      pinDisplayMode,
+      expandSettings.groupExpandEnabled,
+      expandSettings.groupExpandMode,
+      screensaverActive,
+      fanoutState?.clusterKey,
+      buildFanoutItemsForMembers,
+    ],
+  );
 
   const handleVisibleSlotCountChange = useCallback((count: number) => {
     animateVisibleSlotsRef.current = count;
@@ -4026,23 +4096,68 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             <span className="hidden xl:inline">Animate</span>
           </button>
 
-          <button
-            type="button"
-            onClick={handleToggleExpandOnHover}
-            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors border ${
-              expandOnHover
-                ? "bg-cyan-500/25 border-cyan-400/70 text-cyan-100"
-                : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"
-            }`}
-            title={
-              expandOnHover
-                ? "Hover-to-expand thumbnails enabled (hold 750ms to expand; click to disable)"
-                : "Hover-to-expand thumbnails disabled (click to enable)"
-            }
-          >
-            <Maximize2 className={`w-3.5 h-3.5 ${expandOnHover ? "text-cyan-300" : "text-zinc-400"}`} />
-            <span className="hidden xl:inline">Expand</span>
-          </button>
+          <div className="relative flex items-center">
+            <button
+              type="button"
+              onClick={handleToggleExpandOnHover}
+              className={`flex items-center gap-1 px-2 py-1 rounded-l-lg text-[11px] font-medium cursor-pointer transition-colors border ${
+                expandOnHover
+                  ? "bg-cyan-500/25 border-cyan-400/70 text-cyan-100"
+                  : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"
+              }`}
+              title={
+                expandOnHover
+                  ? expandSettings.groupExpandMode === "click"
+                    ? "Click-to-expand thumbnails enabled (click to disable)"
+                    : `Hover-to-expand thumbnails enabled (hold ${expandSettings.groupExpandDelayMs}ms; click to disable)`
+                  : "Thumbnail expansion disabled (click to enable)"
+              }
+            >
+              <Maximize2 className={`w-3.5 h-3.5 ${expandOnHover ? "text-cyan-300" : "text-zinc-400"}`} />
+              <span className="hidden xl:inline">Expand</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setExpandPopoverOpen((v) => !v)}
+              className={`px-1.5 py-1 rounded-r-lg border-y border-r cursor-pointer transition-colors ${
+                expandPopoverOpen
+                  ? "bg-cyan-500/35 border-cyan-400/80 text-white"
+                  : expandOnHover
+                    ? "bg-cyan-500/15 border-cyan-400/50 text-cyan-200 hover:bg-cyan-500/30"
+                    : "bg-zinc-950 border-zinc-800 text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800"
+              }`}
+              title="Expansion & big preview settings (delays, click mode, high-res)"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+            </button>
+
+            {expandPopoverOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setExpandPopoverOpen(false)}
+                />
+                <div
+                  className="absolute right-0 top-full mt-2 z-50 w-[330px] rounded-2xl bg-zinc-950/97 border border-zinc-700/90 shadow-[0_20px_50px_rgba(0,0,0,0.85)] backdrop-blur-md p-3.5 space-y-2.5"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between gap-2 pb-1 border-b border-zinc-800/80">
+                    <span className="text-xs font-semibold text-zinc-100">
+                      Expand &amp; Preview Settings
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setExpandPopoverOpen(false)}
+                      className="p-0.5 rounded text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <MapExpandSettingsPanel compact />
+                </div>
+              </>
+            )}
+          </div>
 
           <div className="hidden lg:flex items-center bg-zinc-950 border border-zinc-800 rounded-lg p-0.5 text-[11px] font-medium">
             {(
@@ -4517,6 +4632,12 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                         onOpenFilteredAsAlbum(
                           listPoints.map((p) => p.video),
                           snapshot,
+                          listPoints.map((p) => ({
+                            video: p.video,
+                            coords: p.coords,
+                            isCalculated: p.isCalculated,
+                            locationName: p.locationLabel || null,
+                          })),
                         );
                       }}
                       className="px-2 py-1.5 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 text-white text-[10.5px] font-semibold flex items-center justify-center gap-1 shadow-sm cursor-pointer transition-colors min-w-0"
@@ -4918,10 +5039,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 theme={mapTheme}
                 clusters={canvasClusters}
                 selectedClusterKey={selectedClusterKey}
-                onSelectCluster={(key) => {
-                  setSelectedClusterKey(key);
-                  setClusterItemIndex(0);
-                }}
+                onSelectCluster={handleSelectMapCluster}
                 cameraTarget={cameraTarget}
                 initialOrbit={savedMapSession.globeOrbit}
                 onOrbitSave={(orbit) => {
@@ -5083,10 +5201,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             layerOptions={layerOptions}
             clusters={canvasClusters}
             selectedClusterKey={selectedClusterKey}
-            onSelectCluster={(key) => {
-              setSelectedClusterKey(key);
-              setClusterItemIndex(0);
-            }}
+            onSelectCluster={handleSelectMapCluster}
             cameraTarget={cameraTarget}
             fitTarget={fitTarget}
             initialCamera={savedMapSession.camera}
@@ -5457,7 +5572,11 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   {hSize > 0 && (
                     <div className="text-[9.5px] font-mono text-zinc-500">
                       {formatInfoSize(hSize)}
-                      {pinDisplayMode === "thumbnails" && expandOnHover ? " · Hold 0.75s to expand" : ""}
+                      {pinDisplayMode === "thumbnails" && expandOnHover
+                        ? expandSettings.groupExpandMode === "click"
+                          ? " · Click to expand"
+                          : ` · Hold ${(expandSettings.groupExpandDelayMs / 1000).toFixed(2)}s to expand`
+                        : ""}
                     </div>
                   )}
                 </div>
@@ -5797,8 +5916,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   }`}
                   title={
                     expandOnHover
-                      ? "Disable hover-to-expand thumbnails"
-                      : "Enable hover-to-expand thumbnails (hold 750ms)"
+                      ? "Disable thumbnail expansion"
+                      : expandSettings.groupExpandMode === "click"
+                        ? "Enable click-to-expand thumbnails"
+                        : `Enable hover-to-expand thumbnails (hold ${expandSettings.groupExpandDelayMs}ms)`
                   }
                 >
                   <Maximize2 className="w-3.5 h-3.5" />

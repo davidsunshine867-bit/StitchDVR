@@ -23,7 +23,7 @@ export const ALBUM_GPS_PROGRESS_EVENT = 'stitch-album-gps-progress-updated';
 const GPS_SUMMARY_STORAGE_KEY = 'stitch_album_gps_summaries_v1';
 const GPS_ITEMS_IDB_PREFIX = 'stitch_album_gps_items_v1:';
 
-export type GpsItemStatus = 'real' | 'na';
+export type GpsItemStatus = 'real' | 'calc' | 'na';
 
 export interface GpsItemRecord {
   s: GpsItemStatus;
@@ -32,11 +32,19 @@ export interface GpsItemRecord {
   loc?: string;
 }
 
+export interface AlbumGpsSeedInput {
+  video: VideoFile;
+  coords: GpsCoordinates | null;
+  isCalculated?: boolean;
+  locationName?: string | null;
+}
+
 export interface AlbumGpsSummary {
   albumId: string;
   total: number;
   checked: number;
   realCount: number;
+  calcCount?: number;
   naCount: number;
   updatedAt: number;
 }
@@ -54,22 +62,63 @@ const albumItemsLoaded = new Set<string>();
 const albumSummaries = new Map<string, AlbumGpsSummary>();
 const pendingIdbWriteTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-// O(1) cross-album secondary indexes so checking 350k+ items doesn't loop all albums repeatedly
+// O(1) cross-album secondary indexes so overlapping albums never re-poll or re-calculate GPS
+// Real GPS is kept strictly separate from Calculated GPS so calc anchors never contaminate real calculations.
 const globalRealGpsByKey = new Map<string, { coords: GpsCoordinates; loc?: string }>();
+const globalRealGpsByIdentity = new Map<string, { coords: GpsCoordinates; loc?: string }>();
+const globalCalcGpsByKey = new Map<string, { coords: GpsCoordinates; loc?: string }>();
+const globalCalcGpsByIdentity = new Map<string, { coords: GpsCoordinates; loc?: string }>();
 const globalNoGpsKeys = new Set<string>();
+const globalNoGpsIdentities = new Set<string>();
 
-function indexGpsRecordGlobally(key: string, rec: GpsItemRecord): void {
+export function getGpsIdentityKey(v: VideoFile): string | null {
+  const normName = (v.name || v.file?.name || '').trim().toLowerCase();
+  const sz = Number.isFinite(v.size) && v.size > 0 ? v.size : v.file?.size || 0;
+  const lm = Number.isFinite(v.lastModified) && v.lastModified > 0 ? v.lastModified : v.file?.lastModified || 0;
+  if (normName && sz > 0 && lm > 0) {
+    return `id:${normName}|${sz}|${lm}`;
+  }
+  return null;
+}
+
+function indexGpsRecordGlobally(key: string, rec: GpsItemRecord, idKey?: string | null): void {
   if (rec.s === 'real' && typeof rec.lat === 'number' && typeof rec.lng === 'number') {
-    globalRealGpsByKey.set(key, { coords: { lat: rec.lat, lng: rec.lng }, loc: rec.loc });
+    const val = { coords: { lat: rec.lat, lng: rec.lng }, loc: rec.loc };
+    globalRealGpsByKey.set(key, val);
+    globalCalcGpsByKey.delete(key);
     globalNoGpsKeys.delete(key);
-  } else if (rec.s === 'na' && !globalRealGpsByKey.has(key)) {
-    globalNoGpsKeys.add(key);
+    if (idKey) {
+      globalRealGpsByIdentity.set(idKey, val);
+      globalCalcGpsByIdentity.delete(idKey);
+      globalNoGpsIdentities.delete(idKey);
+    }
+  } else if (rec.s === 'calc' && typeof rec.lat === 'number' && typeof rec.lng === 'number') {
+    const val = { coords: { lat: rec.lat, lng: rec.lng }, loc: rec.loc };
+    if (!globalRealGpsByKey.has(key)) {
+      globalCalcGpsByKey.set(key, val);
+      globalNoGpsKeys.delete(key);
+    }
+    if (idKey && !globalRealGpsByIdentity.has(idKey)) {
+      globalCalcGpsByIdentity.set(idKey, val);
+      globalNoGpsIdentities.delete(idKey);
+    }
+  } else if (rec.s === 'na') {
+    if (!globalRealGpsByKey.has(key) && !globalCalcGpsByKey.has(key)) {
+      globalNoGpsKeys.add(key);
+    }
+    if (idKey && !globalRealGpsByIdentity.has(idKey) && !globalCalcGpsByIdentity.has(idKey)) {
+      globalNoGpsIdentities.add(idKey);
+    }
   }
 }
 
 function rebuildGlobalGpsIndexes(): void {
   globalRealGpsByKey.clear();
+  globalRealGpsByIdentity.clear();
+  globalCalcGpsByKey.clear();
+  globalCalcGpsByIdentity.clear();
   globalNoGpsKeys.clear();
+  globalNoGpsIdentities.clear();
   for (const [, map] of albumItemsMap) {
     for (const key in map) {
       indexGpsRecordGlobally(key, map[key]);
@@ -96,6 +145,7 @@ function hydrateSummariesSync(): void {
           total: Number.isFinite(s.total) ? s.total : 0,
           checked: Number.isFinite(s.checked) ? s.checked : 0,
           realCount: Number.isFinite(s.realCount) ? s.realCount : 0,
+          calcCount: Number.isFinite(s.calcCount) ? s.calcCount : 0,
           naCount: Number.isFinite(s.naCount) ? s.naCount : 0,
           updatedAt: Number.isFinite(s.updatedAt) ? s.updatedAt : 0,
         });
@@ -190,15 +240,71 @@ export function getAlbumGpsRecord(albumId: string, v: VideoFile): GpsItemRecord 
 
 export function getAnyCachedGpsCoordsForVideo(v: VideoFile): { coords: GpsCoordinates; loc?: string } | null {
   const key = getGpsFileKey(v);
-  return globalRealGpsByKey.get(key) || globalRealGpsByKey.get(v.id) || null;
+  const direct = globalRealGpsByKey.get(key) || globalRealGpsByKey.get(v.id);
+  if (direct) return direct;
+  const idKey = getGpsIdentityKey(v);
+  if (idKey) {
+    return globalRealGpsByIdentity.get(idKey) || null;
+  }
+  return null;
+}
+
+export function getAnyCachedCalcGpsForVideo(v: VideoFile): { coords: GpsCoordinates; loc?: string } | null {
+  const key = getGpsFileKey(v);
+  const direct = globalCalcGpsByKey.get(key) || globalCalcGpsByKey.get(v.id);
+  if (direct) return direct;
+  const idKey = getGpsIdentityKey(v);
+  if (idKey) {
+    return globalCalcGpsByIdentity.get(idKey) || null;
+  }
+  return null;
+}
+
+export function getAnyCachedGpsRecordForVideo(v: VideoFile): GpsItemRecord | null {
+  const real = getAnyCachedGpsCoordsForVideo(v);
+  if (real) {
+    return {
+      s: 'real',
+      lat: real.coords.lat,
+      lng: real.coords.lng,
+      ...(real.loc ? { loc: real.loc } : {}),
+    };
+  }
+  const calc = getAnyCachedCalcGpsForVideo(v);
+  if (calc) {
+    return {
+      s: 'calc',
+      lat: calc.coords.lat,
+      lng: calc.coords.lng,
+      ...(calc.loc ? { loc: calc.loc } : {}),
+    };
+  }
+  const key = getGpsFileKey(v);
+  if (globalNoGpsKeys.has(key) || globalNoGpsKeys.has(v.id)) {
+    return { s: 'na' };
+  }
+  const idKey = getGpsIdentityKey(v);
+  if (idKey && globalNoGpsIdentities.has(idKey)) {
+    return { s: 'na' };
+  }
+  return null;
 }
 
 export function isVideoExplicitlyMarkedNoGps(v: VideoFile): boolean {
   const key = getGpsFileKey(v);
-  if (globalRealGpsByKey.has(key) || globalRealGpsByKey.has(v.id)) {
+  const idKey = getGpsIdentityKey(v);
+  if (
+    globalRealGpsByKey.has(key) ||
+    globalRealGpsByKey.has(v.id) ||
+    (idKey && globalRealGpsByIdentity.has(idKey))
+  ) {
     return false;
   }
-  return globalNoGpsKeys.has(key) || globalNoGpsKeys.has(v.id);
+  return (
+    globalNoGpsKeys.has(key) ||
+    globalNoGpsKeys.has(v.id) ||
+    Boolean(idKey && globalNoGpsIdentities.has(idKey))
+  );
 }
 
 export function resolveRealGpsForVideoSync(v: VideoFile): GpsCoordinates | null {
@@ -219,7 +325,14 @@ export function resolveVideoGpsForMap(
   if (real) {
     return { coords: real, isCalculated: false };
   }
-  if (!calculatedGpsSettings.enabled || candidatePool.length === 0) {
+  if (!calculatedGpsSettings.enabled) {
+    return null;
+  }
+  const cachedCalc = getAnyCachedCalcGpsForVideo(video);
+  if (cachedCalc) {
+    return { coords: cachedCalc.coords, isCalculated: true };
+  }
+  if (candidatePool.length === 0) {
     return null;
   }
   const match = computeCalculatedGpsForItem(
@@ -270,7 +383,14 @@ export async function resolveVideoGpsForMapAsync(
     }
   }
 
-  if (!calculatedGpsSettings.enabled || candidatePool.length === 0) {
+  if (!calculatedGpsSettings.enabled) {
+    return null;
+  }
+  const cachedCalc = getAnyCachedCalcGpsForVideo(video);
+  if (cachedCalc) {
+    return { coords: cachedCalc.coords, isCalculated: true };
+  }
+  if (candidatePool.length === 0) {
     return null;
   }
   const match = await computeCalculatedGpsForItemAsync(
@@ -293,6 +413,7 @@ export function getAlbumGpsSummary(albumId: string): AlbumGpsSummary {
       total: 0,
       checked: 0,
       realCount: 0,
+      calcCount: 0,
       naCount: 0,
       updatedAt: 0,
     }
@@ -311,13 +432,15 @@ export function getAllAlbumGpsSummaries(): Record<string, AlbumGpsSummary> {
 function recomputeAlbumSummary(albumId: string, totalOverride?: number): AlbumGpsSummary {
   const items = albumItemsMap.get(albumId) || {};
   let realCount = 0;
+  let calcCount = 0;
   let naCount = 0;
   for (const key in items) {
     const rec = items[key];
     if (rec.s === 'real') realCount++;
+    else if (rec.s === 'calc') calcCount++;
     else naCount++;
   }
-  const checked = realCount + naCount;
+  const checked = realCount + calcCount + naCount;
   const prev = albumSummaries.get(albumId);
   const total = Math.max(checked, totalOverride ?? prev?.total ?? 0);
   const summary: AlbumGpsSummary = {
@@ -325,6 +448,7 @@ function recomputeAlbumSummary(albumId: string, totalOverride?: number): AlbumGp
     total,
     checked,
     realCount,
+    calcCount,
     naCount,
     updatedAt: Date.now(),
   };
@@ -334,12 +458,19 @@ function recomputeAlbumSummary(albumId: string, totalOverride?: number): AlbumGp
   return summary;
 }
 
+function rankGpsStatus(s: GpsItemStatus): number {
+  if (s === 'real') return 3;
+  if (s === 'calc') return 2;
+  return 1;
+}
+
 export function setAlbumGpsItemRecord(
   albumId: string,
   v: VideoFile,
   coords: GpsCoordinates | null,
   locationName?: string | null,
   albumTotal?: number,
+  isCalculated?: boolean,
 ): void {
   let map = albumItemsMap.get(albumId);
   if (!map) {
@@ -347,18 +478,24 @@ export function setAlbumGpsItemRecord(
     albumItemsMap.set(albumId, map);
   }
   const key = getGpsFileKey(v);
+  const idKey = getGpsIdentityKey(v);
   const rec: GpsItemRecord = coords
     ? {
-        s: 'real',
+        s: isCalculated ? 'calc' : 'real',
         lat: coords.lat,
         lng: coords.lng,
         ...(locationName ? { loc: locationName } : {}),
       }
     : { s: 'na' };
-  map[key] = rec;
-  indexGpsRecordGlobally(key, rec);
 
-  if (coords) {
+  const existing = map[key];
+  if (!existing || rankGpsStatus(rec.s) >= rankGpsStatus(existing.s)) {
+    map[key] = rec;
+    indexGpsRecordGlobally(key, rec, idKey);
+  }
+
+  // Only mutate video.gps for genuine embedded/polled REAL coordinates
+  if (coords && !isCalculated) {
     v.gps = coords;
     if (locationName && !v.locationName) v.locationName = locationName;
     v.gpsRefined = true;
@@ -366,6 +503,138 @@ export function setAlbumGpsItemRecord(
 
   scheduleItemsPersist(albumId);
   recomputeAlbumSummary(albumId, albumTotal);
+}
+
+/**
+ * Bulk-seed GPS records into an album in a single O(N) pass (one IDB persist, one summary update).
+ * Ideal when creating a Map View Album from already-plotted map pins so GPS shows N/N instantaneously.
+ */
+export function seedAlbumGpsRecordsBulk(
+  albumId: string,
+  seeds: AlbumGpsSeedInput[],
+  albumTotal?: number,
+): AlbumGpsSummary {
+  hydrateSummariesSync();
+  let map = albumItemsMap.get(albumId);
+  if (!map) {
+    map = {};
+    albumItemsMap.set(albumId, map);
+  }
+  albumItemsLoaded.add(albumId);
+
+  let changed = false;
+  for (let i = 0; i < seeds.length; i++) {
+    const entry = seeds[i];
+    const v = entry.video;
+    if (!v) continue;
+    const key = getGpsFileKey(v);
+    const idKey = getGpsIdentityKey(v);
+    const rec: GpsItemRecord = entry.coords
+      ? {
+          s: entry.isCalculated ? 'calc' : 'real',
+          lat: entry.coords.lat,
+          lng: entry.coords.lng,
+          ...(entry.locationName ? { loc: entry.locationName } : {}),
+        }
+      : { s: 'na' };
+
+    const existing = map[key];
+    if (!existing || rankGpsStatus(rec.s) > rankGpsStatus(existing.s) || (!existing.loc && rec.loc)) {
+      map[key] = rec;
+      changed = true;
+    }
+    indexGpsRecordGlobally(key, rec, idKey);
+
+    if (entry.coords && !entry.isCalculated) {
+      v.gps = entry.coords;
+      if (entry.locationName && !v.locationName) v.locationName = entry.locationName;
+      v.gpsRefined = true;
+    }
+  }
+
+  if (changed) {
+    scheduleItemsPersist(albumId);
+  }
+  return recomputeAlbumSummary(albumId, albumTotal ?? seeds.length);
+}
+
+/**
+ * Fast O(N) cross-album deduplication sweep. Copies any already-known Real, Calculated, or N/A
+ * GPS results from RAM, mediaDetailsCache, or any other loaded album without touching disk.
+ */
+export function reconcileAlbumGpsFromGlobalIndex(
+  albumId: string,
+  videos: VideoFile[],
+  albumTotal?: number,
+): number {
+  if (!videos || videos.length === 0) return 0;
+  let map = albumItemsMap.get(albumId);
+  if (!map) {
+    map = {};
+    albumItemsMap.set(albumId, map);
+  }
+
+  let resolvedCount = 0;
+  for (let i = 0; i < videos.length; i++) {
+    const v = videos[i];
+    if (!v) continue;
+    const key = getGpsFileKey(v);
+    const idKey = getGpsIdentityKey(v);
+    const existing = map[key];
+
+    // If already confirmed real, just ensure identity index is warm
+    if (existing && existing.s === 'real') {
+      indexGpsRecordGlobally(key, existing, idKey);
+      continue;
+    }
+
+    // 1. Check RAM / mediaDetailsCache for real coords
+    const det = getCachedMediaDetails(v);
+    const knownReal = getEffectiveGpsCoords(v, det) || normalizeGpsInput(v.gps);
+    if (knownReal) {
+      const loc = v.locationName || reverseGeocodeCoords(knownReal).label;
+      const rec: GpsItemRecord = {
+        s: 'real',
+        lat: knownReal.lat,
+        lng: knownReal.lng,
+        ...(loc ? { loc } : {}),
+      };
+      map[key] = rec;
+      indexGpsRecordGlobally(key, rec, idKey);
+      v.gps = knownReal;
+      if (loc && !v.locationName) v.locationName = loc;
+      v.gpsRefined = true;
+      resolvedCount++;
+      continue;
+    }
+
+    // 2. Check global cross-album index (real > calc > na) by path key OR canonical identity
+    const globalRec = getAnyCachedGpsRecordForVideo(v);
+    if (globalRec) {
+      if (!existing || rankGpsStatus(globalRec.s) > rankGpsStatus(existing.s)) {
+        map[key] = globalRec;
+        indexGpsRecordGlobally(key, globalRec, idKey);
+        if (globalRec.s === 'real' && typeof globalRec.lat === 'number' && typeof globalRec.lng === 'number') {
+          v.gps = { lat: globalRec.lat, lng: globalRec.lng };
+          if (globalRec.loc && !v.locationName) v.locationName = globalRec.loc;
+          v.gpsRefined = true;
+        }
+        resolvedCount++;
+      }
+      continue;
+    }
+
+    // Keep existing 'calc' or 'na' indexed by identity too
+    if (existing) {
+      indexGpsRecordGlobally(key, existing, idKey);
+    }
+  }
+
+  if (resolvedCount > 0) {
+    scheduleItemsPersist(albumId);
+    recomputeAlbumSummary(albumId, albumTotal ?? videos.length);
+  }
+  return resolvedCount;
 }
 
 export function syncAlbumGpsTotal(albumId: string, total: number): void {
@@ -378,6 +647,7 @@ export function syncAlbumGpsTotal(albumId: string, total: number): void {
     total: safeTotal,
     checked: Math.min(prev?.checked || 0, safeTotal),
     realCount: prev?.realCount || 0,
+    calcCount: prev?.calcCount || 0,
     naCount: prev?.naCount || 0,
     updatedAt: prev?.updatedAt || 0,
   };
@@ -469,11 +739,23 @@ export function startBackgroundGpsScanner(
           return 0;
         });
 
+        // Ensure all persisted album GPS stores are hydrated once so cross-album dedupe covers every album
+        for (const alb of albums) {
+          if (workerStopRequested) break;
+          if (!albumItemsLoaded.has(alb.id)) {
+            await ensureAlbumGpsItemsLoaded(alb.id);
+          }
+        }
+        if (workerStopRequested) break;
+
         let didWork = false;
 
         for (const album of ordered) {
           if (workerStopRequested) break;
-          if (!album.directories || album.directories.length === 0) continue;
+          const isMapCol =
+            (!isYouTubeAlbum(album) && Boolean(album.isMapCollection)) ||
+            !album.directories ||
+            album.directories.length === 0;
 
           const itemsMap = await ensureAlbumGpsItemsLoaded(album.id);
           let vids = currentVideosProvider?.(album) || [];
@@ -488,7 +770,12 @@ export function startBackgroundGpsScanner(
           if (vids.length === 0) continue;
 
           const total = vids.length;
-          // Build unchecked queue quickly
+
+          // Instant zero-disk cross-album reconciliation sweep first!
+          // Copies any already-polled Real, Calculated, or N/A records from other albums in O(N).
+          reconcileAlbumGpsFromGlobalIndex(album.id, vids, total);
+
+          // Build remaining unchecked queue (only truly never-seen files ever touch disk!)
           const unchecked: VideoFile[] = [];
           for (let i = 0; i < total; i++) {
             const v = vids[i];
@@ -498,13 +785,14 @@ export function startBackgroundGpsScanner(
             }
           }
 
-          // Recompute summary if total drifted or first time loaded
+          // Recompute summary if total drifted or album is now fully reconciled
           const prevSum = getAlbumGpsSummary(album.id);
           if (prevSum.total !== total || (unchecked.length === 0 && prevSum.checked < total)) {
             recomputeAlbumSummary(album.id, total);
           }
 
-          if (unchecked.length === 0) continue;
+          // Map Collection albums reuse GPS purely from the global cache — never hit disk
+          if (isMapCol || unchecked.length === 0) continue;
 
           didWork = true;
           activeScanAlbumId = album.id;
@@ -529,16 +817,22 @@ export function startBackgroundGpsScanner(
             const knownCoords = getEffectiveGpsCoords(v, det) || normalizeGpsInput(v.gps);
             if (knownCoords) {
               const loc = v.locationName || reverseGeocodeCoords(knownCoords).label;
-              setAlbumGpsItemRecord(album.id, v, knownCoords, loc, total);
+              setAlbumGpsItemRecord(album.id, v, knownCoords, loc, total, false);
               processedInBatch++;
               if (processedInBatch >= BATCH_LIMIT) break;
               continue;
             }
 
-            // Fast path 2: already checked under another album!
-            const sharedRec = getAnyCachedGpsCoordsForVideo(v);
-            if (sharedRec) {
-              setAlbumGpsItemRecord(album.id, v, sharedRec.coords, sharedRec.loc, total);
+            // Fast path 2: already checked under ANY other album (Real, Calculated, OR N/A)!
+            const sharedAny = getAnyCachedGpsRecordForVideo(v);
+            if (sharedAny) {
+              if (sharedAny.s === 'real' && typeof sharedAny.lat === 'number' && typeof sharedAny.lng === 'number') {
+                setAlbumGpsItemRecord(album.id, v, { lat: sharedAny.lat, lng: sharedAny.lng }, sharedAny.loc, total, false);
+              } else if (sharedAny.s === 'calc' && typeof sharedAny.lat === 'number' && typeof sharedAny.lng === 'number') {
+                setAlbumGpsItemRecord(album.id, v, { lat: sharedAny.lat, lng: sharedAny.lng }, sharedAny.loc, total, true);
+              } else {
+                setAlbumGpsItemRecord(album.id, v, null, null, total);
+              }
               processedInBatch++;
               if (processedInBatch >= BATCH_LIMIT) break;
               continue;
@@ -565,7 +859,7 @@ export function startBackgroundGpsScanner(
             }
 
             // Mark checked either way (real coordinates OR 'na') so X/Y completes cleanly
-            setAlbumGpsItemRecord(album.id, v, extractedCoords, extractedLoc, total);
+            setAlbumGpsItemRecord(album.id, v, extractedCoords, extractedLoc, total, false);
             processedInBatch++;
 
             // Yield gently to main thread so scrolling and playback never stutter

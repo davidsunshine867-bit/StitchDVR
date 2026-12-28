@@ -553,3 +553,201 @@ export function hashStringDeterministic(str: string): number {
   }
   return h >>> 0;
 }
+
+// ============================================================================
+// High-Resolution Big Preview Cache (native photos + up to 1280px video frames)
+// ============================================================================
+
+export interface HighResMapPreviewEntry {
+  url: string;
+  width: number;
+  height: number;
+  isNativePhoto: boolean;
+  isBlob: boolean;
+}
+
+const MAX_HIGHRES_CACHE = 24;
+const HIGHRES_MAX_DIM = 1280;
+const highResCache = new Map<string, HighResMapPreviewEntry>();
+const highResPending = new Map<string, Promise<HighResMapPreviewEntry | null>>();
+
+function setHighResCacheEntry(videoId: string, entry: HighResMapPreviewEntry): void {
+  const existing = highResCache.get(videoId);
+  if (existing && existing.url !== entry.url && existing.isBlob) {
+    try {
+      revokePlayableMediaUrl(existing.url);
+    } catch {
+      // ignore
+    }
+  }
+  highResCache.delete(videoId);
+  highResCache.set(videoId, entry);
+  while (highResCache.size > MAX_HIGHRES_CACHE) {
+    const oldestKey = highResCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const evicted = highResCache.get(oldestKey);
+    highResCache.delete(oldestKey);
+    if (evicted?.isBlob) {
+      try {
+        revokePlayableMediaUrl(evicted.url);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+export function getCachedHighResMapPreview(
+  video: VideoFile | null | undefined,
+): HighResMapPreviewEntry | null {
+  if (!video) return null;
+  const hit = highResCache.get(video.id);
+  if (!hit) return null;
+  // Touch LRU order
+  highResCache.delete(video.id);
+  highResCache.set(video.id, hit);
+  return hit;
+}
+
+async function captureHighResPhotoPreview(video: VideoFile): Promise<HighResMapPreviewEntry | null> {
+  if (!video.file) return null;
+  const url = createPlayableMediaUrl(video.file);
+  if (!url) return null;
+  const isBlob = url.startsWith("blob:");
+  // Pre-decode so the big preview renders instantaneously with zero flash
+  let img = await loadPhotoElement(url, true, 5000);
+  if (!img && !isBlob) {
+    img = await loadPhotoElement(url, false, 5000);
+  }
+  if (!img) {
+    if (isBlob) revokePlayableMediaUrl(url);
+    return null;
+  }
+  return {
+    url,
+    width: img.naturalWidth || 0,
+    height: img.naturalHeight || 0,
+    isNativePhoto: true,
+    isBlob,
+  };
+}
+
+async function captureHighResVideoPreview(video: VideoFile): Promise<HighResMapPreviewEntry | null> {
+  if (!video.file) return null;
+  const url = createPlayableMediaUrl(video.file);
+  if (!url) return null;
+  const isBlob = url.startsWith("blob:") || url.startsWith("data:");
+  const vid = document.createElement("video");
+  vid.muted = true;
+  vid.playsInline = true;
+  vid.preload = "metadata";
+  applyMediaCorsForUrl(vid, url);
+
+  try {
+    const loadedMeta = await new Promise<boolean>((resolve) => {
+      const timer = window.setTimeout(() => resolve(false), 6500);
+      vid.onloadedmetadata = () => {
+        window.clearTimeout(timer);
+        resolve(true);
+      };
+      vid.onerror = () => {
+        window.clearTimeout(timer);
+        resolve(false);
+      };
+      vid.src = url;
+    });
+    if (!loadedMeta || vid.videoWidth <= 0 || vid.videoHeight <= 0) return null;
+
+    const dur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 0;
+    const seekSec = dur > 4 ? Math.min(dur * 0.2, 6) : dur > 0.6 ? 0.3 : 0;
+
+    if (seekSec > 0.05) {
+      await new Promise<void>((resolve) => {
+        const timer = window.setTimeout(() => resolve(), 3500);
+        vid.onseeked = () => {
+          window.clearTimeout(timer);
+          resolve();
+        };
+        vid.onerror = () => {
+          window.clearTimeout(timer);
+          resolve();
+        };
+        try {
+          vid.currentTime = seekSec;
+        } catch {
+          window.clearTimeout(timer);
+          resolve();
+        }
+      });
+    } else if (vid.readyState < 2) {
+      await new Promise<void>((resolve) => {
+        const timer = window.setTimeout(() => resolve(), 2500);
+        vid.onloadeddata = () => {
+          window.clearTimeout(timer);
+          resolve();
+        };
+        vid.onerror = () => {
+          window.clearTimeout(timer);
+          resolve();
+        };
+      });
+    }
+
+    const srcW = vid.videoWidth;
+    const srcH = vid.videoHeight;
+    const scale = Math.min(1, HIGHRES_MAX_DIM / Math.max(srcW, srcH));
+    const dstW = Math.max(1, Math.round(srcW * scale));
+    const dstH = Math.max(1, Math.round(srcH * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = dstW;
+    canvas.height = dstH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(vid, 0, 0, srcW, srcH, 0, 0, dstW, dstH);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
+    return {
+      url: dataUrl,
+      width: dstW,
+      height: dstH,
+      isNativePhoto: false,
+      isBlob: false,
+    };
+  } catch {
+    return null;
+  } finally {
+    try {
+      vid.pause();
+      vid.removeAttribute("src");
+      vid.load();
+    } catch {
+      // ignore cleanup error
+    }
+    if (isBlob) revokePlayableMediaUrl(url);
+  }
+}
+
+export function requestHighResMapPreview(
+  video: VideoFile | null | undefined,
+): Promise<HighResMapPreviewEntry | null> {
+  if (!video) return Promise.resolve(null);
+  const cached = getCachedHighResMapPreview(video);
+  if (cached) return Promise.resolve(cached);
+  if (!video.file) return Promise.resolve(null);
+
+  const existing = highResPending.get(video.id);
+  if (existing) return existing;
+
+  const task = (isPhoto(video) ? captureHighResPhotoPreview(video) : captureHighResVideoPreview(video))
+    .then((entry) => {
+      if (entry) setHighResCacheEntry(video.id, entry);
+      return entry;
+    })
+    .catch(() => null)
+    .finally(() => {
+      highResPending.delete(video.id);
+    });
+
+  highResPending.set(video.id, task);
+  return task;
+}
+

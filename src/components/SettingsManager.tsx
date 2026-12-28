@@ -98,6 +98,7 @@ import AiVisionSettingsModal from "./AiVisionSettingsModal";
 import { RifeExportPanel } from "./RifeExportModal";
 import { DecoderSwitchSettingsCard } from "./DecoderSwitchSettingsCard";
 import { StorageCacheManager } from "./StorageCacheManager";
+import { MapExpandSettingsPanel } from "./MapExpandSettingsPanel";
 import {
   BG_IDLE_PROGRESS_EVENT,
   BG_IDLE_SETTINGS_EVENT,
@@ -654,6 +655,13 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     tabLabel: "Engine Options",
     title: "Calculated GPS Location & Map Proximity Rules",
     keywords: "calculated gps location world map estimate infer missing coordinates hours time window folder steps level distance cruise ocean nearest city",
+  },
+  {
+    id: "eng_map_expand",
+    tabId: "engine_options",
+    tabLabel: "Engine Options",
+    title: "Map Thumbnail Expansion & High-Res Preview",
+    keywords: "map thumbnail expand preview circle delay 750ms 500ms 75ms hide hover click high resolution hd native photo",
   },
   {
     id: "eng_bg_idle",
@@ -7112,6 +7120,30 @@ export default function SettingsManager({
                     </div>
                   </div>
                 </div>
+              </div>
+            </SearchableSettingCard>
+
+            {/* Map Thumbnail Expansion & High-Res Preview */}
+            <SearchableSettingCard
+              sectionId="eng_map_expand"
+              isSearching={isSettingsSearching}
+              isMatched={matchingSectionIds.has("eng_map_expand")}
+              onOpenTab={handleSelectSettingsTab}
+            >
+              <div
+                id="settings-section-eng_map_expand"
+                className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4"
+              >
+                <div>
+                  <h3 className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-cyan-400" />
+                    <span>Map Thumbnail Expansion &amp; High-Res Preview</span>
+                  </h3>
+                  <p className="text-xs text-zinc-400 mt-1 max-w-2xl leading-relaxed">
+                    Choose mouse-over circles or click-to-expand for both map thumbnail groups and enlarged previews, tune open/hide timing, and toggle high-resolution preview loading.
+                  </p>
+                </div>
+                <MapExpandSettingsPanel />
               </div>
             </SearchableSettingCard>
 
