@@ -9,6 +9,7 @@ import {
 } from "../map/offlineMapData";
 import { GpsCoordinates } from "../gpsUtils";
 import {
+  MapScreenThumbRect,
   OfflineMapCameraTarget,
   OfflineMapPinCluster,
   OfflineMapTheme,
@@ -31,6 +32,8 @@ export interface GlobeHoverPayload {
   y: number;
   width: number;
   height: number;
+  thumbRect?: MapScreenThumbRect;
+  allThumbRects?: MapScreenThumbRect[];
 }
 
 export interface GlobeOrbitSnapshot {
@@ -1431,12 +1434,55 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
     const hitObj = hits[0].object;
     const found = refs.hitMeshes.find((h) => h.mesh === hitObj);
     if (!found) return null;
+    const projectSpriteScreenRect = (
+      mesh: THREE.Object3D,
+      clusterKey: string,
+    ): MapScreenThumbRect | null => {
+      if (!(mesh instanceof THREE.Sprite)) return null;
+      const center = new THREE.Vector3();
+      mesh.getWorldPosition(center);
+      const camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(refs.camera.quaternion);
+      const camUp = new THREE.Vector3(0, 1, 0).applyQuaternion(refs.camera.quaternion);
+      const hw = mesh.scale.x * 0.5;
+      const hh = mesh.scale.y * 0.5;
+      const pL = center.clone().addScaledVector(camRight, -hw).project(refs.camera);
+      const pR = center.clone().addScaledVector(camRight, hw).project(refs.camera);
+      const pT = center.clone().addScaledVector(camUp, hh).project(refs.camera);
+      const pB = center.clone().addScaledVector(camUp, -hh).project(refs.camera);
+      const pC = center.clone().project(refs.camera);
+      if (pC.z > 1 || pC.z < -1) return null;
+      const sx1 = (Math.min(pL.x, pR.x) * 0.5 + 0.5) * rect.width;
+      const sx2 = (Math.max(pL.x, pR.x) * 0.5 + 0.5) * rect.width;
+      const sy1 = (-Math.max(pT.y, pB.y) * 0.5 + 0.5) * rect.height;
+      const sy2 = (-Math.min(pT.y, pB.y) * 0.5 + 0.5) * rect.height;
+      const w = sx2 - sx1;
+      const h = sy2 - sy1;
+      if (w < 4 || h < 4 || sx2 < 0 || sx1 > rect.width || sy2 < 0 || sy1 > rect.height) {
+        return null;
+      }
+      return { key: clusterKey, x: sx1, y: sy1, w, h };
+    };
+
+    const thumbRect = projectSpriteScreenRect(found.mesh, found.cluster.key) || undefined;
+    let allThumbRects: MapScreenThumbRect[] | undefined;
+    if (thumbRect) {
+      allThumbRects = [];
+      for (let i = 0; i < refs.hitMeshes.length; i++) {
+        const hm = refs.hitMeshes[i];
+        if (!hm.mesh.visible) continue;
+        const r = projectSpriteScreenRect(hm.mesh, hm.cluster.key);
+        if (r) allThumbRects.push(r);
+      }
+    }
+
     return {
       cluster: found.cluster,
-      x: px,
-      y: py,
+      x: thumbRect ? thumbRect.x + thumbRect.w * 0.5 : px,
+      y: thumbRect ? thumbRect.y + thumbRect.h * 0.5 : py,
       width: rect.width,
       height: rect.height,
+      thumbRect,
+      allThumbRects,
     };
   }, []);
 

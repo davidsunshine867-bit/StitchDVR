@@ -7605,7 +7605,44 @@ export default function UnifiedPlayer({
       }
     }
 
-    // 2. Interval match via binary search (if no direct videoId match)
+    // 1b. Exact filename match (disambiguated by closest timestamp) if videoId wasn't found directly
+    if (!targetVideo && pending.videoName) {
+      const targetNameLower = pending.videoName.toLowerCase();
+      let bestMatch: VideoFile | null = null;
+      let bestDiff = Infinity;
+      for (let i = 0; i < sortedVideos.length; i++) {
+        const v = sortedVideos[i];
+        if ((v.name || "").toLowerCase() === targetNameLower) {
+          const diff = Math.abs(v.startTime - pending.timestamp);
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            bestMatch = v;
+          }
+        }
+      }
+      if (bestMatch) {
+        targetVideo = bestMatch;
+        const offsetWithinSegment =
+          typeof pending.offsetSec === "number" && !isNaN(pending.offsetSec)
+            ? Math.max(0, pending.offsetSec)
+            : 0;
+        const effDur = targetVideo.duration > 0 ? targetVideo.duration : 0;
+        const clampedOffsetSec =
+          effDur > 0 && offsetWithinSegment < effDur
+            ? Math.min(offsetWithinSegment, Math.max(0, effDur - 0.05))
+            : 0;
+        targetTime = targetVideo.startTime + Math.round(clampedOffsetSec * 1000);
+      } else if (allVideos && allVideos.length > sortedVideos.length) {
+        const existsByNameInAll = allVideos.some(
+          (v) => (v.name || "").toLowerCase() === targetNameLower
+        );
+        if (existsByNameInAll) {
+          return false;
+        }
+      }
+    }
+
+    // 2. Interval match via binary search (if no direct videoId or videoName match)
     if (!targetVideo) {
       let low = 0;
       let high = sortedVideos.length - 1;

@@ -1316,6 +1316,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const [hoverPickIdx, setHoverPickIdx] = useState(0);
   const [hoverThumbUrl, setHoverThumbUrl] = useState<string | null>(null);
   const [fanoutState, setFanoutState] = useState<MapFanoutState | null>(null);
+  const suppressedFanoutKeyRef = useRef<string | null>(null);
   const [advancedInfoTarget, setAdvancedInfoTarget] = useState<{
     point: PlottedMediaPoint;
     thumbUrl: string | null;
@@ -2946,19 +2947,28 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   }, [activeHoverPoint?.video.id]);
 
   // Keep a smooth hover-intent timer so hovering a thumbnail group populates the whole map
-  // with fanned-out images & curved connector lines, persisting until pan / zoom-out / Esc / Clear.
+  // with maximized images avoiding other map thumbnails, persisting until pan / zoom-out / Esc / X.
+  // Hovering a DIFFERENT map thumbnail automatically swaps the expanded set to that new group.
   useEffect(() => {
+    if (!hoverInfo) {
+      suppressedFanoutKeyRef.current = null;
+      return;
+    }
     if (
       screensaverActive ||
       selectedClusterKey ||
       pinDisplayMode !== "thumbnails" ||
-      !hoverInfo ||
       hoverInfo.members.length === 0
     ) {
       return;
     }
 
     const groupKey = hoverInfo.members.map((m) => m.key).sort().join("|");
+    // Respect manual X dismissal while pointer remains on that exact thumbnail
+    if (suppressedFanoutKeyRef.current) {
+      if (suppressedFanoutKeyRef.current === groupKey) return;
+      suppressedFanoutKeyRef.current = null;
+    }
     // Already showing this exact group — leave it up untouched
     if (fanoutState?.clusterKey === groupKey) return;
 
@@ -2991,13 +3001,15 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         groupLabel: hoverInfo.primaryLabel || "Thumbnail Group",
         originX: hoverInfo.x,
         originY: hoverInfo.y,
+        originRect: hoverInfo.thumbRect,
+        obstacles: hoverInfo.allThumbRects,
         width: hoverInfo.width,
         height: hoverInfo.height,
         totalCount: hoverInfo.itemCount || collected.length,
         hasReal,
         items: collected,
       });
-    }, 150);
+    }, 120);
 
     return () => window.clearTimeout(timer);
   }, [hoverInfo, clusterMap, pinDisplayMode, selectedClusterKey, screensaverActive, fanoutState?.clusterKey]);
@@ -3005,13 +3017,20 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   // Dismiss fan-out immediately when switching out of thumbnails mode or entering screensaver / selecting a pin
   useEffect(() => {
     if (pinDisplayMode !== "thumbnails" || screensaverActive || selectedClusterKey) {
+      suppressedFanoutKeyRef.current = null;
       setFanoutState(null);
     }
   }, [pinDisplayMode, screensaverActive, selectedClusterKey]);
 
   const handleMapMoveOrZoomOut = useCallback(() => {
+    suppressedFanoutKeyRef.current = null;
     setFanoutState(null);
   }, []);
+
+  const handleDismissFanout = useCallback(() => {
+    suppressedFanoutKeyRef.current = fanoutState?.clusterKey ?? null;
+    setFanoutState(null);
+  }, [fanoutState?.clusterKey]);
 
   // Probe media details (resolution, codec, size) for active hovered or selected point
   const activePreviewPointId = activeHoverPoint?.video.id || null;
@@ -4492,6 +4511,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                     y: payload.y,
                     width: payload.width,
                     height: payload.height,
+                    thumbRect: payload.thumbRect,
+                    allThumbRects: payload.allThumbRects,
                   });
                 }}
                 arcFrom={screensaverArc.from}
@@ -4900,7 +4921,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           {!screensaverActive && fanoutState && !selectedClusterKey && (
             <MapGroupFanoutOverlay
               fanout={fanoutState}
-              onDismiss={() => setFanoutState(null)}
+              onDismiss={handleDismissFanout}
               onPlay={(item) => {
                 const pt: PlottedMediaPoint = {
                   ...item,

@@ -64,6 +64,14 @@ export interface OfflineMapCameraSnapshot {
 
 export type OfflineMapInteractionMode = "pan" | "box-zoom" | "polygon";
 
+export interface MapScreenThumbRect {
+  key: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface OfflineMapHoverPayload {
   members: OfflineMapPinCluster[];
   itemCount: number;
@@ -73,6 +81,8 @@ export interface OfflineMapHoverPayload {
   y: number;
   width: number;
   height: number;
+  thumbRect?: MapScreenThumbRect;
+  allThumbRects?: MapScreenThumbRect[];
 }
 
 interface OfflineVectorMapCanvasProps {
@@ -2347,6 +2357,22 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       // Hover hit-test
       const hit = findHitCluster(px, py);
       setHoveredCluster((prev) => (prev?.key === hit?.key && prev?.itemCount === hit?.itemCount ? prev : hit));
+      let allThumbRects: MapScreenThumbRect[] | undefined;
+      if (hit && pinDisplayMode === "thumbnails" && thumbCardsRef.current.length > 0) {
+        allThumbRects = [];
+        for (let i = 0; i < thumbCardsRef.current.length; i++) {
+          const tc = thumbCardsRef.current[i];
+          if (tc.thumbRect) {
+            allThumbRects.push({
+              key: tc.key,
+              x: tc.thumbRect.x,
+              y: tc.thumbRect.y,
+              w: tc.thumbRect.w,
+              h: tc.thumbRect.h,
+            });
+          }
+        }
+      }
       onHoverClusterRef.current?.(
         hit
           ? {
@@ -2358,11 +2384,21 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
               y: hit.y,
               width: size.width,
               height: size.height,
+              thumbRect: hit.thumbRect
+                ? {
+                    key: hit.key,
+                    x: hit.thumbRect.x,
+                    y: hit.thumbRect.y,
+                    w: hit.thumbRect.w,
+                    h: hit.thumbRect.h,
+                  }
+                : undefined,
+              allThumbRects,
             }
           : null,
       );
     },
-    [size.width, size.height, scheduleDraw, findHitCluster, findHitVertex, onPolygonChange, screenToCoords],
+    [size.width, size.height, scheduleDraw, findHitCluster, findHitVertex, onPolygonChange, screenToCoords, pinDisplayMode],
   );
 
   const handlePointerUp = useCallback(

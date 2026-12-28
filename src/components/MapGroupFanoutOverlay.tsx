@@ -17,6 +17,7 @@ import { getCachedMediaDetails, requestMediaFileDetails } from "../mediaDetailsC
 import { formatDuration, formatInfoSize } from "../utils";
 import { formatMediaResolution } from "./AdvancedInfoPanel";
 import { getCachedMapThumbUrl, requestMapThumbUrl } from "./mapThumbnailHelper";
+import type { MapScreenThumbRect } from "./OfflineVectorMapCanvas";
 
 export interface FanoutMediaItem {
   video: VideoFile;
@@ -34,6 +35,8 @@ export interface MapFanoutState {
   groupLabel: string;
   originX: number;
   originY: number;
+  originRect?: MapScreenThumbRect;
+  obstacles?: MapScreenThumbRect[];
   width: number;
   height: number;
   totalCount: number;
@@ -52,7 +55,16 @@ interface PositionedFanoutCard {
   delayMs: number;
 }
 
-const MAX_FANOUT_CARDS = 28;
+interface Rect {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+const MIN_PREFERRED_CARDS = 24;
+const MAX_FANOUT_CARDS = 36;
+const CARD_ASPECT = 1.56; // crisp landscape photo/video framing
 
 function sampleGroupItems(items: FanoutMediaItem[], maxCount: number): FanoutMediaItem[] {
   if (items.length <= maxCount) return items;
@@ -64,109 +76,266 @@ function sampleGroupItems(items: FanoutMediaItem[], maxCount: number): FanoutMed
   return out;
 }
 
-function layoutFanoutCards(
-  originX: number,
-  originY: number,
+function rectsOverlap(a: Rect, b: Rect): boolean {
+  return a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
+}
+
+function buildObstacleRects(
   width: number,
   height: number,
-  items: FanoutMediaItem[],
-): PositionedFanoutCard[] {
-  const count = items.length;
-  if (count === 0 || width < 180 || height < 140) return [];
+  originRect: MapScreenThumbRect,
+  obstacles: MapScreenThumbRect[] | undefined,
+): Rect[] {
+  const out: Rect[] = [];
 
-  const cardW = count > 18 ? 92 : count > 10 ? 104 : 116;
-  const cardH = Math.round(cardW * 0.62);
-  const padX = cardW / 2 + 16;
-  const padTop = cardH / 2 + 54;
-  const padBot = cardH / 2 + 24;
-
-  const usableW = Math.max(120, width - padX * 2);
-  const usableH = Math.max(100, height - padTop - padBot);
-
-  // Build candidate slots on 2–3 elliptical rings spanning the full map viewport
-  // centered smoothly on the map while curving gracefully away from the origin thumbnail.
-  const cx = width * 0.5;
-  const cy = padTop + usableH * 0.5;
-  const rxOuter = usableW * 0.48;
-  const ryOuter = usableH * 0.47;
-
-  const candidates: Array<{ x: number; y: number; distOrigin: number }> = [];
-  const rings =
-    count <= 8
-      ? [{ rx: rxOuter * 0.62, ry: ryOuter * 0.62, n: count }]
-      : count <= 16
-        ? [
-            { rx: rxOuter * 0.5, ry: ryOuter * 0.48, n: Math.ceil(count * 0.4) },
-            { rx: rxOuter * 0.96, ry: ryOuter * 0.95, n: Math.ceil(count * 0.72) },
-          ]
-        : [
-            { rx: rxOuter * 0.4, ry: ryOuter * 0.39, n: 8 },
-            { rx: rxOuter * 0.71, ry: ryOuter * 0.7, n: 14 },
-            { rx: rxOuter * 1.0, ry: ryOuter * 0.98, n: 20 },
-          ];
-
-  rings.forEach((ring, ringIdx) => {
-    const angleOffset = (ringIdx * Math.PI) / ring.n + 0.22;
-    for (let i = 0; i < ring.n; i++) {
-      const a = angleOffset + (i / ring.n) * Math.PI * 2;
-      const x = Math.max(padX, Math.min(width - padX, cx + Math.cos(a) * ring.rx));
-      const y = Math.max(padTop, Math.min(height - padBot, cy + Math.sin(a) * ring.ry));
-      const dO = Math.hypot(x - originX, y - originY);
-      // Avoid overlapping the origin thumbnail itself
-      if (dO < cardW * 1.05) continue;
-      candidates.push({ x, y, distOrigin: dO });
-    }
+  // Keep the highlighted source thumbnail + its top-right X button clear
+  out.push({
+    x1: originRect.x - 14,
+    y1: originRect.y - 20,
+    x2: originRect.x + originRect.w + 22,
+    y2: originRect.y + originRect.h + 14,
   });
 
-  // Greedy non-overlapping selection keeping cards spread harmoniously
-  const minDx = cardW + 10;
-  const minDy = cardH + 10;
-  const placed: Array<{ x: number; y: number }> = [];
-
-  for (const c of candidates) {
-    if (placed.length >= count) break;
-    const collides = placed.some(
-      (p) => Math.abs(p.x - c.x) < minDx && Math.abs(p.y - c.y) < minDy,
-    );
-    if (!collides) placed.push({ x: c.x, y: c.y });
-  }
-
-  // Fallback fill if viewport is small — pick furthest remaining candidates
-  if (placed.length < count) {
-    const rem = candidates
-      .filter((c) => !placed.some((p) => p.x === c.x && p.y === c.y))
-      .sort((a, b) => b.distOrigin - a.distOrigin);
-    for (const c of rem) {
-      if (placed.length >= count) break;
-      const tooClose = placed.some(
-        (p) => Math.abs(p.x - c.x) < cardW * 0.78 && Math.abs(p.y - c.y) < cardH * 0.78,
-      );
-      if (!tooClose) placed.push({ x: c.x, y: c.y });
+  // Keep every other visible map thumbnail clear so user can hover them directly
+  if (obstacles && obstacles.length > 0) {
+    const obsMargin = 8;
+    for (let i = 0; i < obstacles.length; i++) {
+      const o = obstacles[i];
+      if (o.key === originRect.key) continue;
+      out.push({
+        x1: o.x - obsMargin,
+        y1: o.y - obsMargin,
+        x2: o.x + o.w + obsMargin,
+        y2: o.y + o.h + obsMargin,
+      });
     }
   }
 
-  return placed.slice(0, count).map((pos, idx) => {
-    const dx = pos.x - originX;
-    const dy = pos.y - originY;
+  // Keep top-center status pill clear
+  const pillHalfW = Math.min(280, width * 0.34);
+  out.push({
+    x1: width * 0.5 - pillHalfW,
+    y1: 0,
+    x2: width * 0.5 + pillHalfW,
+    y2: 46,
+  });
+
+  // Keep bottom-right scale bar clear on desktop-sized maps
+  if (width > 560 && height > 300) {
+    out.push({
+      x1: width - 196,
+      y1: height - 52,
+      x2: width,
+      y2: height,
+    });
+  }
+
+  return out;
+}
+
+/**
+ * Selects up to `targetCount` slots from a pool of valid open grid slots
+ * with even spatial coverage across the entire map viewport (including corners like top-left).
+ */
+function pickSpreadSlots(
+  slots: Array<{ x: number; y: number }>,
+  targetCount: number,
+  width: number,
+  height: number,
+): Array<{ x: number; y: number }> {
+  if (slots.length <= targetCount) return slots;
+  // Sort deterministically in reading order, then sample evenly across the list
+  const ordered = slots.slice().sort((a, b) => {
+    const rowA = Math.round(a.y / Math.max(24, height * 0.08));
+    const rowB = Math.round(b.y / Math.max(24, height * 0.08));
+    if (rowA !== rowB) return rowA - rowB;
+    return a.x - b.x;
+  });
+  const picked: Array<{ x: number; y: number }> = [];
+  const stride = (ordered.length - 1) / Math.max(1, targetCount - 1);
+  const used = new Set<number>();
+  for (let i = 0; i < targetCount; i++) {
+    let idx = Math.min(ordered.length - 1, Math.round(i * stride));
+    while (used.has(idx) && idx + 1 < ordered.length) idx++;
+    if (!used.has(idx)) {
+      used.add(idx);
+      picked.push(ordered[idx]);
+    }
+  }
+  // Ensure corners are balanced if any slots remain unused
+  if (picked.length < targetCount) {
+    const cx = width * 0.5;
+    const cy = height * 0.5;
+    const rem = ordered
+      .filter((_, i) => !used.has(i))
+      .sort((a, b) => Math.hypot(b.x - cx, b.y - cy) - Math.hypot(a.x - cx, a.y - cy));
+    for (let i = 0; i < rem.length && picked.length < targetCount; i++) {
+      picked.push(rem[i]);
+    }
+  }
+  return picked;
+}
+
+function layoutFanoutCards(
+  originRect: MapScreenThumbRect,
+  obstacles: MapScreenThumbRect[] | undefined,
+  width: number,
+  height: number,
+  allItems: FanoutMediaItem[],
+): { cards: PositionedFanoutCard[]; cardW: number; cardH: number } {
+  const totalAvailable = allItems.length;
+  if (totalAvailable === 0 || width < 180 || height < 140) {
+    return { cards: [], cardW: 0, cardH: 0 };
+  }
+
+  const originCX = originRect.x + originRect.w * 0.5;
+  const originCY = originRect.y + originRect.h * 0.5;
+
+  const minTarget = Math.min(MIN_PREFERRED_CARDS, totalAvailable);
+  const maxTarget = Math.min(MAX_FANOUT_CARDS, totalAvailable);
+  const obstacleRects = buildObstacleRects(width, height, originRect, obstacles);
+
+  const safeLeft = 14;
+  const safeRight = width - (width > 560 ? 64 : 14);
+  const safeTop = 18;
+  const safeBottom = height - 16;
+  const usableW = Math.max(120, safeRight - safeLeft);
+  const usableH = Math.max(100, safeBottom - safeTop);
+
+  // Track best layout by total visible photo area while guaranteeing >= minTarget (24) whenever possible
+  let bestSlots: Array<{ x: number; y: number }> = [];
+  let bestW = 92;
+  let bestH = Math.round(92 / CARD_ASPECT);
+  let bestCount = 0;
+  let bestScore = -1;
+  let bestMeetsMin = false;
+
+  const minW = 78;
+  const maxW = Math.min(256, Math.floor(usableW * 0.34));
+
+  for (let w = maxW; w >= minW; w -= 4) {
+    const h = Math.round(w / CARD_ASPECT);
+    const gap = w >= 150 ? 11 : w >= 115 ? 9 : 7;
+    const stepX = w + gap;
+    const stepY = h + gap;
+    const cols = Math.floor((usableW + gap) / stepX);
+    const rows = Math.floor((usableH + gap) / stepY);
+    if (cols < 1 || rows < 1) continue;
+
+    // Quick upper bound prune
+    if (cols * rows < minTarget && bestMeetsMin) continue;
+
+    const totalGridW = cols * w + (cols - 1) * gap;
+    const totalGridH = rows * h + (rows - 1) * gap;
+    const baseLeft = safeLeft + (usableW - totalGridW) * 0.5;
+    const baseTop = safeTop + (usableH - totalGridH) * 0.5;
+
+    // Try a couple of clean grid alignments so obstacle gaps are maximized
+    const offsets: Array<[number, number]> = [
+      [0, 0],
+      [-gap * 0.5, 0],
+      [gap * 0.5, 0],
+      [0, gap * 0.5],
+    ];
+
+    for (let oi = 0; oi < offsets.length; oi++) {
+      const [ox, oy] = offsets[oi];
+      const openSlots: Array<{ x: number; y: number }> = [];
+      for (let r = 0; r < rows; r++) {
+        const y1 = baseTop + oy + r * stepY;
+        const y2 = y1 + h;
+        if (y1 < safeTop - 4 || y2 > safeBottom + 4) continue;
+        for (let c = 0; c < cols; c++) {
+          const x1 = baseLeft + ox + c * stepX;
+          const x2 = x1 + w;
+          if (x1 < safeLeft - 4 || x2 > safeRight + 4) continue;
+          const rect: Rect = { x1, y1, x2, y2 };
+          let hit = false;
+          for (let k = 0; k < obstacleRects.length; k++) {
+            if (rectsOverlap(rect, obstacleRects[k])) {
+              hit = true;
+              break;
+            }
+          }
+          if (!hit) {
+            openSlots.push({ x: (x1 + x2) * 0.5, y: (y1 + y2) * 0.5 });
+          }
+        }
+      }
+
+      const fitCount = Math.min(maxTarget, openSlots.length);
+      if (fitCount === 0) continue;
+
+      const meetsMin = fitCount >= minTarget;
+      // Score maximizes total visible picture pixel area, slightly preferring bigger cards
+      const score = w * h * fitCount * Math.pow(w / 100, 0.25);
+
+      if (
+        (meetsMin && !bestMeetsMin) ||
+        (meetsMin === bestMeetsMin &&
+          (score > bestScore || (score === bestScore && fitCount > bestCount)))
+      ) {
+        bestMeetsMin = meetsMin;
+        bestScore = score;
+        bestSlots = openSlots;
+        bestW = w;
+        bestH = h;
+        bestCount = fitCount;
+      }
+    }
+  }
+
+  // Absolute fallback if map is completely jammed with thumbnails
+  if (bestSlots.length === 0) {
+    const w = 96;
+    const h = Math.round(w / CARD_ASPECT);
+    const stepX = w + 10;
+    const stepY = h + 10;
+    for (let y = safeTop + h * 0.5 + 36; y < safeBottom - h * 0.5; y += stepY) {
+      for (let x = safeLeft + w * 0.5; x < safeRight - w * 0.5; x += stepX) {
+        const d = Math.hypot(x - originCX, y - originCY);
+        if (d > w * 0.9) bestSlots.push({ x, y });
+      }
+    }
+    bestW = w;
+    bestH = h;
+    bestCount = Math.min(maxTarget, bestSlots.length);
+  }
+
+  const chosenSlots = pickSpreadSlots(bestSlots, bestCount, width, height);
+  const chosenItems = sampleGroupItems(allItems, chosenSlots.length);
+
+  // Assign items in reading order so fanning feels intentional and balanced
+  const orderedSlots = chosenSlots.slice().sort((a, b) => {
+    const rowA = Math.round(a.y / Math.max(24, bestH * 0.6));
+    const rowB = Math.round(b.y / Math.max(24, bestH * 0.6));
+    if (rowA !== rowB) return rowA - rowB;
+    return a.x - b.x;
+  });
+
+  const cards: PositionedFanoutCard[] = orderedSlots.map((pos, idx) => {
+    const dx = pos.x - originCX;
+    const dy = pos.y - originCY;
     const dist = Math.max(1, Math.hypot(dx, dy));
-    // Gentle perpendicular bow so lines feel elegant & organic instead of rigid spokes
     const curveSign = idx % 2 === 0 ? 1 : -1;
-    const bow = Math.min(44, dist * 0.14) * curveSign;
+    const bow = Math.min(40, dist * 0.11) * curveSign;
     const nx = -dy / dist;
     const ny = dx / dist;
-    const ctrlX = (originX + pos.x) * 0.5 + nx * bow;
-    const ctrlY = (originY + pos.y) * 0.5 + ny * bow;
+    const ctrlX = (originCX + pos.x) * 0.5 + nx * bow;
+    const ctrlY = (originCY + pos.y) * 0.5 + ny * bow;
     return {
-      item: items[idx],
+      item: chosenItems[idx],
       x: pos.x,
       y: pos.y,
-      w: cardW,
-      h: cardH,
+      w: bestW,
+      h: bestH,
       ctrlX,
       ctrlY,
-      delayMs: Math.min(340, idx * 14),
+      delayMs: Math.min(260, idx * 10),
     };
   });
+
+  return { cards, cardW: bestW, cardH: bestH };
 }
 
 const FanoutCardThumb: React.FC<{
@@ -205,9 +374,9 @@ const FanoutCardThumb: React.FC<{
   return (
     <div className="w-full h-full flex items-center justify-center bg-zinc-900">
       {item.isPhotoItem ? (
-        <ImageIcon className="w-4 h-4 text-emerald-400/70" />
+        <ImageIcon className="w-5 h-5 text-emerald-400/70" />
       ) : (
-        <Film className="w-4 h-4 text-sky-400/70" />
+        <Film className="w-5 h-5 text-sky-400/70" />
       )}
     </div>
   );
@@ -254,17 +423,29 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
     return () => window.removeEventListener("keydown", onKey);
   }, [fanout, onDismiss]);
 
-  const cards = useMemo(() => {
-    if (!fanout) return [];
-    const sampled = sampleGroupItems(fanout.items, MAX_FANOUT_CARDS);
+  const originRect = useMemo<MapScreenThumbRect>(() => {
+    if (!fanout) return { key: "", x: 0, y: 0, w: 64, h: 42 };
+    if (fanout.originRect) return fanout.originRect;
+    // Graceful fallback when canvas didn't supply exact rect (e.g. pin hover)
+    return {
+      key: fanout.clusterKey,
+      x: fanout.originX - 36,
+      y: fanout.originY - 24,
+      w: 72,
+      h: 48,
+    };
+  }, [fanout]);
+
+  const { cards } = useMemo(() => {
+    if (!fanout) return { cards: [] as PositionedFanoutCard[], cardW: 0, cardH: 0 };
     return layoutFanoutCards(
-      fanout.originX,
-      fanout.originY,
+      originRect,
+      fanout.obstacles,
       fanout.width,
       fanout.height,
-      sampled,
+      fanout.items,
     );
-  }, [fanout]);
+  }, [fanout, originRect]);
 
   const focusedCard = activeIdx !== null ? cards[activeIdx] ?? null : null;
 
@@ -282,15 +463,19 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
 
   if (!fanout || cards.length === 0) return null;
 
+  const originCX = originRect.x + originRect.w * 0.5;
+  const originCY = originRect.y + originRect.h * 0.5;
   const accentStroke = fanout.hasReal ? "16, 185, 129" : "245, 158, 11";
   const accentHex = fanout.hasReal ? "#34d399" : "#fbbf24";
+  const closeLeft = Math.min(fanout.width - 28, Math.max(4, originRect.x + originRect.w - 11));
+  const closeTop = Math.min(fanout.height - 28, Math.max(4, originRect.y - 11));
 
   return (
     <div className="absolute inset-0 z-[18] pointer-events-none overflow-hidden">
-      {/* Subtle dark veil so fanned-out photos & connector lines pop elegantly */}
-      <div className="absolute inset-0 bg-black/28 pointer-events-none transition-opacity duration-200" />
+      {/* Subtle dark veil so fanned-out photos pop while uncovered map thumbnails stay crisp & hoverable */}
+      <div className="absolute inset-0 bg-black/18 pointer-events-none transition-opacity duration-200" />
 
-      {/* Elegant curved SVG connector lines linking each thumbnail to its source group */}
+      {/* Elegant curved SVG connector lines linking each thumbnail to its highlighted source group */}
       <svg
         className="absolute inset-0 w-full h-full pointer-events-none"
         viewBox={`0 0 ${fanout.width} ${fanout.height}`}
@@ -310,53 +495,87 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
           const isHot = hoveredIdx === idx || activeIdx === idx;
           const isDim = (hoveredIdx !== null || activeIdx !== null) && !isHot;
           const rgb = c.item.isCalculated ? "245, 158, 11" : "16, 185, 129";
-          const d = `M ${fanout.originX.toFixed(1)} ${fanout.originY.toFixed(1)} Q ${c.ctrlX.toFixed(1)} ${c.ctrlY.toFixed(1)} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`;
+          const d = `M ${originCX.toFixed(1)} ${originCY.toFixed(1)} Q ${c.ctrlX.toFixed(1)} ${c.ctrlY.toFixed(1)} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`;
           return (
             <g key={c.item.video.id + "_" + idx}>
               <path
                 d={d}
                 fill="none"
-                stroke={`rgba(${rgb}, ${isHot ? 0.55 : isDim ? 0.08 : 0.22})`}
-                strokeWidth={isHot ? 5 : 2.5}
+                stroke={`rgba(${rgb}, ${isHot ? 0.6 : isDim ? 0.06 : 0.18})`}
+                strokeWidth={isHot ? 5 : 2.2}
                 strokeLinecap="round"
-                style={{ transition: "stroke-opacity 180ms ease, stroke-width 180ms ease" }}
+                style={{ transition: "stroke-opacity 160ms ease, stroke-width 160ms ease" }}
               />
               <path
                 d={d}
                 fill="none"
-                stroke={`rgba(${rgb}, ${isHot ? 0.95 : isDim ? 0.18 : 0.58})`}
-                strokeWidth={isHot ? 1.8 : 1.05}
+                stroke={`rgba(${rgb}, ${isHot ? 0.98 : isDim ? 0.14 : 0.52})`}
+                strokeWidth={isHot ? 2 : 1.05}
                 strokeDasharray={isHot ? undefined : "4 4"}
                 strokeLinecap="round"
                 filter={isHot ? "url(#fanout-line-glow)" : undefined}
-                style={{ transition: "stroke-opacity 180ms ease" }}
+                style={{ transition: "stroke-opacity 160ms ease" }}
               />
               <circle
                 cx={c.x}
                 cy={c.y}
                 r={isHot ? 4 : 2.5}
                 fill={c.item.isCalculated ? "#fbbf24" : "#34d399"}
-                opacity={isDim ? 0.25 : 0.9}
+                opacity={isDim ? 0.2 : 0.85}
               />
             </g>
           );
         })}
-
-        {/* Source group anchor halo */}
-        <circle
-          cx={fanout.originX}
-          cy={fanout.originY}
-          r={16}
-          fill={`rgba(${accentStroke}, 0.14)`}
-          stroke={`rgba(${accentStroke}, 0.72)`}
-          strokeWidth={1.5}
-        />
-        <circle cx={fanout.originX} cy={fanout.originY} r={5} fill={accentHex} />
       </svg>
 
-      {/* Top-center discrete status bar to dismiss manually */}
+      {/* Highlighted frame around the EXACT source thumbnail being expanded */}
       <div
-        className="absolute top-3 left-1/2 -translate-x-1/2 pointer-events-auto z-30 flex items-center gap-2 px-3 py-1 rounded-full bg-zinc-950/90 border border-zinc-700/80 shadow-xl backdrop-blur-md text-[11px] text-zinc-200"
+        className="absolute pointer-events-none rounded-lg"
+        style={{
+          left: originRect.x - 4,
+          top: originRect.y - 4,
+          width: originRect.w + 8,
+          height: originRect.h + 8,
+          border: `3px solid ${accentHex}`,
+          boxShadow: `0 0 0 2px rgba(0,0,0,0.85), 0 0 24px rgba(${accentStroke}, 0.85), inset 0 0 12px rgba(${accentStroke}, 0.22)`,
+          zIndex: 21,
+        }}
+      >
+        <div
+          className="absolute -bottom-5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full text-[9.5px] font-semibold tracking-wide whitespace-nowrap shadow-lg"
+          style={{
+            backgroundColor: "rgba(9, 9, 11, 0.94)",
+            border: `1px solid ${accentHex}`,
+            color: accentHex,
+          }}
+        >
+          {cards.length} of {fanout.totalCount.toLocaleString()} expanded
+        </div>
+      </div>
+
+      {/* Close X button pinned directly at the top-right corner of the source thumbnail */}
+      <button
+        type="button"
+        onPointerDown={(e) => e.stopPropagation()}
+        onMouseEnter={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          onDismiss();
+        }}
+        className="absolute pointer-events-auto z-30 flex items-center justify-center w-6 h-6 rounded-full bg-zinc-950/95 border-2 text-white shadow-[0_4px_14px_rgba(0,0,0,0.9)] hover:bg-red-600 hover:border-red-300 transition-colors cursor-pointer"
+        style={{
+          left: closeLeft,
+          top: closeTop,
+          borderColor: accentHex,
+        }}
+        title="Close expanded thumbnails from this group (Esc)"
+      >
+        <X className="w-3.5 h-3.5" />
+      </button>
+
+      {/* Top-center discrete status pill bar to dismiss manually */}
+      <div
+        className="absolute top-2.5 left-1/2 -translate-x-1/2 pointer-events-auto z-30 flex items-center gap-2 px-3 py-1 rounded-full bg-zinc-950/92 border border-zinc-700/80 shadow-xl backdrop-blur-md text-[11px] text-zinc-200"
         onPointerDown={(e) => e.stopPropagation()}
       >
         <span
@@ -369,29 +588,30 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
         <span className="font-mono text-[10px] text-zinc-400">
           {cards.length} of {fanout.totalCount.toLocaleString()} shown
         </span>
-        <span className="text-[10px] text-zinc-500 hidden sm:inline">
-          · Move map or zoom out to clear
+        <span className="text-[10px] text-zinc-500 hidden md:inline">
+          · Hover another thumbnail to switch, or move map / zoom out
         </span>
         <button
           type="button"
           onClick={onDismiss}
           className="ml-0.5 p-0.5 rounded-full text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
-          title="Clear fanned-out thumbnails (Esc)"
+          title="Clear expanded thumbnails (Esc)"
         >
           <X className="w-3.5 h-3.5" />
         </button>
       </div>
 
-      {/* Interactive fanned-out thumbnail cards */}
+      {/* Interactive maximized fanned-out thumbnail cards */}
       {cards.map((c, idx) => {
         const isHot = hoveredIdx === idx || activeIdx === idx;
+        const isLarge = c.w >= 132;
         const borderClass = isHot
           ? c.item.isCalculated
-            ? "border-amber-300 ring-2 ring-amber-400/60"
-            : "border-emerald-300 ring-2 ring-emerald-400/60"
+            ? "border-amber-300 ring-2 ring-amber-400/70"
+            : "border-emerald-300 ring-2 ring-emerald-400/70"
           : c.item.isCalculated
-            ? "border-amber-500/75 hover:border-amber-300"
-            : "border-emerald-500/75 hover:border-emerald-300";
+            ? "border-amber-500/80 hover:border-amber-300"
+            : "border-emerald-500/80 hover:border-emerald-300";
 
         return (
           <button
@@ -405,26 +625,30 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
               setAlbumMenuOpen(false);
               setActiveIdx((cur) => (cur === idx ? null : idx));
             }}
-            className={`absolute pointer-events-auto rounded-lg overflow-hidden border bg-zinc-950 shadow-[0_10px_28px_rgba(0,0,0,0.72)] cursor-pointer transition-transform duration-150 group ${borderClass}`}
+            className={`absolute pointer-events-auto rounded-lg overflow-hidden border bg-zinc-950 shadow-[0_12px_32px_rgba(0,0,0,0.78)] cursor-pointer transition-transform duration-150 group ${borderClass}`}
             style={{
               left: c.x - c.w / 2,
               top: c.y - c.h / 2,
               width: c.w,
               height: c.h,
-              transform: isHot ? "scale(1.1)" : "scale(1)",
+              transform: isHot ? "scale(1.06)" : "scale(1)",
               zIndex: isHot ? 26 : 20,
               animationDelay: `${c.delayMs}ms`,
             }}
             title={`${c.item.video.name}${c.item.timestampMs > 0 ? " · " + new Date(c.item.timestampMs).toLocaleDateString() : ""}`}
           >
             <FanoutCardThumb item={c.item} />
-            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/45 to-transparent px-1.5 py-0.5 flex items-center justify-between gap-1 text-[8.5px] font-mono text-zinc-100">
+            <div
+              className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/92 via-black/55 to-transparent flex items-center justify-between gap-1.5 font-mono text-zinc-100 ${
+                isLarge ? "px-2 py-1 text-[10px]" : "px-1.5 py-0.5 text-[9px]"
+              }`}
+            >
               <span className="truncate">
                 {c.item.timestampMs > 0
                   ? new Date(c.item.timestampMs).toLocaleDateString(undefined, {
                       month: "short",
                       day: "numeric",
-                      year: "2-digit",
+                      ...(isLarge ? { year: "2-digit" as const } : {}),
                     })
                   : c.item.isPhotoItem
                     ? "Photo"
@@ -449,12 +673,12 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
         const sz = item.video.size || (item.video.file as any)?.size || details?.sizeBytes || 0;
         const matchingAlbums = resolveMatchingAlbums(item);
         const thumbUrl = getCachedMapThumbUrl(item.video);
-        const cardW = 312;
+        const cardW = 320;
         const left = Math.max(12, Math.min(fanout.width - cardW - 12, focusedCard.x - cardW / 2));
         const showAbove = focusedCard.y > fanout.height * 0.54;
         const top = showAbove
           ? Math.max(54, focusedCard.y - focusedCard.h / 2 - 12)
-          : Math.min(fanout.height - 230, focusedCard.y + focusedCard.h / 2 + 12);
+          : Math.min(fanout.height - 245, focusedCard.y + focusedCard.h / 2 + 12);
 
         return (
           <div
@@ -497,7 +721,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
 
             <div
               onClick={() => onPlay(item)}
-              className="relative h-28 w-full rounded-lg overflow-hidden bg-zinc-900 border border-zinc-800 cursor-pointer group/fp"
+              className="relative h-32 w-full rounded-lg overflow-hidden bg-zinc-900 border border-zinc-800 cursor-pointer group/fp"
             >
               {thumbUrl ? (
                 <img
