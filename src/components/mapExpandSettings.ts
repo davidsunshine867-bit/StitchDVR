@@ -5,12 +5,14 @@ export type MapExpandTriggerMode = "hover" | "click";
 
 export interface MapExpandSettings {
   groupExpandEnabled: boolean;
+  preventCoveringMapThumbs: boolean;
   groupExpandMode: MapExpandTriggerMode;
   groupExpandDelayMs: number;
   previewExpandMode: MapExpandTriggerMode;
   previewExpandDelayMs: number;
   previewHideDelayMs: number;
   highResPreview: boolean;
+  autoPlayPreviewVideos: boolean;
 }
 
 export const MAP_EXPAND_SETTINGS_STORAGE_KEY = "stitch_dvr_map_expand_settings_v1";
@@ -19,12 +21,14 @@ export const MAP_EXPAND_SETTINGS_EVENT = "stitch-map-expand-settings-changed";
 
 export const DEFAULT_MAP_EXPAND_SETTINGS: MapExpandSettings = {
   groupExpandEnabled: true,
+  preventCoveringMapThumbs: true,
   groupExpandMode: "hover",
   groupExpandDelayMs: 750,
   previewExpandMode: "hover",
   previewExpandDelayMs: 500,
   previewHideDelayMs: 75,
   highResPreview: true,
+  autoPlayPreviewVideos: true,
 };
 
 function clampMs(val: unknown, fallback: number, min: number, max: number): number {
@@ -38,6 +42,10 @@ function normalizeSettings(raw: Partial<MapExpandSettings> | null | undefined): 
   return {
     groupExpandEnabled:
       typeof raw?.groupExpandEnabled === "boolean" ? raw.groupExpandEnabled : d.groupExpandEnabled,
+    preventCoveringMapThumbs:
+      typeof raw?.preventCoveringMapThumbs === "boolean"
+        ? raw.preventCoveringMapThumbs
+        : d.preventCoveringMapThumbs,
     groupExpandMode: raw?.groupExpandMode === "click" ? "click" : "hover",
     groupExpandDelayMs: clampMs(raw?.groupExpandDelayMs, d.groupExpandDelayMs, 150, 2500),
     previewExpandMode: raw?.previewExpandMode === "click" ? "click" : "hover",
@@ -45,6 +53,10 @@ function normalizeSettings(raw: Partial<MapExpandSettings> | null | undefined): 
     previewHideDelayMs: clampMs(raw?.previewHideDelayMs, d.previewHideDelayMs, 0, 1500),
     highResPreview:
       typeof raw?.highResPreview === "boolean" ? raw.highResPreview : d.highResPreview,
+    autoPlayPreviewVideos:
+      typeof raw?.autoPlayPreviewVideos === "boolean"
+        ? raw.autoPlayPreviewVideos
+        : d.autoPlayPreviewVideos,
   };
 }
 

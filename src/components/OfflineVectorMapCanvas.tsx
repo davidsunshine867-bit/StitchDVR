@@ -1664,6 +1664,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       const { x: cardX, y: cardY, w: cardW, h: cardH } = sc.thumbRect!;
       const cx = cardX + cardW / 2;
       const cy = cardY + cardH / 2;
+      const isHovered = sc.key === hoveredKeyRef.current;
 
       // Pointer tip stem dot on exact coordinates
       ctx.beginPath();
@@ -1674,14 +1675,35 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       ctx.lineWidth = 1.4;
       ctx.stroke();
 
-      // Soft shadow
+      // Luminous map-thumbnail glow aura so map thumbnails stand apart from expanded thumbnails
       ctx.save();
-      ctx.shadowColor = "rgba(0,0,0,0.7)";
-      ctx.shadowBlur = isSelected ? 14 : 8;
+      ctx.shadowColor = isSelected
+        ? "rgba(255, 255, 255, 0.92)"
+        : sc.hasReal
+          ? isHovered
+            ? "rgba(52, 211, 153, 0.95)"
+            : "rgba(16, 185, 129, 0.82)"
+          : isHovered
+            ? "rgba(251, 191, 36, 0.95)"
+            : "rgba(245, 158, 11, 0.82)";
+      ctx.shadowBlur = isSelected ? 24 : isHovered ? 22 : 16;
       ctx.fillStyle = "#09090b";
       ctx.beginPath();
       ctx.roundRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 7 * trimScale);
       ctx.fill();
+      ctx.restore();
+
+      // Soft outer halo ring around map thumbnail
+      ctx.save();
+      ctx.strokeStyle = isSelected
+        ? "rgba(255, 255, 255, 0.52)"
+        : sc.hasReal
+          ? "rgba(52, 211, 153, 0.44)"
+          : "rgba(251, 191, 36, 0.44)";
+      ctx.lineWidth = isSelected || isHovered ? 5 : 4;
+      ctx.beginPath();
+      ctx.roundRect(cx - cardW / 2 - 1, cy - cardH / 2 - 1, cardW + 2, cardH + 2, 8 * trimScale);
+      ctx.stroke();
       ctx.restore();
 
       // Thumbnail image
@@ -1713,11 +1735,11 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       }
       ctx.restore();
 
-      // Colored rim border
+      // Crisp luminous rim border
       ctx.beginPath();
       ctx.roundRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 7 * trimScale);
-      ctx.strokeStyle = isSelected ? "#ffffff" : accent;
-      ctx.lineWidth = isSelected ? 2.5 : 1.8;
+      ctx.strokeStyle = isSelected ? "#ffffff" : sc.hasReal ? "#34d399" : "#fbbf24";
+      ctx.lineWidth = isSelected ? 2.6 : 2.1;
       ctx.stroke();
 
       // Count badge

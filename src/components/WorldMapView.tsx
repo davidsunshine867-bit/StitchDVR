@@ -168,6 +168,11 @@ import {
 } from "./mapExpandSettings";
 import { MapExpandSettingsPanel } from "./MapExpandSettingsPanel";
 import {
+  formatDurationInputSec,
+  useMapAnimateSettings,
+} from "./mapAnimateSettings";
+import { MapAnimateSettingsPanel } from "./MapAnimateSettingsPanel";
+import {
   ExploreModeStatus,
   FocusMemoryMeta,
   MapScreensaverOverlay,
@@ -1440,8 +1445,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     return safeLocalStorage.getItem(MAP_ROTATE_THUMBS_KEY) === "true";
   });
   const expandSettings = useMapExpandSettings();
+  const animateSettings = useMapAnimateSettings();
   const expandOnHover = expandSettings.groupExpandEnabled;
   const [expandPopoverOpen, setExpandPopoverOpen] = useState(false);
+  const [animatePopoverOpen, setAnimatePopoverOpen] = useState(false);
   const rotateThumbnailsRef = useRef(rotateThumbnails);
   rotateThumbnailsRef.current = rotateThumbnails;
   const rotateTickRef = useRef(0);
@@ -3318,11 +3325,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     animateThumbnails,
   ]);
 
-  // Animate button auto-tour:
-  // - Opens expanded view of each visible thumbnail automatically
-  // - If total > visible slots (e.g. 130 items, 33 shown), updates one image every 500ms in book-reading order
-  // - If <= visible slots (e.g. 2 pictures), holds for 2500ms before advancing to the next visible pin
-  // - Pauses immediately when hovering an expanded card; resumes after 1000ms mouse-away
+  // Animate button auto-tour (Sequential / Random / All modes driven by user settings):
   useEffect(() => {
     if (!animateThumbnails || screensaverActive || selectedClusterKey || pinDisplayMode !== "thumbnails") {
       setAnimateCycleStep(0);
@@ -3340,29 +3343,65 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
     const total = fanoutState.items.length;
     const visSlots = Math.max(1, animateVisibleSlotsRef.current || Math.min(total, 36));
-    const needsCycling = total > visSlots;
+    const mode = animateSettings.mode;
 
-    if (needsCycling) {
-      const maxSteps = total - visSlots;
+    if (mode === "sequential") {
+      const stepMs = Math.max(1, Math.round(animateSettings.sequentialIntervalSec * 1000));
+      if (total > visSlots) {
+        const maxSteps = total - visSlots;
+        if (animateCycleStep < maxSteps) {
+          const t = window.setTimeout(() => {
+            setAnimateCycleStep((s) => s + 1);
+          }, stepMs);
+          return () => window.clearTimeout(t);
+        }
+        const tNext = window.setTimeout(() => {
+          openAnimateTourGroup(animateTourIdxRef.current + 1);
+        }, Math.max(stepMs, Math.min(1200, Math.round(animateSettings.groupAdvanceHoldSec * 1000))));
+        return () => window.clearTimeout(tNext);
+      }
+      const holdMs = Math.max(250, Math.round(animateSettings.groupAdvanceHoldSec * 1000));
+      const tHold = window.setTimeout(() => {
+        openAnimateTourGroup(animateTourIdxRef.current + 1);
+      }, holdMs);
+      return () => window.clearTimeout(tHold);
+    }
+
+    if (mode === "random") {
+      const stepMs = Math.max(1, Math.round(animateSettings.randomIntervalSec * 1000));
+      const perTick = Math.max(1, animateSettings.randomReplaceCount);
+      const maxSteps =
+        total > visSlots
+          ? Math.ceil((total - visSlots) / perTick)
+          : total > 1
+            ? Math.max(3, Math.ceil(visSlots / Math.max(1, perTick)))
+            : 0;
       if (animateCycleStep < maxSteps) {
         const t = window.setTimeout(() => {
           setAnimateCycleStep((s) => s + 1);
-        }, 500);
+        }, stepMs);
         return () => window.clearTimeout(t);
       }
-      // Finished cycling all items in this group — move to the next visible thumbnail!
+      const holdMs = Math.max(stepMs, Math.round(animateSettings.groupAdvanceHoldSec * 1000));
       const tNext = window.setTimeout(() => {
         openAnimateTourGroup(animateTourIdxRef.current + 1);
-      }, 900);
+      }, holdMs);
       return () => window.clearTimeout(tNext);
     }
 
-    // Small group (e.g. 2 pictures, or all items already visible): hold 2500ms then advance
-    const holdMs = total <= 2 ? 2500 : 2500;
-    const tHold = window.setTimeout(() => {
+    // mode === "all": replace all visible thumbnails with the next batch every allIntervalSec
+    const allStepMs = Math.max(10, Math.round(animateSettings.allIntervalSec * 1000));
+    const totalPages = Math.max(1, Math.ceil(total / visSlots));
+    if (animateCycleStep + 1 < totalPages) {
+      const t = window.setTimeout(() => {
+        setAnimateCycleStep((s) => s + 1);
+      }, allStepMs);
+      return () => window.clearTimeout(t);
+    }
+    const tNext = window.setTimeout(() => {
       openAnimateTourGroup(animateTourIdxRef.current + 1);
-    }, holdMs);
-    return () => window.clearTimeout(tHold);
+    }, allStepMs);
+    return () => window.clearTimeout(tNext);
   }, [
     animateThumbnails,
     animatePausedByHover,
@@ -3372,6 +3411,12 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     selectedClusterKey,
     pinDisplayMode,
     openAnimateTourGroup,
+    animateSettings.mode,
+    animateSettings.sequentialIntervalSec,
+    animateSettings.randomIntervalSec,
+    animateSettings.randomReplaceCount,
+    animateSettings.allIntervalSec,
+    animateSettings.groupAdvanceHoldSec,
   ]);
 
   // Dismiss fan-out immediately when switching out of thumbnails mode or entering screensaver / selecting a pin
@@ -4082,19 +4127,74 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             <span className="hidden xl:inline">Rotate</span>
           </button>
 
-          <button
-            type="button"
-            onClick={handleToggleAnimateTour}
-            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors border ${
-              animateThumbnails
-                ? "bg-amber-500/25 border-amber-400/70 text-amber-100"
-                : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"
-            }`}
-            title="Auto-tour all visible thumbnails in expanded view (cycles in reading order every 0.5s; hover any card to pause)"
-          >
-            <Sparkles className={`w-3.5 h-3.5 ${animateThumbnails ? "text-amber-300 animate-pulse" : "text-zinc-400"}`} />
-            <span className="hidden xl:inline">Animate</span>
-          </button>
+          <div className="relative flex items-center">
+            <button
+              type="button"
+              onClick={handleToggleAnimateTour}
+              className={`flex items-center gap-1 px-2 py-1 rounded-l-lg text-[11px] font-medium cursor-pointer transition-colors border ${
+                animateThumbnails
+                  ? "bg-amber-500/25 border-amber-400/70 text-amber-100"
+                  : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"
+              }`}
+              title={`Auto-tour visible thumbnails (${
+                animateSettings.mode === "sequential"
+                  ? `Sequential ${formatDurationInputSec(animateSettings.sequentialIntervalSec)}`
+                  : animateSettings.mode === "random"
+                    ? `Random ×${animateSettings.randomReplaceCount} every ${formatDurationInputSec(animateSettings.randomIntervalSec)}`
+                    : `All every ${formatDurationInputSec(animateSettings.allIntervalSec)}`
+              }; hover any card to pause)`}
+            >
+              <Sparkles className={`w-3.5 h-3.5 ${animateThumbnails ? "text-amber-300 animate-pulse" : "text-zinc-400"}`} />
+              <span className="hidden xl:inline">Animate</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setExpandPopoverOpen(false);
+                setAnimatePopoverOpen((v) => !v);
+              }}
+              className={`px-1.5 py-1 rounded-r-lg border-y border-r cursor-pointer transition-colors ${
+                animatePopoverOpen
+                  ? "bg-amber-500/35 border-amber-400/80 text-white"
+                  : animateThumbnails
+                    ? "bg-amber-500/15 border-amber-400/50 text-amber-200 hover:bg-amber-500/30"
+                    : "bg-zinc-950 border-zinc-800 text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800"
+              }`}
+              title="Animate settings (Sequential, Random, All, custom timing)"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+            </button>
+
+            {animatePopoverOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setAnimatePopoverOpen(false)}
+                />
+                <div
+                  className="fixed left-1/2 -translate-x-1/2 top-[96px] z-50 w-[min(960px,calc(100vw-24px))] max-h-[calc(100vh-112px)] overflow-y-auto rounded-2xl bg-zinc-950/97 border border-zinc-700/90 shadow-[0_24px_60px_rgba(0,0,0,0.9)] backdrop-blur-md p-4 space-y-3"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-zinc-800/80">
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-amber-400" />
+                      <span className="text-xs font-semibold text-zinc-100">
+                        Animate Tour Settings
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAnimatePopoverOpen(false)}
+                      className="p-1 rounded text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <MapAnimateSettingsPanel compact />
+                </div>
+              </>
+            )}
+          </div>
 
           <div className="relative flex items-center">
             <button
@@ -4118,7 +4218,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setExpandPopoverOpen((v) => !v)}
+              onClick={() => {
+                setAnimatePopoverOpen(false);
+                setExpandPopoverOpen((v) => !v);
+              }}
               className={`px-1.5 py-1 rounded-r-lg border-y border-r cursor-pointer transition-colors ${
                 expandPopoverOpen
                   ? "bg-cyan-500/35 border-cyan-400/80 text-white"
@@ -4126,7 +4229,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                     ? "bg-cyan-500/15 border-cyan-400/50 text-cyan-200 hover:bg-cyan-500/30"
                     : "bg-zinc-950 border-zinc-800 text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800"
               }`}
-              title="Expansion & big preview settings (delays, click mode, high-res)"
+              title="Expansion & big preview settings (cover rules, delays, click mode, high-res)"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
             </button>
@@ -4138,17 +4241,20 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   onClick={() => setExpandPopoverOpen(false)}
                 />
                 <div
-                  className="absolute right-0 top-full mt-2 z-50 w-[330px] rounded-2xl bg-zinc-950/97 border border-zinc-700/90 shadow-[0_20px_50px_rgba(0,0,0,0.85)] backdrop-blur-md p-3.5 space-y-2.5"
+                  className="fixed left-1/2 -translate-x-1/2 top-[96px] z-50 w-[min(960px,calc(100vw-24px))] max-h-[calc(100vh-112px)] overflow-y-auto rounded-2xl bg-zinc-950/97 border border-zinc-700/90 shadow-[0_24px_60px_rgba(0,0,0,0.9)] backdrop-blur-md p-4 space-y-3"
                   onClick={(e) => e.stopPropagation()}
                 >
-                  <div className="flex items-center justify-between gap-2 pb-1 border-b border-zinc-800/80">
-                    <span className="text-xs font-semibold text-zinc-100">
-                      Expand &amp; Preview Settings
-                    </span>
+                  <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-zinc-800/80">
+                    <div className="flex items-center gap-2">
+                      <Maximize2 className="w-4 h-4 text-cyan-400" />
+                      <span className="text-xs font-semibold text-zinc-100">
+                        Expand &amp; Preview Settings
+                      </span>
+                    </div>
                     <button
                       type="button"
                       onClick={() => setExpandPopoverOpen(false)}
-                      className="p-0.5 rounded text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
+                      className="p-1 rounded text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>

@@ -99,6 +99,7 @@ import { RifeExportPanel } from "./RifeExportModal";
 import { DecoderSwitchSettingsCard } from "./DecoderSwitchSettingsCard";
 import { StorageCacheManager } from "./StorageCacheManager";
 import { MapExpandSettingsPanel } from "./MapExpandSettingsPanel";
+import { MapAnimateSettingsPanel } from "./MapAnimateSettingsPanel";
 import {
   BG_IDLE_PROGRESS_EVENT,
   BG_IDLE_SETTINGS_EVENT,
@@ -660,8 +661,8 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     id: "eng_map_expand",
     tabId: "engine_options",
     tabLabel: "Engine Options",
-    title: "Map Thumbnail Expansion & High-Res Preview",
-    keywords: "map thumbnail expand preview circle delay 750ms 500ms 75ms hide hover click high resolution hd native photo",
+    title: "Map Thumbnail Expansion, Animate Tour & Video Preview",
+    keywords: "map thumbnail expand animate tour preview autoplay video prevent cover explorer circle delay 750ms 500ms 75ms hover click sequential random all timing 0.1s 5s 5m30s high resolution hd native photo",
   },
   {
     id: "eng_bg_idle",
@@ -7137,13 +7138,20 @@ export default function SettingsManager({
                 <div>
                   <h3 className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
                     <Sparkles className="w-4 h-4 text-cyan-400" />
-                    <span>Map Thumbnail Expansion &amp; High-Res Preview</span>
+                    <span>Map Thumbnail Expansion, Animate Tour &amp; Preview</span>
                   </h3>
                   <p className="text-xs text-zinc-400 mt-1 max-w-2xl leading-relaxed">
-                    Choose mouse-over circles or click-to-expand for both map thumbnail groups and enlarged previews, tune open/hide timing, and toggle high-resolution preview loading.
+                    Configure hover circles or click-to-expand, prevent-cover behavior, auto-play preview videos, high-resolution images, and Sequential / Random / All Animate tour timings.
                   </p>
                 </div>
                 <MapExpandSettingsPanel />
+                <div className="pt-3 border-t border-zinc-800/80 space-y-2">
+                  <div className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Animate Tour Timing &amp; Modes</span>
+                  </div>
+                  <MapAnimateSettingsPanel />
+                </div>
               </div>
             </SearchableSettingCard>
 

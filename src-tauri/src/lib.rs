@@ -4021,7 +4021,147 @@ fn open_in_explorer(path: String, select: Option<bool>) -> Result<(), String> {
 
   #[cfg(target_os = "windows")]
   {
+    use std::ffi::c_void;
     use std::os::windows::process::CommandExt;
+
+    const ASFW_ANY: u32 = 0xFFFF_FFFF;
+    const SW_RESTORE: i32 = 9;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_SHOWWINDOW: u32 = 0x0040;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+      fn AllowSetForegroundWindow(dw_process_id: u32) -> i32;
+      fn EnumWindows(lp_enum_func: unsafe extern "system" fn(*mut c_void, isize) -> i32, l_param: isize) -> i32;
+      fn GetClassNameW(h_wnd: *mut c_void, lp_class_name: *mut u16, n_max_count: i32) -> i32;
+      fn GetWindowTextW(h_wnd: *mut c_void, lp_string: *mut u16, n_max_count: i32) -> i32;
+      fn IsWindowVisible(h_wnd: *mut c_void) -> i32;
+      fn IsIconic(h_wnd: *mut c_void) -> i32;
+      fn ShowWindow(h_wnd: *mut c_void, n_cmd_show: i32) -> i32;
+      fn GetForegroundWindow() -> *mut c_void;
+      fn GetWindowThreadProcessId(h_wnd: *mut c_void, lpdw_process_id: *mut u32) -> u32;
+      fn AttachThreadInput(id_attach: u32, id_attach_to: u32, f_attach: i32) -> i32;
+      fn SetForegroundWindow(h_wnd: *mut c_void) -> i32;
+      fn BringWindowToTop(h_wnd: *mut c_void) -> i32;
+      fn SetWindowPos(h_wnd: *mut c_void, h_wnd_insert_after: *mut c_void, x: i32, y: i32, cx: i32, cy: i32, u_flags: u32) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+      fn GetCurrentThreadId() -> u32;
+    }
+
+    fn snapshot_explorer_hwnds() -> Vec<(isize, String)> {
+      struct CollectCtx {
+        list: Vec<(isize, String)>,
+      }
+      unsafe extern "system" fn enum_proc(hwnd: *mut c_void, l_param: isize) -> i32 {
+        unsafe {
+          if IsWindowVisible(hwnd) == 0 {
+            return 1;
+          }
+          let mut cls = [0u16; 64];
+          let clen = GetClassNameW(hwnd, cls.as_mut_ptr(), cls.len() as i32);
+          if clen <= 0 {
+            return 1;
+          }
+          let cls_name = String::from_utf16_lossy(&cls[..clen as usize]);
+          if cls_name == "CabinetWClass" {
+            let mut title_buf = [0u16; 260];
+            let tlen = GetWindowTextW(hwnd, title_buf.as_mut_ptr(), title_buf.len() as i32);
+            let title = if tlen > 0 {
+              String::from_utf16_lossy(&title_buf[..tlen as usize])
+            } else {
+              String::new()
+            };
+            let ctx = &mut *(l_param as *mut CollectCtx);
+            ctx.list.push((hwnd as isize, title));
+          }
+        }
+        1
+      }
+      let mut ctx = CollectCtx { list: Vec::new() };
+      unsafe {
+        let _ = EnumWindows(enum_proc, (&mut ctx as *mut CollectCtx) as isize);
+      }
+      ctx.list
+    }
+
+    fn bring_explorer_to_front_async(before: Vec<(isize, String)>, folder_hint: String) {
+      std::thread::spawn(move || {
+        let before_set: std::collections::HashSet<isize> = before.into_iter().map(|(h, _)| h).collect();
+        let hint_lower = folder_hint.to_lowercase();
+        let mut target_hwnd: isize = 0;
+
+        for attempt in 0..16 {
+          std::thread::sleep(std::time::Duration::from_millis(if attempt == 0 { 160 } else { 85 }));
+          let current = snapshot_explorer_hwnds();
+          if current.is_empty() {
+            continue;
+          }
+          if let Some((h, _)) = current.iter().find(|(h, _)| !before_set.contains(h)) {
+            target_hwnd = *h;
+            break;
+          }
+          if !hint_lower.is_empty() {
+            if let Some((h, _)) = current
+              .iter()
+              .find(|(_, title)| title.to_lowercase().contains(&hint_lower))
+            {
+              target_hwnd = *h;
+              break;
+            }
+          }
+          if attempt >= 5 {
+            target_hwnd = current[0].0;
+            break;
+          }
+        }
+
+        if target_hwnd == 0 {
+          return;
+        }
+
+        unsafe {
+          let hwnd = target_hwnd as *mut c_void;
+          if IsIconic(hwnd) != 0 {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+          }
+          let fg = GetForegroundWindow();
+          let cur_tid = GetCurrentThreadId();
+          let fg_tid = if !fg.is_null() {
+            GetWindowThreadProcessId(fg, std::ptr::null_mut())
+          } else {
+            0
+          };
+          let exp_tid = GetWindowThreadProcessId(hwnd, std::ptr::null_mut());
+          if fg_tid != 0 && fg_tid != cur_tid {
+            let _ = AttachThreadInput(cur_tid, fg_tid, 1);
+          }
+          if exp_tid != 0 && exp_tid != cur_tid {
+            let _ = AttachThreadInput(cur_tid, exp_tid, 1);
+          }
+          let _ = BringWindowToTop(hwnd);
+          let _ = SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+          );
+          let _ = SetForegroundWindow(hwnd);
+          if exp_tid != 0 && exp_tid != cur_tid {
+            let _ = AttachThreadInput(cur_tid, exp_tid, 0);
+          }
+          if fg_tid != 0 && fg_tid != cur_tid {
+            let _ = AttachThreadInput(cur_tid, fg_tid, 0);
+          }
+        }
+      });
+    }
 
     let explorer_exe = std::env::var_os("WINDIR")
       .map(|w| PathBuf::from(w).join("explorer.exe"))
@@ -4044,6 +4184,25 @@ fn open_in_explorer(path: String, select: Option<bool>) -> Result<(), String> {
     };
 
     let (is_file, is_dir) = check_entry(&clean);
+    let before_hwnds = snapshot_explorer_hwnds();
+    let folder_hint = if is_dir {
+      Path::new(&clean)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_string()
+    } else {
+      Path::new(&clean)
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_string()
+    };
+
+    unsafe {
+      let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
 
     // IMPORTANT: Never pass `format!("/select,{clean}")` via Command::arg().
     // Rust wraps the entire arg in quotes when `clean` contains spaces, producing
@@ -4054,6 +4213,7 @@ fn open_in_explorer(path: String, select: Option<bool>) -> Result<(), String> {
         .raw_arg(format!("/select,\"{clean}\""))
         .spawn()
         .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+      bring_explorer_to_front_async(before_hwnds, folder_hint);
       return Ok(());
     }
 
@@ -4070,6 +4230,7 @@ fn open_in_explorer(path: String, select: Option<bool>) -> Result<(), String> {
         .raw_arg(format_dir_arg(&clean))
         .spawn()
         .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+      bring_explorer_to_front_async(before_hwnds, folder_hint);
       return Ok(());
     }
 
@@ -4081,6 +4242,7 @@ fn open_in_explorer(path: String, select: Option<bool>) -> Result<(), String> {
           .raw_arg(format_dir_arg(&parent_clean))
           .spawn()
           .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+        bring_explorer_to_front_async(before_hwnds, folder_hint);
         return Ok(());
       }
     }
@@ -4097,6 +4259,7 @@ fn open_in_explorer(path: String, select: Option<bool>) -> Result<(), String> {
             .raw_arg(format_dir_arg(&parent_clean))
             .spawn()
             .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+          bring_explorer_to_front_async(before_hwnds, folder_hint);
           return Ok(());
         }
       }

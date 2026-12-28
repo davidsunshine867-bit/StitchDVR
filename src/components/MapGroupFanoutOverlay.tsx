@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
+  ExternalLink,
   Film,
   FolderOpen,
   Image as ImageIcon,
@@ -8,13 +9,23 @@ import {
   MapPin,
   Monitor,
   Play,
+  Volume2,
+  VolumeX,
   Waves,
   X,
 } from "lucide-react";
 import { Album, VideoFile } from "../types";
 import { GpsCoordinates, ReverseGeocodeResult, formatGpsForGoogleMaps } from "../gpsUtils";
 import { getCachedMediaDetails, requestMediaFileDetails } from "../mediaDetailsCache";
-import { formatDuration, formatInfoSize } from "../utils";
+import {
+  applyMediaCorsForUrl,
+  createPlayableMediaUrl,
+  formatDuration,
+  formatInfoSize,
+  revokePlayableMediaUrl,
+} from "../utils";
+import { isTauriDesktop, openInExplorer } from "../platformFs";
+import { showAppToast } from "../toastUtils";
 import { formatMediaResolution } from "./AdvancedInfoPanel";
 import {
   HighResMapPreviewEntry,
@@ -25,7 +36,38 @@ import {
   requestMapThumbUrl,
 } from "./mapThumbnailHelper";
 import { useMapExpandSettings } from "./mapExpandSettings";
+import { MapAnimateMode, useMapAnimateSettings } from "./mapAnimateSettings";
 import type { MapScreenThumbRect } from "./OfflineVectorMapCanvas";
+
+function getRevealFilePath(video: VideoFile, matchingAlbums: Album[] = []): string {
+  const raw =
+    video.absolutePath ||
+    (video.file as any)?.__tauriPath ||
+    (video.file as any)?.absolutePath ||
+    (video.file as any)?.nativePath ||
+    (video.file as any)?.path ||
+    "";
+  if (raw) {
+    return String(raw).replace(/\//g, "\\");
+  }
+  const rel = (video.relativePath || video.file?.webkitRelativePath || "").replace(/\//g, "\\");
+  if (rel && (/^[a-zA-Z]:/.test(rel) || rel.startsWith("\\\\"))) {
+    return rel;
+  }
+  for (const alb of matchingAlbums) {
+    const dirs = (alb as any).directories;
+    if (!Array.isArray(dirs)) continue;
+    for (const d of dirs) {
+      const dirPath = typeof d === "string" ? d : d?.path;
+      if (typeof dirPath === "string" && (/^[a-zA-Z]:/.test(dirPath) || dirPath.startsWith("\\\\"))) {
+        const cleanDir = dirPath.replace(/\//g, "\\").replace(/[\\]+$/, "");
+        const suffix = (rel || video.name || "").replace(/^[\\]+/, "");
+        return suffix ? `${cleanDir}\\${suffix}` : cleanDir;
+      }
+    }
+  }
+  return "";
+}
 
 export interface FanoutMediaItem {
   video: VideoFile;
@@ -84,10 +126,11 @@ function buildObstacleRects(
   height: number,
   originRect: MapScreenThumbRect,
   obstacles: MapScreenThumbRect[] | undefined,
+  preventCoveringMapThumbs: boolean,
 ): Rect[] {
   const out: Rect[] = [];
 
-  // Keep the highlighted source thumbnail + its top-right X button + bottom badge clear
+  // Always keep the highlighted source thumbnail + its top-right X button + bottom badge clear
   out.push({
     x1: Math.max(0, originRect.x - 12),
     y1: Math.max(0, originRect.y - 18),
@@ -95,8 +138,8 @@ function buildObstacleRects(
     y2: Math.min(height, originRect.y + originRect.h + 30),
   });
 
-  // Keep every other visible map thumbnail clear so user can hover them directly
-  if (obstacles && obstacles.length > 0) {
+  // Optionally keep every other visible map thumbnail clear so user can hover them directly
+  if (preventCoveringMapThumbs && obstacles && obstacles.length > 0) {
     const obsMargin = 8;
     for (let i = 0; i < obstacles.length; i++) {
       const o = obstacles[i];
@@ -348,6 +391,7 @@ function layoutFanoutSlots(
   width: number,
   height: number,
   totalAvailable: number,
+  preventCoveringMapThumbs: boolean,
 ): { slots: PositionedSlot[]; cardW: number; cardH: number } {
   if (totalAvailable === 0 || width < 180 || height < 140) {
     return { slots: [], cardW: 0, cardH: 0 };
@@ -355,7 +399,13 @@ function layoutFanoutSlots(
 
   const originCX = originRect.x + originRect.w * 0.5;
   const originCY = originRect.y + originRect.h * 0.5;
-  const obstacleRects = buildObstacleRects(width, height, originRect, obstacles);
+  const obstacleRects = buildObstacleRects(
+    width,
+    height,
+    originRect,
+    obstacles,
+    preventCoveringMapThumbs,
+  );
 
   const safeLeft = 14;
   const safeRight = width - (width > 560 ? 64 : 14);
@@ -756,6 +806,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
   onInteractionPauseChange,
 }) => {
   const expandSettings = useMapExpandSettings();
+  const animateSettings = useMapAnimateSettings();
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [previewIdx, setPreviewIdx] = useState<number | null>(null);
   const [previewLocked, setPreviewLocked] = useState(false);
@@ -850,54 +901,125 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
       fanout.width,
       fanout.height,
       fanout.items.length,
+      expandSettings.preventCoveringMapThumbs,
     );
-  }, [fanout, originRect]);
+  }, [fanout, originRect, expandSettings.preventCoveringMapThumbs]);
 
-  // Report visible slot count to parent so Animate knows whether to book-read cycle or hold 2500ms
+  // Report visible slot count to parent so Animate knows step budget
   useEffect(() => {
     onVisibleSlotCountChange?.(slots.length);
   }, [slots.length, onVisibleSlotCountChange]);
 
-  // Book-reading-order slot assignment during Animate when total items > visible slots
-  const { cards, recentlyUpdatedSlot } = useMemo(() => {
+  // Stateful slot assignment supporting Sequential, Random (N per tick), and All (batch swap)
+  const animAllocRef = useRef<{
+    sig: string;
+    lastStep: number;
+    cursor: number;
+    assignedIndices: number[];
+    updatedSlots: Set<number>;
+    shownCount: number;
+  }>({
+    sig: "",
+    lastStep: -1,
+    cursor: 0,
+    assignedIndices: [],
+    updatedSlots: new Set(),
+    shownCount: 0,
+  });
+
+  const { cards, recentlyUpdatedSlots, shownProgressCount } = useMemo(() => {
     if (!fanout || slots.length === 0) {
       return {
         cards: [] as Array<{ slot: PositionedSlot; item: FanoutMediaItem }>,
-        recentlyUpdatedSlot: -1,
+        recentlyUpdatedSlots: new Set<number>(),
+        shownProgressCount: 0,
       };
     }
+
     const items = fanout.items;
     const slotCount = slots.length;
     const total = items.length;
+    const mode: MapAnimateMode = animateSettings.mode;
+    const sig = `${fanout.clusterKey}|${slotCount}|${total}|${mode}`;
 
-    if (!isAnimating || animateCycleStep <= 0 || total <= slotCount) {
-      // Static initial view: keep items in exact order (item[0] is top-left!)
-      const out = slots.map((slot, idx) => ({
-        slot,
-        item: items[idx % total],
-      }));
-      return { cards: out, recentlyUpdatedSlot: -1 };
+    const alloc = animAllocRef.current;
+    if (alloc.sig !== sig || !isAnimating || animateCycleStep <= 0 || alloc.lastStep > animateCycleStep) {
+      const initialIndices = new Array<number>(slotCount);
+      for (let i = 0; i < slotCount; i++) {
+        initialIndices[i] = i % total;
+      }
+      alloc.sig = sig;
+      alloc.lastStep = 0;
+      alloc.cursor = Math.min(total, slotCount);
+      alloc.assignedIndices = initialIndices;
+      alloc.updatedSlots = new Set<number>();
+      alloc.shownCount = Math.min(total, slotCount);
     }
 
-    // Start with items[0..slotCount-1]. Each step replaces the next slot in reading order (0,1,2...slotCount-1,0...)
-    const assigned = new Array<FanoutMediaItem>(slotCount);
-    for (let i = 0; i < slotCount; i++) {
-      assigned[i] = items[i];
-    }
-    let lastSlot = -1;
-    for (let step = 1; step <= animateCycleStep; step++) {
-      const slotIdx = (step - 1) % slotCount;
-      const itemIdx = (slotCount + step - 1) % total;
-      assigned[slotIdx] = items[itemIdx];
-      lastSlot = slotIdx;
+    if (isAnimating && animateCycleStep > alloc.lastStep && total > 0) {
+      const stepDelta = Math.min(8, animateCycleStep - alloc.lastStep);
+      for (let s = 0; s < stepDelta; s++) {
+        const curStep = alloc.lastStep + s + 1;
+        if (mode === "sequential") {
+          const slotIdx = (curStep - 1) % slotCount;
+          const itemIdx = (slotCount + curStep - 1) % total;
+          alloc.assignedIndices[slotIdx] = itemIdx;
+          alloc.updatedSlots = new Set([slotIdx]);
+          alloc.shownCount = Math.min(total, slotCount + curStep);
+        } else if (mode === "random") {
+          const replaceCount = Math.min(slotCount, Math.max(1, animateSettings.randomReplaceCount));
+          // Pick `replaceCount` distinct slots randomly via partial Fisher-Yates
+          const pool: number[] = new Array(slotCount);
+          for (let i = 0; i < slotCount; i++) pool[i] = i;
+          for (let i = 0; i < replaceCount; i++) {
+            const j = i + Math.floor(Math.random() * (slotCount - i));
+            const tmp = pool[i];
+            pool[i] = pool[j];
+            pool[j] = tmp;
+          }
+          const picked = new Set<number>();
+          for (let i = 0; i < replaceCount; i++) {
+            const sIdx = pool[i];
+            picked.add(sIdx);
+            if (total > slotCount) {
+              alloc.assignedIndices[sIdx] = alloc.cursor % total;
+              alloc.cursor += 1;
+            } else if (total > 1) {
+              // Ensure slot visually swaps to a different image in smaller groups
+              let candidate = Math.floor(Math.random() * total);
+              if (candidate === alloc.assignedIndices[sIdx]) {
+                candidate = (candidate + 1) % total;
+              }
+              alloc.assignedIndices[sIdx] = candidate;
+            }
+          }
+          alloc.updatedSlots = picked;
+          alloc.shownCount = Math.min(total, Math.max(slotCount, alloc.cursor));
+        } else {
+          // mode === "all": replace all visible thumbnails with the next batch at once
+          const batchStart = (curStep * slotCount) % total;
+          const allPicked = new Set<number>();
+          for (let i = 0; i < slotCount; i++) {
+            alloc.assignedIndices[i] = (batchStart + i) % total;
+            allPicked.add(i);
+          }
+          alloc.updatedSlots = allPicked;
+          alloc.shownCount = Math.min(total, (curStep + 1) * slotCount);
+        }
+      }
+      alloc.lastStep = animateCycleStep;
     }
 
     const out = slots.map((slot, idx) => ({
       slot,
-      item: assigned[idx],
+      item: items[alloc.assignedIndices[idx] % total],
     }));
-    return { cards: out, recentlyUpdatedSlot: lastSlot };
-  }, [fanout, slots, isAnimating, animateCycleStep]);
+    return {
+      cards: out,
+      recentlyUpdatedSlots: new Set(alloc.updatedSlots),
+      shownProgressCount: alloc.shownCount,
+    };
+  }, [fanout, slots, isAnimating, animateCycleStep, animateSettings.mode, animateSettings.randomReplaceCount]);
 
   const focusedCard = previewIdx !== null ? cards[previewIdx] ?? null : null;
 
@@ -929,18 +1051,26 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
     prioritizeMapThumbnails(toWarm, batchTag, toWarm.length);
   }, [fanout, cards, batchTag, isAnimating, animateCycleStep]);
 
-  // Pre-warm mega-preview image (instant cached thumb + high-res upgrade when enabled)
+  // Pre-warm mega-preview image (instant cached thumb + high-res upgrade) + optional auto-play video stream
   const [previewThumbUrl, setPreviewThumbUrl] = useState<string | null>(null);
   const [previewHighRes, setPreviewHighRes] = useState<HighResMapPreviewEntry | null>(null);
+  const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
+  const [previewVideoError, setPreviewVideoError] = useState(false);
+  const [previewMuted, setPreviewMuted] = useState(true);
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+
   useEffect(() => {
     if (!focusedCard) {
       setPreviewThumbUrl(null);
       setPreviewHighRes(null);
+      setPreviewVideoUrl(null);
+      setPreviewVideoError(false);
       return;
     }
     const video = focusedCard.item.video;
     const cachedThumb = getCachedMapThumbUrl(video);
     setPreviewThumbUrl(cachedThumb);
+    setPreviewVideoError(false);
     let alive = true;
     if (!cachedThumb && video.file) {
       void requestMapThumbUrl(video, {
@@ -965,10 +1095,44 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
       setPreviewHighRes(null);
     }
 
+    let createdVideoUrl: string | null = null;
+    if (!focusedCard.item.isPhotoItem && expandSettings.autoPlayPreviewVideos && video.file) {
+      createdVideoUrl = createPlayableMediaUrl(video.file) || null;
+      setPreviewVideoUrl(createdVideoUrl);
+    } else {
+      setPreviewVideoUrl(null);
+    }
+
     return () => {
       alive = false;
+      if (createdVideoUrl && createdVideoUrl.startsWith("blob:")) {
+        revokePlayableMediaUrl(createdVideoUrl);
+      }
     };
-  }, [focusedCard?.item.video.id, batchTag, expandSettings.highResPreview]);
+  }, [
+    focusedCard?.item.video.id,
+    focusedCard?.item.isPhotoItem,
+    batchTag,
+    expandSettings.highResPreview,
+    expandSettings.autoPlayPreviewVideos,
+  ]);
+
+  useEffect(() => {
+    const el = previewVideoRef.current;
+    if (!el || !previewVideoUrl) return;
+    applyMediaCorsForUrl(el, previewVideoUrl);
+    el.muted = previewMuted;
+    const p = el.play();
+    if (p && typeof p.catch === "function") {
+      p.catch(() => {
+        if (!el.muted) {
+          el.muted = true;
+          setPreviewMuted(true);
+          void el.play().catch(() => undefined);
+        }
+      });
+    }
+  }, [previewVideoUrl, previewMuted]);
 
   if (!fanout || cards.length === 0) return null;
 
@@ -980,8 +1144,8 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
   const closeTop = Math.min(fanout.height - 28, Math.max(4, originRect.y - 11));
 
   const shownProgress =
-    isAnimating && fanout.items.length > slots.length && animateCycleStep > 0
-      ? Math.min(fanout.items.length, slots.length + animateCycleStep)
+    isAnimating && animateCycleStep > 0
+      ? Math.min(fanout.items.length, shownProgressCount)
       : cards.length;
 
   return (
@@ -1008,14 +1172,14 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
         {cards.map((c, idx) => {
           const isHot = hoveredIdx === idx || previewIdx === idx;
           const isDim = (hoveredIdx !== null || previewIdx !== null) && !isHot;
-          const rgb = c.item.isCalculated ? "245, 158, 11" : "16, 185, 129";
+          const rgb = c.item.isCalculated ? "59, 130, 246" : "37, 99, 235";
           const d = `M ${originCX.toFixed(1)} ${originCY.toFixed(1)} Q ${c.slot.ctrlX.toFixed(1)} ${c.slot.ctrlY.toFixed(1)} ${c.slot.x.toFixed(1)} ${c.slot.y.toFixed(1)}`;
           return (
             <g key={`line_${idx}`}>
               <path
                 d={d}
                 fill="none"
-                stroke={`rgba(${rgb}, ${isHot ? 0.6 : isDim ? 0.05 : 0.16})`}
+                stroke={`rgba(${rgb}, ${isHot ? 0.65 : isDim ? 0.05 : 0.22})`}
                 strokeWidth={isHot ? 5 : 2}
                 strokeLinecap="round"
                 style={{ transition: "stroke-opacity 160ms ease, stroke-width 160ms ease" }}
@@ -1023,8 +1187,8 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
               <path
                 d={d}
                 fill="none"
-                stroke={`rgba(${rgb}, ${isHot ? 0.98 : isDim ? 0.12 : 0.48})`}
-                strokeWidth={isHot ? 2 : 1.05}
+                stroke={`rgba(${rgb}, ${isHot ? 0.98 : isDim ? 0.14 : 0.56})`}
+                strokeWidth={isHot ? 2 : 1.15}
                 strokeDasharray={isHot ? undefined : "4 4"}
                 strokeLinecap="round"
                 filter={isHot ? "url(#fanout-line-glow)" : undefined}
@@ -1034,8 +1198,8 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
                 cx={c.slot.x}
                 cy={c.slot.y}
                 r={isHot ? 4 : 2.5}
-                fill={c.item.isCalculated ? "#fbbf24" : "#34d399"}
-                opacity={isDim ? 0.2 : 0.85}
+                fill={isHot ? "#60a5fa" : "#2563eb"}
+                opacity={isDim ? 0.2 : 0.9}
               />
             </g>
           );
@@ -1123,19 +1287,17 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
         </button>
       </div>
 
-      {/* Interactive maximized fanned-out thumbnail cards */}
+      {/* Interactive maximized fanned-out thumbnail cards (deep blue outline to distinguish from glowing map thumbnails) */}
       {cards.map(({ slot, item }, idx) => {
         const isHot = hoveredIdx === idx || previewIdx === idx;
-        const isJustUpdated = isAnimating && recentlyUpdatedSlot === idx && !isHot;
+        const isJustUpdated = isAnimating && recentlyUpdatedSlots.has(idx) && !isHot;
         const isLarge = cardW >= 132;
         const isHuge = cardW >= 240;
         const borderClass = isHot
           ? cBorderHot(item.isCalculated)
           : isJustUpdated
-            ? "border-sky-300 ring-2 ring-sky-400/75"
-            : item.isCalculated
-              ? "border-amber-500/80 hover:border-amber-300"
-              : "border-emerald-500/80 hover:border-emerald-300";
+            ? "border-2 border-blue-400 ring-2 ring-blue-500/80 shadow-[0_0_22px_rgba(37,99,235,0.65)]"
+            : "border-2 border-blue-800 hover:border-blue-400 shadow-[0_12px_30px_rgba(0,0,0,0.82)]";
 
         return (
           <button
@@ -1206,7 +1368,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
                 onInteractionPauseChange?.(true);
               }
             }}
-            className={`absolute pointer-events-auto rounded-lg overflow-hidden border bg-zinc-950 shadow-[0_12px_32px_rgba(0,0,0,0.78)] cursor-pointer transition-all duration-150 group ${borderClass}`}
+            className={`absolute pointer-events-auto rounded-lg overflow-hidden bg-zinc-950 cursor-pointer transition-all duration-150 group ${borderClass}`}
             style={{
               left: slot.x - slot.w / 2,
               top: slot.y - slot.h / 2,
@@ -1289,73 +1451,126 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
               scheduleHidePreview();
             }}
           >
-            {/* Full-bleed crisp image area */}
-            <div
-              onClick={() => onPlay(item)}
-              className="relative flex-1 min-h-0 w-full bg-black cursor-pointer group/fp overflow-hidden flex items-center justify-center"
-            >
-              {(() => {
-                const displayUrl =
-                  (expandSettings.highResPreview ? previewHighRes?.url : null) || previewThumbUrl;
-                return displayUrl ? (
-                  <img
-                    src={displayUrl}
-                    alt={item.video.name}
-                    decoding="async"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-contain"
-                  />
-                ) : (
-                  <div className="flex flex-col items-center gap-2 text-zinc-500">
-                    <Film className="w-10 h-10" />
-                    <span className="text-[11px] font-mono">Loading preview…</span>
-                  </div>
-                );
-              })()}
+            {/* Full-bleed crisp image / auto-playing video viewport */}
+            {(() => {
+              const displayUrl =
+                (expandSettings.highResPreview ? previewHighRes?.url : null) || previewThumbUrl;
+              const showingVideo =
+                !item.isPhotoItem &&
+                expandSettings.autoPlayPreviewVideos &&
+                Boolean(previewVideoUrl) &&
+                !previewVideoError;
 
-              <div className="absolute inset-0 bg-black/0 group-hover/fp:bg-black/20 flex items-center justify-center transition-colors">
-                <Play className="w-12 h-12 text-white opacity-0 group-hover/fp:opacity-95 drop-shadow-[0_4px_18px_rgba(0,0,0,0.85)] transition-opacity" />
-              </div>
+              return (
+                <div
+                  onClick={() => {
+                    if (!showingVideo) onPlay(item);
+                  }}
+                  className={`relative flex-1 min-h-0 w-full bg-black overflow-hidden flex items-center justify-center ${
+                    showingVideo ? "" : "cursor-pointer group/fp"
+                  }`}
+                >
+                  {showingVideo && previewVideoUrl ? (
+                    <video
+                      ref={previewVideoRef}
+                      key={item.video.id}
+                      src={previewVideoUrl}
+                      poster={displayUrl || undefined}
+                      autoPlay
+                      muted={previewMuted}
+                      playsInline
+                      loop
+                      controls
+                      onError={() => setPreviewVideoError(true)}
+                      className="w-full h-full object-contain bg-black"
+                    />
+                  ) : displayUrl ? (
+                    <img
+                      src={displayUrl}
+                      alt={item.video.name}
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-contain"
+                    />
+                  ) : (
+                    <div className="flex flex-col items-center gap-2 text-zinc-500">
+                      <Film className="w-10 h-10" />
+                      <span className="text-[11px] font-mono">Loading preview…</span>
+                    </div>
+                  )}
 
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  clearHideTimer();
-                  clearPreviewDelayTimer();
-                  setPreviewLocked(false);
-                  setPreviewIdx(null);
-                  setHoveredIdx(null);
-                  onInteractionPauseChange?.(false);
-                }}
-                className="absolute top-2.5 right-2.5 p-1.5 rounded-full bg-black/75 border border-zinc-600 text-zinc-200 hover:text-white hover:bg-zinc-800 cursor-pointer"
-                title="Close preview"
-              >
-                <X className="w-4 h-4" />
-              </button>
+                  {!showingVideo && (
+                    <div className="pointer-events-none absolute inset-0 bg-black/0 group-hover/fp:bg-black/20 flex items-center justify-center transition-colors">
+                      <Play className="w-12 h-12 text-white opacity-0 group-hover/fp:opacity-95 drop-shadow-[0_4px_18px_rgba(0,0,0,0.85)] transition-opacity" />
+                    </div>
+                  )}
 
-              {!item.isPhotoItem && item.video.duration > 0 && (
-                <span className="absolute bottom-2.5 left-2.5 px-2 py-0.5 rounded bg-black/82 text-[11px] font-mono text-sky-200 border border-sky-500/30">
-                  {formatDuration(item.video.duration)}
-                </span>
-              )}
-              {(res || (expandSettings.highResPreview && previewHighRes)) && (
-                <span className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded bg-black/82 text-[11px] font-mono text-cyan-200 border border-cyan-500/30 flex items-center gap-1.5">
-                  <Monitor className="w-3 h-3" />
-                  <span>
-                    {res?.short ||
-                      (previewHighRes && previewHighRes.width > 0
-                        ? `${previewHighRes.width}×${previewHighRes.height}`
-                        : "HD")}
-                  </span>
-                  {expandSettings.highResPreview && previewHighRes && (
-                    <span className="text-[9.5px] font-bold px-1 py-0 rounded bg-amber-500/25 text-amber-200 border border-amber-400/40">
-                      {previewHighRes.isNativePhoto ? "FULL" : "HD"}
+                  {showingVideo && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setPreviewMuted((m) => {
+                          const next = !m;
+                          if (previewVideoRef.current) previewVideoRef.current.muted = next;
+                          return next;
+                        });
+                      }}
+                      className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 px-2 py-1 rounded-full bg-black/80 border border-zinc-600/80 text-[10.5px] font-mono text-zinc-100 hover:bg-zinc-800 cursor-pointer"
+                      title={previewMuted ? "Unmute preview video" : "Mute preview video"}
+                    >
+                      {previewMuted ? (
+                        <VolumeX className="w-3.5 h-3.5 text-amber-300" />
+                      ) : (
+                        <Volume2 className="w-3.5 h-3.5 text-emerald-300" />
+                      )}
+                      <span>{previewMuted ? "Muted" : "Audio"}</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      clearHideTimer();
+                      clearPreviewDelayTimer();
+                      setPreviewLocked(false);
+                      setPreviewIdx(null);
+                      setHoveredIdx(null);
+                      onInteractionPauseChange?.(false);
+                    }}
+                    className="absolute top-2.5 right-2.5 p-1.5 rounded-full bg-black/75 border border-zinc-600 text-zinc-200 hover:text-white hover:bg-zinc-800 cursor-pointer"
+                    title="Close preview"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+
+                  {!showingVideo && !item.isPhotoItem && item.video.duration > 0 && (
+                    <span className="absolute bottom-2.5 left-2.5 px-2 py-0.5 rounded bg-black/82 text-[11px] font-mono text-sky-200 border border-sky-500/30">
+                      {formatDuration(item.video.duration)}
                     </span>
                   )}
-                </span>
-              )}
-            </div>
+                  {(res || (expandSettings.highResPreview && previewHighRes)) && (
+                    <span
+                      className={`absolute ${showingVideo ? "top-2.5 right-12" : "bottom-2.5 right-2.5"} px-2 py-0.5 rounded bg-black/82 text-[11px] font-mono text-cyan-200 border border-cyan-500/30 flex items-center gap-1.5 pointer-events-none`}
+                    >
+                      <Monitor className="w-3 h-3" />
+                      <span>
+                        {res?.short ||
+                          (previewHighRes && previewHighRes.width > 0
+                            ? `${previewHighRes.width}×${previewHighRes.height}`
+                            : "HD")}
+                      </span>
+                      {expandSettings.highResPreview && previewHighRes && (
+                        <span className="text-[9.5px] font-bold px-1 py-0 rounded bg-amber-500/25 text-amber-200 border border-amber-400/40">
+                          {previewHighRes.isNativePhoto ? "FULL" : "HD"}
+                        </span>
+                      )}
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Compact high-density metadata + action bar */}
             <div className="shrink-0 bg-zinc-950/98 border-t border-zinc-800 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
@@ -1401,7 +1616,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => onPlay(item)}
@@ -1455,6 +1670,43 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
                   <Info className="w-3.5 h-3.5 text-cyan-400" />
                   <span>Info</span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const targetPath = getRevealFilePath(item.video, matchingAlbums);
+                    if (!targetPath) {
+                      showAppToast({
+                        variant: "error",
+                        title: "Windows Explorer",
+                        message: "No local file path is available for this item.",
+                      });
+                      return;
+                    }
+                    if (!isTauriDesktop()) {
+                      showAppToast({
+                        variant: "info",
+                        title: "Windows Explorer",
+                        message: "Open in Windows Explorer is only available in the StitchDVR desktop app.",
+                      });
+                      return;
+                    }
+                    try {
+                      await openInExplorer(targetPath, true);
+                    } catch (err: any) {
+                      showAppToast({
+                        variant: "error",
+                        title: "Windows Explorer",
+                        message: err?.message || "Unable to open Windows Explorer for this file.",
+                      });
+                    }
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-zinc-100 text-[11.5px] font-medium cursor-pointer"
+                  title="Open in Windows Explorer, focus to front, and select this file"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Open in Windows Explorer</span>
+                </button>
               </div>
             </div>
           </div>
@@ -1466,6 +1718,6 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
 
 function cBorderHot(isCalculated: boolean): string {
   return isCalculated
-    ? "border-amber-200 ring-2 ring-amber-400/80"
-    : "border-emerald-200 ring-2 ring-emerald-400/80";
+    ? "border-2 border-blue-300 ring-2 ring-blue-500/90 shadow-[0_0_24px_rgba(37,99,235,0.65)]"
+    : "border-2 border-blue-300 ring-2 ring-blue-400/90 shadow-[0_0_24px_rgba(59,130,246,0.7)]";
 }

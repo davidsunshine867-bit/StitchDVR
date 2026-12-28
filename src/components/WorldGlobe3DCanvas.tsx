@@ -565,10 +565,14 @@ function drawRoundedThumbCardTexture(
   const ch = H - pad * 2 - 10;
   const accent = hasReal ? "#10b981" : "#f59e0b";
 
-  // Shadow
+  // Luminous map-thumbnail glow aura
   ctx.save();
-  ctx.shadowColor = "rgba(0,0,0,0.75)";
-  ctx.shadowBlur = 10;
+  ctx.shadowColor = isSelected
+    ? "rgba(255,255,255,0.9)"
+    : hasReal
+      ? "rgba(52, 211, 153, 0.85)"
+      : "rgba(251, 191, 36, 0.85)";
+  ctx.shadowBlur = isSelected ? 18 : 14;
   ctx.fillStyle = "#09090b";
   ctx.beginPath();
   ctx.roundRect(pad, pad, cw, ch, 14);
@@ -604,9 +608,9 @@ function drawRoundedThumbCardTexture(
   }
   ctx.restore();
 
-  // Border ring
-  ctx.strokeStyle = isSelected ? "#ffffff" : accent;
-  ctx.lineWidth = isSelected ? 5 : 4;
+  // Glowing rim ring
+  ctx.strokeStyle = isSelected ? "#ffffff" : hasReal ? "#34d399" : "#fbbf24";
+  ctx.lineWidth = isSelected ? 5 : 4.2;
   ctx.beginPath();
   ctx.roundRect(pad + 1.5, pad + 1.5, cw - 3, ch - 3, 13);
   ctx.stroke();
