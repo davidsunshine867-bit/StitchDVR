@@ -21,6 +21,7 @@ import {
   PanelLeftOpen,
   X,
   Film,
+  Filter,
   List as ListIcon,
   LayoutGrid,
   FolderOpen,
@@ -76,7 +77,10 @@ import {
 import {
   MEDIA_DETAILS_UPDATED_EVENT,
   getCachedMediaDetails,
+  getEffectiveBitrateKbps,
+  getEffectiveFps,
   getEffectiveGpsCoords,
+  getEffectiveResolution,
   requestMediaFileDetails,
 } from "../mediaDetailsCache";
 import {
@@ -134,6 +138,26 @@ import {
 } from "../ageSearchUtils";
 import SearchHelpModal from "./SearchHelpModal";
 import { AgeSearchModal } from "./AgeSearchModal";
+import { MapAdvancedFilterModal, MapFilterFacetSummary } from "./MapAdvancedFilterModal";
+import { GraphicalFolderPickerModal } from "./GraphicalFolderPickerModal";
+import {
+  DEFAULT_MAP_ADVANCED_FILTER,
+  FpsBucketFilter,
+  MapAdvancedFilterState,
+  ResolutionTierFilter,
+  classifyFpsBucket,
+  classifyResolutionTier,
+  compileMapAdvancedFilter,
+  countActiveMapAdvancedFilterRules,
+  describeActiveMapAdvancedFilter,
+  doesPointMatchCompiledAdvancedFilter,
+  getFolderFromMediaPath,
+  hasActiveMapAdvancedFilter,
+  loadMapAdvancedFilter,
+  normalizeFolderForFilter,
+  saveMapAdvancedFilter,
+} from "../mapAdvancedFilter";
+import { CameraTypeCategory, getEffectiveCameraInfo } from "../cameraTypeUtils";
 import { MapMediaPopupModal } from "./MapMediaPopupModal";
 import { AdvancedInfoPanel, formatMediaResolution } from "./AdvancedInfoPanel";
 import { MapLocationPickerPanel } from "./MapLocationPickerPanel";
@@ -1053,6 +1077,8 @@ interface WorldMapViewProps {
   activeAlbumName?: string | null;
   isMapViewActive?: boolean;
   mapPlayerHostProps?: MapPlayerHostProps;
+  authorizedDrives?: string[];
+  onAuthorizeDrive?: (letter: string) => void;
 }
 
 const THEME_STORAGE_KEY = "stitch_dvr_offline_map_theme";
@@ -1491,6 +1517,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   activeAlbumName,
   isMapViewActive = true,
   mapPlayerHostProps,
+  authorizedDrives = [],
+  onAuthorizeDrive,
 }) => {
   const [detailsTick, setDetailsTick] = useState(0);
   const [gpsTick, setGpsTick] = useState(0);
@@ -1547,6 +1575,38 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     void showAgeSearch;
     return getStoredAgeClockSubjects();
   }, [showAgeSearch]);
+
+  // Advanced Map Filter & Graphical Map Folder Picker
+  const [advancedFilter, setAdvancedFilter] = useState<MapAdvancedFilterState>(() =>
+    loadMapAdvancedFilter(),
+  );
+  const [showAdvancedFilter, setShowAdvancedFilter] = useState(false);
+  const [mapFolderPickerState, setMapFolderPickerState] = useState<{
+    isOpen: boolean;
+    initialViewMode: "graphical" | "text";
+    initialSelectedPaths: string[];
+    initialFocusPath: string | null;
+    sourceAlbum: Album;
+  } | null>(null);
+
+  const updateAdvancedFilter = useCallback((next: MapAdvancedFilterState) => {
+    setAdvancedFilter(next);
+    saveMapAdvancedFilter(next);
+  }, []);
+
+  const compiledAdvFilter = useMemo(
+    () => compileMapAdvancedFilter(advancedFilter),
+    [advancedFilter],
+  );
+  const activeAdvRuleCount = useMemo(
+    () => countActiveMapAdvancedFilterRules(advancedFilter),
+    [advancedFilter],
+  );
+  const activeAdvSummaryChips = useMemo(
+    () => describeActiveMapAdvancedFilter(advancedFilter),
+    [advancedFilter],
+  );
+  const isAdvFilterActive = activeAdvRuleCount > 0;
 
   // Left Panel Resize (Update 4)
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
@@ -2950,6 +3010,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         if (!ageRes.isMatch) return false;
       }
 
+      if (compiledAdvFilter.active && !doesPointMatchCompiledAdvancedFilter(pt, compiledAdvFilter)) {
+        return false;
+      }
+
       if (q) {
         const searchRes = isVideoMatchingSearch(pt.video, q, {
           includeFolders: true,
@@ -2977,7 +3041,133 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     isAgeSearchActive,
     ageSearchConfig,
     ageSubjects,
+    compiledAdvFilter,
+    detailsTick,
   ]);
+
+  // Seed folder list & live filter facets (computed lazily when modal/picker is open)
+  const mapFolderSeedPaths = useMemo(() => {
+    if (!mapFolderPickerState?.isOpen) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (let i = 0; i < albumScopedPoints.length; i++) {
+      const pt = albumScopedPoints[i];
+      const raw =
+        pt.video.absolutePath ||
+        (pt.video.file as any)?.__tauriPath ||
+        (pt.video.file as any)?.absolutePath ||
+        pt.folderPath ||
+        pt.video.relativePath ||
+        "";
+      const folder =
+        raw && /\\\s*[^\\]+\.[a-z0-9]{2,5}$/i.test(raw.replace(/\//g, "\\"))
+          ? getFolderFromMediaPath(raw)
+          : normalizeFolderForFilter(pt.folderPath || getFolderFromMediaPath(raw));
+      if (!folder) continue;
+      const key = folder.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(folder);
+        if (out.length >= 600) break;
+      }
+    }
+    return out;
+  }, [mapFolderPickerState?.isOpen, albumScopedPoints]);
+
+  const mapFilterFacets = useMemo<MapFilterFacetSummary>(() => {
+    const emptyRes: Record<ResolutionTierFilter, number> = {
+      "8k": 0,
+      "4k": 0,
+      "1440p": 0,
+      "1080p": 0,
+      "720p": 0,
+      sd: 0,
+      unknown: 0,
+    };
+    const emptyFps: Record<FpsBucketFilter, number> = {
+      "24": 0,
+      "30": 0,
+      "60": 0,
+      "120plus": 0,
+      other: 0,
+      unknown: 0,
+    };
+    if (!showAdvancedFilter) {
+      return {
+        years: [],
+        cameraTypes: [],
+        cameraModels: [],
+        resolutionCounts: emptyRes,
+        fpsCounts: emptyFps,
+      };
+    }
+    void detailsTick;
+    const yearMap = new Map<number, number>();
+    const typeMap = new Map<CameraTypeCategory, number>();
+    const modelMap = new Map<string, { model: string; type: CameraTypeCategory; count: number }>();
+
+    for (let i = 0; i < albumScopedPoints.length; i++) {
+      const pt = albumScopedPoints[i];
+      const ts = pt.timestampMs || pt.video.startTime || pt.video.lastModified || 0;
+      if (ts > 0 && Number.isFinite(ts)) {
+        const y = new Date(ts).getFullYear();
+        if (y >= 1970 && y <= 2100) yearMap.set(y, (yearMap.get(y) || 0) + 1);
+      }
+      const det = getCachedMediaDetails(pt.video);
+      const res = getEffectiveResolution(pt.video, det);
+      if (!res) emptyRes.unknown++;
+      else emptyRes[classifyResolutionTier(res.width, res.height)]++;
+
+      const fps = pt.isPhotoItem ? null : getEffectiveFps(pt.video, det);
+      if (!fps || !Number.isFinite(fps) || fps <= 0) emptyFps.unknown++;
+      else emptyFps[classifyFpsBucket(fps)]++;
+
+      const cam = getEffectiveCameraInfo(pt.video, det);
+      typeMap.set(cam.type, (typeMap.get(cam.type) || 0) + 1);
+      if (cam.model) {
+        const k = cam.model.toLowerCase();
+        const prev = modelMap.get(k);
+        if (prev) prev.count++;
+        else modelMap.set(k, { model: cam.model, type: cam.type, count: 1 });
+      }
+    }
+
+    return {
+      years: Array.from(yearMap.entries())
+        .map(([year, count]) => ({ year, count }))
+        .sort((a, b) => b.year - a.year),
+      cameraTypes: Array.from(typeMap.entries())
+        .map(([type, count]) => ({ type, count }))
+        .sort((a, b) => b.count - a.count),
+      cameraModels: Array.from(modelMap.values()).sort((a, b) => b.count - a.count),
+      resolutionCounts: emptyRes,
+      fpsCounts: emptyFps,
+    };
+  }, [showAdvancedFilter, albumScopedPoints, detailsTick]);
+
+  const openMapFolderPicker = useCallback(
+    (viewMode: "graphical" | "text", focusFolder?: string | null, preselectFolders?: string[]) => {
+      const selected = preselectFolders
+        ? preselectFolders.map(normalizeFolderForFilter).filter(Boolean)
+        : [...advancedFilter.folders];
+      const sourceAlbum: Album = {
+        id: "__map_folder_filter__",
+        name: "Map Folder Filter",
+        directories: selected,
+        includeSubfolders: true,
+        createdAt: Date.now(),
+        kind: "local",
+      };
+      setMapFolderPickerState({
+        isOpen: true,
+        initialViewMode: viewMode,
+        initialSelectedPaths: selected,
+        initialFocusPath: focusFolder ? normalizeFolderForFilter(focusFolder) : null,
+        sourceAlbum,
+      });
+    },
+    [advancedFilter.folders],
+  );
 
   // Points shown in the left list (optionally restricted to current visible map viewport!)
   const listPoints = useMemo(() => {
@@ -5199,6 +5389,19 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setShowAdvancedFilter(true)}
+                  className={`px-2 py-1.5 rounded-lg border text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors shrink-0 ${
+                    isAdvFilterActive
+                      ? "bg-emerald-600/30 border-emerald-500/70 text-emerald-200"
+                      : "bg-zinc-950 border-zinc-800 text-zinc-300 hover:bg-zinc-800"
+                  }`}
+                  title="Advanced Map Filter (Folders, Date Ranges, Years, Months, Dawn/Dusk, Resolution, FPS, Bitrate, Camera Type)"
+                >
+                  <Filter className="w-3 h-3" />
+                  <span>Filter{isAdvFilterActive ? ` (${activeAdvRuleCount})` : ""}</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setShowSearchHelp(true)}
                   className="p-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer transition-colors shrink-0"
                   title="File Search Guide & Windows Explorer Operators"
@@ -5222,6 +5425,27 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                     }}
                     className="text-amber-300 hover:text-white cursor-pointer shrink-0"
                     title="Clear Age filter"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              )}
+
+              {hasActiveMapAdvancedFilter(advancedFilter) && (
+                <div className="flex items-center justify-between gap-2 px-2 py-1 rounded-md bg-emerald-950/45 border border-emerald-500/35 text-[10px] text-emerald-200">
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvancedFilter(true)}
+                    className="truncate text-left hover:underline cursor-pointer flex-1 min-w-0"
+                    title="Click to edit Advanced Map Filter"
+                  >
+                    Adv: {activeAdvSummaryChips.join(" · ")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateAdvancedFilter({ ...DEFAULT_MAP_ADVANCED_FILTER })}
+                    className="text-emerald-300 hover:text-white cursor-pointer shrink-0"
+                    title="Clear Advanced Map Filter"
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -6313,6 +6537,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 };
                 setAdvancedInfoTarget({ point: pt, thumbUrl });
               }}
+              onFilterMapWithFolder={(_item, folderPath) => {
+                handleDismissFanout();
+                openMapFolderPicker("graphical", folderPath, [folderPath]);
+              }}
               resolveMatchingAlbums={(item) => {
                 const pt: PlottedMediaPoint = {
                   ...item,
@@ -7002,6 +7230,54 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           setShowAgeSearch(false);
         }}
       />
+
+      {/* Advanced Map Filter Modal */}
+      <MapAdvancedFilterModal
+        isOpen={showAdvancedFilter}
+        onClose={() => setShowAdvancedFilter(false)}
+        filter={advancedFilter}
+        onChangeFilter={updateAdvancedFilter}
+        totalCount={albumScopedPoints.length}
+        matchedCount={filteredPoints.length}
+        facets={mapFilterFacets}
+        onOpenFolderPicker={(viewMode) => {
+          setShowAdvancedFilter(false);
+          openMapFolderPicker(viewMode);
+        }}
+      />
+
+      {/* Graphical Folder Selector reused for Map Folder Filter */}
+      {mapFolderPickerState?.isOpen && (
+        <GraphicalFolderPickerModal
+          album={mapFolderPickerState.sourceAlbum}
+          isOpen={mapFolderPickerState.isOpen}
+          mode="mapFilter"
+          initialViewMode={mapFolderPickerState.initialViewMode}
+          initialSelectedPaths={mapFolderPickerState.initialSelectedPaths}
+          initialFocusPath={mapFolderPickerState.initialFocusPath}
+          seedPaths={mapFolderSeedPaths}
+          authorizedDrives={authorizedDrives}
+          onAuthorizeDrive={onAuthorizeDrive}
+          saveButtonLabel="Save & Apply Map Folder Filter"
+          onClose={() => setMapFolderPickerState(null)}
+          onSave={() => {}}
+          onSaveMapFolders={(dirs) => {
+            updateAdvancedFilter({
+              ...advancedFilter,
+              folders: dirs,
+              folderMode: "include",
+            });
+            showAppToast({
+              variant: "success",
+              title: "Map Folder Filter Applied",
+              message:
+                dirs.length > 0
+                  ? `Filtering Map pins to ${dirs.length} folder${dirs.length === 1 ? "" : "s"}.`
+                  : "Cleared Map folder filter.",
+            });
+          }}
+        />
+      )}
 
       {/* Resizable Albums Filter Pop-up Modal (Update 7) */}
       <FilterSelectionModal

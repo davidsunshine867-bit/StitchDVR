@@ -21,6 +21,12 @@ export interface GraphicalFolderPickerModalProps {
   onAuthorizeDrive?: (letter: string) => void;
   onOpenSourceFolderManager?: () => void;
   initialFocusPath?: string | null;
+  mode?: 'album' | 'mapFilter';
+  initialSelectedPaths?: string[];
+  seedPaths?: string[];
+  initialViewMode?: 'graphical' | 'text';
+  onSaveMapFolders?: (directories: string[]) => void;
+  saveButtonLabel?: string;
 }
 
 export interface TreeNode {
@@ -78,10 +84,19 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
   authorizedDrives = [],
   onAuthorizeDrive,
   onOpenSourceFolderManager,
-  initialFocusPath = null
+  initialFocusPath = null,
+  mode = 'album',
+  initialSelectedPaths,
+  seedPaths = [],
+  initialViewMode = 'graphical',
+  onSaveMapFolders,
+  saveButtonLabel,
 }) => {
+  const isMapFilterMode = mode === 'mapFilter';
   const { displayVersion: appDisplayVersion } = useAppVersion();
   const [albumName, setAlbumName] = useState(album.name);
+  const [pickerViewMode, setPickerViewMode] = useState<'graphical' | 'text'>(initialViewMode);
+  const [textDraft, setTextDraft] = useState<string>('');
   const [scrubThumbCountInput, setScrubThumbCountInput] = useState<string>(() =>
     String(
       typeof album.scrubThumbCount === 'number' && Number.isFinite(album.scrubThumbCount) && album.scrubThumbCount >= 1
@@ -90,7 +105,8 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
     )
   );
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => {
-    return new Set(album.directories.map(normPath));
+    const base = initialSelectedPaths ?? album.directories;
+    return new Set(base.map(normPath).filter(Boolean));
   });
 
   // Highlighted focus selection set for range/multi-select
@@ -163,7 +179,11 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
   useEffect(() => {
     if (isOpen) {
       setAlbumName(album.name);
-      setSelectedPaths(new Set(album.directories.map(normPath)));
+      const base = initialSelectedPaths ?? album.directories;
+      const normalized = base.map(normPath).filter(Boolean);
+      setSelectedPaths(new Set(normalized));
+      setTextDraft(normalized.join('\n'));
+      setPickerViewMode(initialViewMode || 'graphical');
       setHighlightedPaths(new Set());
       setLastFocusedPath(null);
       setSearchQuery('');
@@ -180,7 +200,7 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
         focusPulseTimerRef.current = null;
       }
     }
-  }, [isOpen, album, initialFocusPath]);
+  }, [isOpen, album, initialFocusPath, initialSelectedPaths, initialViewMode]);
 
   // Helper to read subdirectories from a FileSystemDirectoryHandle or native Windows Tauri filesystem
   const scanDirectoryChildren = useCallback(async (node: TreeNode): Promise<TreeNode[]> => {
@@ -414,7 +434,14 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
       Object.keys(handlesMap).forEach(d => driveSet.add(d));
       authorizedDrives.forEach(d => driveSet.add(d.toUpperCase()));
 
-      const dirsToSeed = customDirectories || album.directories;
+      const baseDirs = customDirectories || initialSelectedPaths || album.directories;
+      const seedSet = new Set<string>();
+      [...baseDirs, ...seedPaths, ...(initialFocusPath ? [initialFocusPath] : [])].forEach(d => {
+        if (!d || !String(d).trim()) return;
+        const np = normPath(String(d));
+        if (np) seedSet.add(np);
+      });
+      const dirsToSeed = Array.from(seedSet);
       dirsToSeed.forEach(d => {
         const m = normPath(d).match(/^([A-Z]):/);
         if (m) driveSet.add(m[1]);
@@ -458,7 +485,7 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
       setScanStatusText('');
       setTreeLoadDone(true);
     }
-  }, [authorizedDrives, album.directories, seedKnownPaths]);
+  }, [authorizedDrives, album.directories, initialSelectedPaths, seedPaths, initialFocusPath, seedKnownPaths]);
 
   useEffect(() => {
     if (isOpen) {
@@ -1301,12 +1328,47 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
     });
   };
 
+  const syncTextDraftToSelected = useCallback((rawText: string): string[] => {
+    const parsed = Array.from(
+      new Set(
+        rawText
+          .split(/\r?\n/)
+          .map((line) => normPath(line))
+          .filter(Boolean),
+      ),
+    );
+    setSelectedPaths(new Set(parsed));
+    return parsed;
+  }, []);
+
+  const handleSwitchPickerViewMode = (nextMode: 'graphical' | 'text') => {
+    if (nextMode === pickerViewMode) return;
+    if (nextMode === 'text') {
+      const sorted = (Array.from(selectedPaths) as string[]).sort((a, b) => a.localeCompare(b));
+      setTextDraft(sorted.join('\n'));
+    } else {
+      syncTextDraftToSelected(textDraft);
+    }
+    setPickerViewMode(nextMode);
+  };
+
   // Final Save Handler
   const handleConfirmSave = () => {
-    const finalDirectories: string[] = (Array.from(selectedPaths) as string[])
-      .map((p: string) => p.trim())
+    const sourceList: string[] =
+      isMapFilterMode && pickerViewMode === 'text'
+        ? syncTextDraftToSelected(textDraft)
+        : (Array.from(selectedPaths) as string[]);
+
+    const finalDirectories: string[] = sourceList
+      .map((p: string) => normPath(p))
       .filter(Boolean)
       .sort((a: string, b: string) => b.localeCompare(a));
+
+    if (isMapFilterMode && onSaveMapFolders) {
+      onSaveMapFolders(finalDirectories);
+      onClose();
+      return;
+    }
 
     const parsedThumbCount = Math.floor(Number(scrubThumbCountInput.trim()));
     const validThumbCount =
@@ -1368,20 +1430,49 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-white text-base font-bold font-mono uppercase tracking-wider">
-                  Graphical Folder Selection
+                  {isMapFilterMode ? 'Map Folder Filter — Graphical Folder Selection' : 'Graphical Folder Selection'}
                 </h3>
                 <span className="text-[10px] bg-blue-500/20 text-blue-300 border border-blue-500/30 px-2 py-0.5 rounded-full font-mono font-bold">
-                  {appDisplayVersion} Multi-Level Tree
+                  {isMapFilterMode ? 'Map Filter' : `${appDisplayVersion} Multi-Level Tree`}
                 </span>
               </div>
               <p className="text-xs text-zinc-400 font-mono mt-0.5">
-                Visually explore, expand all subfolders, right-click, and select directories for album matching
+                {isMapFilterMode
+                  ? 'Select a folder or click a higher-level parent folder to filter Map pins (or switch to Text Mode)'
+                  : 'Visually explore, expand all subfolders, right-click, and select directories for album matching'}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            {onOpenSourceFolderManager && (
+            {isMapFilterMode ? (
+              <div className="flex items-center bg-zinc-900 border border-zinc-700 rounded-xl p-0.5">
+                <button
+                  type="button"
+                  onClick={() => handleSwitchPickerViewMode('graphical')}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono font-bold cursor-pointer transition-colors ${
+                    pickerViewMode === 'graphical'
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  <span>Graphical</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSwitchPickerViewMode('text')}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono font-bold cursor-pointer transition-colors ${
+                    pickerViewMode === 'text'
+                      ? 'bg-blue-600 text-white'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>Text Mode</span>
+                </button>
+              </div>
+            ) : onOpenSourceFolderManager ? (
               <button
                 onClick={() => {
                   onClose();
@@ -1393,7 +1484,7 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
                 <Edit3 className="w-3.5 h-3.5 text-blue-400" />
                 <span>Text Mode</span>
               </button>
-            )}
+            ) : null}
             <button
               onClick={onClose}
               className="p-2 rounded-xl text-zinc-400 hover:text-white bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 transition-colors cursor-pointer"
@@ -1405,7 +1496,8 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
 
         {/* Modal Controls Bar */}
         <div data-font-group="folder_picker_tree" className="p-4 bg-zinc-900/90 border-b border-zinc-800/80 space-y-3 shrink-0 font-group-hover-highlight">
-          {/* Album Name Row */}
+          {/* Album Name Row (Album mode only) */}
+          {!isMapFilterMode && (
           <div className="flex items-center gap-3 flex-wrap sm:flex-nowrap">
             <label className="text-xs font-bold text-zinc-400 font-mono uppercase tracking-wider shrink-0 w-24">
               Album Name:
@@ -1444,6 +1536,7 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
               />
             </div>
           </div>
+          )}
 
           {/* Drive Authorization Row */}
           <div className="flex items-center justify-between gap-3 flex-wrap bg-zinc-950/60 p-2.5 rounded-xl border border-zinc-800/60">
@@ -1612,7 +1705,43 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
           </div>
         </div>
 
-        {/* Interactive Directory Tree Explorer List Container */}
+        {/* Inline Text Mode Editor (Map Folder Filter mode) */}
+        {isMapFilterMode && pickerViewMode === 'text' ? (
+          <div className="flex-1 min-h-0 flex flex-col p-4 gap-3 bg-zinc-950/60 overflow-y-auto">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-mono text-zinc-300">
+                Enter one folder path per line (subfolders inside each folder are included automatically):
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setTextDraft('');
+                  setSelectedPaths(new Set());
+                }}
+                className="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px] font-mono cursor-pointer"
+              >
+                Clear Text
+              </button>
+            </div>
+            <textarea
+              value={textDraft}
+              onChange={(e) => {
+                setTextDraft(e.target.value);
+                syncTextDraftToSelected(e.target.value);
+              }}
+              placeholder={`E:\\Trips\\2024\\Japan\nD:\\Camera\\Hawaii`}
+              className="flex-1 min-h-[260px] w-full bg-zinc-950 border border-zinc-700 rounded-xl p-3 text-xs font-mono text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-blue-500 resize-none"
+            />
+            {initialFocusPath && (
+              <div className="text-[11px] font-mono text-amber-300/90 flex items-center gap-2 flex-wrap">
+                <span>Source folder:</span>
+                <code className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-amber-200 select-all">
+                  {normPath(initialFocusPath)}
+                </code>
+              </div>
+            )}
+          </div>
+        ) : (
         <div 
           ref={listContainerRef}
           onMouseDown={handleMouseDownList}
@@ -1805,6 +1934,7 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
             })
           )}
         </div>
+        )}
 
         {/* Custom Context Menu Overlay */}
         {contextMenu && (
@@ -2056,7 +2186,12 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
               className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-mono font-bold uppercase tracking-wider shadow-lg shadow-emerald-900/20 flex items-center gap-2 transition-all cursor-pointer active:scale-95"
             >
               <Save className="w-4 h-4" />
-              <span>Save & Apply Album Folders</span>
+              <span>
+                {saveButtonLabel ||
+                  (isMapFilterMode
+                    ? 'Save & Apply Map Folder Filter'
+                    : 'Save & Apply Album Folders')}
+              </span>
             </button>
           </div>
         </div>

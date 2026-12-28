@@ -11419,6 +11419,8 @@ export default function App() {
                     focusedMapFilter={focusedMapFilter}
                     activeAlbumName={activeAlbum?.name || null}
                     isMapViewActive={viewMode === "map"}
+                    authorizedDrives={effectiveAuthorizedDrives}
+                    onAuthorizeDrive={handleAuthorizeDrive}
                     mapPlayerHostProps={{
                       volume: globalVolume,
                       onVolumeChange: handleGlobalVolumeChange,

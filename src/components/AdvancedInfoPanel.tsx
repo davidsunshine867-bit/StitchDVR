@@ -38,6 +38,7 @@ import {
   getEffectiveGpsCoords,
   requestMediaFileDetails,
 } from "../mediaDetailsCache";
+import { getCameraTypeBadgeClass, getEffectiveCameraInfo } from "../cameraTypeUtils";
 import { getAnyCachedGpsCoordsForVideo, RERUN_GPS_INFERENCE_EVENT } from "../gpsIndexStore";
 import {
   MANUAL_GPS_OVERRIDES_UPDATED_EVENT,
@@ -432,6 +433,10 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
   const durationSec = video?.duration || details?.durationSec || 0;
   const sizeBytes = video?.size || (video?.file as any)?.size || details?.sizeBytes || 0;
   const dirPath = video ? getDirectoryPath(video) : "/";
+  const cameraInfo = useMemo(() => {
+    if (!video) return null;
+    return getEffectiveCameraInfo(video, details);
+  }, [video, details]);
 
   const copyWithFeedback = (key: string, text: string) => {
     void safeCopyToClipboard(text);
@@ -709,14 +714,30 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
                 </div>
               </div>
 
-              {details?.cameraModel && (
-                <div>
-                  <span className="text-[9.5px] uppercase tracking-wide text-zinc-500 font-semibold block">
-                    Camera / Device
-                  </span>
-                  <span className="text-[11px] font-mono text-zinc-200 break-words">
-                    {details.cameraModel}
-                  </span>
+              {cameraInfo && (cameraInfo.model || cameraInfo.type !== "Unknown") && (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[9.5px] uppercase tracking-wide text-zinc-500 font-semibold">
+                      Camera Type
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded border text-[9.5px] font-mono font-semibold ${getCameraTypeBadgeClass(
+                        cameraInfo.type,
+                      )}`}
+                    >
+                      {cameraInfo.type}
+                    </span>
+                  </div>
+                  {cameraInfo.model && (
+                    <div>
+                      <span className="text-[9.5px] uppercase tracking-wide text-zinc-500 font-semibold block">
+                        Camera / Device
+                      </span>
+                      <span className="text-[11px] font-mono text-zinc-200 break-words">
+                        {cameraInfo.model}
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
 

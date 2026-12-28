@@ -54,6 +54,7 @@ import {
   getEffectiveLocationLabel,
   requestMediaFileDetails,
 } from "../mediaDetailsCache";
+import { getCameraTypeBadgeClass, getEffectiveCameraInfo } from "../cameraTypeUtils";
 import { formatDuration, formatSize, isPhoto } from "../utils";
 import { showAppToast } from "../toastUtils";
 import {
@@ -557,6 +558,18 @@ const MediaInfoModal: React.FC<{
     window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1800);
   };
   const cameraModel = details?.cameraModel ?? v?.cameraModel ?? null;
+  const cameraInfo = useMemo(
+    () =>
+      getEffectiveCameraInfo(
+        v || {
+          name: target.name,
+          absolutePath: target.path,
+          cameraModel: cameraModel || undefined,
+        },
+        details,
+      ),
+    [v, target.name, target.path, cameraModel, details],
+  );
   const modifiedMs = details?.modifiedMs ?? v?.lastModified ?? 0;
   const createdMs = details?.createdMs ?? v?.startTime ?? modifiedMs;
 
@@ -644,11 +657,25 @@ const MediaInfoModal: React.FC<{
             {modifiedMs ? new Date(modifiedMs).toLocaleString() : "--"}
           </span>
         </div>
-        {cameraModel && (
-          <div className="flex justify-between gap-3">
-            <span className="text-zinc-500">Camera / Device</span>
-            <span className="text-zinc-200 text-right truncate">{cameraModel}</span>
-          </div>
+        {cameraInfo && (cameraInfo.model || cameraInfo.type !== "Unknown") && (
+          <>
+            <div className="flex justify-between gap-3 items-center">
+              <span className="text-zinc-500">Camera Type</span>
+              <span
+                className={`px-1.5 py-0.5 rounded border text-[10.5px] font-mono font-semibold ${getCameraTypeBadgeClass(
+                  cameraInfo.type,
+                )}`}
+              >
+                {cameraInfo.type}
+              </span>
+            </div>
+            {cameraInfo.model && (
+              <div className="flex justify-between gap-3">
+                <span className="text-zinc-500">Camera / Device</span>
+                <span className="text-zinc-200 text-right truncate">{cameraInfo.model}</span>
+              </div>
+            )}
+          </>
         )}
         <div className="flex justify-between gap-3 items-start">
           <span className="text-zinc-500 flex items-center gap-1 shrink-0">

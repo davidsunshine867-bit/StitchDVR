@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ExternalLink,
   Film,
+  Filter,
   FolderOpen,
   Image as ImageIcon,
   Info,
@@ -39,6 +40,7 @@ import {
 import { useMapExpandSettings } from "./mapExpandSettings";
 import { MapAnimateMode, useMapAnimateSettings } from "./mapAnimateSettings";
 import { useMediaQualitySettings } from "./mediaQualitySettings";
+import { getFolderFromMediaPath } from "../mapAdvancedFilter";
 import type { MapScreenThumbRect } from "./OfflineVectorMapCanvas";
 
 function getRevealFilePath(video: VideoFile, matchingAlbums: Album[] = []): string {
@@ -788,6 +790,7 @@ interface MapGroupFanoutOverlayProps {
   onPlay: (item: FanoutMediaItem) => void;
   onOpenInAlbum: (album: Album, item: FanoutMediaItem) => void;
   onOpenInfo: (item: FanoutMediaItem, thumbUrl: string | null) => void;
+  onFilterMapWithFolder?: (item: FanoutMediaItem, folderPath: string) => void;
   resolveMatchingAlbums: (item: FanoutMediaItem) => Album[];
   animateCycleStep?: number;
   isAnimating?: boolean;
@@ -801,6 +804,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
   onPlay,
   onOpenInAlbum,
   onOpenInfo,
+  onFilterMapWithFolder,
   resolveMatchingAlbums,
   animateCycleStep = 0,
   isAnimating = false,
@@ -1801,6 +1805,34 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
                   <ExternalLink className="w-3.5 h-3.5 text-amber-400" />
                   <span>Open in Windows Explorer</span>
                 </button>
+
+                {onFilterMapWithFolder && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const rawFilePath =
+                        getRevealFilePath(item.video, matchingAlbums) ||
+                        item.video.absolutePath ||
+                        item.video.relativePath ||
+                        "";
+                      const folderPath = getFolderFromMediaPath(rawFilePath);
+                      if (!folderPath) {
+                        showAppToast({
+                          variant: "info",
+                          title: "Filter Map with Folder",
+                          message: "No folder path is available for this item.",
+                        });
+                        return;
+                      }
+                      onFilterMapWithFolder(item, folderPath);
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-950/80 hover:bg-emerald-900/90 border border-emerald-600/70 text-emerald-100 text-[11.5px] font-medium cursor-pointer"
+                    title="Open Graphical Folder Selector with this item's folder selected so you can pick it or a parent folder to filter the Map"
+                  >
+                    <Filter className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Filter Map with Folder</span>
+                  </button>
+                )}
               </div>
             </div>
           </div>
