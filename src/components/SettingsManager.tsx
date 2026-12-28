@@ -97,6 +97,7 @@ import {
 import AiVisionSettingsModal from "./AiVisionSettingsModal";
 import { RifeExportPanel } from "./RifeExportModal";
 import { DecoderSwitchSettingsCard } from "./DecoderSwitchSettingsCard";
+import { StorageCacheManager } from "./StorageCacheManager";
 import {
   BG_IDLE_PROGRESS_EVENT,
   BG_IDLE_SETTINGS_EVENT,
@@ -777,8 +778,8 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     id: "st_clear_cache",
     tabId: "storage",
     tabLabel: "Drive & Storage Caches",
-    title: "Clear Local Storage & Caches",
-    keywords: "clear local storage caches indexeddb filmstrips flush erase purge memory",
+    title: "Memory, Storage & Cache Manager",
+    keywords: "memory storage cache manager clear local storage indexeddb gps map coordinates temp rife steam youtube installers updater audit linked albums sizes bar chart filmstrips flush erase purge",
   },
   {
     id: "st_steam_remux_cache",
@@ -2287,7 +2288,6 @@ export default function SettingsManager({
 
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
-  const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [steamCacheStats, setSteamCacheStats] = useState<SteamDashCacheStats | null>(null);
   const [steamCacheBusy, setSteamCacheBusy] = useState(false);
   const [steamCacheCopied, setSteamCacheCopied] = useState(false);
@@ -10098,62 +10098,15 @@ export default function SettingsManager({
 
             {/* Performance cache and structural settings */}
             <SearchableSettingCard sectionId="st_clear_cache" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("st_clear_cache")} onOpenTab={handleSelectSettingsTab}>
-            <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4">
-              <div>
-                <h3 className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
-                  <Trash2 className="w-4 h-4 text-amber-500" />
-                  <span>Clear Local Storage & Caches</span>
-                  <SettingInfoTooltip
-                    title="Clear Storage & Caches"
-                    description="Flushes cached IndexedDB thumbnails, filmstrip canvases, and temporary scrubbar buffers without deleting your album folder paths."
-                    defaultValue="Non-destructive Cache Purge"
-                  />
-                </h3>
-                <p className="text-xs text-zinc-500 mt-0.5">
-                  Flush all IndexedDB caches and reset local storage settings to free up browser memory and clear the slate for this new version.
-                </p>
-              </div>
-
-              <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-zinc-950 p-4 rounded-xl border border-zinc-800">
-                <div className="text-left">
-                  <span className="text-xs font-bold text-zinc-300 font-mono block">
-                    Scrubber Filmstrips & App Data
-                  </span>
-                  <span className="text-[10px] text-zinc-500 font-mono">
-                    This will refresh all internal caches and configurations.
-                  </span>
-                </div>
-                {showClearConfirm ? (
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClearCache();
-                        setShowClearConfirm(false);
-                      }}
-                      className="bg-red-600 hover:bg-red-500 text-white font-mono text-[10px] font-bold px-3 py-1.5 rounded-lg border border-red-500 cursor-pointer"
-                    >
-                      Confirm Erase
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowClearConfirm(false)}
-                      className="bg-zinc-850 text-zinc-400 hover:text-white font-mono text-[10px] px-3 py-1.5 rounded-lg border border-zinc-800 cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setShowClearConfirm(true)}
-                    className="bg-zinc-900 hover:bg-zinc-800 text-amber-500 hover:text-amber-400 font-mono text-[10px] font-bold px-3 py-1.5 rounded-lg border border-zinc-800 cursor-pointer hover:border-zinc-700 active:scale-95 transition-all"
-                  >
-                    Clear Cache & Memory
-                  </button>
-                )}
-              </div>
-            </div>
+              <StorageCacheManager
+                albums={albums}
+                onClearAllCaches={onClearCache}
+                steamCacheStats={steamCacheStats}
+                onSteamCacheStatsChange={setSteamCacheStats}
+                onLiquidFlowCacheChanged={() => {
+                  void refreshLiquidFlowCacheStats();
+                }}
+              />
             </SearchableSettingCard>
 
             {/* Steam Recordings Remux Cache */}

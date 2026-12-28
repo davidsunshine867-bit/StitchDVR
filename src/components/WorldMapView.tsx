@@ -152,10 +152,12 @@ import OfflineVectorMapCanvas, {
   VisibleMapThumbSnapshot,
 } from "./OfflineVectorMapCanvas";
 import {
+  cancelHighPriorityBatch,
   getCachedMapThumbUrl,
   hashStringDeterministic,
   pickRandomIndex,
   prewarmMapClusterThumbnails,
+  prioritizeMapThumbnails,
   requestMapThumbUrl,
 } from "./mapThumbnailHelper";
 import MapThumbSizeSlider from "./MapThumbSizeSlider";
@@ -413,10 +415,17 @@ export function prewarmMapSessionCache(
 
   const run = async (): Promise<PrewarmMapSessionResult> => {
     try {
-      // Fast path: map data is already cached in memory
+      // Fast path: map data is already cached in memory (ignore stale empty builds when albums exist)
+      const cachedHasEmptyPoolTrap =
+        localAlbums.length > 0 &&
+        mapSessionDataCache.builtData !== null &&
+        mapSessionDataCache.builtData.poolCount === 0 &&
+        (mapSessionDataCache.builtData.totalGpsSummary.total > 0 ||
+          mapSessionDataCache.builtData.totalGpsSummary.checked > 0);
       if (
         mapSessionDataCache.hasBuiltOnce &&
         mapSessionDataCache.builtData !== null &&
+        !cachedHasEmptyPoolTrap &&
         mapSessionDataCache.lastBuildSig === buildSig &&
         !hasRescanNewFiles
       ) {
@@ -471,9 +480,9 @@ export function prewarmMapSessionCache(
           if (mapSessionDataCache.hydratedCache[alb.id]) {
             list = mapSessionDataCache.hydratedCache[alb.id];
           } else {
-            const cachedEntries = await loadAlbumMediaCache(alb.id).catch(() => null);
-            if (cachedEntries && cachedEntries.length > 0) {
-              list = rehydrateCachedVideos(cachedEntries);
+            const cachedRec = await loadAlbumMediaCache(alb.id).catch(() => null);
+            if (cachedRec && Array.isArray(cachedRec.entries) && cachedRec.entries.length > 0) {
+              list = rehydrateCachedVideos(cachedRec.entries);
               mapSessionDataCache.hydratedCache[alb.id] = list;
             }
           }
@@ -667,9 +676,12 @@ export function prewarmMapSessionCache(
         },
       };
 
-      // Commit to persistent session cache ONLY if not aborted
+      // Commit to persistent session cache ONLY if not aborted AND we didn't hydrate an empty pool for a non-empty library
       if (shouldCancel()) {
         return { completed: false, timedOut: false, cancelled: true, pointCount: 0, thumbsWarmed: 0 };
+      }
+      if (poolCount === 0 && localAlbums.length > 0 && (libTotal > 0 || libChecked > 0)) {
+        return { completed: false, timedOut: isTimedOut(), cancelled: false, pointCount: 0, thumbsWarmed: 0 };
       }
       mapSessionDataCache.hasBuiltOnce = true;
       mapSessionDataCache.datasetVersion = nextDatasetVersion;
@@ -867,8 +879,112 @@ const MAP_SIDEBAR_WIDTH_KEY = "stitch_dvr_map_sidebar_width_v1";
 const MAP_PIN_MODE_KEY = "stitch_dvr_map_pin_mode_v1";
 const MAP_ANIMATE_THUMBS_KEY = "stitch_dvr_map_animate_thumbs_v1";
 const MAP_ROTATE_THUMBS_KEY = "stitch_dvr_map_rotate_thumbs_v1";
+const MAP_EXPAND_THUMBS_KEY = "stitch_dvr_map_expand_thumbs_v1";
 const MAP_3D_GLOBE_KEY = "stitch_dvr_map_3d_globe_v1";
 const MAP_SCREENSAVER_PACE_KEY = "stitch_dvr_map_screensaver_pace_v1";
+const EXPAND_HOVER_DELAY_MS = 750;
+
+interface ExpandingIndicatorState {
+  groupKey: string;
+  triggerKey: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  thumbRect?: { x: number; y: number; w: number; h: number };
+  hasReal: boolean;
+  itemCount: number;
+}
+
+const EXPAND_RING_RADIUS = 8;
+const EXPAND_RING_CIRC = 2 * Math.PI * EXPAND_RING_RADIUS;
+
+const ExpandingProgressBadge: React.FC<{ indicator: ExpandingIndicatorState }> = React.memo(
+  ({ indicator }) => {
+    const circleRef = useRef<SVGCircleElement | null>(null);
+
+    useEffect(() => {
+      const el = circleRef.current;
+      if (!el || typeof el.animate !== "function") return;
+      const anim = el.animate(
+        [
+          { strokeDashoffset: EXPAND_RING_CIRC },
+          { strokeDashoffset: 0 },
+        ],
+        {
+          duration: EXPAND_HOVER_DELAY_MS,
+          easing: "linear",
+          fill: "forwards",
+        },
+      );
+      return () => {
+        try {
+          anim.cancel();
+        } catch {
+          // ignore
+        }
+      };
+    }, [indicator.triggerKey]);
+
+    const badgeW = 118;
+    const badgeH = 30;
+    const anchorX = indicator.thumbRect
+      ? indicator.thumbRect.x + indicator.thumbRect.w * 0.5
+      : indicator.x;
+    const anchorTop = indicator.thumbRect ? indicator.thumbRect.y : indicator.y - 24;
+    const anchorBottom = indicator.thumbRect
+      ? indicator.thumbRect.y + indicator.thumbRect.h
+      : indicator.y + 24;
+    const left = Math.min(Math.max(8, indicator.width - badgeW - 8), Math.max(8, anchorX - badgeW * 0.5));
+    const top =
+      anchorTop > badgeH + 14
+        ? anchorTop - badgeH - 8
+        : Math.min(indicator.height - badgeH - 8, anchorBottom + 8);
+    const strokeColor = indicator.hasReal ? "#34d399" : "#fbbf24";
+    const borderClass = indicator.hasReal
+      ? "border-emerald-400/65 shadow-[0_6px_20px_rgba(16,185,129,0.28)]"
+      : "border-amber-400/65 shadow-[0_6px_20px_rgba(245,158,11,0.28)]";
+
+    return (
+      <div
+        className={`absolute z-[26] pointer-events-none flex items-center gap-2 px-2.5 py-1 rounded-full bg-zinc-950/94 border backdrop-blur-md ${borderClass}`}
+        style={{ left, top }}
+      >
+        <span className="text-[11px] font-semibold tracking-wide text-zinc-100 whitespace-nowrap">
+          Expanding:
+        </span>
+        <svg
+          width="22"
+          height="22"
+          viewBox="0 0 22 22"
+          className="shrink-0 -rotate-90"
+          aria-hidden="true"
+        >
+          <circle
+            cx="11"
+            cy="11"
+            r={EXPAND_RING_RADIUS}
+            fill="none"
+            stroke="rgba(255,255,255,0.18)"
+            strokeWidth="2.6"
+          />
+          <circle
+            ref={circleRef}
+            cx="11"
+            cy="11"
+            r={EXPAND_RING_RADIUS}
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth="2.6"
+            strokeLinecap="round"
+            strokeDasharray={EXPAND_RING_CIRC}
+            strokeDashoffset={EXPAND_RING_CIRC}
+          />
+        </svg>
+      </div>
+    );
+  },
+);
 
 function isPointInPolygon(pt: GpsCoordinates, poly: GpsCoordinates[]): boolean {
   if (poly.length < 3) return true;
@@ -1314,6 +1430,9 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const [rotateThumbnails, setRotateThumbnails] = useState<boolean>(() => {
     return safeLocalStorage.getItem(MAP_ROTATE_THUMBS_KEY) === "true";
   });
+  const [expandOnHover, setExpandOnHover] = useState<boolean>(() => {
+    return safeLocalStorage.getItem(MAP_EXPAND_THUMBS_KEY) !== "false";
+  });
   const rotateThumbnailsRef = useRef(rotateThumbnails);
   rotateThumbnailsRef.current = rotateThumbnails;
   const rotateTickRef = useRef(0);
@@ -1327,6 +1446,9 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const [hoverPickIdx, setHoverPickIdx] = useState(0);
   const [hoverThumbUrl, setHoverThumbUrl] = useState<string | null>(null);
   const [fanoutState, setFanoutState] = useState<MapFanoutState | null>(null);
+  const [expandingIndicator, setExpandingIndicator] = useState<ExpandingIndicatorState | null>(null);
+  const activeFanoutKeyRef = useRef<string | null>(null);
+  activeFanoutKeyRef.current = fanoutState?.clusterKey ?? null;
   const suppressedFanoutKeyRef = useRef<string | null>(null);
   const [animateCycleStep, setAnimateCycleStep] = useState(0);
   const [animatePausedByHover, setAnimatePausedByHover] = useState(false);
@@ -1478,6 +1600,9 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   useEffect(() => {
     safeLocalStorage.setItem(MAP_ROTATE_THUMBS_KEY, String(rotateThumbnails));
   }, [rotateThumbnails]);
+  useEffect(() => {
+    safeLocalStorage.setItem(MAP_EXPAND_THUMBS_KEY, String(expandOnHover));
+  }, [expandOnHover]);
   useEffect(() => {
     safeLocalStorage.setItem(MAP_3D_GLOBE_KEY, String(is3DGlobe));
   }, [is3DGlobe]);
@@ -1842,10 +1967,19 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       mapSessionDataCache.rescanRev !== mapSessionDataCache.lastHandledRescanRev;
     const isManualRetry = manualBuildSeq !== mapSessionDataCache.lastManualBuildSeq;
 
+    const cacheEmptyTrap =
+      localAlbums.length > 0 &&
+      mapSessionDataCache.builtData !== null &&
+      mapSessionDataCache.builtData.poolCount === 0 &&
+      (mapSessionDataCache.builtData.totalGpsSummary.total > 0 ||
+        mapSessionDataCache.builtData.totalGpsSummary.checked > 0 ||
+        activeVideos.length > 0);
+
     // Fast path: keep cached map data in memory until program quit unless an approved trigger occurred
     if (
       mapSessionDataCache.hasBuiltOnce &&
       mapSessionDataCache.builtData !== null &&
+      !cacheEmptyTrap &&
       buildSig === mapSessionDataCache.lastBuildSig &&
       !hasRescanNewFiles &&
       !isManualRetry
@@ -3024,10 +3158,16 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       const collected = buildFanoutItemsForMembers(entry.members);
       if (collected.length === 0) return false;
       const hasReal = collected.some((c) => !c.isCalculated);
+      const groupKey = entry.members.map((m) => m.key).sort().join("|");
+      prioritizeMapThumbnails(
+        collected.slice(0, 48).map((c) => c.video),
+        `group:${groupKey}`,
+        48,
+      );
       const allRects = snap.items.map((it) => it.thumbRect);
       setAnimateCycleStep(0);
       setFanoutState({
-        clusterKey: entry.members.map((m) => m.key).sort().join("|"),
+        clusterKey: groupKey,
         groupLabel: entry.primaryLabel || "Thumbnail Group",
         originX: entry.x,
         originY: entry.y,
@@ -3045,47 +3185,93 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     [buildFanoutItemsForMembers],
   );
 
-  // Keep a smooth hover-intent timer so hovering a thumbnail group populates the whole map
-  // with maximized images avoiding other map thumbnails, persisting until pan / zoom-out / Esc / X.
-  // Hovering a DIFFERENT map thumbnail automatically swaps the expanded set to that new group.
+  const hoverInfoRef = useRef(hoverInfo);
+  hoverInfoRef.current = hoverInfo;
+  const hoverGroupKey =
+    hoverInfo && hoverInfo.members.length > 0
+      ? hoverInfo.members.map((m) => m.key).sort().join("|")
+      : "";
+
+  // Hover-to-expand with 750ms "Expanding:" progress ring:
+  // Keyed on hoverGroupKey so slight mouse movements inside the same thumbnail never reset the ring.
+  // While the ring fills, thumbnails for that group are prioritized & preloaded in the background
+  // so they are ready when the expanded view opens at 750ms. Moving away cancels both the expansion
+  // and any unstarted preload jobs for that group.
   useEffect(() => {
-    if (!hoverInfo) {
+    const curHover = hoverInfoRef.current;
+    if (!hoverGroupKey || !curHover) {
       suppressedFanoutKeyRef.current = null;
+      setExpandingIndicator(null);
       return;
     }
     if (
+      !expandOnHover ||
       screensaverActive ||
       selectedClusterKey ||
       pinDisplayMode !== "thumbnails" ||
-      hoverInfo.members.length === 0
+      curHover.members.length === 0
     ) {
+      setExpandingIndicator(null);
       return;
     }
 
-    const groupKey = hoverInfo.members.map((m) => m.key).sort().join("|");
+    const groupKey = hoverGroupKey;
     // Respect manual X dismissal while pointer remains on that exact thumbnail
     if (suppressedFanoutKeyRef.current) {
-      if (suppressedFanoutKeyRef.current === groupKey) return;
+      if (suppressedFanoutKeyRef.current === groupKey) {
+        setExpandingIndicator(null);
+        return;
+      }
       suppressedFanoutKeyRef.current = null;
     }
     // Already showing this exact group — leave it up untouched
-    if (fanoutState?.clusterKey === groupKey) return;
+    if (fanoutState?.clusterKey === groupKey) {
+      setExpandingIndicator(null);
+      return;
+    }
 
+    const collected = buildFanoutItemsForMembers(curHover.members);
+    if (collected.length === 0) {
+      setExpandingIndicator(null);
+      return;
+    }
+    const hasReal = collected.some((c) => !c.isCalculated);
+    const batchTag = `group:${groupKey}`;
+    // Immediately prioritize thumbnail generation in the background while the 750ms ring fills
+    prioritizeMapThumbnails(
+      collected.slice(0, 48).map((c) => c.video),
+      batchTag,
+      48,
+    );
+
+    setExpandingIndicator({
+      groupKey,
+      triggerKey: `${groupKey}:${Date.now()}`,
+      x: curHover.x,
+      y: curHover.y,
+      width: curHover.width,
+      height: curHover.height,
+      thumbRect: curHover.thumbRect,
+      hasReal,
+      itemCount: curHover.itemCount || collected.length,
+    });
+
+    let opened = false;
     const timer = window.setTimeout(() => {
-      const collected = buildFanoutItemsForMembers(hoverInfo.members);
-      if (collected.length === 0) return;
-      const hasReal = collected.some((c) => !c.isCalculated);
+      const latestHover = hoverInfoRef.current ?? curHover;
+      opened = true;
+      setExpandingIndicator(null);
       setAnimateCycleStep(0);
       setFanoutState({
         clusterKey: groupKey,
-        groupLabel: hoverInfo.primaryLabel || "Thumbnail Group",
-        originX: hoverInfo.x,
-        originY: hoverInfo.y,
-        originRect: hoverInfo.thumbRect,
-        obstacles: hoverInfo.allThumbRects,
-        width: hoverInfo.width,
-        height: hoverInfo.height,
-        totalCount: hoverInfo.itemCount || collected.length,
+        groupLabel: latestHover.primaryLabel || "Thumbnail Group",
+        originX: latestHover.x,
+        originY: latestHover.y,
+        originRect: latestHover.thumbRect,
+        obstacles: latestHover.allThumbRects,
+        width: latestHover.width,
+        height: latestHover.height,
+        totalCount: latestHover.itemCount || collected.length,
         hasReal,
         items: collected,
         sourceMode: animateThumbnails ? "animate" : "hover",
@@ -3100,10 +3286,26 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           if (foundIdx >= 0) animateTourIdxRef.current = foundIdx;
         }
       }
-    }, 120);
+    }, EXPAND_HOVER_DELAY_MS);
 
-    return () => window.clearTimeout(timer);
-  }, [hoverInfo, buildFanoutItemsForMembers, pinDisplayMode, selectedClusterKey, screensaverActive, fanoutState?.clusterKey, animateThumbnails]);
+    return () => {
+      window.clearTimeout(timer);
+      setExpandingIndicator((cur) => (cur?.groupKey === groupKey ? null : cur));
+      // If pointer left before 750ms and this group isn't currently displayed, cancel its queued preloads
+      if (!opened && activeFanoutKeyRef.current !== groupKey) {
+        cancelHighPriorityBatch(batchTag);
+      }
+    };
+  }, [
+    hoverGroupKey,
+    expandOnHover,
+    buildFanoutItemsForMembers,
+    pinDisplayMode,
+    selectedClusterKey,
+    screensaverActive,
+    fanoutState?.clusterKey,
+    animateThumbnails,
+  ]);
 
   // Animate button auto-tour:
   // - Opens expanded view of each visible thumbnail automatically
@@ -3165,6 +3367,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   useEffect(() => {
     if (pinDisplayMode !== "thumbnails" || screensaverActive || selectedClusterKey) {
       suppressedFanoutKeyRef.current = null;
+      setExpandingIndicator(null);
       setAnimateCycleStep(0);
       setFanoutState(null);
     }
@@ -3172,12 +3375,14 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
   const handleMapMoveOrZoomOut = useCallback(() => {
     suppressedFanoutKeyRef.current = null;
+    setExpandingIndicator(null);
     setAnimateCycleStep(0);
     setFanoutState(null);
   }, []);
 
   const handleDismissFanout = useCallback(() => {
     suppressedFanoutKeyRef.current = fanoutState?.clusterKey ?? null;
+    setExpandingIndicator(null);
     setAnimateCycleStep(0);
     setFanoutState(null);
     // Turning Animate off on manual X/Esc so it doesn't immediately reopen
@@ -3209,6 +3414,17 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       return next;
     });
   }, [pinDisplayMode]);
+
+  const handleToggleExpandOnHover = useCallback(() => {
+    setExpandOnHover((prev) => {
+      const next = !prev;
+      if (!next) {
+        setExpandingIndicator(null);
+        setFanoutState((cur) => (cur?.sourceMode === "hover" ? null : cur));
+      }
+      return next;
+    });
+  }, []);
 
   const handleVisibleSlotCountChange = useCallback((count: number) => {
     animateVisibleSlotsRef.current = count;
@@ -3808,6 +4024,24 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           >
             <Sparkles className={`w-3.5 h-3.5 ${animateThumbnails ? "text-amber-300 animate-pulse" : "text-zinc-400"}`} />
             <span className="hidden xl:inline">Animate</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleExpandOnHover}
+            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors border ${
+              expandOnHover
+                ? "bg-cyan-500/25 border-cyan-400/70 text-cyan-100"
+                : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"
+            }`}
+            title={
+              expandOnHover
+                ? "Hover-to-expand thumbnails enabled (hold 750ms to expand; click to disable)"
+                : "Hover-to-expand thumbnails disabled (click to enable)"
+            }
+          >
+            <Maximize2 className={`w-3.5 h-3.5 ${expandOnHover ? "text-cyan-300" : "text-zinc-400"}`} />
+            <span className="hidden xl:inline">Expand</span>
           </button>
 
           <div className="hidden lg:flex items-center bg-zinc-950 border border-zinc-800 rounded-lg p-0.5 text-[11px] font-medium">
@@ -5155,6 +5389,11 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             />
           )}
 
+          {/* 750ms Hover "Expanding: (Circle)" progress indicator */}
+          {!screensaverActive && expandingIndicator && !selectedClusterKey && (
+            <ExpandingProgressBadge indicator={expandingIndicator} />
+          )}
+
           {/* Upgraded Mouse-Over Thumbnail Preview Card (hidden while fan-out covers the map) */}
           {!screensaverActive && hoverInfo && !selectedClusterKey && !fanoutState && (() => {
             const hDet = activeHoverPoint ? getCachedMediaDetails(activeHoverPoint.video) : null;
@@ -5218,7 +5457,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   {hSize > 0 && (
                     <div className="text-[9.5px] font-mono text-zinc-500">
                       {formatInfoSize(hSize)}
-                      {pinDisplayMode === "thumbnails" ? " · Hover to expand group" : ""}
+                      {pinDisplayMode === "thumbnails" && expandOnHover ? " · Hold 0.75s to expand" : ""}
                     </div>
                   )}
                 </div>
@@ -5548,6 +5787,21 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   title="Auto-tour visible thumbnails in expanded view"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleToggleExpandOnHover}
+                  className={`p-1.5 rounded-lg cursor-pointer ${
+                    expandOnHover ? "bg-cyan-600/80 text-white" : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+                  }`}
+                  title={
+                    expandOnHover
+                      ? "Disable hover-to-expand thumbnails"
+                      : "Enable hover-to-expand thumbnails (hold 750ms)"
+                  }
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
                 </button>
 
                 <button

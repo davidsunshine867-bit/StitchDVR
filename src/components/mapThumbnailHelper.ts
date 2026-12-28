@@ -11,28 +11,108 @@ import {
   thumbnailCache,
 } from "../utils";
 
-const MAX_CONCURRENT_GENERATIONS = 2;
-const MAX_LOADED_IMAGES = 180;
+const MAX_CONCURRENT_NORMAL = 2;
+const MAX_CONCURRENT_HIGH = 4;
+const MAX_CONCURRENT_VIDEOS = 2;
+const MAX_NORMAL_QUEUE = 28;
+const MAX_HIGH_QUEUE = 96;
+const MAX_LOADED_IMAGES = 220;
 const THUMB_W = 224;
 const THUMB_H = 126;
 
+export type MapThumbPriority = "normal" | "high";
+
+interface QueuedThumbJob {
+  id: string;
+  isPhotoJob: boolean;
+  priority: MapThumbPriority;
+  batchTag?: string;
+  run: () => void;
+  cancel: () => void;
+}
+
 let activeCount = 0;
+let activeVideoCount = 0;
 const pendingPromises = new Map<string, Promise<string | null>>();
+const queuedJobsById = new Map<string, QueuedThumbJob>();
 const failedIds = new Set<string>();
-const queue: Array<() => void> = [];
+const highQueue: QueuedThumbJob[] = [];
+const normalQueue: QueuedThumbJob[] = [];
 
 // Bounded LRU cache of decoded HTMLImageElement instances for canvas 2D & 3D drawing
 const imageCache = new Map<string, HTMLImageElement>();
 
+function pickNextRunnableJob(list: QueuedThumbJob[]): QueuedThumbJob | null {
+  if (list.length === 0) return null;
+  // Prefer the first runnable job (photos can always run up to max total; videos capped at MAX_CONCURRENT_VIDEOS)
+  for (let i = 0; i < list.length; i++) {
+    const job = list[i];
+    if (job.isPhotoJob || activeVideoCount < MAX_CONCURRENT_VIDEOS) {
+      list.splice(i, 1);
+      queuedJobsById.delete(job.id);
+      return job;
+    }
+  }
+  return null;
+}
+
 function drainQueue(): void {
-  while (activeCount < MAX_CONCURRENT_GENERATIONS && queue.length > 0) {
-    const job = queue.shift();
-    if (job) job();
+  // Always drain high-priority (expanded view / hover preload) jobs first, with higher concurrency
+  while (activeCount < MAX_CONCURRENT_HIGH && highQueue.length > 0) {
+    const job = pickNextRunnableJob(highQueue);
+    if (!job) break;
+    job.run();
+  }
+  // Then drain normal background map-pin jobs up to MAX_CONCURRENT_NORMAL
+  while (activeCount < MAX_CONCURRENT_NORMAL && normalQueue.length > 0) {
+    const job = pickNextRunnableJob(normalQueue);
+    if (!job) break;
+    job.run();
   }
 }
 
 export function clearMapThumbFailedIds(): void {
   failedIds.clear();
+}
+
+export function cancelHighPriorityBatch(batchTag: string): void {
+  if (!batchTag) return;
+  for (let i = highQueue.length - 1; i >= 0; i--) {
+    const job = highQueue[i];
+    if (job.batchTag === batchTag) {
+      highQueue.splice(i, 1);
+      queuedJobsById.delete(job.id);
+      job.cancel();
+    }
+  }
+}
+
+function promoteQueuedJob(
+  id: string,
+  priority: MapThumbPriority,
+  batchTag?: string,
+  front?: boolean,
+): void {
+  const job = queuedJobsById.get(id);
+  if (!job) return;
+  if (batchTag && priority === "high") {
+    job.batchTag = batchTag;
+  }
+  if (priority === "high") {
+    if (job.priority !== "high") {
+      const nIdx = normalQueue.indexOf(job);
+      if (nIdx >= 0) normalQueue.splice(nIdx, 1);
+      job.priority = "high";
+      if (front) highQueue.unshift(job);
+      else highQueue.push(job);
+    } else if (front) {
+      const hIdx = highQueue.indexOf(job);
+      if (hIdx > 0) {
+        highQueue.splice(hIdx, 1);
+        highQueue.unshift(job);
+      }
+    }
+  }
 }
 
 export function getCachedMapThumbUrl(video: VideoFile | null | undefined): string | null {
@@ -212,12 +292,19 @@ async function generateThumbFromVideo(video: VideoFile): Promise<string | null> 
 
 export function requestMapThumbUrl(
   video: VideoFile | null | undefined,
-  options?: { allowWhileBackgroundPaused?: boolean },
+  options?: {
+    allowWhileBackgroundPaused?: boolean;
+    priority?: MapThumbPriority;
+    batchTag?: string;
+    front?: boolean;
+  },
 ): Promise<string | null> {
   if (!video) return Promise.resolve(null);
   const existing = getCachedMapThumbUrl(video);
   if (existing) return Promise.resolve(existing);
   if (!video.file) return Promise.resolve(null);
+
+  const priority: MapThumbPriority = options?.priority ?? "normal";
   if (failedIds.has(video.id) && !options?.allowWhileBackgroundPaused) {
     return Promise.resolve(null);
   }
@@ -229,42 +316,125 @@ export function requestMapThumbUrl(
   }
 
   const inflight = pendingPromises.get(video.id);
-  if (inflight) return inflight;
+  if (inflight) {
+    if (priority === "high") {
+      promoteQueuedJob(video.id, "high", options?.batchTag, options?.front);
+      drainQueue();
+    }
+    return inflight;
+  }
+
+  const isPhotoJob = isPhoto(video);
 
   const p = new Promise<string | null>((resolve) => {
+    let settled = false;
+    const finish = (res: string | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(res);
+    };
+
     const run = () => {
+      if (settled) return;
       activeCount++;
-      const task = isPhoto(video) ? generateThumbFromPhoto(video) : generateThumbFromVideo(video);
+      if (!isPhotoJob) activeVideoCount++;
+      const task = isPhotoJob ? generateThumbFromPhoto(video) : generateThumbFromVideo(video);
       task
         .then((res) => {
           if (!res) failedIds.add(video.id);
           else failedIds.delete(video.id);
-          resolve(res);
+          finish(res);
         })
         .catch(() => {
           failedIds.add(video.id);
-          resolve(null);
+          finish(null);
         })
         .finally(() => {
           pendingPromises.delete(video.id);
           activeCount = Math.max(0, activeCount - 1);
+          if (!isPhotoJob) activeVideoCount = Math.max(0, activeVideoCount - 1);
           drainQueue();
         });
     };
 
-    if (activeCount < MAX_CONCURRENT_GENERATIONS) {
+    const cancel = () => {
+      pendingPromises.delete(video.id);
+      finish(null);
+    };
+
+    const canRunImmediately =
+      (priority === "high" ? activeCount < MAX_CONCURRENT_HIGH : activeCount < MAX_CONCURRENT_NORMAL) &&
+      (isPhotoJob || activeVideoCount < MAX_CONCURRENT_VIDEOS);
+
+    if (canRunImmediately) {
       run();
     } else {
-      // Cap queue length so fast panning never builds an unbounded backlog
-      if (queue.length >= 28) {
-        queue.shift();
+      const job: QueuedThumbJob = {
+        id: video.id,
+        isPhotoJob,
+        priority,
+        batchTag: options?.batchTag,
+        run,
+        cancel,
+      };
+      if (priority === "high") {
+        // Evict oldest high-priority job cleanly if cap exceeded (never leave promises hanging!)
+        while (highQueue.length >= MAX_HIGH_QUEUE) {
+          const evicted = highQueue.shift();
+          if (evicted) {
+            queuedJobsById.delete(evicted.id);
+            evicted.cancel();
+          }
+        }
+        if (options?.front) highQueue.unshift(job);
+        else highQueue.push(job);
+      } else {
+        // Evict oldest normal job cleanly if cap exceeded (never touch highQueue!)
+        while (normalQueue.length >= MAX_NORMAL_QUEUE) {
+          const evicted = normalQueue.shift();
+          if (evicted) {
+            queuedJobsById.delete(evicted.id);
+            evicted.cancel();
+          }
+        }
+        normalQueue.push(job);
       }
-      queue.push(run);
+      queuedJobsById.set(video.id, job);
+      drainQueue();
     }
   });
 
   pendingPromises.set(video.id, p);
   return p;
+}
+
+/**
+ * Prioritize and warm thumbnails for an expanded thumbnail group (or hover preload).
+ * Promotes already-queued jobs to the front of the high-priority queue and decodes cached URLs immediately.
+ */
+export function prioritizeMapThumbnails(
+  videos: VideoFile[],
+  batchTag: string,
+  maxCount: number = 48,
+): void {
+  if (!videos || videos.length === 0 || maxCount <= 0) return;
+  const limit = Math.min(maxCount, videos.length);
+  for (let i = 0; i < limit; i++) {
+    const v = videos[i];
+    if (!v) continue;
+    const cached = getCachedMapThumbUrl(v);
+    if (cached) {
+      getDecodedMapImage(cached);
+      continue;
+    }
+    if (!v.file) continue;
+    void requestMapThumbUrl(v, {
+      allowWhileBackgroundPaused: true,
+      priority: "high",
+      batchTag,
+    });
+  }
+  drainQueue();
 }
 
 export function getDecodedMapImage(

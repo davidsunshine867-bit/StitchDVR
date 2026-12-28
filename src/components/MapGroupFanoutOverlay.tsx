@@ -16,7 +16,11 @@ import { GpsCoordinates, ReverseGeocodeResult, formatGpsForGoogleMaps } from "..
 import { getCachedMediaDetails, requestMediaFileDetails } from "../mediaDetailsCache";
 import { formatDuration, formatInfoSize } from "../utils";
 import { formatMediaResolution } from "./AdvancedInfoPanel";
-import { getCachedMapThumbUrl, requestMapThumbUrl } from "./mapThumbnailHelper";
+import {
+  getCachedMapThumbUrl,
+  prioritizeMapThumbnails,
+  requestMapThumbUrl,
+} from "./mapThumbnailHelper";
 import type { MapScreenThumbRect } from "./OfflineVectorMapCanvas";
 
 export interface FanoutMediaItem {
@@ -585,7 +589,8 @@ function computeMegaPreviewRect(
 
 const FanoutCardThumb: React.FC<{
   item: FanoutMediaItem;
-}> = React.memo(({ item }) => {
+  batchTag: string;
+}> = React.memo(({ item, batchTag }) => {
   const [thumbUrl, setThumbUrl] = useState<string | null>(() => getCachedMapThumbUrl(item.video));
 
   useEffect(() => {
@@ -597,13 +602,17 @@ const FanoutCardThumb: React.FC<{
     setThumbUrl(null);
     if (!item.video.file) return;
     let alive = true;
-    void requestMapThumbUrl(item.video, { allowWhileBackgroundPaused: true }).then((res) => {
+    void requestMapThumbUrl(item.video, {
+      allowWhileBackgroundPaused: true,
+      priority: "high",
+      batchTag,
+    }).then((res) => {
       if (alive && res) setThumbUrl(res);
     });
     return () => {
       alive = false;
     };
-  }, [item.video]);
+  }, [item.video, batchTag]);
 
   if (thumbUrl) {
     return (
@@ -788,7 +797,23 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
     }
   }, [focusedCard?.item.video.id]);
 
-  // Pre-warm mega-preview image if not cached
+  const batchTag = fanout ? `group:${fanout.clusterKey}` : "";
+
+  // Prioritize all currently visible expanded cards (plus next lookahead items during Animate)
+  useEffect(() => {
+    if (!fanout || cards.length === 0) return;
+    const toWarm = cards.map((c) => c.item.video);
+    if (isAnimating && fanout.items.length > cards.length) {
+      const start = Math.min(fanout.items.length, cards.length + animateCycleStep);
+      const end = Math.min(fanout.items.length, start + 8);
+      for (let i = start; i < end; i++) {
+        toWarm.push(fanout.items[i].video);
+      }
+    }
+    prioritizeMapThumbnails(toWarm, batchTag, toWarm.length);
+  }, [fanout, cards, batchTag, isAnimating, animateCycleStep]);
+
+  // Pre-warm mega-preview image at the very front of the high-priority queue
   const [previewThumbUrl, setPreviewThumbUrl] = useState<string | null>(null);
   useEffect(() => {
     if (!focusedCard) {
@@ -799,14 +824,19 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
     setPreviewThumbUrl(cached);
     if (!cached && focusedCard.item.video.file) {
       let alive = true;
-      void requestMapThumbUrl(focusedCard.item.video, { allowWhileBackgroundPaused: true }).then((res) => {
+      void requestMapThumbUrl(focusedCard.item.video, {
+        allowWhileBackgroundPaused: true,
+        priority: "high",
+        batchTag,
+        front: true,
+      }).then((res) => {
         if (alive && res) setPreviewThumbUrl(res);
       });
       return () => {
         alive = false;
       };
     }
-  }, [focusedCard?.item.video.id]);
+  }, [focusedCard?.item.video.id, batchTag]);
 
   if (!fanout || cards.length === 0) return null;
 
@@ -1017,7 +1047,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
             }}
             title={`${item.video.name}${item.timestampMs > 0 ? " · " + new Date(item.timestampMs).toLocaleDateString() : ""}`}
           >
-            <FanoutCardThumb item={item} />
+            <FanoutCardThumb item={item} batchTag={batchTag} />
             <div
               className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/92 via-black/55 to-transparent flex items-center justify-between gap-2 font-mono text-zinc-100 ${
                 isHuge ? "px-3 py-1.5 text-[12px]" : isLarge ? "px-2 py-1 text-[10px]" : "px-1.5 py-0.5 text-[9px]"
