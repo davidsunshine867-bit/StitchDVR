@@ -10,6 +10,16 @@
   "permissions": [
     "core:default",
     "updater:default",
-    "process:allow-restart"
+    "process:allow-restart",
+    {
+      "identifier": "shell:allow-execute",
+      "allow": [
+        {
+          "name": "binaries/exiftool",
+          "sidecar": true,
+          "args": true
+        }
+      ]
+    }
   ]
 }

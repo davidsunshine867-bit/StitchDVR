@@ -2,9 +2,11 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   Check,
   Copy,
+  Crosshair,
   ExternalLink,
   Film,
   FolderOpen,
+  HardDrive,
   Image as ImageIcon,
   Loader2,
   MapPin,
@@ -36,7 +38,17 @@ import {
   getEffectiveGpsCoords,
   requestMediaFileDetails,
 } from "../mediaDetailsCache";
-import { getAnyCachedGpsCoordsForVideo } from "../gpsIndexStore";
+import { getAnyCachedGpsCoordsForVideo, RERUN_GPS_INFERENCE_EVENT } from "../gpsIndexStore";
+import {
+  MANUAL_GPS_OVERRIDES_UPDATED_EVENT,
+  getManualGpsOverride,
+} from "../gpsManualStore";
+import {
+  getKeepOriginalBackupSetting,
+  writeGpsMetadataBatch,
+} from "../exiftoolService";
+import { isTauriDesktop } from "../platformFs";
+import { showAppToast } from "../toastUtils";
 import {
   formatInfoDuration,
   formatInfoSize,
@@ -239,6 +251,8 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
   const [detailsTick, setDetailsTick] = useState(0);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [albumMenuOpen, setAlbumMenuOpen] = useState(false);
+  const [writingExif, setWritingExif] = useState(false);
+  const isDesktop = isTauriDesktop();
 
   const isPhotoItem = useMemo(
     () => (video ? isPhoto((video.file as unknown as File) || video.name) : false),
@@ -260,8 +274,17 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
         setDetailsTick((n) => n + 1);
       }
     };
+    const onOverrideOrRerun = () => {
+      setDetailsTick((n) => n + 1);
+    };
     window.addEventListener(MEDIA_DETAILS_UPDATED_EVENT, onUpdated);
-    return () => window.removeEventListener(MEDIA_DETAILS_UPDATED_EVENT, onUpdated);
+    window.addEventListener(MANUAL_GPS_OVERRIDES_UPDATED_EVENT, onOverrideOrRerun);
+    window.addEventListener(RERUN_GPS_INFERENCE_EVENT, onOverrideOrRerun);
+    return () => {
+      window.removeEventListener(MEDIA_DETAILS_UPDATED_EVENT, onUpdated);
+      window.removeEventListener(MANUAL_GPS_OVERRIDES_UPDATED_EVENT, onOverrideOrRerun);
+      window.removeEventListener(RERUN_GPS_INFERENCE_EVENT, onOverrideOrRerun);
+    };
   }, [video?.id]);
 
   // ESC to close in modal mode
@@ -287,11 +310,17 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
     [calcGpsSettings],
   );
 
+  const manualOverride = useMemo(
+    () => (video ? getManualGpsOverride(video) : null),
+    [video, detailsTick],
+  );
+
   const realGpsInfo = useMemo(() => {
     if (!video) {
       return { coords: null as GpsCoordinates | null, geo: null as ReverseGeocodeResult | null, coordStr: null as string | null, mapsUrl: null as string | null, label: "" };
     }
     const coords =
+      (manualOverride ? { lat: manualOverride.lat, lng: manualOverride.lng } : null) ||
       realGpsOverride ||
       getEffectiveGpsCoords(video, details) ||
       getAnyCachedGpsCoordsForVideo(video)?.coords ||
@@ -302,7 +331,8 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
     const geo = reverseGeocodeCoords(coords);
     const coordStr = formatGpsForGoogleMaps(coords);
     const label =
-      locationLabelOverride?.trim() ||
+      manualOverride?.locationName?.trim() ||
+      (!manualOverride ? locationLabelOverride?.trim() : "") ||
       (geo.isOcean ? geo.label : video.locationName?.trim() || geo.label) ||
       coordStr ||
       "";
@@ -313,7 +343,47 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
       mapsUrl: getGoogleMapsSearchUrl(coords),
       label,
     };
-  }, [video, realGpsOverride, details, locationLabelOverride]);
+  }, [video, manualOverride, realGpsOverride, details, locationLabelOverride]);
+
+  const handleOpenGpsPicker = (coords: GpsCoordinates | null) => {
+    if (!video) return;
+    requestOpenLocationOnMap(video.id, coords, { pickGps: true, video });
+    if (mode === "modal") onClose();
+  };
+
+  const handleWriteGpsTags = async (coords: GpsCoordinates) => {
+    if (!video || writingExif) return;
+    setWritingExif(true);
+    try {
+      const res = await writeGpsMetadataBatch(
+        [
+          {
+            video,
+            lat: coords.lat,
+            lng: coords.lng,
+            alt: manualOverride?.alt ?? video.altitude ?? null,
+          },
+        ],
+        getKeepOriginalBackupSetting(),
+      );
+      const first = res.results[0];
+      showAppToast({
+        variant:
+          res.verifiedCount > 0 ? "success" : res.skipped > 0 ? "info" : "error",
+        title: "ExifTool GPS Write-Back",
+        message: first?.message || res.message,
+      });
+      setDetailsTick((n) => n + 1);
+    } catch (err: any) {
+      showAppToast({
+        variant: "error",
+        title: "ExifTool Write Error",
+        message: err?.message || String(err),
+      });
+    } finally {
+      setWritingExif(false);
+    }
+  };
 
   const resolutionInfo = useMemo(() => {
     const w = details?.width ?? fallbackDimensions?.width ?? null;
@@ -668,6 +738,23 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
 
               {realGpsInfo.coords ? (
                 <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {manualOverride ? (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-950/75 border border-sky-600/60 text-sky-200 text-[9.5px] font-mono font-semibold">
+                        MANUAL PIN · 1.0
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-950/70 border border-emerald-700/50 text-emerald-300 text-[9.5px] font-mono font-semibold">
+                        EMBEDDED EXIF
+                      </span>
+                    )}
+                    {manualOverride?.exifVerifiedAt && (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-700/50 text-emerald-200 text-[9.5px] font-mono">
+                        <Check className="w-2.5 h-2.5" />
+                        File Tagged
+                      </span>
+                    )}
+                  </div>
                   <div
                     className={`flex items-start gap-1.5 text-[12px] font-medium ${
                       realGpsInfo.geo?.isOcean ? "text-cyan-300" : "text-emerald-300"
@@ -682,6 +769,13 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
                   </div>
                   <div className="text-[11px] font-mono text-zinc-400 tabular-nums">
                     {realGpsInfo.coordStr}
+                    {(manualOverride?.alt ?? video.altitude) !== null &&
+                      (manualOverride?.alt ?? video.altitude) !== undefined && (
+                        <span className="text-zinc-500">
+                          {" "}
+                          · Alt {Math.round((manualOverride?.alt ?? video.altitude ?? 0) * 10) / 10}m
+                        </span>
+                      )}
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 pt-1">
                     <button
@@ -712,6 +806,31 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
                       <MapPin className="w-3 h-3" />
                       <span>Open Map</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenGpsPicker(realGpsInfo.coords)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-sky-950/70 hover:bg-sky-900/80 border border-sky-700/60 text-sky-200 text-[10.5px] font-mono cursor-pointer transition-colors"
+                      title="Open Map View in Pick / Move GPS Pin mode"
+                    >
+                      <Crosshair className="w-3 h-3" />
+                      <span>Move Pin</span>
+                    </button>
+                    {isDesktop && (
+                      <button
+                        type="button"
+                        disabled={writingExif}
+                        onClick={() => void handleWriteGpsTags(realGpsInfo.coords!)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-indigo-950/70 hover:bg-indigo-900/80 border border-indigo-700/60 text-indigo-200 text-[10.5px] font-mono cursor-pointer transition-colors disabled:opacity-50"
+                        title="Write GPS tags directly into file metadata via ExifTool sidecar"
+                      >
+                        {writingExif ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <HardDrive className="w-3 h-3" />
+                        )}
+                        <span>{writingExif ? "Writing..." : "Write Tags"}</span>
+                      </button>
+                    )}
                     {realGpsInfo.mapsUrl && (
                       <a
                         href={realGpsInfo.mapsUrl}
@@ -783,6 +902,31 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
                       <MapPin className="w-3 h-3" />
                       <span>Open Map</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenGpsPicker(calculatedGpsOverride.coords)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-sky-950/70 hover:bg-sky-900/80 border border-sky-700/60 text-sky-200 text-[10.5px] font-mono cursor-pointer transition-colors"
+                      title="Pin / override GPS location on Map"
+                    >
+                      <Crosshair className="w-3 h-3" />
+                      <span>Pick / Move Pin</span>
+                    </button>
+                    {isDesktop && (
+                      <button
+                        type="button"
+                        disabled={writingExif}
+                        onClick={() => void handleWriteGpsTags(calculatedGpsOverride.coords)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-indigo-950/70 hover:bg-indigo-900/80 border border-indigo-700/60 text-indigo-200 text-[10.5px] font-mono cursor-pointer transition-colors disabled:opacity-50"
+                        title="Write Calculated GPS tags into file metadata via ExifTool sidecar"
+                      >
+                        {writingExif ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <HardDrive className="w-3 h-3" />
+                        )}
+                        <span>{writingExif ? "Writing..." : "Write Tags"}</span>
+                      </button>
+                    )}
                     {(() => {
                       const u = getGoogleMapsSearchUrl(calculatedGpsOverride.coords);
                       return u ? (
@@ -809,30 +953,41 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
                         ? "Calculated GPS lookup failed."
                         : "No embedded GPS yet."}
                   </div>
-                  {effectiveCalcSettings.enabled && onForceCalculateGps && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {effectiveCalcSettings.enabled && onForceCalculateGps && (
+                      <button
+                        type="button"
+                        onClick={onForceCalculateGps}
+                        disabled={calcGpsCalculating}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-mono font-semibold cursor-pointer transition-colors disabled:opacity-60 ${
+                          calcGpsFailed
+                            ? "bg-rose-950/60 hover:bg-rose-900/70 border-rose-700/70 text-rose-200"
+                            : "bg-amber-950/60 hover:bg-amber-900/75 border-amber-600/60 text-amber-200"
+                        }`}
+                      >
+                        {calcGpsCalculating ? (
+                          <>
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                            <span>Calculating...</span>
+                          </>
+                        ) : (
+                          <>
+                            <MapPin className="w-3 h-3" />
+                            <span>{calcGpsFailed ? "Retry Calculate" : "Calculate GPS"}</span>
+                          </>
+                        )}
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={onForceCalculateGps}
-                      disabled={calcGpsCalculating}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-mono font-semibold cursor-pointer transition-colors disabled:opacity-60 ${
-                        calcGpsFailed
-                          ? "bg-rose-950/60 hover:bg-rose-900/70 border-rose-700/70 text-rose-200"
-                          : "bg-amber-950/60 hover:bg-amber-900/75 border-amber-600/60 text-amber-200"
-                      }`}
+                      onClick={() => handleOpenGpsPicker(null)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-sky-950/70 hover:bg-sky-900/80 border border-sky-700/60 text-sky-200 text-[11px] font-mono font-semibold cursor-pointer transition-colors"
+                      title="Pick GPS location on StitchDVR's Map view"
                     >
-                      {calcGpsCalculating ? (
-                        <>
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                          <span>Calculating...</span>
-                        </>
-                      ) : (
-                        <>
-                          <MapPin className="w-3 h-3" />
-                          <span>{calcGpsFailed ? "Retry Calculate" : "Calculate GPS"}</span>
-                        </>
-                      )}
+                      <Crosshair className="w-3 h-3" />
+                      <span>Pick Pin on Map</span>
                     </button>
-                  )}
+                  </div>
                 </div>
               )}
 

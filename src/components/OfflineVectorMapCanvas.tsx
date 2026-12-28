@@ -135,6 +135,8 @@ interface OfflineVectorMapCanvasProps {
   onActivePulseScreenPos?: (pos: { x: number; y: number } | null) => void;
   onMapMoveOrZoomOut?: (reason: "pan" | "zoom-out") => void;
   visibleThumbsGetterRef?: React.MutableRefObject<(() => VisibleMapThumbSnapshot | null) | null>;
+  locationPicker?: { active: boolean; coords: GpsCoordinates | null; label?: string } | null;
+  onPickLocation?: (coords: GpsCoordinates) => void;
 }
 
 interface ThemePalette {
@@ -561,11 +563,17 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   onActivePulseScreenPos,
   onMapMoveOrZoomOut,
   visibleThumbsGetterRef,
+  locationPicker = null,
+  onPickLocation,
 }) => {
   const onHoverClusterRef = useRef(onHoverClusterChange);
   onHoverClusterRef.current = onHoverClusterChange;
   const onMapMoveOrZoomOutRef = useRef(onMapMoveOrZoomOut);
   onMapMoveOrZoomOutRef.current = onMapMoveOrZoomOut;
+  const locationPickerRef = useRef(locationPicker);
+  locationPickerRef.current = locationPicker;
+  const onPickLocationRef = useRef(onPickLocation);
+  onPickLocationRef.current = onPickLocation;
   const getThumbUrlRef = useRef(getClusterThumbUrl);
   getThumbUrlRef.current = getClusterThumbUrl;
   const arcFromRef = useRef(arcFrom);
@@ -725,6 +733,10 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     moved: boolean;
   }>({ active: false, pointerId: -1, startX: 0, startY: 0, moved: false });
   const hoveredVertexRef = useRef<number>(-1);
+  const pickerDragRef = useRef<{
+    active: boolean;
+    pointerId: number;
+  }>({ active: false, pointerId: -1 });
   const polygonRef = useRef<GpsCoordinates[]>(polygon);
   polygonRef.current = polygon;
   const isPolygonClosedRef = useRef<boolean>(isPolygonClosed);
@@ -1847,6 +1859,77 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       ctx.restore();
     }
 
+    // Draw Location Picker target crosshair & draggable pin overlay
+    const lp = locationPickerRef.current;
+    if (lp?.active && lp.coords) {
+      const tp = projectPoint(lp.coords.lng, lp.coords.lat, cam, w, h);
+      ctx.save();
+      // Pulsing radial aura
+      ctx.beginPath();
+      ctx.arc(tp.x, tp.y, 24, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(59, 130, 246, 0.18)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(96, 165, 250, 0.85)";
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Precision crosshair lines
+      ctx.beginPath();
+      ctx.moveTo(tp.x - 16, tp.y);
+      ctx.lineTo(tp.x - 6, tp.y);
+      ctx.moveTo(tp.x + 6, tp.y);
+      ctx.lineTo(tp.x + 16, tp.y);
+      ctx.moveTo(tp.x, tp.y - 16);
+      ctx.lineTo(tp.x, tp.y - 6);
+      ctx.moveTo(tp.x, tp.y + 6);
+      ctx.lineTo(tp.x, tp.y + 16);
+      ctx.strokeStyle = "#93c5fd";
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      // Pin head above exact coordinate point
+      ctx.shadowColor = "rgba(37, 99, 235, 0.85)";
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.arc(tp.x, tp.y, 7.5, 0, Math.PI * 2);
+      ctx.fillStyle = "#2563eb";
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = "#ffffff";
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(tp.x, tp.y, 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = "#ffffff";
+      ctx.fill();
+
+      // Coordinate pill label
+      const badgeTxt = lp.label?.trim()
+        ? `PIN · ${lp.label.trim()}`
+        : `PIN · ${lp.coords.lat.toFixed(4)}, ${lp.coords.lng.toFixed(4)}`;
+      ctx.font = "600 10.5px ui-monospace, SFMono-Regular, monospace";
+      const tw = ctx.measureText(badgeTxt).width;
+      const bw = Math.min(240, tw + 14);
+      const bh = 20;
+      const bx = Math.max(8, Math.min(w - bw - 8, tp.x - bw / 2));
+      const by = Math.max(8, tp.y - 38);
+      ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+      ctx.beginPath();
+      ctx.roundRect(bx, by, bw, bh, 6);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(96, 165, 250, 0.85)";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.fillStyle = "#e0f2fe";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(badgeTxt, bx + bw / 2, by + bh / 2 + 0.5, bw - 10);
+      ctx.restore();
+    }
+
     // Only update React popup anchor when selected key actually exists
     if (selectedClusterKey && foundSelectedPos) {
       setSelectedScreenPos((prev) => {
@@ -1866,7 +1949,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     } else {
       setSelectedScreenPos((prev) => (prev === null ? prev : null));
     }
-  }, [bundle, size.width, size.height, palette, theme, layerOptions, clusters, selectedClusterKey, projectPoint, polygon, isPolygonClosed, pinDisplayMode, animateThumbnails, thumbTick, arcFrom, arcTo, activePulseCoords]);
+  }, [bundle, size.width, size.height, palette, theme, layerOptions, clusters, selectedClusterKey, projectPoint, polygon, isPolygonClosed, pinDisplayMode, animateThumbnails, thumbTick, arcFrom, arcTo, activePulseCoords, locationPicker]);
 
   // Queued frames must call the latest draw: a frame queued before a resize would otherwise
   // paint at the old size and stay stretched until the next interaction.
@@ -2282,6 +2365,28 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         }
       }
 
+      // Location Picker pin drag initiation (within 22px of active target pin)
+      if (
+        locationPickerRef.current?.active &&
+        locationPickerRef.current.coords &&
+        interactionModeRef.current === "pan" &&
+        !e.shiftKey
+      ) {
+        const tp = projectPoint(
+          locationPickerRef.current.coords.lng,
+          locationPickerRef.current.coords.lat,
+          camRef.current,
+          size.width,
+          size.height,
+        );
+        if (Math.hypot(px - tp.x, py - tp.y) <= 22) {
+          e.preventDefault();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          pickerDragRef.current = { active: true, pointerId: e.pointerId };
+          return;
+        }
+      }
+
       // Box Zoom mode (or Shift+Drag in pan mode)
       if (
         interactionModeRef.current === "box-zoom" ||
@@ -2365,6 +2470,13 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       const mx = camRef.current.mx + (px - size.width / 2) / worldPx;
       const my = Math.max(0, Math.min(1, camRef.current.my + (py - size.height / 2) / worldPx));
       setCursorCoords({ lat: mercYToLat(my), lng: wrapLng(mercXToLng(mx)) });
+
+      if (pickerDragRef.current.active && pickerDragRef.current.pointerId === e.pointerId) {
+        const nextCoords = screenToCoords(px, py);
+        onPickLocationRef.current?.(nextCoords);
+        scheduleDraw();
+        return;
+      }
 
       if (vertexDragRef.current.active && vertexDragRef.current.pointerId === e.pointerId && onPolygonChange) {
         const nextCoords = screenToCoords(px, py);
@@ -2481,6 +2593,16 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
 
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (pickerDragRef.current.active && pickerDragRef.current.pointerId === e.pointerId) {
+        pickerDragRef.current.active = false;
+        pickerDragRef.current.pointerId = -1;
+        const rect = e.currentTarget.getBoundingClientRect();
+        const nextCoords = screenToCoords(e.clientX - rect.left, e.clientY - rect.top);
+        onPickLocationRef.current?.(nextCoords);
+        scheduleDraw();
+        return;
+      }
+
       if (vertexDragRef.current.active && vertexDragRef.current.pointerId === e.pointerId) {
         vertexDragRef.current.active = false;
         vertexDragRef.current.pointerId = -1;
@@ -2535,6 +2657,14 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       const rect = e.currentTarget.getBoundingClientRect();
       const px = e.clientX - rect.left;
       const py = e.clientY - rect.top;
+
+      if (locationPickerRef.current?.active && onPickLocationRef.current) {
+        const picked = screenToCoords(px, py);
+        onPickLocationRef.current(picked);
+        scheduleDraw();
+        return;
+      }
+
       const hit = findHitCluster(px, py);
       if (!hit) {
         onSelectCluster(null);
@@ -2617,7 +2747,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         }}
         onDoubleClick={handleDoubleClick}
         className={`w-full h-full block ${
-          interactionMode === "box-zoom" || interactionMode === "polygon"
+          locationPicker?.active || interactionMode === "box-zoom" || interactionMode === "polygon"
             ? "cursor-crosshair"
             : hoveredCluster
               ? "cursor-pointer"

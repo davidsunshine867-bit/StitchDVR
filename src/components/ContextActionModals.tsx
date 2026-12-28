@@ -4,6 +4,7 @@ import {
   Bookmark,
   Check,
   Copy,
+  Crosshair,
   Database,
   ExternalLink,
   FileVideo,
@@ -710,6 +711,27 @@ const MediaInfoModal: React.FC<{
               <MapPin className="w-3 h-3" />
               <span>Open Map</span>
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                requestOpenLocationOnMap(v?.id || null, validGpsCoords, {
+                  pickGps: true,
+                  video: v || {
+                    id: target.path || target.name,
+                    name: target.name,
+                    absolutePath: target.path,
+                    startTime: 0,
+                    lastModified: 0,
+                    gps: validGpsCoords,
+                  },
+                });
+                onClose();
+              }}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-sky-950/70 hover:bg-sky-900/80 border border-sky-700/60 text-sky-200 text-[11px] font-mono cursor-pointer"
+            >
+              <Crosshair className="w-3 h-3" />
+              <span>Move Pin</span>
+            </button>
             {googleMapsUrl && (
               <a
                 href={googleMapsUrl}
@@ -722,6 +744,35 @@ const MediaInfoModal: React.FC<{
                 <span>Google Maps</span>
               </a>
             )}
+          </div>
+        )}
+        {!validGpsCoords && (
+          <div className="flex justify-end pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                requestOpenLocationOnMap(
+                  v?.id || null,
+                  calculatedGps?.coords || null,
+                  {
+                    pickGps: true,
+                    video: v || {
+                      id: target.path || target.name,
+                      name: target.name,
+                      absolutePath: target.path,
+                      startTime: 0,
+                      lastModified: 0,
+                      gps: null,
+                    },
+                  },
+                );
+                onClose();
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-sky-950/70 hover:bg-sky-900/80 border border-sky-700/60 text-sky-200 text-[11px] font-mono cursor-pointer"
+            >
+              <Crosshair className="w-3 h-3" />
+              <span>Pick / Move GPS Pin on Map</span>
+            </button>
           </div>
         )}
         {!validGpsCoords && calculatedGps && (

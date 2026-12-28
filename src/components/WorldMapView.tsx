@@ -82,6 +82,7 @@ import {
 import {
   ALBUM_GPS_PROGRESS_EVENT,
   AlbumGpsSeedInput,
+  RERUN_GPS_INFERENCE_EVENT,
   ensureAlbumGpsItemsLoaded,
   getActiveGpsScanAlbumId,
   getAlbumGpsRecord,
@@ -90,6 +91,10 @@ import {
   getGpsFileKey,
   startBackgroundGpsScanner,
 } from "../gpsIndexStore";
+import {
+  MANUAL_GPS_OVERRIDES_UPDATED_EVENT,
+  getManualGpsOverride,
+} from "../gpsManualStore";
 import { loadAlbumMediaCache, rehydrateCachedVideos } from "../albumMediaCache";
 import { Virtuoso, VirtuosoHandle, type StateSnapshot } from "react-virtuoso";
 import type { GlobeOrbitSnapshot } from "./WorldGlobe3DCanvas";
@@ -131,6 +136,7 @@ import SearchHelpModal from "./SearchHelpModal";
 import { AgeSearchModal } from "./AgeSearchModal";
 import { MapMediaPopupModal } from "./MapMediaPopupModal";
 import { AdvancedInfoPanel, formatMediaResolution } from "./AdvancedInfoPanel";
+import { MapLocationPickerPanel } from "./MapLocationPickerPanel";
 import {
   FanoutMediaItem,
   MapFanoutState,
@@ -1023,6 +1029,12 @@ interface WorldMapViewProps {
   focusedCoords?: GpsCoordinates | null;
   focusedZoom?: number | null;
   focusRequestId?: number;
+  pickGpsRequest?: {
+    seq: number;
+    video?: VideoFile | null;
+    videoId?: string | null;
+    coords?: GpsCoordinates | null;
+  } | null;
   focusedMapFilter?: FocusedMapFilterRequest | null;
   onOpenInPlayer: (video: VideoFile) => void;
   onOpenInAlbum?: (album: Album, video: VideoFile, startOffsetSec?: number) => void;
@@ -1469,6 +1481,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   focusedCoords,
   focusedZoom,
   focusRequestId = 0,
+  pickGpsRequest = null,
   focusedMapFilter = null,
   onOpenInPlayer,
   onOpenInAlbum,
@@ -1482,6 +1495,14 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const [detailsTick, setDetailsTick] = useState(0);
   const [gpsTick, setGpsTick] = useState(0);
   const [citiesVersion, setCitiesVersion] = useState(0);
+  const [locationPickerSession, setLocationPickerSession] = useState<{
+    targets: VideoFile[];
+    clusterTargets: VideoFile[];
+    applyToCluster: boolean;
+    coords: GpsCoordinates;
+    altInput: string;
+  } | null>(null);
+  const lastHandledPickSeqRef = useRef<number>(0);
 
   // Embedded Map Player state + Config Sync state
   const [mapPlayerSession, setMapPlayerSession] = useState<MapPlayerSessionState | null>(null);
@@ -1698,7 +1719,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const fsMouseTrackerRef = useRef<FullscreenMouseBufferTracker>(
     new FullscreenMouseBufferTracker(),
   );
-  const { openModalForTarget } = useContextMenu();
+  const { openModalForTarget, openContextMenu } = useContextMenu();
 
   useEffect(() => {
     const syncFsMouse = () => {
@@ -2022,15 +2043,24 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       setRescanTick((t) => t + 1);
     };
 
+    const onManualOverridesOrRerun = () => {
+      mapSessionDataCache.rescanRev += 1;
+      setManualBuildSeq((s) => s + 1);
+    };
+
     window.addEventListener(MEDIA_DETAILS_UPDATED_EVENT, onDetails);
     window.addEventListener(ALBUM_GPS_PROGRESS_EVENT, onGps);
     window.addEventListener(MAP_ALBUM_FILES_ADDED_EVENT, onRescanFilesAdded);
+    window.addEventListener(MANUAL_GPS_OVERRIDES_UPDATED_EVENT, onManualOverridesOrRerun);
+    window.addEventListener(RERUN_GPS_INFERENCE_EVENT, onManualOverridesOrRerun);
     return () => {
       if (detailsTimer !== null) window.clearTimeout(detailsTimer);
       if (gpsTimer !== null) window.clearTimeout(gpsTimer);
       window.removeEventListener(MEDIA_DETAILS_UPDATED_EVENT, onDetails);
       window.removeEventListener(ALBUM_GPS_PROGRESS_EVENT, onGps);
       window.removeEventListener(MAP_ALBUM_FILES_ADDED_EVENT, onRescanFilesAdded);
+      window.removeEventListener(MANUAL_GPS_OVERRIDES_UPDATED_EVENT, onManualOverridesOrRerun);
+      window.removeEventListener(RERUN_GPS_INFERENCE_EVENT, onManualOverridesOrRerun);
     };
   }, []);
 
@@ -2146,7 +2176,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     const albumIdsSig = localAlbums.map((a) => a.id).sort().join("|");
     const activeVideos = videosRef.current;
     const noAlbumSig = localAlbums.length === 0 ? `NOALB:${activeVideos.length}` : "";
-    const buildSig = `${albumIdsSig}::${noAlbumSig}`;
+    const calcSig = `${calculatedGpsSettings.enabled ? 1 : 0}:${calculatedGpsSettings.normalSymmetricMinutes ?? 60}:${calculatedGpsSettings.postArrivalBackHours ?? 2}:${calculatedGpsSettings.postArrivalForwardHours ?? 8}:${calculatedGpsSettings.preDepartureBackHours ?? 8}:${calculatedGpsSettings.preDepartureForwardHours ?? 2}:${calculatedGpsSettings.maxSpeedKmh ?? 900}:${calculatedGpsSettings.interpolateOnlyWhenClose ? 1 : 0}:${calculatedGpsSettings.closeMaxDistanceKm ?? 15}:${calculatedGpsSettings.maxFolderSteps}`;
+    const buildSig = `${albumIdsSig}::${noAlbumSig}::CALC:${calcSig}`;
     const hasRescanNewFiles =
       mapSessionDataCache.rescanRev !== mapSessionDataCache.lastHandledRescanRev;
     const isManualRetry = manualBuildSeq !== mapSessionDataCache.lastManualBuildSeq;
@@ -2478,11 +2509,13 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
           if (coords) {
             realMap.set(v.id, coords);
+            const manualOv = getManualGpsOverride(v);
             const geo = reverseGeocodeCoords(coords);
             const locationLabel =
-              (geo.isOcean ? geo.label : v.locationName?.trim() || storedLoc || geo.label) ||
-              formatGpsForGoogleMaps(coords) ||
-              "";
+              (manualOv?.locationName?.trim() ||
+                (geo.isOcean ? geo.label : v.locationName?.trim() || storedLoc || geo.label) ||
+                formatGpsForGoogleMaps(coords) ||
+                "");
             const albumIdsArr =
               typeof item.albumIds === "string"
                 ? item.albumIds
@@ -3903,6 +3936,75 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     }
   }, [focusRequestId, focusedVideoId, focusedCoords, focusedZoom, allPoints, pointIndexById, isMapBuilding, flyTo]);
 
+  const startLocationPicker = useCallback(
+    (
+      targets: VideoFile[],
+      initialCoords?: GpsCoordinates | null,
+      clusterTargets: VideoFile[] = [],
+      flyZoom?: number,
+    ) => {
+      if (!targets || targets.length === 0) return;
+      const primary = targets[0];
+      const manualOv = getManualGpsOverride(primary);
+      const det = getCachedMediaDetails(primary);
+      const matchedPt =
+        pointIndexById.get(primary.id) !== undefined
+          ? allPoints[pointIndexById.get(primary.id)!]
+          : null;
+      const fallbackCenter = currentBounds
+        ? {
+            lat: (currentBounds.minLat + currentBounds.maxLat) / 2,
+            lng: (currentBounds.minLng + currentBounds.maxLng) / 2,
+          }
+        : savedMapSession.camera
+          ? { lat: savedMapSession.camera.lat, lng: savedMapSession.camera.lng }
+          : { lat: 35.6762, lng: 139.6503 };
+      const startCoords: GpsCoordinates =
+        (manualOv ? { lat: manualOv.lat, lng: manualOv.lng } : null) ||
+        initialCoords ||
+        getEffectiveGpsCoords(primary, det) ||
+        matchedPt?.coords ||
+        fallbackCenter;
+      const altVal = manualOv?.alt ?? primary.altitude ?? null;
+      setSelectedClusterKey(null);
+      setMapPlayerSession(null);
+      setLocationPickerSession({
+        targets,
+        clusterTargets,
+        applyToCluster: clusterTargets.length > 1 && targets.length > 1,
+        coords: startCoords,
+        altInput:
+          altVal !== null && altVal !== undefined && Number.isFinite(altVal)
+            ? String(Math.round(altVal * 10) / 10)
+            : "",
+      });
+      if (initialCoords || manualOv || matchedPt?.coords) {
+        flyTo(startCoords, flyZoom ?? 12);
+      }
+    },
+    [allPoints, pointIndexById, currentBounds, flyTo],
+  );
+
+  // Trigger Map-Integrated Location Picker automatically when opened via Inspector or Context Menu
+  useEffect(() => {
+    if (!pickGpsRequest || !pickGpsRequest.seq || pickGpsRequest.seq === lastHandledPickSeqRef.current) {
+      return;
+    }
+    lastHandledPickSeqRef.current = pickGpsRequest.seq;
+    const vidId = pickGpsRequest.videoId || pickGpsRequest.video?.id || null;
+    let targetVideo = pickGpsRequest.video || null;
+    if (!targetVideo && vidId) {
+      const idx = pointIndexById.get(vidId);
+      targetVideo =
+        (idx !== undefined ? allPoints[idx]?.video : null) ||
+        videosRef.current.find((v) => v.id === vidId) ||
+        null;
+    }
+    if (targetVideo) {
+      startLocationPicker([targetVideo], pickGpsRequest.coords || null, [], 12);
+    }
+  }, [pickGpsRequest, allPoints, pointIndexById, startLocationPicker]);
+
   // Auto-fit once points appear if no saved camera or specific focus request is active
   useEffect(() => {
     if (
@@ -4190,6 +4292,38 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       });
     },
     [mapPlayerHostProps, mapPlayerSession, handleOpenPopup, buildMapFilterSnapshotForPoints],
+  );
+
+  const handleOpenPointContextMenu = useCallback(
+    (e: React.MouseEvent, pt: PlottedMediaPoint) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const matching = resolveMatchingAlbums(pt);
+      const albId = matching[0]?.id;
+      const rawPath =
+        pt.video.absolutePath ||
+        (pt.video.file as any)?.__tauriPath ||
+        (pt.video.file as any)?.absolutePath ||
+        pt.video.relativePath ||
+        pt.video.name;
+      openContextMenu(e, {
+        type: "file",
+        path: rawPath,
+        name: pt.video.name,
+        mediaType: pt.isPhotoItem ? "photo" : "video",
+        video: pt.video,
+        albumId: albId,
+        sourceView: "WorldMapView",
+        onPlayPrimary: () =>
+          launchMapPlayerStitch({
+            points: listPoints,
+            focusPoint: pt,
+            offsetSec: 0,
+            title: `Map Player (${listPoints.length.toLocaleString()} items)`,
+          }),
+      });
+    },
+    [openContextMenu, resolveMatchingAlbums, launchMapPlayerStitch, listPoints],
   );
 
   const handleAutoDetachMapPlayerConfig = useCallback(() => {
@@ -4779,6 +4913,44 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             <span>Fit All</span>
           </button>
 
+          <button
+            type="button"
+            onClick={() => {
+              if (locationPickerSession) {
+                setLocationPickerSession(null);
+                return;
+              }
+              const target =
+                selectedPoint?.video ||
+                visibleListPoints[0]?.video ||
+                filteredPoints[0]?.video ||
+                videosRef.current[0] ||
+                null;
+              if (target) {
+                startLocationPicker(
+                  [target],
+                  selectedPoint?.coords || visibleListPoints[0]?.coords || null,
+                  selectedCluster?.items.map((it) => it.video) || [],
+                );
+              } else {
+                showAppToast({
+                  variant: "info",
+                  title: "Pick / Move GPS Pin",
+                  message: "Select or right-click any media item first to adjust its GPS pin.",
+                });
+              }
+            }}
+            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium cursor-pointer transition-colors border ${
+              locationPickerSession
+                ? "bg-sky-600/35 border-sky-400/80 text-sky-100"
+                : "bg-zinc-800 hover:bg-zinc-700 border-transparent text-zinc-200"
+            }`}
+            title="Pick / Move GPS Pin directly on this Map view"
+          >
+            <Crosshair className="w-3.5 h-3.5 text-sky-400" />
+            <span className="hidden sm:inline">Pick Pin</span>
+          </button>
+
           {onOpenCalculatedGpsSettings && (
             <button
               type="button"
@@ -5281,6 +5453,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                             <div
                               key={pt.video.id}
                               onClick={() => handleSelectPoint(pt)}
+                              onContextMenu={(e) => handleOpenPointContextMenu(e, pt)}
                               className={`rounded-lg border overflow-hidden cursor-pointer transition-colors flex flex-col ${
                                 isSelected
                                   ? pt.isCalculated
@@ -5374,6 +5547,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                         <div className="px-2 py-0.75">
                           <div
                             onClick={() => handleSelectPoint(pt)}
+                            onContextMenu={(e) => handleOpenPointContextMenu(e, pt)}
                             className={`w-full px-2 py-1 rounded-lg border transition-colors cursor-pointer flex items-center gap-2 text-[11px] min-w-0 ${
                               isSelected
                                 ? pt.isCalculated
@@ -5440,6 +5614,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                       <div className="px-2 py-0.75">
                         <div
                           onClick={() => handleSelectPoint(pt)}
+                          onContextMenu={(e) => handleOpenPointContextMenu(e, pt)}
                           className={`w-full text-left p-2 rounded-xl border transition-colors cursor-pointer ${
                             isSelected
                               ? pt.isCalculated
@@ -5730,6 +5905,20 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                           <Info className="w-3 h-3 text-cyan-400" />
                           <span>Info</span>
                         </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            startLocationPicker(
+                              [selectedPoint.video],
+                              selectedPoint.coords,
+                              selectedCluster.items.map((it) => it.video),
+                            )
+                          }
+                          className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md bg-sky-950/80 hover:bg-sky-900 border border-sky-600/60 text-sky-200 text-[11px] font-medium cursor-pointer"
+                          title="Move or override GPS pin location on the Map"
+                        >
+                          <Crosshair className="w-3 h-3" />
+                        </button>
                       </div>
                     </div>
                   );
@@ -5773,6 +5962,22 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               pulseScreenPosRef.current = pos;
             }}
             onMapMoveOrZoomOut={handleMapMoveOrZoomOut}
+            locationPicker={
+              locationPickerSession
+                ? {
+                    active: true,
+                    coords: locationPickerSession.coords,
+                    label:
+                      locationPickerSession.applyToCluster &&
+                      locationPickerSession.clusterTargets.length > 1
+                        ? `${locationPickerSession.clusterTargets.length} items`
+                        : locationPickerSession.targets[0]?.name,
+                  }
+                : null
+            }
+            onPickLocation={(coords) => {
+              setLocationPickerSession((prev) => (prev ? { ...prev, coords } : prev));
+            }}
             renderSelectedPopup={({ x, y, width, height }) => {
               if (!selectedCluster || !selectedPoint) return null;
               const cardW = 324;
@@ -5997,6 +6202,21 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                         <Copy className="w-3 h-3" />
                       )}
                     </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        startLocationPicker(
+                          [selectedPoint.video],
+                          selectedPoint.coords,
+                          selectedCluster.items.map((it) => it.video),
+                        )
+                      }
+                      className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md bg-sky-950/80 hover:bg-sky-900 border border-sky-600/60 text-sky-200 text-[11px] font-medium cursor-pointer"
+                      title="Pick / Move GPS Pin"
+                    >
+                      <Crosshair className="w-3 h-3" />
+                      <span>Move Pin</span>
+                    </button>
                     {gmUrl && (
                       <a
                         href={gmUrl}
@@ -6013,6 +6233,36 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               );
             }}
           />
+          )}
+
+          {/* Map-Integrated Location Picker Floating Dock (inside existing Map View, no separate modal) */}
+          {locationPickerSession && !mapPlayerSession && (
+            <MapLocationPickerPanel
+              targets={locationPickerSession.targets}
+              clusterTargets={locationPickerSession.clusterTargets}
+              applyToCluster={locationPickerSession.applyToCluster}
+              onApplyToClusterChange={(val) =>
+                setLocationPickerSession((prev) =>
+                  prev ? { ...prev, applyToCluster: val } : prev,
+                )
+              }
+              coords={locationPickerSession.coords}
+              altInput={locationPickerSession.altInput}
+              onCoordsChange={(nextCoords) =>
+                setLocationPickerSession((prev) =>
+                  prev ? { ...prev, coords: nextCoords } : prev,
+                )
+              }
+              onAltInputChange={(altInput) =>
+                setLocationPickerSession((prev) => (prev ? { ...prev, altInput } : prev))
+              }
+              onFlyToCoords={(coords, zoom) => flyTo(coords, zoom ?? 12)}
+              onSaved={() => {
+                mapSessionDataCache.rescanRev += 1;
+                setManualBuildSeq((s) => s + 1);
+              }}
+              onClose={() => setLocationPickerSession(null)}
+            />
           )}
 
           {/* Thumbnail size slider (2D map & 3D globe, only while thumbnails are shown) */}

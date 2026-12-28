@@ -425,7 +425,7 @@ const WORLD_CITIES: CityEntry[] = [
   { city: "Queenstown", country: "New Zealand", lat: -45.0312, lng: 168.6626, radiusKm: 40 },
 ];
 
-interface CountryBound {
+export interface CountryBound {
   country: string;
   region?: string;
   minLat: number;
@@ -435,7 +435,7 @@ interface CountryBound {
 }
 
 // Ordered from smallest / island / enclave regions to broader country regions
-const COUNTRY_BOUNDS: CountryBound[] = [
+export const COUNTRY_BOUNDS: CountryBound[] = [
   { country: "Singapore", minLat: 1.15, maxLat: 1.48, minLng: 103.6, maxLng: 104.1 },
   { country: "Hong Kong", minLat: 22.15, maxLat: 22.58, minLng: 113.82, maxLng: 114.45 },
   { country: "Taiwan", minLat: 21.85, maxLat: 25.35, minLng: 119.95, maxLng: 122.05 },
@@ -1309,7 +1309,25 @@ export async function extractRealMediaGps(
 
 export interface CalculatedGpsSettings {
   enabled: boolean;
+  /** Normal symmetric time window in minutes (±N minutes, default 60). */
+  normalSymmetricMinutes: number;
+  /** Post-arrival / transit asymmetric lookback hours (default 2h back). */
+  postArrivalBackHours: number;
+  /** Post-arrival / transit asymmetric lookahead hours (default 8h forward). */
+  postArrivalForwardHours: number;
+  /** Pre-departure / end-of-trip asymmetric lookback hours (default 8h back). */
+  preDepartureBackHours: number;
+  /** Pre-departure / end-of-trip asymmetric lookahead hours (default 2h forward). */
+  preDepartureForwardHours: number;
+  /** Legacy / overall max window hours fallback. */
   maxHours: number;
+  /** Maximum plausible speed between bracketing GPS anchors in km/h (0 = disabled, default 900). */
+  maxSpeedKmh: number;
+  /** Only interpolate/bridge between two anchors when distance <= closeMaxDistanceKm. */
+  interpolateOnlyWhenClose: boolean;
+  /** Distance threshold in km for close interpolation / bridging (default 15 km). */
+  closeMaxDistanceKm: number;
+  /** Maximum folder tree steps between target and donor (default 1). */
   maxFolderSteps: number;
 }
 
@@ -1338,9 +1356,23 @@ export function requestOpenCalculatedGpsSettings(): void {
 
 export const DEFAULT_CALCULATED_GPS_SETTINGS: CalculatedGpsSettings = {
   enabled: true,
-  maxHours: 6,
+  normalSymmetricMinutes: 60,
+  postArrivalBackHours: 2,
+  postArrivalForwardHours: 8,
+  preDepartureBackHours: 8,
+  preDepartureForwardHours: 2,
+  maxHours: 8,
+  maxSpeedKmh: 900,
+  interpolateOnlyWhenClose: false,
+  closeMaxDistanceKm: 15,
   maxFolderSteps: 1,
 };
+
+function clampNum(val: unknown, min: number, max: number, fallback: number): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
 
 export function getCalculatedGpsSettings(): CalculatedGpsSettings {
   try {
@@ -1351,17 +1383,74 @@ export function getCalculatedGpsSettings(): CalculatedGpsSettings {
       typeof parsed?.enabled === "boolean"
         ? parsed.enabled
         : DEFAULT_CALCULATED_GPS_SETTINGS.enabled;
-    const rawHours = Number(parsed?.maxHours);
-    const maxHours =
-      isFinite(rawHours) && rawHours >= 0.25 && rawHours <= 168
-        ? rawHours
-        : DEFAULT_CALCULATED_GPS_SETTINGS.maxHours;
-    const rawSteps = Number(parsed?.maxFolderSteps);
-    const maxFolderSteps =
-      isFinite(rawSteps) && rawSteps >= 0 && rawSteps <= 10
-        ? Math.round(rawSteps)
-        : DEFAULT_CALCULATED_GPS_SETTINGS.maxFolderSteps;
-    return { enabled, maxHours, maxFolderSteps };
+    const maxHours = clampNum(
+      parsed?.maxHours,
+      0.25,
+      168,
+      DEFAULT_CALCULATED_GPS_SETTINGS.maxHours,
+    );
+    const normalSymmetricMinutes = clampNum(
+      parsed?.normalSymmetricMinutes,
+      5,
+      10080,
+      DEFAULT_CALCULATED_GPS_SETTINGS.normalSymmetricMinutes,
+    );
+    const postArrivalBackHours = clampNum(
+      parsed?.postArrivalBackHours,
+      0.25,
+      72,
+      DEFAULT_CALCULATED_GPS_SETTINGS.postArrivalBackHours,
+    );
+    const postArrivalForwardHours = clampNum(
+      parsed?.postArrivalForwardHours,
+      0.25,
+      168,
+      DEFAULT_CALCULATED_GPS_SETTINGS.postArrivalForwardHours,
+    );
+    const preDepartureBackHours = clampNum(
+      parsed?.preDepartureBackHours,
+      0.25,
+      168,
+      DEFAULT_CALCULATED_GPS_SETTINGS.preDepartureBackHours,
+    );
+    const preDepartureForwardHours = clampNum(
+      parsed?.preDepartureForwardHours,
+      0.25,
+      72,
+      DEFAULT_CALCULATED_GPS_SETTINGS.preDepartureForwardHours,
+    );
+    const maxSpeedKmh = clampNum(
+      parsed?.maxSpeedKmh,
+      0,
+      10000,
+      DEFAULT_CALCULATED_GPS_SETTINGS.maxSpeedKmh,
+    );
+    const interpolateOnlyWhenClose =
+      typeof parsed?.interpolateOnlyWhenClose === "boolean"
+        ? parsed.interpolateOnlyWhenClose
+        : DEFAULT_CALCULATED_GPS_SETTINGS.interpolateOnlyWhenClose;
+    const closeMaxDistanceKm = clampNum(
+      parsed?.closeMaxDistanceKm,
+      0.2,
+      500,
+      DEFAULT_CALCULATED_GPS_SETTINGS.closeMaxDistanceKm,
+    );
+    const maxFolderSteps = Math.round(
+      clampNum(parsed?.maxFolderSteps, 0, 10, DEFAULT_CALCULATED_GPS_SETTINGS.maxFolderSteps),
+    );
+    return {
+      enabled,
+      normalSymmetricMinutes,
+      postArrivalBackHours,
+      postArrivalForwardHours,
+      preDepartureBackHours,
+      preDepartureForwardHours,
+      maxHours,
+      maxSpeedKmh,
+      interpolateOnlyWhenClose,
+      closeMaxDistanceKm,
+      maxFolderSteps,
+    };
   } catch {
     return { ...DEFAULT_CALCULATED_GPS_SETTINGS };
   }
@@ -1370,8 +1459,25 @@ export function getCalculatedGpsSettings(): CalculatedGpsSettings {
 export function saveCalculatedGpsSettings(next: CalculatedGpsSettings): void {
   const sanitized: CalculatedGpsSettings = {
     enabled: Boolean(next.enabled),
-    maxHours: Math.max(0.25, Math.min(168, Number(next.maxHours) || 6)),
-    maxFolderSteps: Math.max(0, Math.min(10, Math.round(Number(next.maxFolderSteps) || 0))),
+    normalSymmetricMinutes: clampNum(next.normalSymmetricMinutes, 5, 10080, 60),
+    postArrivalBackHours: clampNum(next.postArrivalBackHours, 0.25, 72, 2),
+    postArrivalForwardHours: clampNum(next.postArrivalForwardHours, 0.25, 168, 8),
+    preDepartureBackHours: clampNum(next.preDepartureBackHours, 0.25, 168, 8),
+    preDepartureForwardHours: clampNum(next.preDepartureForwardHours, 0.25, 72, 2),
+    maxHours: clampNum(
+      next.maxHours,
+      0.25,
+      168,
+      Math.max(
+        next.normalSymmetricMinutes / 60,
+        next.postArrivalForwardHours,
+        next.preDepartureBackHours,
+      ),
+    ),
+    maxSpeedKmh: clampNum(next.maxSpeedKmh, 0, 10000, 900),
+    interpolateOnlyWhenClose: Boolean(next.interpolateOnlyWhenClose),
+    closeMaxDistanceKm: clampNum(next.closeMaxDistanceKm, 0.2, 500, 15),
+    maxFolderSteps: Math.round(clampNum(next.maxFolderSteps, 0, 10, 1)),
   };
   try {
     window.localStorage.setItem(CALCULATED_GPS_SETTINGS_KEY, JSON.stringify(sanitized));
@@ -1383,13 +1489,24 @@ export function saveCalculatedGpsSettings(next: CalculatedGpsSettings): void {
   );
 }
 
+export interface OpenLocationOnMapOptions {
+  pickGps?: boolean;
+  video?: GpsMediaItemLike | null;
+}
+
 export function requestOpenLocationOnMap(
   videoId?: string | null,
   coords?: GpsCoordinates | null,
+  options?: OpenLocationOnMapOptions,
 ): void {
   window.dispatchEvent(
     new CustomEvent(OPEN_MAP_EVENT, {
-      detail: { videoId: videoId || null, coords: coords || null },
+      detail: {
+        videoId: videoId || null,
+        coords: coords || null,
+        pickGps: Boolean(options?.pickGps),
+        video: options?.video || null,
+      },
     }),
   );
 }
@@ -1469,6 +1586,20 @@ export interface CalculatedGpsMatch {
   sourceFolder: string;
   folderSteps: number;
   timeDiffMs: number;
+  confidence?: number;
+  matchMode?: "symmetric" | "post-arrival" | "pre-departure" | "interpolated";
+}
+
+export function haversineDistanceKm(a: GpsCoordinates, b: GpsCoordinates): number {
+  const R = 6371;
+  const dLat = ((b.lat - a.lat) * Math.PI) / 180;
+  const dLng = ((b.lng - a.lng) * Math.PI) / 180;
+  const lat1 = (a.lat * Math.PI) / 180;
+  const lat2 = (b.lat * Math.PI) / 180;
+  const h =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
 export function formatTimeDeltaShort(ms: number): string {
@@ -1537,11 +1668,59 @@ function resolveDonorLocation(bestDonor: IndexedGpsDonor): {
   };
 }
 
+interface PreparedCalcWindows {
+  symMs: number;
+  postBackMs: number;
+  postFwdMs: number;
+  preBackMs: number;
+  preFwdMs: number;
+  maxScanSpanMs: number;
+  maxSteps: number;
+  maxSpeedKmh: number;
+  interpolateOnlyWhenClose: boolean;
+  closeMaxDistanceKm: number;
+}
+
+function prepareCalcWindows(settings: CalculatedGpsSettings): PreparedCalcWindows {
+  const symMs = Math.max(5, settings.normalSymmetricMinutes ?? 60) * 60_000;
+  const postBackMs = Math.max(0.25, settings.postArrivalBackHours ?? 2) * 3600_000;
+  const postFwdMs = Math.max(0.25, settings.postArrivalForwardHours ?? 8) * 3600_000;
+  const preBackMs = Math.max(0.25, settings.preDepartureBackHours ?? 8) * 3600_000;
+  const preFwdMs = Math.max(0.25, settings.preDepartureForwardHours ?? 2) * 3600_000;
+  const maxScanSpanMs = Math.max(
+    symMs,
+    postBackMs,
+    postFwdMs,
+    preBackMs,
+    preFwdMs,
+    Math.max(0.25, settings.maxHours ?? 8) * 3600_000,
+  );
+  return {
+    symMs,
+    postBackMs,
+    postFwdMs,
+    preBackMs,
+    preFwdMs,
+    maxScanSpanMs,
+    maxSteps: Math.max(0, Math.round(settings.maxFolderSteps ?? 1)),
+    maxSpeedKmh: Math.max(0, settings.maxSpeedKmh ?? 900),
+    interpolateOnlyWhenClose: Boolean(settings.interpolateOnlyWhenClose),
+    closeMaxDistanceKm: Math.max(0.2, settings.closeMaxDistanceKm ?? 15),
+  };
+}
+
+function computeMatchConfidence(dtMs: number, steps: number, mode: CalculatedGpsMatch["matchMode"]): number {
+  const dtHours = Math.max(0, dtMs / 3600_000);
+  const timeFactor = Math.max(0.2, 1 - dtHours / 14);
+  const stepPenalty = Math.min(0.45, steps * 0.12);
+  const modeBonus = mode === "interpolated" ? 0.08 : mode === "symmetric" ? 0.04 : -0.08;
+  return Math.max(0.15, Math.min(0.95, Math.round((0.88 * timeFactor - stepPenalty + modeBonus) * 100) / 100));
+}
+
 function findBestDonorForItem(
   target: GpsMediaItemLike,
   donorsSorted: IndexedGpsDonor[],
-  maxTimeDiffMs: number,
-  maxSteps: number,
+  win: PreparedCalcWindows,
 ): CalculatedGpsMatch | null {
   if (donorsSorted.length === 0) return null;
   const targetTime = getItemTimestampMs(target);
@@ -1550,9 +1729,8 @@ function findBestDonorForItem(
   const targetFolder = getItemFolderPath(target);
   const targetSegs = getCachedFolderSegments(targetFolder);
 
-  // Binary search lower bound for (targetTime - maxTimeDiffMs)
-  const minTime = targetTime - maxTimeDiffMs;
-  const maxTime = targetTime + maxTimeDiffMs;
+  const minTime = targetTime - win.maxScanSpanMs;
+  const maxTime = targetTime + win.maxScanSpanMs;
   let lo = 0;
   let hi = donorsSorted.length;
   while (lo < hi) {
@@ -1561,38 +1739,181 @@ function findBestDonorForItem(
     else hi = mid;
   }
 
-  let bestDonor: IndexedGpsDonor | null = null;
-  let bestSteps = Infinity;
-  let bestDt = Infinity;
+  let bestSymDonor: IndexedGpsDonor | null = null;
+  let bestSymSteps = Infinity;
+  let bestSymDt = Infinity;
+
+  let prevDonor: IndexedGpsDonor | null = null;
+  let prevSteps = Infinity;
+  let prevDt = Infinity;
+
+  let nextDonor: IndexedGpsDonor | null = null;
+  let nextSteps = Infinity;
+  let nextDt = Infinity;
 
   for (let i = lo; i < donorsSorted.length; i++) {
     const d = donorsSorted[i];
     if (d.timeMs > maxTime) break;
     if (d.item.id === target.id) continue;
-    const dt = Math.abs(d.timeMs - targetTime);
     const steps = stepDistanceSegments(targetSegs, d.segments);
-    if (steps > maxSteps) continue;
+    if (steps > win.maxSteps) continue;
 
-    // Prefer fewer folder steps first, then closest timestamp
-    if (steps < bestSteps || (steps === bestSteps && dt < bestDt)) {
-      bestDonor = d;
-      bestSteps = steps;
-      bestDt = dt;
+    const dt = Math.abs(d.timeMs - targetTime);
+    if (dt <= win.symMs) {
+      if (steps < bestSymSteps || (steps === bestSymSteps && dt < bestSymDt)) {
+        bestSymDonor = d;
+        bestSymSteps = steps;
+        bestSymDt = dt;
+      }
+    }
+
+    if (d.timeMs <= targetTime) {
+      if (steps < prevSteps || (steps === prevSteps && dt < prevDt)) {
+        prevDonor = d;
+        prevSteps = steps;
+        prevDt = dt;
+      }
+    } else {
+      if (steps < nextSteps || (steps === nextSteps && dt < nextDt)) {
+        nextDonor = d;
+        nextSteps = steps;
+        nextDt = dt;
+      }
     }
   }
 
-  if (!bestDonor) return null;
-  const { geo, locationLabel } = resolveDonorLocation(bestDonor);
+  // Evaluate bracketing anchors (speed gate + close interpolation check)
+  if (prevDonor && nextDonor) {
+    const pairGapHours = Math.max(0.0001, (nextDonor.timeMs - prevDonor.timeMs) / 3600_000);
+    const pairDistKm = haversineDistanceKm(prevDonor.coords, nextDonor.coords);
 
+    if (win.maxSpeedKmh > 0 && pairGapHours > 0.005) {
+      const impliedSpeed = pairDistKm / pairGapHours;
+      if (impliedSpeed > win.maxSpeedKmh) {
+        // Impossible speed jump: only trust very tight symmetric proximity (< 15m) if unambiguous
+        const tightSymMs = Math.min(win.symMs, 15 * 60_000);
+        if (bestSymDonor && bestSymDt <= tightSymMs) {
+          const { geo, locationLabel } = resolveDonorLocation(bestSymDonor);
+          return {
+            coords: bestSymDonor.coords,
+            geo,
+            locationLabel,
+            sourceVideoId: bestSymDonor.item.id,
+            sourceVideoName: bestSymDonor.item.name,
+            sourceFolder: bestSymDonor.folder,
+            folderSteps: bestSymSteps,
+            timeDiffMs: bestSymDt,
+            confidence: computeMatchConfidence(bestSymDt, bestSymSteps, "symmetric"),
+            matchMode: "symmetric",
+          };
+        }
+        return null;
+      }
+    }
+
+    const bracketsWithinWindow =
+      prevDt <= Math.max(win.symMs, win.postFwdMs) &&
+      nextDt <= Math.max(win.symMs, win.preBackMs);
+
+    if (bracketsWithinWindow) {
+      if (pairDistKm <= win.closeMaxDistanceKm) {
+        const totalSpan = nextDonor.timeMs - prevDonor.timeMs;
+        const frac = totalSpan > 0 ? (targetTime - prevDonor.timeMs) / totalSpan : 0.5;
+        const interpCoords: GpsCoordinates = {
+          lat: prevDonor.coords.lat + (nextDonor.coords.lat - prevDonor.coords.lat) * frac,
+          lng: prevDonor.coords.lng + (nextDonor.coords.lng - prevDonor.coords.lng) * frac,
+        };
+        const closer = prevDt <= nextDt ? prevDonor : nextDonor;
+        const closerSteps = prevDt <= nextDt ? prevSteps : nextSteps;
+        const closerDt = Math.min(prevDt, nextDt);
+        const geo = reverseGeocodeCoords(interpCoords);
+        return {
+          coords: interpCoords,
+          geo,
+          locationLabel: geo.label || formatGpsForGoogleMaps(interpCoords) || "",
+          sourceVideoId: closer.item.id,
+          sourceVideoName: closer.item.name,
+          sourceFolder: closer.folder,
+          folderSteps: closerSteps,
+          timeDiffMs: closerDt,
+          confidence: computeMatchConfidence(closerDt, closerSteps, "interpolated"),
+          matchMode: "interpolated",
+        };
+      } else if (win.interpolateOnlyWhenClose) {
+        // Anchors are farther apart than closeMaxDistanceKm: require tight symmetric proximity
+        if (!bestSymDonor) return null;
+      }
+    }
+  }
+
+  // Prefer symmetric window match when available
+  if (bestSymDonor) {
+    const { geo, locationLabel } = resolveDonorLocation(bestSymDonor);
+    return {
+      coords: bestSymDonor.coords,
+      geo,
+      locationLabel,
+      sourceVideoId: bestSymDonor.item.id,
+      sourceVideoName: bestSymDonor.item.name,
+      sourceFolder: bestSymDonor.folder,
+      folderSteps: bestSymSteps,
+      timeDiffMs: bestSymDt,
+      confidence: computeMatchConfidence(bestSymDt, bestSymSteps, "symmetric"),
+      matchMode: "symmetric",
+    };
+  }
+
+  // Asymmetric Post-Arrival / Transit window (prevDonor: up to postFwdMs forward, or nextDonor within postBackMs back)
+  let postArrivalCandidate: { donor: IndexedGpsDonor; steps: number; dt: number } | null = null;
+  if (prevDonor && prevDt <= win.postFwdMs) {
+    postArrivalCandidate = { donor: prevDonor, steps: prevSteps, dt: prevDt };
+  } else if (nextDonor && nextDt <= win.postBackMs) {
+    postArrivalCandidate = { donor: nextDonor, steps: nextSteps, dt: nextDt };
+  }
+
+  // Asymmetric Pre-Departure / End-of-Trip window (nextDonor: up to preBackMs back, or prevDonor within preFwdMs forward)
+  let preDepartureCandidate: { donor: IndexedGpsDonor; steps: number; dt: number } | null = null;
+  if (nextDonor && nextDt <= win.preBackMs) {
+    preDepartureCandidate = { donor: nextDonor, steps: nextSteps, dt: nextDt };
+  } else if (prevDonor && prevDt <= win.preFwdMs) {
+    preDepartureCandidate = { donor: prevDonor, steps: prevSteps, dt: prevDt };
+  }
+
+  // Choose closer/fewer-steps asymmetric match
+  let chosen: {
+    donor: IndexedGpsDonor;
+    steps: number;
+    dt: number;
+    mode: "post-arrival" | "pre-departure";
+  } | null = null;
+
+  if (postArrivalCandidate && preDepartureCandidate) {
+    const takePost =
+      postArrivalCandidate.steps < preDepartureCandidate.steps ||
+      (postArrivalCandidate.steps === preDepartureCandidate.steps &&
+        postArrivalCandidate.dt <= preDepartureCandidate.dt);
+    chosen = takePost
+      ? { ...postArrivalCandidate, mode: "post-arrival" }
+      : { ...preDepartureCandidate, mode: "pre-departure" };
+  } else if (postArrivalCandidate) {
+    chosen = { ...postArrivalCandidate, mode: "post-arrival" };
+  } else if (preDepartureCandidate) {
+    chosen = { ...preDepartureCandidate, mode: "pre-departure" };
+  }
+
+  if (!chosen) return null;
+  const { geo, locationLabel } = resolveDonorLocation(chosen.donor);
   return {
-    coords: bestDonor.coords,
+    coords: chosen.donor.coords,
     geo,
     locationLabel,
-    sourceVideoId: bestDonor.item.id,
-    sourceVideoName: bestDonor.item.name,
-    sourceFolder: bestDonor.folder,
-    folderSteps: bestSteps,
-    timeDiffMs: bestDt,
+    sourceVideoId: chosen.donor.item.id,
+    sourceVideoName: chosen.donor.item.name,
+    sourceFolder: chosen.donor.folder,
+    folderSteps: chosen.steps,
+    timeDiffMs: chosen.dt,
+    confidence: computeMatchConfidence(chosen.dt, chosen.steps, chosen.mode),
+    matchMode: chosen.mode,
   };
 }
 
@@ -1608,14 +1929,14 @@ export function computeCalculatedGpsLookup(
   const result: Record<string, CalculatedGpsMatch> = {};
   if (!settings.enabled || items.length === 0) return result;
 
-  const maxTimeDiffMs = Math.max(0.25, settings.maxHours) * 3600 * 1000;
-  const maxSteps = Math.max(0, Math.round(settings.maxFolderSteps));
+  const win = prepareCalcWindows(settings);
   const resolveGps = getRealGps || ((item: GpsMediaItemLike) => normalizeGpsInput(item.gps));
 
   const donors: IndexedGpsDonor[] = [];
   const missing: GpsMediaItemLike[] = [];
 
   for (const item of items) {
+    if ((item as any).gpsSource === "manual") continue;
     const real = resolveGps(item);
     if (real) {
       const timeMs = getItemTimestampMs(item);
@@ -1638,7 +1959,7 @@ export function computeCalculatedGpsLookup(
   donors.sort((a, b) => a.timeMs - b.timeMs);
 
   for (const item of missing) {
-    const match = findBestDonorForItem(item, donors, maxTimeDiffMs, maxSteps);
+    const match = findBestDonorForItem(item, donors, win);
     if (match) {
       result[item.id] = match;
     }
@@ -1673,8 +1994,7 @@ export async function computeCalculatedGpsLookupAsync(
   const isCancelled = options?.isCancelled;
   const onProgress = options?.onProgress;
   const chunkSize = options?.chunkSize ?? 3000;
-  const maxTimeDiffMs = Math.max(0.25, settings.maxHours) * 3600 * 1000;
-  const maxSteps = Math.max(0, Math.round(settings.maxFolderSteps));
+  const win = prepareCalcWindows(settings);
   const resolveGps = getRealGps || ((item: GpsMediaItemLike) => normalizeGpsInput(item.gps));
 
   const donors: IndexedGpsDonor[] = [];
@@ -1697,7 +2017,7 @@ export async function computeCalculatedGpsLookupAsync(
           timeMs,
         });
       }
-    } else {
+    } else if ((item as any).gpsSource !== "manual") {
       missing.push(item);
     }
     if ((i + 1) % chunkSize === 0 && performance.now() - lastYield >= 10) {
@@ -1723,7 +2043,7 @@ export async function computeCalculatedGpsLookupAsync(
   for (let i = 0; i < totalMissing; i++) {
     if (isCancelled?.()) return result;
     const item = missing[i];
-    const match = findBestDonorForItem(item, donors, maxTimeDiffMs, maxSteps);
+    const match = findBestDonorForItem(item, donors, win);
     if (match) {
       result.set(item.id, match);
       matchedCount += 1;
@@ -1750,14 +2070,14 @@ export function computeCalculatedGpsForItem(
   alreadySorted: boolean = false,
 ): CalculatedGpsMatch | null {
   if (!target || !settings.enabled || allItems.length === 0) return null;
+  if ((target as any).gpsSource === "manual") return null;
   const resolveGps = getRealGps || ((item: GpsMediaItemLike) => normalizeGpsInput(item.gps));
   if (resolveGps(target)) return null;
 
   const targetTime = getItemTimestampMs(target);
   if (!targetTime || targetTime <= 0) return null;
 
-  const maxTimeDiffMs = Math.max(0.25, settings.maxHours) * 3600 * 1000;
-  const maxSteps = Math.max(0, Math.round(settings.maxFolderSteps));
+  const win = prepareCalcWindows(settings);
   const targetFolder = getItemFolderPath(target);
   const targetSegs = getCachedFolderSegments(targetFolder);
 
@@ -1766,8 +2086,8 @@ export function computeCalculatedGpsForItem(
 
   // Binary search when list is sorted by timestamp (instant even for 100k+ items!)
   if (alreadySorted && allItems.length > 256) {
-    const minT = targetTime - maxTimeDiffMs;
-    const maxT = targetTime + maxTimeDiffMs;
+    const minT = targetTime - win.maxScanSpanMs;
+    const maxT = targetTime + win.maxScanSpanMs;
     let lo = 0;
     let hi = allItems.length;
     while (lo < hi) {
@@ -1787,46 +2107,24 @@ export function computeCalculatedGpsForItem(
     endIdx = lo;
   }
 
-  let best: { item: GpsMediaItemLike; coords: GpsCoordinates; folder: string; steps: number; dt: number } | null = null;
-
+  const localDonors: IndexedGpsDonor[] = [];
   for (let i = startIdx; i < endIdx; i++) {
     const item = allItems[i];
     if (item.id === target.id) continue;
     const t = getItemTimestampMs(item);
     if (!t || t <= 0) continue;
-    const dt = Math.abs(t - targetTime);
-    if (dt > maxTimeDiffMs) continue;
-
+    if (Math.abs(t - targetTime) > win.maxScanSpanMs) continue;
     const coords = resolveGps(item);
     if (!coords) continue;
-
     const folder = getItemFolderPath(item);
-    const steps = stepDistanceSegments(targetSegs, getCachedFolderSegments(folder));
-    if (steps > maxSteps) continue;
-
-    if (!best || steps < best.steps || (steps === best.steps && dt < best.dt)) {
-      best = { item, coords, folder, steps, dt };
-    }
+    const segs = getCachedFolderSegments(folder);
+    if (stepDistanceSegments(targetSegs, segs) > win.maxSteps) continue;
+    localDonors.push({ item, coords, folder, segments: segs, timeMs: t });
   }
 
-  if (!best) return null;
-  const geo = reverseGeocodeCoords(best.coords);
-  const locationLabel =
-    best.item.locationName?.trim() ||
-    geo.label ||
-    formatGpsForGoogleMaps(best.coords) ||
-    "";
-
-  return {
-    coords: best.coords,
-    geo,
-    locationLabel,
-    sourceVideoId: best.item.id,
-    sourceVideoName: best.item.name,
-    sourceFolder: best.folder,
-    folderSteps: best.steps,
-    timeDiffMs: best.dt,
-  };
+  if (localDonors.length === 0) return null;
+  localDonors.sort((a, b) => a.timeMs - b.timeMs);
+  return findBestDonorForItem(target, localDonors, win);
 }
 
 /**
@@ -1842,14 +2140,14 @@ export async function computeCalculatedGpsForItemAsync(
   isCancelled?: () => boolean,
 ): Promise<CalculatedGpsMatch | null> {
   if (!target || !settings.enabled || allItems.length === 0) return null;
+  if ((target as any).gpsSource === "manual") return null;
   const resolveGps = getRealGps || ((item: GpsMediaItemLike) => normalizeGpsInput(item.gps));
   if (resolveGps(target)) return null;
 
   const targetTime = getItemTimestampMs(target);
   if (!targetTime || targetTime <= 0) return null;
 
-  const maxTimeDiffMs = Math.max(0.25, settings.maxHours) * 3600 * 1000;
-  const maxSteps = Math.max(0, Math.round(settings.maxFolderSteps));
+  const win = prepareCalcWindows(settings);
   const targetFolder = getItemFolderPath(target);
   const targetSegs = getCachedFolderSegments(targetFolder);
 
@@ -1857,8 +2155,8 @@ export async function computeCalculatedGpsForItemAsync(
   let endIdx = allItems.length;
 
   if (alreadySorted && allItems.length > 256) {
-    const minT = targetTime - maxTimeDiffMs;
-    const maxT = targetTime + maxTimeDiffMs;
+    const minT = targetTime - win.maxScanSpanMs;
+    const maxT = targetTime + win.maxScanSpanMs;
     let lo = 0;
     let hi = allItems.length;
     while (lo < hi) {
@@ -1878,7 +2176,7 @@ export async function computeCalculatedGpsForItemAsync(
     endIdx = lo;
   }
 
-  let best: { item: GpsMediaItemLike; coords: GpsCoordinates; folder: string; steps: number; dt: number } | null = null;
+  const localDonors: IndexedGpsDonor[] = [];
   let lastYield = performance.now();
 
   for (let i = startIdx; i < endIdx; i++) {
@@ -1892,39 +2190,18 @@ export async function computeCalculatedGpsForItemAsync(
     if (item.id === target.id) continue;
     const t = getItemTimestampMs(item);
     if (!t || t <= 0) continue;
-    const dt = Math.abs(t - targetTime);
-    if (dt > maxTimeDiffMs) continue;
-
+    if (Math.abs(t - targetTime) > win.maxScanSpanMs) continue;
     const coords = resolveGps(item);
     if (!coords) continue;
-
     const folder = getItemFolderPath(item);
-    const steps = stepDistanceSegments(targetSegs, getCachedFolderSegments(folder));
-    if (steps > maxSteps) continue;
-
-    if (!best || steps < best.steps || (steps === best.steps && dt < best.dt)) {
-      best = { item, coords, folder, steps, dt };
-    }
+    const segs = getCachedFolderSegments(folder);
+    if (stepDistanceSegments(targetSegs, segs) > win.maxSteps) continue;
+    localDonors.push({ item, coords, folder, segments: segs, timeMs: t });
   }
 
-  if (!best) return null;
-  const geo = reverseGeocodeCoords(best.coords);
-  const locationLabel =
-    best.item.locationName?.trim() ||
-    geo.label ||
-    formatGpsForGoogleMaps(best.coords) ||
-    "";
-
-  return {
-    coords: best.coords,
-    geo,
-    locationLabel,
-    sourceVideoId: best.item.id,
-    sourceVideoName: best.item.name,
-    sourceFolder: best.folder,
-    folderSteps: best.steps,
-    timeDiffMs: best.dt,
-  };
+  if (localDonors.length === 0) return null;
+  localDonors.sort((a, b) => a.timeMs - b.timeMs);
+  return findBestDonorForItem(target, localDonors, win);
 }
 
 export type CalculatedGpsFailureReasonCode =

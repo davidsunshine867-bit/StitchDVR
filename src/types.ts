@@ -37,6 +37,9 @@ export interface VideoFile {
   excluded?: boolean;
   gpsRefined?: boolean;
   gps?: { lat: number; lng: number } | string | null;
+  altitude?: number | null;
+  gpsSource?: 'manual' | 'exif' | 'inferred' | 'none';
+  gpsConfidence?: number;
   locationName?: string | null;
   gpsExtractionVersion?: number;
   cameraModel?: string;

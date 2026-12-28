@@ -88,7 +88,6 @@ import {
 } from "../fullscreenMouseSettings";
 import {
   CalculatedGpsSettings,
-  DEFAULT_CALCULATED_GPS_SETTINGS,
   CALCULATED_GPS_SETTINGS_EVENT,
   OPEN_SETTINGS_SECTION_EVENT,
   getCalculatedGpsSettings,
@@ -97,6 +96,7 @@ import {
 import AiVisionSettingsModal from "./AiVisionSettingsModal";
 import { RifeExportPanel } from "./RifeExportModal";
 import { DecoderSwitchSettingsCard } from "./DecoderSwitchSettingsCard";
+import { GpsInferenceSettingsCard } from "./GpsInferenceSettingsCard";
 import { StorageCacheManager } from "./StorageCacheManager";
 import { MapExpandSettingsPanel } from "./MapExpandSettingsPanel";
 import { MapAnimateSettingsPanel } from "./MapAnimateSettingsPanel";
@@ -163,7 +163,6 @@ import {
   BellOff,
   Gauge,
   FolderOpen,
-  MapPin,
   Copy,
 } from "lucide-react";
 import { getCurrentDisplayVersion, useAppVersion } from "../config/version";
@@ -655,8 +654,8 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     id: "eng_calculated_gps",
     tabId: "engine_options",
     tabLabel: "Engine Options",
-    title: "Calculated GPS Location & Map Proximity Rules",
-    keywords: "calculated gps location world map estimate infer missing coordinates hours time window folder steps level distance cruise ocean nearest city",
+    title: "Map & GPS Inference Rules + ExifTool Write-Back",
+    keywords: "calculated gps location world map estimate infer missing coordinates hours time window symmetric asymmetric post-arrival pre-departure speed gate close interpolate folder steps distance exiftool write-back backup manual pin re-run inference",
   },
   {
     id: "eng_map_expand",
@@ -6970,166 +6969,21 @@ export default function SettingsManager({
             </div>
             </SearchableSettingCard>
 
-            {/* Calculated GPS Location & World Map Rules */}
+            {/* Calculated GPS Location, Tunable Windows & ExifTool Write-Back */}
             <SearchableSettingCard
               sectionId="eng_calculated_gps"
               isSearching={isSettingsSearching}
               isMatched={matchingSectionIds.has("eng_calculated_gps")}
               onOpenTab={handleSelectSettingsTab}
             >
-              <div
-                id="settings-section-eng_calculated_gps"
-                className={`bg-zinc-900/40 p-5 rounded-2xl border space-y-4 transition-all duration-300 ${
-                  focusedSectionId === "eng_calculated_gps"
-                    ? "border-amber-400/90 ring-2 ring-amber-400/60 shadow-[0_0_24px_rgba(251,191,36,0.25)]"
-                    : "border-zinc-800/80"
-                }`}
-              >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <h3 className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
-                      <MapPin className="w-4 h-4 text-amber-400" />
-                      <span>Calculated GPS Location</span>
-                      <span
-                        className={`text-[10px] font-mono uppercase font-bold px-1.5 py-0.5 rounded border ${
-                          calcGpsSettings.enabled
-                            ? "bg-amber-950/60 text-amber-300 border-amber-700/50"
-                            : "bg-zinc-900 text-zinc-500 border-zinc-700"
-                        }`}
-                      >
-                        {calcGpsSettings.enabled ? "ON" : "OFF"}
-                      </span>
-                    </h3>
-                    <p className="text-xs text-zinc-400 mt-1 max-w-2xl leading-relaxed">
-                      When a photo or video has no embedded GPS metadata (stays{" "}
-                      <span className="font-mono text-zinc-200">N/A</span>), estimate a{" "}
-                      <span className="text-amber-300 font-medium">Calculated GPS Location</span>{" "}
-                      from nearby geotagged files in the same or neighboring folders. When OFF,
-                      Calculated GPS is hidden and untagged files are omitted from the World Map.
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => updateCalcGps({ ...DEFAULT_CALCULATED_GPS_SETTINGS })}
-                      className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px] font-medium cursor-pointer transition-colors"
-                      title="Reset Calculated GPS rules to defaults (ON, 6 hours, 1 step)"
-                    >
-                      Reset Defaults
-                    </button>
-                    <label className="relative inline-flex items-center cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={calcGpsSettings.enabled}
-                        onChange={(e) => updateCalcGps({ enabled: e.target.checked })}
-                        className="sr-only peer"
-                      />
-                      <div className="w-10 h-5 bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:bg-amber-500 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5" />
-                    </label>
-                  </div>
-                </div>
-
-                <div
-                  className={`grid grid-cols-1 md:grid-cols-2 gap-4 pt-1 transition-opacity ${
-                    calcGpsSettings.enabled ? "opacity-100" : "opacity-50 pointer-events-none"
-                  }`}
-                >
-                  {/* Max Time Window */}
-                  <div className="bg-zinc-950/50 border border-zinc-800 rounded-xl p-4 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="text-xs font-bold font-mono text-zinc-200">
-                        Max Time Difference
-                      </label>
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="number"
-                          min={0.25}
-                          max={168}
-                          step={0.5}
-                          value={calcGpsSettings.maxHours}
-                          onChange={(e) => {
-                            const v = parseFloat(e.target.value);
-                            if (isFinite(v)) {
-                              updateCalcGps({ maxHours: Math.max(0.25, Math.min(168, v)) });
-                            }
-                          }}
-                          className="w-16 bg-zinc-900 border border-zinc-700 rounded-md px-2 py-0.5 text-xs font-mono text-amber-300 text-right focus:outline-none focus:border-amber-500"
-                        />
-                        <span className="text-[11px] font-mono text-zinc-400">hrs</span>
-                      </div>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.5}
-                      max={48}
-                      step={0.5}
-                      value={Math.min(48, calcGpsSettings.maxHours)}
-                      onChange={(e) =>
-                        updateCalcGps({ maxHours: parseFloat(e.target.value) })
-                      }
-                      className="w-full accent-amber-500 cursor-pointer"
-                    />
-                    <div className="flex items-center justify-between text-[10px] font-mono text-zinc-500">
-                      <span>30m</span>
-                      <span>Default: 6 hrs</span>
-                      <span>48h+</span>
-                    </div>
-                    <p className="text-[10.5px] text-zinc-400 leading-relaxed">
-                      Only borrow GPS coordinates from files captured within ±
-                      <span className="font-mono text-zinc-200">
-                        {calcGpsSettings.maxHours} hour{calcGpsSettings.maxHours === 1 ? "" : "s"}
-                      </span>{" "}
-                      of the target file.
-                    </p>
-                  </div>
-
-                  {/* Max Folder Steps */}
-                  <div className="bg-zinc-950/50 border border-zinc-800 rounded-xl p-4 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="text-xs font-bold font-mono text-zinc-200">
-                        Max Folder Steps Away
-                      </label>
-                      <span className="text-xs font-mono text-amber-300 font-bold">
-                        {calcGpsSettings.maxFolderSteps}{" "}
-                        {calcGpsSettings.maxFolderSteps === 1 ? "Step" : "Steps"}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      {[0, 1, 2, 3, 4, 5].map((step) => (
-                        <button
-                          key={step}
-                          type="button"
-                          onClick={() => updateCalcGps({ maxFolderSteps: step })}
-                          className={`flex-1 py-1.5 rounded-lg text-xs font-mono font-bold border transition-colors cursor-pointer ${
-                            calcGpsSettings.maxFolderSteps === step
-                              ? "bg-amber-600/30 border-amber-500 text-amber-200"
-                              : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700"
-                          }`}
-                        >
-                          {step}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="text-[10.5px] text-zinc-400 leading-relaxed space-y-0.5 font-mono">
-                      <div>
-                        <span className="text-zinc-200 font-bold">0 Steps:</span> Same folder only
-                      </div>
-                      <div>
-                        <span className="text-zinc-200 font-bold">1 Step (Default):</span>{" "}
-                        <span className="text-zinc-300">c:\Hawaii\iphone3gs</span> ↔{" "}
-                        <span className="text-zinc-300">c:\Hawaii\</span>
-                      </div>
-                      <div>
-                        <span className="text-zinc-200 font-bold">2 Steps:</span>{" "}
-                        <span className="text-zinc-300">c:\Hawaii\iphone3gs</span> →{" "}
-                        <span className="text-zinc-300">c:\Hawaii\</span> →{" "}
-                        <span className="text-zinc-300">c:\Hawaii\iphone6s</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <GpsInferenceSettingsCard
+                calcGpsSettings={calcGpsSettings}
+                onUpdateCalcGps={updateCalcGps}
+                albums={albums}
+                activeAlbumName={activeAlbumName}
+                allVideos={allVideos}
+                isFocused={focusedSectionId === "eng_calculated_gps"}
+              />
             </SearchableSettingCard>
 
             {/* Map Thumbnail Expansion & High-Res Preview */}

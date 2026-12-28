@@ -6,6 +6,7 @@ import {
   CheckSquare,
   Clock,
   Copy,
+  Crosshair,
   ExternalLink,
   FileVideo,
   FolderOpen,
@@ -32,6 +33,9 @@ import {
 } from "../contextMenuTypes";
 import { isTauriDesktop, openInExplorer, openMediaInNewWindow } from "../platformFs";
 import { isPhoto, safeCopyToClipboard } from "../utils";
+import { requestOpenLocationOnMap } from "../gpsUtils";
+import { getEffectiveGpsCoords } from "../mediaDetailsCache";
+import { getAnyCachedGpsCoordsForVideo } from "../gpsIndexStore";
 import { showAppToast } from "../toastUtils";
 import { findBookmarkByPath, removeBookmark } from "../bookmarksUtils";
 import { ActiveContextModal } from "./ContextActionModals";
@@ -446,6 +450,37 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         onSelect: () => {
           onClose();
           void handlers.onOpenOnMap(target);
+        },
+      });
+      list.push({
+        kind: "action",
+        id: "file-pick-gps",
+        label: "Pick / Move GPS Pin…",
+        icon: <Crosshair className="w-3.5 h-3.5 text-sky-400" />,
+        accent: "blue",
+        onSelect: () => {
+          const vid =
+            target.video ||
+            ({
+              id: target.path || target.name,
+              name: target.name,
+              absolutePath: target.path,
+              url: "",
+              duration: 0,
+              startTime: 0,
+              lastModified: 0,
+              size: 0,
+              gps: null,
+            } as any);
+          const existingCoords =
+            getEffectiveGpsCoords(vid) ||
+            getAnyCachedGpsCoordsForVideo(vid)?.coords ||
+            null;
+          onClose();
+          requestOpenLocationOnMap(vid.id || null, existingCoords, {
+            pickGps: true,
+            video: vid,
+          });
         },
       });
       list.push({

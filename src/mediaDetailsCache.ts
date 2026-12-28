@@ -18,6 +18,7 @@ import {
   parseGpsString,
   reverseGeocodeCoords,
 } from "./gpsUtils";
+import { getManualGpsOverride } from "./gpsManualStore";
 
 const detailsCache = new Map<string, MediaFileDetailsInfo>();
 const inFlightPromises = new Map<string, Promise<MediaFileDetailsInfo | null>>();
@@ -68,6 +69,10 @@ export function getEffectiveGpsCoords(
   v: VideoFile,
   details?: MediaFileDetailsInfo | null,
 ): GpsCoordinates | null {
+  const manual = getManualGpsOverride(v);
+  if (manual) {
+    return { lat: manual.lat, lng: manual.lng };
+  }
   const det = details ?? getCachedMediaDetails(v);
   if (det?.gpsCoordinates) {
     const parsed = parseGpsString(det.gpsCoordinates);
@@ -76,10 +81,35 @@ export function getEffectiveGpsCoords(
   return normalizeGpsInput(v.gps);
 }
 
+export function updateCachedMediaDetailsGps(
+  v: VideoFile,
+  coords: GpsCoordinates | null,
+): void {
+  const key = getMediaDetailsCacheKey(v);
+  const existing = detailsCache.get(key) || detailsCache.get(v.id);
+  const gpsCoordinates = coords ? formatGpsCoordinates(coords) : null;
+  if (existing) {
+    const next: MediaFileDetailsInfo = { ...existing, gpsCoordinates };
+    detailsCache.set(key, next);
+    detailsCache.set(v.id, next);
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(MEDIA_DETAILS_UPDATED_EVENT, {
+        detail: { key, videoId: v.id, details: existing ? { ...existing, gpsCoordinates } : null },
+      }),
+    );
+  }
+}
+
 export function getEffectiveLocationLabel(
   v: VideoFile,
   details?: MediaFileDetailsInfo | null,
 ): string | null {
+  const manual = getManualGpsOverride(v);
+  if (manual?.locationName && manual.locationName.trim()) {
+    return manual.locationName.trim();
+  }
   const coords = getEffectiveGpsCoords(v, details);
   if (!coords) return null;
   if (v.locationName && v.locationName.trim()) return v.locationName.trim();

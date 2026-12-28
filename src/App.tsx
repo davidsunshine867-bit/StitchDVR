@@ -69,6 +69,7 @@ import {
   resolveVideoGpsForMapAsync,
   seedAlbumGpsRecordsBulk,
 } from "./gpsIndexStore";
+import { hydrateManualGpsOverrides } from "./gpsManualStore";
 import {
   PLAYER_AUDIO_SYNC_EVENT,
   PlayerAudioState,
@@ -858,7 +859,9 @@ export default function App() {
     coords: GpsCoordinates | null;
     zoom: number | null;
     reqId: number;
-  }>({ videoId: null, coords: null, zoom: null, reqId: 0 });
+    pickGps?: boolean;
+    pickVideo?: VideoFile | null;
+  }>({ videoId: null, coords: null, zoom: null, reqId: 0, pickGps: false, pickVideo: null });
   const [focusedMapFilter, setFocusedMapFilter] = useState<{
     filter: NonNullable<Extract<Album, { kind?: "local" }>["mapFilter"]>;
     albumId?: string;
@@ -875,7 +878,12 @@ export default function App() {
   }, [viewMode]);
 
   const handleOpenLocationOnMap = useCallback(
-    (videoId?: string | null, coords?: GpsCoordinates | null, zoom?: number | null) => {
+    (
+      videoId?: string | null,
+      coords?: GpsCoordinates | null,
+      zoom?: number | null,
+      pickOptions?: { pickGps?: boolean; video?: VideoFile | null },
+    ) => {
       recordSubsystemActivity("UI", `Switched view -> map (focus=${videoId || "coords"})`);
       lastOpenedMediaFromMapAtRef.current = 0;
       setMapFocusState({
@@ -883,6 +891,8 @@ export default function App() {
         coords: coords || null,
         zoom: zoom ?? null,
         reqId: Date.now() + Math.random(),
+        pickGps: Boolean(pickOptions?.pickGps),
+        pickVideo: pickOptions?.video || null,
       });
       setViewMode("map");
       if (isMobileView) setIsMobileMenuOpen(false);
@@ -933,14 +943,25 @@ export default function App() {
   }, [handleOpenLocationOnMap, isMobileView, viewMode]);
 
   useEffect(() => {
+    void hydrateManualGpsOverrides();
     const onQuota = () => setGmpQuotaExceeded(true);
     const onCalcSettings = (e: Event) => {
       const detail = (e as CustomEvent<CalculatedGpsSettings>).detail;
       setCalculatedGpsSettings(detail || getCalculatedGpsSettings());
     };
     const onOpenMap = (e: Event) => {
-      const detail = (e as CustomEvent<{ videoId?: string | null; coords?: GpsCoordinates | null }>).detail;
-      handleOpenLocationOnMap(detail?.videoId || null, detail?.coords || null);
+      const detail = (
+        e as CustomEvent<{
+          videoId?: string | null;
+          coords?: GpsCoordinates | null;
+          pickGps?: boolean;
+          video?: VideoFile | null;
+        }>
+      ).detail;
+      handleOpenLocationOnMap(detail?.videoId || null, detail?.coords || null, undefined, {
+        pickGps: Boolean(detail?.pickGps),
+        video: detail?.video || null,
+      });
     };
     const onOpenSettingsSection = (e: Event) => {
       const detail = (e as CustomEvent<{ tab?: string; sectionId?: string }>).detail;
@@ -11385,6 +11406,16 @@ export default function App() {
                     focusedCoords={mapFocusState.coords}
                     focusedZoom={mapFocusState.zoom}
                     focusRequestId={mapFocusState.reqId}
+                    pickGpsRequest={
+                      mapFocusState.pickGps
+                        ? {
+                            seq: mapFocusState.reqId,
+                            video: mapFocusState.pickVideo || null,
+                            videoId: mapFocusState.videoId,
+                            coords: mapFocusState.coords,
+                          }
+                        : null
+                    }
                     focusedMapFilter={focusedMapFilter}
                     activeAlbumName={activeAlbum?.name || null}
                     isMapViewActive={viewMode === "map"}

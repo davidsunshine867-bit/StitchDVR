@@ -43,7 +43,8 @@
     "externalBin": [
       "binaries/ffmpeg",
       "binaries/rife-ncnn-vulkan",
-      "binaries/yt-dlp"
+      "binaries/yt-dlp",
+      "binaries/exiftool"
     ],
     "resources": [
       "binaries/rife-v4.6/**/*"

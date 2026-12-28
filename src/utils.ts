@@ -617,8 +617,25 @@ export const isPlaybackBufferingActive = (): boolean => {
   return true;
 };
 
+let gpsBatchYieldCount = 0;
+
+export const beginBackgroundQueueYield = (): void => {
+  gpsBatchYieldCount += 1;
+};
+
+export const endBackgroundQueueYield = (): void => {
+  gpsBatchYieldCount = Math.max(0, gpsBatchYieldCount - 1);
+  if (gpsBatchYieldCount === 0 && !isQueuesPausedForUiOrPlayback()) {
+    pumpVideoThumbQueue();
+    pumpPhotoThumbQueue();
+    void processFilmstripQueue();
+  }
+};
+
+export const isGpsBatchYieldActive = (): boolean => gpsBatchYieldCount > 0;
+
 export const isQueuesPausedForUiOrPlayback = (): boolean => {
-  if (backgroundProcessingPausedState) return true;
+  if (backgroundProcessingPausedState || gpsBatchYieldCount > 0) return true;
   if (isViewTransitionBusy() || isMapWorkBusy() || isPlaybackBufferingActive()) return true;
   if (ThumbnailPrioritization.isScrubbing) return true;
   if (ThumbnailPrioritization.isPlaying && shouldSuppressSecondaryDecodersDuringPlayback()) {

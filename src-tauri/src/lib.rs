@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::{Emitter, Manager};
 
 mod casting;
+mod exiftool;
 mod steam_dash;
 mod youtube;
 
@@ -8736,6 +8737,7 @@ pub fn run() {
   apply_windows_webview2_gpu_flags();
   tauri::Builder::default()
     .plugin(tauri_plugin_process::init())
+    .plugin(tauri_plugin_shell::init())
     .invoke_handler(tauri::generate_handler![
       list_system_drives,
       list_directory_entries,
@@ -8828,7 +8830,9 @@ pub fn run() {
       casting::cast_start_live_mirror,
       casting::cast_stop_live_mirror,
       casting::cast_send_live_mirror,
-      casting::cast_get_live_mirror_status
+      casting::cast_get_live_mirror_status,
+      exiftool::check_exiftool_sidecar,
+      exiftool::write_gps_metadata
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {

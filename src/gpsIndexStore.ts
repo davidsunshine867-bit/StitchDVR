@@ -10,6 +10,7 @@ import {
   reverseGeocodeCoords,
 } from './gpsUtils';
 import { getCachedMediaDetails, getEffectiveGpsCoords } from './mediaDetailsCache';
+import { getManualGpsOverride } from './gpsManualStore';
 import { loadAlbumMediaCache, rehydrateCachedVideos } from './albumMediaCache';
 import {
   ThumbnailPrioritization,
@@ -20,6 +21,7 @@ import {
 } from './utils';
 
 export const ALBUM_GPS_PROGRESS_EVENT = 'stitch-album-gps-progress-updated';
+export const RERUN_GPS_INFERENCE_EVENT = 'stitch-gps-inference-rerun-requested';
 const GPS_SUMMARY_STORAGE_KEY = 'stitch_album_gps_summaries_v1';
 const GPS_ITEMS_IDB_PREFIX = 'stitch_album_gps_items_v1:';
 
@@ -308,11 +310,60 @@ export function isVideoExplicitlyMarkedNoGps(v: VideoFile): boolean {
 }
 
 export function resolveRealGpsForVideoSync(v: VideoFile): GpsCoordinates | null {
+  const manual = getManualGpsOverride(v);
+  if (manual) {
+    return { lat: manual.lat, lng: manual.lng };
+  }
   const det = getCachedMediaDetails(v);
   const direct = getEffectiveGpsCoords(v, det) || normalizeGpsInput(v.gps);
   if (direct) return direct;
   const indexed = getAnyCachedGpsCoordsForVideo(v);
   return indexed ? indexed.coords : null;
+}
+
+export function invalidateCalculatedGpsRecords(albumIds?: string[]): number {
+  let cleared = 0;
+  const targets = albumIds && albumIds.length > 0 ? albumIds : Array.from(albumItemsMap.keys());
+  for (const albumId of targets) {
+    const map = albumItemsMap.get(albumId);
+    if (!map) continue;
+    let changed = false;
+    for (const key of Object.keys(map)) {
+      if (map[key]?.s === 'calc') {
+        delete map[key];
+        changed = true;
+        cleared++;
+      }
+    }
+    if (changed) {
+      scheduleItemsPersist(albumId);
+      recomputeAlbumSummary(albumId);
+    }
+  }
+  if (!albumIds || albumIds.length === 0) {
+    globalCalcGpsByKey.clear();
+    globalCalcGpsByIdentity.clear();
+  }
+  scheduleProgressEmit();
+  return cleared;
+}
+
+export function requestRerunGpsInference(
+  scope: 'current' | 'all' = 'all',
+  albumId?: string | null,
+): void {
+  if (scope === 'current' && albumId) {
+    invalidateCalculatedGpsRecords([albumId]);
+  } else {
+    invalidateCalculatedGpsRecords();
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(RERUN_GPS_INFERENCE_EVENT, {
+        detail: { scope, albumId: albumId || null, ts: Date.now() },
+      }),
+    );
+  }
 }
 
 export function resolveVideoGpsForMap(

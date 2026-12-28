@@ -115,9 +115,11 @@ import {
 } from "../gpsUtils";
 import {
   ALBUM_GPS_PROGRESS_EVENT,
+  RERUN_GPS_INFERENCE_EVENT,
   getAnyCachedGpsCoordsForVideo,
   resolveVideoGpsForMapAsync,
 } from "../gpsIndexStore";
+import { MANUAL_GPS_OVERRIDES_UPDATED_EVENT } from "../gpsManualStore";
 import {
   formatDuration,
   formatInfoDuration,
@@ -4413,10 +4415,19 @@ function UnifiedPlayerCore({
     const onCalcChange = (e: Event) => {
       const detail = (e as CustomEvent<CalculatedGpsSettings>).detail;
       setCalcGpsSettings(detail || getCalculatedGpsSettings());
+      setActiveVideoGpsProbeTick((n) => n + 1);
+    };
+    const onGpsOverrideOrRerun = () => {
+      setActiveVideoGpsProbeTick((n) => n + 1);
     };
     window.addEventListener(CALCULATED_GPS_SETTINGS_EVENT, onCalcChange);
-    return () =>
+    window.addEventListener(MANUAL_GPS_OVERRIDES_UPDATED_EVENT, onGpsOverrideOrRerun);
+    window.addEventListener(RERUN_GPS_INFERENCE_EVENT, onGpsOverrideOrRerun);
+    return () => {
       window.removeEventListener(CALCULATED_GPS_SETTINGS_EVENT, onCalcChange);
+      window.removeEventListener(MANUAL_GPS_OVERRIDES_UPDATED_EVENT, onGpsOverrideOrRerun);
+      window.removeEventListener(RERUN_GPS_INFERENCE_EVENT, onGpsOverrideOrRerun);
+    };
   }, []);
 
   useEffect(() => {
