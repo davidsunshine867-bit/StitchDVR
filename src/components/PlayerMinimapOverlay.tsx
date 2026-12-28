@@ -8,7 +8,7 @@ import {
   ensureOfflineCitiesLoaded,
 } from "../map/offlineMapData";
 import { GpsCoordinates } from "../gpsUtils";
-import { safeLocalStorage } from "../utils";
+import { usePlayerConfigStorage } from "../utils/playerConfigStore";
 
 const MINIMAP_RECT_KEY = "stitch_dvr_player_minimap_rect_v1";
 
@@ -26,9 +26,9 @@ const DEFAULT_RECT: MinimapRect = {
   height: 170,
 };
 
-function loadRect(): MinimapRect {
+function loadRect(getItem: (k: string) => string | null): MinimapRect {
   try {
-    const raw = safeLocalStorage.getItem(MINIMAP_RECT_KEY);
+    const raw = getItem(MINIMAP_RECT_KEY);
     if (raw) {
       const p = JSON.parse(raw) as Partial<MinimapRect>;
       if (
@@ -144,7 +144,9 @@ export const PlayerMinimapOverlay: React.FC<PlayerMinimapOverlayProps> = ({
   isCalculated = false,
   onOpenOnFullMap,
 }) => {
-  const [rect, setRect] = useState<MinimapRect>(loadRect);
+  const cfgStorage = usePlayerConfigStorage();
+  const didMountPersistRef = useRef(false);
+  const [rect, setRect] = useState<MinimapRect>(() => loadRect(cfgStorage.getItem));
   const [zoomMode, setZoomMode] = useState<"world" | "region">("world");
   const [bundle, setBundle] = useState<OfflineMapBundle>(() => getOfflineMapBundle());
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -162,12 +164,16 @@ export const PlayerMinimapOverlay: React.FC<PlayerMinimapOverlayProps> = ({
   }, [isOpen]);
 
   useEffect(() => {
+    if (!didMountPersistRef.current) {
+      didMountPersistRef.current = true;
+      return;
+    }
     try {
-      safeLocalStorage.setItem(MINIMAP_RECT_KEY, JSON.stringify(rect));
+      cfgStorage.setItem(MINIMAP_RECT_KEY, JSON.stringify(rect));
     } catch {
       // ignore
     }
-  }, [rect]);
+  }, [rect, cfgStorage]);
 
   const drawFrame = useCallback(
     (pulsePhase: number) => {

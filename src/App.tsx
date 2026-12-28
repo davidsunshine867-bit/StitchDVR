@@ -69,6 +69,13 @@ import {
   resolveVideoGpsForMapAsync,
   seedAlbumGpsRecordsBulk,
 } from "./gpsIndexStore";
+import {
+  PLAYER_AUDIO_SYNC_EVENT,
+  PlayerAudioState,
+  getPlayerAudioState,
+  setPlayerAudioVolume,
+  syncPlayerAudioFromExternal,
+} from "./utils/playerAudioSync";
 import { SavedFlag, verifyFlagInCurrentAlbum, buildStitchedPlaylistForFlags, resolveFlagParentAlbum } from "./flagsUtils";
 import { isVideoMatchingSearch, getSearchEngineConfig, SearchScope, WatchHistoryItem, resolveHistoryItemAlbum } from "./searchUtils";
 import {
@@ -981,22 +988,28 @@ export default function App() {
       typeof startupLastState.snap?.volume === "number" &&
       !isNaN(startupLastState.snap.volume)
     ) {
-      return Math.max(0, Math.min(1, startupLastState.snap.volume));
+      const clamped = Math.max(0, Math.min(1, startupLastState.snap.volume));
+      syncPlayerAudioFromExternal(clamped);
+      return clamped;
     }
-    const saved = safeLocalStorage.getItem("stitch_player_volume");
-    if (saved !== null) {
-      const parsed = parseFloat(saved);
-      if (!isNaN(parsed) && parsed >= 0 && parsed <= 1) {
-        return parsed;
-      }
-    }
-    return 1;
+    return getPlayerAudioState().effectiveVolume;
   });
 
+  useEffect(() => {
+    const onAudioSync = (e: Event) => {
+      const custom = e as CustomEvent<PlayerAudioState>;
+      const eff = custom?.detail?.effectiveVolume;
+      if (typeof eff === "number" && Number.isFinite(eff)) {
+        setGlobalVolume((prev) => (Math.abs(prev - eff) > 0.0005 ? eff : prev));
+      }
+    };
+    window.addEventListener(PLAYER_AUDIO_SYNC_EVENT, onAudioSync);
+    return () => window.removeEventListener(PLAYER_AUDIO_SYNC_EVENT, onAudioSync);
+  }, []);
+
   const handleGlobalVolumeChange = useCallback((newVol: number) => {
-    const clamped = Math.max(0, Math.min(1, newVol));
-    setGlobalVolume(clamped);
-    safeLocalStorage.setItem("stitch_player_volume", clamped.toString());
+    const next = setPlayerAudioVolume(newVol);
+    setGlobalVolume(next.effectiveVolume);
   }, []);
 
   const [isDiagnosticsOpen, setIsDiagnosticsOpen] = useState(false);
@@ -11374,6 +11387,79 @@ export default function App() {
                     focusRequestId={mapFocusState.reqId}
                     focusedMapFilter={focusedMapFilter}
                     activeAlbumName={activeAlbum?.name || null}
+                    isMapViewActive={viewMode === "map"}
+                    mapPlayerHostProps={{
+                      volume: globalVolume,
+                      onVolumeChange: handleGlobalVolumeChange,
+                      thumbnailScale,
+                      setThumbnailScale,
+                      currentFootageScale,
+                      setCurrentFootageScale,
+                      footageScrubScale,
+                      setFootageScrubScale,
+                      albumScrubScale,
+                      setAlbumScrubScale,
+                      hoverThumbnailScale,
+                      hoverThumbnailOffset,
+                      thumbnailLimit,
+                      setThumbnailLimit,
+                      transitionDelay,
+                      autoplayDelay,
+                      preloadBuffer,
+                      minScrubThumbnailSize,
+                      footageScrubRows,
+                      wheelScrubDelay,
+                      slowScrub1h,
+                      slowScrub4h,
+                      slowScrub12h,
+                      pictureDuration,
+                      forceContinuousPlay,
+                      setForceContinuousPlay,
+                      onUpdateVideo: (updatedVid) => {
+                        if (updatedVid.rotation !== undefined) {
+                          setMediaRotation(updatedVid.name, updatedVid.rotation);
+                          if (updatedVid.relativePath) {
+                            setMediaRotation(updatedVid.relativePath, updatedVid.rotation);
+                          }
+                        }
+                        setEditedVideos((prev) => {
+                          const existing = prev.findIndex((v) => v.id === updatedVid.id);
+                          if (existing >= 0) {
+                            const updated = [...prev];
+                            updated[existing] = updatedVid;
+                            return updated;
+                          }
+                          return [...prev, updatedVid];
+                        });
+                        setVideos((prev) => {
+                          const newVids = prev.map((v) =>
+                            v.id === updatedVid.id ? updatedVid : v,
+                          );
+                          videosRef.current = newVids;
+                          updateCachedMetadata(updatedVid.id, {
+                            duration: updatedVid.duration,
+                            startTime: updatedVid.startTime,
+                            name: updatedVid.name,
+                            size: updatedVid.size,
+                            rotation: updatedVid.rotation,
+                          });
+                          return newVids;
+                        });
+                      },
+                      onToggleExclude: handleToggleExclude,
+                      onRelinkVideo: handleRelinkVideo,
+                      onOpenFlags: () => {
+                        setIsFlagsOpen(true);
+                        setIsSessionsOpen(false);
+                        setIsBookmarksOpen(false);
+                      },
+                      includePhotos,
+                      onTogglePhotos: togglePhotos,
+                      includeVideos,
+                      onToggleVideos: toggleVideos,
+                      isSystemModalOpen: hasBlockingAppModal,
+                      isMobileView,
+                    }}
                     onOpenInAlbum={(album, video, startOffsetSec = 0) => {
                       lastOpenedMediaFromMapAtRef.current = Date.now();
                       const isPhotoItem = !video.isYouTube && isPhoto(video.file || video.name);
@@ -11426,6 +11512,100 @@ export default function App() {
                         reqId: Date.now() + Math.random(),
                       });
                       setViewMode("player");
+                    }}
+                    onSaveMapStitchAlbum={(requestedName, stitchedVids, mapFilter, gpsSeeds) => {
+                      if (!stitchedVids || stitchedVids.length === 0) return null;
+                      const trimmed = requestedName.trim();
+                      if (!trimmed) return null;
+                      const sorted = prepareMapAlbumVideos(stitchedVids);
+                      if (sorted.length === 0) return null;
+                      let totalVideos = 0;
+                      let totalPhotos = 0;
+                      let totalBytes = 0;
+                      let totalDurationSec = 0;
+                      let earliestTimestamp: number | undefined;
+                      let latestTimestamp: number | undefined;
+                      for (const v of sorted) {
+                        if (isPhoto(v.file || v.name)) totalPhotos += 1;
+                        else totalVideos += 1;
+                        totalBytes += v.size || 0;
+                        totalDurationSec += v.duration || 0;
+                        if (v.startTime > 0) {
+                          if (earliestTimestamp === undefined || v.startTime < earliestTimestamp) {
+                            earliestTimestamp = v.startTime;
+                          }
+                          if (latestTimestamp === undefined || v.startTime > latestTimestamp) {
+                            latestTimestamp = v.startTime;
+                          }
+                        }
+                      }
+                      const stats: AlbumScanStats = {
+                        totalFiles: sorted.length,
+                        totalVideos,
+                        totalPhotos,
+                        totalFolders: 0,
+                        totalBytes,
+                        totalDurationSec: Math.round(totalDurationSec),
+                        earliestTimestamp,
+                        latestTimestamp,
+                        scanDurationMs: 0,
+                        lastScannedTimestamp: Date.now(),
+                      };
+                      const newAlbum: Album = {
+                        kind: "local",
+                        id: `album_map_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                        name: trimmed,
+                        directories: [],
+                        includeSubfolders: false,
+                        includePhotos: totalPhotos > 0,
+                        includeVideos: totalVideos > 0 || totalPhotos === 0,
+                        stitch: true,
+                        isMapCollection: true,
+                        mapFilter: {
+                          ...mapFilter,
+                          itemCount: sorted.length,
+                        },
+                        scanStats: stats,
+                        createdAt: Date.now(),
+                        lastModified: Date.now(),
+                      };
+                      albumVideosCacheRef.current[newAlbum.id] = sorted;
+                      cacheAlbumLru(newAlbum.id, sorted);
+                      const seedByKey = new Map<string, AlbumGpsSeedInput>();
+                      if (gpsSeeds && gpsSeeds.length > 0) {
+                        for (let sIdx = 0; sIdx < gpsSeeds.length; sIdx++) {
+                          const s = gpsSeeds[sIdx];
+                          if (!s.video) continue;
+                          seedByKey.set(getGpsFileKey(s.video), s);
+                          if (s.video.id) seedByKey.set(s.video.id, s);
+                        }
+                      }
+                      const bulkSeeds: AlbumGpsSeedInput[] = sorted.map((v) => {
+                        const matched = seedByKey.get(getGpsFileKey(v)) || seedByKey.get(v.id);
+                        if (matched && matched.coords) {
+                          return {
+                            video: v,
+                            coords: matched.coords,
+                            isCalculated: Boolean(matched.isCalculated),
+                            locationName: matched.locationName || v.locationName || null,
+                          };
+                        }
+                        const knownReal = resolveRealGpsForVideoSync(v);
+                        return {
+                          video: v,
+                          coords: knownReal,
+                          isCalculated: false,
+                          locationName: v.locationName || null,
+                        };
+                      });
+                      seedAlbumGpsRecordsBulk(newAlbum.id, bulkSeeds, sorted.length);
+                      setAlbums((prev) => [newAlbum, ...prev]);
+                      void saveAlbumMediaCacheNow(newAlbum, sorted, stats);
+                      showAppToast(
+                        `Saved album "${trimmed}" with ${sorted.length.toLocaleString()} item${sorted.length === 1 ? "" : "s"}.`,
+                        "info",
+                      );
+                      return newAlbum;
                     }}
                     onOpenFilteredAsAlbum={(filteredVids, mapFilter, gpsSeeds) => {
                       if (!filteredVids || filteredVids.length === 0) return;

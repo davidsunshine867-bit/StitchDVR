@@ -31,7 +31,6 @@ import {
   BoxSelect,
   Hexagon,
   Building2,
-  FolderPlus,
   Sparkles,
   Pause,
   SkipBack,
@@ -47,8 +46,21 @@ import {
   Info,
   Monitor,
   RefreshCw,
+  Save,
+  Link2,
+  Link2Off,
+  ArrowLeft,
 } from "lucide-react";
 import { Album, MapAlbumFilterState, VideoFile, isYouTubeAlbum } from "../types";
+import UnifiedPlayer from "./UnifiedPlayer";
+import {
+  MAP_PLAYER_NAMESPACE,
+  MAP_PLAYER_RESYNC_EVENT,
+  clearNamespacedPlayerConfigs,
+  forkAllPlayerConfigsToNamespace,
+  loadMapPlayerSyncConfigEnabled,
+  saveMapPlayerSyncConfigEnabled,
+} from "../utils/playerConfigStore";
 import {
   CalculatedGpsMatch,
   CalculatedGpsSettings,
@@ -865,6 +877,143 @@ export interface FocusedMapFilterRequest {
   reqId: number;
 }
 
+export interface MapPlayerHostProps {
+  volume: number;
+  onVolumeChange: (volume: number) => void;
+  thumbnailScale?: number;
+  setThumbnailScale?: (scale: number) => void;
+  currentFootageScale?: number;
+  setCurrentFootageScale?: (scale: number) => void;
+  footageScrubScale?: number;
+  setFootageScrubScale?: (scale: number) => void;
+  albumScrubScale?: number;
+  setAlbumScrubScale?: (scale: number) => void;
+  hoverThumbnailScale?: number;
+  hoverThumbnailOffset?: number;
+  thumbnailLimit?: number;
+  setThumbnailLimit?: (limit: number) => void;
+  transitionDelay?: number;
+  autoplayDelay?: number;
+  preloadBuffer?: string;
+  minScrubThumbnailSize?: number;
+  footageScrubRows?: number;
+  wheelScrubDelay?: number;
+  slowScrub1h?: number;
+  slowScrub4h?: number;
+  slowScrub12h?: number;
+  pictureDuration?: number;
+  forceContinuousPlay?: boolean;
+  setForceContinuousPlay?: (val: boolean) => void;
+  onUpdateVideo?: (video: VideoFile) => void;
+  onToggleExclude?: (video: VideoFile) => void;
+  onRelinkVideo?: (videoId: string, newFile: File) => void;
+  onOpenFlags?: () => void;
+  includePhotos?: boolean;
+  onTogglePhotos?: () => void;
+  includeVideos?: boolean;
+  onToggleVideos?: () => void;
+  isSystemModalOpen?: boolean;
+  isMobileView?: boolean;
+}
+
+interface MapPlayerSessionState {
+  sessionKey: number;
+  title: string;
+  videos: VideoFile[];
+  gpsSeeds: AlbumGpsSeedInput[];
+  mapFilter: MapAlbumFilterState;
+  savedAlbum: Album | null;
+  sourceListKey: string;
+  timeRangeStart: number;
+  timeRangeEnd: number;
+  jumpToTime: {
+    timestamp: number;
+    videoId?: string;
+    videoName?: string;
+    offsetSec?: number;
+    reqId: number;
+    autoPlay: boolean;
+    fromSearch: boolean;
+  } | null;
+}
+
+const fastCompareMapVideos = (a: VideoFile, b: VideoFile): number => {
+  if (a.startTime !== b.startTime) return a.startTime - b.startTime;
+  const pathA = a.absolutePath || a.relativePath || a.name;
+  const pathB = b.absolutePath || b.relativePath || b.name;
+  if (pathA !== pathB) return pathA < pathB ? -1 : 1;
+  if (a.id !== b.id) return a.id < b.id ? -1 : 1;
+  return 0;
+};
+
+const getMapVideoDedupeKey = (v: VideoFile): string =>
+  v.absolutePath
+    ? `abs_${v.absolutePath.toLowerCase()}`
+    : v.relativePath
+      ? `rel_${v.relativePath.toLowerCase()}_${v.size}_${v.lastModified}`
+      : `id_${v.id}`;
+
+const prepareMapStitchVideosWithAlias = (
+  items: VideoFile[],
+): { videos: VideoFile[]; aliasById: Map<string, VideoFile> } => {
+  const aliasById = new Map<string, VideoFile>();
+  if (!items || items.length === 0) return { videos: [], aliasById };
+  const sorted = [...items].sort(fastCompareMapVideos);
+  const seenKeys = new Map<string, VideoFile>();
+  const seenSigs = new Map<string, VideoFile>();
+  const seenIds = new Set<string>();
+  const out: VideoFile[] = [];
+
+  for (let i = 0; i < sorted.length; i++) {
+    const v = sorted[i];
+    if (!v) continue;
+    const dedupeKey = getMapVideoDedupeKey(v);
+    const existingByKey = seenKeys.get(dedupeKey);
+    if (existingByKey) {
+      if (v.id) aliasById.set(v.id, existingByKey);
+      continue;
+    }
+
+    const normName = (v.name || v.file?.name || "").trim().toLowerCase();
+    const sz = Number.isFinite(v.size) ? v.size : v.file?.size || 0;
+    const lm = Number.isFinite(v.lastModified) ? v.lastModified : v.file?.lastModified || 0;
+    const sigKey =
+      sz > 0 && lm > 0 && normName
+        ? `${normName}|${sz}|${lm}|${Math.round((v.startTime || 0) / 1000)}`
+        : "";
+    const existingBySig = sigKey ? seenSigs.get(sigKey) : undefined;
+    if (existingBySig) {
+      if (v.id) aliasById.set(v.id, existingBySig);
+      continue;
+    }
+
+    let item = v;
+    const baseId = v.id || `${v.name || "media"}-${sz}-${lm}`;
+    if (seenIds.has(baseId)) {
+      let dupIdx = 2;
+      let uniqueId = `${baseId}__mapdup${dupIdx}`;
+      while (seenIds.has(uniqueId)) {
+        dupIdx += 1;
+        uniqueId = `${baseId}__mapdup${dupIdx}`;
+      }
+      seenIds.add(uniqueId);
+      item = { ...v, id: uniqueId };
+    } else {
+      seenIds.add(baseId);
+      if (!v.id) {
+        item = { ...v, id: baseId };
+      }
+    }
+
+    seenKeys.set(dedupeKey, item);
+    if (sigKey) seenSigs.set(sigKey, item);
+    if (v.id) aliasById.set(v.id, item);
+    aliasById.set(item.id, item);
+    out.push(item);
+  }
+  return { videos: out, aliasById };
+};
+
 interface WorldMapViewProps {
   videos: VideoFile[];
   albums?: Album[];
@@ -882,8 +1031,16 @@ interface WorldMapViewProps {
     mapFilter: MapAlbumFilterState,
     gpsSeeds?: AlbumGpsSeedInput[],
   ) => void;
+  onSaveMapStitchAlbum?: (
+    albumName: string,
+    videos: VideoFile[],
+    mapFilter: MapAlbumFilterState,
+    gpsSeeds?: AlbumGpsSeedInput[],
+  ) => Album | null;
   onOpenCalculatedGpsSettings?: () => void;
   activeAlbumName?: string | null;
+  isMapViewActive?: boolean;
+  mapPlayerHostProps?: MapPlayerHostProps;
 }
 
 const THEME_STORAGE_KEY = "stitch_dvr_offline_map_theme";
@@ -1316,12 +1473,26 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   onOpenInPlayer,
   onOpenInAlbum,
   onOpenFilteredAsAlbum,
+  onSaveMapStitchAlbum,
   onOpenCalculatedGpsSettings,
   activeAlbumName,
+  isMapViewActive = true,
+  mapPlayerHostProps,
 }) => {
   const [detailsTick, setDetailsTick] = useState(0);
   const [gpsTick, setGpsTick] = useState(0);
   const [citiesVersion, setCitiesVersion] = useState(0);
+
+  // Embedded Map Player state + Config Sync state
+  const [mapPlayerSession, setMapPlayerSession] = useState<MapPlayerSessionState | null>(null);
+  const [mapPlayerSyncConfig, setMapPlayerSyncConfig] = useState<boolean>(() =>
+    loadMapPlayerSyncConfigEnabled(),
+  );
+  const [mapPlayerSyncEpoch, setMapPlayerSyncEpoch] = useState(0);
+  const [isSaveStitchModalOpen, setIsSaveStitchModalOpen] = useState(false);
+  const [saveStitchAlbumName, setSaveStitchAlbumName] = useState("");
+  const [saveStitchError, setSaveStitchError] = useState<string | null>(null);
+  const saveStitchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Filters (initialized from saved session so leaving & returning restores exact Map state)
   const [sourceFilter, setSourceFilter] = useState<"all" | "real" | "calculated">(
@@ -3832,6 +4003,264 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     setPopupTarget({ point: pt, offsetSec });
   }, []);
 
+  const buildMapFilterSnapshotForPoints = useCallback(
+    (points: PlottedMediaPoint[]): MapAlbumFilterState => {
+      let savedPolygon: Array<{ lat: number; lng: number }> | undefined;
+      let savedBounds: MapAlbumFilterState["bounds"] = null;
+
+      if (isPolygonClosed && polygonPts.length >= 3) {
+        savedPolygon = polygonPts.map((p) => ({ lat: p.lat, lng: p.lng }));
+      } else if (filterToViewport && currentBounds) {
+        savedBounds = {
+          minLat: currentBounds.minLat,
+          maxLat: currentBounds.maxLat,
+          minLng: currentBounds.minLng,
+          maxLng: currentBounds.maxLng,
+        };
+        savedPolygon = [
+          { lat: currentBounds.maxLat, lng: currentBounds.minLng },
+          { lat: currentBounds.maxLat, lng: currentBounds.maxLng },
+          { lat: currentBounds.minLat, lng: currentBounds.maxLng },
+          { lat: currentBounds.minLat, lng: currentBounds.minLng },
+        ];
+      } else if (points.length > 0) {
+        let minLat = Infinity;
+        let maxLat = -Infinity;
+        let minLng = Infinity;
+        let maxLng = -Infinity;
+        for (let i = 0; i < points.length; i++) {
+          const c = points[i].coords;
+          if (c.lat < minLat) minLat = c.lat;
+          if (c.lat > maxLat) maxLat = c.lat;
+          if (c.lng < minLng) minLng = c.lng;
+          if (c.lng > maxLng) maxLng = c.lng;
+        }
+        const latPad = Math.max(0.01, (maxLat - minLat) * 0.08);
+        const lngPad = Math.max(0.01, (maxLng - minLng) * 0.08);
+        savedBounds = {
+          minLat: Math.max(-85, minLat - latPad),
+          maxLat: Math.min(85, maxLat + latPad),
+          minLng: Math.max(-180, minLng - lngPad),
+          maxLng: Math.min(180, maxLng + lngPad),
+        };
+        savedPolygon = [
+          { lat: savedBounds.maxLat, lng: savedBounds.minLng },
+          { lat: savedBounds.maxLat, lng: savedBounds.maxLng },
+          { lat: savedBounds.minLat, lng: savedBounds.maxLng },
+          { lat: savedBounds.minLat, lng: savedBounds.minLng },
+        ];
+      }
+
+      return {
+        itemCount: points.length,
+        polygonPts: savedPolygon,
+        isPolygonClosed: Boolean(savedPolygon && savedPolygon.length >= 3),
+        bounds: savedBounds,
+        camera: savedMapSession.camera ? { ...savedMapSession.camera } : null,
+        filterToViewport,
+        selectedAlbumIds: selectedAlbumIds ? Array.from(selectedAlbumIds) : null,
+        selectedCityNames: selectedCityNames ? Array.from(selectedCityNames) : null,
+        sourceFilter,
+        mediaFilter,
+        searchQuery,
+      };
+    },
+    [
+      isPolygonClosed,
+      polygonPts,
+      filterToViewport,
+      currentBounds,
+      selectedAlbumIds,
+      selectedCityNames,
+      sourceFilter,
+      mediaFilter,
+      searchQuery,
+    ],
+  );
+
+  const launchMapPlayerStitch = useCallback(
+    (opts: {
+      points: PlottedMediaPoint[];
+      focusPoint?: PlottedMediaPoint | null;
+      offsetSec?: number;
+      title?: string;
+      sourceListKey?: string;
+    }) => {
+      const { points, focusPoint, offsetSec = 0, title, sourceListKey = "" } = opts;
+      if (!mapPlayerHostProps || !points || points.length === 0) {
+        if (focusPoint) {
+          handleOpenPopup(focusPoint, offsetSec);
+        }
+        return;
+      }
+
+      // If Map Player is already open with the exact same source list (e.g. filtered sidebar list), jump directly!
+      if (
+        sourceListKey &&
+        mapPlayerSession &&
+        mapPlayerSession.sourceListKey === sourceListKey &&
+        mapPlayerSession.videos.length > 0 &&
+        focusPoint
+      ) {
+        const matched =
+          mapPlayerSession.videos.find((v) => v.id === focusPoint.video.id) ||
+          mapPlayerSession.videos.find(
+            (v) =>
+              v.name === focusPoint.video.name &&
+              Math.abs((v.startTime || 0) - (focusPoint.video.startTime || 0)) <= 1000,
+          ) ||
+          focusPoint.video;
+        setMapPlayerSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                jumpToTime: {
+                  timestamp: matched.startTime + offsetSec * 1000,
+                  videoId: matched.id,
+                  videoName: matched.name,
+                  offsetSec,
+                  reqId: Date.now() + Math.random(),
+                  autoPlay: true,
+                  fromSearch: false,
+                },
+              }
+            : prev,
+        );
+        return;
+      }
+
+      const rawVideos = points.map((p) => p.video);
+      const { videos: preparedVideos, aliasById } = prepareMapStitchVideosWithAlias(rawVideos);
+      if (preparedVideos.length === 0) return;
+
+      let minStart = Infinity;
+      let maxEnd = -Infinity;
+      for (let i = 0; i < preparedVideos.length; i++) {
+        const v = preparedVideos[i];
+        if (v.startTime < minStart) minStart = v.startTime;
+        const endMs = v.startTime + Math.max(2, v.duration || 2) * 1000;
+        if (endMs > maxEnd) maxEnd = endMs;
+      }
+      if (!Number.isFinite(minStart)) minStart = Date.now();
+      if (!Number.isFinite(maxEnd) || maxEnd <= minStart) maxEnd = minStart + 60000;
+
+      const rawFocus = focusPoint?.video || rawVideos[0];
+      const targetVideo =
+        (rawFocus?.id ? aliasById.get(rawFocus.id) : undefined) || preparedVideos[0];
+
+      const gpsSeeds: AlbumGpsSeedInput[] = points.map((p) => ({
+        video: p.video,
+        coords: p.coords,
+        isCalculated: p.isCalculated,
+        locationName: p.locationLabel || null,
+      }));
+      const mapFilter = buildMapFilterSnapshotForPoints(points);
+
+      const resolvedTitle =
+        title ||
+        focusPoint?.locationLabel ||
+        (preparedVideos.length === 1
+          ? preparedVideos[0].name
+          : `Map Stitch (${preparedVideos.length.toLocaleString()} items)`);
+
+      setPopupTarget(null);
+      setFanoutState(null);
+      setExpandingIndicator(null);
+      setHoverInfo(null);
+
+      setMapPlayerSession({
+        sessionKey: Date.now() + Math.random(),
+        title: resolvedTitle,
+        videos: preparedVideos,
+        gpsSeeds,
+        mapFilter,
+        savedAlbum: null,
+        sourceListKey,
+        timeRangeStart: minStart,
+        timeRangeEnd: maxEnd,
+        jumpToTime: {
+          timestamp: targetVideo.startTime + offsetSec * 1000,
+          videoId: targetVideo.id,
+          videoName: targetVideo.name,
+          offsetSec,
+          reqId: Date.now() + Math.random(),
+          autoPlay: true,
+          fromSearch: false,
+        },
+      });
+    },
+    [mapPlayerHostProps, mapPlayerSession, handleOpenPopup, buildMapFilterSnapshotForPoints],
+  );
+
+  const handleAutoDetachMapPlayerConfig = useCallback(() => {
+    saveMapPlayerSyncConfigEnabled(false);
+    setMapPlayerSyncConfig(false);
+  }, []);
+
+  const handleToggleMapPlayerSyncConfig = useCallback(() => {
+    setMapPlayerSyncConfig((prev) => {
+      if (prev) {
+        forkAllPlayerConfigsToNamespace(MAP_PLAYER_NAMESPACE);
+        saveMapPlayerSyncConfigEnabled(false);
+        return false;
+      } else {
+        clearNamespacedPlayerConfigs(MAP_PLAYER_NAMESPACE);
+        saveMapPlayerSyncConfigEnabled(true);
+        setMapPlayerSyncEpoch((e) => e + 1);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent(MAP_PLAYER_RESYNC_EVENT));
+        }
+        return true;
+      }
+    });
+  }, []);
+
+  const handleOpenSaveStitchModal = useCallback(() => {
+    if (!mapPlayerSession) return;
+    const existingNames = new Set(albums.map((a) => a.name.trim().toLowerCase()));
+    let idx = 1;
+    let suggested = `Map View Album #${idx}`;
+    while (existingNames.has(suggested.toLowerCase())) {
+      idx += 1;
+      suggested = `Map View Album #${idx}`;
+    }
+    setSaveStitchAlbumName(suggested);
+    setSaveStitchError(null);
+    setIsSaveStitchModalOpen(true);
+    window.setTimeout(() => {
+      saveStitchInputRef.current?.focus();
+      saveStitchInputRef.current?.select();
+    }, 30);
+  }, [mapPlayerSession, albums]);
+
+  const handleConfirmSaveStitchAlbum = useCallback(() => {
+    if (!mapPlayerSession || !onSaveMapStitchAlbum) return;
+    const trimmed = saveStitchAlbumName.trim();
+    if (!trimmed) {
+      setSaveStitchError("Please enter an album name.");
+      return;
+    }
+    const created = onSaveMapStitchAlbum(
+      trimmed,
+      mapPlayerSession.videos,
+      mapPlayerSession.mapFilter,
+      mapPlayerSession.gpsSeeds,
+    );
+    if (created) {
+      setMapPlayerSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              savedAlbum: created,
+              title: created.name,
+            }
+          : prev,
+      );
+      setIsSaveStitchModalOpen(false);
+      setSaveStitchError(null);
+    }
+  }, [mapPlayerSession, onSaveMapStitchAlbum, saveStitchAlbumName]);
+
   const handleOpenInAlbumAction = useCallback(
     (album: Album, video: VideoFile, startOffsetSec: number = 0) => {
       if (onOpenInAlbum) {
@@ -4670,71 +5099,25 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 </button>
               </div>
 
-              {/* Split Actions Row: Open in Album (Left) | Open in Memory Show (Right) for Filtered Media */}
+              {/* Split Actions Row: Open in Map Player (Left) | Open in Memory Show (Right) for Filtered Media */}
               {listPoints.length > 0 && (
                 <div className="grid grid-cols-2 gap-1.5">
-                  {onOpenFilteredAsAlbum && (
+                  {(mapPlayerHostProps || onOpenFilteredAsAlbum) && (
                     <button
                       type="button"
                       onClick={() => {
-                        let savedPolygon: Array<{ lat: number; lng: number }> | undefined;
-                        let savedBounds: MapAlbumFilterState["bounds"] = null;
-
-                        if (isPolygonClosed && polygonPts.length >= 3) {
-                          savedPolygon = polygonPts.map((p) => ({ lat: p.lat, lng: p.lng }));
-                        } else if (filterToViewport && currentBounds) {
-                          savedBounds = {
-                            minLat: currentBounds.minLat,
-                            maxLat: currentBounds.maxLat,
-                            minLng: currentBounds.minLng,
-                            maxLng: currentBounds.maxLng,
-                          };
-                          savedPolygon = [
-                            { lat: currentBounds.maxLat, lng: currentBounds.minLng },
-                            { lat: currentBounds.maxLat, lng: currentBounds.maxLng },
-                            { lat: currentBounds.minLat, lng: currentBounds.maxLng },
-                            { lat: currentBounds.minLat, lng: currentBounds.minLng },
-                          ];
-                        } else if (listPoints.length > 0) {
-                          let minLat = Infinity;
-                          let maxLat = -Infinity;
-                          let minLng = Infinity;
-                          let maxLng = -Infinity;
-                          for (const p of listPoints) {
-                            if (p.coords.lat < minLat) minLat = p.coords.lat;
-                            if (p.coords.lat > maxLat) maxLat = p.coords.lat;
-                            if (p.coords.lng < minLng) minLng = p.coords.lng;
-                            if (p.coords.lng > maxLng) maxLng = p.coords.lng;
-                          }
-                          const latPad = Math.max(0.01, (maxLat - minLat) * 0.08);
-                          const lngPad = Math.max(0.01, (maxLng - minLng) * 0.08);
-                          savedBounds = {
-                            minLat: Math.max(-85, minLat - latPad),
-                            maxLat: Math.min(85, maxLat + latPad),
-                            minLng: Math.max(-180, minLng - lngPad),
-                            maxLng: Math.min(180, maxLng + lngPad),
-                          };
-                          savedPolygon = [
-                            { lat: savedBounds.maxLat, lng: savedBounds.minLng },
-                            { lat: savedBounds.maxLat, lng: savedBounds.maxLng },
-                            { lat: savedBounds.minLat, lng: savedBounds.maxLng },
-                            { lat: savedBounds.minLat, lng: savedBounds.minLng },
-                          ];
+                        if (mapPlayerHostProps) {
+                          launchMapPlayerStitch({
+                            points: listPoints,
+                            focusPoint: listPoints[0],
+                            offsetSec: 0,
+                            title: `Map Player (${listPoints.length.toLocaleString()} filtered)`,
+                            sourceListKey: `filtered_${listPoints.length}_${listPoints[0]?.video.id || ""}_${listPoints[listPoints.length - 1]?.video.id || ""}`,
+                          });
+                          return;
                         }
-
-                        const snapshot: MapAlbumFilterState = {
-                          itemCount: listPoints.length,
-                          polygonPts: savedPolygon,
-                          isPolygonClosed: Boolean(savedPolygon && savedPolygon.length >= 3),
-                          bounds: savedBounds,
-                          camera: savedMapSession.camera ? { ...savedMapSession.camera } : null,
-                          filterToViewport,
-                          selectedAlbumIds: selectedAlbumIds ? Array.from(selectedAlbumIds) : null,
-                          selectedCityNames: selectedCityNames ? Array.from(selectedCityNames) : null,
-                          sourceFilter,
-                          mediaFilter,
-                          searchQuery,
-                        };
+                        if (!onOpenFilteredAsAlbum) return;
+                        const snapshot = buildMapFilterSnapshotForPoints(listPoints);
                         onOpenFilteredAsAlbum(
                           listPoints.map((p) => p.video),
                           snapshot,
@@ -4747,11 +5130,11 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                         );
                       }}
                       className="px-2 py-1.5 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 text-white text-[10.5px] font-semibold flex items-center justify-center gap-1 shadow-sm cursor-pointer transition-colors min-w-0"
-                      title="Create a new temporary album (e.g. Map View Album #1) containing all filtered items and open it in the player scrub bar"
+                      title="Open all filtered items as a temporary stitched session inside the embedded Map Player (you can save it as a permanent album with Save Stitch as Album)"
                     >
-                      <FolderPlus className="w-3.5 h-3.5 shrink-0" />
+                      <Play className="w-3.5 h-3.5 shrink-0" />
                       <span className="truncate">
-                        Open in Album ({listPoints.length.toLocaleString()})
+                        Open in Map Player ({listPoints.length.toLocaleString()})
                       </span>
                     </button>
                   )}
@@ -4909,10 +5292,16 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                               <div
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  handleOpenPopup(pt, 0);
+                                  launchMapPlayerStitch({
+                                    points: listPoints,
+                                    focusPoint: pt,
+                                    offsetSec: 0,
+                                    title: `Map Player (${listPoints.length.toLocaleString()} items)`,
+                                    sourceListKey: `filtered_${listPoints.length}_${listPoints[0]?.video.id || ""}_${listPoints[listPoints.length - 1]?.video.id || ""}`,
+                                  });
                                 }}
                                 className="relative h-20 bg-zinc-900 flex items-center justify-center overflow-hidden group/th"
-                                title="Click to open in popup viewer"
+                                title="Play stitched timeline starting at this item in Map Player"
                               >
                                 <MapSidebarThumb video={pt.video} isPhotoItem={pt.isPhotoItem} />
                                 <span
@@ -4935,7 +5324,13 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                                     type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      handleOpenPopup(pt, 0);
+                                      launchMapPlayerStitch({
+                                        points: listPoints,
+                                        focusPoint: pt,
+                                        offsetSec: 0,
+                                        title: `Map Player (${listPoints.length.toLocaleString()} items)`,
+                                        sourceListKey: `filtered_${listPoints.length}_${listPoints[0]?.video.id || ""}_${listPoints[listPoints.length - 1]?.video.id || ""}`,
+                                      });
                                     }}
                                     className="flex-1 inline-flex items-center justify-center gap-1 px-1.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white text-[9.5px] font-semibold cursor-pointer"
                                   >
@@ -5017,10 +5412,16 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                handleOpenPopup(pt, 0);
+                                launchMapPlayerStitch({
+                                  points: listPoints,
+                                  focusPoint: pt,
+                                  offsetSec: 0,
+                                  title: `Map Player (${listPoints.length.toLocaleString()} items)`,
+                                  sourceListKey: `filtered_${listPoints.length}_${listPoints[0]?.video.id || ""}_${listPoints[listPoints.length - 1]?.video.id || ""}`,
+                                });
                               }}
                               className="inline-flex items-center justify-center gap-1 px-1.5 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-[9.5px] font-semibold cursor-pointer shrink-0"
-                              title="Open in local popup viewer"
+                              title="Play in Map Player"
                             >
                               <Play className="w-2.5 h-2.5" />
                               <span>Play</span>
@@ -5090,7 +5491,15 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                             <MapItemFilmstrip
                               video={pt.video}
                               isPhotoItem={pt.isPhotoItem}
-                              onPlayOffset={(offsetSec) => handleOpenPopup(pt, offsetSec)}
+                              onPlayOffset={(offsetSec) =>
+                                launchMapPlayerStitch({
+                                  points: listPoints,
+                                  focusPoint: pt,
+                                  offsetSec,
+                                  title: `Map Player (${listPoints.length.toLocaleString()} items)`,
+                                  sourceListKey: `filtered_${listPoints.length}_${listPoints[0]?.video.id || ""}_${listPoints[listPoints.length - 1]?.video.id || ""}`,
+                                })
+                              }
                             />
                           )}
 
@@ -5099,10 +5508,16 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                handleOpenPopup(pt, 0);
+                                launchMapPlayerStitch({
+                                  points: listPoints,
+                                  focusPoint: pt,
+                                  offsetSec: 0,
+                                  title: `Map Player (${listPoints.length.toLocaleString()} items)`,
+                                  sourceListKey: `filtered_${listPoints.length}_${listPoints[0]?.video.id || ""}_${listPoints[listPoints.length - 1]?.video.id || ""}`,
+                                });
                               }}
                               className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-semibold cursor-pointer"
-                              title="Open in local popup viewer"
+                              title="Play in Map Player"
                             >
                               <Play className="w-2.5 h-2.5" />
                               <span>Play</span>
@@ -5237,8 +5652,18 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                       </div>
                       {thumbUrl && (
                         <div
-                          onClick={() => handleOpenPopup(selectedPoint, 0)}
+                          onClick={() =>
+                            launchMapPlayerStitch({
+                              points: selectedCluster.items,
+                              focusPoint: selectedPoint,
+                              offsetSec: 0,
+                              title:
+                                selectedPoint.locationLabel ||
+                                `${selectedCluster.items.length} items here`,
+                            })
+                          }
                           className="relative w-full h-24 rounded-lg overflow-hidden bg-zinc-900 border border-zinc-800 cursor-pointer"
+                          title="Play all items at this pin stitched together starting at the selected item"
                         >
                           <img src={thumbUrl} alt={selectedPoint.video.name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                           {!selectedPoint.isPhotoItem && selectedPoint.video.duration > 0 && (
@@ -5276,8 +5701,18 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => handleOpenPopup(selectedPoint, 0)}
+                          onClick={() =>
+                            launchMapPlayerStitch({
+                              points: selectedCluster.items,
+                              focusPoint: selectedPoint,
+                              offsetSec: 0,
+                              title:
+                                selectedPoint.locationLabel ||
+                                `${selectedCluster.items.length} items here`,
+                            })
+                          }
                           className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold cursor-pointer"
+                          title="Stitch all items in this thumbnail and play from the selected item in Map Player"
                         >
                           <Play className="w-3 h-3" />
                           <span>Play</span>
@@ -5434,9 +5869,18 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
                   {thumbUrl && (
                     <div
-                      onClick={() => handleOpenPopup(selectedPoint, 0)}
+                      onClick={() =>
+                        launchMapPlayerStitch({
+                          points: selectedCluster.items,
+                          focusPoint: selectedPoint,
+                          offsetSec: 0,
+                          title:
+                            selectedPoint.locationLabel ||
+                            `${selectedCluster.items.length} items here`,
+                        })
+                      }
                       className="w-full h-24 rounded-lg overflow-hidden bg-zinc-900 border border-zinc-800 cursor-pointer relative group/popth"
-                      title="Click to open in popup viewer"
+                      title="Play stitched cluster starting from this item in Map Player"
                     >
                       <img
                         src={thumbUrl}
@@ -5508,9 +5952,18 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => handleOpenPopup(selectedPoint, 0)}
+                      onClick={() =>
+                        launchMapPlayerStitch({
+                          points: selectedCluster.items,
+                          focusPoint: selectedPoint,
+                          offsetSec: 0,
+                          title:
+                            selectedPoint.locationLabel ||
+                            `${selectedCluster.items.length} items here`,
+                        })
+                      }
                       className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold cursor-pointer"
-                      title="Play/view in local popup window"
+                      title="Stitch all items in this thumbnail and play from the selected item in Map Player"
                     >
                       <Play className="w-3 h-3" />
                       <span>Play</span>
@@ -5584,11 +6037,21 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               onVisibleSlotCountChange={handleVisibleSlotCountChange}
               onInteractionPauseChange={handleFanoutInteractionPause}
               onPlay={(item) => {
-                const pt: PlottedMediaPoint = {
-                  ...item,
-                  folderPath: getItemFolderPath(item.video),
-                };
-                handleOpenPopup(pt, 0);
+                const folderPts: PlottedMediaPoint[] = fanoutState.items.map((fi) => ({
+                  ...fi,
+                  folderPath: getItemFolderPath(fi.video),
+                }));
+                const focusPt =
+                  folderPts.find((p) => p.video.id === item.video.id) || {
+                    ...item,
+                    folderPath: getItemFolderPath(item.video),
+                  };
+                launchMapPlayerStitch({
+                  points: folderPts,
+                  focusPoint: focusPt,
+                  offsetSec: 0,
+                  title: fanoutState.primaryLabel || `${folderPts.length} items`,
+                });
               }}
               onOpenInAlbum={(alb, item) => {
                 handleOpenInAlbumAction(alb, item.video, 0);
@@ -5613,6 +6076,173 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           {/* 750ms Hover "Expanding: (Circle)" progress indicator */}
           {!screensaverActive && expandingIndicator && !selectedClusterKey && (
             <ExpandingProgressBadge indicator={expandingIndicator} />
+          )}
+
+          {/* Embedded Map Player inside Map Viewport (leaves top toolbar & left panel intact) */}
+          {mapPlayerSession && mapPlayerHostProps && (
+            <div className="absolute inset-0 z-30 flex flex-col bg-black border-t border-zinc-800/80">
+              <div className="shrink-0 bg-zinc-900/95 border-b border-zinc-800 px-3 py-1.5 flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setMapPlayerSession(null)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 text-[11px] font-medium cursor-pointer shrink-0 transition-colors"
+                    title="Return to Map View"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Back to Map</span>
+                  </button>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-500/40 text-sky-300 text-[10px] font-mono font-semibold uppercase tracking-wide shrink-0">
+                      Map Player
+                    </span>
+                    <span
+                      className="text-xs font-semibold text-white truncate max-w-[260px]"
+                      title={mapPlayerSession.title}
+                    >
+                      {mapPlayerSession.title}
+                    </span>
+                    <span className="text-[11px] font-mono text-zinc-400 shrink-0 tabular-nums">
+                      ({mapPlayerSession.videos.length.toLocaleString()} item
+                      {mapPlayerSession.videos.length === 1 ? "" : "s"} stitched)
+                    </span>
+                    {mapPlayerSession.savedAlbum ? (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-mono shrink-0">
+                        Saved Album
+                      </span>
+                    ) : (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[10px] font-mono shrink-0">
+                        Temporary Unsaved Stitch
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleToggleMapPlayerSyncConfig}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer transition-colors ${
+                      mapPlayerSyncConfig
+                        ? "bg-emerald-600/25 border-emerald-500/60 text-emerald-200 hover:bg-emerald-600/35"
+                        : "bg-amber-600/20 border-amber-500/50 text-amber-200 hover:bg-amber-600/30"
+                    }`}
+                    title={
+                      mapPlayerSyncConfig
+                        ? "Synced with Main Player Config (editing any setting in Map Player automatically turns Sync OFF; click to detach manually)"
+                        : "Custom Map Player Config (Sync OFF — click to re-sync all HUD/Clock/Age Clock/Scrub settings from Main Player)"
+                    }
+                  >
+                    {mapPlayerSyncConfig ? (
+                      <Link2 className="w-3.5 h-3.5 text-emerald-400" />
+                    ) : (
+                      <Link2Off className="w-3.5 h-3.5 text-amber-400" />
+                    )}
+                    <span>Sync Config: {mapPlayerSyncConfig ? "ON" : "OFF"}</span>
+                  </button>
+
+                  {onSaveMapStitchAlbum && (
+                    <button
+                      type="button"
+                      onClick={handleOpenSaveStitchModal}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold cursor-pointer shadow-sm transition-colors"
+                      title="Save this stitched map collection as a named album in your Albums list"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>Save Stitch as Album</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setMapPlayerSession(null)}
+                    className="p-1 rounded-md text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
+                    title="Close Map Player"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div
+                key={mapPlayerSession.sessionKey}
+                className="flex-1 min-h-0 relative flex flex-col"
+              >
+                <UnifiedPlayer
+                  isActive={Boolean(isMapViewActive && mapPlayerSession)}
+                  configNamespace={MAP_PLAYER_NAMESPACE}
+                  syncConfigWithMain={mapPlayerSyncConfig}
+                  configSyncEpoch={mapPlayerSyncEpoch}
+                  onAutoDetachConfigSync={handleAutoDetachMapPlayerConfig}
+                  videos={mapPlayerSession.videos}
+                  allVideos={mapPlayerSession.videos}
+                  timeRangeStart={mapPlayerSession.timeRangeStart}
+                  timeRangeEnd={mapPlayerSession.timeRangeEnd}
+                  onChangeTimeRange={(start, end) =>
+                    setMapPlayerSession((prev) =>
+                      prev ? { ...prev, timeRangeStart: start, timeRangeEnd: end } : prev,
+                    )
+                  }
+                  jumpToTime={mapPlayerSession.jumpToTime}
+                  activeAlbum={
+                    mapPlayerSession.savedAlbum || {
+                      kind: "local",
+                      id: "__temp_map_player__",
+                      name: mapPlayerSession.title,
+                      directories: [],
+                      includeSubfolders: false,
+                      includePhotos: true,
+                      includeVideos: true,
+                      stitch: true,
+                      isMapCollection: true,
+                      mapFilter: mapPlayerSession.mapFilter,
+                    }
+                  }
+                  volume={mapPlayerHostProps.volume}
+                  onVolumeChange={mapPlayerHostProps.onVolumeChange}
+                  thumbnailScale={mapPlayerHostProps.thumbnailScale}
+                  setThumbnailScale={mapPlayerHostProps.setThumbnailScale}
+                  currentFootageScale={mapPlayerHostProps.currentFootageScale}
+                  setCurrentFootageScale={mapPlayerHostProps.setCurrentFootageScale}
+                  footageScrubScale={mapPlayerHostProps.footageScrubScale}
+                  setFootageScrubScale={mapPlayerHostProps.setFootageScrubScale}
+                  albumScrubScale={mapPlayerHostProps.albumScrubScale}
+                  setAlbumScrubScale={mapPlayerHostProps.setAlbumScrubScale}
+                  hoverThumbnailScale={mapPlayerHostProps.hoverThumbnailScale}
+                  hoverThumbnailOffset={mapPlayerHostProps.hoverThumbnailOffset}
+                  thumbnailLimit={mapPlayerHostProps.thumbnailLimit}
+                  setThumbnailLimit={mapPlayerHostProps.setThumbnailLimit}
+                  transitionDelay={mapPlayerHostProps.transitionDelay}
+                  autoplayDelay={mapPlayerHostProps.autoplayDelay}
+                  preloadBuffer={mapPlayerHostProps.preloadBuffer}
+                  minScrubThumbnailSize={mapPlayerHostProps.minScrubThumbnailSize}
+                  footageScrubRows={mapPlayerHostProps.footageScrubRows}
+                  wheelScrubDelay={mapPlayerHostProps.wheelScrubDelay}
+                  slowScrub1h={mapPlayerHostProps.slowScrub1h}
+                  slowScrub4h={mapPlayerHostProps.slowScrub4h}
+                  slowScrub12h={mapPlayerHostProps.slowScrub12h}
+                  pictureDuration={mapPlayerHostProps.pictureDuration}
+                  forceContinuousPlay={mapPlayerHostProps.forceContinuousPlay}
+                  setForceContinuousPlay={mapPlayerHostProps.setForceContinuousPlay}
+                  onUpdateVideo={mapPlayerHostProps.onUpdateVideo}
+                  onToggleExclude={mapPlayerHostProps.onToggleExclude}
+                  onRelinkVideo={mapPlayerHostProps.onRelinkVideo}
+                  onOpenFlags={mapPlayerHostProps.onOpenFlags}
+                  includePhotos={mapPlayerHostProps.includePhotos}
+                  onTogglePhotos={mapPlayerHostProps.onTogglePhotos}
+                  includeVideos={mapPlayerHostProps.includeVideos}
+                  onToggleVideos={mapPlayerHostProps.onToggleVideos}
+                  isSystemModalOpen={mapPlayerHostProps.isSystemModalOpen || isSaveStitchModalOpen}
+                  isMobileView={mapPlayerHostProps.isMobileView}
+                  onOpenOnMap={(_, coords, zoom) => {
+                    setMapPlayerSession(null);
+                    if (coords) {
+                      setCameraTarget({ coords, zoom: zoom || 12, reqId: Date.now() });
+                    }
+                  }}
+                />
+              </div>
+            </div>
           )}
 
           {/* Upgraded Mouse-Over Thumbnail Preview Card (hidden while fan-out covers the map) */}
@@ -6212,6 +6842,81 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             }
           }}
         />
+      )}
+      {isSaveStitchModalOpen && mapPlayerSession && (
+        <div
+          className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+          onClick={() => setIsSaveStitchModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl bg-zinc-950 border border-zinc-700 shadow-2xl overflow-hidden text-zinc-100"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-800 bg-zinc-900/70">
+              <div className="flex items-center gap-2">
+                <Save className="w-4 h-4 text-emerald-400" />
+                <h3 className="text-sm font-semibold text-white">Save Stitch as Album</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsSaveStitchModalOpen(false)}
+                className="p-1 rounded text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleConfirmSaveStitchAlbum();
+              }}
+              className="p-4 space-y-3"
+            >
+              <p className="text-xs text-zinc-400">
+                Save these{" "}
+                <span className="text-zinc-200 font-semibold">
+                  {mapPlayerSession.videos.length.toLocaleString()} stitched items
+                </span>{" "}
+                with their GPS coordinates as a permanent album.
+              </p>
+              <div className="space-y-1.5">
+                <label className="block text-[11px] font-medium text-zinc-300">
+                  Album Name
+                </label>
+                <input
+                  ref={saveStitchInputRef}
+                  type="text"
+                  value={saveStitchAlbumName}
+                  onChange={(e) => {
+                    setSaveStitchAlbumName(e.target.value);
+                    if (saveStitchError) setSaveStitchError(null);
+                  }}
+                  placeholder="Enter album name..."
+                  className="w-full px-3 py-2 rounded-lg bg-zinc-900 border border-zinc-700 focus:border-emerald-500 focus:outline-none text-xs text-white"
+                />
+                {saveStitchError && (
+                  <p className="text-[11px] text-rose-400">{saveStitchError}</p>
+                )}
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-800">
+                <button
+                  type="button"
+                  onClick={() => setIsSaveStitchModalOpen(false)}
+                  className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium cursor-pointer transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer transition-colors"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Create Album</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

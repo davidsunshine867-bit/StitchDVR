@@ -19,6 +19,7 @@ import {
   revokePlayableMediaUrl,
   applyMediaCorsForUrl,
 } from '../utils';
+import { usePlayerAudioSync } from '../utils/playerAudioSync';
 
 interface MapMediaPopupModalProps {
   video: VideoFile | null;
@@ -52,6 +53,8 @@ export const MapMediaPopupModal: React.FC<MapMediaPopupModalProps> = ({
   const [albumMenuOpen, setAlbumMenuOpen] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const playerAudio = usePlayerAudioSync();
+  const syncingAudioRef = useRef(false);
 
   useEffect(() => {
     setLoadError(false);
@@ -81,6 +84,15 @@ export const MapMediaPopupModal: React.FC<MapMediaPopupModalProps> = ({
     const el = videoRef.current;
     if (!el || !mediaUrl || isPhotoItem) return;
     applyMediaCorsForUrl(el, mediaUrl);
+    syncingAudioRef.current = true;
+    try {
+      el.volume = playerAudio.volume;
+      el.muted = playerAudio.muted;
+    } finally {
+      window.setTimeout(() => {
+        syncingAudioRef.current = false;
+      }, 0);
+    }
     if (startOffsetSec > 0) {
       const applySeek = () => {
         try {
@@ -98,6 +110,24 @@ export const MapMediaPopupModal: React.FC<MapMediaPopupModalProps> = ({
       }
     }
   }, [mediaUrl, isPhotoItem, startOffsetSec]);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || !mediaUrl || isPhotoItem) return;
+    syncingAudioRef.current = true;
+    try {
+      if (Math.abs(el.volume - playerAudio.volume) > 0.002) {
+        el.volume = playerAudio.volume;
+      }
+      if (el.muted !== playerAudio.muted) {
+        el.muted = playerAudio.muted;
+      }
+    } finally {
+      window.setTimeout(() => {
+        syncingAudioRef.current = false;
+      }, 0);
+    }
+  }, [mediaUrl, isPhotoItem, playerAudio.volume, playerAudio.muted]);
 
   if (!video) return null;
 
@@ -203,6 +233,17 @@ export const MapMediaPopupModal: React.FC<MapMediaPopupModalProps> = ({
               controls
               autoPlay
               playsInline
+              muted={playerAudio.muted}
+              onVolumeChange={(e) => {
+                if (syncingAudioRef.current) return;
+                const el = e.currentTarget;
+                if (el.muted !== playerAudio.muted) {
+                  playerAudio.setMuted(el.muted);
+                }
+                if (Math.abs(el.volume - playerAudio.volume) > 0.005) {
+                  playerAudio.setVolume(el.volume);
+                }
+              }}
               onError={() => setLoadError(true)}
               className="w-full max-h-[65vh] bg-black"
             />

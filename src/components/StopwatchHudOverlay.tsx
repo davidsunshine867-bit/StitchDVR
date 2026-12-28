@@ -23,7 +23,8 @@ import {
   Trash2,
   Download,
 } from "lucide-react";
-import { safeLocalStorage, safeCopyToClipboard } from "../utils";
+import { safeCopyToClipboard } from "../utils";
+import { usePlayerConfigStorage } from "../utils/playerConfigStore";
 import { COLOR_PRESETS, ColorPreset, hexToRgba, OverlayBounds } from "./DateTimeHudOverlay";
 
 export type StopwatchMode = "video_sync" | "manual";
@@ -67,21 +68,24 @@ export const StopwatchHudOverlay: React.FC<StopwatchHudOverlayProps> = ({
   fps = 30,
   isExpandedMode = false,
 }) => {
+  const cfgStorage = usePlayerConfigStorage();
+  const didMountPersistRef = useRef(false);
+
   // Mode: Sync to video playback vs Manual wall-clock timer
   const [mode, setMode] = useState<StopwatchMode>(() => {
-    return (safeLocalStorage.getItem("stitch_dvr_stopwatch_mode") as StopwatchMode) || "video_sync";
+    return (cfgStorage.getItem("stitch_dvr_stopwatch_mode") as StopwatchMode) || "video_sync";
   });
 
   // Zero-point reference timestamp for video sync mode
   const [zeroTimestamp, setZeroTimestamp] = useState<number>(() => {
-    const saved = safeLocalStorage.getItem("stitch_dvr_stopwatch_zero_ts");
+    const saved = cfgStorage.getItem("stitch_dvr_stopwatch_zero_ts");
     return saved ? Number(saved) : videoStartTime || timestamp;
   });
 
   // Manual timer state
   const [isManualRunning, setIsManualRunning] = useState<boolean>(false);
   const [manualElapsedMs, setManualElapsedMs] = useState<number>(() => {
-    const saved = safeLocalStorage.getItem("stitch_dvr_stopwatch_manual_ms");
+    const saved = cfgStorage.getItem("stitch_dvr_stopwatch_manual_ms");
     return saved ? Number(saved) : 0;
   });
   const manualStartTimeRef = useRef<number | null>(null);
@@ -90,48 +94,48 @@ export const StopwatchHudOverlay: React.FC<StopwatchHudOverlayProps> = ({
   // Style Preset & Sizing
   const [stylePreset, setStylePreset] = useState<StopwatchStylePreset>(() => {
     return (
-      (safeLocalStorage.getItem("stitch_dvr_stopwatch_style_preset") as StopwatchStylePreset) ||
+      (cfgStorage.getItem("stitch_dvr_stopwatch_style_preset") as StopwatchStylePreset) ||
       "giant-lab"
     );
   });
 
   const [scale, setScale] = useState<number>(() => {
-    const saved = safeLocalStorage.getItem("stitch_dvr_stopwatch_scale");
+    const saved = cfgStorage.getItem("stitch_dvr_stopwatch_scale");
     return saved ? Math.max(0.5, Math.min(4.0, Number(saved))) : 1.3;
   });
 
   const [colorPreset, setColorPreset] = useState<ColorPreset>(() => {
-    return (safeLocalStorage.getItem("stitch_dvr_stopwatch_color_preset") as ColorPreset) || "amber-gold";
+    return (cfgStorage.getItem("stitch_dvr_stopwatch_color_preset") as ColorPreset) || "amber-gold";
   });
 
   const [customColor, setCustomColor] = useState<string>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_stopwatch_custom_color") || "#FBBF24";
+    return cfgStorage.getItem("stitch_dvr_stopwatch_custom_color") || "#FBBF24";
   });
 
   const [precision, setPrecision] = useState<"centiseconds" | "milliseconds" | "tenths" | "seconds">(
     () => {
       return (
-        (safeLocalStorage.getItem("stitch_dvr_stopwatch_precision") as any) ||
+        (cfgStorage.getItem("stitch_dvr_stopwatch_precision") as any) ||
         "centiseconds"
       );
     }
   );
 
   const [labTitle, setLabTitle] = useState<string>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_stopwatch_lab_title") || "EXPERIMENT RUN #1";
+    return cfgStorage.getItem("stitch_dvr_stopwatch_lab_title") || "EXPERIMENT RUN #1";
   });
 
   const [showTitle, setShowTitle] = useState<boolean>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_stopwatch_show_title") !== "false";
+    return cfgStorage.getItem("stitch_dvr_stopwatch_show_title") !== "false";
   });
 
   const [showLaps, setShowLaps] = useState<boolean>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_stopwatch_show_laps") === "true";
+    return cfgStorage.getItem("stitch_dvr_stopwatch_show_laps") === "true";
   });
 
   const [laps, setLaps] = useState<StopwatchLap[]>(() => {
     try {
-      const saved = safeLocalStorage.getItem("stitch_dvr_stopwatch_laps");
+      const saved = cfgStorage.getItem("stitch_dvr_stopwatch_laps");
       return saved ? JSON.parse(saved) : [];
     } catch {
       return [];
@@ -139,13 +143,13 @@ export const StopwatchHudOverlay: React.FC<StopwatchHudOverlayProps> = ({
   });
 
   const [opacity, setOpacity] = useState<number>(() => {
-    const saved = safeLocalStorage.getItem("stitch_dvr_stopwatch_opacity");
+    const saved = cfgStorage.getItem("stitch_dvr_stopwatch_opacity");
     return saved ? Number(saved) : 95;
   });
 
   // Percentage positioning (0-100%)
   const [position, setPosition] = useState<{ xPercent: number; yPercent: number }>(() => {
-    const saved = safeLocalStorage.getItem("stitch_dvr_stopwatch_position");
+    const saved = cfgStorage.getItem("stitch_dvr_stopwatch_position");
     try {
       if (saved) {
         const parsed = JSON.parse(saved);
@@ -201,56 +205,73 @@ export const StopwatchHudOverlay: React.FC<StopwatchHudOverlayProps> = ({
 
   // Save changes to localStorage
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_stopwatch_mode", mode);
-  }, [mode]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_stopwatch_mode", mode);
+  }, [mode, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_stopwatch_zero_ts", String(zeroTimestamp));
-  }, [zeroTimestamp]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_stopwatch_zero_ts", String(zeroTimestamp));
+  }, [zeroTimestamp, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_stopwatch_style_preset", stylePreset);
-  }, [stylePreset]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_stopwatch_style_preset", stylePreset);
+  }, [stylePreset, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_stopwatch_scale", String(scale));
-  }, [scale]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_stopwatch_scale", String(scale));
+  }, [scale, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_stopwatch_color_preset", colorPreset);
-  }, [colorPreset]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_stopwatch_color_preset", colorPreset);
+  }, [colorPreset, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_stopwatch_custom_color", customColor);
-  }, [customColor]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_stopwatch_custom_color", customColor);
+  }, [customColor, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_stopwatch_precision", precision);
-  }, [precision]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_stopwatch_precision", precision);
+  }, [precision, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_stopwatch_lab_title", labTitle);
-  }, [labTitle]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_stopwatch_lab_title", labTitle);
+  }, [labTitle, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_stopwatch_show_title", String(showTitle));
-  }, [showTitle]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_stopwatch_show_title", String(showTitle));
+  }, [showTitle, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_stopwatch_show_laps", String(showLaps));
-  }, [showLaps]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_stopwatch_show_laps", String(showLaps));
+  }, [showLaps, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_stopwatch_laps", JSON.stringify(laps));
-  }, [laps]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_stopwatch_laps", JSON.stringify(laps));
+  }, [laps, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_stopwatch_opacity", String(opacity));
-  }, [opacity]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_stopwatch_opacity", String(opacity));
+  }, [opacity, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_stopwatch_position", JSON.stringify(position));
-  }, [position]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_stopwatch_position", JSON.stringify(position));
+  }, [position, cfgStorage]);
+
+  useEffect(() => {
+    didMountPersistRef.current = true;
+  }, []);
 
   // Bounds reporting for automatic button positioning
   const reportBounds = useCallback(() => {
@@ -373,7 +394,7 @@ export const StopwatchHudOverlay: React.FC<StopwatchHudOverlayProps> = ({
       setIsManualRunning(false);
       setManualElapsedMs(0);
       manualBaseMsRef.current = 0;
-      safeLocalStorage.removeItem("stitch_dvr_stopwatch_manual_ms");
+      cfgStorage.removeItem("stitch_dvr_stopwatch_manual_ms");
     } else {
       setZeroTimestamp(timestamp);
     }

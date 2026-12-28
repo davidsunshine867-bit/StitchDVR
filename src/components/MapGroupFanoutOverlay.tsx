@@ -24,6 +24,7 @@ import {
   formatInfoSize,
   revokePlayableMediaUrl,
 } from "../utils";
+import { usePlayerAudioSync } from "../utils/playerAudioSync";
 import { isTauriDesktop, openInExplorer } from "../platformFs";
 import { showAppToast } from "../toastUtils";
 import { formatMediaResolution } from "./AdvancedInfoPanel";
@@ -1058,10 +1059,14 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
   const [previewHighRes, setPreviewHighRes] = useState<HighResMapPreviewEntry | null>(null);
   const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
   const [previewVideoError, setPreviewVideoError] = useState(false);
-  const [previewMuted, setPreviewMuted] = useState(true);
+  const playerAudio = usePlayerAudioSync();
+  const [autoplayBlockedMute, setAutoplayBlockedMute] = useState(false);
+  const syncingAudioElRef = useRef(false);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const effectivePreviewMuted = playerAudio.muted || autoplayBlockedMute;
 
   useEffect(() => {
+    setAutoplayBlockedMute(false);
     if (!focusedCard) {
       setPreviewThumbUrl(null);
       setPreviewHighRes(null);
@@ -1126,18 +1131,48 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
     const el = previewVideoRef.current;
     if (!el || !previewVideoUrl) return;
     applyMediaCorsForUrl(el, previewVideoUrl);
-    el.muted = previewMuted;
+    syncingAudioElRef.current = true;
+    try {
+      el.volume = playerAudio.volume;
+      el.muted = effectivePreviewMuted;
+    } finally {
+      window.setTimeout(() => {
+        syncingAudioElRef.current = false;
+      }, 0);
+    }
     const p = el.play();
     if (p && typeof p.catch === "function") {
       p.catch(() => {
         if (!el.muted) {
+          syncingAudioElRef.current = true;
           el.muted = true;
-          setPreviewMuted(true);
+          setAutoplayBlockedMute(true);
+          window.setTimeout(() => {
+            syncingAudioElRef.current = false;
+          }, 0);
           void el.play().catch(() => undefined);
         }
       });
     }
-  }, [previewVideoUrl, previewMuted]);
+  }, [previewVideoUrl]);
+
+  useEffect(() => {
+    const el = previewVideoRef.current;
+    if (!el || !previewVideoUrl) return;
+    syncingAudioElRef.current = true;
+    try {
+      if (Math.abs(el.volume - playerAudio.volume) > 0.002) {
+        el.volume = playerAudio.volume;
+      }
+      if (el.muted !== effectivePreviewMuted) {
+        el.muted = effectivePreviewMuted;
+      }
+    } finally {
+      window.setTimeout(() => {
+        syncingAudioElRef.current = false;
+      }, 0);
+    }
+  }, [previewVideoUrl, playerAudio.volume, effectivePreviewMuted]);
 
   if (!fanout || cards.length === 0) return null;
 
@@ -1482,10 +1517,23 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
                       src={previewVideoUrl}
                       poster={displayUrl || undefined}
                       autoPlay
-                      muted={previewMuted}
+                      muted={effectivePreviewMuted}
                       playsInline
                       loop
                       controls
+                      onVolumeChange={(e) => {
+                        if (syncingAudioElRef.current) return;
+                        const el = e.currentTarget;
+                        if (autoplayBlockedMute && !el.muted) {
+                          setAutoplayBlockedMute(false);
+                        }
+                        if (el.muted !== playerAudio.muted) {
+                          playerAudio.setMuted(el.muted);
+                        }
+                        if (Math.abs(el.volume - playerAudio.volume) > 0.005) {
+                          playerAudio.setVolume(el.volume);
+                        }
+                      }}
                       onError={() => setPreviewVideoError(true)}
                       className="w-full h-full object-contain bg-black"
                     />
@@ -1511,26 +1559,63 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
                   )}
 
                   {showingVideo && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setPreviewMuted((m) => {
-                          const next = !m;
-                          if (previewVideoRef.current) previewVideoRef.current.muted = next;
-                          return next;
-                        });
-                      }}
-                      className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 px-2 py-1 rounded-full bg-black/80 border border-zinc-600/80 text-[10.5px] font-mono text-zinc-100 hover:bg-zinc-800 cursor-pointer"
-                      title={previewMuted ? "Unmute preview video" : "Mute preview video"}
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      className="absolute top-2.5 left-2.5 inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-black/82 border border-zinc-600/80 text-[10.5px] font-mono text-zinc-100 shadow-lg backdrop-blur-sm"
                     >
-                      {previewMuted ? (
-                        <VolumeX className="w-3.5 h-3.5 text-amber-300" />
-                      ) : (
-                        <Volume2 className="w-3.5 h-3.5 text-emerald-300" />
-                      )}
-                      <span>{previewMuted ? "Muted" : "Audio"}</span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (autoplayBlockedMute) {
+                            setAutoplayBlockedMute(false);
+                            playerAudio.setMuted(false);
+                            const el = previewVideoRef.current;
+                            if (el) {
+                              el.muted = false;
+                              void el.play().catch(() => undefined);
+                            }
+                            return;
+                          }
+                          playerAudio.toggleMute();
+                        }}
+                        className="inline-flex items-center gap-1 hover:text-white cursor-pointer"
+                        title={
+                          autoplayBlockedMute
+                            ? "Browser muted autoplay; click to enable synced player audio"
+                            : playerAudio.muted
+                              ? "Unmute (syncs with Player)"
+                              : "Mute (syncs with Player)"
+                        }
+                      >
+                        {effectivePreviewMuted ? (
+                          <VolumeX className="w-3.5 h-3.5 text-amber-300" />
+                        ) : (
+                          <Volume2 className="w-3.5 h-3.5 text-emerald-300" />
+                        )}
+                        <span>
+                          {autoplayBlockedMute
+                            ? "Click Audio"
+                            : effectivePreviewMuted
+                              ? "Muted"
+                              : `${Math.round(playerAudio.volume * 100)}%`}
+                        </span>
+                      </button>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.01}
+                        value={effectivePreviewMuted ? 0 : playerAudio.volume}
+                        onChange={(e) => {
+                          setAutoplayBlockedMute(false);
+                          playerAudio.setVolume(parseFloat(e.target.value));
+                        }}
+                        className="w-16 accent-emerald-400 bg-zinc-700 rounded h-1 cursor-pointer"
+                        title="Preview & Player synced volume"
+                      />
+                    </div>
                   )}
 
                   <button

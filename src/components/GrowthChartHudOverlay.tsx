@@ -33,7 +33,7 @@ import {
   Tooltip,
   Legend,
 } from "chart.js";
-import { safeLocalStorage } from "../utils";
+import { usePlayerConfigStorage } from "../utils/playerConfigStore";
 import { OverlayBounds } from "./DateTimeHudOverlay";
 import {
   GrowthDataPoint,
@@ -642,10 +642,13 @@ export const GrowthChartHudOverlay: React.FC<GrowthChartHudOverlayProps> = ({
   onMenuOpenChange,
   isExpandedMode,
 }) => {
+  const cfgStorage = usePlayerConfigStorage();
+  const didMountPersistRef = useRef(false);
+
   // Global settings
   const [settings, setSettings] = useState<GrowthChartSettings>(() => {
     try {
-      const saved = safeLocalStorage.getItem("stitch_dvr_growth_chart_settings");
+      const saved = cfgStorage.getItem("stitch_dvr_growth_chart_settings");
       if (saved) {
         const parsed = JSON.parse(saved);
         return {
@@ -663,31 +666,38 @@ export const GrowthChartHudOverlay: React.FC<GrowthChartHudOverlayProps> = ({
   });
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_growth_chart_settings", JSON.stringify(settings));
-  }, [settings]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_growth_chart_settings", JSON.stringify(settings));
+  }, [settings, cfgStorage]);
 
   useEffect(() => {
     const handler = (e: any) => {
       if (e.detail) {
+        const srcNs = e.detail.sourceNamespace;
+        const myNs = cfgStorage.namespace || "main";
+        if (srcNs && srcNs !== myNs && !(cfgStorage.isMapPlayer && cfgStorage.syncWithMain && srcNs === "main")) {
+          return;
+        }
+        const { sourceNamespace: _ignored, ...rest } = e.detail;
         setSettings((prev) => ({
           ...prev,
-          ...e.detail,
-          heightUnit: e.detail.heightUnit || prev.heightUnit || "in",
-          weightUnit: e.detail.weightUnit || prev.weightUnit || "lbs",
-          whoCurveSelection: e.detail.whoCurveSelection || prev.whoCurveSelection || "female",
-          fontSize: e.detail.fontSize || prev.fontSize || "medium",
-          numericFontSize: typeof e.detail.numericFontSize === "number" ? e.detail.numericFontSize : prev.numericFontSize,
+          ...rest,
+          heightUnit: rest.heightUnit || prev.heightUnit || "in",
+          weightUnit: rest.weightUnit || prev.weightUnit || "lbs",
+          whoCurveSelection: rest.whoCurveSelection || prev.whoCurveSelection || "female",
+          fontSize: rest.fontSize || prev.fontSize || "medium",
+          numericFontSize: typeof rest.numericFontSize === "number" ? rest.numericFontSize : prev.numericFontSize,
         }));
       }
     };
     window.addEventListener("stitch-growth-settings-updated", handler);
     return () => window.removeEventListener("stitch-growth-settings-updated", handler);
-  }, []);
+  }, [cfgStorage]);
 
   // Age clock members list
   const [subjects, setSubjects] = useState<AgeClockSubject[]>(() => {
     try {
-      const saved = safeLocalStorage.getItem("stitch_dvr_age_clock_members");
+      const saved = cfgStorage.getItem("stitch_dvr_age_clock_members");
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
@@ -698,7 +708,7 @@ export const GrowthChartHudOverlay: React.FC<GrowthChartHudOverlayProps> = ({
 
   const syncSubjects = useCallback(() => {
     try {
-      const saved = safeLocalStorage.getItem("stitch_dvr_age_clock_members");
+      const saved = cfgStorage.getItem("stitch_dvr_age_clock_members");
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -708,7 +718,7 @@ export const GrowthChartHudOverlay: React.FC<GrowthChartHudOverlayProps> = ({
       }
       setSubjects(DEFAULT_SUBJECTS);
     } catch {}
-  }, []);
+  }, [cfgStorage]);
 
   useEffect(() => {
     syncSubjects();
@@ -816,7 +826,7 @@ export const GrowthChartHudOverlay: React.FC<GrowthChartHudOverlayProps> = ({
   // Layout State: Stacks & Positions
   const [layout, setLayout] = useState<LayoutState>(() => {
     try {
-      const saved = safeLocalStorage.getItem("stitch_dvr_growth_charts_layout");
+      const saved = cfgStorage.getItem("stitch_dvr_growth_charts_layout");
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed.groups && parsed.independentPositions) {
@@ -832,8 +842,13 @@ export const GrowthChartHudOverlay: React.FC<GrowthChartHudOverlayProps> = ({
   });
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_growth_charts_layout", JSON.stringify(layout));
-  }, [layout]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_growth_charts_layout", JSON.stringify(layout));
+  }, [layout, cfgStorage]);
+
+  useEffect(() => {
+    didMountPersistRef.current = true;
+  }, []);
 
   // Active theme style
   const activeTheme = GRAPH_STYLE_THEMES.find((t) => t.id === settings.style) || GRAPH_STYLE_THEMES[0];
@@ -971,7 +986,7 @@ export const GrowthChartHudOverlay: React.FC<GrowthChartHudOverlayProps> = ({
   const handleCloseMember = (subjectId: string) => {
     const updated = subjects.map((s) => (s.id === subjectId ? { ...s, showGrowthChart: false } : s));
     setSubjects(updated);
-    safeLocalStorage.setItem("stitch_dvr_age_clock_members", JSON.stringify(updated));
+    cfgStorage.setItem("stitch_dvr_age_clock_members", JSON.stringify(updated));
     window.dispatchEvent(new CustomEvent("stitch-dvr-age-clock-updated"));
 
     // Remove from any stack group
@@ -1830,7 +1845,7 @@ export const GrowthChartHudOverlay: React.FC<GrowthChartHudOverlayProps> = ({
                           numericFontSize: sizeOpt.px,
                         };
                         setSettings(updated);
-                        safeLocalStorage.setItem("stitch_dvr_growth_chart_settings", JSON.stringify(updated));
+                        cfgStorage.setItem("stitch_dvr_growth_chart_settings", JSON.stringify(updated));
                         window.dispatchEvent(new CustomEvent("stitch-growth-settings-updated", { detail: updated }));
                       }}
                       className={`py-1 rounded-lg text-[9.5px] font-mono font-bold capitalize transition-all cursor-pointer ${
@@ -1868,7 +1883,7 @@ export const GrowthChartHudOverlay: React.FC<GrowthChartHudOverlayProps> = ({
                         numericFontSize: nextSize,
                       };
                       setSettings(updated);
-                      safeLocalStorage.setItem("stitch_dvr_growth_chart_settings", JSON.stringify(updated));
+                      cfgStorage.setItem("stitch_dvr_growth_chart_settings", JSON.stringify(updated));
                       window.dispatchEvent(new CustomEvent("stitch-growth-settings-updated", { detail: updated }));
                     }}
                     className="w-6 h-6 rounded flex items-center justify-center bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white transition-colors cursor-pointer text-xs font-bold"
@@ -1903,7 +1918,7 @@ export const GrowthChartHudOverlay: React.FC<GrowthChartHudOverlayProps> = ({
                             numericFontSize: clamped,
                           };
                           setSettings(updated);
-                          safeLocalStorage.setItem("stitch_dvr_growth_chart_settings", JSON.stringify(updated));
+                          cfgStorage.setItem("stitch_dvr_growth_chart_settings", JSON.stringify(updated));
                           window.dispatchEvent(new CustomEvent("stitch-growth-settings-updated", { detail: updated }));
                         }
                       }}
@@ -1931,7 +1946,7 @@ export const GrowthChartHudOverlay: React.FC<GrowthChartHudOverlayProps> = ({
                         numericFontSize: nextSize,
                       };
                       setSettings(updated);
-                      safeLocalStorage.setItem("stitch_dvr_growth_chart_settings", JSON.stringify(updated));
+                      cfgStorage.setItem("stitch_dvr_growth_chart_settings", JSON.stringify(updated));
                       window.dispatchEvent(new CustomEvent("stitch-growth-settings-updated", { detail: updated }));
                     }}
                     className="w-6 h-6 rounded flex items-center justify-center bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white transition-colors cursor-pointer text-xs font-bold"
@@ -2265,7 +2280,7 @@ export const GrowthChartHudOverlay: React.FC<GrowthChartHudOverlayProps> = ({
               type="button"
               onClick={() => {
                 setSettings(DEFAULT_GROWTH_SETTINGS);
-                safeLocalStorage.setItem("stitch_dvr_growth_chart_settings", JSON.stringify(DEFAULT_GROWTH_SETTINGS));
+                cfgStorage.setItem("stitch_dvr_growth_chart_settings", JSON.stringify(DEFAULT_GROWTH_SETTINGS));
                 window.dispatchEvent(new CustomEvent("stitch-growth-settings-updated", { detail: DEFAULT_GROWTH_SETTINGS }));
               }}
               className="px-2.5 py-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 font-mono text-[10px] flex items-center gap-1 transition-colors cursor-pointer"
@@ -2279,7 +2294,7 @@ export const GrowthChartHudOverlay: React.FC<GrowthChartHudOverlayProps> = ({
               type="button"
               onClick={() => {
                 setIsSettingsMenuOpen(false);
-                safeLocalStorage.setItem("stitch_dvr_growth_chart_settings", JSON.stringify(settings));
+                cfgStorage.setItem("stitch_dvr_growth_chart_settings", JSON.stringify(settings));
                 window.dispatchEvent(new CustomEvent("stitch-growth-settings-updated", { detail: settings }));
               }}
               className="px-4 py-1.5 rounded-xl bg-pink-600 hover:bg-pink-500 text-white font-mono text-xs font-bold shadow-lg shadow-pink-600/30 transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"

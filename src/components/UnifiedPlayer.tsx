@@ -390,6 +390,13 @@ import type {
   SubtitleTrack,
   SubtitleWorkstationSettings,
 } from "../subtitles/types";
+import { togglePlayerAudioMute } from "../utils/playerAudioSync";
+import {
+  MAIN_PLAYER_CONFIG_UPDATED_EVENT,
+  MAP_PLAYER_RESYNC_EVENT,
+  PlayerConfigScopeProvider,
+  usePlayerConfigStorage,
+} from "../utils/playerConfigStore";
 
 interface UnifiedPlayerProps {
   videos: VideoFile[];
@@ -490,6 +497,10 @@ interface UnifiedPlayerProps {
   nonStitchedBrowserOpen?: boolean;
   onSetNonStitchedBrowserOpen?: (open: boolean) => void;
   onOpenOnMap?: (videoId: string, coords?: GpsCoordinates | null, zoom?: number | null) => void;
+  configNamespace?: string;
+  syncConfigWithMain?: boolean;
+  configSyncEpoch?: number;
+  onAutoDetachConfigSync?: () => void;
 }
 
 function EditableText({
@@ -633,7 +644,30 @@ function formatRangeSpan(spanMs: number, fps: number = 30): string {
 
 export { getFrameWithinSecond } from "../clockUtils";
 
-export default function UnifiedPlayer({
+export default function UnifiedPlayer(props: UnifiedPlayerProps) {
+  const {
+    configNamespace,
+    syncConfigWithMain = true,
+    configSyncEpoch = 0,
+    onAutoDetachConfigSync,
+  } = props;
+  const scopeValue = useMemo(
+    () => ({
+      namespace: configNamespace,
+      syncWithMain: syncConfigWithMain,
+      configEpoch: configSyncEpoch,
+      onAutoDetachSync: onAutoDetachConfigSync,
+    }),
+    [configNamespace, syncConfigWithMain, configSyncEpoch, onAutoDetachConfigSync],
+  );
+  return (
+    <PlayerConfigScopeProvider value={scopeValue}>
+      <UnifiedPlayerCore {...props} />
+    </PlayerConfigScopeProvider>
+  );
+}
+
+function UnifiedPlayerCore({
   videos,
   allVideos,
   timeRangeStart,
@@ -704,6 +738,13 @@ export default function UnifiedPlayer({
   onSetNonStitchedBrowserOpen,
   onOpenOnMap,
 }: UnifiedPlayerProps) {
+  const cfgStorage = usePlayerConfigStorage();
+  const cfgStorageRef = useRef(cfgStorage);
+  cfgStorageRef.current = cfgStorage;
+  const didMountPersistRef = useRef(false);
+  const isReloadingSyncedConfigRef = useRef(false);
+  const [hudResyncKey, setHudResyncKey] = useState(0);
+
   const activeAlbumRef = useRef<Album | null>(activeAlbum || null);
   activeAlbumRef.current = activeAlbum || null;
   const [searchInput, setSearchInput] = useState(searchQuery);
@@ -1044,35 +1085,35 @@ export default function UnifiedPlayer({
   const frameDurationMs = 1000 / (activeFps || 30);
   const isEditingSpeedInputRef = useRef<boolean>(false);
   const [scrubSpeedMode, setScrubSpeedMode] = useState<"frame" | "time">(() => {
-    const savedMode = safeLocalStorage.getItem("stitch_dvr_wheel_scrub_mode");
+    const savedMode = cfgStorage.getItem("stitch_dvr_wheel_scrub_mode");
     return savedMode === "frame" || savedMode === "time" ? savedMode : "time";
   });
   const [scrubFrameCount, setScrubFrameCount] = useState<number>(() => {
-    const savedFrames = parseInt(safeLocalStorage.getItem("stitch_dvr_wheel_scrub_frames") || "", 10);
+    const savedFrames = parseInt(cfgStorage.getItem("stitch_dvr_wheel_scrub_frames") || "", 10);
     return Number.isFinite(savedFrames) && savedFrames >= 1 ? savedFrames : 1;
   });
   const [scrubSpeedMs, setScrubSpeedMs] = useState<number>(() => {
-    const savedMode = safeLocalStorage.getItem("stitch_dvr_wheel_scrub_mode");
+    const savedMode = cfgStorage.getItem("stitch_dvr_wheel_scrub_mode");
     const initFps = (activeVideo?.fps && activeVideo.fps > 0) ? activeVideo.fps : 30;
     if (savedMode === "frame") {
-      const savedFrames = parseInt(safeLocalStorage.getItem("stitch_dvr_wheel_scrub_frames") || "", 10);
+      const savedFrames = parseInt(cfgStorage.getItem("stitch_dvr_wheel_scrub_frames") || "", 10);
       const count = Number.isFinite(savedFrames) && savedFrames >= 1 ? savedFrames : 1;
       return count * (1000 / initFps);
     }
-    const savedMs = parseFloat(safeLocalStorage.getItem("stitch_dvr_wheel_scrub_ms") || "");
+    const savedMs = parseFloat(cfgStorage.getItem("stitch_dvr_wheel_scrub_ms") || "");
     if (Number.isFinite(savedMs) && savedMs > 0) {
       return savedMs;
     }
     return 1000;
   });
   const [speedInputText, setSpeedInputText] = useState<string>(() => {
-    const savedMode = safeLocalStorage.getItem("stitch_dvr_wheel_scrub_mode");
+    const savedMode = cfgStorage.getItem("stitch_dvr_wheel_scrub_mode");
     if (savedMode === "frame") {
-      const savedFrames = parseInt(safeLocalStorage.getItem("stitch_dvr_wheel_scrub_frames") || "", 10);
+      const savedFrames = parseInt(cfgStorage.getItem("stitch_dvr_wheel_scrub_frames") || "", 10);
       const count = Number.isFinite(savedFrames) && savedFrames >= 1 ? savedFrames : 1;
       return `${count}f`;
     }
-    const savedMs = parseFloat(safeLocalStorage.getItem("stitch_dvr_wheel_scrub_ms") || "");
+    const savedMs = parseFloat(cfgStorage.getItem("stitch_dvr_wheel_scrub_ms") || "");
     if (Number.isFinite(savedMs) && savedMs > 0) {
       if (savedMs >= 60000 && savedMs % 60000 === 0) return `${savedMs / 60000}m`;
       if (savedMs >= 1000 && savedMs % 1000 === 0) return `${savedMs / 1000}s`;
@@ -1103,12 +1144,13 @@ export default function UnifiedPlayer({
   }, [activeFps, scrubSpeedMode, scrubFrameCount, scrubSpeedMs]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_wheel_scrub_mode", scrubSpeedMode);
-    safeLocalStorage.setItem("stitch_dvr_wheel_scrub_frames", String(scrubFrameCount));
+    if (!didMountPersistRef.current || isReloadingSyncedConfigRef.current) return;
+    cfgStorage.setItem("stitch_dvr_wheel_scrub_mode", scrubSpeedMode);
+    cfgStorage.setItem("stitch_dvr_wheel_scrub_frames", String(scrubFrameCount));
     if (Number.isFinite(scrubSpeedMs) && scrubSpeedMs > 0) {
-      safeLocalStorage.setItem("stitch_dvr_wheel_scrub_ms", String(scrubSpeedMs));
+      cfgStorage.setItem("stitch_dvr_wheel_scrub_ms", String(scrubSpeedMs));
     }
-  }, [scrubSpeedMode, scrubFrameCount, scrubSpeedMs]);
+  }, [scrubSpeedMode, scrubFrameCount, scrubSpeedMs, cfgStorage]);
 
   const parseCustomSpeed = (text: string): { ms: number; mode: "frame" | "time"; frames?: number } | null => {
     const cleaned = text.trim().toLowerCase();
@@ -1310,16 +1352,16 @@ export default function UnifiedPlayer({
   }, []);
 
   const coreTimelineConstruction = useMemo(() => {
-    return safeLocalStorage.getItem("stitch_dvr_core_timeline") !== "false";
-  }, [engineOptionsSeq]);
+    return cfgStorage.getItem("stitch_dvr_core_timeline") !== "false";
+  }, [engineOptionsSeq, cfgStorage]);
 
   const corePlaybackSyncing = useMemo(() => {
-    return safeLocalStorage.getItem("stitch_dvr_core_sync") !== "false";
-  }, [engineOptionsSeq]);
+    return cfgStorage.getItem("stitch_dvr_core_sync") !== "false";
+  }, [engineOptionsSeq, cfgStorage]);
 
   const hoverPreviewEn = useMemo(() => {
-    return safeLocalStorage.getItem("stitch_dvr_hover_preview_en") !== "false";
-  }, [engineOptionsSeq]);
+    return cfgStorage.getItem("stitch_dvr_hover_preview_en") !== "false";
+  }, [engineOptionsSeq, cfgStorage]);
 
   const [perfSettings, setPerfSettings] = useState<VideoPerformanceSettings>(() =>
     getPerformanceSettings(),
@@ -1336,18 +1378,19 @@ export default function UnifiedPlayer({
   const [resourceMonitorBounds, setResourceMonitorBounds] = useState<OverlayBounds | null>(null);
   const [isMinimapOpen, setIsMinimapOpen] = useState<boolean>(() => {
     try {
-      return localStorage.getItem("stitch_dvr_player_minimap_open") === "true";
+      return cfgStorage.getItem("stitch_dvr_player_minimap_open") === "true";
     } catch {
       return false;
     }
   });
   useEffect(() => {
+    if (!didMountPersistRef.current || isReloadingSyncedConfigRef.current) return;
     try {
-      localStorage.setItem("stitch_dvr_player_minimap_open", String(isMinimapOpen));
+      cfgStorage.setItem("stitch_dvr_player_minimap_open", String(isMinimapOpen));
     } catch {
       // ignore
     }
-  }, [isMinimapOpen]);
+  }, [isMinimapOpen, cfgStorage]);
 
   useEffect(() => {
     const unsub = decoderSwitchEngine.subscribe(setDecoderState);
@@ -3152,10 +3195,10 @@ export default function UnifiedPlayer({
   };
 
   const [isBasicInfoPinned, setIsBasicInfoPinned] = useState(() => {
-    return safeLocalStorage.getItem("stitch_dvr_basic_info_pinned") === "true";
+    return cfgStorage.getItem("stitch_dvr_basic_info_pinned") === "true";
   });
   const [basicInfoPos, setBasicInfoPos] = useState(() => {
-    const saved = safeLocalStorage.getItem("stitch_dvr_basic_info_pos");
+    const saved = cfgStorage.getItem("stitch_dvr_basic_info_pos");
     return (() => {
       try {
         return saved ? JSON.parse(saved) : { x: 16, y: 16 };
@@ -3165,7 +3208,7 @@ export default function UnifiedPlayer({
     })();
   });
   const [basicInfoSize, setBasicInfoSize] = useState(() => {
-    const saved = safeLocalStorage.getItem("stitch_dvr_basic_info_size");
+    const saved = cfgStorage.getItem("stitch_dvr_basic_info_size");
     return (() => {
       try {
         return saved ? JSON.parse(saved) : { w: 290, h: null };
@@ -3176,32 +3219,35 @@ export default function UnifiedPlayer({
   });
 
   useEffect(() => {
-    safeLocalStorage.setItem(
+    if (!didMountPersistRef.current || isReloadingSyncedConfigRef.current) return;
+    cfgStorage.setItem(
       "stitch_dvr_basic_info_pinned",
       String(isBasicInfoPinned),
     );
-  }, [isBasicInfoPinned]);
+  }, [isBasicInfoPinned, cfgStorage]);
   useEffect(() => {
-    safeLocalStorage.setItem(
+    if (!didMountPersistRef.current || isReloadingSyncedConfigRef.current) return;
+    cfgStorage.setItem(
       "stitch_dvr_basic_info_pos",
       JSON.stringify(basicInfoPos),
     );
-  }, [basicInfoPos]);
+  }, [basicInfoPos, cfgStorage]);
   useEffect(() => {
-    safeLocalStorage.setItem(
+    if (!didMountPersistRef.current || isReloadingSyncedConfigRef.current) return;
+    cfgStorage.setItem(
       "stitch_dvr_basic_info_size",
       JSON.stringify(basicInfoSize),
     );
-  }, [basicInfoSize]);
+  }, [basicInfoSize, cfgStorage]);
 
   // Detailed Info settings
   const [isDetailedInfoPinned, setIsDetailedInfoPinned] = useState(() => {
     return (
-      safeLocalStorage.getItem("stitch_dvr_detailed_info_pinned") === "true"
+      cfgStorage.getItem("stitch_dvr_detailed_info_pinned") === "true"
     );
   });
   const [detailedInfoPos, setDetailedInfoPos] = useState(() => {
-    const saved = safeLocalStorage.getItem("stitch_dvr_detailed_info_pos");
+    const saved = cfgStorage.getItem("stitch_dvr_detailed_info_pos");
     return (() => {
       try {
         const parsed = saved ? JSON.parse(saved) : null;
@@ -3215,7 +3261,7 @@ export default function UnifiedPlayer({
     })();
   });
   const [detailedInfoSize, setDetailedInfoSize] = useState(() => {
-    const saved = safeLocalStorage.getItem("stitch_dvr_detailed_info_size");
+    const saved = cfgStorage.getItem("stitch_dvr_detailed_info_size");
     return (() => {
       try {
         const parsed = saved ? JSON.parse(saved) : null;
@@ -3231,51 +3277,62 @@ export default function UnifiedPlayer({
 
   // Clock / Date & Time HUD overlay state
   const [isClockOverlayOpen, setIsClockOverlayOpen] = useState(() => {
-    return safeLocalStorage.getItem("stitch_dvr_clock_overlay_open") === "true";
+    return cfgStorage.getItem("stitch_dvr_clock_overlay_open") === "true";
   });
   useEffect(() => {
-    safeLocalStorage.setItem(
+    if (!didMountPersistRef.current || isReloadingSyncedConfigRef.current) return;
+    cfgStorage.setItem(
       "stitch_dvr_clock_overlay_open",
       String(isClockOverlayOpen),
     );
-  }, [isClockOverlayOpen]);
+  }, [isClockOverlayOpen, cfgStorage]);
 
   // Age Clock HUD overlay state
   const [isAgeClockOverlayOpen, setIsAgeClockOverlayOpen] = useState(() => {
-    return safeLocalStorage.getItem("stitch_dvr_age_clock_overlay_open") === "true";
+    return cfgStorage.getItem("stitch_dvr_age_clock_overlay_open") === "true";
   });
   useEffect(() => {
-    safeLocalStorage.setItem(
+    if (!didMountPersistRef.current || isReloadingSyncedConfigRef.current) return;
+    cfgStorage.setItem(
       "stitch_dvr_age_clock_overlay_open",
       String(isAgeClockOverlayOpen),
     );
-  }, [isAgeClockOverlayOpen]);
+  }, [isAgeClockOverlayOpen, cfgStorage]);
 
   // Stopwatch / Lab Timer HUD overlay state
   const [isStopwatchOverlayOpen, setIsStopwatchOverlayOpen] = useState(() => {
-    return safeLocalStorage.getItem("stitch_dvr_stopwatch_overlay_open") === "true";
+    return cfgStorage.getItem("stitch_dvr_stopwatch_overlay_open") === "true";
   });
   useEffect(() => {
-    safeLocalStorage.setItem(
+    if (!didMountPersistRef.current || isReloadingSyncedConfigRef.current) return;
+    cfgStorage.setItem(
       "stitch_dvr_stopwatch_overlay_open",
       String(isStopwatchOverlayOpen),
     );
-  }, [isStopwatchOverlayOpen]);
+  }, [isStopwatchOverlayOpen, cfgStorage]);
 
   // Growth Chart HUD overlay state
   const [isGrowthChartOverlayOpen, setIsGrowthChartOverlayOpen] = useState(() => {
-    return safeLocalStorage.getItem("stitch_dvr_growth_chart_overlay_open") === "true";
+    return cfgStorage.getItem("stitch_dvr_growth_chart_overlay_open") === "true";
   });
   useEffect(() => {
-    safeLocalStorage.setItem(
+    if (!didMountPersistRef.current || isReloadingSyncedConfigRef.current) return;
+    cfgStorage.setItem(
       "stitch_dvr_growth_chart_overlay_open",
       String(isGrowthChartOverlayOpen),
     );
-  }, [isGrowthChartOverlayOpen]);
+  }, [isGrowthChartOverlayOpen, cfgStorage]);
 
   // Synchronize with external toggles (e.g. from Age Clock Style menu)
   useEffect(() => {
     const handleGrowthToggle = (e: any) => {
+      const srcNs = e?.detail?.sourceNamespace;
+      const myNs = cfgStorageRef.current.namespace || "main";
+      if (srcNs && srcNs !== myNs) {
+        if (!(cfgStorageRef.current.isMapPlayer && cfgStorageRef.current.syncWithMain && srcNs === "main")) {
+          return;
+        }
+      }
       if (e?.detail?.open !== undefined) {
         setIsGrowthChartOverlayOpen(Boolean(e.detail.open));
       }
@@ -3310,8 +3367,8 @@ export default function UnifiedPlayer({
   // Read active member for Growth Tracking
   const [activeGrowthSubject, setActiveGrowthSubject] = useState<any>(() => {
     try {
-      const savedMembers = safeLocalStorage.getItem("stitch_dvr_age_clock_members");
-      const activeId = safeLocalStorage.getItem("stitch_dvr_age_clock_active_subject");
+      const savedMembers = cfgStorage.getItem("stitch_dvr_age_clock_members");
+      const activeId = cfgStorage.getItem("stitch_dvr_age_clock_active_subject");
       if (savedMembers) {
         const list = JSON.parse(savedMembers);
         if (Array.isArray(list) && list.length > 0) {
@@ -3324,10 +3381,17 @@ export default function UnifiedPlayer({
   });
 
   useEffect(() => {
-    const syncMember = () => {
+    const syncMember = (e?: any) => {
+      const srcNs = e?.detail?.sourceNamespace;
+      const myNs = cfgStorageRef.current.namespace || "main";
+      if (srcNs && srcNs !== myNs) {
+        if (!(cfgStorageRef.current.isMapPlayer && cfgStorageRef.current.syncWithMain && srcNs === "main")) {
+          return;
+        }
+      }
       try {
-        const savedMembers = safeLocalStorage.getItem("stitch_dvr_age_clock_members");
-        const activeId = safeLocalStorage.getItem("stitch_dvr_age_clock_active_subject");
+        const savedMembers = cfgStorageRef.current.getItem("stitch_dvr_age_clock_members");
+        const activeId = cfgStorageRef.current.getItem("stitch_dvr_age_clock_active_subject");
         if (savedMembers) {
           const list = JSON.parse(savedMembers);
           if (Array.isArray(list) && list.length > 0) {
@@ -3349,23 +3413,26 @@ export default function UnifiedPlayer({
   const lastPlaybackFocusDispatchMsRef = useRef<number>(0);
 
   useEffect(() => {
-    safeLocalStorage.setItem(
+    if (!didMountPersistRef.current || isReloadingSyncedConfigRef.current) return;
+    cfgStorage.setItem(
       "stitch_dvr_detailed_info_pinned",
       String(isDetailedInfoPinned),
     );
-  }, [isDetailedInfoPinned]);
+  }, [isDetailedInfoPinned, cfgStorage]);
   useEffect(() => {
-    safeLocalStorage.setItem(
+    if (!didMountPersistRef.current || isReloadingSyncedConfigRef.current) return;
+    cfgStorage.setItem(
       "stitch_dvr_detailed_info_pos",
       JSON.stringify(detailedInfoPos),
     );
-  }, [detailedInfoPos]);
+  }, [detailedInfoPos, cfgStorage]);
   useEffect(() => {
-    safeLocalStorage.setItem(
+    if (!didMountPersistRef.current || isReloadingSyncedConfigRef.current) return;
+    cfgStorage.setItem(
       "stitch_dvr_detailed_info_size",
       JSON.stringify(detailedInfoSize),
     );
-  }, [detailedInfoSize]);
+  }, [detailedInfoSize, cfgStorage]);
 
   const [isDraggingInfo, setIsDraggingInfo] = useState(false);
   const infoPanelRef = useRef<HTMLDivElement>(null);
@@ -3755,7 +3822,7 @@ export default function UnifiedPlayer({
     if (initialPlayerUiState?.scrubBarMode) {
       return initialPlayerUiState.scrubBarMode;
     }
-    const saved = safeLocalStorage.getItem("stitch_dvr_scrub_bar_mode");
+    const saved = cfgStorage.getItem("stitch_dvr_scrub_bar_mode");
     if (saved === "basic" || saved === "compact" || saved === "minimal" || saved === "detailed") {
       return saved;
     }
@@ -3767,14 +3834,15 @@ export default function UnifiedPlayer({
   const scrubBarMode = isMobileView ? "basic" : scrubBarModeState;
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_scrub_bar_mode", scrubBarModeState);
-  }, [scrubBarModeState]);
+    if (!didMountPersistRef.current || isReloadingSyncedConfigRef.current) return;
+    cfgStorage.setItem("stitch_dvr_scrub_bar_mode", scrubBarModeState);
+  }, [scrubBarModeState, cfgStorage]);
 
   const [compactScrubSource, setCompactScrubSource] = useState<"gapless" | "current" | "timeline">(() => {
     if (initialPlayerUiState?.compactScrubSource) {
       return initialPlayerUiState.compactScrubSource;
     }
-    const saved = safeLocalStorage.getItem("stitch_dvr_compact_scrub_source");
+    const saved = cfgStorage.getItem("stitch_dvr_compact_scrub_source");
     if (saved === "gapless" || saved === "current" || saved === "timeline") {
       return saved;
     }
@@ -3782,8 +3850,9 @@ export default function UnifiedPlayer({
   });
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_compact_scrub_source", compactScrubSource);
-  }, [compactScrubSource]);
+    if (!didMountPersistRef.current || isReloadingSyncedConfigRef.current) return;
+    cfgStorage.setItem("stitch_dvr_compact_scrub_source", compactScrubSource);
+  }, [compactScrubSource, cfgStorage]);
 
   const activeTimelineViewLabel = useMemo<"Day" | "Week" | "Month" | "Year" | "Album" | "Custom">(() => {
     const albumStart = albumBounds.start;
@@ -4893,7 +4962,7 @@ export default function UnifiedPlayer({
     if (initialPlayerUiState?.isFullViewport !== undefined) {
       return initialPlayerUiState.isFullViewport;
     }
-    return safeLocalStorage.getItem("stitch_dvr_full_viewport") === "true";
+    return cfgStorage.getItem("stitch_dvr_full_viewport") === "true";
   });
   const isExpandedMode = isFullViewport;
   const isAnyFullscreen = isFullscreen || isFullWindow || isExpandedMode;
@@ -5397,8 +5466,9 @@ export default function UnifiedPlayer({
   }, [isPlaying, isActive, activeVideoIndex, pulseCompositorKeepalive]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_full_viewport", String(isFullViewport));
-  }, [isFullViewport]);
+    if (!didMountPersistRef.current || isReloadingSyncedConfigRef.current) return;
+    cfgStorage.setItem("stitch_dvr_full_viewport", String(isFullViewport));
+  }, [isFullViewport, cfgStorage]);
 
   useEffect(() => {
     if (!globalScrubRef.current) return;
@@ -5411,8 +5481,36 @@ export default function UnifiedPlayer({
     return () => observer.disconnect();
   }, [scrubBarMode, compactScrubSource, isExpandedMode]);
 
-  const [playheadConfig, setPlayheadConfig] = useState<PlayheadConfig>(() => getPlayheadConfig());
-  const [scrubHudConfig, setScrubHudConfig] = useState<ScrubHudConfig>(() => getScrubHudConfig());
+  const readPlayheadConfig = useCallback((): PlayheadConfig => {
+    try {
+      const saved = cfgStorageRef.current.getItem("stitch_dvr_playhead_config");
+      if (saved) {
+        return { ...DEFAULT_PLAYHEAD_CONFIG, ...JSON.parse(saved) };
+      }
+    } catch {}
+    return getPlayheadConfig();
+  }, []);
+
+  const readScrubHudConfig = useCallback((): ScrubHudConfig => {
+    try {
+      const saved = cfgStorageRef.current.getItem("stitch_dvr_scrub_hud_config");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return {
+          opacity: typeof parsed.opacity === "number" ? Math.max(0, Math.min(1, parsed.opacity)) : 0.25,
+          blur: typeof parsed.blur === "number" ? Math.max(0, Math.min(30, parsed.blur)) : 12,
+          showLargeHud: typeof parsed.showLargeHud === "boolean" ? parsed.showLargeHud : true,
+          showCompactRateHud: typeof parsed.showCompactRateHud === "boolean" ? parsed.showCompactRateHud : true,
+          hudUserLatched: typeof parsed.hudUserLatched === "boolean" ? parsed.hudUserLatched : false,
+          hudVisibleDurationMs: typeof parsed.hudVisibleDurationMs === "number" ? Math.max(0, parsed.hudVisibleDurationMs) : 0,
+        };
+      }
+    } catch {}
+    return getScrubHudConfig();
+  }, []);
+
+  const [playheadConfig, setPlayheadConfig] = useState<PlayheadConfig>(() => readPlayheadConfig());
+  const [scrubHudConfig, setScrubHudConfig] = useState<ScrubHudConfig>(() => readScrubHudConfig());
 
   // Auto-dismiss Large Scrubbing HUD after 1 minute (60,000ms) total visible exposure unless latched by user preference
   useEffect(() => {
@@ -5431,11 +5529,23 @@ export default function UnifiedPlayer({
               showLargeHud: false,
               hudVisibleDurationMs: nextMs,
             };
-            saveScrubHudConfig(updated);
+            if (!cfgStorageRef.current.isMapPlayer || !cfgStorageRef.current.syncWithMain) {
+              if (!cfgStorageRef.current.isMapPlayer) {
+                saveScrubHudConfig(updated);
+              } else {
+                cfgStorageRef.current.setItem("stitch_dvr_scrub_hud_config", JSON.stringify(updated));
+              }
+            }
             return updated;
           }
           const updated: ScrubHudConfig = { ...prev, hudVisibleDurationMs: nextMs };
-          saveScrubHudConfig(updated);
+          if (!cfgStorageRef.current.isMapPlayer || !cfgStorageRef.current.syncWithMain) {
+            if (!cfgStorageRef.current.isMapPlayer) {
+              saveScrubHudConfig(updated);
+            } else {
+              cfgStorageRef.current.setItem("stitch_dvr_scrub_hud_config", JSON.stringify(updated));
+            }
+          }
           return updated;
         });
       }, 1000);
@@ -5448,14 +5558,20 @@ export default function UnifiedPlayer({
 
   useEffect(() => {
     const handlePlayheadChange = (e: any) => {
-      if (e.detail) {
+      if (cfgStorageRef.current.isMapPlayer && !cfgStorageRef.current.syncWithMain) {
+        return;
+      }
+      if (e?.detail) {
         setPlayheadConfig({ ...DEFAULT_PLAYHEAD_CONFIG, ...e.detail });
       } else {
-        setPlayheadConfig(getPlayheadConfig());
+        setPlayheadConfig(readPlayheadConfig());
       }
     };
     const handleHudChange = () => {
-      setScrubHudConfig(getScrubHudConfig());
+      if (cfgStorageRef.current.isMapPlayer && !cfgStorageRef.current.syncWithMain) {
+        return;
+      }
+      setScrubHudConfig(readScrubHudConfig());
     };
     window.addEventListener("stitch-playhead-config-changed" as any, handlePlayheadChange);
     window.addEventListener("stitch-scrub-hud-config-changed" as any, handleHudChange);
@@ -5601,11 +5717,119 @@ export default function UnifiedPlayer({
   }, []);
   const [isPointerOverVideoWindow, setIsPointerOverVideoWindow] = useState(false);
   const [isScrubBarPinned, setIsScrubBarPinned] = useState<boolean>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_scrub_bar_pinned") === "true";
+    return cfgStorage.getItem("stitch_dvr_scrub_bar_pinned") === "true";
   });
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_scrub_bar_pinned", String(isScrubBarPinned));
-  }, [isScrubBarPinned]);
+    if (!didMountPersistRef.current || isReloadingSyncedConfigRef.current) return;
+    cfgStorage.setItem("stitch_dvr_scrub_bar_pinned", String(isScrubBarPinned));
+  }, [isScrubBarPinned, cfgStorage]);
+
+  const reloadSyncedConfig = useCallback(() => {
+    const store = cfgStorageRef.current;
+    if (!store.isMapPlayer || !store.syncWithMain) return;
+    isReloadingSyncedConfigRef.current = true;
+    try {
+      const savedMode = store.getItem("stitch_dvr_wheel_scrub_mode");
+      setScrubSpeedMode(savedMode === "frame" || savedMode === "time" ? savedMode : "time");
+      const savedFrames = parseInt(store.getItem("stitch_dvr_wheel_scrub_frames") || "", 10);
+      setScrubFrameCount(Number.isFinite(savedFrames) && savedFrames >= 1 ? savedFrames : 1);
+      const savedMs = parseFloat(store.getItem("stitch_dvr_wheel_scrub_ms") || "");
+      if (savedMode !== "frame") {
+        setScrubSpeedMs(Number.isFinite(savedMs) && savedMs > 0 ? savedMs : 1000);
+      }
+
+      setIsMinimapOpen(store.getItem("stitch_dvr_player_minimap_open") === "true");
+      setIsBasicInfoPinned(store.getItem("stitch_dvr_basic_info_pinned") === "true");
+      try {
+        const s = store.getItem("stitch_dvr_basic_info_pos");
+        setBasicInfoPos(s ? JSON.parse(s) : { x: 16, y: 16 });
+      } catch {}
+      try {
+        const s = store.getItem("stitch_dvr_basic_info_size");
+        setBasicInfoSize(s ? JSON.parse(s) : { w: 290, h: null });
+      } catch {}
+      setIsDetailedInfoPinned(store.getItem("stitch_dvr_detailed_info_pinned") === "true");
+      try {
+        const s = store.getItem("stitch_dvr_detailed_info_pos");
+        const parsed = s ? JSON.parse(s) : null;
+        if (parsed && typeof parsed.x === "number" && typeof parsed.y === "number" && parsed.x !== 320) {
+          setDetailedInfoPos(parsed);
+        } else {
+          setDetailedInfoPos({ x: 16, y: 16 });
+        }
+      } catch {}
+      try {
+        const s = store.getItem("stitch_dvr_detailed_info_size");
+        const parsed = s ? JSON.parse(s) : null;
+        if (parsed && typeof parsed.w === "number" && parsed.w >= 540) {
+          setDetailedInfoSize(parsed);
+        } else {
+          setDetailedInfoSize({ w: 760, h: null });
+        }
+      } catch {}
+
+      setIsClockOverlayOpen(store.getItem("stitch_dvr_clock_overlay_open") === "true");
+      setIsAgeClockOverlayOpen(store.getItem("stitch_dvr_age_clock_overlay_open") === "true");
+      setIsStopwatchOverlayOpen(store.getItem("stitch_dvr_stopwatch_overlay_open") === "true");
+      setIsGrowthChartOverlayOpen(store.getItem("stitch_dvr_growth_chart_overlay_open") === "true");
+
+      const sb = store.getItem("stitch_dvr_scrub_bar_mode");
+      setScrubBarMode(
+        sb === "basic" || sb === "compact" || sb === "minimal" || sb === "detailed"
+          ? sb
+          : "detailed",
+      );
+      const cs = store.getItem("stitch_dvr_compact_scrub_source");
+      setCompactScrubSource(
+        cs === "gapless" || cs === "current" || cs === "timeline" ? cs : "gapless",
+      );
+      setIsFullViewport(store.getItem("stitch_dvr_full_viewport") === "true");
+      setIsScrubBarPinned(store.getItem("stitch_dvr_scrub_bar_pinned") === "true");
+      setPlayheadConfig(readPlayheadConfig());
+      setScrubHudConfig(readScrubHudConfig());
+
+      try {
+        const savedMembers = store.getItem("stitch_dvr_age_clock_members");
+        const activeId = store.getItem("stitch_dvr_age_clock_active_subject");
+        if (savedMembers) {
+          const list = JSON.parse(savedMembers);
+          if (Array.isArray(list) && list.length > 0) {
+            setActiveGrowthSubject(list.find((s: any) => s.id === activeId) || list[0]);
+          }
+        }
+      } catch {}
+
+      setEngineOptionsSeq((p) => p + 1);
+      setHudResyncKey((p) => p + 1);
+    } catch {
+      isReloadingSyncedConfigRef.current = false;
+    }
+  }, [readPlayheadConfig, readScrubHudConfig]);
+
+  useEffect(() => {
+    if (!cfgStorage.isMapPlayer || !cfgStorage.syncWithMain) return;
+    if (cfgStorage.configEpoch > 0) {
+      reloadSyncedConfig();
+    }
+  }, [cfgStorage.isMapPlayer, cfgStorage.syncWithMain, cfgStorage.configEpoch, reloadSyncedConfig]);
+
+  useEffect(() => {
+    if (!cfgStorage.isMapPlayer || !cfgStorage.syncWithMain) return;
+    const onMainConfigUpdated = () => {
+      reloadSyncedConfig();
+    };
+    window.addEventListener(MAIN_PLAYER_CONFIG_UPDATED_EVENT, onMainConfigUpdated);
+    window.addEventListener(MAP_PLAYER_RESYNC_EVENT, onMainConfigUpdated);
+    return () => {
+      window.removeEventListener(MAIN_PLAYER_CONFIG_UPDATED_EVENT, onMainConfigUpdated);
+      window.removeEventListener(MAP_PLAYER_RESYNC_EVENT, onMainConfigUpdated);
+    };
+  }, [cfgStorage.isMapPlayer, cfgStorage.syncWithMain, reloadSyncedConfig]);
+
+  useEffect(() => {
+    didMountPersistRef.current = true;
+    isReloadingSyncedConfigRef.current = false;
+  });
   const [infoViewMode, setInfoViewMode] = useState<"basic" | "full">("basic");
   useEffect(() => {
     if (!isInfoPanelOpen || infoViewMode !== "full" || !activeVideo) return;
@@ -6771,7 +6995,7 @@ export default function UnifiedPlayer({
         }
       }
 
-      const rawPrio = safeLocalStorage.getItem("stitch_dvr_playback_priority");
+      const rawPrio = cfgStorageRef.current.getItem("stitch_dvr_playback_priority");
       const isExclusive = rawPrio === "ultra" || isFullscreenPriorityRef.current;
       const paceMs = isExclusive ? 950 : 650;
 
@@ -14743,7 +14967,7 @@ export default function UnifiedPlayer({
   let fallbackFpsHudTopLeft = false;
   if (isClockOverlayOpen && !clockBounds) {
     try {
-      const sc = safeLocalStorage.getItem("stitch_dvr_hud_position");
+      const sc = cfgStorage.getItem("stitch_dvr_hud_position");
       if (sc) {
         const p = JSON.parse(sc);
         if (p.xPercent <= 50 && p.yPercent < 30) fallbackClockTopLeft = true;
@@ -14756,7 +14980,7 @@ export default function UnifiedPlayer({
   }
   if (isAgeClockOverlayOpen && !ageClockBounds) {
     try {
-      const sa = safeLocalStorage.getItem("stitch_dvr_age_clock_position") || safeLocalStorage.getItem("stitch_dvr_ageclock_position");
+      const sa = cfgStorage.getItem("stitch_dvr_age_clock_position") || cfgStorage.getItem("stitch_dvr_ageclock_position");
       if (sa) {
         const p = JSON.parse(sa);
         if (p.xPercent <= 50 && p.yPercent < 30) fallbackAgeClockTopLeft = true;
@@ -14765,7 +14989,7 @@ export default function UnifiedPlayer({
   }
   if (isStopwatchOverlayOpen && !stopwatchBounds) {
     try {
-      const ss = safeLocalStorage.getItem("stitch_dvr_stopwatch_position");
+      const ss = cfgStorage.getItem("stitch_dvr_stopwatch_position");
       if (ss) {
         const p = JSON.parse(ss);
         if (p.xPercent <= 50 && p.yPercent < 30) fallbackStopwatchTopLeft = true;
@@ -16586,12 +16810,12 @@ export default function UnifiedPlayer({
             onClick={() => {
               const nextState = !isGrowthChartOverlayOpen;
               setIsGrowthChartOverlayOpen(nextState);
-              safeLocalStorage.setItem("stitch_dvr_growth_chart_overlay_open", String(nextState));
+              cfgStorage.setItem("stitch_dvr_growth_chart_overlay_open", String(nextState));
 
               if (nextState) {
                 // If unhiding, check if any members are currently configured with showGrowthChart: true
                 try {
-                  const saved = safeLocalStorage.getItem("stitch_dvr_age_clock_members");
+                  const saved = cfgStorage.getItem("stitch_dvr_age_clock_members");
                   const list = saved ? JSON.parse(saved) : DEFAULT_SUBJECTS;
                   if (Array.isArray(list) && list.length > 0) {
                     const enabledMembers = list.filter(
@@ -16604,16 +16828,28 @@ export default function UnifiedPlayer({
                         const finalList = list.map((s: any) =>
                           s.id === firstEligible.id ? { ...s, showGrowthChart: true } : s
                         );
-                        safeLocalStorage.setItem("stitch_dvr_age_clock_members", JSON.stringify(finalList));
-                        window.dispatchEvent(new CustomEvent("stitch-dvr-age-clock-updated"));
+                        cfgStorage.setItem("stitch_dvr_age_clock_members", JSON.stringify(finalList));
+                        window.dispatchEvent(
+                          new CustomEvent("stitch-dvr-age-clock-updated", {
+                            detail: { sourceNamespace: cfgStorage.namespace || "main" },
+                          }),
+                        );
                       }
                     }
                   }
                 } catch {}
-                window.dispatchEvent(new CustomEvent("stitch-growth-overlay-toggled", { detail: { open: true } }));
+                window.dispatchEvent(
+                  new CustomEvent("stitch-growth-overlay-toggled", {
+                    detail: { open: true, sourceNamespace: cfgStorage.namespace || "main" },
+                  }),
+                );
               } else {
                 // When hiding, leave the checked on/off configuration in the Member List completely intact!
-                window.dispatchEvent(new CustomEvent("stitch-growth-overlay-toggled", { detail: { open: false } }));
+                window.dispatchEvent(
+                  new CustomEvent("stitch-growth-overlay-toggled", {
+                    detail: { open: false, sourceNamespace: cfgStorage.namespace || "main" },
+                  }),
+                );
               }
             }}
             className={`p-2 rounded border transition-colors flex items-center justify-center cursor-pointer ${
@@ -16944,6 +17180,7 @@ export default function UnifiedPlayer({
         />
 
         <PlayerMinimapOverlay
+          key={cfgStorage.isMapPlayer ? `minimap-${hudResyncKey}` : undefined}
           isOpen={isMinimapOpen}
           onClose={() => setIsMinimapOpen(false)}
           coords={
@@ -17303,6 +17540,7 @@ export default function UnifiedPlayer({
 
         {/* Date & Time HUD Overlay (toggled via Clock icon) */}
         <DateTimeHudOverlay
+          key={cfgStorage.isMapPlayer ? `clock-${hudResyncKey}` : undefined}
           timestamp={currentTimestamp}
           isOpen={isClockOverlayOpen}
           onClose={() => setIsClockOverlayOpen(false)}
@@ -17322,6 +17560,7 @@ export default function UnifiedPlayer({
 
         {/* Age Clock HUD Overlay (toggled via Age Clock / Hourglass icon) */}
         <AgeClockHudOverlay
+          key={cfgStorage.isMapPlayer ? `age-${hudResyncKey}` : undefined}
           timestamp={currentTimestamp}
           isOpen={isAgeClockOverlayOpen}
           onClose={() => setIsAgeClockOverlayOpen(false)}
@@ -17333,6 +17572,7 @@ export default function UnifiedPlayer({
 
         {/* Stopwatch / Lab Timer HUD Overlay (toggled via Timer icon) */}
         <StopwatchHudOverlay
+          key={cfgStorage.isMapPlayer ? `stopwatch-${hudResyncKey}` : undefined}
           timestamp={currentTimestamp}
           isPlaying={isPlaying}
           isOpen={isStopwatchOverlayOpen}
@@ -17346,6 +17586,7 @@ export default function UnifiedPlayer({
 
         {/* Child Growth Tracking Chart HUD Overlay (toggled via Style menu Display Settings or HUD button) */}
         <GrowthChartHudOverlay
+          key={cfgStorage.isMapPlayer ? `growth-${hudResyncKey}` : undefined}
           timestamp={currentTimestamp}
           isOpen={isGrowthChartOverlayOpen}
           onClose={() => setIsGrowthChartOverlayOpen(false)}
@@ -17402,7 +17643,7 @@ export default function UnifiedPlayer({
           let fallbackFpsHudTopRight = false;
           if (!clockBounds && isClockOverlayOpen) {
             try {
-              const sc = safeLocalStorage.getItem("stitch_dvr_hud_position");
+              const sc = cfgStorage.getItem("stitch_dvr_hud_position");
               if (sc) {
                 const p = JSON.parse(sc);
                 if (p.xPercent > 50 && p.yPercent < 25) fallbackClockTopRight = true;
@@ -17411,7 +17652,7 @@ export default function UnifiedPlayer({
           }
           if (!ageClockBounds && isAgeClockOverlayOpen) {
             try {
-              const sa = safeLocalStorage.getItem("stitch_dvr_age_clock_position") || safeLocalStorage.getItem("stitch_dvr_ageclock_position");
+              const sa = cfgStorage.getItem("stitch_dvr_age_clock_position") || cfgStorage.getItem("stitch_dvr_ageclock_position");
               if (sa) {
                 const p = JSON.parse(sa);
                 if (p.xPercent > 50 && p.yPercent < 25) fallbackAgeClockTopRight = true;
@@ -17420,7 +17661,7 @@ export default function UnifiedPlayer({
           }
           if (!stopwatchBounds && isStopwatchOverlayOpen) {
             try {
-              const ss = safeLocalStorage.getItem("stitch_dvr_stopwatch_position");
+              const ss = cfgStorage.getItem("stitch_dvr_stopwatch_position");
               if (ss) {
                 const p = JSON.parse(ss);
                 if (p.xPercent > 50 && p.yPercent < 25) fallbackStopwatchTopRight = true;
@@ -17429,7 +17670,7 @@ export default function UnifiedPlayer({
           }
           if (!growthChartBounds && isGrowthChartOverlayOpen) {
             try {
-              const sg = safeLocalStorage.getItem("stitch_dvr_growth_chart_position");
+              const sg = cfgStorage.getItem("stitch_dvr_growth_chart_position");
               if (sg) {
                 const p = JSON.parse(sg);
                 if (p.xPercent > 50 && p.yPercent < 25) fallbackGrowthChartTopRight = true;
@@ -18268,7 +18509,17 @@ export default function UnifiedPlayer({
                     });
                   }}
                 >
-                  <button onClick={() => setVolume(volume === 0 ? 1 : 0)}>
+                  <button
+                    onClick={() => {
+                      if (onVolumeChange) {
+                        togglePlayerAudioMute();
+                      } else {
+                        setVolume(volume === 0 ? 1 : 0);
+                      }
+                    }}
+                    title={volume === 0 ? "Unmute" : "Mute"}
+                    className="cursor-pointer"
+                  >
                     {volume === 0 ? (
                       <VolumeX className="w-3.5 h-3.5 text-zinc-400 hover:text-white transition-colors" />
                     ) : (

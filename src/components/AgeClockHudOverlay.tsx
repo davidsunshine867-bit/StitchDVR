@@ -58,7 +58,8 @@ import {
   ChevronsUp,
   AlertCircle,
 } from "lucide-react";
-import { safeLocalStorage, safeAlert } from "../utils";
+import { safeAlert } from "../utils";
+import { usePlayerConfigStorage } from "../utils/playerConfigStore";
 import { COLOR_PRESETS, ColorPreset, hexToRgba } from "./DateTimeHudOverlay";
 import {
   GrowthDataPoint,
@@ -614,10 +615,13 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
   onMenuOpenChange,
 }) => {
   const { displayVersion: appDisplayVersion } = useAppVersion();
+  const cfgStorage = usePlayerConfigStorage();
+  const didMountPersistRef = useRef(false);
+
   // Members & Subjects State
   const [subjects, setSubjects] = useState<AgeClockSubject[]>(() => {
     try {
-      const saved = safeLocalStorage.getItem("stitch_dvr_age_clock_members");
+      const saved = cfgStorage.getItem("stitch_dvr_age_clock_members");
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -637,7 +641,7 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
 
   const [customCategories, setCustomCategories] = useState<CustomCategory[]>(() => {
     try {
-      const saved = safeLocalStorage.getItem("stitch_dvr_age_clock_custom_categories");
+      const saved = cfgStorage.getItem("stitch_dvr_age_clock_custom_categories");
       return saved ? JSON.parse(saved) : [];
     } catch {
       return [];
@@ -645,8 +649,9 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
   });
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_age_clock_custom_categories", JSON.stringify(customCategories));
-  }, [customCategories]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_age_clock_custom_categories", JSON.stringify(customCategories));
+  }, [customCategories, cfgStorage]);
 
   // Dynamic Custom Category Form States
   const [isCreatingCategory, setIsCreatingCategory] = useState(false);
@@ -657,32 +662,32 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
   const [newCatColor, setNewCatColor] = useState("text-amber-400");
 
   const [activeSubjectId, setActiveSubjectId] = useState<string>(() => {
-    const saved = safeLocalStorage.getItem("stitch_dvr_age_clock_active_subject");
+    const saved = cfgStorage.getItem("stitch_dvr_age_clock_active_subject");
     return saved || (DEFAULT_SUBJECTS[0]?.id || "subj_default_1");
   });
 
   // Display configuration state
   const [nameSize, setNameSize] = useState<number>(() => {
-    const saved = safeLocalStorage.getItem("stitch_dvr_age_clock_name_size");
+    const saved = cfgStorage.getItem("stitch_dvr_age_clock_name_size");
     return saved ? Math.max(10, Math.min(60, Number(saved))) : 16;
   });
 
   const [ageSize, setAgeSize] = useState<number>(() => {
-    const saved = safeLocalStorage.getItem("stitch_dvr_age_clock_age_size");
+    const saved = cfgStorage.getItem("stitch_dvr_age_clock_age_size");
     return saved ? Math.max(12, Math.min(84, Number(saved))) : 26;
   });
 
   const [colorPreset, setColorPreset] = useState<ColorPreset>(() => {
-    return (safeLocalStorage.getItem("stitch_dvr_age_clock_color_preset") as ColorPreset) || "cyber-emerald";
+    return (cfgStorage.getItem("stitch_dvr_age_clock_color_preset") as ColorPreset) || "cyber-emerald";
   });
 
   const [customColor, setCustomColor] = useState<string>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_age_clock_custom_color") || "#10B981";
+    return cfgStorage.getItem("stitch_dvr_age_clock_custom_color") || "#10B981";
   });
 
   const [customHistory, setCustomHistory] = useState<string[]>(() => {
     try {
-      const saved = safeLocalStorage.getItem("stitch_dvr_age_clock_custom_history");
+      const saved = cfgStorage.getItem("stitch_dvr_age_clock_custom_history");
       return saved ? JSON.parse(saved) : ["#10B981", "#06B6D4", "#F59E0B", "#EC4899", "#8B5CF6", "#3B82F6"];
     } catch {
       return ["#10B981", "#06B6D4", "#F59E0B", "#EC4899", "#8B5CF6", "#3B82F6"];
@@ -690,44 +695,44 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
   });
 
   const [stylePreset, setStylePreset] = useState<AgeStylePreset>(() => {
-    return (safeLocalStorage.getItem("stitch_dvr_age_clock_style_preset") as AgeStylePreset) || "playful-cartoony";
+    return (cfgStorage.getItem("stitch_dvr_age_clock_style_preset") as AgeStylePreset) || "playful-cartoony";
   });
 
   const [ageFormat, setAgeFormat] = useState<AgeFormatOption>(() => {
-    return (safeLocalStorage.getItem("stitch_dvr_age_clock_age_format") as AgeFormatOption) || "long-single";
+    return (cfgStorage.getItem("stitch_dvr_age_clock_age_format") as AgeFormatOption) || "long-single";
   });
 
   const [decimalUnit, setDecimalUnit] = useState<AgeUnitOption>(() => {
-    return (safeLocalStorage.getItem("stitch_dvr_age_clock_decimal_unit") as AgeUnitOption) || "years";
+    return (cfgStorage.getItem("stitch_dvr_age_clock_decimal_unit") as AgeUnitOption) || "years";
   });
 
   const [decimalPrecision, setDecimalPrecision] = useState<number>(() => {
-    const saved = safeLocalStorage.getItem("stitch_dvr_age_clock_decimal_precision");
+    const saved = cfgStorage.getItem("stitch_dvr_age_clock_decimal_precision");
     return saved !== null ? Math.max(0, Math.min(15, Number(saved))) : 6;
   });
 
   const [showSubjectName, setShowSubjectName] = useState<boolean>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_age_clock_show_name") !== "false";
+    return cfgStorage.getItem("stitch_dvr_age_clock_show_name") !== "false";
   });
 
   const [showCategoryBadge, setShowCategoryBadge] = useState<boolean>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_age_clock_show_badge") !== "false";
+    return cfgStorage.getItem("stitch_dvr_age_clock_show_badge") !== "false";
   });
 
   const [showAllStacked, setShowAllStacked] = useState<boolean>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_age_clock_show_all_stacked") === "true";
+    return cfgStorage.getItem("stitch_dvr_age_clock_show_all_stacked") === "true";
   });
 
   const [isFormulaHelpOpen, setIsFormulaHelpOpen] = useState<boolean>(false);
 
   const [selectedCategories, setSelectedCategories] = useState<string[]>(() => {
     try {
-      const saved = safeLocalStorage.getItem("stitch_dvr_age_clock_selected_categories");
+      const saved = cfgStorage.getItem("stitch_dvr_age_clock_selected_categories");
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return parsed;
       }
-      const legacy = safeLocalStorage.getItem("stitch_dvr_age_clock_category_filter");
+      const legacy = cfgStorage.getItem("stitch_dvr_age_clock_category_filter");
       if (legacy) {
         return legacy === "all" ? ["all"] : [legacy];
       }
@@ -736,15 +741,16 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
   });
 
   useEffect(() => {
-    safeLocalStorage.setItem(
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem(
       "stitch_dvr_age_clock_selected_categories",
       JSON.stringify(selectedCategories),
     );
-  }, [selectedCategories]);
+  }, [selectedCategories, cfgStorage]);
 
   const [styleCustomizations, setStyleCustomizations] = useState<Record<AgeStylePreset, StyleCustomization>>(() => {
     try {
-      const saved = safeLocalStorage.getItem("stitch_dvr_age_clock_style_customizations");
+      const saved = cfgStorage.getItem("stitch_dvr_age_clock_style_customizations");
       if (saved) {
         return { ...DEFAULT_STYLE_CUSTOMIZATIONS, ...JSON.parse(saved) };
       }
@@ -753,7 +759,7 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
   });
 
   const [customFormatPattern, setCustomFormatPattern] = useState<string>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_age_clock_custom_format") || "{y}y {m}m";
+    return cfgStorage.getItem("stitch_dvr_age_clock_custom_format") || "{y}y {m}m";
   });
 
   // UI Popover States
@@ -802,30 +808,36 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
 
   // Growth Tracking & Background Display Settings
   const [isGrowthGraphsOpen, setIsGrowthGraphsOpen] = useState<boolean>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_growth_chart_overlay_open") === "true";
+    return cfgStorage.getItem("stitch_dvr_growth_chart_overlay_open") === "true";
   });
 
   useEffect(() => {
     const handleSyncGrowth = (e: any) => {
       if (e?.detail?.open !== undefined) {
+        const srcNs = e.detail.sourceNamespace;
+        const myNs = cfgStorage.namespace || "main";
+        if (srcNs && srcNs !== myNs && !(cfgStorage.isMapPlayer && cfgStorage.syncWithMain && srcNs === "main")) {
+          return;
+        }
         setIsGrowthGraphsOpen(Boolean(e.detail.open));
       }
     };
     window.addEventListener("stitch-growth-overlay-toggled", handleSyncGrowth);
     return () => window.removeEventListener("stitch-growth-overlay-toggled", handleSyncGrowth);
-  }, []);
+  }, [cfgStorage]);
 
   const [showAgeClockBackground, setShowAgeClockBackground] = useState<boolean>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_age_clock_show_background") !== "false";
+    return cfgStorage.getItem("stitch_dvr_age_clock_show_background") !== "false";
   });
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_age_clock_show_background", String(showAgeClockBackground));
-  }, [showAgeClockBackground]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_age_clock_show_background", String(showAgeClockBackground));
+  }, [showAgeClockBackground, cfgStorage]);
 
   const [growthSettings, setGrowthSettings] = useState<GrowthChartSettings>(() => {
     try {
-      const saved = safeLocalStorage.getItem("stitch_dvr_growth_chart_settings");
+      const saved = cfgStorage.getItem("stitch_dvr_growth_chart_settings");
       if (saved) {
         const parsed = JSON.parse(saved);
         return {
@@ -840,9 +852,10 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
   });
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_growth_chart_settings", JSON.stringify(growthSettings));
-    window.dispatchEvent(new CustomEvent("stitch-growth-settings-updated", { detail: growthSettings }));
-  }, [growthSettings]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_growth_chart_settings", JSON.stringify(growthSettings));
+    window.dispatchEvent(new CustomEvent("stitch-growth-settings-updated", { detail: { ...growthSettings, sourceNamespace: cfgStorage.namespace || "main" } }));
+  }, [growthSettings, cfgStorage]);
 
   useEffect(() => {
     const handler = (e: any) => {
@@ -895,7 +908,7 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
   // Percentage-based Positioning (0 to 100%)
   // Default: Left: 2%, Top: 18% (just below the clock if open)
   const [position, setPosition] = useState<{ xPercent: number; yPercent: number }>(() => {
-    const saved = safeLocalStorage.getItem("stitch_dvr_age_clock_position");
+    const saved = cfgStorage.getItem("stitch_dvr_age_clock_position");
     try {
       if (saved) {
         const parsed = JSON.parse(saved);
@@ -1056,15 +1069,16 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
 
   // Save changes to localStorage for persistent configuration & export
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_age_clock_members", JSON.stringify(subjects));
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_age_clock_members", JSON.stringify(subjects));
     window.dispatchEvent(new CustomEvent("stitch-dvr-age-clock-updated"));
-  }, [subjects]);
+  }, [subjects, cfgStorage]);
 
   // Keep subjects in sync if modified by external overlays (e.g. closing a growth chart or editing data)
   useEffect(() => {
     const handleSyncFromExternal = () => {
       try {
-        const saved = safeLocalStorage.getItem("stitch_dvr_age_clock_members");
+        const saved = cfgStorage.getItem("stitch_dvr_age_clock_members");
         if (saved) {
           const parsed = JSON.parse(saved);
           if (Array.isArray(parsed) && parsed.length > 0) {
@@ -1080,71 +1094,89 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
     };
     window.addEventListener("stitch-dvr-age-clock-updated", handleSyncFromExternal);
     return () => window.removeEventListener("stitch-dvr-age-clock-updated", handleSyncFromExternal);
-  }, []);
+  }, [cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_age_clock_active_subject", activeSubjectId);
-  }, [activeSubjectId]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_age_clock_active_subject", activeSubjectId);
+  }, [activeSubjectId, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_age_clock_name_size", String(nameSize));
-  }, [nameSize]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_age_clock_name_size", String(nameSize));
+  }, [nameSize, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_age_clock_age_size", String(ageSize));
-  }, [ageSize]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_age_clock_age_size", String(ageSize));
+  }, [ageSize, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_age_clock_color_preset", colorPreset);
-  }, [colorPreset]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_age_clock_color_preset", colorPreset);
+  }, [colorPreset, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_age_clock_style_preset", stylePreset);
-  }, [stylePreset]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_age_clock_style_preset", stylePreset);
+  }, [stylePreset, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_age_clock_age_format", ageFormat);
-  }, [ageFormat]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_age_clock_age_format", ageFormat);
+  }, [ageFormat, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_age_clock_custom_format", customFormatPattern);
-  }, [customFormatPattern]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_age_clock_custom_format", customFormatPattern);
+  }, [customFormatPattern, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_age_clock_decimal_unit", decimalUnit);
-  }, [decimalUnit]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_age_clock_decimal_unit", decimalUnit);
+  }, [decimalUnit, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_age_clock_decimal_precision", String(decimalPrecision));
-  }, [decimalPrecision]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_age_clock_decimal_precision", String(decimalPrecision));
+  }, [decimalPrecision, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_age_clock_show_name", String(showSubjectName));
-  }, [showSubjectName]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_age_clock_show_name", String(showSubjectName));
+  }, [showSubjectName, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_age_clock_show_badge", String(showCategoryBadge));
-  }, [showCategoryBadge]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_age_clock_show_badge", String(showCategoryBadge));
+  }, [showCategoryBadge, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_age_clock_show_all_stacked", String(showAllStacked));
-  }, [showAllStacked]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_age_clock_show_all_stacked", String(showAllStacked));
+  }, [showAllStacked, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem(
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem(
       "stitch_dvr_age_clock_style_customizations",
       JSON.stringify(styleCustomizations)
     );
-  }, [styleCustomizations]);
+  }, [styleCustomizations, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_age_clock_position", JSON.stringify(position));
-  }, [position]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_age_clock_position", JSON.stringify(position));
+  }, [position, cfgStorage]);
+
+  useEffect(() => {
+    didMountPersistRef.current = true;
+  }, []);
 
   // Color selection helpers
   const handleSelectPreset = (presetId: ColorPreset) => {
     setColorPreset(presetId);
-    safeLocalStorage.setItem("stitch_dvr_age_clock_color_preset", presetId);
+    cfgStorage.setItem("stitch_dvr_age_clock_color_preset", presetId);
     const p = COLOR_PRESETS.find((c) => c.id === presetId);
     if (p) {
       setCustomColor(p.hex);
@@ -1157,14 +1189,14 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
     setCustomColor(formattedHex);
     setHexInputValue(formattedHex);
     setColorPreset("custom");
-    safeLocalStorage.setItem("stitch_dvr_age_clock_custom_color", formattedHex);
-    safeLocalStorage.setItem("stitch_dvr_age_clock_color_preset", "custom");
+    cfgStorage.setItem("stitch_dvr_age_clock_custom_color", formattedHex);
+    cfgStorage.setItem("stitch_dvr_age_clock_color_preset", "custom");
 
     if (addToHistory) {
       setCustomHistory((prev) => {
         const filtered = prev.filter((c) => c.toLowerCase() !== formattedHex.toLowerCase());
         const updated = [formattedHex, ...filtered].slice(0, 8);
-        safeLocalStorage.setItem("stitch_dvr_age_clock_custom_history", JSON.stringify(updated));
+        cfgStorage.setItem("stitch_dvr_age_clock_custom_history", JSON.stringify(updated));
         return updated;
       });
     }
@@ -2270,11 +2302,11 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
                                     s.id === subj.id ? { ...s, showGrowthChart: willBeChecked } : s
                                   );
                                   setSubjects(updated);
-                                  safeLocalStorage.setItem("stitch_dvr_age_clock_members", JSON.stringify(updated));
+                                  cfgStorage.setItem("stitch_dvr_age_clock_members", JSON.stringify(updated));
                                   window.dispatchEvent(new CustomEvent("stitch-dvr-age-clock-updated"));
                                   if (willBeChecked) {
                                     setIsGrowthGraphsOpen(true);
-                                    safeLocalStorage.setItem("stitch_dvr_growth_chart_overlay_open", "true");
+                                    cfgStorage.setItem("stitch_dvr_growth_chart_overlay_open", "true");
                                     // Pop up the graph for this user and ensure overlay is open
                                     window.dispatchEvent(
                                       new CustomEvent("stitch-growth-overlay-toggled", { detail: { open: true, memberId: subj.id } })
@@ -2286,7 +2318,7 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
                                     );
                                     if (!anyRemaining) {
                                       setIsGrowthGraphsOpen(false);
-                                      safeLocalStorage.setItem("stitch_dvr_growth_chart_overlay_open", "false");
+                                      cfgStorage.setItem("stitch_dvr_growth_chart_overlay_open", "false");
                                       window.dispatchEvent(
                                         new CustomEvent("stitch-growth-overlay-toggled", { detail: { open: false } })
                                       );
@@ -2814,11 +2846,11 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
                             s.id === editingMember.id ? { ...s, showGrowthChart: nextVal } : s
                           );
                           setSubjects(updated);
-                          safeLocalStorage.setItem("stitch_dvr_age_clock_members", JSON.stringify(updated));
+                          cfgStorage.setItem("stitch_dvr_age_clock_members", JSON.stringify(updated));
                           window.dispatchEvent(new CustomEvent("stitch-dvr-age-clock-updated"));
                           if (nextVal) {
                             setIsGrowthGraphsOpen(true);
-                            safeLocalStorage.setItem("stitch_dvr_growth_chart_overlay_open", "true");
+                            cfgStorage.setItem("stitch_dvr_growth_chart_overlay_open", "true");
                             window.dispatchEvent(
                               new CustomEvent("stitch-growth-overlay-toggled", { detail: { open: true, memberId: editingMember.id } })
                             );
@@ -2828,13 +2860,13 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
                             );
                             if (!anyRemaining) {
                               setIsGrowthGraphsOpen(false);
-                              safeLocalStorage.setItem("stitch_dvr_growth_chart_overlay_open", "false");
+                              cfgStorage.setItem("stitch_dvr_growth_chart_overlay_open", "false");
                               window.dispatchEvent(
                                 new CustomEvent("stitch-growth-overlay-toggled", { detail: { open: false } })
                               );
                             } else {
                               setIsGrowthGraphsOpen(true);
-                              safeLocalStorage.setItem("stitch_dvr_growth_chart_overlay_open", "true");
+                              cfgStorage.setItem("stitch_dvr_growth_chart_overlay_open", "true");
                               window.dispatchEvent(
                                 new CustomEvent("stitch-growth-overlay-toggled", { detail: { open: true, removedMemberId: editingMember.id } })
                               );
@@ -3918,14 +3950,14 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
               );
             }
             try {
-              const cur = safeLocalStorage.getItem("stitch_dvr_age_clock_members");
+              const cur = cfgStorage.getItem("stitch_dvr_age_clock_members");
               if (cur) {
                 const list = JSON.parse(cur);
                 const targetId = editingMember?.id || activeSubject?.id;
                 const updatedList = list.map((s: any) =>
                   s.id === targetId ? { ...s, growthData: updatedPoints } : s
                 );
-                safeLocalStorage.setItem("stitch_dvr_age_clock_members", JSON.stringify(updatedList));
+                cfgStorage.setItem("stitch_dvr_age_clock_members", JSON.stringify(updatedList));
               }
             } catch {}
             window.dispatchEvent(new CustomEvent("stitch-dvr-age-clock-updated"));

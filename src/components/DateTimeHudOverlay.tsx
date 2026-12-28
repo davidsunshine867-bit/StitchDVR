@@ -20,7 +20,7 @@ import {
   Clapperboard,
   Film,
 } from "lucide-react";
-import { safeLocalStorage } from "../utils";
+import { usePlayerConfigStorage } from "../utils/playerConfigStore";
 import {
   ClockStylePreset,
   DecimalPrecision,
@@ -467,26 +467,29 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
   timelineSpanElapsedSec = 0,
   timelineSpanDurationSec = 0,
 }) => {
+  const cfgStorage = usePlayerConfigStorage();
+  const didMountPersistRef = useRef(false);
+
   // Sizing state
   const [dateSize, setDateSize] = useState<number>(() => {
-    const saved = safeLocalStorage.getItem("stitch_dvr_hud_date_size");
+    const saved = cfgStorage.getItem("stitch_dvr_hud_date_size");
     return saved ? Math.max(10, Math.min(60, Number(saved))) : 18;
   });
 
   const [timeSize, setTimeSize] = useState<number>(() => {
-    const saved = safeLocalStorage.getItem("stitch_dvr_hud_time_size");
+    const saved = cfgStorage.getItem("stitch_dvr_hud_time_size");
     return saved ? Math.max(12, Math.min(84, Number(saved))) : 30;
   });
 
   const [watchDialScale, setWatchDialScale] = useState<number>(() => {
-    const saved = safeLocalStorage.getItem("stitch_dvr_hud_dial_scale");
+    const saved = cfgStorage.getItem("stitch_dvr_hud_dial_scale");
     return saved ? Math.max(0.6, Math.min(3.0, Number(saved))) : 1.0;
   });
 
   // Clock Visual Theme / Watch Style Preset
   const [stylePreset, setStylePreset] = useState<ClockStylePreset>(() => {
     return (
-      (safeLocalStorage.getItem("stitch_dvr_hud_style_preset") as ClockStylePreset) ||
+      (cfgStorage.getItem("stitch_dvr_hud_style_preset") as ClockStylePreset) ||
       "digital-clean"
     );
   });
@@ -500,127 +503,127 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
 
   // Display Mode: "both", "dial_only", "digital_only"
   const [displayMode, setDisplayMode] = useState<"both" | "dial_only" | "digital_only">(() => {
-    return (safeLocalStorage.getItem("stitch_dvr_hud_display_mode") as any) || "both";
+    return (cfgStorage.getItem("stitch_dvr_hud_display_mode") as any) || "both";
   });
 
   // Decimal precision: none, tenths, centiseconds, milliseconds, frames
   const [decimalPrecision, setDecimalPrecision] = useState<DecimalPrecision>(() => {
     return (
-      (safeLocalStorage.getItem("stitch_dvr_hud_decimal_precision") as DecimalPrecision) ||
+      (cfgStorage.getItem("stitch_dvr_hud_decimal_precision") as DecimalPrecision) ||
       "centiseconds"
     );
   });
 
   // Custom Formula / Pattern mode
   const [useCustomFormula, setUseCustomFormula] = useState<boolean>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_hud_use_custom_formula") === "true";
+    return cfgStorage.getItem("stitch_dvr_hud_use_custom_formula") === "true";
   });
 
   const [customFormula, setCustomFormula] = useState<string>(() => {
     return (
-      safeLocalStorage.getItem("stitch_dvr_hud_custom_formula") ||
+      cfgStorage.getItem("stitch_dvr_hud_custom_formula") ||
       "{WEEKDAY}, {MONTH} {D}, {YYYY}  •  {hh}:{mm}:{ss}.{cc} {AM/PM}"
     );
   });
 
   // Styling state
   const [colorPreset, setColorPreset] = useState<ColorPreset>(() => {
-    return (safeLocalStorage.getItem("stitch_dvr_hud_color_preset") as ColorPreset) || "classic-white";
+    return (cfgStorage.getItem("stitch_dvr_hud_color_preset") as ColorPreset) || "classic-white";
   });
 
   const [customColor, setCustomColor] = useState<string>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_hud_custom_color") || "#00E5FF";
+    return cfgStorage.getItem("stitch_dvr_hud_custom_color") || "#00E5FF";
   });
 
   const [fontPreset, setFontPreset] = useState<FontPreset>(() => {
-    return (safeLocalStorage.getItem("stitch_dvr_hud_font_preset") as FontPreset) || "sans";
+    return (cfgStorage.getItem("stitch_dvr_hud_font_preset") as FontPreset) || "sans";
   });
 
   const [dateFormat, setDateFormat] = useState<DateFormatOption>(() => {
-    return (safeLocalStorage.getItem("stitch_dvr_hud_date_format") as DateFormatOption) || "long";
+    return (cfgStorage.getItem("stitch_dvr_hud_date_format") as DateFormatOption) || "long";
   });
 
   const [timeFormat, setTimeFormat] = useState<TimeFormatOption>(() => {
-    return (safeLocalStorage.getItem("stitch_dvr_hud_time_format") as TimeFormatOption) || "12h-sec";
+    return (cfgStorage.getItem("stitch_dvr_hud_time_format") as TimeFormatOption) || "12h-sec";
   });
 
   const [showDate, setShowDate] = useState<boolean>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_hud_show_date") !== "false";
+    return cfgStorage.getItem("stitch_dvr_hud_show_date") !== "false";
   });
 
   const [showTime, setShowTime] = useState<boolean>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_hud_show_time") !== "false";
+    return cfgStorage.getItem("stitch_dvr_hud_show_time") !== "false";
   });
 
   const [opacity, setOpacity] = useState<number>(() => {
-    const saved = safeLocalStorage.getItem("stitch_dvr_hud_opacity");
+    const saved = cfgStorage.getItem("stitch_dvr_hud_opacity");
     return saved ? Number(saved) : 95;
   });
 
   const [showBackground, setShowBackground] = useState<boolean>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_hud_show_background") !== "false";
+    return cfgStorage.getItem("stitch_dvr_hud_show_background") !== "false";
   });
 
   // Time Display Sources: Video Playback Time, Current Time, Current Video Duration, Full View Duration
   const [showPlaybackTime, setShowPlaybackTime] = useState<boolean>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_hud_show_playback_time") !== "false";
+    return cfgStorage.getItem("stitch_dvr_hud_show_playback_time") !== "false";
   });
 
   const [showCurrentTime, setShowCurrentTime] = useState<boolean>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_hud_show_current_time") === "true";
+    return cfgStorage.getItem("stitch_dvr_hud_show_current_time") === "true";
   });
 
   const [showVideoDuration, setShowVideoDuration] = useState<boolean>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_hud_show_video_duration") === "true";
+    return cfgStorage.getItem("stitch_dvr_hud_show_video_duration") === "true";
   });
 
   const [showViewDuration, setShowViewDuration] = useState<boolean>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_hud_show_view_duration") === "true";
+    return cfgStorage.getItem("stitch_dvr_hud_show_view_duration") === "true";
   });
 
   const [durationFormat, setDurationFormat] = useState<DurationClockFormat>(() => {
     return (
-      (safeLocalStorage.getItem("stitch_dvr_hud_duration_format") as DurationClockFormat) ||
+      (cfgStorage.getItem("stitch_dvr_hud_duration_format") as DurationClockFormat) ||
       "words"
     );
   });
 
   const [viewDurationBasis, setViewDurationBasis] = useState<ViewDurationBasis>(() => {
     return (
-      (safeLocalStorage.getItem("stitch_dvr_hud_view_duration_basis") as ViewDurationBasis) ||
+      (cfgStorage.getItem("stitch_dvr_hud_view_duration_basis") as ViewDurationBasis) ||
       "footage"
     );
   });
 
   const [durationIncludePrecision, setDurationIncludePrecision] = useState<boolean>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_hud_duration_precision") === "true";
+    return cfgStorage.getItem("stitch_dvr_hud_duration_precision") === "true";
   });
 
   const [showDurationBar, setShowDurationBar] = useState<boolean>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_hud_show_duration_bar") === "true";
+    return cfgStorage.getItem("stitch_dvr_hud_show_duration_bar") === "true";
   });
 
   // Time Since Recorded (Deviance / Recording Age)
   const [showDeviance, setShowDeviance] = useState<boolean>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_hud_show_deviance") === "true";
+    return cfgStorage.getItem("stitch_dvr_hud_show_deviance") === "true";
   });
 
   const [devianceFormat, setDevianceFormat] = useState<DevianceFormatOption>(() => {
     return (
-      (safeLocalStorage.getItem("stitch_dvr_hud_deviance_format") as DevianceFormatOption) ||
+      (cfgStorage.getItem("stitch_dvr_hud_deviance_format") as DevianceFormatOption) ||
       "compact-caps"
     );
   });
 
   const [devianceCustomPattern, setDevianceCustomPattern] = useState<string>(() => {
     return (
-      safeLocalStorage.getItem("stitch_dvr_hud_deviance_custom_pattern") ||
+      cfgStorage.getItem("stitch_dvr_hud_deviance_custom_pattern") ||
       "{years}Y {months}Mo {days}D {hours}H"
     );
   });
 
   const [devianceLabel, setDevianceLabel] = useState<string>(() => {
-    return safeLocalStorage.getItem("stitch_dvr_hud_deviance_label") || "Time Since Recorded";
+    return cfgStorage.getItem("stitch_dvr_hud_deviance_label") || "Time Since Recorded";
   });
 
   // Live ticking current time for fallback and live clocks
@@ -648,7 +651,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
 
   // Positioning
   const [position, setPosition] = useState<{ xPercent: number; yPercent: number }>(() => {
-    const saved = safeLocalStorage.getItem("stitch_dvr_hud_position");
+    const saved = cfgStorage.getItem("stitch_dvr_hud_position");
     try {
       if (saved) {
         const parsed = JSON.parse(saved);
@@ -778,19 +781,23 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
 
   // Save changes to localStorage
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_date_size", String(dateSize));
-  }, [dateSize]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_date_size", String(dateSize));
+  }, [dateSize, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_time_size", String(timeSize));
-  }, [timeSize]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_time_size", String(timeSize));
+  }, [timeSize, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_dial_scale", String(watchDialScale));
-  }, [watchDialScale]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_dial_scale", String(watchDialScale));
+  }, [watchDialScale, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_style_preset", stylePreset);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_style_preset", stylePreset);
     const isAnalog =
       stylePreset === "luxury-hand-watch" ||
       stylePreset === "train-engineer-pocket" ||
@@ -799,139 +806,169 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
     if (!isAnalog && displayMode === "dial_only") {
       setDisplayMode("digital_only");
     }
-  }, [stylePreset, displayMode]);
+  }, [stylePreset, displayMode, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_display_mode", displayMode);
-  }, [displayMode]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_display_mode", displayMode);
+  }, [displayMode, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_decimal_precision", decimalPrecision);
-  }, [decimalPrecision]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_decimal_precision", decimalPrecision);
+  }, [decimalPrecision, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_use_custom_formula", String(useCustomFormula));
-  }, [useCustomFormula]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_use_custom_formula", String(useCustomFormula));
+  }, [useCustomFormula, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_custom_formula", customFormula);
-  }, [customFormula]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_custom_formula", customFormula);
+  }, [customFormula, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_color_preset", colorPreset);
-  }, [colorPreset]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_color_preset", colorPreset);
+  }, [colorPreset, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_custom_color", customColor);
-  }, [customColor]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_custom_color", customColor);
+  }, [customColor, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_show_background", String(showBackground));
-  }, [showBackground]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_show_background", String(showBackground));
+  }, [showBackground, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_font_preset", fontPreset);
-  }, [fontPreset]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_font_preset", fontPreset);
+  }, [fontPreset, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_date_format", dateFormat);
-  }, [dateFormat]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_date_format", dateFormat);
+  }, [dateFormat, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_time_format", timeFormat);
-  }, [timeFormat]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_time_format", timeFormat);
+  }, [timeFormat, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_show_date", String(showDate));
-  }, [showDate]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_show_date", String(showDate));
+  }, [showDate, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_show_time", String(showTime));
-  }, [showTime]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_show_time", String(showTime));
+  }, [showTime, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_opacity", String(opacity));
-  }, [opacity]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_opacity", String(opacity));
+  }, [opacity, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_position", JSON.stringify(position));
-  }, [position]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_position", JSON.stringify(position));
+  }, [position, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_show_playback_time", String(showPlaybackTime));
-  }, [showPlaybackTime]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_show_playback_time", String(showPlaybackTime));
+  }, [showPlaybackTime, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_show_current_time", String(showCurrentTime));
-  }, [showCurrentTime]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_show_current_time", String(showCurrentTime));
+  }, [showCurrentTime, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_show_video_duration", String(showVideoDuration));
-  }, [showVideoDuration]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_show_video_duration", String(showVideoDuration));
+  }, [showVideoDuration, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_show_view_duration", String(showViewDuration));
-  }, [showViewDuration]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_show_view_duration", String(showViewDuration));
+  }, [showViewDuration, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_duration_format", durationFormat);
-  }, [durationFormat]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_duration_format", durationFormat);
+  }, [durationFormat, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_view_duration_basis", viewDurationBasis);
-  }, [viewDurationBasis]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_view_duration_basis", viewDurationBasis);
+  }, [viewDurationBasis, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_duration_precision", String(durationIncludePrecision));
-  }, [durationIncludePrecision]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_duration_precision", String(durationIncludePrecision));
+  }, [durationIncludePrecision, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_show_duration_bar", String(showDurationBar));
-  }, [showDurationBar]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_show_duration_bar", String(showDurationBar));
+  }, [showDurationBar, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_show_deviance", String(showDeviance));
-  }, [showDeviance]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_show_deviance", String(showDeviance));
+  }, [showDeviance, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_deviance_format", devianceFormat);
-  }, [devianceFormat]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_deviance_format", devianceFormat);
+  }, [devianceFormat, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_deviance_custom_pattern", devianceCustomPattern);
-  }, [devianceCustomPattern]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_deviance_custom_pattern", devianceCustomPattern);
+  }, [devianceCustomPattern, cfgStorage]);
 
   useEffect(() => {
-    safeLocalStorage.setItem("stitch_dvr_hud_deviance_label", devianceLabel);
-  }, [devianceLabel]);
+    if (!didMountPersistRef.current) return;
+    cfgStorage.setItem("stitch_dvr_hud_deviance_label", devianceLabel);
+  }, [devianceLabel, cfgStorage]);
+
+  useEffect(() => {
+    didMountPersistRef.current = true;
+  }, []);
 
   // Listen for external HUD settings change events
   useEffect(() => {
     const handleSettingsChanged = () => {
-      const savedPb = safeLocalStorage.getItem("stitch_dvr_hud_show_playback_time");
+      const savedPb = cfgStorage.getItem("stitch_dvr_hud_show_playback_time");
       if (savedPb !== null) setShowPlaybackTime(savedPb !== "false");
-      const savedCur = safeLocalStorage.getItem("stitch_dvr_hud_show_current_time");
+      const savedCur = cfgStorage.getItem("stitch_dvr_hud_show_current_time");
       if (savedCur !== null) setShowCurrentTime(savedCur === "true");
-      const savedVidDur = safeLocalStorage.getItem("stitch_dvr_hud_show_video_duration");
+      const savedVidDur = cfgStorage.getItem("stitch_dvr_hud_show_video_duration");
       if (savedVidDur !== null) setShowVideoDuration(savedVidDur === "true");
-      const savedViewDur = safeLocalStorage.getItem("stitch_dvr_hud_show_view_duration");
+      const savedViewDur = cfgStorage.getItem("stitch_dvr_hud_show_view_duration");
       if (savedViewDur !== null) setShowViewDuration(savedViewDur === "true");
-      const savedDurFmt = safeLocalStorage.getItem("stitch_dvr_hud_duration_format");
+      const savedDurFmt = cfgStorage.getItem("stitch_dvr_hud_duration_format");
       if (savedDurFmt) setDurationFormat(savedDurFmt as DurationClockFormat);
-      const savedViewBasis = safeLocalStorage.getItem("stitch_dvr_hud_view_duration_basis");
+      const savedViewBasis = cfgStorage.getItem("stitch_dvr_hud_view_duration_basis");
       if (savedViewBasis) setViewDurationBasis(savedViewBasis as ViewDurationBasis);
-      const savedDev = safeLocalStorage.getItem("stitch_dvr_hud_show_deviance");
+      const savedDev = cfgStorage.getItem("stitch_dvr_hud_show_deviance");
       if (savedDev !== null) setShowDeviance(savedDev === "true");
-      const savedDevFmt = safeLocalStorage.getItem("stitch_dvr_hud_deviance_format");
+      const savedDevFmt = cfgStorage.getItem("stitch_dvr_hud_deviance_format");
       if (savedDevFmt) setDevianceFormat(savedDevFmt as DevianceFormatOption);
-      const savedDevPat = safeLocalStorage.getItem("stitch_dvr_hud_deviance_custom_pattern");
+      const savedDevPat = cfgStorage.getItem("stitch_dvr_hud_deviance_custom_pattern");
       if (savedDevPat) setDevianceCustomPattern(savedDevPat);
-      const savedDevLb = safeLocalStorage.getItem("stitch_dvr_hud_deviance_label");
+      const savedDevLb = cfgStorage.getItem("stitch_dvr_hud_deviance_label");
       if (savedDevLb) setDevianceLabel(savedDevLb);
     };
     window.addEventListener("stitch-hud-settings-changed", handleSettingsChanged);
     return () => window.removeEventListener("stitch-hud-settings-changed", handleSettingsChanged);
-  }, []);
+  }, [cfgStorage]);
 
   // Color helper
   const activeColorHex = useMemo(() => {
