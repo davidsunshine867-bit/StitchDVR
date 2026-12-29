@@ -91,6 +91,15 @@ import React, {
   useCallback,
 } from "react";
 import { createPortal } from "react-dom";
+import { MediaMirrorCanvas } from "./MediaMirrorCanvas";
+import { isEventFromOtherWindow } from "../multiscreen/inputBridge";
+import type { PlayerPopupHandle } from "../multiscreen/playerPopup";
+import { SurfaceWindowContext, surfacePortalTarget } from "../multiscreen/surfaceContext";
+import {
+  isPlayerWindowFullscreen,
+  setPlayerWindowFullscreen,
+  togglePlayerWindowMaximized,
+} from "../multiscreen/playerWindowControls";
 import { getFrameWithinSecond } from "../clockUtils";
 import NewFlagModal from "./NewFlagModal";
 import {
@@ -511,7 +520,54 @@ interface UnifiedPlayerProps {
   syncConfigWithMain?: boolean;
   configSyncEpoch?: number;
   onAutoDetachConfigSync?: () => void;
+  /** Window the player is undocked into. While set, this window acts as its remote control. */
+  undockedPopup?: PlayerPopupHandle | null;
+  /** Undocks the player, or brings it back. The button is hidden when this is missing. */
+  onToggleUndock?: () => void;
+  /** False while another view covers the player in the main window. */
+  isVisibleInMainWindow?: boolean;
 }
+
+type SurfaceId = "main" | "popup";
+
+/** Everything that may differ between the main window and the undocked player window. */
+interface PlayerSurface {
+  id: SurfaceId;
+  win: Window;
+  hudEpoch: number;
+  isFullscreen: boolean;
+  isFullWindow: boolean;
+  isFullViewport: boolean;
+  shouldAutoHideControls: boolean;
+  shouldHideCursor: boolean;
+  viewportSize: { w: number; h: number };
+  viewportEl: HTMLDivElement | null;
+  bounds: SurfaceBounds;
+  setBounds: Record<keyof SurfaceBounds, (b: OverlayBounds | null) => void>;
+}
+
+interface SurfaceBounds {
+  clock: OverlayBounds | null;
+  ageClock: OverlayBounds | null;
+  stopwatch: OverlayBounds | null;
+  growthChart: OverlayBounds | null;
+  fpsHud: OverlayBounds | null;
+  caption: OverlayBounds | null;
+  resourceMonitor: OverlayBounds | null;
+}
+
+const EMPTY_SURFACE_BOUNDS: SurfaceBounds = {
+  clock: null,
+  ageClock: null,
+  stopwatch: null,
+  growthChart: null,
+  fpsHud: null,
+  caption: null,
+  resourceMonitor: null,
+};
+
+const HUD_CONFIG_KEY_PATTERN =
+  /^stitch_dvr_(hud_|age_?clock_|stopwatch_|growth_chart|player_minimap_rect)/;
 
 function EditableText({
   value,
@@ -747,7 +803,19 @@ function UnifiedPlayerCore({
   nonStitchedBrowserOpen,
   onSetNonStitchedBrowserOpen,
   onOpenOnMap,
+  undockedPopup = null,
+  onToggleUndock,
+  isVisibleInMainWindow = true,
 }: UnifiedPlayerProps) {
+  const isUndocked = Boolean(undockedPopup);
+  const undockedPopupRef = useRef(undockedPopup);
+  undockedPopupRef.current = undockedPopup;
+  // The window the user last touched. Menus open there, and pointer math uses its geometry.
+  const [interactionSurface, setInteractionSurface] = useState<SurfaceId>("main");
+  const interactionSurfaceRef = useRef<SurfaceId>("main");
+  const [popupViewportEl, setPopupViewportEl] = useState<HTMLDivElement | null>(null);
+  const popupViewportElRef = useRef<HTMLDivElement | null>(null);
+  popupViewportElRef.current = popupViewportEl;
   const cfgStorage = usePlayerConfigStorage();
   const cfgStorageRef = useRef(cfgStorage);
   cfgStorageRef.current = cfgStorage;
@@ -3605,6 +3673,19 @@ function UnifiedPlayerCore({
     };
   };
 
+  const getInteractionViewport = () =>
+    interactionSurfaceRef.current === "popup" && popupViewportElRef.current
+      ? popupViewportElRef.current
+      : videoViewportRef.current;
+  const getInteractionWindow = (): Window =>
+    interactionSurfaceRef.current === "popup" && undockedPopupRef.current
+      ? undockedPopupRef.current.win
+      : window;
+  // Pan is stored in main-window pixels; the undocked window may show the picture larger.
+  const popupPanRatioRef = useRef(1);
+  const getInteractionPanRatio = () =>
+    interactionSurfaceRef.current === "popup" ? popupPanRatioRef.current : 1;
+
   const zoomPivotRef = useRef<{ vx: number; vy: number }>({ vx: 0, vy: 0 });
   const hoverPosRef = useRef<{ clientX: number; clientY: number } | null>(null);
   const hasActivelyPannedRef = useRef<boolean>(false);
@@ -3646,12 +3727,14 @@ function UnifiedPlayerCore({
         let vx = zoomPivotRef.current.vx;
         let vy = zoomPivotRef.current.vy;
 
-        if (hoverPosRef.current && videoViewportRef.current) {
-          const rect = videoViewportRef.current.getBoundingClientRect();
+        const viewport = getInteractionViewport();
+        if (hoverPosRef.current && viewport) {
+          const rect = viewport.getBoundingClientRect();
           const centerX = rect.left + rect.width / 2;
           const centerY = rect.top + rect.height / 2;
-          vx = (hoverPosRef.current.clientX - centerX - prev.panX) / prevUniform;
-          vy = (hoverPosRef.current.clientY - centerY - prev.panY) / prevUniform;
+          const ratio = getInteractionPanRatio();
+          vx = ((hoverPosRef.current.clientX - centerX) / ratio - prev.panX) / prevUniform;
+          vy = ((hoverPosRef.current.clientY - centerY) / ratio - prev.panY) / prevUniform;
           zoomPivotRef.current = { vx, vy };
         }
 
@@ -3695,8 +3778,8 @@ function UnifiedPlayerCore({
       if (isDraggingInfo && infoDragRef.current) {
         const dx = e.clientX - infoDragRef.current.startX;
         const dy = e.clientY - infoDragRef.current.startY;
-        const vpW = videoViewportRef.current?.clientWidth || window.innerWidth;
-        const vpH = videoViewportRef.current?.clientHeight || window.innerHeight;
+        const vpW = getInteractionViewport()?.clientWidth || getInteractionWindow().innerWidth;
+        const vpH = getInteractionViewport()?.clientHeight || getInteractionWindow().innerHeight;
         const panelW = infoPanelRef.current?.offsetWidth || (infoViewMode === "basic" ? basicInfoSize.w : detailedInfoSize.w) || 290;
         const maxX = Math.max(0, vpW - Math.min(panelW, 140));
         const maxY = Math.max(0, vpH - 48);
@@ -3737,8 +3820,9 @@ function UnifiedPlayerCore({
         if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
           hasActivelyPannedRef.current = true;
         }
-        const nextX = round2(videoPanRef.current.startPanX + dx);
-        const nextY = round2(videoPanRef.current.startPanY + dy);
+        const panRatio = getInteractionPanRatio();
+        const nextX = round2(videoPanRef.current.startPanX + dx / panRatio);
+        const nextY = round2(videoPanRef.current.startPanY + dy / panRatio);
         setAdvancedZoom((prev) => ({
           ...prev,
           panX: nextX,
@@ -4760,8 +4844,8 @@ function UnifiedPlayerCore({
     }
     const el = contextMenuRef.current;
     const margin = 8;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const vw = getInteractionWindow().innerWidth;
+    const vh = getInteractionWindow().innerHeight;
     const measuredW = el ? el.offsetWidth : 240;
     const measuredH = el ? el.scrollHeight : 440;
 
@@ -4959,6 +5043,7 @@ function UnifiedPlayerCore({
     w: 1280,
     h: 720,
   });
+  const mainViewportSize = viewportSize;
   useEffect(() => {
     const el = videoViewportRef.current;
     if (!el) return;
@@ -4977,14 +5062,18 @@ function UnifiedPlayerCore({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [isFullWindow, setIsFullWindow] = useState(false);
-  const [isFullViewport, setIsFullViewport] = useState<boolean>(() => {
+  const [mainFullscreen, setIsFullscreen] = useState(false);
+  const [mainFullWindow, setIsFullWindow] = useState(false);
+  const [mainFullViewport, setIsFullViewport] = useState<boolean>(() => {
     if (initialPlayerUiState?.isFullViewport !== undefined) {
       return initialPlayerUiState.isFullViewport;
     }
     return cfgStorage.getItem("stitch_dvr_full_viewport") === "true";
   });
+  // As a remote control the main window always shows its controls beside the picture.
+  const isFullscreen = !isUndocked && mainFullscreen;
+  const isFullWindow = !isUndocked && mainFullWindow;
+  const isFullViewport = !isUndocked && mainFullViewport;
   const isExpandedMode = isFullViewport;
   const isAnyFullscreen = isFullscreen || isFullWindow || isExpandedMode;
   const isFullscreenPriorityMode = isAnyFullscreen || scrubBarMode === "minimal";
@@ -5488,8 +5577,8 @@ function UnifiedPlayerCore({
 
   useEffect(() => {
     if (!didMountPersistRef.current || isReloadingSyncedConfigRef.current) return;
-    cfgStorage.setItem("stitch_dvr_full_viewport", String(isFullViewport));
-  }, [isFullViewport, cfgStorage]);
+    cfgStorage.setItem("stitch_dvr_full_viewport", String(mainFullViewport));
+  }, [mainFullViewport, cfgStorage]);
 
   useEffect(() => {
     if (!globalScrubRef.current) return;
@@ -7487,7 +7576,6 @@ function UnifiedPlayerCore({
       const state = scrubStateRef.current;
       if (!state) return;
 
-      const screenH = window.innerHeight;
       let newHoldEngaged = state.holdEngaged;
 
       // drag down below scrub bar by 30px to engage hold
@@ -7501,8 +7589,9 @@ function UnifiedPlayerCore({
       }
 
       let factor = 1;
-      if (videoViewportRef.current) {
-        const viewportRect = videoViewportRef.current.getBoundingClientRect();
+      const interactionViewport = getInteractionViewport();
+      if (interactionViewport) {
+        const viewportRect = interactionViewport.getBoundingClientRect();
 
         if (
           e.clientX >= viewportRect.left &&
@@ -8957,14 +9046,16 @@ function UnifiedPlayerCore({
     hasActivelyPannedRef.current = false;
 
     // Always update the pivot point so we know where to zoom into
-    if (videoViewportRef.current) {
-      const rect = videoViewportRef.current.getBoundingClientRect();
+    const viewport = getInteractionViewport();
+    if (viewport) {
+      const rect = viewport.getBoundingClientRect();
       const centerX = rect.left + rect.width / 2;
       const centerY = rect.top + rect.height / 2;
       const pivotScale = videoZoom > 0.01 ? videoZoom : 1;
+      const ratio = getInteractionPanRatio();
       zoomPivotRef.current = {
-        vx: (e.clientX - centerX - videoPan.x) / pivotScale,
-        vy: (e.clientY - centerY - videoPan.y) / pivotScale,
+        vx: ((e.clientX - centerX) / ratio - videoPan.x) / pivotScale,
+        vy: ((e.clientY - centerY) / ratio - videoPan.y) / pivotScale,
       };
     }
 
@@ -9218,7 +9309,7 @@ function UnifiedPlayerCore({
         }
         // Let scrollable menu panels inside viewport scroll naturally
         let node: HTMLElement | null = target;
-        while (node && node !== viewportEl) {
+        while (node && node !== viewportEl && node !== popupViewportEl) {
           if (node.scrollHeight > node.clientHeight + 2) {
             const overflowY = window.getComputedStyle(node).overflowY;
             if (overflowY === "auto" || overflowY === "scroll") {
@@ -9232,11 +9323,12 @@ function UnifiedPlayerCore({
       handleWheelScrubRef.current(e);
     };
 
-    viewportEl.addEventListener("wheel", onViewportWheel, { passive: false });
+    const viewports = popupViewportEl ? [viewportEl, popupViewportEl] : [viewportEl];
+    viewports.forEach((el) => el.addEventListener("wheel", onViewportWheel, { passive: false }));
     return () => {
-      viewportEl.removeEventListener("wheel", onViewportWheel);
+      viewports.forEach((el) => el.removeEventListener("wheel", onViewportWheel));
     };
-  }, [isActive, isPlayerLocked, showNonStitchedBrowser]);
+  }, [isActive, isPlayerLocked, showNonStitchedBrowser, popupViewportEl]);
 
   // Report live player & UI state continuously for "Last State" restoration
   const onPlayerStateSnapshotChangeRef = useRef(onPlayerStateSnapshotChange);
@@ -9263,7 +9355,7 @@ function UnifiedPlayerCore({
         zoomSlider,
         continuousZoomState,
         zoomPlaybackMode,
-        isFullViewport,
+        isFullViewport: mainFullViewport,
       } as PlayerUiStateSnapshot,
     };
   }, [
@@ -9274,7 +9366,7 @@ function UnifiedPlayerCore({
     zoomSlider,
     continuousZoomState,
     zoomPlaybackMode,
-    isFullViewport,
+    mainFullViewport,
   ]);
 
   const buildPlayerSnapshotRef = useRef(buildPlayerSnapshot);
@@ -9309,7 +9401,7 @@ function UnifiedPlayerCore({
     zoomSlider,
     continuousZoomState,
     zoomPlaybackMode,
-    isFullViewport,
+    mainFullViewport,
     buildPlayerSnapshot,
   ]);
 
@@ -9343,7 +9435,194 @@ function UnifiedPlayerCore({
     }
   }, []);
 
+  // Width of the top-right button row in each window, so the top-left buttons wrap before it.
+  const [rightRowWidths, setRightRowWidths] = useState<Record<SurfaceId, number>>({
+    main: 0,
+    popup: 0,
+  });
+  const rightRowRefs = useMemo(() => {
+    const make = (id: SurfaceId) => (el: HTMLDivElement | null) => {
+      if (!el) return;
+      const sync = () => {
+        const w = el.offsetWidth;
+        setRightRowWidths((prev) => (prev[id] === w ? prev : { ...prev, [id]: w }));
+      };
+      sync();
+      const ro = new ResizeObserver(sync);
+      ro.observe(el);
+      return () => ro.disconnect();
+    };
+    return { main: make("main"), popup: make("popup") };
+  }, []);
+
+  // ===== Undocked player window =====
+  const [popupFullscreen, setPopupFullscreen] = useState(false);
+  const [popupMaximized, setPopupMaximized] = useState(false);
+  const [popupFullViewport, setPopupFullViewport] = useState(true);
+  const popupViewportBeforeFsRef = useRef(true);
+  const [popupViewportSize, setPopupViewportSize] = useState({ w: 1280, h: 720 });
+  const [isPopupAwake, setIsPopupAwake] = useState(true);
+  const isPopupAwakeRef = useRef(true);
+  isPopupAwakeRef.current = isPopupAwake;
+  const popupSleepTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const popupFullscreenRef = useRef(false);
+  popupFullscreenRef.current = popupFullscreen;
+  const popupMouseTrackerRef = useRef(new FullscreenMouseBufferTracker());
+  const popupPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const [popupBounds, setPopupBounds] = useState<SurfaceBounds>(EMPTY_SURFACE_BOUNDS);
+  const popupBoundsSetters = useMemo(() => {
+    const make = (key: keyof SurfaceBounds) => (b: OverlayBounds | null) =>
+      setPopupBounds((prev) =>
+        prev[key] === b || JSON.stringify(prev[key]) === JSON.stringify(b)
+          ? prev
+          : { ...prev, [key]: b },
+      );
+    return {
+      clock: make("clock"),
+      ageClock: make("ageClock"),
+      stopwatch: make("stopwatch"),
+      growthChart: make("growthChart"),
+      fpsHud: make("fpsHud"),
+      caption: make("caption"),
+      resourceMonitor: make("resourceMonitor"),
+    };
+  }, []);
+
+  const setPopupFullscreenMode = useCallback(async (next: boolean) => {
+    const popup = undockedPopupRef.current;
+    if (!popup) return;
+    const ok = await setPlayerWindowFullscreen(popup.win, next);
+    if (!ok) return;
+    if (next) {
+      setPopupFullViewport((prev) => {
+        if (!popupFullscreenRef.current) popupViewportBeforeFsRef.current = prev;
+        return true;
+      });
+    } else {
+      setPopupFullViewport(popupViewportBeforeFsRef.current);
+    }
+    setPopupFullscreen(next);
+    popup.win.focus();
+  }, []);
+
+  const wakePopupControls = useCallback(() => {
+    setIsPopupAwake(true);
+    if (popupSleepTimerRef.current) clearTimeout(popupSleepTimerRef.current);
+    const delay = popupFullscreenRef.current
+      ? Math.max(150, fsMouseSettingsRef.current.hideDurationMs)
+      : 2500;
+    popupSleepTimerRef.current = setTimeout(() => {
+      popupMouseTrackerRef.current.reset();
+      setIsPopupAwake(false);
+    }, delay);
+  }, []);
+
+  const handlePopupMouseMove = useCallback(
+    (e: React.MouseEvent) => {
+      const prev = popupPointerRef.current;
+      if (prev && prev.x === e.clientX && prev.y === e.clientY) return;
+      popupPointerRef.current = { x: e.clientX, y: e.clientY };
+      if (
+        popupFullscreenRef.current &&
+        popupMouseTrackerRef.current.onPointerMove(
+          e.clientX,
+          e.clientY,
+          isPopupAwakeRef.current,
+          fsMouseSettingsRef.current,
+        ) === "ignore"
+      ) {
+        return;
+      }
+      wakePopupControls();
+    },
+    [wakePopupControls],
+  );
+
+  const claimInteraction = useCallback((id: SurfaceId, force: boolean) => {
+    if (interactionSurfaceRef.current === id) return;
+    // Merely moving the mouse must not pull an open menu or a running drag into another window.
+    if (!force && (hasActivePlayerMenuRef.current || scrubStateRef.current !== null)) return;
+    interactionSurfaceRef.current = id;
+    setInteractionSurface(id);
+  }, []);
+
+  useEffect(() => {
+    if (!undockedPopup) {
+      interactionSurfaceRef.current = "main";
+      setInteractionSurface("main");
+      setPopupBounds(EMPTY_SURFACE_BOUNDS);
+      setPopupFullscreen(false);
+      setPopupMaximized(false);
+      return;
+    }
+    setPopupFullViewport(true);
+    wakePopupControls();
+    // The main window becomes the remote control, so it must not stay full screen itself.
+    if (mainFullscreen || mainFullWindow) void exitCompleteFullscreen();
+    const { win } = undockedPopup;
+    let cancelled = false;
+    const syncWindowState = async () => {
+      const fs = await isPlayerWindowFullscreen(win);
+      if (!cancelled && !fs && isTauriDesktop()) {
+        setPopupMaximized(
+          win.outerWidth >= win.screen.availWidth && win.outerHeight >= win.screen.availHeight,
+        );
+      }
+      if (cancelled || fs === popupFullscreenRef.current) return;
+      if (!fs) setPopupFullViewport(popupViewportBeforeFsRef.current);
+      setPopupFullscreen(fs);
+    };
+    // The window can also leave full screen on its own (Esc, Windows shortcuts).
+    const poll = setInterval(() => void syncWindowState(), 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(poll);
+      if (popupSleepTimerRef.current) clearTimeout(popupSleepTimerRef.current);
+    };
+  }, [undockedPopup, wakePopupControls]);
+
+  useEffect(() => {
+    if (!popupViewportEl) return;
+    const sync = () => {
+      const w = popupViewportEl.clientWidth;
+      const h = popupViewportEl.clientHeight;
+      if (w > 0 && h > 0) {
+        setPopupViewportSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+      }
+    };
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(popupViewportEl);
+    return () => ro.disconnect();
+  }, [popupViewportEl]);
+
+  // Clock, age clock, charts and minimap keep their own copy of position and style. When one is
+  // changed in one window, remount it in the other so both always match.
+  const [hudEpochs, setHudEpochs] = useState<Record<SurfaceId, number>>({ main: 0, popup: 0 });
+  useEffect(() => {
+    if (!isUndocked) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onConfig = (e: Event) => {
+      if (!HUD_CONFIG_KEY_PATTERN.test((e as CustomEvent).detail?.key || "")) return;
+      const other: SurfaceId = interactionSurfaceRef.current === "popup" ? "main" : "popup";
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        setHudEpochs((prev) => ({ ...prev, [other]: prev[other] + 1 }));
+      }, 300);
+    };
+    window.addEventListener(MAIN_PLAYER_CONFIG_UPDATED_EVENT, onConfig);
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener(MAIN_PLAYER_CONFIG_UPDATED_EVENT, onConfig);
+    };
+  }, [isUndocked]);
+
   const toggleFullscreen = useCallback(async () => {
+    if (undockedPopupRef.current) {
+      // From either window, full screen means the undocked player.
+      if (!isPlayerLockedRef.current) await setPopupFullscreenMode(!popupFullscreenRef.current);
+      return;
+    }
     const nativeFs = await isFullscreenActive();
     const isCurrentlyAnyFullscreen =
       nativeFs || isFullWindow || (fullscreenBlockedRef.current && isFullViewport);
@@ -9380,7 +9659,7 @@ function UnifiedPlayerCore({
     } else {
       await exitCompleteFullscreen();
     }
-  }, [isFullWindow, isFullViewport, exitCompleteFullscreen]);
+  }, [isFullWindow, isFullViewport, exitCompleteFullscreen, setPopupFullscreenMode]);
 
   useEffect(() => {
     if (!isActive) return;
@@ -9402,7 +9681,13 @@ function UnifiedPlayerCore({
       return false;
     };
 
+    // Keys typed in the undocked window belong to its player only. Keys typed in the main window
+    // belong to it only while the remote control is on screen.
+    const isKeyForAnotherPlayer = (e: KeyboardEvent) =>
+      isEventFromOtherWindow(e) ? !isUndocked : isUndocked && !isVisibleInMainWindow;
+
     const handleLockedSecondaryKeyEvent = (e: KeyboardEvent) => {
+      if (isKeyForAnotherPlayer(e)) return;
       if (!isPlayerLockedRef.current) return;
       if (e.metaKey || e.key === "Meta" || e.code.includes("Meta") || e.code.includes("OS")) {
         e.preventDefault();
@@ -9419,6 +9704,7 @@ function UnifiedPlayerCore({
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (isKeyForAnotherPlayer(e)) return;
       if (isPlayerLockedRef.current) {
         if (e.metaKey || e.key === "Meta" || e.code.includes("Meta") || e.code.includes("OS")) {
           e.preventDefault();
@@ -9488,6 +9774,10 @@ function UnifiedPlayerCore({
           setIsPicturePopoverOpen(false);
           return;
         }
+        if (isUndocked) {
+          if (popupFullscreenRef.current) void setPopupFullscreenMode(false);
+          return;
+        }
         if (preFullscreenStateRef.current?.active) {
           void exitCompleteFullscreen();
           return;
@@ -9542,7 +9832,7 @@ function UnifiedPlayerCore({
       window.removeEventListener("keyup", handleLockedSecondaryKeyEvent, true);
       window.removeEventListener("keypress", handleLockedSecondaryKeyEvent, true);
     };
-  }, [isActive, forceContinuousPlay, toggleFullscreen, exitCompleteFullscreen, isFullWindow, isFullViewport, isAudioStudioOpen, isAdvancedZoomOpen, isAdvancedStudioOpen, isPicturePopoverOpen, isPlaying, handlePlayPauseToggle, stepFrame, handleSkip, isPlayerLocked]);
+  }, [isActive, forceContinuousPlay, toggleFullscreen, exitCompleteFullscreen, isFullWindow, isFullViewport, isAudioStudioOpen, isAdvancedZoomOpen, isAdvancedStudioOpen, isPicturePopoverOpen, isPlaying, handlePlayPauseToggle, stepFrame, handleSkip, isPlayerLocked, isUndocked, isVisibleInMainWindow, setPopupFullscreenMode]);
 
   const hasActivePlayerMenu =
     isAudioStudioOpen ||
@@ -9567,7 +9857,8 @@ function UnifiedPlayerCore({
 
   const shouldAutoHideControls =
     isPlayerLocked ||
-    (!isMobileView &&
+    (!isUndocked &&
+      !isMobileView &&
       !isScrubBarPinned &&
       !isMouseMovingFullscreen &&
       scrubState === null &&
@@ -9613,6 +9904,7 @@ function UnifiedPlayerCore({
   useEffect(() => {
     if (typeof window === "undefined") return;
     const handleGlobalPointerTrack = (e: MouseEvent) => {
+      if (isEventFromOtherWindow(e)) return;
       lastGlobalPointerPosRef.current = { x: e.clientX, y: e.clientY };
       const overVideo = evaluatePointerOverVideoWindow(e.clientX, e.clientY, e.target);
       setIsPointerOverVideoWindow((prev) => (prev === overVideo ? prev : overVideo));
@@ -14986,153 +15278,6 @@ function UnifiedPlayerCore({
     return () => observer.disconnect();
   }, [isInfoPanelOpen, infoViewMode, activeVideo?.id, currentInfoSize.w, currentInfoSize.h]);
 
-  const clockInTopLeft = isClockOverlayOpen && clockBounds?.isOpen && !clockBounds.isRightSide && clockBounds.top < 220 && clockBounds.left < 360;
-  const ageClockInTopLeft = isAgeClockOverlayOpen && ageClockBounds?.isOpen && !ageClockBounds.isRightSide && ageClockBounds.top < 220 && ageClockBounds.left < 360;
-  const stopwatchInTopLeft = isStopwatchOverlayOpen && stopwatchBounds?.isOpen && !stopwatchBounds.isRightSide && stopwatchBounds.top < 220 && stopwatchBounds.left < 360;
-  const growthChartInTopLeft = isGrowthChartOverlayOpen && growthChartBounds?.isOpen && !growthChartBounds.isRightSide && growthChartBounds.top < 260 && growthChartBounds.left < 460;
-  const fpsHudInTopLeft = perfSettings.showRealFps && fpsHudBounds?.isOpen && !fpsHudBounds.isRightSide && fpsHudBounds.top < 64 && fpsHudBounds.left < 560;
-
-  // Fallback if bounds are not yet measured on initial mount
-  let fallbackClockTopLeft = false;
-  let fallbackAgeClockTopLeft = false;
-  let fallbackStopwatchTopLeft = false;
-  let fallbackFpsHudTopLeft = false;
-  if (isClockOverlayOpen && !clockBounds) {
-    try {
-      const sc = cfgStorage.getItem("stitch_dvr_hud_position");
-      if (sc) {
-        const p = JSON.parse(sc);
-        if (p.xPercent <= 50 && p.yPercent < 30) fallbackClockTopLeft = true;
-      } else {
-        fallbackClockTopLeft = true;
-      }
-    } catch {
-      fallbackClockTopLeft = true;
-    }
-  }
-  if (isAgeClockOverlayOpen && !ageClockBounds) {
-    try {
-      const sa = cfgStorage.getItem("stitch_dvr_age_clock_position") || cfgStorage.getItem("stitch_dvr_ageclock_position");
-      if (sa) {
-        const p = JSON.parse(sa);
-        if (p.xPercent <= 50 && p.yPercent < 30) fallbackAgeClockTopLeft = true;
-      }
-    } catch {}
-  }
-  if (isStopwatchOverlayOpen && !stopwatchBounds) {
-    try {
-      const ss = cfgStorage.getItem("stitch_dvr_stopwatch_position");
-      if (ss) {
-        const p = JSON.parse(ss);
-        if (p.xPercent <= 50 && p.yPercent < 30) fallbackStopwatchTopLeft = true;
-      }
-    } catch {}
-  }
-  if (perfSettings.showRealFps && !fpsHudBounds) {
-    try {
-      const sf = safeLocalStorage.getItem(FPS_HUD_POSITION_STORAGE_KEY);
-      if (sf) {
-        const p = JSON.parse(sf);
-        if (p.xPercent <= 50 && p.yPercent < 6) fallbackFpsHudTopLeft = true;
-      }
-    } catch {}
-  }
-
-  let topOffsetLeftPx = 16;
-  if (clockInTopLeft && clockBounds) {
-    topOffsetLeftPx = Math.max(topOffsetLeftPx, clockBounds.bottom + 8);
-  } else if (fallbackClockTopLeft) {
-    topOffsetLeftPx = Math.max(topOffsetLeftPx, 84);
-  }
-  if (ageClockInTopLeft && ageClockBounds) {
-    topOffsetLeftPx = Math.max(topOffsetLeftPx, ageClockBounds.bottom + 8);
-  } else if (fallbackAgeClockTopLeft) {
-    topOffsetLeftPx = Math.max(topOffsetLeftPx, 94);
-  }
-  if (stopwatchInTopLeft && stopwatchBounds) {
-    topOffsetLeftPx = Math.max(topOffsetLeftPx, stopwatchBounds.bottom + 8);
-  } else if (fallbackStopwatchTopLeft) {
-    topOffsetLeftPx = Math.max(topOffsetLeftPx, 94);
-  }
-  if (growthChartInTopLeft && growthChartBounds) {
-    topOffsetLeftPx = Math.max(topOffsetLeftPx, growthChartBounds.bottom + 8);
-  }
-  if (fpsHudInTopLeft && fpsHudBounds) {
-    const vpH =
-      videoViewportRef.current?.clientHeight ||
-      (typeof window !== "undefined" ? window.innerHeight : 720);
-    topOffsetLeftPx = Math.min(
-      Math.max(16, vpH - 56),
-      Math.max(topOffsetLeftPx, fpsHudBounds.bottom + 8),
-    );
-  } else if (fallbackFpsHudTopLeft) {
-    topOffsetLeftPx = Math.max(topOffsetLeftPx, 280);
-  }
-  if (
-    subtitleSettings.enabled &&
-    activeSubtitleTrack &&
-    !missingFileError &&
-    captionBounds?.isOpen
-  ) {
-    const vpW =
-      videoViewportRef.current?.clientWidth ||
-      (typeof window !== "undefined" ? window.innerWidth : 1200);
-    const vpH =
-      videoViewportRef.current?.clientHeight ||
-      (typeof window !== "undefined" ? window.innerHeight : 720);
-    const capRightEdge = vpW - captionBounds.right;
-    const overlapsLeftHoriz = captionBounds.left < 252 && capRightEdge > 12;
-    const overlapsLeftVert =
-      captionBounds.top < topOffsetLeftPx + 46 &&
-      captionBounds.bottom > topOffsetLeftPx - 4;
-    if (overlapsLeftHoriz && overlapsLeftVert) {
-      topOffsetLeftPx = Math.min(
-        Math.max(16, vpH - 56),
-        Math.max(topOffsetLeftPx, captionBounds.bottom + 8),
-      );
-    }
-  }
-
-  let leftOffsetLeftPx = 16;
-  if (isInfoPanelOpen) {
-    const infoW =
-      infoPanelRect?.w ??
-      (infoViewMode === "basic"
-        ? Math.max(290, basicInfoSize.w || 290)
-        : detailedInfoSize.w || 400);
-    const infoH =
-      infoPanelRect?.h ??
-      (infoViewMode === "basic"
-        ? basicInfoSize.h || 180
-        : detailedInfoSize.h || 360);
-    const barW = 224;
-    const barH = 40;
-    const infoLeft = currentInfoPos.x;
-    const infoTop = currentInfoPos.y;
-    const infoRight = infoLeft + infoW;
-    const infoBottom = infoTop + infoH;
-
-    const overlapsHoriz =
-      infoLeft < leftOffsetLeftPx + barW && infoRight > leftOffsetLeftPx - 4;
-    const overlapsVert =
-      infoTop < topOffsetLeftPx + barH && infoBottom > topOffsetLeftPx - 4;
-
-    if (overlapsHoriz && overlapsVert) {
-      const vpWidth =
-        videoViewportRef.current?.clientWidth ||
-        (typeof window !== "undefined" ? window.innerWidth : 1200);
-      const vpHeight =
-        videoViewportRef.current?.clientHeight ||
-        (typeof window !== "undefined" ? window.innerHeight : 720);
-      const shiftedRightX = infoRight + 12;
-      if (shiftedRightX + barW < vpWidth - 240) {
-        leftOffsetLeftPx = shiftedRightX;
-      } else {
-        topOffsetLeftPx = Math.min(Math.max(16, vpHeight - 56), infoBottom + 8);
-      }
-    }
-  }
-
   const currentScrubRangeText = useMemo(() => {
     const visibleSpan = continuousZoomState ? continuousZoomState.spanContig : Math.max(1000, continuousMap.totalContig);
     const curFps = (activeVideo?.fps && activeVideo.fps > 0) ? activeVideo.fps : (activeFpsRef.current || 30);
@@ -15269,6 +15414,184 @@ function UnifiedPlayerCore({
       acc += fDur;
     }
   }, [activeFlagPlayback, sortedVideos, onActiveVideoChange, isPlaying, executeJump]);
+
+  // Draws the complete player. Called once for the main window and, while undocked, once more for
+  // the player window: same state, same handlers, each laid out for its own window. The names
+  // destructured below deliberately shadow the main-window values above.
+  const renderSurface = (surface: PlayerSurface) => {
+  const { isFullscreen, isFullWindow, isFullViewport, shouldAutoHideControls, shouldHideCursor, viewportSize } =
+    surface;
+  const isPopup = surface.id === "popup";
+  const isExpandedMode = isFullViewport;
+  const isAnyFullscreen = isFullscreen || isFullWindow || isExpandedMode;
+  const isFullscreenPriorityMode = isAnyFullscreen || scrubBarMode === "minimal";
+  const {
+    clock: clockBounds,
+    ageClock: ageClockBounds,
+    stopwatch: stopwatchBounds,
+    growthChart: growthChartBounds,
+    fpsHud: fpsHudBounds,
+    caption: captionBounds,
+    resourceMonitor: resourceMonitorBounds,
+  } = surface.bounds;
+  const hudKey = `${cfgStorage.isMapPlayer ? hudResyncKey : 0}-${surface.hudEpoch}`;
+
+  // Menus, dialogs and hover previews appear only in the window the user is working in.
+  const isHere = surface.id === interactionSurface;
+  const whenHere = (open: boolean) => isHere && open;
+  const ifHere = (set: (open: boolean) => void) => (open: boolean) => {
+    if (surface.id === interactionSurfaceRef.current) set(open);
+  };
+  const portalTarget = surfacePortalTarget(surface.win);
+  // Below this width the labelled buttons would not fit on one line beside the top-right row.
+  const showTopBarLabels = viewportSize.w >= 1720;
+
+  const clockInTopLeft = isClockOverlayOpen && clockBounds?.isOpen && !clockBounds.isRightSide && clockBounds.top < 220 && clockBounds.left < 360;
+  const ageClockInTopLeft = isAgeClockOverlayOpen && ageClockBounds?.isOpen && !ageClockBounds.isRightSide && ageClockBounds.top < 220 && ageClockBounds.left < 360;
+  const stopwatchInTopLeft = isStopwatchOverlayOpen && stopwatchBounds?.isOpen && !stopwatchBounds.isRightSide && stopwatchBounds.top < 220 && stopwatchBounds.left < 360;
+  const growthChartInTopLeft = isGrowthChartOverlayOpen && growthChartBounds?.isOpen && !growthChartBounds.isRightSide && growthChartBounds.top < 260 && growthChartBounds.left < 460;
+  const fpsHudInTopLeft = perfSettings.showRealFps && fpsHudBounds?.isOpen && !fpsHudBounds.isRightSide && fpsHudBounds.top < 64 && fpsHudBounds.left < 560;
+
+  // Fallback if bounds are not yet measured on initial mount
+  let fallbackClockTopLeft = false;
+  let fallbackAgeClockTopLeft = false;
+  let fallbackStopwatchTopLeft = false;
+  let fallbackFpsHudTopLeft = false;
+  if (isClockOverlayOpen && !clockBounds) {
+    try {
+      const sc = cfgStorage.getItem("stitch_dvr_hud_position");
+      if (sc) {
+        const p = JSON.parse(sc);
+        if (p.xPercent <= 50 && p.yPercent < 30) fallbackClockTopLeft = true;
+      } else {
+        fallbackClockTopLeft = true;
+      }
+    } catch {
+      fallbackClockTopLeft = true;
+    }
+  }
+  if (isAgeClockOverlayOpen && !ageClockBounds) {
+    try {
+      const sa = cfgStorage.getItem("stitch_dvr_age_clock_position") || cfgStorage.getItem("stitch_dvr_ageclock_position");
+      if (sa) {
+        const p = JSON.parse(sa);
+        if (p.xPercent <= 50 && p.yPercent < 30) fallbackAgeClockTopLeft = true;
+      }
+    } catch {}
+  }
+  if (isStopwatchOverlayOpen && !stopwatchBounds) {
+    try {
+      const ss = cfgStorage.getItem("stitch_dvr_stopwatch_position");
+      if (ss) {
+        const p = JSON.parse(ss);
+        if (p.xPercent <= 50 && p.yPercent < 30) fallbackStopwatchTopLeft = true;
+      }
+    } catch {}
+  }
+  if (perfSettings.showRealFps && !fpsHudBounds) {
+    try {
+      const sf = safeLocalStorage.getItem(FPS_HUD_POSITION_STORAGE_KEY);
+      if (sf) {
+        const p = JSON.parse(sf);
+        if (p.xPercent <= 50 && p.yPercent < 6) fallbackFpsHudTopLeft = true;
+      }
+    } catch {}
+  }
+
+  let topOffsetLeftPx = 16;
+  if (clockInTopLeft && clockBounds) {
+    topOffsetLeftPx = Math.max(topOffsetLeftPx, clockBounds.bottom + 8);
+  } else if (fallbackClockTopLeft) {
+    topOffsetLeftPx = Math.max(topOffsetLeftPx, 84);
+  }
+  if (ageClockInTopLeft && ageClockBounds) {
+    topOffsetLeftPx = Math.max(topOffsetLeftPx, ageClockBounds.bottom + 8);
+  } else if (fallbackAgeClockTopLeft) {
+    topOffsetLeftPx = Math.max(topOffsetLeftPx, 94);
+  }
+  if (stopwatchInTopLeft && stopwatchBounds) {
+    topOffsetLeftPx = Math.max(topOffsetLeftPx, stopwatchBounds.bottom + 8);
+  } else if (fallbackStopwatchTopLeft) {
+    topOffsetLeftPx = Math.max(topOffsetLeftPx, 94);
+  }
+  if (growthChartInTopLeft && growthChartBounds) {
+    topOffsetLeftPx = Math.max(topOffsetLeftPx, growthChartBounds.bottom + 8);
+  }
+  if (fpsHudInTopLeft && fpsHudBounds) {
+    const vpH =
+      surface.viewportEl?.clientHeight ||
+      surface.win.innerHeight;
+    topOffsetLeftPx = Math.min(
+      Math.max(16, vpH - 56),
+      Math.max(topOffsetLeftPx, fpsHudBounds.bottom + 8),
+    );
+  } else if (fallbackFpsHudTopLeft) {
+    topOffsetLeftPx = Math.max(topOffsetLeftPx, 280);
+  }
+  if (
+    subtitleSettings.enabled &&
+    activeSubtitleTrack &&
+    !missingFileError &&
+    captionBounds?.isOpen
+  ) {
+    const vpW =
+      surface.viewportEl?.clientWidth ||
+      surface.win.innerWidth;
+    const vpH =
+      surface.viewportEl?.clientHeight ||
+      surface.win.innerHeight;
+    const capRightEdge = vpW - captionBounds.right;
+    const overlapsLeftHoriz = captionBounds.left < 252 && capRightEdge > 12;
+    const overlapsLeftVert =
+      captionBounds.top < topOffsetLeftPx + 46 &&
+      captionBounds.bottom > topOffsetLeftPx - 4;
+    if (overlapsLeftHoriz && overlapsLeftVert) {
+      topOffsetLeftPx = Math.min(
+        Math.max(16, vpH - 56),
+        Math.max(topOffsetLeftPx, captionBounds.bottom + 8),
+      );
+    }
+  }
+
+  let leftOffsetLeftPx = 16;
+  if (isInfoPanelOpen) {
+    const infoW =
+      infoPanelRect?.w ??
+      (infoViewMode === "basic"
+        ? Math.max(290, basicInfoSize.w || 290)
+        : detailedInfoSize.w || 400);
+    const infoH =
+      infoPanelRect?.h ??
+      (infoViewMode === "basic"
+        ? basicInfoSize.h || 180
+        : detailedInfoSize.h || 360);
+    const barW = 224;
+    const barH = 40;
+    const infoLeft = currentInfoPos.x;
+    const infoTop = currentInfoPos.y;
+    const infoRight = infoLeft + infoW;
+    const infoBottom = infoTop + infoH;
+
+    const overlapsHoriz =
+      infoLeft < leftOffsetLeftPx + barW && infoRight > leftOffsetLeftPx - 4;
+    const overlapsVert =
+      infoTop < topOffsetLeftPx + barH && infoBottom > topOffsetLeftPx - 4;
+
+    if (overlapsHoriz && overlapsVert) {
+      const vpWidth =
+        surface.viewportEl?.clientWidth ||
+        surface.win.innerWidth;
+      const vpHeight =
+        surface.viewportEl?.clientHeight ||
+        surface.win.innerHeight;
+      const shiftedRightX = infoRight + 12;
+      if (shiftedRightX + barW < vpWidth - 240) {
+        leftOffsetLeftPx = shiftedRightX;
+      } else {
+        topOffsetLeftPx = Math.min(Math.max(16, vpHeight - 56), infoBottom + 8);
+      }
+    }
+  }
 
   const renderScrubSourceToggle = (variant: "overlay" | "panel") => {
     const containerClass =
@@ -15487,7 +15810,7 @@ function UnifiedPlayerCore({
       return (
         <div className={wrapperClass}>
           <div
-            ref={globalScrubRef}
+            ref={isPopup ? undefined : globalScrubRef}
             className={boxClass}
             style={{ height: `${stripHeight}px` }}
             onPointerDown={(e) => handleScrubPointerDown(e, "global")}
@@ -15667,13 +15990,27 @@ function UnifiedPlayerCore({
 
   return (
     <div
-      ref={playerContainerRef}
+      ref={isPopup ? undefined : playerContainerRef}
       data-fullscreen-player={isFullWindow || isFullscreen ? "true" : undefined}
-      onMouseMoveCapture={handleFullscreenMouseMove}
-      onWheelCapture={registerPlayerActivity}
-      onPointerDownCapture={registerPlayerActivity}
+      data-player-surface={surface.id}
+      onMouseMoveCapture={(e) => {
+        claimInteraction(surface.id, false);
+        if (isPopup) handlePopupMouseMove(e);
+        else handleFullscreenMouseMove(e);
+      }}
+      onWheelCapture={() => {
+        claimInteraction(surface.id, false);
+        if (isPopup) wakePopupControls();
+        else registerPlayerActivity();
+      }}
+      onPointerDownCapture={() => {
+        claimInteraction(surface.id, true);
+        if (isPopup) wakePopupControls();
+        else registerPlayerActivity();
+      }}
       onMouseLeave={() => {
-        lastPointerPosRef.current = null;
+        if (isPopup) popupPointerRef.current = null;
+        else lastPointerPosRef.current = null;
       }}
       onClick={() => {
         if (isMobileView && isExpandedMode) {
@@ -15690,7 +16027,9 @@ function UnifiedPlayerCore({
           ? "overflow-visible"
           : "overflow-hidden"
       } transition-all ${
-        isFullWindow
+        isPopup
+          ? "h-full w-full rounded-none border-0 outline-none shadow-none"
+          : isFullWindow
           ? "fixed inset-0 z-[9999] w-screen h-screen rounded-none border-0 outline-none shadow-none"
           : isFullscreen
             ? "h-full w-full rounded-none border-0 outline-none shadow-none"
@@ -15825,7 +16164,7 @@ function UnifiedPlayerCore({
 
       {/* Video Viewport - Default browser context menu preserved for Chromecast / native features */}
       <div
-        ref={videoViewportRef}
+        ref={isPopup ? setPopupViewportEl : videoViewportRef}
         data-video-viewport="true"
         className={`flex-grow min-h-0 bg-black relative flex items-center justify-center border-0 outline-none shadow-none select-none ${
           (isClockOverlayOpen && isClockMenuOpen) ||
@@ -15845,6 +16184,7 @@ function UnifiedPlayerCore({
           WebkitUserSelect: "none",
         }}
         onMouseEnter={(e) => {
+          if (isPopup) return;
           lastGlobalPointerPosRef.current = { x: e.clientX, y: e.clientY };
           hoverPosRef.current = { clientX: e.clientX, clientY: e.clientY };
           const overVideo = evaluatePointerOverVideoWindow(e.clientX, e.clientY, e.target);
@@ -15855,7 +16195,7 @@ function UnifiedPlayerCore({
         }}
         onMouseLeave={() => {
           hoverPosRef.current = null;
-          setIsPointerOverVideoWindow(false);
+          if (!isPopup) setIsPointerOverVideoWindow(false);
         }}
         onClick={(e) => {
           if (hasActivelyPannedRef.current) return;
@@ -16129,8 +16469,14 @@ function UnifiedPlayerCore({
             activeRot,
           );
           const hasVideoVisualTransform = hasAnyZoomModification || activeRot !== 0;
+          if (isPopup) {
+            const fit = (size: { w: number; h: number }) =>
+              Math.min(size.w / natW, size.h / natH) || 1;
+            popupPanRatioRef.current = fit(viewportSize) / fit(mainViewportSize) || 1;
+          }
+          const panRatio = isPopup ? popupPanRatioRef.current : 1;
           const mediaTransform = hasVideoVisualTransform
-            ? `translate3d(${advancedZoom.panX}px, ${advancedZoom.panY}px, 0) scale(${advancedZoom.zoomX}, ${advancedZoom.zoomY}) rotate(${activeRot}deg)`
+            ? `translate3d(${advancedZoom.panX * panRatio}px, ${advancedZoom.panY * panRatio}px, 0) scale(${advancedZoom.zoomX}, ${advancedZoom.zoomY}) rotate(${activeRot}deg)`
             : undefined;
           const isBackedOffActiveClip = Boolean(
             !isActivePhoto && passthroughBackoffVideoId === activeVideo.id,
@@ -16159,6 +16505,37 @@ function UnifiedPlayerCore({
           void mediaMountTick;
           return (
           <>
+            {isPopup && (
+              <MediaMirrorCanvas
+                getSource={() =>
+                  isActivePhoto
+                    ? photoImgRef.current
+                    : activeVideoIndexRef.current === 1
+                      ? videoRef1.current
+                      : videoRef2.current
+                }
+                useProcessedFrames={
+                  effectiveHwAccel &&
+                  webglAvailable &&
+                  !webglSurfaceBypassed &&
+                  !isOriginalBypass &&
+                  !isBackedOffActiveClip &&
+                  !isCpuDecoderActive &&
+                  (isPictureAdjustmentActive || splitScreen.enabled)
+                }
+                className={`absolute inset-0 w-full h-full object-contain select-none ${hasAnyZoomModification ? "cursor-move" : ""}`}
+                style={{
+                  transform: mediaTransform,
+                  clipPath: activeClipPath,
+                  filter: cssFilterFallbackActive
+                    ? buildCssFilterFallback(activeShaderSettings)
+                    : undefined,
+                }}
+                onMouseDown={handleVideoMouseDown}
+              />
+            )}
+            {!isPopup && (
+            <>
             {isActivePhoto ? (
               <img
                 ref={assignPhotoImgRef}
@@ -16420,6 +16797,8 @@ function UnifiedPlayerCore({
                 }
               />
             )}
+            </>
+            )}
 
             {/* Interactive Closed Captions & Subtitle Overlay (drag to reposition, wheel to scale) */}
             {subtitleSettings.enabled && activeSubtitleTrack && !missingFileError && (
@@ -16453,13 +16832,13 @@ function UnifiedPlayerCore({
                   });
                 }}
                 onOpenStyleEditor={() => setIsSubtitleStyleOpen(true)}
-                onBoundsChange={setCaptionBounds}
+                onBoundsChange={surface.setBounds.caption}
               />
             )}
 
             {/* Hidden file input for re-linking missing/renamed files */}
             <input
-              ref={fileRelinkInputRef}
+              ref={isPopup ? undefined : fileRelinkInputRef}
               type="file"
               accept="video/*,image/*,.mp4,.mov,.m4v,.mkv,.avi,.webm,.m4s,.jpg,.jpeg,.png,.heic"
               onChange={handleFileRelinked}
@@ -16754,12 +17133,23 @@ function UnifiedPlayerCore({
           </div>
         )}
 
+        {isUndocked && !isPopup && viewportSize.h >= 240 && (
+          <div
+            data-remote-control-badge="true"
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 pointer-events-none px-3 py-1 rounded-full bg-black/75 border border-sky-500/50 text-sky-200 text-[11px] font-medium whitespace-nowrap"
+          >
+            Remote control for the undocked player
+          </div>
+        )}
+
         {/* Top Left Icon Controls Bar (ALWAYS Visible, moves around like Top Right buttons) */}
         <div
           data-font-group="player_overlays"
-          className="absolute flex items-center gap-2 z-30 transition-all duration-300 font-group-hover-highlight"
+          data-player-buttons="left"
+          className="absolute flex flex-wrap items-center gap-2 z-30 transition-all duration-300 font-group-hover-highlight"
           style={{
             left: `${leftOffsetLeftPx}px`,
+            maxWidth: `max(220px, calc(100% - ${leftOffsetLeftPx + rightRowWidths[surface.id] + 32}px))`,
             top: `${topOffsetLeftPx}px`,
             opacity:
               isPlayerLocked || shouldAutoHideControls
@@ -16893,7 +17283,7 @@ function UnifiedPlayerCore({
           >
             <Timer className="w-4 h-4 text-amber-400" />
           </button>
-          <div ref={liquidFlowMenuRef} className="relative">
+          <div ref={isPopup ? undefined : liquidFlowMenuRef} className="relative">
             <button
               type="button"
               onClick={() => setIsLiquidFlowMenuOpen((prev) => !prev)}
@@ -16907,7 +17297,7 @@ function UnifiedPlayerCore({
               title="LiquidFlow Motion Controls, Split Comparison & RIFE Video Export"
             >
               <LiquidFlowIcon className={`w-4 h-4 ${perfSettings.liquidFlowEnabled ? "text-white" : "text-blue-400"}`} />
-              <span className="text-[11px] font-mono font-semibold hidden sm:inline tabular-nums">
+              <span className={`text-[11px] font-mono font-semibold tabular-nums ${showTopBarLabels || perfSettings.liquidFlowEnabled ? "hidden sm:inline" : "hidden"}`}>
                 {perfSettings.liquidFlowEnabled
                   ? `${perfSettings.liquidFlowMethod === "rife" ? "RIFE" : "Flow"}${effectiveLiquidFlowFps ? ` ${effectiveLiquidFlowFps}Hz` : ""}`
                   : "LiquidFlow"}
@@ -16915,7 +17305,7 @@ function UnifiedPlayerCore({
             </button>
 
             <LiquidFlowMenuPanel
-              isOpen={isLiquidFlowMenuOpen}
+              isOpen={whenHere(isLiquidFlowMenuOpen)}
               onClose={() => setIsLiquidFlowMenuOpen(false)}
               liquidFlowEnabled={perfSettings.liquidFlowEnabled}
               liquidFlowMethod={perfSettings.liquidFlowMethod}
@@ -17045,7 +17435,7 @@ function UnifiedPlayerCore({
             }
           >
             <BarChart3 className={`w-4 h-4 ${isResourceMonitorOpen ? "text-white" : "text-sky-400"}`} />
-            <span className="text-[11px] font-mono font-semibold hidden md:inline whitespace-nowrap">
+            <span className={`text-[11px] font-mono font-semibold whitespace-nowrap ${showTopBarLabels ? "hidden md:inline" : "hidden"}`}>
               Resource Monitor
             </span>
           </button>
@@ -17066,7 +17456,7 @@ function UnifiedPlayerCore({
             }
           >
             <MapPin className={`w-4 h-4 ${isMinimapOpen ? "text-white" : "text-emerald-400"}`} />
-            <span className="text-[11px] font-mono font-semibold hidden lg:inline whitespace-nowrap">
+            <span className={`text-[11px] font-mono font-semibold whitespace-nowrap ${showTopBarLabels ? "hidden lg:inline" : "hidden"}`}>
               Minimap
             </span>
           </button>
@@ -17152,7 +17542,7 @@ function UnifiedPlayerCore({
         </div>
 
         <RifeExportModal
-          isOpen={isRifeExportModalOpen}
+          isOpen={whenHere(isRifeExportModalOpen)}
           onClose={() => setIsRifeExportModalOpen(false)}
           initialVideo={activeVideo}
           availableVideos={allVideos && allVideos.length > 0 ? allVideos : videos}
@@ -17188,7 +17578,7 @@ function UnifiedPlayerCore({
               : null
           }
           liquidFlowFallbackReason={liquidFlowFallbackReason}
-          onBoundsChange={setFpsHudBounds}
+          onBoundsChange={surface.setBounds.fpsHud}
         />
 
         <ResourceMonitorHud
@@ -17197,11 +17587,11 @@ function UnifiedPlayerCore({
           decoderState={decoderState}
           onManualOverride={handleManualDecoderOverride}
           onResumeAuto={handleResumeAutoDecoder}
-          onBoundsChange={setResourceMonitorBounds}
+          onBoundsChange={surface.setBounds.resourceMonitor}
         />
 
         <PlayerMinimapOverlay
-          key={cfgStorage.isMapPlayer ? `minimap-${hudResyncKey}` : undefined}
+          key={`minimap-${hudKey}`}
           isOpen={isMinimapOpen}
           onClose={() => setIsMinimapOpen(false)}
           coords={
@@ -17265,7 +17655,7 @@ function UnifiedPlayerCore({
         {/* Video Information Panel Overlay */}
         {isInfoPanelOpen && (
           <div
-            ref={infoPanelRef}
+            ref={isPopup ? undefined : infoPanelRef}
             className={`absolute z-[100] font-mono select-none ${isDraggingInfo ? "" : "transition-all duration-300"}`}
             style={{
               top: `${currentInfoPos.y}px`,
@@ -17561,14 +17951,14 @@ function UnifiedPlayerCore({
 
         {/* Date & Time HUD Overlay (toggled via Clock icon) */}
         <DateTimeHudOverlay
-          key={cfgStorage.isMapPlayer ? `clock-${hudResyncKey}` : undefined}
+          key={`clock-${hudKey}`}
           timestamp={currentTimestamp}
           isOpen={isClockOverlayOpen}
           onClose={() => setIsClockOverlayOpen(false)}
           isExpandedMode={isExpandedMode}
           fps={activeVideo?.fps && activeVideo.fps > 0 ? activeVideo.fps : (activeFps || 30)}
-          onBoundsChange={setClockBounds}
-          onMenuOpenChange={setIsClockMenuOpen}
+          onBoundsChange={surface.setBounds.clock}
+          onMenuOpenChange={ifHere(setIsClockMenuOpen)}
           hasActiveVideo={Boolean(activeVideo && currentTimestamp > 0)}
           videoElapsedSec={activeCurrentSec}
           videoDurationSec={isFlagActive ? activeFlagDurationSec : (activeVideo?.duration || 0)}
@@ -17581,19 +17971,19 @@ function UnifiedPlayerCore({
 
         {/* Age Clock HUD Overlay (toggled via Age Clock / Hourglass icon) */}
         <AgeClockHudOverlay
-          key={cfgStorage.isMapPlayer ? `age-${hudResyncKey}` : undefined}
+          key={`age-${hudKey}`}
           timestamp={currentTimestamp}
           isOpen={isAgeClockOverlayOpen}
           onClose={() => setIsAgeClockOverlayOpen(false)}
           isExpandedMode={isExpandedMode}
           fps={activeVideo?.fps && activeVideo.fps > 0 ? activeVideo.fps : (activeFps || 30)}
-          onBoundsChange={setAgeClockBounds}
-          onMenuOpenChange={setIsAgeClockMenuOpen}
+          onBoundsChange={surface.setBounds.ageClock}
+          onMenuOpenChange={ifHere(setIsAgeClockMenuOpen)}
         />
 
         {/* Stopwatch / Lab Timer HUD Overlay (toggled via Timer icon) */}
         <StopwatchHudOverlay
-          key={cfgStorage.isMapPlayer ? `stopwatch-${hudResyncKey}` : undefined}
+          key={`stopwatch-${hudKey}`}
           timestamp={currentTimestamp}
           isPlaying={isPlaying}
           isOpen={isStopwatchOverlayOpen}
@@ -17601,20 +17991,20 @@ function UnifiedPlayerCore({
           videoStartTime={activeVideo?.startTime || 0}
           fps={activeVideo?.fps && activeVideo.fps > 0 ? activeVideo.fps : (activeFps || 30)}
           isExpandedMode={isExpandedMode}
-          onBoundsChange={setStopwatchBounds}
-          onMenuOpenChange={setIsStopwatchMenuOpen}
+          onBoundsChange={surface.setBounds.stopwatch}
+          onMenuOpenChange={ifHere(setIsStopwatchMenuOpen)}
         />
 
         {/* Child Growth Tracking Chart HUD Overlay (toggled via Style menu Display Settings or HUD button) */}
         <GrowthChartHudOverlay
-          key={cfgStorage.isMapPlayer ? `growth-${hudResyncKey}` : undefined}
+          key={`growth-${hudKey}`}
           timestamp={currentTimestamp}
           isOpen={isGrowthChartOverlayOpen}
           onClose={() => setIsGrowthChartOverlayOpen(false)}
           isExpandedMode={isExpandedMode}
           activeSubject={activeGrowthSubject}
-          onBoundsChange={setGrowthChartBounds}
-          onMenuOpenChange={setIsGrowthChartMenuOpen}
+          onBoundsChange={surface.setBounds.growthChart}
+          onMenuOpenChange={ifHere(setIsGrowthChartMenuOpen)}
         />
 
         {/* KinetiField™ Floating Movable & Resizable Audio Waveform Window */}
@@ -17636,7 +18026,7 @@ function UnifiedPlayerCore({
 
         {/* New Flag / Range Creation Modal */}
         <NewFlagModal
-          isOpen={isNewFlagModalOpen}
+          isOpen={whenHere(isNewFlagModalOpen)}
           onClose={() => setIsNewFlagModalOpen(false)}
           currentTimestamp={currentTimestamp}
           activeVideo={activeVideo}
@@ -17735,8 +18125,8 @@ function UnifiedPlayerCore({
 
           if (fpsHudInTopRight && fpsHudBounds) {
             const vpH =
-              videoViewportRef.current?.clientHeight ||
-              (typeof window !== "undefined" ? window.innerHeight : 720);
+              surface.viewportEl?.clientHeight ||
+              surface.win.innerHeight;
             topOffsetPx = Math.min(
               Math.max(16, vpH - 56),
               Math.max(topOffsetPx, fpsHudBounds.bottom + 8),
@@ -17746,8 +18136,8 @@ function UnifiedPlayerCore({
           }
           if (resMonInTopRight && resourceMonitorBounds) {
             const vpH =
-              videoViewportRef.current?.clientHeight ||
-              (typeof window !== "undefined" ? window.innerHeight : 720);
+              surface.viewportEl?.clientHeight ||
+              surface.win.innerHeight;
             topOffsetPx = Math.min(
               Math.max(16, vpH - 56),
               Math.max(topOffsetPx, resourceMonitorBounds.bottom + 8),
@@ -17761,8 +18151,8 @@ function UnifiedPlayerCore({
             captionBounds?.isOpen
           ) {
             const vpH =
-              videoViewportRef.current?.clientHeight ||
-              (typeof window !== "undefined" ? window.innerHeight : 720);
+              surface.viewportEl?.clientHeight ||
+              surface.win.innerHeight;
             const overlapsRightHoriz = captionBounds.right < 260;
             const overlapsRightVert =
               captionBounds.top < topOffsetPx + 46 &&
@@ -17777,9 +18167,28 @@ function UnifiedPlayerCore({
 
           const topOffset = `${topOffsetPx}px`;
 
+          // While undocked, these buttons control the undocked window from either side.
+          const viewportOn = isUndocked ? popupFullViewport : isFullViewport;
+          const fullWindowOn = isUndocked ? popupMaximized : isFullWindow;
+          const fullscreenOn = isUndocked ? popupFullscreen : isFullscreen || isFullWindow;
+          const toggleFullViewportButton = () =>
+            isUndocked
+              ? setPopupFullViewport((prev) => !prev)
+              : setIsFullViewport((prev) => !prev);
+          const toggleFullWindowButton = async () => {
+            if (!isUndocked) {
+              setIsFullWindow((prev) => !prev);
+              return;
+            }
+            const next = await togglePlayerWindowMaximized();
+            if (next !== null) setPopupMaximized(next);
+          };
+
           return (
             <div
               data-font-group="player_overlays"
+              ref={rightRowRefs[surface.id]}
+              data-player-buttons="right"
               className="absolute right-4 flex items-center gap-2 z-30 transition-all duration-300 font-group-hover-highlight"
               style={{
                 top: topOffset,
@@ -17819,32 +18228,116 @@ function UnifiedPlayerCore({
               >
                 <Lock className="w-4 h-4" />
               </button>
+              <div className="w-px h-6 bg-white/25 shrink-0" aria-hidden="true" />
               {/* Full Viewport Button */}
               <button
-                onClick={() => setIsFullViewport((prev) => !prev)}
+                onClick={toggleFullViewportButton}
                 className={`p-2 rounded border transition-colors flex items-center justify-center cursor-pointer ${
-                  isFullViewport
+                  viewportOn
                     ? "bg-cyan-500/30 border-cyan-400 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.3)]"
                     : "bg-black/75 hover:bg-black/90 text-white border-zinc-800"
                 }`}
-                title={isFullViewport ? "Exit Full Viewport (Esc)" : "Full Viewport (Overlay Translucent Controls on Video)"}
+                title={viewportOn ? "Exit Full Viewport (Esc)" : "Full Viewport (Overlay Translucent Controls on Video)"}
               >
                 <Layers className="w-4 h-4" />
               </button>
               {/* Full Window Button */}
               <button
-                onClick={() => setIsFullWindow((prev) => !prev)}
+                onClick={() => void toggleFullWindowButton()}
                 className={`p-2 rounded border transition-colors flex items-center justify-center cursor-pointer ${
-                  isFullWindow
+                  fullWindowOn
                     ? "bg-amber-500/30 border-amber-400 text-amber-300"
                     : "bg-black/75 hover:bg-black/90 text-white border-zinc-800"
                 }`}
-                title={isFullWindow ? "Exit Full Window (Esc)" : "Full Window (Maximize to Browser Window)"}
+                title={fullWindowOn ? isUndocked ? "Exit Full Window" : "Exit Full Window (Esc)" : isUndocked ? "Full Window (Maximize the undocked player)" : "Full Window (Maximize to Browser Window)"}
               >
-                {isFullWindow ? (
+                {fullWindowOn ? (
                   <Minimize2 className="w-4 h-4" />
                 ) : (
                   <Maximize2 className="w-4 h-4" />
+                )}
+              </button>
+              {/* Full Screen Button */}
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void toggleFullscreen();
+                }}
+                className={`p-2 rounded border transition-colors cursor-pointer ${
+                  fullscreenOn
+                    ? "bg-blue-600/85 border-blue-400 text-white shadow-[0_0_10px_rgba(59,130,246,0.4)]"
+                    : "bg-black/75 hover:bg-black/90 text-white border-zinc-800"
+                }`}
+                title={
+                  fullscreenOn
+                    ? "Exit Fullscreen (Esc / Alt+Enter / Double-Click Video)"
+                    : "Enter Fullscreen (Alt+Enter / Double-Click Video)"
+                }
+              >
+                {fullscreenOn ? (
+                  <Minimize className="w-4 h-4" />
+                ) : (
+                  <Maximize className="w-4 h-4" />
+                )}
+              </button>
+              <div className="w-px h-6 bg-white/25 shrink-0" aria-hidden="true" />
+              <button
+                type="button"
+                data-advanced-zoom-trigger="true"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsAdvancedZoomOpen((prev) => !prev);
+                }}
+                className={`p-2 rounded border transition-colors flex items-center gap-1 cursor-pointer ${
+                  isAdvancedZoomOpen || hasAnyZoomModification
+                    ? "bg-emerald-600/35 border-emerald-400 text-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.35)]"
+                    : "bg-black/60 hover:bg-black/80 text-white border-zinc-800"
+                }`}
+                title="Advanced Zoom, Aspect Ratio & Edge Crop Controls"
+              >
+                <ZoomIn className="w-4 h-4" />
+                {hasAnyZoomModification && (
+                  <span className="text-[10px] font-mono hidden sm:inline">
+                    {advancedZoom.aspectLocked && !hasAnyCrop
+                      ? `${advancedZoom.zoomX.toFixed(2)}x`
+                      : `${advancedZoom.zoomX.toFixed(2)}×${advancedZoom.zoomY.toFixed(2)}`}
+                  </span>
+                )}
+              </button>
+              <button
+                onClick={() => {
+                  if (activeVideo && onUpdateVideo) {
+                    const nextRot = (((activeVideo.rotation || 0) + 90) % 360);
+                    onUpdateVideo({ ...activeVideo, rotation: nextRot });
+                  } else {
+                    setRotation((r) => (r + 90) % 360);
+                  }
+                }}
+                className="bg-black/75 hover:bg-black/90 text-white p-2 rounded border border-zinc-800 transition-colors flex items-center gap-1 cursor-pointer"
+                title="Rotate Video/Photo (90°)"
+              >
+                <RotateCw className="w-4 h-4" />
+                {activeVideo?.rotation ? <span className="text-[10px] font-mono">{activeVideo.rotation}°</span> : null}
+              </button>
+              <button
+                type="button"
+                data-picture-mode-trigger="true"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsPicturePopoverOpen((prev) => !prev);
+                }}
+                className={`p-2 rounded border transition-colors flex items-center gap-1 cursor-pointer ${
+                  isPicturePopoverOpen || isAdvancedStudioOpen || isPictureAdjustmentActive || splitScreen.enabled
+                    ? "bg-blue-600/35 border-blue-400 text-blue-200 shadow-[0_0_12px_rgba(59,130,246,0.35)]"
+                    : "bg-black/60 hover:bg-black/80 text-white border-zinc-800"
+                }`}
+                title={`Picture Mode & Display Adjustments (${activePicturePreset.name}${isOriginalBypass ? ", Original Bypass" : ""}${splitScreen.enabled ? ", Split View" : ""})`}
+              >
+                <SlidersHorizontal className="w-4 h-4" />
+                {isPictureAdjustmentActive && (
+                  <span className="text-[10px] font-mono hidden sm:inline">
+                    {activePicturePreset.name}
+                  </span>
                 )}
               </button>
               {/* Cast (Windows DLNA/Roku/Chromecast/Kodi/Miracast OR Browser Remote Playback) Button */}
@@ -17919,94 +18412,38 @@ function UnifiedPlayerCore({
                   )}
                 </button>
               )}
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void toggleFullscreen();
-                }}
-                className={`p-2 rounded border transition-colors cursor-pointer ${
-                  isFullscreen || isFullWindow
-                    ? "bg-blue-600/85 border-blue-400 text-white shadow-[0_0_10px_rgba(59,130,246,0.4)]"
-                    : "bg-black/75 hover:bg-black/90 text-white border-zinc-800"
-                }`}
-                title={
-                  isFullscreen || isFullWindow
-                    ? "Exit Fullscreen (Esc / Alt+Enter / Double-Click Video)"
-                    : "Enter Fullscreen (Alt+Enter / Double-Click Video)"
-                }
-              >
-                {isFullscreen || isFullWindow ? (
-                  <Minimize className="w-4 h-4" />
-                ) : (
-                  <Maximize className="w-4 h-4" />
-                )}
-              </button>
-              <button
-                type="button"
-                data-advanced-zoom-trigger="true"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setIsAdvancedZoomOpen((prev) => !prev);
-                }}
-                className={`p-2 rounded border transition-colors flex items-center gap-1 cursor-pointer ${
-                  isAdvancedZoomOpen || hasAnyZoomModification
-                    ? "bg-emerald-600/35 border-emerald-400 text-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.35)]"
-                    : "bg-black/60 hover:bg-black/80 text-white border-zinc-800"
-                }`}
-                title="Advanced Zoom, Aspect Ratio & Edge Crop Controls"
-              >
-                <ZoomIn className="w-4 h-4" />
-                {hasAnyZoomModification && (
-                  <span className="text-[10px] font-mono hidden sm:inline">
-                    {advancedZoom.aspectLocked && !hasAnyCrop
-                      ? `${advancedZoom.zoomX.toFixed(2)}x`
-                      : `${advancedZoom.zoomX.toFixed(2)}×${advancedZoom.zoomY.toFixed(2)}`}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                data-picture-mode-trigger="true"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setIsPicturePopoverOpen((prev) => !prev);
-                }}
-                className={`p-2 rounded border transition-colors flex items-center gap-1 cursor-pointer ${
-                  isPicturePopoverOpen || isAdvancedStudioOpen || isPictureAdjustmentActive || splitScreen.enabled
-                    ? "bg-blue-600/35 border-blue-400 text-blue-200 shadow-[0_0_12px_rgba(59,130,246,0.35)]"
-                    : "bg-black/60 hover:bg-black/80 text-white border-zinc-800"
-                }`}
-                title={`Picture Mode & Display Adjustments (${activePicturePreset.name}${isOriginalBypass ? ", Original Bypass" : ""}${splitScreen.enabled ? ", Split View" : ""})`}
-              >
-                <SlidersHorizontal className="w-4 h-4" />
-                {isPictureAdjustmentActive && (
-                  <span className="text-[10px] font-mono hidden sm:inline">
-                    {activePicturePreset.name}
-                  </span>
-                )}
-              </button>
-              <button
-                onClick={() => {
-                  if (activeVideo && onUpdateVideo) {
-                    const nextRot = (((activeVideo.rotation || 0) + 90) % 360);
-                    onUpdateVideo({ ...activeVideo, rotation: nextRot });
-                  } else {
-                    setRotation((r) => (r + 90) % 360);
-                  }
-                }}
-                className="bg-black/75 hover:bg-black/90 text-white p-2 rounded border border-zinc-800 transition-colors flex items-center gap-1 cursor-pointer"
-                title="Rotate Video/Photo (90°)"
-              >
-                <RotateCw className="w-4 h-4" />
-                {activeVideo?.rotation ? <span className="text-[10px] font-mono">{activeVideo.rotation}°</span> : null}
-              </button>
+              {onToggleUndock && (
+                <>
+                  <div className="w-px h-6 bg-white/25 shrink-0" aria-hidden="true" />
+                  <button
+                    type="button"
+                    data-undock-player="true"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleUndock();
+                    }}
+                    className={`p-2 rounded border transition-colors flex items-center justify-center cursor-pointer ${
+                      isUndocked
+                        ? "bg-sky-600/85 border-sky-400 text-white shadow-[0_0_10px_rgba(14,165,233,0.4)]"
+                        : "bg-black/75 hover:bg-black/90 text-white hover:text-sky-300 border-zinc-800"
+                    }`}
+                    title={
+                      isUndocked
+                        ? "Redock Player (Bring it back into the main window)"
+                        : "Undock Player (Open it in its own window, for example on another monitor)"
+                    }
+                  >
+                    <ExternalLink className={`w-4 h-4 ${isUndocked ? "rotate-180" : ""}`} />
+                  </button>
+                </>
+              )}
             </div>
           );
         })()}
 
         {/* Picture Mode Quick Popover (anchored cleanly inside videoViewportRef below top-right cluster) */}
         <PictureModePopover
-          isOpen={isPicturePopoverOpen && !isPlayerLocked}
+          isOpen={whenHere(isPicturePopoverOpen && !isPlayerLocked)}
           onClose={() => setIsPicturePopoverOpen(false)}
           presets={picturePresets}
           activePreset={activePicturePreset}
@@ -18024,7 +18461,7 @@ function UnifiedPlayerCore({
         />
 
         <AdvancedZoomModal
-          isOpen={isAdvancedZoomOpen && !isPlayerLocked}
+          isOpen={whenHere(isAdvancedZoomOpen && !isPlayerLocked)}
           onClose={() => setIsAdvancedZoomOpen(false)}
           geometry={advancedZoom}
           onChangeGeometry={setAdvancedZoom}
@@ -18233,7 +18670,7 @@ function UnifiedPlayerCore({
 
       {/* Playback Controls & Timelines */}
       <div
-        ref={lowerPanelRef}
+        ref={isPopup ? undefined : lowerPanelRef}
         className={`flex gap-4 select-none ${isMobileView ? "flex-col p-2" : "flex-row"} ${
           isExpandedMode
             ? `absolute bottom-0 left-0 right-0 ${
@@ -18359,7 +18796,7 @@ function UnifiedPlayerCore({
         )}
 
         {/* Hover Thumbnail Overlay */}
-        {hoverState && !scrubState && (
+        {isHere && hoverState && !scrubState && (
           <div
             data-font-group="scrub_thumbnail_preview"
             className="fixed z-50 pointer-events-none bg-black border border-zinc-700 rounded-lg shadow-2xl overflow-hidden transform font-group-hover-highlight"
@@ -18384,7 +18821,7 @@ function UnifiedPlayerCore({
                 />
               ) : (
                 <>
-                  <video
+                  {!isPopup && <video
                     ref={hoverVideoRef}
                     className={`w-full h-full object-cover absolute inset-0 z-10 transition-opacity duration-150 ${hoverVideoLoading ? "opacity-0" : "opacity-100"}`}
                     muted
@@ -18417,7 +18854,7 @@ function UnifiedPlayerCore({
                         e.currentTarget.currentTime = offset;
                       }
                     }}
-                  />
+                  />}
                   {hoverState.video &&
                     (() => {
                       const v = hoverState.video;
@@ -18628,7 +19065,7 @@ function UnifiedPlayerCore({
                     )}
                   </button>
 
-                  {extractedAudioUrl && (
+                  {extractedAudioUrl && !isPopup && (
                     <audio
                       ref={companionAudioRef}
                       src={extractedAudioUrl}
@@ -18641,7 +19078,7 @@ function UnifiedPlayerCore({
                   )}
 
                   <SubtitlePopover
-                    isOpen={isSubtitlePopoverOpen}
+                    isOpen={whenHere(isSubtitlePopoverOpen)}
                     onClose={() => setIsSubtitlePopoverOpen(false)}
                     tracks={subtitleTracks}
                     embeddedSubtitleMetas={embeddedSubtitleMetas}
@@ -19109,7 +19546,7 @@ function UnifiedPlayerCore({
 
                     {/* Scrub Slider Inner wrapper */}
                     <div
-                      ref={speedSliderWrapperRef}
+                      ref={isPopup ? undefined : speedSliderWrapperRef}
                       className="flex-1 flex items-center gap-1.5 select-none min-w-0"
                       title="Wheel frame skip scale"
                       onPointerDown={() => setWheelActionOverride("scrub")}
@@ -20593,7 +21030,7 @@ function UnifiedPlayerCore({
                   </div>
 
                   <div
-                    ref={globalScrubRef}
+                    ref={isPopup ? undefined : globalScrubRef}
                     className="w-full bg-zinc-800 rounded relative cursor-pointer overflow-visible border border-zinc-700/50 touch-none my-1"
                     style={{
                       height: `${
@@ -20717,7 +21154,7 @@ function UnifiedPlayerCore({
       </div>
 
       {/* Cast & AirPlay Panel */}
-      {showCastDashboard && (
+      {isHere && showCastDashboard && (
         <div
           className="fixed inset-0 z-[240] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
           onClick={() => setShowCastDashboard(false)}
@@ -20895,7 +21332,7 @@ function UnifiedPlayerCore({
 
       {/* Windows Desktop & Media Station Cast Hub */}
       <WindowsCastModal
-        isOpen={showWindowsCastModal}
+        isOpen={whenHere(showWindowsCastModal)}
         onClose={() => setShowWindowsCastModal(false)}
         mediaPath={
           ((activeVideo?.file as unknown as { nativePath?: string; path?: string })?.nativePath) ||
@@ -20924,7 +21361,7 @@ function UnifiedPlayerCore({
       />
 
       {/* Right-Click Context Menu on Footage Scrub (Portaled above all scrub bars & fullscreen layers) */}
-      {contextMenu &&
+      {isHere && contextMenu &&
         createPortal(
           <>
             <div
@@ -21253,11 +21690,11 @@ function UnifiedPlayerCore({
             </div>
           </>,
           ((typeof document !== "undefined" && document.fullscreenElement) as HTMLElement) ||
-            document.body,
+            portalTarget,
         )}
 
       {/* Custom Range Modal */}
-      {showCustomRangeModal && (
+      {isHere && showCustomRangeModal && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4 animate-in fade-in duration-200">
           <div className="bg-zinc-900 border border-zinc-800 p-6 rounded-xl w-full max-w-md shadow-2xl flex flex-col gap-6">
             <div className="flex items-center gap-3">
@@ -21306,7 +21743,7 @@ function UnifiedPlayerCore({
         </div>
       )}
       {/* Threshold Hit Modal */}
-      {currentLimitHit && (
+      {isHere && currentLimitHit && (
         <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/75 p-4 animate-in fade-in duration-200">
           <div className="bg-zinc-900 border border-yellow-500/50 p-6 rounded-xl w-full max-w-md shadow-2xl flex flex-col gap-6">
             <div className="flex items-center gap-3">
@@ -21347,7 +21784,7 @@ function UnifiedPlayerCore({
       <ThumbnailGeneratorModal
         video={regenModalVideo}
         allVideos={allVideos || videos}
-        isOpen={!!regenModalVideo}
+        isOpen={whenHere(!!regenModalVideo)}
         onClose={() => {
           setRegenModalVideo(null);
           setRegenModalBlock(null);
@@ -21437,7 +21874,7 @@ function UnifiedPlayerCore({
       {/* Advanced Video Studio (Full-viewport modal inside playerContainerRef) */}
 
       <AdvancedVideoStudio
-        isOpen={isAdvancedStudioOpen && !isPlayerLocked}
+        isOpen={whenHere(isAdvancedStudioOpen && !isPlayerLocked)}
         onClose={() => setIsAdvancedStudioOpen(false)}
         presets={picturePresets}
         activePreset={activePicturePreset}
@@ -21509,7 +21946,7 @@ function UnifiedPlayerCore({
 
       {/* Lock Setup Modal */}
       <LockPinModal
-        isOpen={showLockSetupModal}
+        isOpen={whenHere(showLockSetupModal)}
         mode="lock"
         onClose={() => setShowLockSetupModal(false)}
         onLockConfirm={handleEngageLock}
@@ -21517,7 +21954,7 @@ function UnifiedPlayerCore({
 
       {/* Unlock PIN Modal */}
       <LockPinModal
-        isOpen={showUnlockPinModal}
+        isOpen={whenHere(showUnlockPinModal)}
         mode="unlock"
         expectedPin={lockPin}
         autoHideIdleMs={1000}
@@ -21531,7 +21968,7 @@ function UnifiedPlayerCore({
 
       {/* Advanced Subtitle Style Editor Modal */}
       <SubtitleStyleModal
-        isOpen={isSubtitleStyleOpen}
+        isOpen={whenHere(isSubtitleStyleOpen)}
         onClose={() => setIsSubtitleStyleOpen(false)}
         style={subtitleSettings.activeStyle}
         displayMode={subtitleSettings.displayMode}
@@ -21566,7 +22003,7 @@ function UnifiedPlayerCore({
 
       {/* Detached Resizable Captions Window */}
       <DetachedCaptionsWindow
-        isOpen={isDetachedCaptionsOpen}
+        isOpen={!isPopup && isDetachedCaptionsOpen}
         onClose={() => {
           setIsDetachedCaptionsOpen(false);
           if (subtitleSettings.displayMode === "detached") {
@@ -21586,14 +22023,14 @@ function UnifiedPlayerCore({
 
       {/* KinetiField™ Advanced Audio DSP, 10-Band EQ, 3D/8D & Waveform Studio Modal */}
       <KinetiFieldSettingsModal
-        isOpen={isAudioStudioOpen}
+        isOpen={whenHere(isAudioStudioOpen)}
         onClose={() => setIsAudioStudioOpen(false)}
         settings={audioDspSettings}
         onChange={(next) => updateAudioDspSettings(next)}
       />
 
       {/* Could Not Calculate GPS Diagnostic Modal */}
-      {calcGpsFailureModal &&
+      {isHere && calcGpsFailureModal &&
         createPortal(
           <div
             className="fixed inset-0 z-[10050] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
@@ -21693,8 +22130,74 @@ function UnifiedPlayerCore({
               </div>
             </div>
           </div>,
-          document.body,
+          portalTarget,
         )}
     </div>
+  );
+  };
+
+  const mainSurface = renderSurface({
+    id: "main",
+    win: window,
+    hudEpoch: hudEpochs.main,
+    isFullscreen,
+    isFullWindow,
+    isFullViewport,
+    shouldAutoHideControls,
+    shouldHideCursor,
+    viewportSize,
+    viewportEl: videoViewportRef.current,
+    bounds: {
+      clock: clockBounds,
+      ageClock: ageClockBounds,
+      stopwatch: stopwatchBounds,
+      growthChart: growthChartBounds,
+      fpsHud: fpsHudBounds,
+      caption: captionBounds,
+      resourceMonitor: resourceMonitorBounds,
+    },
+    setBounds: {
+      clock: setClockBounds,
+      ageClock: setAgeClockBounds,
+      stopwatch: setStopwatchBounds,
+      growthChart: setGrowthChartBounds,
+      fpsHud: setFpsHudBounds,
+      caption: setCaptionBounds,
+      resourceMonitor: setResourceMonitorBounds,
+    },
+  });
+
+  if (!undockedPopup) return mainSurface;
+
+  const popupControlsHidden =
+    isPlayerLocked ||
+    (!isScrubBarPinned &&
+      !isPopupAwake &&
+      !(interactionSurface === "popup" &&
+        (hasActivePlayerMenu || scrubState !== null || isDraggingLowerPanel || activeGripResize !== null)));
+
+  return (
+    <>
+      {mainSurface}
+      {createPortal(
+        <SurfaceWindowContext.Provider value={undockedPopup.win}>
+          {renderSurface({
+            id: "popup",
+            win: undockedPopup.win,
+            hudEpoch: hudEpochs.popup,
+            isFullscreen: popupFullscreen,
+            isFullWindow: popupMaximized,
+            isFullViewport: popupFullViewport,
+            shouldAutoHideControls: popupControlsHidden,
+            shouldHideCursor: popupControlsHidden && !isPlayerLocked,
+            viewportSize: popupViewportSize,
+            viewportEl: popupViewportEl,
+            bounds: popupBounds,
+            setBounds: popupBoundsSetters,
+          })}
+        </SurfaceWindowContext.Provider>,
+        undockedPopup.host,
+      )}
+    </>
   );
 }

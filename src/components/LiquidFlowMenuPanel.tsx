@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { surfacePortalTarget, useSurfaceWindow } from "../multiscreen/surfaceContext";
 import { createPortal } from "react-dom";
 import {
   AlertTriangle,
@@ -35,10 +36,10 @@ const DEFAULT_PANEL_RECT: PanelRect = {
   height: 540,
 };
 
-function clampPanelRect(rect: PanelRect): PanelRect {
+function clampRectToWindow(rect: PanelRect, win: Window): PanelRect {
   if (typeof window === "undefined") return rect;
-  const vw = Math.max(360, window.innerWidth);
-  const vh = Math.max(360, window.innerHeight);
+  const vw = Math.max(360, win.innerWidth);
+  const vh = Math.max(360, win.innerHeight);
   const width = Math.max(320, Math.min(vw - 24, Math.min(680, rect.width)));
   const height = Math.max(300, Math.min(vh - 24, rect.height));
   const x = Math.max(8, Math.min(vw - width - 8, rect.x));
@@ -95,6 +96,8 @@ export const LiquidFlowMenuPanel: React.FC<LiquidFlowMenuPanelProps> = ({
   onOpenExportModal,
   onOpenExportQueue,
 }) => {
+  const surfaceWin = useSurfaceWindow();
+  const clampPanelRect = (r: PanelRect) => clampRectToWindow(r, surfaceWin);
   const [rect, setRect] = useState<PanelRect>(() => {
     try {
       const saved = safeLocalStorage.getItem(LIQUIDFLOW_PANEL_RECT_KEY);
@@ -609,5 +612,5 @@ export const LiquidFlowMenuPanel: React.FC<LiquidFlowMenuPanelProps> = ({
     </div>
   );
 
-  return typeof document !== "undefined" ? createPortal(panelContent, document.body) : null;
+  return typeof document !== "undefined" ? createPortal(panelContent, surfacePortalTarget(surfaceWin)) : null;
 };

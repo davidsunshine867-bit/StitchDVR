@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { surfacePortalTarget, useSurfaceWindow } from "../multiscreen/surfaceContext";
 import { createPortal } from "react-dom";
 import {
   SlidersHorizontal,
@@ -295,6 +296,7 @@ export const PictureModePopover: React.FC<PictureModePopoverProps> = ({
   isOriginalBypass,
   onSetOriginalBypass,
 }) => {
+  const surfaceWin = useSurfaceWindow();
   const popRef = useRef<HTMLDivElement | null>(null);
   const [savedToast, setSavedToast] = useState(false);
 
@@ -598,7 +600,7 @@ export const PictureModePopover: React.FC<PictureModePopoverProps> = ({
     </div>
   );
 
-  return typeof document !== "undefined" ? createPortal(content, document.body) : null;
+  return typeof document !== "undefined" ? createPortal(content, surfacePortalTarget(surfaceWin)) : null;
 };
 
 export interface AdvancedVideoStudioProps {

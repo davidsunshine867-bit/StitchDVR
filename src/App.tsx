@@ -432,9 +432,22 @@ import {
   saveNewLayoutPreset,
   setDefaultLayoutPreset,
 } from "./multiscreen/multiScreenStore";
+import { openPlayerPopup, type PlayerPopupHandle } from "./multiscreen/playerPopup";
 import { LayoutManagerModal } from "./components/multiscreen/LayoutManagerModal";
 import { FloatingPanelShell } from "./components/multiscreen/FloatingPanelShell";
 import { DetachedPanelContent } from "./components/multiscreen/DetachedPanelWindow";
+
+interface UndockPanelOptions {
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  maximized?: boolean;
+  alwaysOnTop?: boolean;
+  monitorIndex?: number | null;
+  preset?: MonitorSnapPreset;
+  skipMainSwitch?: boolean;
+}
 
 export default function App() {
   const { displayVersion: appDisplayVersion } = useAppVersion();
@@ -10580,6 +10593,10 @@ export default function App() {
     mapPlayerActiveIndex: 0,
   });
 
+  // The undocked player is not a second player: it is this window's player, shown in a second window.
+  const [playerPopup, setPlayerPopup] = useState<PlayerPopupHandle | null>(null);
+  const playerPopupRef = useRef<PlayerPopupHandle | null>(null);
+
   const msChannelRef = useRef<BroadcastChannel | null>(null);
   const msSnapshotRef = useRef<MultiScreenSyncSnapshot | null>(null);
   const msRestoredStartupRef = useRef(false);
@@ -10774,21 +10791,86 @@ export default function App() {
     });
   }, []);
 
+  // Opens the player window synchronously, because browsers only allow that during the click.
+  const undockPlayer = useCallback(
+    async (opts?: UndockPanelOptions) => {
+      setIsScreensMenuOpen(false);
+      if (!opts?.skipMainSwitch) setViewMode("player");
+      const meta = DOCKABLE_PANEL_MAP.player;
+      let popup = playerPopupRef.current;
+      const isNew = !popup;
+      if (!popup) {
+        popup = openPlayerPopup({
+          width: meta.defaultWidth,
+          height: meta.defaultHeight,
+          onClosed: () => {
+            playerPopupRef.current = null;
+            setPlayerPopup(null);
+            setUndockedPanels((prev) => prev.filter((id) => id !== "player"));
+          },
+        });
+        if (!popup) {
+          showAppToast("Could not open the player window.", "error");
+          return;
+        }
+        playerPopupRef.current = popup;
+        setPlayerPopup(popup);
+        setUndockedPanels((prev) => (prev.includes("player") ? prev : [...prev, "player"]));
+      }
+
+      if (!isTauriDesktop()) {
+        popup.win.focus();
+        return;
+      }
+
+      // The shell creates the window a moment after window.open() returns.
+      const deadline = Date.now() + 8000;
+      while (!(await nativeGetDetachedPanelWindows()).some((g) => g.panelId === "player")) {
+        if (playerPopupRef.current !== popup) return;
+        if (Date.now() > deadline) {
+          popup.close();
+          showAppToast("Could not open the player window.", "error");
+          return;
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 60));
+      }
+
+      if (opts?.x !== undefined && opts?.y !== undefined) {
+        await nativeSetDetachedPanelGeometry("player", {
+          x: opts.x,
+          y: opts.y,
+          width: opts.width,
+          height: opts.height,
+          maximized: opts.maximized,
+        });
+      } else if (isNew || typeof opts?.monitorIndex === "number") {
+        const monitors = await listAvailableMonitors();
+        if (monitors.length > 0) setMsMonitors(monitors);
+        const mainIndex = (await nativeGetMainWindowGeometry())?.monitorIndex ?? 0;
+        const otherIndex = monitors.findIndex((_, i) => i !== mainIndex);
+        const target =
+          opts?.monitorIndex ??
+          (msPrefs.cascadeOnSecondaryMonitor && otherIndex >= 0 ? otherIndex : mainIndex);
+        await nativeMovePanelToMonitor("player", target, opts?.preset ?? "center");
+      }
+      if (isNew) {
+        await nativeSetDetachedPanelGeometry("player", {
+          alwaysOnTop: opts?.alwaysOnTop ?? msPrefs.defaultAlwaysOnTop,
+        });
+      }
+      await nativeFocusDetachedPanel("player");
+      const geo = (await nativeGetDetachedPanelWindows()).find((g) => g.panelId === "player");
+      if (geo) setPanelGeometries((prev) => ({ ...prev, player: geo }));
+    },
+    [msPrefs.cascadeOnSecondaryMonitor, msPrefs.defaultAlwaysOnTop],
+  );
+
   const handleUndockPanel = useCallback(
-    async (
-      panelId: DockablePanelId,
-      opts?: {
-        x?: number;
-        y?: number;
-        width?: number;
-        height?: number;
-        maximized?: boolean;
-        alwaysOnTop?: boolean;
-        monitorIndex?: number | null;
-        preset?: MonitorSnapPreset;
-        skipMainSwitch?: boolean;
-      },
-    ) => {
+    async (panelId: DockablePanelId, opts?: UndockPanelOptions) => {
+      if (panelId === "player") {
+        await undockPlayer(opts);
+        return;
+      }
       const monitorsList = msMonitors.length > 0 ? msMonitors : await listAvailableMonitors();
       if (monitorsList.length > 0 && msMonitors.length === 0) {
         setMsMonitors(monitorsList);
@@ -10855,12 +10937,10 @@ export default function App() {
       if (panelId === "flags") setIsFlagsOpen(false);
       if (panelId === "bookmarks") setIsBookmarksOpen(false);
 
-      // Keep main window showing a useful companion view (e.g. undocking Map leaves Player visible; undocking Player leaves Map visible)
+      // Keep main window showing a useful companion view (e.g. undocking Map leaves Player visible)
       if (!opts?.skipMainSwitch) {
         if (panelId === "map" && viewModeRef.current === "map") {
           setViewMode(undockedPanels.includes("player") ? "albums" : "player");
-        } else if (panelId === "player" && viewModeRef.current === "player") {
-          setViewMode(undockedPanels.includes("map") ? "albums" : "map");
         } else if (panelId === "list" && viewModeRef.current === "list") {
           setViewMode("player");
         } else if (panelId === "albums" && viewModeRef.current === "albums") {
@@ -10877,11 +10957,12 @@ export default function App() {
       setIsScreensMenuOpen(false);
       showAppToast(`Undocked ${meta.label}`, "info");
     },
-    [msMonitors, msPrefs.cascadeOnSecondaryMonitor, msPrefs.defaultAlwaysOnTop, undockedPanels, bringFloatingToFront],
+    [msMonitors, msPrefs.cascadeOnSecondaryMonitor, msPrefs.defaultAlwaysOnTop, undockedPanels, bringFloatingToFront, undockPlayer],
   );
 
   const handleRedockPanel = useCallback(async (panelId: DockablePanelId, focusInMain = false) => {
-    await nativeCloseDetachedPanel(panelId);
+    if (panelId === "player") playerPopupRef.current?.close();
+    else await nativeCloseDetachedPanel(panelId);
     setUndockedPanels((prev) => prev.filter((id) => id !== panelId));
     if (focusInMain) {
       if (panelId === "sessions") {
@@ -10908,7 +10989,9 @@ export default function App() {
 
   const handleFocusPanel = useCallback(
     async (panelId: DockablePanelId) => {
-      if (isTauriDesktop()) {
+      if (panelId === "player") {
+        await undockPlayer({ skipMainSwitch: true });
+      } else if (isTauriDesktop()) {
         const focused = await nativeFocusDetachedPanel(panelId);
         if (!focused) {
           await handleUndockPanel(panelId);
@@ -10917,7 +11000,7 @@ export default function App() {
         bringFloatingToFront(panelId);
       }
     },
-    [bringFloatingToFront, handleUndockPanel],
+    [bringFloatingToFront, handleUndockPanel, undockPlayer],
   );
 
   const handleMovePanelToMonitor = useCallback(
@@ -10995,6 +11078,7 @@ export default function App() {
 
   const handleRedockAllPanels = useCallback(async () => {
     setIsScreensMenuOpen(false);
+    playerPopupRef.current?.close();
     await nativeRedockAllPanels();
     setUndockedPanels([]);
     showAppToast("Redocked all panels into Main Window", "info");
@@ -11046,7 +11130,12 @@ export default function App() {
       panels: WindowLayoutPreset["panels"],
       mainWindow?: WindowLayoutPreset["mainWindow"],
     ) => {
+      playerPopupRef.current?.close();
       await nativeRedockAllPanels();
+      // Window names can be reused only once the old windows are gone.
+      for (let i = 0; i < 40 && (await nativeGetDetachedPanelWindows()).length > 0; i++) {
+        await new Promise((resolve) => window.setTimeout(resolve, 50));
+      }
       const targetIds = (Object.entries(panels) as Array<[DockablePanelId, any]>)
         .filter(([, cfg]) => cfg && cfg.undocked)
         .map(([id]) => id);
@@ -12345,9 +12434,16 @@ export default function App() {
                 </Profiler>
               </div>
             )}
-            {(viewMode === "player" || videos.length > 0) && (
+            {(viewMode === "player" || videos.length > 0 || playerPopup) && (
               <div
-                className={`relative flex flex-col flex-1 h-full min-h-0 font-group-video font-group-hover-highlight ${viewMode === "player" ? "flex" : "hidden"}`}
+                className={`flex flex-col flex-1 h-full min-h-0 font-group-video font-group-hover-highlight ${
+                  viewMode === "player"
+                    ? "relative"
+                    : playerPopup
+                      ? // Keep producing frames for the undocked window; display:none would pause them.
+                        "absolute inset-0 -z-10 opacity-0 pointer-events-none"
+                      : "relative hidden"
+                }`}
                 onDragOver={(e) => {
                   if (e.dataTransfer?.types?.includes("text/uri-list") || e.dataTransfer?.types?.includes("text/plain")) {
                     const txt = e.dataTransfer.getData("text/uri-list") || e.dataTransfer.getData("text/plain");
@@ -12398,18 +12494,16 @@ export default function App() {
                   }
                 }}
               >
-                <button
-                  type="button"
-                  onClick={() => void handleUndockPanel("player")}
-                  className="absolute top-2 right-2 z-40 inline-flex items-center gap-1 px-2 py-1 rounded-md bg-zinc-950/75 hover:bg-zinc-900 border border-zinc-700/70 hover:border-sky-500/60 text-zinc-200 hover:text-sky-200 text-[10px] font-mono opacity-60 hover:opacity-100 transition-all cursor-pointer backdrop-blur-sm"
-                  title="Undock Main Player onto another screen while keeping Map or Menus in the main window"
-                >
-                  <ExternalLink className="w-3 h-3 text-sky-400" />
-                  <span>{undockedPanels.includes("player") ? "Focus Undocked" : "Undock Player"}</span>
-                </button>
                 <Profiler id="UnifiedPlayer" onRender={onReactProfileRender}>
                   <UnifiedPlayer
-                    isActive={viewMode === "player"}
+                    isActive={viewMode === "player" || Boolean(playerPopup)}
+                    isVisibleInMainWindow={viewMode === "player"}
+                    undockedPopup={playerPopup}
+                    onToggleUndock={() =>
+                      playerPopup
+                        ? void handleRedockPanel("player", true)
+                        : void handleUndockPanel("player")
+                    }
                     isSystemModalOpen={hasBlockingAppModal}
                     initialPlayerUiState={startupLastState.cfg.restoreFullWorkspaceState ? startupLastState.snap?.playerUi ?? null : null}
                     onPlayerStateSnapshotChange={handlePlayerStateSnapshotChange}
@@ -14429,7 +14523,7 @@ export default function App() {
       />
 
       {!isTauriDesktop() &&
-        undockedPanels.map((panelId) => {
+        undockedPanels.filter((panelId) => panelId !== "player").map((panelId) => {
           const geo = panelGeometries[panelId];
           const zIdx = floatingZMap[panelId] || 75;
           return (

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { surfacePortalTarget, useSurfaceWindow } from "../multiscreen/surfaceContext";
 import { createPortal } from 'react-dom';
 import { Flag, X, Tag, Plus, Check, Clock, Play, Pause, Film, Image as ImageIcon, Layers } from 'lucide-react';
 import { VideoFile, Album } from '../types';
@@ -36,6 +37,7 @@ export default function NewFlagModal({
   isPlaying = false,
   onTogglePlay,
 }: NewFlagModalProps) {
+  const surfaceWin = useSurfaceWindow();
   // Capture frozen start timestamp at modal opening
   const [flagStartMs, setFlagStartMs] = useState<number>(currentTimestamp);
 
@@ -433,5 +435,5 @@ export default function NewFlagModal({
     </div>
   );
 
-  return typeof document !== 'undefined' ? createPortal(content, document.body) : null;
+  return typeof document !== 'undefined' ? createPortal(content, surfacePortalTarget(surfaceWin)) : null;
 }

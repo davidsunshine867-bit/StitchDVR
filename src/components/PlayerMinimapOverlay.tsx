@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useSurfaceWindow } from "../multiscreen/surfaceContext";
 import { Globe, MapPin, Minus, Move, Plus, X, Crosshair } from "lucide-react";
 import {
   OfflineMapBundle,
@@ -144,6 +145,7 @@ export const PlayerMinimapOverlay: React.FC<PlayerMinimapOverlayProps> = ({
   isCalculated = false,
   onOpenOnFullMap,
 }) => {
+  const surfaceWin = useSurfaceWindow();
   const cfgStorage = usePlayerConfigStorage();
   const didMountPersistRef = useRef(false);
   const [rect, setRect] = useState<MinimapRect>(() => loadRect(cfgStorage.getItem));
@@ -310,8 +312,8 @@ export const PlayerMinimapOverlay: React.FC<PlayerMinimapOverlayProps> = ({
     if (st.kind === "move") {
       setRect((prev) => ({
         ...prev,
-        right: Math.max(8, Math.min(window.innerWidth - prev.width - 8, st.initRight - dx)),
-        bottom: Math.max(8, Math.min(window.innerHeight - prev.height - 8, st.initBottom - dy)),
+        right: Math.max(8, Math.min(surfaceWin.innerWidth - prev.width - 8, st.initRight - dx)),
+        bottom: Math.max(8, Math.min(surfaceWin.innerHeight - prev.height - 8, st.initBottom - dy)),
       }));
     } else {
       // Resize from top-left corner

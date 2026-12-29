@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { publishProcessedFrame, registerFrameRedraw } from "../multiscreen/frameMirror";
 import {
   VideoShaderSettings,
   SplitScreenState,
@@ -1310,6 +1311,7 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     set1f("u_chromaticAberration", s.chromaticAberration);
 
     gl.drawArrays(gl.TRIANGLES, 0, 6);
+    if (!passthroughWanted) publishProcessedFrame(canvas, src);
     presenterStatsRef.current.lastDrawPerfMs = nowPerf;
     presenterStatsRef.current.lastDrawSource = drawSource;
     if (passthroughWanted) {
@@ -1520,6 +1522,11 @@ export const WebGLVideoCanvas: React.FC<WebGLVideoCanvasProps> = ({
     if (!shouldRenderCanvas) return;
     drawFrame.current(false);
   }, [settings, splitScreen, isOriginalBypass, rotation, shouldRenderCanvas, beforeSourceElement]);
+
+  useEffect(() => {
+    if (!shouldRenderCanvas) return;
+    return registerFrameRedraw(() => drawFrame.current(false));
+  }, [shouldRenderCanvas]);
 
   // Reset FastFlow telemetry whenever Fast Optical Flow is inactive
   useEffect(() => {

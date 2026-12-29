@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { useSurfaceWindow } from "../multiscreen/surfaceContext";
 import { useAppVersion } from "../config/version";
 import {
   Hourglass,
@@ -614,6 +615,7 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
   onBoundsChange,
   onMenuOpenChange,
 }) => {
+  const surfaceWin = useSurfaceWindow();
   const { displayVersion: appDisplayVersion } = useAppVersion();
   const cfgStorage = usePlayerConfigStorage();
   const didMountPersistRef = useRef(false);
@@ -955,7 +957,7 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
       if (anchor) {
         const rect = anchor.getBoundingClientRect();
         const anchorTop = rect.top;
-        const viewportH = window.innerHeight || 720;
+        const viewportH = surfaceWin.innerHeight || 720;
         const viewportBudget = Math.max(240, viewportH - 28);
         const spaceBelow = viewportH - anchorTop - 16;
 

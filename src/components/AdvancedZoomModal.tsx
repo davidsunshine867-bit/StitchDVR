@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
+import { surfacePortalTarget, useSurfaceWindow } from "../multiscreen/surfaceContext";
 import { createPortal } from "react-dom";
 import {
   X,
@@ -321,6 +322,7 @@ export const AdvancedZoomModal: React.FC<AdvancedZoomModalProps> = ({
   mediaNaturalSize,
   rotation,
 }) => {
+  const surfaceWin = useSurfaceWindow();
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [linkSymVerticalCrop, setLinkSymVerticalCrop] = useState(false);
   const [linkSymHorizontalCrop, setLinkSymHorizontalCrop] = useState(false);
@@ -370,8 +372,8 @@ export const AdvancedZoomModal: React.FC<AdvancedZoomModalProps> = ({
       const dy = e.clientY - dragStateRef.current.startY;
       const panelW = panelRef.current?.offsetWidth || 460;
       const panelH = panelRef.current?.offsetHeight || 520;
-      const maxX = Math.max(8, window.innerWidth - Math.min(panelW, 180));
-      const maxY = Math.max(8, window.innerHeight - Math.min(panelH, 120));
+      const maxX = Math.max(8, surfaceWin.innerWidth - Math.min(panelW, 180));
+      const maxY = Math.max(8, surfaceWin.innerHeight - Math.min(panelH, 120));
       setPanelPos({
         x: Math.max(8, Math.min(maxX, dragStateRef.current.origX + dx)),
         y: Math.max(8, Math.min(maxY, dragStateRef.current.origY + dy)),
@@ -389,8 +391,8 @@ export const AdvancedZoomModal: React.FC<AdvancedZoomModalProps> = ({
   }, [isOpen]);
 
   const metrics = useMemo(() => {
-    const vpW = Math.max(1, viewportSize.w || window.innerWidth || 1280);
-    const vpH = Math.max(1, viewportSize.h || window.innerHeight || 720);
+    const vpW = Math.max(1, viewportSize.w || surfaceWin.innerWidth || 1280);
+    const vpH = Math.max(1, viewportSize.h || surfaceWin.innerHeight || 720);
     const rawW = mediaNaturalSize.w > 0 ? mediaNaturalSize.w : 1920;
     const rawH = mediaNaturalSize.h > 0 ? mediaNaturalSize.h : 1080;
     const normRot = ((Math.round((rotation || 0) / 90) * 90) % 360 + 360) % 360;
@@ -777,7 +779,7 @@ export const AdvancedZoomModal: React.FC<AdvancedZoomModalProps> = ({
 
   const portalTarget =
     typeof document !== "undefined"
-      ? (document.fullscreenElement as HTMLElement | null) || document.body
+      ? (document.fullscreenElement as HTMLElement | null) || surfacePortalTarget(surfaceWin)
       : null;
 
   if (!portalTarget) return null;

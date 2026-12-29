@@ -1,5 +1,96 @@
 use serde::{Deserialize, Serialize};
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+/// Label of the undocked player window, matching `panel_label("player")`.
+const PLAYER_LABEL: &str = "dock-player";
+
+/// Creates the main window from tauri.conf.json ("create": false there), so that it can open the
+/// undocked player as its own child page. That page shares this window's script context, which lets
+/// one <video> element feed both windows. Only a blank page may be opened
+/// (see playerPopup.ts); every other window.open() request is refused.
+pub fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
+  let config = app
+    .config()
+    .app
+    .windows
+    .iter()
+    .find(|w| w.label == "main")
+    .cloned()
+    .ok_or(tauri::Error::WindowNotFound)?;
+  let handle = app.handle().clone();
+  WebviewWindowBuilder::from_config(app, &config)?
+    .on_new_window(move |url, features| {
+      if !url.as_str().starts_with("about:blank") || handle.get_webview_window(PLAYER_LABEL).is_some() {
+        return NewWindowResponse::Deny;
+      }
+      let blank = WebviewUrl::External("about:blank".parse().expect("valid url"));
+      match WebviewWindowBuilder::new(&handle, PLAYER_LABEL, blank)
+        .window_features(features)
+        .title("StitchDVR Player")
+        .min_inner_size(480.0, 320.0)
+        .resizable(true)
+        .focused(true)
+        .build()
+      {
+        Ok(window) => NewWindowResponse::Create { window },
+        Err(e) => {
+          log::error!("Failed to open the undocked player window: {e}");
+          NewWindowResponse::Deny
+        }
+      }
+    })
+    .on_page_load(|window, payload| {
+      // The undocked player is drawn by the main page, so it cannot outlive a reload of it.
+      if matches!(payload.event(), PageLoadEvent::Started) {
+        if let Some(player) = window.app_handle().get_webview_window(PLAYER_LABEL) {
+          let _ = player.close();
+        }
+      }
+    })
+    .build()?;
+  Ok(())
+}
+
+#[tauri::command]
+pub fn set_detached_panel_fullscreen(
+  app: tauri::AppHandle,
+  panel_id: String,
+  fullscreen: bool,
+) -> Result<bool, String> {
+  let Some(win) = app.get_webview_window(&panel_label(&panel_id)) else {
+    return Ok(false);
+  };
+  win.set_fullscreen(fullscreen).map_err(|e| e.to_string())?;
+  let _ = win.set_focus();
+  Ok(true)
+}
+
+#[tauri::command]
+pub fn is_detached_panel_fullscreen(app: tauri::AppHandle, panel_id: String) -> bool {
+  app
+    .get_webview_window(&panel_label(&panel_id))
+    .and_then(|w| w.is_fullscreen().ok())
+    .unwrap_or(false)
+}
+
+/// Returns the new maximized state.
+#[tauri::command]
+pub fn toggle_detached_panel_maximized(
+  app: tauri::AppHandle,
+  panel_id: String,
+) -> Result<bool, String> {
+  let Some(win) = app.get_webview_window(&panel_label(&panel_id)) else {
+    return Ok(false);
+  };
+  if win.is_fullscreen().unwrap_or(false) {
+    let _ = win.set_fullscreen(false);
+  }
+  let next = !win.is_maximized().unwrap_or(false);
+  let changed = if next { win.maximize() } else { win.unmaximize() };
+  changed.map_err(|e| e.to_string())?;
+  Ok(next)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
