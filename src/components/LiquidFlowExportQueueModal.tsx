@@ -203,7 +203,7 @@ export const LiquidFlowExportQueueModal: React.FC = () => {
               No RIFE exports in the queue yet
             </h3>
             <p className="text-xs text-zinc-400 max-w-md leading-relaxed">
-              Export a single clip from the Player or Settings, or select multiple videos in List View and choose{" "}
+              Export a single clip from the Player or Settings, or select multiple videos in Folders View and choose{" "}
               <strong className="text-zinc-200">Export with RIFE</strong> to queue a batch.
             </p>
           </div>

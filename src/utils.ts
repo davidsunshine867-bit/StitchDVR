@@ -1278,10 +1278,20 @@ export const scanDirHandle = async (
   return files;
 };
 
+export interface FilmstripMeta {
+  frames: number;
+  frameWidth: number;
+  frameHeight: number;
+  frameAspect: number;
+}
+
+export const SCRUB_THUMB_WIDTH_EVENT = "stitch-dvr-scrub-thumb-width";
 export const thumbnailCache = new Map<string, string>();
 export const thumbnailStageMap = new Map<string, number>();
 export const thumbnailFailCountMap = new Map<string, number>();
 export const filmstripCache = new Map<string, string>();
+export const filmstripMetaCache = new Map<string, FilmstripMeta>();
+export const filmstripMetaByUrl = new Map<string, FilmstripMeta>();
 export const filmstripFailCountMap = new Map<string, number>();
 
 const MAX_THUMBNAIL_CACHE_ENTRIES = 2400;
@@ -1308,6 +1318,8 @@ export const trimBoundedMediaCaches = () => {
     for (const [k, url] of filmstripCache) {
       if (removed >= excess) break;
       filmstripCache.delete(k);
+      filmstripMetaCache.delete(k);
+      if (url) filmstripMetaByUrl.delete(url);
       if (url && url.startsWith('blob:')) {
         try { URL.revokeObjectURL(url); } catch {}
       }
@@ -2753,6 +2765,8 @@ export const clearAllBackgroundMediaQueuesAndCaches = (options?: { clearCaches?:
     thumbnailStageMap.clear();
     thumbnailFailCountMap.clear();
     filmstripCache.clear();
+    filmstripMetaCache.clear();
+    filmstripMetaByUrl.clear();
     filmstripFailCountMap.clear();
     invalidateThumbnailCount();
     if (typeof window !== "undefined") {
@@ -2777,16 +2791,18 @@ export const generateFilmstrip = (
   const fileKey = getFileDedupeKey(file);
   const matchesActive = Boolean(activeFile) && (file === activeFile || getFileDedupeKey(activeFile) === fileKey);
   const highPrio = activeBarVisible && (isHighPriority || matchesActive);
-  const frames = Math.min(10, Math.max(4, requestedFrames || 6));
+  const frames = Math.min(20, Math.max(4, requestedFrames || 8));
 
   const existingPromise = filmstripInFlightPromises.get(fileKey);
   if (existingPromise) {
     // Promote existing queued item if newly elevated to active video priority
     const queuedItem = filmstripQueue.find((q) => q.fileKey === fileKey);
-    if (queuedItem && highPrio && !queuedItem.isHighPriority) {
-      queuedItem.isHighPriority = true;
+    if (queuedItem) {
       queuedItem.frames = Math.max(queuedItem.frames, frames);
-      processFilmstripQueue();
+      if (highPrio && !queuedItem.isHighPriority) {
+        queuedItem.isHighPriority = true;
+        processFilmstripQueue();
+      }
     }
     return existingPromise;
   }
@@ -2910,14 +2926,14 @@ const attemptGenerateFilmstrip = (
       }
 
       let actualFrames = frames;
-      if (video.duration < 5) {
+      if (video.duration < 2.5) {
         actualFrames = Math.min(frames, 4);
-      } else if (video.duration < 15) {
-        actualFrames = Math.min(frames, 6);
-      } else if (video.duration < 60) {
+      } else if (video.duration < 6) {
         actualFrames = Math.min(frames, 8);
+      } else if (video.duration < 20) {
+        actualFrames = Math.min(frames, 12);
       } else {
-        actualFrames = Math.min(frames, 10);
+        actualFrames = Math.min(frames, 20);
       }
       actualFrames = Math.max(4, actualFrames);
 
@@ -2929,8 +2945,16 @@ const attemptGenerateFilmstrip = (
       const qCfg = getMediaQualitySettings();
       const targetStripWidth = Math.round(Math.max(192, Math.min(460, 280 * (qCfg.thumbStageScale || 1.0))));
       // Slightly lighter frame dimensions during active fullscreen/ultra playback keep GPU compositing effortless
-      const frameWidth = isGentlePlaybackMode ? Math.min(256, targetStripWidth) : targetStripWidth;
+      const baseFrameW = isGentlePlaybackMode ? Math.min(256, targetStripWidth) : targetStripWidth;
+      // Keep total canvas strip width safely under WebGL/2D 8192px texture limit even with 20 frames
+      const frameWidth = Math.min(baseFrameW, Math.max(140, Math.floor(7200 / actualFrames)));
       const frameHeight = Math.round(((video.videoHeight || 360) / (video.videoWidth || 640)) * frameWidth) || Math.round((frameWidth * 9) / 16);
+      const stripMeta: FilmstripMeta = {
+        frames: actualFrames,
+        frameWidth,
+        frameHeight,
+        frameAspect: frameWidth / Math.max(1, frameHeight),
+      };
 
       canvas.width = frameWidth * actualFrames;
       canvas.height = frameHeight;
@@ -3027,6 +3051,11 @@ const attemptGenerateFilmstrip = (
                   ? Math.min(0.8, qCfg.thumbJpegQuality || 0.78)
                   : Math.min(0.95, (qCfg.thumbJpegQuality || 0.8) + 0.05);
                 const dataUrl = canvas.toDataURL('image/jpeg', stripJpegQ);
+                const fileKey = getFileDedupeKey(file);
+                if (dataUrl) {
+                  filmstripMetaCache.set(fileKey, stripMeta);
+                  filmstripMetaByUrl.set(dataUrl, stripMeta);
+                }
                 cleanup();
                 resolve({ dataUrl, shouldRetryBlob: false });
               } catch (err: any) {
@@ -3058,14 +3087,21 @@ const attemptGenerateFilmstrip = (
 
 const doGenerateFilmstrip = async (
   file: File,
-  frames: number = 6,
+  frames: number = 8,
   reportError?: (error: string) => void,
   shouldAbort?: () => boolean,
   onPreempted?: () => void
 ): Promise<string> => {
+  const fileKey = getFileDedupeKey(file);
   if (isPhoto(file)) {
     try {
-      return await generateThumb(file, 1, undefined, 'visible');
+      const thumbUrl = await generateThumb(file, 1, undefined, 'visible');
+      if (thumbUrl) {
+        const meta: FilmstripMeta = { frames: 1, frameWidth: 320, frameHeight: 180, frameAspect: 16 / 9 };
+        filmstripMetaCache.set(fileKey, meta);
+        filmstripMetaByUrl.set(thumbUrl, meta);
+      }
+      return thumbUrl;
     } catch {
       return '';
     }
@@ -3082,7 +3118,7 @@ const doGenerateFilmstrip = async (
     try {
       const minC = Number((file as any)?.__steamDashMinChunk ?? 0);
       const maxC = Number((file as any)?.__steamDashMaxChunk ?? minC);
-      const count = Math.min(4, Math.max(1, frames || 4));
+      const count = Math.min(12, Math.max(1, frames || 4));
       const targets: number[] = [];
       if (maxC <= minC || count === 1) {
         targets.push(minC);
@@ -3101,7 +3137,12 @@ const doGenerateFilmstrip = async (
         if (dUrl && dUrl.length > 20) urls.push(dUrl);
       }
       if (urls.length === 0) return '';
-      if (urls.length === 1) return urls[0];
+      if (urls.length === 1) {
+        const meta: FilmstripMeta = { frames: 1, frameWidth: 320, frameHeight: 180, frameAspect: 16 / 9 };
+        filmstripMetaCache.set(fileKey, meta);
+        filmstripMetaByUrl.set(urls[0], meta);
+        return urls[0];
+      }
       const loadedImgs = await Promise.all(
         urls.map(
           (u) =>
@@ -3125,7 +3166,11 @@ const doGenerateFilmstrip = async (
       valid.forEach((im, idx) => {
         ctx.drawImage(im, idx * fw, 0, fw, fh);
       });
-      return canvas.toDataURL('image/jpeg', 0.82);
+      const outUrl = canvas.toDataURL('image/jpeg', 0.82);
+      const meta: FilmstripMeta = { frames: valid.length, frameWidth: fw, frameHeight: fh, frameAspect: fw / Math.max(1, fh) };
+      filmstripMetaCache.set(fileKey, meta);
+      filmstripMetaByUrl.set(outUrl, meta);
+      return outUrl;
     } catch {
       return '';
     }

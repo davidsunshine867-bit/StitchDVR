@@ -102,6 +102,53 @@ export function updateCachedMediaDetailsGps(
   }
 }
 
+export function updateCachedMediaDetailsDateTaken(
+  v: VideoFile,
+  timestampMs: number,
+): void {
+  if (!Number.isFinite(timestampMs) || timestampMs <= 0) return;
+  const d = new Date(timestampMs);
+  if (isNaN(d.getTime())) return;
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  const exifTag =
+    `${d.getFullYear()}:${pad2(d.getMonth() + 1)}:${pad2(d.getDate())} ` +
+    `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+
+  const key = getMediaDetailsCacheKey(v);
+  const existing = detailsCache.get(key) || detailsCache.get(v.id);
+  const nameStr = v.name || "media";
+  const extMatch = nameStr.match(/\.([^.]+)$/);
+  const next: MediaFileDetailsInfo = existing
+    ? { ...existing, creationTimeTag: exifTag, createdMs: timestampMs }
+    : {
+        path: v.absolutePath || v.relativePath || nameStr,
+        name: nameStr,
+        extension: extMatch ? extMatch[1].toLowerCase() : "",
+        isPhoto: isPhoto(v.file as any),
+        sizeBytes: v.size || 0,
+        modifiedMs: v.lastModified || timestampMs,
+        createdMs: timestampMs,
+        width: null,
+        height: null,
+        fps: null,
+        codec: null,
+        bitrateKbps: null,
+        durationSec: v.duration || null,
+        creationTimeTag: exifTag,
+        gpsCoordinates: null,
+        cameraModel: null,
+      };
+  detailsCache.set(key, next);
+  detailsCache.set(v.id, next);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(MEDIA_DETAILS_UPDATED_EVENT, {
+        detail: { key, videoId: v.id, details: next },
+      }),
+    );
+  }
+}
+
 export function getEffectiveLocationLabel(
   v: VideoFile,
   details?: MediaFileDetailsInfo | null,

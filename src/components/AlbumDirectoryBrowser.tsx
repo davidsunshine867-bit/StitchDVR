@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { Album, VideoFile } from "../types";
 import {
+  createPlayableMediaUrl,
   filmstripCache,
   formatBytes,
   formatDuration,
@@ -14,7 +15,9 @@ import {
   isPhoto,
   isUiBusy,
   MOUSE_IDLE_EVENT,
+  revokePlayableMediaUrl,
   safeLocalStorage,
+  SCRUB_THUMB_WIDTH_EVENT,
   THUMB_IDLE_CONFIG_EVENT,
   thumbnailCache,
   ThumbnailPrioritization,
@@ -34,6 +37,12 @@ import {
   getEffectiveResolution,
   requestMediaFileDetails,
 } from "../mediaDetailsCache";
+import AspectLockedFilmstrip, {
+  getNeededFilmstripFrameCount,
+} from "./AspectLockedFilmstrip";
+import BatchDateTakenModal from "./BatchDateTakenModal";
+import BatchRifeExportModal from "./BatchRifeExportModal";
+import { rifeExportQueue, useRifeExportQueue } from "../rifeExportQueue";
 import {
   HardDrive,
   Folder,
@@ -43,6 +52,13 @@ import {
   Film,
   Image as ImageIcon,
   Play,
+  Pause,
+  SkipBack,
+  SkipForward,
+  Volume2,
+  VolumeX,
+  Maximize,
+  Minimize,
   LayoutGrid,
   List,
   Search,
@@ -59,6 +75,13 @@ import {
   Calendar,
   Camera,
   Check,
+  CheckSquare,
+  Square,
+  MinusSquare,
+  Eye,
+  Target,
+  Gauge,
+  ListChecks,
 } from "lucide-react";
 
 export interface AlbumDirectoryBrowserProps {
@@ -68,11 +91,26 @@ export interface AlbumDirectoryBrowserProps {
   onSelectMedia: (video: VideoFile, offsetSec?: number) => void;
   onSwitchToPlayback?: () => void;
   variant?: "sidebar" | "player";
+  explorerMode?: boolean;
   includePhotos?: boolean;
   onTogglePhotos?: () => void;
   searchQuery?: string;
   onSearchQueryChange?: (q: string) => void;
   isVisible?: boolean;
+  isActive?: boolean;
+  folderFilterContext?: string | null;
+  onToggleExclude?: (video: VideoFile) => void;
+  onBatchToggleExclude?: (videoIds: string[], exclude: boolean) => void;
+  onUpdateVideo?: (video: VideoFile) => void;
+  onBatchUpdateVideos?: (updatedVids: VideoFile[]) => void;
+  lastViewedVideoId?: string | null;
+  lastPlayedVideoName?: string | null;
+  listFocusSeq?: number;
+  volume?: number;
+  onVolumeChange?: (volume: number) => void;
+  minScrubThumbnailSize?: number;
+  onChangeMinScrubThumbnailSize?: (value: number) => void;
+  authorizedDrives?: string[];
 }
 
 interface FolderTreeNode {
@@ -241,6 +279,38 @@ function formatDateTakenDisplay(ms: number): string {
   })}`;
 }
 
+function formatPlayerTime(seconds?: number): string {
+  if (!seconds || !isFinite(seconds) || seconds < 0) return "0:00";
+  const total = Math.floor(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) {
+    return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+const parseOffsetToHours = (input: string): number | null => {
+  if (!input) return null;
+  const s = input.trim();
+  const m = s.match(/^([+-]?\d+(?:\.\d+)?)\s*(h|hr|hours?|m|min|minutes?|d|days?)?$/i);
+  if (!m) return null;
+  const val = parseFloat(m[1]);
+  if (isNaN(val)) return null;
+  const unit = (m[2] || "h").toLowerCase();
+  if (unit.startsWith("m")) return val / 60;
+  if (unit.startsWith("d")) return val * 24;
+  return val;
+};
+
+const formatOffsetDisplay = (hours?: number): string => {
+  if (hours === undefined || hours === null || isNaN(hours) || hours === 0) return "0h";
+  const sign = hours > 0 ? "+" : "";
+  const rounded = Math.round(hours * 100) / 100;
+  return `${sign}${rounded}h`;
+};
+
 function useLazyMediaDetails(
   video: VideoFile,
   elementRef: React.RefObject<HTMLElement | null>,
@@ -397,14 +467,28 @@ MediaThumbnail.displayName = "MediaThumbnail";
 interface AlbumFilmstripBarProps {
   video: VideoFile;
   stripHeight: number;
+  preferredTileWidth?: number;
   isSelected: boolean;
+  isActivePreview?: boolean;
+  previewCurrentTime?: number;
+  previewDuration?: number;
   onSeekClick: (video: VideoFile, frac: number) => void;
 }
 
 const AlbumFilmstripBar: React.FC<AlbumFilmstripBarProps> = React.memo(
-  ({ video, stripHeight, isSelected, onSeekClick }) => {
+  ({
+    video,
+    stripHeight,
+    preferredTileWidth,
+    isSelected,
+    isActivePreview = false,
+    previewCurrentTime = 0,
+    previewDuration = 0,
+    onSeekClick,
+  }) => {
     const isPic = isPhoto(video.file as any) || isPhoto(video.name);
     const containerRef = useRef<HTMLDivElement>(null);
+    const [barWidth, setBarWidth] = useState<number>(640);
     const [stripUrl, setStripUrl] = useState<string>(() =>
       video.isYouTube && video.youtubeThumbnailUrl
         ? video.youtubeThumbnailUrl
@@ -415,6 +499,22 @@ const AlbumFilmstripBar: React.FC<AlbumFilmstripBarProps> = React.memo(
     const [hoverFrac, setHoverFrac] = useState<number | null>(null);
     const [isInView, setIsInView] = useState(false);
     const [playbackPausedTick, setPlaybackPausedTick] = useState(0);
+
+    useEffect(() => {
+      const el = containerRef.current;
+      if (!el) return;
+      const updateW = () => {
+        if (el.clientWidth > 0) setBarWidth(el.clientWidth);
+      };
+      updateW();
+      if (typeof ResizeObserver !== "undefined") {
+        const ro = new ResizeObserver(updateW);
+        ro.observe(el);
+        return () => ro.disconnect();
+      }
+      window.addEventListener("resize", updateW);
+      return () => window.removeEventListener("resize", updateW);
+    }, []);
 
     useEffect(() => {
       const syncFromCache = () => {
@@ -529,9 +629,14 @@ const AlbumFilmstripBar: React.FC<AlbumFilmstripBarProps> = React.memo(
             } else {
               const isCurrentActive =
                 ThumbnailPrioritization.activeVideo?.id === video.id;
+              const neededFrames = getNeededFilmstripFrameCount(
+                barWidth,
+                stripHeight,
+                preferredTileWidth,
+              );
               const url = await generateFilmstrip(
                 video.file,
-                8,
+                neededFrames,
                 video.startTime || 0,
                 undefined,
                 undefined,
@@ -586,9 +691,18 @@ const AlbumFilmstripBar: React.FC<AlbumFilmstripBarProps> = React.memo(
       isPic,
       stripUrl,
       playbackPausedTick,
+      barWidth,
+      stripHeight,
+      preferredTileWidth,
     ]);
 
     const totalDur = video.duration || 0;
+    const playheadDur = previewDuration > 0 ? previewDuration : totalDur;
+    const playheadPct =
+      isActivePreview && playheadDur > 0
+        ? Math.max(0, Math.min(100, (previewCurrentTime / playheadDur) * 100))
+        : null;
+
     const computeFrac = (clientX: number) => {
       const rect = containerRef.current?.getBoundingClientRect();
       if (!rect || rect.width <= 0) return 0;
@@ -598,35 +712,35 @@ const AlbumFilmstripBar: React.FC<AlbumFilmstripBarProps> = React.memo(
     return (
       <div
         ref={containerRef}
-        data-thumb-zoom-target="true"
+        data-no-drag="true"
         style={{ height: `${stripHeight}px` }}
         onClick={(e) => {
           e.stopPropagation();
           onSeekClick(video, computeFrac(e.clientX));
         }}
+        onDoubleClick={(e) => e.stopPropagation()}
         onMouseMove={(e) => setHoverFrac(computeFrac(e.clientX))}
         onMouseLeave={() => setHoverFrac(null)}
         className={`relative w-full rounded-lg overflow-hidden border cursor-pointer select-none transition-colors group/strip ${
-          isSelected
-            ? "border-amber-400/90 ring-1 ring-amber-400/40 bg-zinc-900"
-            : "border-zinc-800 hover:border-blue-500/80 bg-zinc-900/90"
+          isActivePreview
+            ? "border-blue-500 ring-1 ring-blue-500/50 bg-zinc-900 shadow-[0_0_12px_rgba(59,130,246,0.25)]"
+            : isSelected
+              ? "border-amber-400/90 ring-1 ring-amber-400/40 bg-zinc-900"
+              : "border-zinc-800 hover:border-blue-500/80 bg-zinc-900/90"
         }`}
         title={
           isPic
             ? `Click to view ${video.name}`
-            : `Click anywhere on this filmstrip to load & play "${video.name}" at that exact moment`
+            : `Click anywhere on this filmstrip to load "${video.name}" at that exact moment`
         }
       >
         {stripUrl && stripUrl !== "error" ? (
-          <img
+          <AspectLockedFilmstrip
             src={stripUrl}
+            isSingleFrame={isPic}
+            preferredTileWidth={preferredTileWidth}
             alt={`${video.name} filmstrip`}
-            draggable={false}
-            className={`w-full h-full pointer-events-none select-none ${
-              isPic
-                ? "object-cover opacity-90 group-hover/strip:opacity-100"
-                : "object-fill opacity-90 group-hover/strip:opacity-100"
-            } transition-opacity`}
+            className="opacity-90 group-hover/strip:opacity-100 transition-opacity pointer-events-none"
           />
         ) : stripUrl === "error" ? (
           <div className="w-full h-full flex items-center justify-center gap-2 text-[11px] font-mono text-zinc-400 bg-zinc-900/90">
@@ -640,15 +754,13 @@ const AlbumFilmstripBar: React.FC<AlbumFilmstripBarProps> = React.memo(
           </div>
         )}
 
-        {/* Frame tick dividers */}
-        {!isPic && (
-          <div className="absolute inset-0 pointer-events-none grid grid-cols-8">
-            {Array.from({ length: 8 }).map((_, idx) => (
-              <div
-                key={idx}
-                className={idx > 0 ? "border-l border-black/25" : ""}
-              />
-            ))}
+        {/* Active playback position line */}
+        {playheadPct !== null && (
+          <div
+            className="absolute top-0 bottom-0 w-0.5 bg-blue-400 shadow-[0_0_8px_rgba(96,165,250,0.95)] pointer-events-none z-20"
+            style={{ left: `${playheadPct}%` }}
+          >
+            <div className="w-2 h-2 rounded-full bg-blue-400 -translate-x-[3px] -translate-y-0.5 shadow" />
           </div>
         )}
 
@@ -677,14 +789,31 @@ const AlbumFilmstripBar: React.FC<AlbumFilmstripBarProps> = React.memo(
 );
 AlbumFilmstripBar.displayName = "AlbumFilmstripBar";
 
+interface ExplorerItemActionCtx {
+  showCheckboxes: boolean;
+  explorerMode: boolean;
+  selectedCount: number;
+  selectedVideosForContext: VideoFile[];
+  onToggleIncludeCheckbox?: (v: VideoFile, e: React.MouseEvent) => void;
+  onExplorerClick?: (e: React.MouseEvent, v: VideoFile) => void;
+  onExplorerDoubleClick?: (v: VideoFile) => void;
+  onPreviewVideo?: (v: VideoFile, frac?: number) => void;
+  onBatchChangeDateTaken?: (vids: VideoFile[]) => void;
+  onBatchOffset?: (vids: VideoFile[]) => void;
+  onBatchRife?: (vids: VideoFile[]) => void;
+  onBatchInclude?: (vids: VideoFile[], include: boolean) => void;
+}
+
 const ThumbnailGridCard: React.FC<{
   video: VideoFile;
   albumId?: string;
   variant: "sidebar" | "player";
   isSelected: boolean;
   isCurrentlyPlaying: boolean;
+  isLastViewed?: boolean;
   onSelect: (v: VideoFile) => void;
   openContextMenu: ReturnType<typeof useContextMenu>["openContextMenu"];
+  actionCtx: ExplorerItemActionCtx;
 }> = React.memo(
   ({
     video,
@@ -692,70 +821,230 @@ const ThumbnailGridCard: React.FC<{
     variant,
     isSelected,
     isCurrentlyPlaying,
+    isLastViewed = false,
     onSelect,
     openContextMenu,
+    actionCtx,
   }) => {
-    const cardRef = useRef<HTMLButtonElement | null>(null);
+    const cardRef = useRef<HTMLDivElement | null>(null);
     const details = useLazyMediaDetails(video, cardRef, true);
     const isPic = isPhoto(video.file as any) || isPhoto(video.name);
     const dateTakenMs = getEffectiveDateTakenMs(video, details);
-    const res = getEffectiveResolution(video, details);
-    const gpsText = getEffectiveLocationText(video, details);
+    const isIncluded = !video.excluded;
+
+    const handleCardClick = (e: React.MouseEvent) => {
+      if (actionCtx.explorerMode && actionCtx.onExplorerClick) {
+        actionCtx.onExplorerClick(e, video);
+      } else if ((e.ctrlKey || e.metaKey || e.shiftKey) && actionCtx.onExplorerClick) {
+        actionCtx.onExplorerClick(e, video);
+      } else {
+        onSelect(video);
+      }
+    };
+
+    const handleContextMenu = (e: React.MouseEvent) => {
+      const targetVids =
+        actionCtx.selectedCount > 1 && isSelected
+          ? actionCtx.selectedVideosForContext
+          : [video];
+      const extraActions: any[] = [];
+      if (actionCtx.onBatchInclude) {
+        if (targetVids.length > 1) {
+          extraActions.push(
+            {
+              id: "folder-batch-include",
+              label: `Include Selected (${targetVids.length})`,
+              icon: "check",
+              accent: "emerald",
+              onClick: () => actionCtx.onBatchInclude?.(targetVids, true),
+            },
+            {
+              id: "folder-batch-exclude",
+              label: `Exclude Selected (${targetVids.length})`,
+              icon: "square",
+              accent: "red",
+              onClick: () => actionCtx.onBatchInclude?.(targetVids, false),
+            },
+          );
+        } else {
+          extraActions.push({
+            id: "folder-toggle-exclude",
+            label: video.excluded ? "Include in Album" : "Exclude from Album",
+            icon: video.excluded ? "check" : "square",
+            accent: video.excluded ? "emerald" : "red",
+            onClick: () => actionCtx.onBatchInclude?.([video], Boolean(video.excluded)),
+          });
+        }
+      }
+      if (actionCtx.onBatchChangeDateTaken) {
+        extraActions.push({
+          id: "folder-batch-date-taken",
+          label:
+            targetVids.length > 1
+              ? `Change Date Taken (${targetVids.length} selected)…`
+              : "Change Date Taken…",
+          icon: "clock",
+          accent: "blue",
+          dividerBefore: true,
+          onClick: () => actionCtx.onBatchChangeDateTaken?.(targetVids),
+        });
+      }
+      if (actionCtx.onBatchOffset) {
+        extraActions.push({
+          id: "folder-batch-offset",
+          label:
+            targetVids.length > 1
+              ? `Adjust Time Offset (${targetVids.length} selected)…`
+              : "Adjust Time Offset…",
+          icon: "clock",
+          accent: "amber",
+          onClick: () => actionCtx.onBatchOffset?.(targetVids),
+        });
+      }
+      if (actionCtx.onBatchRife && targetVids.some((tv) => !isPhoto(tv.file as any))) {
+        extraActions.push({
+          id: "folder-batch-rife",
+          label: `Export Selected (${targetVids.length}) with RIFE…`,
+          icon: "rife",
+          accent: "blue",
+          onClick: () => actionCtx.onBatchRife?.(targetVids),
+        });
+      }
+
+      openContextMenu(e, {
+        type: "file",
+        path: normalizeContextPathForDisplay(getMediaFullNormalizedPath(video)),
+        name: video.name,
+        mediaType: isPic ? "photo" : "video",
+        video,
+        albumId,
+        selectedCount: targetVids.length,
+        selectedVideos: targetVids,
+        sourceView: `album-browser-thumbnails-${variant}`,
+        onPlayPrimary: () => onSelect(video),
+        extraActions: extraActions.length > 0 ? extraActions : undefined,
+      });
+    };
 
     return (
-      <button
+      <div
         ref={cardRef}
-        type="button"
+        role="button"
+        tabIndex={0}
         data-browser-video-id={video.id}
-        onClick={() => onSelect(video)}
-        onContextMenu={(e) =>
-          openContextMenu(e, {
-            type: "file",
-            path: normalizeContextPathForDisplay(getMediaFullNormalizedPath(video)),
-            name: video.name,
-            mediaType: isPic ? "photo" : "video",
-            video,
-            albumId,
-            sourceView: `album-browser-thumbnails-${variant}`,
-            onPlayPrimary: () => onSelect(video),
-          })
-        }
-        className={`group text-left flex flex-col h-full rounded-lg overflow-hidden border transition-colors cursor-pointer ${
+        data-explorer-item-id={video.id}
+        onClick={handleCardClick}
+        onDoubleClick={() => actionCtx.onExplorerDoubleClick?.(video)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            onSelect(video);
+          }
+        }}
+        onContextMenu={handleContextMenu}
+        className={`group text-left flex flex-col h-full rounded-lg overflow-hidden border transition-colors cursor-pointer relative ${
           isSelected
-            ? "border-amber-400 ring-2 ring-amber-400/50 bg-amber-950/20"
-            : isCurrentlyPlaying
-              ? "border-blue-500 ring-1 ring-blue-500/40 bg-zinc-900/90"
-              : "border-zinc-800 hover:border-zinc-600 bg-zinc-900/70"
+            ? "border-blue-500 ring-2 ring-blue-500/60 bg-blue-950/35"
+            : isLastViewed
+              ? "border-sky-400/70 ring-1 ring-sky-400/40 bg-sky-950/20"
+              : isCurrentlyPlaying
+                ? "border-blue-500 ring-1 ring-blue-500/40 bg-zinc-900/90"
+                : !isIncluded
+                  ? "opacity-60 hover:opacity-95 border-zinc-800/80 bg-zinc-950/70"
+                  : "border-zinc-800 hover:border-zinc-600 bg-zinc-900/70"
         }`}
-        title={`Click to play "${video.name}"\n${getMediaFullNormalizedPath(video)}\nRight-click for file actions · Scroll wheel over thumbnail to resize`}
+        title={
+          actionCtx.explorerMode
+            ? `Click to select (Ctrl/Shift for multi-select) · Double-click to play "${video.name}"\n${getMediaFullNormalizedPath(video)}`
+            : `Click to play "${video.name}"\n${getMediaFullNormalizedPath(video)}\nRight-click for file actions · Scroll wheel over thumbnail to resize`
+        }
       >
         <div className="relative aspect-video w-full overflow-hidden border-b border-zinc-800/70 shrink-0">
           <MediaThumbnail video={video} className="w-full h-full" />
-          <div className="absolute inset-0 bg-black/0 group-hover:bg-black/25 transition-colors flex items-center justify-center pointer-events-none">
-            <span className="w-8 h-8 rounded-full bg-blue-600/90 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shadow">
-              <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-            </span>
-          </div>
-          {isSelected && (
-            <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-amber-500 text-black text-[9px] font-mono font-bold uppercase tracking-wide flex items-center gap-1 shadow pointer-events-none">
+
+          {actionCtx.showCheckboxes && (
+            <button
+              type="button"
+              data-no-drag="true"
+              onClick={(e) => actionCtx.onToggleIncludeCheckbox?.(video, e)}
+              className="absolute top-1.5 left-1.5 z-20 p-1 rounded bg-black/75 hover:bg-black border border-white/15 cursor-pointer shadow"
+              title={
+                isIncluded
+                  ? "Included in Album (Click to exclude; toggles all selected items if multi-selected)"
+                  : "Excluded from Album (Click to include)"
+              }
+            >
+              {isIncluded ? (
+                <CheckSquare className="w-4 h-4 text-emerald-400" />
+              ) : (
+                <Square className="w-4 h-4 text-zinc-400" />
+              )}
+            </button>
+          )}
+
+          {!actionCtx.explorerMode && isSelected && (
+            <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-amber-500 text-black text-[9px] font-mono font-bold uppercase tracking-wide flex items-center gap-1 shadow pointer-events-none">
               <Check className="w-2.5 h-2.5" />
-              <span>{isCurrentlyPlaying ? "Playing / Selected" : "Selected"}</span>
+              <span>{isCurrentlyPlaying ? "Playing" : "Selected"}</span>
             </span>
           )}
+
+          {!isIncluded && (
+            <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-red-950/90 border border-red-700/70 text-red-200 text-[9px] font-mono font-bold uppercase pointer-events-none">
+              Excluded
+            </span>
+          )}
+
+          <div className="absolute inset-0 bg-black/0 group-hover:bg-black/25 transition-colors flex items-center justify-center gap-1.5 pointer-events-none">
+            {actionCtx.onPreviewVideo && (
+              <button
+                type="button"
+                data-no-drag="true"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  actionCtx.onPreviewVideo?.(video, 0);
+                }}
+                className="pointer-events-auto w-7 h-7 rounded-full bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-600 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shadow cursor-pointer"
+                title="Preview in side panel"
+              >
+                <Eye className="w-3.5 h-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              data-no-drag="true"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelect(video);
+              }}
+              className="pointer-events-auto w-8 h-8 rounded-full bg-blue-600/90 hover:bg-blue-500 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shadow cursor-pointer"
+              title="Play in Player"
+            >
+              <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+            </button>
+          </div>
+
           <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-mono text-zinc-200 tabular-nums pointer-events-none">
             {isPic ? "PHOTO" : formatDuration(video.duration || 0)}
           </span>
         </div>
         <div className="px-2.5 py-2 min-w-0 flex-1 flex flex-col justify-between gap-1.5">
-          <div className="text-xs font-medium text-zinc-100 group-hover:text-white whitespace-normal break-words [overflow-wrap:anywhere] leading-snug">
-            {video.name}
+          <div className="flex items-start justify-between gap-1">
+            <div className="text-xs font-medium text-zinc-100 group-hover:text-white whitespace-normal break-words [overflow-wrap:anywhere] leading-snug">
+              {video.name}
+            </div>
+            {isLastViewed && (
+              <span className="shrink-0 text-[9px] bg-blue-950 text-blue-300 border border-blue-500/50 px-1 py-0.2 rounded font-mono font-bold">
+                LAST
+              </span>
+            )}
           </div>
           <div className="text-[10px] font-mono text-zinc-400 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 tabular-nums pt-0.5 border-t border-zinc-800/50">
             <span>{formatDateTakenDisplay(dateTakenMs)}</span>
             <span className="text-zinc-300">{formatBytes(video.size || 0)}</span>
           </div>
         </div>
-      </button>
+      </div>
     );
   },
 );
@@ -768,9 +1057,11 @@ const DetailedMediaRow: React.FC<{
   thumbWidth: number;
   isSelected: boolean;
   isCurrentlyPlaying: boolean;
+  isLastViewed?: boolean;
   isSidebar: boolean;
   onSelect: (v: VideoFile) => void;
   openContextMenu: ReturnType<typeof useContextMenu>["openContextMenu"];
+  actionCtx: ExplorerItemActionCtx;
 }> = React.memo(
   ({
     video,
@@ -779,9 +1070,11 @@ const DetailedMediaRow: React.FC<{
     thumbWidth,
     isSelected,
     isCurrentlyPlaying,
+    isLastViewed = false,
     isSidebar,
     onSelect,
     openContextMenu,
+    actionCtx,
   }) => {
     const rowRef = useRef<HTMLDivElement | null>(null);
     const details = useLazyMediaDetails(video, rowRef, true);
@@ -794,9 +1087,89 @@ const DetailedMediaRow: React.FC<{
     const gpsText = getEffectiveLocationText(video, details);
     const camera = getEffectiveCameraModel(video, details);
     const folderPath = formatWindowsPath(getMediaFolderPath(video));
-    const thumbH = Math.max(30, Math.round(thumbWidth * 0.62));
+    // Maintain natural 16:9 aspect ratio on preview thumbnails (never stretch!)
+    const thumbH = Math.max(28, Math.round(thumbWidth * (9 / 16)));
+    const isIncluded = !video.excluded;
 
-    const handleContext = (e: React.MouseEvent) =>
+    const handleRowClick = (e: React.MouseEvent) => {
+      if (actionCtx.explorerMode && actionCtx.onExplorerClick) {
+        actionCtx.onExplorerClick(e, video);
+      } else if ((e.ctrlKey || e.metaKey || e.shiftKey) && actionCtx.onExplorerClick) {
+        actionCtx.onExplorerClick(e, video);
+      } else {
+        onSelect(video);
+      }
+    };
+
+    const handleContext = (e: React.MouseEvent) => {
+      const targetVids =
+        actionCtx.selectedCount > 1 && isSelected
+          ? actionCtx.selectedVideosForContext
+          : [video];
+      const extraActions: any[] = [];
+      if (actionCtx.onBatchInclude) {
+        if (targetVids.length > 1) {
+          extraActions.push(
+            {
+              id: "folder-batch-include",
+              label: `Include Selected (${targetVids.length})`,
+              icon: "check",
+              accent: "emerald",
+              onClick: () => actionCtx.onBatchInclude?.(targetVids, true),
+            },
+            {
+              id: "folder-batch-exclude",
+              label: `Exclude Selected (${targetVids.length})`,
+              icon: "square",
+              accent: "red",
+              onClick: () => actionCtx.onBatchInclude?.(targetVids, false),
+            },
+          );
+        } else {
+          extraActions.push({
+            id: "folder-toggle-exclude",
+            label: video.excluded ? "Include in Album" : "Exclude from Album",
+            icon: video.excluded ? "check" : "square",
+            accent: video.excluded ? "emerald" : "red",
+            onClick: () => actionCtx.onBatchInclude?.([video], Boolean(video.excluded)),
+          });
+        }
+      }
+      if (actionCtx.onBatchChangeDateTaken) {
+        extraActions.push({
+          id: "folder-batch-date-taken",
+          label:
+            targetVids.length > 1
+              ? `Change Date Taken (${targetVids.length} selected)…`
+              : "Change Date Taken…",
+          icon: "clock",
+          accent: "blue",
+          dividerBefore: true,
+          onClick: () => actionCtx.onBatchChangeDateTaken?.(targetVids),
+        });
+      }
+      if (actionCtx.onBatchOffset) {
+        extraActions.push({
+          id: "folder-batch-offset",
+          label:
+            targetVids.length > 1
+              ? `Adjust Time Offset (${targetVids.length} selected)…`
+              : "Adjust Time Offset…",
+          icon: "clock",
+          accent: "amber",
+          onClick: () => actionCtx.onBatchOffset?.(targetVids),
+        });
+      }
+      if (actionCtx.onBatchRife && targetVids.some((tv) => !isPhoto(tv.file as any))) {
+        extraActions.push({
+          id: "folder-batch-rife",
+          label: `Export Selected (${targetVids.length}) with RIFE…`,
+          icon: "rife",
+          accent: "blue",
+          onClick: () => actionCtx.onBatchRife?.(targetVids),
+        });
+      }
+
       openContextMenu(e, {
         type: "file",
         path: normalizeContextPathForDisplay(getMediaFullNormalizedPath(video)),
@@ -804,9 +1177,13 @@ const DetailedMediaRow: React.FC<{
         mediaType: isPic ? "photo" : "video",
         video,
         albumId,
+        selectedCount: targetVids.length,
+        selectedVideos: targetVids,
         sourceView: `album-browser-detailed-${variant}`,
         onPlayPrimary: () => onSelect(video),
+        extraActions: extraActions.length > 0 ? extraActions : undefined,
       });
+    };
 
     if (isSidebar) {
       return (
@@ -815,7 +1192,9 @@ const DetailedMediaRow: React.FC<{
           role="button"
           tabIndex={0}
           data-browser-video-id={video.id}
-          onClick={() => onSelect(video)}
+          data-explorer-item-id={video.id}
+          onClick={handleRowClick}
+          onDoubleClick={() => actionCtx.onExplorerDoubleClick?.(video)}
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
@@ -825,13 +1204,30 @@ const DetailedMediaRow: React.FC<{
           onContextMenu={handleContext}
           className={`group w-full text-left flex items-start gap-2.5 px-2.5 py-2 rounded-lg border transition-colors cursor-pointer ${
             isSelected
-              ? "bg-amber-950/30 border-amber-400 ring-1 ring-amber-400/50 text-white"
+              ? "bg-blue-950/50 border-blue-500 ring-1 ring-blue-500/50 text-white"
               : isCurrentlyPlaying
                 ? "bg-blue-950/40 border-blue-500/80 text-white"
-                : "bg-zinc-900/55 hover:bg-zinc-800/80 border-zinc-800/80 hover:border-zinc-700"
+                : !isIncluded
+                  ? "opacity-60 hover:opacity-95 bg-zinc-950/50 border-zinc-800/60"
+                  : "bg-zinc-900/55 hover:bg-zinc-800/80 border-zinc-800/80 hover:border-zinc-700"
           }`}
           title={`Click to play "${video.name}"\n${getMediaFullNormalizedPath(video)}`}
         >
+          {actionCtx.showCheckboxes && (
+            <button
+              type="button"
+              data-no-drag="true"
+              onClick={(e) => actionCtx.onToggleIncludeCheckbox?.(video, e)}
+              className="p-0.5 mt-1 shrink-0 cursor-pointer"
+              title={isIncluded ? "Included (click to exclude)" : "Excluded (click to include)"}
+            >
+              {isIncluded ? (
+                <CheckSquare className="w-4 h-4 text-emerald-400" />
+              ) : (
+                <Square className="w-4 h-4 text-zinc-500" />
+              )}
+            </button>
+          )}
           <div
             style={{ width: `${thumbWidth}px`, height: `${thumbH}px` }}
             className="shrink-0 rounded overflow-hidden border border-zinc-800 mt-0.5"
@@ -898,23 +1294,62 @@ const DetailedMediaRow: React.FC<{
         role="button"
         tabIndex={0}
         data-browser-video-id={video.id}
-        onClick={() => onSelect(video)}
+        data-explorer-item-id={video.id}
+        onClick={handleRowClick}
+        onDoubleClick={() => actionCtx.onExplorerDoubleClick?.(video)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
+          if (e.key === "Enter") {
             e.preventDefault();
             onSelect(video);
           }
         }}
         onContextMenu={handleContext}
-        className={`group grid grid-cols-[auto_minmax(220px,2.2fr)_145px_105px_72px_125px_85px_88px_160px_130px] items-start gap-2.5 px-3 py-2 border-b border-zinc-800/70 text-left text-xs transition-colors cursor-pointer ${
+        className={`group grid ${
+          actionCtx.showCheckboxes
+            ? "grid-cols-[36px_auto_minmax(220px,2.2fr)_145px_105px_72px_125px_85px_88px_160px_130px]"
+            : "grid-cols-[auto_minmax(220px,2.2fr)_145px_105px_72px_125px_85px_88px_160px_130px]"
+        } items-start gap-2.5 px-3 py-2 border-b border-zinc-800/70 text-left text-xs transition-colors cursor-pointer ${
           isSelected
-            ? "bg-amber-950/30 border-l-4 border-l-amber-400 text-white"
-            : isCurrentlyPlaying
-              ? "bg-blue-950/35 border-l-4 border-l-blue-500 text-white"
-              : "hover:bg-zinc-900/90 text-zinc-200 border-l-4 border-l-transparent"
+            ? "bg-blue-950/60 border-l-4 border-l-blue-500 text-white"
+            : isLastViewed
+              ? "bg-sky-950/35 border-l-4 border-l-sky-400 text-white"
+              : isCurrentlyPlaying
+                ? "bg-blue-950/35 border-l-4 border-l-blue-500 text-white"
+                : !isIncluded
+                  ? "opacity-60 hover:opacity-95 bg-zinc-950/50 text-zinc-400 border-l-4 border-l-transparent"
+                  : "hover:bg-zinc-900/90 text-zinc-200 border-l-4 border-l-transparent"
         }`}
-        title={`Click to play "${video.name}"\n${getMediaFullNormalizedPath(video)}\nRight-click for file actions`}
+        title={
+          actionCtx.explorerMode
+            ? `Click to select (Ctrl / Shift / Ctrl+Shift) · Double-click to play "${video.name}"\n${getMediaFullNormalizedPath(video)}`
+            : `Click to play "${video.name}"\n${getMediaFullNormalizedPath(video)}\nRight-click for file actions`
+        }
       >
+        {actionCtx.showCheckboxes && (
+          <div
+            className="flex items-center justify-center pt-1"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              data-no-drag="true"
+              onClick={(e) => actionCtx.onToggleIncludeCheckbox?.(video, e)}
+              className="p-0.5 rounded cursor-pointer transition-colors"
+              title={
+                isIncluded
+                  ? "Included in Album (Click to exclude; toggles all selected items if multi-selected)"
+                  : "Excluded from Album (Click to include)"
+              }
+            >
+              {isIncluded ? (
+                <CheckSquare className="w-4 h-4 text-emerald-400" />
+              ) : (
+                <Square className="w-4 h-4 text-zinc-600 hover:text-zinc-300" />
+              )}
+            </button>
+          </div>
+        )}
+
         <div
           style={{ width: `${thumbWidth}px`, height: `${thumbH}px` }}
           className="shrink-0 rounded overflow-hidden border border-zinc-800"
@@ -927,11 +1362,45 @@ const DetailedMediaRow: React.FC<{
             <span className="font-medium text-zinc-100 group-hover:text-white whitespace-normal break-words [overflow-wrap:anywhere] leading-snug">
               {video.name}
             </span>
-            {isSelected && (
-              <span className="shrink-0 px-1.5 py-0.5 rounded bg-amber-500 text-black text-[9px] font-mono font-bold uppercase">
-                {isCurrentlyPlaying ? "Playing" : "Selected"}
+            {isLastViewed && (
+              <span className="shrink-0 px-1.5 py-0.5 rounded bg-blue-950 border border-blue-500/60 text-blue-300 text-[9px] font-mono font-bold uppercase flex items-center gap-1">
+                <Target className="w-2.5 h-2.5" />
+                <span>LAST VIEWED</span>
               </span>
             )}
+            {!isIncluded && (
+              <span className="shrink-0 px-1.5 py-0.5 rounded bg-red-950/75 border border-red-800/60 text-red-300 text-[9px] font-mono font-bold uppercase">
+                Excluded
+              </span>
+            )}
+            <div className="ml-auto opacity-0 group-hover:opacity-100 flex items-center gap-1 transition-opacity shrink-0">
+              {actionCtx.onPreviewVideo && (
+                <button
+                  type="button"
+                  data-no-drag="true"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    actionCtx.onPreviewVideo?.(video, 0);
+                  }}
+                  className="p-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 cursor-pointer"
+                  title="Preview in side player"
+                >
+                  <Eye className="w-2.5 h-2.5" />
+                </button>
+              )}
+              <button
+                type="button"
+                data-no-drag="true"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelect(video);
+                }}
+                className="p-1 rounded bg-blue-600 hover:bg-blue-500 text-white cursor-pointer"
+                title="Play in Main Player"
+              >
+                <Play className="w-2.5 h-2.5 fill-current" />
+              </button>
+            </div>
           </div>
           {folderPath && (
             <div className="text-[10px] font-mono text-zinc-500 whitespace-normal break-words [overflow-wrap:anywhere] leading-tight">
@@ -994,20 +1463,32 @@ const FilmstripMediaRow: React.FC<{
   albumId?: string;
   variant: "sidebar" | "player";
   stripHeight: number;
+  preferredTileWidth?: number;
   isSelected: boolean;
   isCurrentlyPlaying: boolean;
+  isLastViewed?: boolean;
+  isActivePreview?: boolean;
+  previewCurrentTime?: number;
+  previewDuration?: number;
   onSelect: (v: VideoFile, offsetSec?: number) => void;
   openContextMenu: ReturnType<typeof useContextMenu>["openContextMenu"];
+  actionCtx: ExplorerItemActionCtx;
 }> = React.memo(
   ({
     video,
     albumId,
     variant,
     stripHeight,
+    preferredTileWidth,
     isSelected,
     isCurrentlyPlaying,
+    isLastViewed = false,
+    isActivePreview = false,
+    previewCurrentTime = 0,
+    previewDuration = 0,
     onSelect,
     openContextMenu,
+    actionCtx,
   }) => {
     const rowRef = useRef<HTMLDivElement | null>(null);
     const details = useLazyMediaDetails(video, rowRef, true);
@@ -1017,43 +1498,174 @@ const FilmstripMediaRow: React.FC<{
     const fps = getEffectiveFps(video, details);
     const gpsText = getEffectiveLocationText(video, details);
     const folderPath = formatWindowsPath(getMediaFolderPath(video));
+    const isIncluded = !video.excluded;
+
+    const handleCardClick = (e: React.MouseEvent) => {
+      if (actionCtx.explorerMode && actionCtx.onExplorerClick) {
+        actionCtx.onExplorerClick(e, video);
+      } else if ((e.ctrlKey || e.metaKey || e.shiftKey) && actionCtx.onExplorerClick) {
+        actionCtx.onExplorerClick(e, video);
+      }
+    };
+
+    const handleContextMenu = (e: React.MouseEvent) => {
+      const targetVids =
+        actionCtx.selectedCount > 1 && isSelected
+          ? actionCtx.selectedVideosForContext
+          : [video];
+      const extraActions: any[] = [];
+      if (actionCtx.onBatchInclude) {
+        if (targetVids.length > 1) {
+          extraActions.push(
+            {
+              id: "folder-batch-include",
+              label: `Include Selected (${targetVids.length})`,
+              icon: "check",
+              accent: "emerald",
+              onClick: () => actionCtx.onBatchInclude?.(targetVids, true),
+            },
+            {
+              id: "folder-batch-exclude",
+              label: `Exclude Selected (${targetVids.length})`,
+              icon: "square",
+              accent: "red",
+              onClick: () => actionCtx.onBatchInclude?.(targetVids, false),
+            },
+          );
+        } else {
+          extraActions.push({
+            id: "folder-toggle-exclude",
+            label: video.excluded ? "Include in Album" : "Exclude from Album",
+            icon: video.excluded ? "check" : "square",
+            accent: video.excluded ? "emerald" : "red",
+            onClick: () => actionCtx.onBatchInclude?.([video], Boolean(video.excluded)),
+          });
+        }
+      }
+      if (actionCtx.onBatchChangeDateTaken) {
+        extraActions.push({
+          id: "folder-batch-date-taken",
+          label:
+            targetVids.length > 1
+              ? `Change Date Taken (${targetVids.length} selected)…`
+              : "Change Date Taken…",
+          icon: "clock",
+          accent: "blue",
+          dividerBefore: true,
+          onClick: () => actionCtx.onBatchChangeDateTaken?.(targetVids),
+        });
+      }
+      if (actionCtx.onBatchOffset) {
+        extraActions.push({
+          id: "folder-batch-offset",
+          label:
+            targetVids.length > 1
+              ? `Adjust Time Offset (${targetVids.length} selected)…`
+              : "Adjust Time Offset…",
+          icon: "clock",
+          accent: "amber",
+          onClick: () => actionCtx.onBatchOffset?.(targetVids),
+        });
+      }
+      if (actionCtx.onBatchRife && targetVids.some((tv) => !isPhoto(tv.file as any))) {
+        extraActions.push({
+          id: "folder-batch-rife",
+          label: `Export Selected (${targetVids.length}) with RIFE…`,
+          icon: "rife",
+          accent: "blue",
+          onClick: () => actionCtx.onBatchRife?.(targetVids),
+        });
+      }
+
+      openContextMenu(e, {
+        type: "file",
+        path: normalizeContextPathForDisplay(getMediaFullNormalizedPath(video)),
+        name: video.name,
+        mediaType: isPic ? "photo" : "video",
+        video,
+        albumId,
+        selectedCount: targetVids.length,
+        selectedVideos: targetVids,
+        sourceView: `album-browser-filmstrip-${variant}`,
+        onPlayPrimary: () => onSelect(video, 0),
+        extraActions: extraActions.length > 0 ? extraActions : undefined,
+      });
+    };
 
     return (
       <div
         ref={rowRef}
         data-browser-video-id={video.id}
-        onContextMenu={(e) =>
-          openContextMenu(e, {
-            type: "file",
-            path: normalizeContextPathForDisplay(getMediaFullNormalizedPath(video)),
-            name: video.name,
-            mediaType: isPic ? "photo" : "video",
-            video,
-            albumId,
-            sourceView: `album-browser-filmstrip-${variant}`,
-            onPlayPrimary: () => onSelect(video, 0),
-          })
-        }
-        className={`rounded-xl border p-2.5 space-y-2 transition-colors ${
-          isSelected
-            ? "bg-amber-950/25 border-amber-400 ring-1 ring-amber-400/50"
-            : isCurrentlyPlaying
-              ? "bg-blue-950/30 border-blue-500/80"
-              : "bg-zinc-900/60 border-zinc-800/80 hover:border-zinc-700"
+        data-explorer-item-id={video.id}
+        onClick={handleCardClick}
+        onDoubleClick={() => actionCtx.onExplorerDoubleClick?.(video)}
+        onContextMenu={handleContextMenu}
+        className={`rounded-xl border p-2.5 space-y-2 transition-colors cursor-pointer ${
+          isActivePreview
+            ? "bg-blue-950/45 border-blue-500 ring-1 ring-blue-500/60"
+            : isSelected
+              ? "bg-blue-950/45 border-blue-500 ring-1 ring-blue-500/50"
+              : isLastViewed
+                ? "bg-sky-950/30 border-sky-400/70"
+                : isCurrentlyPlaying
+                  ? "bg-blue-950/30 border-blue-500/80"
+                  : !isIncluded
+                    ? "opacity-60 hover:opacity-95 bg-zinc-950/50 border-zinc-800/70"
+                    : "bg-zinc-900/60 border-zinc-800/80 hover:border-zinc-700"
         }`}
       >
-        {/* Header Metadata Strip (never cuts off long filenames) */}
-        <div className="flex items-start justify-between gap-3">
+        {/* Header Metadata Strip */}
+        <div className="flex items-start justify-between gap-2.5">
+          {actionCtx.showCheckboxes && (
+            <button
+              type="button"
+              data-no-drag="true"
+              onClick={(e) => actionCtx.onToggleIncludeCheckbox?.(video, e)}
+              className="p-0.5 mt-0.5 rounded cursor-pointer shrink-0"
+              title={
+                isIncluded
+                  ? "Included in Album (Click to exclude; toggles all selected items if multi-selected)"
+                  : "Excluded from Album (Click to include)"
+              }
+            >
+              {isIncluded ? (
+                <CheckSquare className="w-4 h-4 text-emerald-400" />
+              ) : (
+                <Square className="w-4 h-4 text-zinc-500 hover:text-zinc-300" />
+              )}
+            </button>
+          )}
+
           <div
-            onClick={() => onSelect(video, 0)}
+            onClick={(e) => {
+              if (!actionCtx.explorerMode) {
+                e.stopPropagation();
+                onSelect(video, 0);
+              }
+            }}
             className="min-w-0 flex-1 cursor-pointer space-y-1"
-            title={`Click to play "${video.name}" from start\n${getMediaFullNormalizedPath(video)}`}
+            title={
+              actionCtx.explorerMode
+                ? `Click to select (Ctrl/Shift for multi-select) · Double-click to play "${video.name}"`
+                : `Click to play "${video.name}" from start\n${getMediaFullNormalizedPath(video)}`
+            }
           >
             <div className="flex items-start gap-2 flex-wrap">
               <span className="text-xs font-semibold text-zinc-100 hover:text-white whitespace-normal break-words [overflow-wrap:anywhere] leading-snug">
                 {video.name}
               </span>
-              {isSelected && (
+              {isLastViewed && (
+                <span className="shrink-0 px-1.5 py-0.5 rounded bg-blue-950 border border-blue-500/60 text-blue-300 text-[9px] font-mono font-bold uppercase flex items-center gap-1">
+                  <Target className="w-2.5 h-2.5" />
+                  <span>LAST VIEWED</span>
+                </span>
+              )}
+              {!isIncluded && (
+                <span className="shrink-0 px-1.5 py-0.5 rounded bg-red-950/75 border border-red-800/60 text-red-300 text-[9px] font-mono font-bold uppercase">
+                  Excluded
+                </span>
+              )}
+              {!actionCtx.explorerMode && isSelected && (
                 <span className="shrink-0 px-1.5 py-0.5 rounded bg-amber-500 text-black text-[9px] font-mono font-bold uppercase flex items-center gap-1">
                   <Check className="w-2.5 h-2.5" />
                   <span>{isCurrentlyPlaying ? "Playing / Selected" : "Selected"}</span>
@@ -1084,26 +1696,55 @@ const FilmstripMediaRow: React.FC<{
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => onSelect(video, 0)}
-            className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600/85 hover:bg-blue-500 text-white text-[11px] font-medium cursor-pointer transition-colors"
-            title="Play from start"
-          >
-            <Play className="w-3 h-3 fill-current" />
-            <span>Play</span>
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            {actionCtx.onPreviewVideo && (
+              <button
+                type="button"
+                data-no-drag="true"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  actionCtx.onPreviewVideo?.(video, 0);
+                }}
+                className="flex items-center gap-1 px-2 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 text-[11px] font-medium cursor-pointer transition-colors"
+                title="Preview in side panel"
+              >
+                <Eye className="w-3 h-3" />
+                {!variant || variant === "player" ? <span className="hidden sm:inline">Preview</span> : null}
+              </button>
+            )}
+            <button
+              type="button"
+              data-no-drag="true"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelect(video, 0);
+              }}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600/85 hover:bg-blue-500 text-white text-[11px] font-medium cursor-pointer transition-colors"
+              title="Play from start"
+            >
+              <Play className="w-3 h-3 fill-current" />
+              <span>Play</span>
+            </button>
+          </div>
         </div>
 
         {/* Interactive Click-to-Seek Filmstrip */}
         <AlbumFilmstripBar
           video={video}
           stripHeight={stripHeight}
+          preferredTileWidth={preferredTileWidth}
           isSelected={isSelected}
+          isActivePreview={isActivePreview}
+          previewCurrentTime={previewCurrentTime}
+          previewDuration={previewDuration}
           onSeekClick={(vid, frac) => {
-            const total = vid.duration || 0;
-            const offsetSec = !isPic && total > 0 ? frac * total : 0;
-            onSelect(vid, offsetSec);
+            if (actionCtx.explorerMode && actionCtx.onPreviewVideo) {
+              actionCtx.onPreviewVideo(vid, frac);
+            } else {
+              const total = vid.duration || 0;
+              const offsetSec = !isPic && total > 0 ? frac * total : 0;
+              onSelect(vid, offsetSec);
+            }
           }}
         />
       </div>
@@ -1119,12 +1760,29 @@ export default function AlbumDirectoryBrowser({
   onSelectMedia,
   onSwitchToPlayback,
   variant = "player",
+  explorerMode = false,
   includePhotos = false,
   onTogglePhotos,
   searchQuery: externalSearchQuery,
   onSearchQueryChange,
   isVisible = true,
+  isActive,
+  folderFilterContext,
+  onToggleExclude,
+  onBatchToggleExclude,
+  onUpdateVideo,
+  onBatchUpdateVideos,
+  lastViewedVideoId,
+  lastPlayedVideoName,
+  listFocusSeq = 0,
+  volume = 1,
+  onVolumeChange,
+  minScrubThumbnailSize = 30,
+  onChangeMinScrubThumbnailSize,
+  authorizedDrives,
 }: AlbumDirectoryBrowserProps) {
+  const effectiveVisible = isActive !== undefined ? isActive : isVisible;
+  const showIncludeControls = explorerMode || Boolean(onToggleExclude || onBatchToggleExclude);
   const isSidebar = variant === "sidebar";
   const { openContextMenu } = useContextMenu();
   const sessionKey = `${album?.id || "__none__"}:${variant}`;
@@ -1154,6 +1812,22 @@ export default function AlbumDirectoryBrowser({
     return !isNaN(saved) && saved >= 32 && saved <= 140 ? saved : fallback;
   });
 
+  const [syncedScrubWidth, setSyncedScrubWidth] = useState<number>(minScrubThumbnailSize || 30);
+  useEffect(() => {
+    setSyncedScrubWidth(minScrubThumbnailSize || 30);
+  }, [minScrubThumbnailSize]);
+
+  useEffect(() => {
+    const onScrubWidthChange = (e: Event) => {
+      const next = Number((e as CustomEvent)?.detail);
+      if (Number.isFinite(next) && next >= 5) {
+        setSyncedScrubWidth(next);
+      }
+    };
+    window.addEventListener(SCRUB_THUMB_WIDTH_EVENT, onScrubWidthChange as EventListener);
+    return () => window.removeEventListener(SCRUB_THUMB_WIDTH_EVENT, onScrubWidthChange as EventListener);
+  }, []);
+
   const [filmstripHeight, setFilmstripHeight] = useState<number>(() => {
     const fallback = isSidebar ? 52 : 76;
     const saved = parseInt(
@@ -1161,8 +1835,27 @@ export default function AlbumDirectoryBrowser({
         String(fallback),
       10,
     );
-    return !isNaN(saved) && saved >= 44 && saved <= 160 ? saved : fallback;
+    return !isNaN(saved) && saved >= 40 && saved <= 180 ? saved : fallback;
   });
+
+  // When Gapless Scrub Bar thumbnail width changes interactively, scale Folder View filmstrip bars proportionally
+  const mountedScrubSyncRef = useRef(false);
+  const lastAppliedScrubWRef = useRef<number>(minScrubThumbnailSize || 30);
+  useEffect(() => {
+    if (!mountedScrubSyncRef.current) {
+      mountedScrubSyncRef.current = true;
+      lastAppliedScrubWRef.current = syncedScrubWidth;
+      return;
+    }
+    if (lastAppliedScrubWRef.current === syncedScrubWidth) return;
+    lastAppliedScrubWRef.current = syncedScrubWidth;
+    if (syncedScrubWidth >= 48) {
+      const derivedH = Math.max(40, Math.min(180, Math.round(syncedScrubWidth / (16 / 9))));
+      setFilmstripHeight(derivedH);
+    }
+  }, [syncedScrubWidth]);
+
+  const effectiveScrubTileWidth = syncedScrubWidth >= 48 ? syncedScrubWidth : undefined;
 
   const [selectedDrive, setSelectedDrive] = useState<string>(
     () => initialSnap?.selectedDrive ?? "ALL",
@@ -1331,17 +2024,17 @@ export default function AlbumDirectoryBrowser({
     });
   }, [album?.id, variant]);
 
-  const wasVisibleRef = useRef<boolean>(isVisible);
+  const wasVisibleRef = useRef<boolean>(effectiveVisible);
   useEffect(() => {
-    if (isVisible && !wasVisibleRef.current) {
+    if (effectiveVisible && !wasVisibleRef.current) {
       restoreScrollPositions();
     }
-    wasVisibleRef.current = isVisible;
-  }, [isVisible, restoreScrollPositions]);
+    wasVisibleRef.current = effectiveVisible;
+  }, [effectiveVisible, restoreScrollPositions]);
 
   // Also restore scroll position on initial mount if remounted
   useEffect(() => {
-    if (isVisible) restoreScrollPositions();
+    if (effectiveVisible) restoreScrollPositions();
   }, []);
 
   useEffect(() => {
@@ -1360,11 +2053,12 @@ export default function AlbumDirectoryBrowser({
     );
   }, [filmstripHeight, variant]);
 
-  // Non-passive mouse-wheel thumbnail / strip resizing
+  // Non-passive mouse-wheel thumbnail resizing (only for Thumbnails / Detailed cards — NEVER changes Filmstrip bar height)
   useEffect(() => {
     const el = mediaContainerRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
+      if (viewMode === "filmstrip") return;
       const target = e.target as HTMLElement | null;
       if (!target || !target.closest('[data-thumb-zoom-target="true"]')) return;
       if (e.deltaY === 0) return;
@@ -1376,9 +2070,6 @@ export default function AlbumDirectoryBrowser({
       } else if (viewMode === "detailed") {
         const delta = e.deltaY < 0 ? 6 : -6;
         setListThumbSize((prev) => Math.max(32, Math.min(140, prev + delta)));
-      } else {
-        const delta = e.deltaY < 0 ? 8 : -8;
-        setFilmstripHeight((prev) => Math.max(44, Math.min(160, prev + delta)));
       }
     };
     el.addEventListener("wheel", onWheel, { passive: false });
@@ -1409,7 +2100,7 @@ export default function AlbumDirectoryBrowser({
     }
 
     for (const v of videos) {
-      if (v.excluded) continue;
+      if (!showIncludeControls && v.excluded) continue;
       const fullPath = getMediaFullNormalizedPath(v);
       let folderPath = getMediaFolderPath(v);
       const matchedRule = rules.find((r) =>
@@ -1560,9 +2251,10 @@ export default function AlbumDirectoryBrowser({
     if (selectedDrive !== "ALL") {
       return [...(driveItemsMap.get(selectedDrive) || [])];
     }
-    return videos.filter((v) => !v.excluded);
+    return showIncludeControls ? [...videos] : videos.filter((v) => !v.excluded);
   }, [
     videos,
+    showIncludeControls,
     selectedDrive,
     selectedFolderKey,
     includeSubfolders,
@@ -1572,7 +2264,7 @@ export default function AlbumDirectoryBrowser({
 
   // If user is sorting/filtering by metadata (location, resolution, fps), gently probe items in scope
   const needsMetadataProbeInScope =
-    isVisible &&
+    effectiveVisible &&
     (sortBy === "location" ||
       sortBy === "resolution" ||
       sortBy === "fps" ||
@@ -1809,6 +2501,529 @@ export default function AlbumDirectoryBrowser({
   const effectiveSelectedVideoId =
     lastSelectedVideoId || activePlayingVideo?.id || null;
 
+  // ========== Windows Explorer Multi-Selection, Batch Tools & Preview Player ==========
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const anchorIdRef = useRef<string | null>(null);
+  const preRangeSelectionRef = useRef<Set<string>>(new Set());
+  const isDraggingBoxRef = useRef(false);
+  const dragBoxRef = useRef<{
+    startX: number;
+    startY: number;
+    initialSelected: Set<string>;
+    isCtrl: boolean;
+  } | null>(null);
+  const [dragBox, setDragBox] = useState<{
+    startX: number;
+    startY: number;
+    currentX: number;
+    currentY: number;
+  } | null>(null);
+
+  // Batch modals state
+  const [batchDateVideos, setBatchDateVideos] = useState<VideoFile[] | null>(null);
+  const [batchOffsetVideos, setBatchOffsetVideos] = useState<VideoFile[] | null>(null);
+  const [batchOffsetInput, setBatchOffsetInput] = useState<string>("+0h");
+  const [batchRifeVideos, setBatchRifeVideos] = useState<VideoFile[] | null>(null);
+  const exportQueueSnapshot = useRifeExportQueue();
+  const [highlightedVideoId, setHighlightedVideoId] = useState<string | null>(null);
+
+  // Right-side preview player pane (for Explorer / Folders mode)
+  const [previewPaneWidth, setPreviewPaneWidth] = useState<number>(() => {
+    const saved = parseInt(safeLocalStorage.getItem("stitch_dvr_list_preview_width") || "420", 10);
+    return !isNaN(saved) && saved >= 260 ? saved : 420;
+  });
+  const [activePreviewId, setActivePreviewId] = useState<string | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const previewVideoRef = useRef<HTMLVideoElement>(null);
+  const previewContainerRef = useRef<HTMLDivElement>(null);
+  const pendingPreviewSeekRef = useRef<{ videoId: string; frac?: number; sec?: number } | null>(null);
+  const [isPreviewPlaying, setIsPreviewPlaying] = useState(false);
+  const [previewCurrentTime, setPreviewCurrentTime] = useState(0);
+  const [previewDuration, setPreviewDuration] = useState(0);
+  const [isPreviewFullscreen, setIsPreviewFullscreen] = useState(false);
+  const lastNonZeroVolumeRef = useRef<number>(volume > 0 ? volume : 1);
+  useEffect(() => {
+    if (volume > 0) lastNonZeroVolumeRef.current = volume;
+  }, [volume]);
+
+  const closePreviewPanel = useCallback(() => {
+    if (previewVideoRef.current) {
+      try { previewVideoRef.current.pause(); } catch {}
+    }
+    if (previewContainerRef.current && document.fullscreenElement === previewContainerRef.current) {
+      document.exitFullscreen?.().catch?.(() => {});
+    }
+    pendingPreviewSeekRef.current = null;
+    setIsPreviewPlaying(false);
+    setPreviewCurrentTime(0);
+    setPreviewDuration(0);
+    setActivePreviewId(null);
+  }, []);
+
+  useEffect(() => {
+    if (!effectiveVisible && explorerMode) {
+      closePreviewPanel();
+    }
+  }, [effectiveVisible, explorerMode, closePreviewPanel]);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      const container = previewContainerRef.current;
+      const fsEl = document.fullscreenElement || (document as any).webkitFullscreenElement;
+      setIsPreviewFullscreen(Boolean(container && fsEl === container));
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    document.addEventListener("webkitfullscreenchange", onFsChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFsChange);
+      document.removeEventListener("webkitfullscreenchange", onFsChange);
+    };
+  }, []);
+
+  const activePreviewVideo = useMemo(
+    () => (activePreviewId ? videos.find((v) => v.id === activePreviewId) || null : null),
+    [videos, activePreviewId],
+  );
+  const activePreviewIndex = useMemo(
+    () => (activePreviewVideo ? visibleMedia.findIndex((v) => v.id === activePreviewVideo.id) : -1),
+    [visibleMedia, activePreviewVideo],
+  );
+
+  useEffect(() => {
+    if (!activePreviewVideo) {
+      setPreviewUrl(null);
+      return;
+    }
+    try {
+      const url = createPlayableMediaUrl(activePreviewVideo.file);
+      if (!url) {
+        setPreviewUrl(null);
+        return;
+      }
+      setPreviewUrl(url);
+      return () => {
+        revokePlayableMediaUrl(url);
+      };
+    } catch {
+      setPreviewUrl(null);
+    }
+  }, [activePreviewVideo?.id, activePreviewVideo?.file]);
+
+  useEffect(() => {
+    const el = previewVideoRef.current;
+    if (!el) return;
+    const clamped = Math.max(0, Math.min(1, volume));
+    if (Math.abs(el.volume - clamped) > 0.005) el.volume = clamped;
+    el.muted = clamped === 0;
+  }, [volume, previewUrl, activePreviewId]);
+
+  const handlePreviewVolumeChange = useCallback(
+    (nextVol: number) => {
+      const clamped = Math.max(0, Math.min(1, nextVol));
+      if (clamped > 0) lastNonZeroVolumeRef.current = clamped;
+      if (previewVideoRef.current) {
+        previewVideoRef.current.volume = clamped;
+        previewVideoRef.current.muted = clamped === 0;
+      }
+      onVolumeChange?.(clamped);
+    },
+    [onVolumeChange],
+  );
+
+  const handleOpenPreview = useCallback(
+    (video: VideoFile, frac: number = 0) => {
+      const clampedFrac = Math.max(0, Math.min(1, frac));
+      ThumbnailPrioritization.tagPriorityRange(videos, video, 2);
+      setLastSelectedVideoId(video.id);
+      if (isPhoto(video.file as any) || isPhoto(video.name)) {
+        pendingPreviewSeekRef.current = null;
+        setPreviewCurrentTime(0);
+        setPreviewDuration(0);
+        setIsPreviewPlaying(false);
+        setActivePreviewId(video.id);
+        return;
+      }
+      if (activePreviewId === video.id && previewVideoRef.current) {
+        const el = previewVideoRef.current;
+        const dur = el.duration && isFinite(el.duration) ? el.duration : video.duration || 0;
+        if (el.readyState >= 1 && dur > 0) {
+          const targetSec = clampedFrac * dur;
+          el.currentTime = targetSec;
+          el.volume = volume;
+          el.muted = volume === 0;
+          setPreviewCurrentTime(targetSec);
+          setPreviewDuration(dur);
+          el.play().catch(() => {});
+          return;
+        }
+      }
+      const estSec = clampedFrac * (video.duration || 0);
+      pendingPreviewSeekRef.current = { videoId: video.id, frac: clampedFrac, sec: estSec };
+      setPreviewCurrentTime(estSec);
+      setPreviewDuration(video.duration || 0);
+      setActivePreviewId(video.id);
+    },
+    [activePreviewId, videos, volume],
+  );
+
+  const handlePreviewStep = useCallback(
+    (dir: -1 | 1) => {
+      if (visibleMedia.length === 0) return;
+      const curIdx = activePreviewIndex >= 0 ? activePreviewIndex : 0;
+      const nextIdx = curIdx + dir;
+      if (nextIdx < 0 || nextIdx >= visibleMedia.length) return;
+      handleOpenPreview(visibleMedia[nextIdx], 0);
+    },
+    [visibleMedia, activePreviewIndex, handleOpenPreview],
+  );
+
+  const handleExplorerItemClick = useCallback(
+    (e: React.MouseEvent, item: VideoFile) => {
+      if (isDraggingBoxRef.current) return;
+      const itemId = item.id;
+      const isCtrl = e.ctrlKey || e.metaKey;
+      const isShift = e.shiftKey;
+
+      if (isShift && anchorIdRef.current) {
+        const orderedIds = visibleMedia.map((v) => v.id);
+        const anchorIdx = orderedIds.indexOf(anchorIdRef.current);
+        const curIdx = orderedIds.indexOf(itemId);
+        if (anchorIdx !== -1 && curIdx !== -1) {
+          const lo = Math.min(anchorIdx, curIdx);
+          const hi = Math.max(anchorIdx, curIdx);
+          const nextSet = isCtrl
+            ? new Set(preRangeSelectionRef.current)
+            : new Set<string>();
+          for (let i = lo; i <= hi; i++) {
+            nextSet.add(orderedIds[i]);
+          }
+          setSelectedIds(nextSet);
+          setLastSelectedVideoId(itemId);
+          return;
+        }
+      }
+
+      if (isCtrl) {
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          if (next.has(itemId)) {
+            next.delete(itemId);
+          } else {
+            next.add(itemId);
+          }
+          preRangeSelectionRef.current = new Set(next);
+          return next;
+        });
+        anchorIdRef.current = itemId;
+        setLastSelectedVideoId(itemId);
+        return;
+      }
+
+      const fresh = new Set([itemId]);
+      preRangeSelectionRef.current = fresh;
+      anchorIdRef.current = itemId;
+      setSelectedIds(fresh);
+      setLastSelectedVideoId(itemId);
+    },
+    [visibleMedia],
+  );
+
+  // Rubberband Marquee Drag-to-Select Handler across Thumbnails, Detailed, & Filmstrip sub-views
+  const handleMediaPointerDown = useCallback(
+    (e: React.PointerEvent) => {
+      if (!showIncludeControls && !explorerMode) return;
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (
+        target.closest("button") ||
+        target.closest("input") ||
+        target.closest("select") ||
+        target.closest("[data-no-drag='true']")
+      ) {
+        return;
+      }
+      if (e.button !== 0) return;
+
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const isCtrl = e.ctrlKey || e.metaKey;
+      const initialSelected = isCtrl ? new Set(selectedIds) : new Set<string>();
+      dragBoxRef.current = { startX, startY, initialSelected, isCtrl };
+      isDraggingBoxRef.current = false;
+
+      const onPointerMove = (ev: PointerEvent) => {
+        if (!dragBoxRef.current) return;
+        const dx = ev.clientX - dragBoxRef.current.startX;
+        const dy = ev.clientY - dragBoxRef.current.startY;
+        if (!isDraggingBoxRef.current && Math.hypot(dx, dy) > 6) {
+          isDraggingBoxRef.current = true;
+        }
+        if (!isDraggingBoxRef.current) return;
+
+        const currentX = ev.clientX;
+        const currentY = ev.clientY;
+        setDragBox({
+          startX: dragBoxRef.current.startX,
+          startY: dragBoxRef.current.startY,
+          currentX,
+          currentY,
+        });
+
+        const boxLeft = Math.min(dragBoxRef.current.startX, currentX);
+        const boxTop = Math.min(dragBoxRef.current.startY, currentY);
+        const boxRight = Math.max(dragBoxRef.current.startX, currentX);
+        const boxBottom = Math.max(dragBoxRef.current.startY, currentY);
+
+        const nextSelected = new Set(dragBoxRef.current.initialSelected);
+        const cards = mediaContainerRef.current?.querySelectorAll("[data-explorer-item-id]");
+        cards?.forEach((card) => {
+          const rect = card.getBoundingClientRect();
+          const intersects =
+            rect.left < boxRight &&
+            rect.right > boxLeft &&
+            rect.top < boxBottom &&
+            rect.bottom > boxTop;
+          const id = card.getAttribute("data-explorer-item-id");
+          if (id) {
+            if (intersects) nextSelected.add(id);
+            else if (!dragBoxRef.current?.isCtrl) nextSelected.delete(id);
+          }
+        });
+        preRangeSelectionRef.current = new Set(nextSelected);
+        setSelectedIds(nextSelected);
+      };
+
+      const onPointerUp = () => {
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerUp);
+        if (isDraggingBoxRef.current) {
+          setTimeout(() => {
+            isDraggingBoxRef.current = false;
+          }, 50);
+        }
+        dragBoxRef.current = null;
+        setDragBox(null);
+      };
+
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", onPointerUp);
+    },
+    [showIncludeControls, explorerMode, selectedIds],
+  );
+
+  // Ctrl+A to select all visible files; Escape to clear selection
+  useEffect(() => {
+    if (!effectiveVisible || (!explorerMode && !showIncludeControls)) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = (e.target || document.activeElement) as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (
+        tag === "input" ||
+        tag === "textarea" ||
+        tag === "select" ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        const allSet = new Set(visibleMedia.map((v) => v.id));
+        preRangeSelectionRef.current = new Set(allSet);
+        setSelectedIds(allSet);
+      } else if (e.key === "Escape") {
+        preRangeSelectionRef.current = new Set();
+        setSelectedIds(new Set());
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [effectiveVisible, explorerMode, showIncludeControls, visibleMedia]);
+
+  const selectedVideosList = useMemo(() => {
+    if (selectedIds.size === 0) return [];
+    return visibleMedia.filter((v) => selectedIds.has(v.id));
+  }, [visibleMedia, selectedIds]);
+
+  const handleBatchInclude = useCallback(
+    (targetVideos: VideoFile[], include: boolean) => {
+      if (targetVideos.length === 0) return;
+      const ids = targetVideos.map((v) => v.id);
+      if (onBatchToggleExclude) {
+        onBatchToggleExclude(ids, !include);
+      } else if (onToggleExclude) {
+        targetVideos.forEach((v) => {
+          if (Boolean(v.excluded) === include) onToggleExclude(v);
+        });
+      }
+    },
+    [onBatchToggleExclude, onToggleExclude],
+  );
+
+  // Checking/unchecking a selected item's checkbox applies to ALL selected items when multi-selected
+  const handleToggleIncludeCheckbox = useCallback(
+    (video: VideoFile, e: React.MouseEvent) => {
+      e.stopPropagation();
+      const targetInclude = Boolean(video.excluded);
+      if (selectedIds.has(video.id) && selectedIds.size > 1) {
+        handleBatchInclude(selectedVideosList, targetInclude);
+      } else {
+        handleBatchInclude([video], targetInclude);
+      }
+    },
+    [selectedIds, selectedVideosList, handleBatchInclude],
+  );
+
+  const visibleIncludedStats = useMemo(() => {
+    let included = 0;
+    for (let i = 0; i < visibleMedia.length; i++) {
+      if (!visibleMedia[i].excluded) included++;
+    }
+    return {
+      total: visibleMedia.length,
+      included,
+      allIncluded: visibleMedia.length > 0 && included === visibleMedia.length,
+      someIncluded: included > 0 && included < visibleMedia.length,
+    };
+  }, [visibleMedia]);
+
+  const handleToggleMasterCheckbox = useCallback(() => {
+    if (visibleMedia.length === 0) return;
+    handleBatchInclude(visibleMedia, !visibleIncludedStats.allIncluded);
+  }, [visibleMedia, visibleIncludedStats.allIncluded, handleBatchInclude]);
+
+  const applyBatchOffset = useCallback(
+    (targetVideos: VideoFile[], offsetHours: number) => {
+      const updatedList = targetVideos.map((v) => {
+        const currentOffset = v.timeOffsetHours || 0;
+        const diffHours = offsetHours - currentOffset;
+        const diffMs = diffHours * 3600 * 1000;
+        return {
+          ...v,
+          startTime: v.startTime + diffMs,
+          timeOffsetHours: offsetHours,
+        };
+      });
+      if (onBatchUpdateVideos) {
+        onBatchUpdateVideos(updatedList);
+      } else if (onUpdateVideo) {
+        updatedList.forEach((v) => onUpdateVideo(v));
+      }
+    },
+    [onBatchUpdateVideos, onUpdateVideo],
+  );
+
+  // Sync deep-linked folderFilterContext (e.g. "View Folder in Folders View")
+  useEffect(() => {
+    if (!folderFilterContext) return;
+    const normTarget = normalizePathSlashes(folderFilterContext).toLowerCase();
+    if (!normTarget) {
+      setSelectedDrive("ALL");
+      setSelectedFolderKey(null);
+      return;
+    }
+    const driveKey = extractDriveKey(folderFilterContext);
+    if (driveKey !== "Sources") setSelectedDrive(driveKey);
+    if (folderItemsMap.has(normTarget)) {
+      setSelectedFolderKey(normTarget);
+      return;
+    }
+    // Match closest prefix in folderItemsMap
+    for (const k of folderItemsMap.keys()) {
+      if (k === normTarget || k.endsWith("/" + normTarget) || normTarget.endsWith("/" + k)) {
+        setSelectedFolderKey(k);
+        return;
+      }
+    }
+  }, [folderFilterContext, folderItemsMap]);
+
+  // "Go to Last Viewed Item" helper + deep-focus on listFocusSeq
+  const targetMediaItem = useMemo(() => {
+    if (!videos || videos.length === 0) return null;
+    if (lastViewedVideoId) {
+      const m = videos.find((v) => v.id === lastViewedVideoId);
+      if (m) return m;
+    }
+    if (lastPlayedVideoName) {
+      const m = videos.find((v) => v.name === lastPlayedVideoName);
+      if (m) return m;
+    }
+    let best: VideoFile | null = null;
+    for (let i = 0; i < videos.length; i++) {
+      if (!best || (videos[i].startTime || 0) > (best.startTime || 0)) best = videos[i];
+    }
+    return best;
+  }, [videos, lastViewedVideoId, lastPlayedVideoName]);
+
+  const handleJumpToLastViewed = useCallback(() => {
+    if (!targetMediaItem) return;
+    const folderPath = getMediaFolderPath(targetMediaItem);
+    const fKey = folderPath ? normalizePathSlashes(folderPath).toLowerCase() : null;
+    const dKey = extractDriveKey(getMediaFullNormalizedPath(targetMediaItem));
+    if (dKey !== "Sources") setSelectedDrive(dKey);
+    if (fKey && folderItemsMap.has(fKey)) setSelectedFolderKey(fKey);
+    else setSelectedFolderKey(null);
+
+    setHighlightedVideoId(targetMediaItem.id);
+    const fresh = new Set([targetMediaItem.id]);
+    preRangeSelectionRef.current = fresh;
+    anchorIdRef.current = targetMediaItem.id;
+    setSelectedIds(fresh);
+    setLastSelectedVideoId(targetMediaItem.id);
+
+    setTimeout(() => {
+      const el = mediaContainerRef.current?.querySelector(
+        `[data-explorer-item-id="${CSS.escape(targetMediaItem.id)}"]`,
+      ) as HTMLElement | null;
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 80);
+  }, [targetMediaItem, folderItemsMap]);
+
+  const prevFocusSeqRef = useRef<number>(listFocusSeq);
+  useEffect(() => {
+    if (!effectiveVisible || !explorerMode) return;
+    if (listFocusSeq !== prevFocusSeqRef.current) {
+      prevFocusSeqRef.current = listFocusSeq;
+      if (!folderFilterContext) {
+        handleJumpToLastViewed();
+      }
+    }
+  }, [effectiveVisible, explorerMode, listFocusSeq, folderFilterContext, handleJumpToLastViewed]);
+
+  const actionCtx = useMemo<ExplorerItemActionCtx>(
+    () => ({
+      showCheckboxes: showIncludeControls,
+      explorerMode,
+      selectedCount: selectedIds.size,
+      selectedVideosForContext: selectedVideosList,
+      onToggleIncludeCheckbox: handleToggleIncludeCheckbox,
+      onExplorerClick: handleExplorerItemClick,
+      onExplorerDoubleClick: (vid) => handleSelectItem(vid, 0),
+      onPreviewVideo: explorerMode ? (vid, frac) => handleOpenPreview(vid, frac ?? 0) : undefined,
+      onBatchChangeDateTaken: onBatchUpdateVideos || onUpdateVideo ? (vids) => setBatchDateVideos(vids) : undefined,
+      onBatchOffset:
+        onBatchUpdateVideos || onUpdateVideo
+          ? (vids) => {
+              setBatchOffsetVideos(vids);
+              setBatchOffsetInput(formatOffsetDisplay(vids[0]?.timeOffsetHours));
+            }
+          : undefined,
+      onBatchRife: explorerMode ? (vids) => setBatchRifeVideos(vids) : undefined,
+      onBatchInclude: showIncludeControls ? handleBatchInclude : undefined,
+    }),
+    [
+      showIncludeControls,
+      explorerMode,
+      selectedIds.size,
+      selectedVideosList,
+      handleToggleIncludeCheckbox,
+      handleExplorerItemClick,
+      handleOpenPreview,
+      onBatchUpdateVideos,
+      onUpdateVideo,
+      handleBatchInclude,
+    ],
+  );
+
   const isFolderExpanded = useCallback(
     (key: string, defaultExpanded: boolean = true) => {
       if (expandedKeys[key] !== undefined) return expandedKeys[key];
@@ -1852,10 +3067,14 @@ export default function AlbumDirectoryBrowser({
 
   const renderTreeNode = (node: FolderTreeNode, depth: number = 0): React.ReactNode => {
     const hasChildren = node.children.length > 0;
-    const expanded = isFolderExpanded(node.key, depth < 2);
+    const expanded = isFolderExpanded(node.key, depth < 2 || !!node.isDriveRoot);
     const isSelected = node.isDriveRoot
-      ? !selectedFolderKey && selectedDrive === node.driveKey
+      ? selectedDrive === node.driveKey && selectedFolderKey === null
       : selectedFolderKey === node.key;
+    const scopedForNode = getVideosForTreeNode(node);
+    const includedInNode = scopedForNode.filter((v) => !v.excluded).length;
+    const allNodeIncluded = scopedForNode.length > 0 && includedInNode === scopedForNode.length;
+    const someNodeIncluded = includedInNode > 0 && includedInNode < scopedForNode.length;
 
     return (
       <div key={node.key} className="select-none">
@@ -1877,6 +3096,38 @@ export default function AlbumDirectoryBrowser({
           }}
           onContextMenu={(e) => {
             const scoped = getVideosForTreeNode(node);
+            const nodeIds = scoped.map((v) => v.id);
+            const folderExtraActions = showIncludeControls
+              ? [
+                  {
+                    id: "tree-include-folder",
+                    label: "Include Folder in Album",
+                    icon: "check" as const,
+                    accent: "emerald" as const,
+                    onClick: () => handleBatchInclude(scoped, true),
+                  },
+                  {
+                    id: "tree-exclude-folder",
+                    label: "Exclude Folder from Album",
+                    icon: "square" as const,
+                    accent: "red" as const,
+                    onClick: () => handleBatchInclude(scoped, false),
+                  },
+                  ...(onBatchUpdateVideos || onUpdateVideo
+                    ? [
+                        {
+                          id: "tree-batch-date-taken",
+                          label: `Change Date Taken (${nodeIds.length} files)…`,
+                          icon: "clock" as const,
+                          accent: "blue" as const,
+                          dividerBefore: true,
+                          onClick: () => setBatchDateVideos(scoped),
+                        },
+                      ]
+                    : []),
+                ]
+              : undefined;
+
             if (node.isDriveRoot) {
               const drvPath =
                 node.driveKey === "Sources"
@@ -1893,6 +3144,7 @@ export default function AlbumDirectoryBrowser({
                   setSelectedDrive(node.driveKey);
                   setSelectedFolderKey(null);
                 },
+                extraActions: folderExtraActions,
               });
             } else {
               openContextMenu(e, {
@@ -1907,6 +3159,7 @@ export default function AlbumDirectoryBrowser({
                   setSelectedDrive(node.driveKey);
                   setSelectedFolderKey(node.key);
                 },
+                extraActions: folderExtraActions,
               });
             }
           }}
@@ -1930,6 +3183,33 @@ export default function AlbumDirectoryBrowser({
             </button>
           ) : (
             <span className="w-4 shrink-0" />
+          )}
+
+          {showIncludeControls && scopedForNode.length > 0 && (
+            <button
+              type="button"
+              data-no-drag="true"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleBatchInclude(scopedForNode, !allNodeIncluded);
+              }}
+              className="p-0.5 rounded cursor-pointer shrink-0"
+              title={
+                allNodeIncluded
+                  ? `All ${scopedForNode.length} included (click to exclude folder)`
+                  : someNodeIncluded
+                    ? `${includedInNode}/${scopedForNode.length} included (click to include all)`
+                    : `Excluded (click to include folder)`
+              }
+            >
+              {allNodeIncluded ? (
+                <CheckSquare className="w-3.5 h-3.5 text-emerald-400" />
+              ) : someNodeIncluded ? (
+                <MinusSquare className="w-3.5 h-3.5 text-emerald-400" />
+              ) : (
+                <Square className="w-3.5 h-3.5 text-zinc-600 hover:text-zinc-300" />
+              )}
+            </button>
           )}
 
           {node.isDriveRoot ? (
@@ -1961,11 +3241,11 @@ export default function AlbumDirectoryBrowser({
     );
   };
 
-  if (!album) {
+  if (!album && videos.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center h-full p-6 text-center text-zinc-500 text-xs font-mono">
         <FolderOpen className="w-8 h-8 text-zinc-700 mb-2" />
-        <span>Select an album to browse its folders and media files.</span>
+        <span>Select an album or load media folders to browse files.</span>
       </div>
     );
   }
@@ -1984,7 +3264,7 @@ export default function AlbumDirectoryBrowser({
   return (
     <div
       data-album-dir-browser="true"
-      className="flex flex-col h-full min-h-0 bg-zinc-950 text-zinc-100 select-none"
+      className="flex flex-col h-full min-h-0 bg-zinc-950 text-zinc-100 select-none relative"
     >
       {/* Top Bar */}
       <div className="px-3 py-2.5 border-b border-zinc-800/80 bg-zinc-900/70 flex flex-wrap items-center justify-between gap-2 shrink-0">
@@ -1992,12 +3272,20 @@ export default function AlbumDirectoryBrowser({
           <FolderOpen className="w-4 h-4 text-amber-400 shrink-0" />
           <div className="min-w-0">
             <div className="text-xs font-semibold text-white whitespace-normal break-words [overflow-wrap:anywhere] leading-snug">
-              {album.name}
+              {album?.name || "Loaded Media Folders"}
             </div>
             <div className="text-[10px] font-mono text-zinc-400 flex items-center gap-1.5 flex-wrap">
-              <span>Unstitched Library</span>
+              <span>{explorerMode ? "Folders Explorer" : "Unstitched Library"}</span>
               <span aria-hidden="true">·</span>
               <span className="tabular-nums">{visibleMedia.length} shown</span>
+              {showIncludeControls && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-emerald-400 tabular-nums">
+                    {visibleIncludedStats.included}/{visibleIncludedStats.total} included
+                  </span>
+                </>
+              )}
               {visibleMedia.length !== scopedBaseMedia.length && (
                 <span className="text-zinc-500 tabular-nums">
                   (of {scopedBaseMedia.length})
@@ -2014,6 +3302,27 @@ export default function AlbumDirectoryBrowser({
         </div>
 
         <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+          {explorerMode && targetMediaItem && (
+            <button
+              type="button"
+              onClick={handleJumpToLastViewed}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-600/20 hover:bg-blue-600/35 border border-blue-500/40 text-blue-300 hover:text-white text-[11px] font-mono font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              title={`Jump to ${lastViewedVideoId ? "last viewed" : "most recent"} item: ${targetMediaItem.name}`}
+            >
+              <Target className="w-3 h-3 text-blue-400" />
+              <span>Go to Last Viewed Item</span>
+            </button>
+          )}
+          {explorerMode && exportQueueSnapshot.items.length > 0 && (
+            <button
+              type="button"
+              onClick={() => rifeExportQueue.openQueue()}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-[11px] font-mono font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ListChecks className="w-3 h-3 text-blue-400" />
+              <span>Queue ({exportQueueSnapshot.items.length})</span>
+            </button>
+          )}
           {!isSidebar && onSwitchToPlayback && activePlayingVideo && (
             <button
               type="button"
@@ -2080,7 +3389,7 @@ export default function AlbumDirectoryBrowser({
                   ? "bg-zinc-800 text-white font-semibold"
                   : "text-zinc-500 hover:text-zinc-300"
               }`}
-              title="Filmstrip view (click any part of a filmstrip to load video at that spot)"
+              title="Filmstrip view (locked aspect ratio bars synced with Gapless scrub bar width)"
             >
               <Film className="w-3.5 h-3.5 shrink-0" />
               {!isSidebar && <span>Filmstrip</span>}
@@ -2105,7 +3414,7 @@ export default function AlbumDirectoryBrowser({
                   : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-white"
               }`}
             >
-              All Drives ({videos.filter((v) => !v.excluded).length})
+              All Drives ({showIncludeControls ? videos.length : videos.filter((v) => !v.excluded).length})
             </button>
             {driveKeys.map((dk) => (
               <button
@@ -2211,14 +3520,14 @@ export default function AlbumDirectoryBrowser({
                     ? 96
                     : viewMode === "detailed"
                       ? 32
-                      : 44
+                      : 40
                 }
                 max={
                   viewMode === "thumbnails"
                     ? 380
                     : viewMode === "detailed"
                       ? 140
-                      : 160
+                      : 180
                 }
                 step={viewMode === "thumbnails" ? 8 : 4}
                 value={
@@ -2232,10 +3541,20 @@ export default function AlbumDirectoryBrowser({
                   const val = parseInt(e.target.value, 10);
                   if (viewMode === "thumbnails") setGridThumbSize(val);
                   else if (viewMode === "detailed") setListThumbSize(val);
-                  else setFilmstripHeight(val);
+                  else {
+                    setFilmstripHeight(val);
+                    const nextScrubW = Math.round(val * (16 / 9));
+                    lastAppliedScrubWRef.current = nextScrubW;
+                    setSyncedScrubWidth(nextScrubW);
+                    onChangeMinScrubThumbnailSize?.(nextScrubW);
+                  }
                 }}
                 className="w-20 accent-blue-500 cursor-pointer"
-                title="Drag slider or scroll wheel over any thumbnail/filmstrip to resize"
+                title={
+                  viewMode === "filmstrip"
+                    ? "Adjust Filmstrip bar height / synced Gapless scrub width (mouse wheel disabled on filmstrips)"
+                    : "Drag slider or scroll wheel over any thumbnail to resize"
+                }
               />
             </div>
           )}
@@ -2509,188 +3828,723 @@ export default function AlbumDirectoryBrowser({
           {treeNodes.map((rootNode) => renderTreeNode(rootNode, 0))}
         </div>
 
-        {/* Folder Contents View */}
-        <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-zinc-950">
-          <div className="px-3 py-1.5 border-b border-zinc-900 flex items-center justify-between gap-2 text-[11px] font-mono text-zinc-400 shrink-0">
-            <span
-              className="whitespace-normal break-words [overflow-wrap:anywhere] leading-snug"
-              title={activeFolderLabel}
-            >
-              {activeFolderLabel}
-            </span>
-            <span className="text-[10px] text-zinc-500 shrink-0 tabular-nums">
-              {visibleMedia.length}{" "}
-              {visibleMedia.length === 1 ? "file" : "files"}
-            </span>
-          </div>
+        {/* Folder Contents View + Optional Batch Toolbar + Preview Player */}
+        <div className="flex-1 min-w-0 min-h-0 flex flex-row bg-zinc-950 overflow-hidden">
+          <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-zinc-950">
+            {/* Folder Status + Master Include Checkbox */}
+            <div className="px-3 py-1.5 border-b border-zinc-900 flex items-center justify-between gap-2 text-[11px] font-mono text-zinc-400 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                {showIncludeControls && visibleMedia.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleToggleMasterCheckbox}
+                    className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 cursor-pointer shrink-0"
+                    title={
+                      visibleIncludedStats.allIncluded
+                        ? "All shown files included (click to exclude all)"
+                        : "Include all shown files"
+                    }
+                  >
+                    {visibleIncludedStats.allIncluded ? (
+                      <CheckSquare className="w-3.5 h-3.5 text-emerald-400" />
+                    ) : visibleIncludedStats.someIncluded ? (
+                      <MinusSquare className="w-3.5 h-3.5 text-emerald-400" />
+                    ) : (
+                      <Square className="w-3.5 h-3.5 text-zinc-500" />
+                    )}
+                    <span className="text-[10px]">All</span>
+                  </button>
+                )}
+                <span
+                  className="whitespace-normal break-words [overflow-wrap:anywhere] leading-snug"
+                  title={activeFolderLabel}
+                >
+                  {activeFolderLabel}
+                </span>
+              </div>
 
-          <div
-            ref={mediaContainerRef}
-            onScroll={(e) => {
-              const top = (e.currentTarget as HTMLDivElement).scrollTop;
-              savedScrollRef.current.media = top;
-              persistSessionSnapshot({ mediaScrollTop: top });
-            }}
-            className="flex-1 overflow-y-auto p-2.5 min-h-0"
-          >
-            {visibleMedia.length === 0 ? (
-              <div className="h-full min-h-[140px] flex flex-col items-center justify-center text-center text-zinc-500 text-xs font-mono p-4 gap-2">
-                <Folder className="w-7 h-7 text-zinc-700" />
-                <span>No media files match this folder or filter.</span>
-                {(activeFilterCount > 0 || searchValue.trim()) && (
+              <div className="flex items-center gap-2 shrink-0">
+                {explorerMode && visibleMedia.length > 0 && (
                   <button
                     type="button"
                     onClick={() => {
-                      setFilters(DEFAULT_FILTERS);
-                      setSearchValue("");
+                      const allSet = new Set(visibleMedia.map((v) => v.id));
+                      preRangeSelectionRef.current = new Set(allSet);
+                      setSelectedIds(allSet);
                     }}
-                    className="px-2.5 py-1 rounded bg-zinc-900 border border-zinc-700 text-zinc-300 hover:text-white text-[11px] cursor-pointer"
+                    className="text-[10px] text-zinc-400 hover:text-white underline cursor-pointer"
+                    title="Select all files in view (Ctrl+A)"
                   >
-                    Clear Search & Filters
+                    Select All
                   </button>
                 )}
+                <span className="text-[10px] text-zinc-500 shrink-0 tabular-nums">
+                  {visibleMedia.length}{" "}
+                  {visibleMedia.length === 1 ? "file" : "files"}
+                </span>
               </div>
-            ) : viewMode === "thumbnails" ? (
-              <div
-                style={{
-                  gridTemplateColumns: `repeat(auto-fill, minmax(${gridThumbSize}px, 1fr))`,
-                }}
-                className="grid gap-2.5 items-stretch"
-              >
-                {visibleMedia.map((v) => (
-                  <ThumbnailGridCard
-                    key={v.id}
-                    video={v}
-                    albumId={album?.id}
-                    variant={variant}
-                    isSelected={effectiveSelectedVideoId === v.id}
-                    isCurrentlyPlaying={activePlayingVideo?.id === v.id}
-                    onSelect={(vid) => handleSelectItem(vid, 0)}
-                    openContextMenu={openContextMenu}
-                  />
-                ))}
-              </div>
-            ) : viewMode === "detailed" ? (
-              isSidebar ? (
-                <div className="space-y-1.5">
-                  {visibleMedia.map((v) => (
-                    <DetailedMediaRow
-                      key={v.id}
-                      video={v}
-                      albumId={album?.id}
-                      variant={variant}
-                      thumbWidth={listThumbSize}
-                      isSelected={effectiveSelectedVideoId === v.id}
-                      isCurrentlyPlaying={activePlayingVideo?.id === v.id}
-                      isSidebar={true}
-                      onSelect={(vid) => handleSelectItem(vid, 0)}
-                      openContextMenu={openContextMenu}
-                    />
-                  ))}
-                </div>
-              ) : (
-                <div className="overflow-x-auto rounded-lg border border-zinc-800/80 bg-zinc-950">
-                  <div className="min-w-[1160px]">
-                    {/* Clickable Sortable Detailed Column Header */}
-                    <div className="grid grid-cols-[auto_minmax(220px,2.2fr)_145px_105px_72px_125px_85px_88px_160px_130px] items-center gap-2.5 px-3 py-2 bg-zinc-900/95 border-b border-zinc-800 text-[10px] font-mono uppercase text-zinc-400 sticky top-0 z-10 border-l-4 border-l-transparent">
-                      <div style={{ width: `${listThumbSize}px` }}>Preview</div>
-                      <button
-                        type="button"
-                        onClick={() => handleSortHeaderClick("name")}
-                        className="text-left hover:text-white cursor-pointer flex items-center"
-                      >
-                        <span>File Name & Folder</span>
-                        {renderSortIcon("name")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSortHeaderClick("date")}
-                        className="text-left hover:text-white cursor-pointer flex items-center"
-                      >
-                        <span>Date Taken</span>
-                        {renderSortIcon("date")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSortHeaderClick("resolution")}
-                        className="text-left hover:text-white cursor-pointer flex items-center"
-                      >
-                        <span>Resolution</span>
-                        {renderSortIcon("resolution")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSortHeaderClick("fps")}
-                        className="text-left hover:text-white cursor-pointer flex items-center"
-                      >
-                        <span>FPS</span>
-                        {renderSortIcon("fps")}
-                      </button>
-                      <div>Codec / Bitrate</div>
-                      <button
-                        type="button"
-                        onClick={() => handleSortHeaderClick("duration")}
-                        className="text-left hover:text-white cursor-pointer flex items-center"
-                      >
-                        <span>Duration</span>
-                        {renderSortIcon("duration")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSortHeaderClick("size")}
-                        className="text-left hover:text-white cursor-pointer flex items-center"
-                      >
-                        <span>Size</span>
-                        {renderSortIcon("size")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSortHeaderClick("location")}
-                        className="text-left hover:text-white cursor-pointer flex items-center"
-                      >
-                        <span>Location / GPS</span>
-                        {renderSortIcon("location")}
-                      </button>
-                      <div>Camera</div>
-                    </div>
+            </div>
 
-                    {visibleMedia.map((v) => (
-                      <DetailedMediaRow
+            {/* Explorer Multi-Selection Batch Action Bar */}
+            {showIncludeControls && selectedIds.size > 0 && (
+              <div className="px-3 py-2 border-b border-blue-700/50 bg-blue-950/75 flex items-center justify-between gap-2 text-xs text-blue-100 shrink-0 flex-wrap z-20">
+                <div className="flex items-center gap-2">
+                  <span className="px-2 py-0.5 rounded-full bg-blue-600 text-white font-bold text-[11px] tabular-nums">
+                    {selectedIds.size}
+                  </span>
+                  <span className="font-mono text-[11px]">selected</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      preRangeSelectionRef.current = new Set();
+                      setSelectedIds(new Set());
+                    }}
+                    className="text-[11px] text-blue-300 hover:text-white underline cursor-pointer ml-1"
+                  >
+                    Clear
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => handleBatchInclude(selectedVideosList, true)}
+                    className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                  >
+                    <CheckSquare className="w-3.5 h-3.5" />
+                    <span>Include</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleBatchInclude(selectedVideosList, false)}
+                    className="px-2.5 py-1 rounded-md bg-zinc-800 hover:bg-red-950/80 hover:text-red-200 border border-zinc-700 text-zinc-200 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Square className="w-3.5 h-3.5 text-red-400" />
+                    <span>Exclude</span>
+                  </button>
+                  {(onBatchUpdateVideos || onUpdateVideo) && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setBatchDateVideos(selectedVideosList)}
+                        className="px-2.5 py-1 rounded-md bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                        title="Batch change Year, Date, or Time (with optional interval spacing)"
+                      >
+                        <Calendar className="w-3.5 h-3.5" />
+                        <span>Change Date Taken…</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBatchOffsetVideos(selectedVideosList);
+                          setBatchOffsetInput(formatOffsetDisplay(selectedVideosList[0]?.timeOffsetHours));
+                        }}
+                        className="px-2.5 py-1 rounded-md bg-amber-500 hover:bg-amber-400 text-black text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                      >
+                        <Clock className="w-3.5 h-3.5" />
+                        <span>Time Offset…</span>
+                      </button>
+                    </>
+                  )}
+                  {explorerMode && selectedVideosList.some((v) => !isPhoto(v.file as any)) && (
+                    <button
+                      type="button"
+                      onClick={() => setBatchRifeVideos(selectedVideosList)}
+                      className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Gauge className="w-3.5 h-3.5" />
+                      <span>Export with RIFE</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div
+              ref={mediaContainerRef}
+              onPointerDown={handleMediaPointerDown}
+              onScroll={(e) => {
+                const top = (e.currentTarget as HTMLDivElement).scrollTop;
+                savedScrollRef.current.media = top;
+                persistSessionSnapshot({ mediaScrollTop: top });
+              }}
+              className="flex-1 overflow-y-auto p-2.5 min-h-0"
+            >
+              {visibleMedia.length === 0 ? (
+                <div className="h-full min-h-[140px] flex flex-col items-center justify-center text-center text-zinc-500 text-xs font-mono p-4 gap-2">
+                  <Folder className="w-7 h-7 text-zinc-700" />
+                  <span>No media files match this folder or filter.</span>
+                  {(activeFilterCount > 0 || searchValue.trim()) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFilters(DEFAULT_FILTERS);
+                        setSearchValue("");
+                      }}
+                      className="px-2.5 py-1 rounded bg-zinc-900 border border-zinc-700 text-zinc-300 hover:text-white text-[11px] cursor-pointer"
+                    >
+                      Clear Search &amp; Filters
+                    </button>
+                  )}
+                </div>
+              ) : viewMode === "thumbnails" ? (
+                <div
+                  style={{
+                    gridTemplateColumns: `repeat(auto-fill, minmax(${gridThumbSize}px, 1fr))`,
+                  }}
+                  className="grid gap-2.5 items-stretch"
+                >
+                  {visibleMedia.map((v) => {
+                    const isItemSelected = explorerMode
+                      ? selectedIds.has(v.id)
+                      : effectiveSelectedVideoId === v.id;
+                    const isItemLastViewed =
+                      highlightedVideoId === v.id ||
+                      lastViewedVideoId === v.id ||
+                      (Boolean(lastPlayedVideoName) && lastPlayedVideoName === v.name);
+                    return (
+                      <ThumbnailGridCard
                         key={v.id}
                         video={v}
                         albumId={album?.id}
                         variant={variant}
-                        thumbWidth={listThumbSize}
-                        isSelected={effectiveSelectedVideoId === v.id}
+                        isSelected={isItemSelected}
                         isCurrentlyPlaying={activePlayingVideo?.id === v.id}
-                        isSidebar={false}
+                        isLastViewed={isItemLastViewed}
                         onSelect={(vid) => handleSelectItem(vid, 0)}
                         openContextMenu={openContextMenu}
+                        actionCtx={actionCtx}
                       />
-                    ))}
+                    );
+                  })}
+                </div>
+              ) : viewMode === "detailed" ? (
+                isSidebar ? (
+                  <div className="space-y-1.5">
+                    {visibleMedia.map((v) => {
+                      const isItemSelected = explorerMode
+                        ? selectedIds.has(v.id)
+                        : effectiveSelectedVideoId === v.id;
+                      const isItemLastViewed =
+                        highlightedVideoId === v.id ||
+                        lastViewedVideoId === v.id ||
+                        (Boolean(lastPlayedVideoName) && lastPlayedVideoName === v.name);
+                      return (
+                        <DetailedMediaRow
+                          key={v.id}
+                          video={v}
+                          albumId={album?.id}
+                          variant={variant}
+                          thumbWidth={listThumbSize}
+                          isSelected={isItemSelected}
+                          isCurrentlyPlaying={activePlayingVideo?.id === v.id}
+                          isLastViewed={isItemLastViewed}
+                          isSidebar={true}
+                          onSelect={(vid) => handleSelectItem(vid, 0)}
+                          openContextMenu={openContextMenu}
+                          actionCtx={actionCtx}
+                        />
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto rounded-lg border border-zinc-800/80 bg-zinc-950">
+                    <div className="min-w-[1160px]">
+                      {/* Clickable Sortable Detailed Column Header */}
+                      <div
+                        className={`grid ${
+                          showIncludeControls
+                            ? "grid-cols-[36px_auto_minmax(220px,2.2fr)_145px_105px_72px_125px_85px_88px_160px_130px]"
+                            : "grid-cols-[auto_minmax(220px,2.2fr)_145px_105px_72px_125px_85px_88px_160px_130px]"
+                        } items-center gap-2.5 px-3 py-2 bg-zinc-900/95 border-b border-zinc-800 text-[10px] font-mono uppercase text-zinc-400 sticky top-0 z-10 border-l-4 border-l-transparent`}
+                      >
+                        {showIncludeControls && (
+                          <div className="flex items-center justify-center">
+                            <button
+                              type="button"
+                              onClick={handleToggleMasterCheckbox}
+                              className="cursor-pointer"
+                              title="Toggle Include/Exclude for all visible files"
+                            >
+                              {visibleIncludedStats.allIncluded ? (
+                                <CheckSquare className="w-4 h-4 text-emerald-400" />
+                              ) : visibleIncludedStats.someIncluded ? (
+                                <MinusSquare className="w-4 h-4 text-emerald-400" />
+                              ) : (
+                                <Square className="w-4 h-4 text-zinc-500" />
+                              )}
+                            </button>
+                          </div>
+                        )}
+                        <div style={{ width: `${listThumbSize}px` }}>Preview</div>
+                        <button
+                          type="button"
+                          onClick={() => handleSortHeaderClick("name")}
+                          className="text-left hover:text-white cursor-pointer flex items-center"
+                        >
+                          <span>File Name &amp; Folder</span>
+                          {renderSortIcon("name")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSortHeaderClick("date")}
+                          className="text-left hover:text-white cursor-pointer flex items-center"
+                        >
+                          <span>Date Taken</span>
+                          {renderSortIcon("date")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSortHeaderClick("resolution")}
+                          className="text-left hover:text-white cursor-pointer flex items-center"
+                        >
+                          <span>Resolution</span>
+                          {renderSortIcon("resolution")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSortHeaderClick("fps")}
+                          className="text-left hover:text-white cursor-pointer flex items-center"
+                        >
+                          <span>FPS</span>
+                          {renderSortIcon("fps")}
+                        </button>
+                        <div>Codec / Bitrate</div>
+                        <button
+                          type="button"
+                          onClick={() => handleSortHeaderClick("duration")}
+                          className="text-left hover:text-white cursor-pointer flex items-center"
+                        >
+                          <span>Duration</span>
+                          {renderSortIcon("duration")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSortHeaderClick("size")}
+                          className="text-left hover:text-white cursor-pointer flex items-center"
+                        >
+                          <span>Size</span>
+                          {renderSortIcon("size")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSortHeaderClick("location")}
+                          className="text-left hover:text-white cursor-pointer flex items-center"
+                        >
+                          <span>Location / GPS</span>
+                          {renderSortIcon("location")}
+                        </button>
+                        <div>Camera</div>
+                      </div>
+
+                      {visibleMedia.map((v) => {
+                        const isItemSelected = explorerMode
+                          ? selectedIds.has(v.id)
+                          : effectiveSelectedVideoId === v.id;
+                        const isItemLastViewed =
+                          highlightedVideoId === v.id ||
+                          lastViewedVideoId === v.id ||
+                          (Boolean(lastPlayedVideoName) && lastPlayedVideoName === v.name);
+                        return (
+                          <DetailedMediaRow
+                            key={v.id}
+                            video={v}
+                            albumId={album?.id}
+                            variant={variant}
+                            thumbWidth={listThumbSize}
+                            isSelected={isItemSelected}
+                            isCurrentlyPlaying={activePlayingVideo?.id === v.id}
+                            isLastViewed={isItemLastViewed}
+                            isSidebar={false}
+                            onSelect={(vid) => handleSelectItem(vid, 0)}
+                            openContextMenu={openContextMenu}
+                            actionCtx={actionCtx}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                )
+              ) : (
+                <div className="space-y-2.5">
+                  {visibleMedia.map((v) => {
+                    const isItemSelected = explorerMode
+                      ? selectedIds.has(v.id)
+                      : effectiveSelectedVideoId === v.id;
+                    const isItemLastViewed =
+                      highlightedVideoId === v.id ||
+                      lastViewedVideoId === v.id ||
+                      (Boolean(lastPlayedVideoName) && lastPlayedVideoName === v.name);
+                    return (
+                      <FilmstripMediaRow
+                        key={v.id}
+                        video={v}
+                        albumId={album?.id}
+                        variant={variant}
+                        stripHeight={filmstripHeight}
+                        preferredTileWidth={effectiveScrubTileWidth}
+                        isSelected={isItemSelected}
+                        isCurrentlyPlaying={activePlayingVideo?.id === v.id}
+                        isLastViewed={isItemLastViewed}
+                        isActivePreview={activePreviewId === v.id}
+                        previewCurrentTime={previewCurrentTime}
+                        previewDuration={previewDuration}
+                        onSelect={(vid, offsetSec) => handleSelectItem(vid, offsetSec)}
+                        openContextMenu={openContextMenu}
+                        actionCtx={actionCtx}
+                      />
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Right-Side Preview Player Pane (Explorer / Folders Mode) */}
+          {explorerMode && activePreviewId && activePreviewVideo && (
+            <div
+              style={{ width: previewPaneWidth }}
+              className="h-full border-l border-zinc-800 bg-black flex flex-col shrink-0 relative"
+            >
+              <div
+                className="absolute -left-1.5 top-0 bottom-0 w-3 cursor-col-resize hover:bg-blue-500/35 z-30 flex items-center justify-center group/splitter transition-colors"
+                title="Drag left or right to resize preview panel"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  const startX = e.clientX;
+                  const startW = previewPaneWidth;
+                  let latestW = startW;
+                  const onMove = (ev: PointerEvent) => {
+                    latestW = Math.max(
+                      260,
+                      Math.min(window.innerWidth - 260, startW - (ev.clientX - startX)),
+                    );
+                    setPreviewPaneWidth(latestW);
+                  };
+                  const onUp = () => {
+                    safeLocalStorage.setItem("stitch_dvr_list_preview_width", String(latestW));
+                    window.removeEventListener("pointermove", onMove);
+                    window.removeEventListener("pointerup", onUp);
+                  };
+                  window.addEventListener("pointermove", onMove);
+                  window.addEventListener("pointerup", onUp);
+                }}
+              >
+                <div className="w-0.5 h-12 rounded-full bg-zinc-700 group-hover/splitter:bg-blue-400" />
+              </div>
+
+              <div className="p-2.5 px-3 border-b border-zinc-800 bg-zinc-900/95 flex items-center justify-between gap-2 shrink-0">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-mono text-zinc-100 truncate font-semibold" title={activePreviewVideo.name}>
+                    {activePreviewVideo.name}
+                  </p>
+                  <p className="text-[10px] font-mono text-zinc-400 mt-0.5">
+                    {formatDateTakenDisplay(getEffectiveDateTakenMs(activePreviewVideo))}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={closePreviewPanel}
+                  className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer shrink-0"
+                  title="Close preview panel"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div
+                ref={previewContainerRef}
+                className="flex-1 bg-black flex flex-col overflow-hidden relative min-h-0"
+              >
+                <div
+                  className="flex-1 bg-black flex items-center justify-center overflow-hidden relative min-h-0 cursor-pointer"
+                  onClick={() => {
+                    if (!isPhoto(activePreviewVideo.file as any) && previewVideoRef.current) {
+                      if (previewVideoRef.current.paused) previewVideoRef.current.play().catch(() => {});
+                      else previewVideoRef.current.pause();
+                    }
+                  }}
+                >
+                  {isPhoto(activePreviewVideo.file as any) ? (
+                    <img
+                      src={previewUrl || thumbnailCache.get(activePreviewVideo.id) || ""}
+                      alt={activePreviewVideo.name}
+                      className="max-w-full max-h-full object-contain select-none"
+                      style={{
+                        transform: activePreviewVideo.rotation ? `rotate(${activePreviewVideo.rotation}deg)` : undefined,
+                      }}
+                    />
+                  ) : previewUrl ? (
+                    <video
+                      ref={previewVideoRef}
+                      src={previewUrl}
+                      playsInline
+                      className="max-w-full max-h-full object-contain"
+                      style={{
+                        transform: activePreviewVideo.rotation ? `rotate(${activePreviewVideo.rotation}deg)` : undefined,
+                      }}
+                      onLoadedMetadata={(e) => {
+                        const el = e.currentTarget;
+                        el.volume = volume;
+                        el.muted = volume === 0;
+                        const dur = el.duration && isFinite(el.duration) ? el.duration : activePreviewVideo.duration || 0;
+                        setPreviewDuration(dur);
+                        const pending = pendingPreviewSeekRef.current;
+                        if (pending && pending.videoId === activePreviewVideo.id) {
+                          const t = pending.frac !== undefined && dur > 0 ? pending.frac * dur : pending.sec ?? 0;
+                          el.currentTime = Math.max(0, Math.min(dur || t, t));
+                          setPreviewCurrentTime(el.currentTime);
+                          pendingPreviewSeekRef.current = null;
+                        }
+                        el.play().catch(() => {});
+                      }}
+                      onTimeUpdate={(e) => setPreviewCurrentTime(e.currentTarget.currentTime)}
+                      onDurationChange={(e) => {
+                        const d = e.currentTarget.duration;
+                        if (d && isFinite(d)) setPreviewDuration(d);
+                      }}
+                      onPlay={() => setIsPreviewPlaying(true)}
+                      onPause={() => setIsPreviewPlaying(false)}
+                      onEnded={() => setIsPreviewPlaying(false)}
+                    />
+                  ) : (
+                    <div className="text-zinc-500 font-mono text-xs">Loading media...</div>
+                  )}
+                </div>
+
+                <div className="bg-zinc-950/95 border-t border-zinc-800 px-3 py-2.5 flex flex-col gap-2 shrink-0 select-none">
+                  {!isPhoto(activePreviewVideo.file as any) && (
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-mono text-zinc-400 w-10 text-right shrink-0">
+                        {formatPlayerTime(previewCurrentTime)}
+                      </span>
+                      <div
+                        className="flex-1 h-2 bg-zinc-800 rounded-full overflow-hidden relative cursor-pointer"
+                        onClick={(e) => {
+                          const el = previewVideoRef.current;
+                          if (!el) return;
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+                          const dur = el.duration && isFinite(el.duration) ? el.duration : previewDuration;
+                          if (dur > 0) {
+                            el.currentTime = frac * dur;
+                            setPreviewCurrentTime(el.currentTime);
+                          }
+                        }}
+                      >
+                        <div
+                          className="h-full bg-blue-500"
+                          style={{
+                            width: `${previewDuration > 0 ? Math.max(0, Math.min(100, (previewCurrentTime / previewDuration) * 100)) : 0}%`,
+                          }}
+                        />
+                      </div>
+                      <span className="text-[10px] font-mono text-zinc-400 w-10 shrink-0">
+                        {formatPlayerTime(previewDuration || activePreviewVideo.duration)}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handlePreviewStep(-1)}
+                        disabled={activePreviewIndex <= 0}
+                        className="p-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 disabled:opacity-35 text-zinc-200 border border-zinc-800 cursor-pointer"
+                      >
+                        <SkipBack className="w-3.5 h-3.5" />
+                      </button>
+                      {!isPhoto(activePreviewVideo.file as any) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const el = previewVideoRef.current;
+                            if (!el) return;
+                            if (el.paused) el.play().catch(() => {});
+                            else el.pause();
+                          }}
+                          className="p-1.5 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white cursor-pointer"
+                        >
+                          {isPreviewPlaying ? <Pause className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handlePreviewStep(1)}
+                        disabled={activePreviewIndex < 0 || activePreviewIndex >= visibleMedia.length - 1}
+                        className="p-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 disabled:opacity-35 text-zinc-200 border border-zinc-800 cursor-pointer"
+                      >
+                        <SkipForward className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-zinc-900 border border-zinc-800">
+                      <button
+                        type="button"
+                        onClick={() => handlePreviewVolumeChange(volume === 0 ? lastNonZeroVolumeRef.current || 1 : 0)}
+                        className="text-zinc-300 hover:text-white cursor-pointer"
+                      >
+                        {volume === 0 ? <VolumeX className="w-3.5 h-3.5 text-zinc-400" /> : <Volume2 className="w-3.5 h-3.5 text-blue-400" />}
+                      </button>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.01}
+                        value={volume}
+                        onChange={(e) => handlePreviewVolumeChange(parseFloat(e.target.value))}
+                        className="w-16 accent-blue-500 cursor-pointer"
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const container = previewContainerRef.current;
+                        if (!container) return;
+                        if (document.fullscreenElement === container) {
+                          document.exitFullscreen?.().catch?.(() => {});
+                        } else if (container.requestFullscreen) {
+                          container.requestFullscreen().catch?.(() => {});
+                        }
+                      }}
+                      className="p-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 cursor-pointer"
+                      title={isPreviewFullscreen ? "Exit Fullscreen" : "Fullscreen"}
+                    >
+                      {isPreviewFullscreen ? <Minimize className="w-3.5 h-3.5 text-blue-400" /> : <Maximize className="w-3.5 h-3.5" />}
+                    </button>
                   </div>
                 </div>
-              )
-            ) : (
-              <div className="space-y-2.5">
-                {visibleMedia.map((v) => (
-                  <FilmstripMediaRow
-                    key={v.id}
-                    video={v}
-                    albumId={album?.id}
-                    variant={variant}
-                    stripHeight={filmstripHeight}
-                    isSelected={effectiveSelectedVideoId === v.id}
-                    isCurrentlyPlaying={activePlayingVideo?.id === v.id}
-                    onSelect={(vid, offsetSec) => handleSelectItem(vid, offsetSec)}
-                    openContextMenu={openContextMenu}
-                  />
-                ))}
               </div>
-            )}
-          </div>
+
+              <div className="p-2.5 px-3 border-t border-zinc-800 bg-zinc-950 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const offsetSec = isPhoto(activePreviewVideo.file as any) ? 0 : previewCurrentTime;
+                    closePreviewPanel();
+                    handleSelectItem(activePreviewVideo, offsetSec);
+                  }}
+                  className="w-full py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span>Open in Main Player</span>
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
+
+      {/* Marquee Rubberband Selection Box */}
+      {dragBox && (
+        <div
+          className="fixed pointer-events-none z-[115] border border-blue-400 bg-blue-500/20 rounded-sm shadow-sm"
+          style={{
+            left: `${Math.min(dragBox.startX, dragBox.currentX)}px`,
+            top: `${Math.min(dragBox.startY, dragBox.currentY)}px`,
+            width: `${Math.abs(dragBox.currentX - dragBox.startX)}px`,
+            height: `${Math.abs(dragBox.currentY - dragBox.startY)}px`,
+          }}
+        />
+      )}
+
+      {/* Batch Change Date Taken Modal */}
+      {batchDateVideos && (
+        <BatchDateTakenModal
+          isOpen={Boolean(batchDateVideos)}
+          videos={batchDateVideos}
+          onClose={() => setBatchDateVideos(null)}
+          onApplyVideos={(updated) => {
+            if (onBatchUpdateVideos) {
+              onBatchUpdateVideos(updated);
+            } else if (onUpdateVideo) {
+              updated.forEach((v) => onUpdateVideo(v));
+            }
+          }}
+        />
+      )}
+
+      {/* Batch Time Offset Modal */}
+      {batchOffsetVideos && (
+        <div
+          className="fixed inset-0 z-[150] bg-black/80 flex items-center justify-center p-4"
+          onClick={() => setBatchOffsetVideos(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-zinc-900 border border-zinc-700 rounded-2xl p-5 max-w-sm w-full shadow-2xl flex flex-col gap-4 text-left"
+          >
+            <div className="flex items-center justify-between border-b border-zinc-800 pb-2">
+              <div className="flex items-center gap-2">
+                <Clock className="w-4 h-4 text-amber-400" />
+                <h4 className="text-sm font-bold text-white">
+                  Adjust Time Offset ({batchOffsetVideos.length} {batchOffsetVideos.length === 1 ? "file" : "files"})
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBatchOffsetVideos(null)}
+                className="text-zinc-400 hover:text-white p-1 rounded cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <input
+              type="text"
+              value={batchOffsetInput}
+              onChange={(e) => setBatchOffsetInput(e.target.value)}
+              placeholder="+10h, -8h, 0h"
+              className="w-full bg-zinc-950 border border-zinc-700 focus:border-amber-500 rounded-lg px-3 py-2 text-white font-mono text-sm outline-none"
+              autoFocus
+            />
+            <div className="flex flex-wrap gap-1.5">
+              {["-24h", "-12h", "-8h", "-5h", "-1h", "0h", "+1h", "+5h", "+8h", "+10h", "+12h", "+24h"].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setBatchOffsetInput(preset)}
+                  className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-mono border border-zinc-700 cursor-pointer"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-800">
+              <button
+                type="button"
+                onClick={() => setBatchOffsetVideos(null)}
+                className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const parsed = parseOffsetToHours(batchOffsetInput);
+                  if (parsed !== null) {
+                    applyBatchOffset(batchOffsetVideos, parsed);
+                    setBatchOffsetVideos(null);
+                  }
+                }}
+                className="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-semibold text-xs cursor-pointer"
+              >
+                Apply Offset
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Batch RIFE Export Modal */}
+      <BatchRifeExportModal
+        isOpen={Boolean(batchRifeVideos)}
+        videos={batchRifeVideos || []}
+        onClose={() => setBatchRifeVideos(null)}
+      />
     </div>
   );
 }

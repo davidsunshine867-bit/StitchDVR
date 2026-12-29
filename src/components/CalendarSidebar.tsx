@@ -2313,7 +2313,7 @@ export default function CalendarSidebar({
                                   e.stopPropagation();
                                   onSelectRange(group.startMs, group.endMs, 'list');
                                 }}
-                                title="List View"
+                                title="Folders View"
                               >
                                 {group.count} Clips
                               </button>

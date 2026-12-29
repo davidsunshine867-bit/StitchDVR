@@ -62,9 +62,9 @@ export const DOCKABLE_PANELS: DockablePanelMeta[] = [
   },
   {
     id: "list",
-    label: "Detailed List",
-    shortLabel: "List",
-    description: "Sortable file table synced with the active album & player",
+    label: "Folders",
+    shortLabel: "Folders",
+    description: "Organized folder tree, Explorer selection, filmstrips & batch date tools",
     accentHex: "#60a5fa",
     accentClass: "text-blue-400 border-blue-500/40 bg-blue-500/15",
     defaultWidth: 1120,

@@ -8,6 +8,7 @@ import {
   formatFolderDisplay,
   thumbnailCache,
   filmstripCache,
+  filmstripMetaByUrl,
   setThumbnailCacheEntry,
   setFilmstripCacheEntry,
   generateThumb,
@@ -539,7 +540,12 @@ const ThumbnailCard: React.FC<ThumbnailCardProps> = React.memo(
 
     const showHoverFilmstrip =
       !isPic && hoverFrac !== null && filmstripUrl && filmstripUrl !== 'error';
-    const frameIndex = hoverFrac !== null ? Math.min(5, Math.max(0, Math.floor(hoverFrac * 6))) : 0;
+    const filmstripFrameCount =
+      (filmstripUrl ? filmstripMetaByUrl.get(filmstripUrl)?.frames : undefined) || 6;
+    const frameIndex =
+      hoverFrac !== null
+        ? Math.min(filmstripFrameCount - 1, Math.max(0, Math.floor(hoverFrac * filmstripFrameCount)))
+        : 0;
     const hoverTimeSec =
       hoverFrac !== null && video.duration > 0 ? Math.floor(hoverFrac * video.duration) : null;
 
@@ -590,8 +596,8 @@ const ThumbnailCard: React.FC<ThumbnailCardProps> = React.memo(
               className="w-full h-full bg-no-repeat transition-[background-position] duration-75"
               style={{
                 backgroundImage: `url("${filmstripUrl}")`,
-                backgroundSize: '600% 100%',
-                backgroundPosition: `${(frameIndex / 5) * 100}% 0%`,
+                backgroundSize: `${filmstripFrameCount * 100}% 100%`,
+                backgroundPosition: `${filmstripFrameCount > 1 ? (frameIndex / (filmstripFrameCount - 1)) * 100 : 0}% 0%`,
               }}
             />
           ) : thumbUrl && thumbUrl !== 'error' ? (

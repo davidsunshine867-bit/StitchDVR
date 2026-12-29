@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback, useDeferredValue } from 'react';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
+import AspectLockedFilmstrip from './AspectLockedFilmstrip';
 import { VideoFile, Album } from '../types';
 import {
   formatInfoSize,
@@ -287,13 +288,11 @@ const FileFilmstripBar: React.FC<FileFilmstripBarProps> = ({
         title={isPic ? `Click to view ${video.name} in side panel` : `Click anywhere on filmstrip to play ${video.name} at that timestamp`}
       >
         {stripUrl && stripUrl !== 'error' ? (
-          <img
+          <AspectLockedFilmstrip
             src={stripUrl}
+            isSingleFrame={isPic}
             alt={`${video.name} filmstrip`}
-            draggable={false}
-            className={`w-full h-full pointer-events-none select-none ${
-              isPic ? 'object-cover opacity-90 group-hover/strip:opacity-100' : 'object-fill opacity-85 group-hover/strip:opacity-100'
-            } transition-opacity`}
+            className="opacity-85 group-hover/strip:opacity-100 transition-opacity"
           />
         ) : stripUrl === 'error' ? (
           <div className="w-full h-full flex items-center justify-center gap-2 text-[10px] font-mono text-zinc-400 bg-zinc-900/90">

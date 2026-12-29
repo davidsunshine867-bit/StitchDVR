@@ -79,6 +79,9 @@ import {
   isSteamDashVideo,
 } from "../types";
 import AlbumDirectoryBrowser from "./AlbumDirectoryBrowser";
+import AspectLockedFilmstrip, {
+  getNeededFilmstripFrameCount,
+} from "./AspectLockedFilmstrip";
 import React, {
   useState,
   useRef,
@@ -9997,9 +10000,20 @@ function UnifiedPlayerCore({
         }
 
         if (targetFile && !isPhoto(targetFile)) {
+          const neededActiveFrames = Math.min(
+            18,
+            Math.max(
+              8,
+              getNeededFilmstripFrameCount(
+                globalWidth || window.innerWidth || 1200,
+                Math.max(32, Math.round(48 * thumbnailScale)),
+                minScrubThumbnailSize,
+              ),
+            ),
+          );
           generateFilmstrip(
             targetFile,
-            8,
+            neededActiveFrames,
             activeVideo.startTime,
             undefined,
             undefined,
@@ -15340,23 +15354,16 @@ function UnifiedPlayerCore({
                 title={`Flag Segment ${idx + 1}: ${seg.name} (${seg.duration.toFixed(1)}s)`}
               >
                 {segFilmstrip ? (
-                  <div
-                    className="w-full h-full opacity-70 group-hover:opacity-100 transition-opacity"
-                    style={{
-                      backgroundImage: `url(${segFilmstrip})`,
-                      backgroundSize: "cover",
-                      backgroundPosition: "center",
-                      backgroundRepeat: "no-repeat",
-                    }}
+                  <AspectLockedFilmstrip
+                    src={segFilmstrip}
+                    preferredTileWidth={minScrubThumbnailSize}
+                    className="opacity-70 group-hover:opacity-100 transition-opacity"
                   />
                 ) : segThumb ? (
-                  <div
-                    className="w-full h-full opacity-70 group-hover:opacity-100 transition-opacity"
-                    style={{
-                      backgroundImage: `url(${segThumb})`,
-                      backgroundSize: "cover",
-                      backgroundPosition: "center",
-                    }}
+                  <AspectLockedFilmstrip
+                    src={segThumb}
+                    isSingleFrame
+                    className="opacity-70 group-hover:opacity-100 transition-opacity"
                   />
                 ) : (
                   <div className="w-full h-full bg-zinc-850 flex items-center justify-center text-[9px] text-zinc-400 font-mono">
@@ -15395,16 +15402,15 @@ function UnifiedPlayerCore({
     if (activeFilmstrip) {
       return (
         <div
-          className="absolute inset-0 w-full h-full opacity-60 group-hover:opacity-100 transition-opacity rounded select-none"
+          className="absolute inset-0 w-full h-full opacity-60 group-hover:opacity-100 transition-opacity rounded overflow-hidden select-none"
           draggable={false}
           onDragStart={(e) => e.preventDefault()}
-          style={{
-            backgroundImage: `url(${activeFilmstrip})`,
-            backgroundSize: "cover",
-            backgroundPosition: "left center",
-            backgroundRepeat: "no-repeat",
-          }}
-        />
+        >
+          <AspectLockedFilmstrip
+            src={activeFilmstrip}
+            preferredTileWidth={minScrubThumbnailSize}
+          />
+        </div>
       );
     }
 
@@ -15533,16 +15539,12 @@ function UnifiedPlayerCore({
                   >
                     {hasValidThumb && v.widthPct >= 5 && (
                       <div
-                        className="w-full h-full opacity-60 rounded-sm select-none"
+                        className="w-full h-full opacity-60 rounded-sm overflow-hidden select-none"
                         draggable={false}
                         onDragStart={(e) => e.preventDefault()}
-                        style={{
-                          backgroundImage: `url(${thumbUrl})`,
-                          backgroundSize: "cover",
-                          backgroundPosition: "left center",
-                          backgroundRepeat: "no-repeat",
-                        }}
-                      />
+                      >
+                        <AspectLockedFilmstrip src={thumbUrl} isSingleFrame />
+                      </div>
                     )}
                   </div>
                 );
@@ -15621,28 +15623,28 @@ function UnifiedPlayerCore({
                   >
                     {blockFilmstrip ? (
                       <div
-                        className="w-full h-full brightness-85 hover:brightness-110 transition-all select-none"
+                        className="w-full h-full brightness-85 hover:brightness-110 transition-all select-none overflow-hidden"
                         draggable={false}
                         onDragStart={(e) => e.preventDefault()}
-                        style={{
-                          backgroundImage: `url(${blockFilmstrip})`,
-                          backgroundSize: "cover",
-                          backgroundPosition: "left center",
-                          backgroundRepeat: "no-repeat",
-                        }}
-                      />
+                      >
+                        <AspectLockedFilmstrip
+                          src={blockFilmstrip}
+                          preferredTileWidth={minScrubThumbnailSize}
+                          slicePositionFrac={
+                            v.isSlice && v.totalSlices && v.totalSlices > 1
+                              ? v.sliceIndex / (v.totalSlices - 1)
+                              : undefined
+                          }
+                        />
+                      </div>
                     ) : hasValidThumb ? (
                       <div
-                        className="w-full h-full brightness-85 hover:brightness-110 transition-all select-none"
+                        className="w-full h-full brightness-85 hover:brightness-110 transition-all select-none overflow-hidden"
                         draggable={false}
                         onDragStart={(e) => e.preventDefault()}
-                        style={{
-                          backgroundImage: `url(${thumbUrl})`,
-                          backgroundSize: "cover",
-                          backgroundPosition: "left center",
-                          backgroundRepeat: "no-repeat",
-                        }}
-                      />
+                      >
+                        <AspectLockedFilmstrip src={thumbUrl} isSingleFrame />
+                      </div>
                     ) : (
                       <div className="w-full h-full flex items-center justify-center opacity-10">
                         <ImageIcon className="w-3 h-3 text-white" />
@@ -15931,6 +15933,7 @@ function UnifiedPlayerCore({
               onTogglePhotos={onTogglePhotos}
               searchQuery={searchQuery}
               onSearchQueryChange={onSearchQueryChange}
+              minScrubThumbnailSize={minScrubThumbnailSize}
             />
           </div>
         )}
@@ -18431,14 +18434,12 @@ function UnifiedPlayerCore({
                       );
                       if (f) {
                         return (
-                          <div
-                            className="absolute inset-0 w-full h-full z-0 pointer-events-none"
-                            style={{
-                              backgroundImage: `url(${f})`,
-                              backgroundSize: "auto 100%",
-                              backgroundPosition: `${offsetPct}% center`,
-                            }}
-                          />
+                          <div className="absolute inset-0 w-full h-full z-0 pointer-events-none overflow-hidden">
+                            <AspectLockedFilmstrip
+                              src={f}
+                              slicePositionFrac={offsetPct / 100}
+                            />
+                          </div>
                         );
                       } else if (t) {
                         return (
@@ -20250,28 +20251,28 @@ function UnifiedPlayerCore({
                           >
                             {blockFilmstrip ? (
                               <div
-                                className="w-full h-full brightness-75 group-hover:brightness-100 transition-all rounded-sm select-none"
+                                className="w-full h-full brightness-75 group-hover:brightness-100 transition-all rounded-sm overflow-hidden select-none"
                                 draggable={false}
                                 onDragStart={(e) => e.preventDefault()}
-                                style={{
-                                  backgroundImage: `url(${blockFilmstrip})`,
-                                  backgroundSize: "cover",
-                                  backgroundPosition: "left center",
-                                  backgroundRepeat: "no-repeat",
-                                }}
-                              />
+                              >
+                                <AspectLockedFilmstrip
+                                  src={blockFilmstrip}
+                                  preferredTileWidth={minScrubThumbnailSize}
+                                  slicePositionFrac={
+                                    v.isSlice && v.totalSlices && v.totalSlices > 1
+                                      ? v.sliceIndex / (v.totalSlices - 1)
+                                      : undefined
+                                  }
+                                />
+                              </div>
                             ) : hasValidThumb ? (
                               <div
-                                className="w-full h-full brightness-75 group-hover:brightness-100 transition-all rounded-sm select-none"
+                                className="w-full h-full brightness-75 group-hover:brightness-100 transition-all rounded-sm overflow-hidden select-none"
                                 draggable={false}
                                 onDragStart={(e) => e.preventDefault()}
-                                style={{
-                                  backgroundImage: `url(${thumbUrl})`,
-                                  backgroundSize: "cover",
-                                  backgroundPosition: "left center",
-                                  backgroundRepeat: "no-repeat",
-                                }}
-                              />
+                              >
+                                <AspectLockedFilmstrip src={thumbUrl} isSingleFrame />
+                              </div>
                             ) : (
                               <div className="w-full h-full flex items-center justify-center opacity-10">
                                 <ImageIcon className="w-4 h-4 text-white" />
@@ -20654,16 +20655,12 @@ function UnifiedPlayerCore({
                         >
                           {hasValidThumb && v.widthPct >= 5 && (
                             <div
-                              className="w-full h-full opacity-60 rounded-sm select-none"
+                              className="w-full h-full opacity-60 rounded-sm overflow-hidden select-none"
                               draggable={false}
                               onDragStart={(e) => e.preventDefault()}
-                              style={{
-                                backgroundImage: `url(${thumbUrl})`,
-                                backgroundSize: "cover",
-                                backgroundPosition: "left center",
-                                backgroundRepeat: "no-repeat",
-                              }}
-                            />
+                            >
+                              <AspectLockedFilmstrip src={thumbUrl} isSingleFrame />
+                            </div>
                           )}
                         </div>
                       );
@@ -21017,8 +21014,8 @@ function UnifiedPlayerCore({
                 }}
                 className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-blue-950/40 hover:text-blue-200 rounded-lg transition-colors cursor-pointer text-left font-semibold text-[11px]"
               >
-                <List className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                <span className="text-blue-300">View Item in List View</span>
+                <FolderOpen className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span className="text-blue-300">View Item in Folders View</span>
               </button>
 
               <button

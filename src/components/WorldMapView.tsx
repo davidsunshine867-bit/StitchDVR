@@ -1,4 +1,5 @@
 import React, { useMemo, useState, useEffect, useCallback, useRef } from "react";
+import AspectLockedFilmstrip from "./AspectLockedFilmstrip";
 import {
   MapPin,
   Copy,
@@ -1374,7 +1375,7 @@ const MapItemFilmstrip: React.FC<MapItemFilmstripProps> = ({
     if (isBackgroundProcessingPaused() || isQueuesPausedForUiOrPlayback() || pendingMapFilmstrips.has(video.id)) return;
     let active = true;
     pendingMapFilmstrips.add(video.id);
-    void generateFilmstrip(video.file, 6, video.startTime || 0, undefined, undefined, false)
+    void generateFilmstrip(video.file, 8, video.startTime || 0, undefined, undefined, false)
       .then((url) => {
         if (url) {
           setFilmstripCacheEntry(video.id, url);
@@ -1417,12 +1418,11 @@ const MapItemFilmstrip: React.FC<MapItemFilmstripProps> = ({
       className="relative mt-1.5 h-10 w-full rounded-md overflow-hidden bg-zinc-900 border border-zinc-800/90 hover:border-blue-500/60 cursor-pointer group/strip"
     >
       {stripUrl ? (
-        <img
+        <AspectLockedFilmstrip
           src={stripUrl}
+          isSingleFrame={isPhotoItem}
           alt={video.name}
-          loading="lazy"
-          decoding="async"
-          className="w-full h-full object-cover opacity-90 group-hover/strip:opacity-100 transition-opacity"
+          className="opacity-90 group-hover/strip:opacity-100 transition-opacity"
         />
       ) : (
         <div className="w-full h-full flex items-center justify-center gap-1 text-[9.5px] text-zinc-500 font-mono">

@@ -1194,10 +1194,10 @@ export default function SessionManager({
                           onSelectRange(session.startMs, session.endMs, 'list');
                         }}
                         className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white text-xs transition-colors cursor-pointer"
-                        title="View Clips in List View"
+                        title="View Clips in Folders View"
                       >
                         <ListIcon className="w-3 h-3" />
-                        <span>List</span>
+                        <span>Folders</span>
                       </button>
                     </div>
                   </div>

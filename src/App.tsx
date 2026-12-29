@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useMemo, useCallback, DragEvent, Profiler } from "react";
 import UnifiedPlayer from "./components/UnifiedPlayer";
 import CalendarSidebar from "./components/CalendarSidebar";
-import DetailedListView from "./components/DetailedListView";
+import AlbumDirectoryBrowser from "./components/AlbumDirectoryBrowser";
 import ThumbnailGridView from "./components/ThumbnailGridView";
 import WorldMapView, { notifyMapAlbumFilesAdded, prewarmMapSessionCache } from "./components/WorldMapView";
 import {
@@ -171,6 +171,7 @@ import {
   clearAllBackgroundMediaQueuesAndCaches,
   getMobileFiles,
   setThumbnailCacheEntry,
+  SCRUB_THUMB_WIDTH_EVENT,
 } from "./utils";
 import { loadAllAlbumThumbRecords, type AlbumScrubSample } from "./albumThumbStore";
 
@@ -267,7 +268,6 @@ const yieldToEventLoop = (): Promise<void> =>
 import {
   Loader2,
   Clapperboard,
-  List,
   LayoutGrid,
   Library,
   Play,
@@ -1615,14 +1615,22 @@ export default function App() {
       );
     },
   );
-  useEffect(
-    () =>
-      safeLocalStorage.setItem(
-        "stitch_dvr_min_scrub_thumbnail_size",
-        minScrubThumbnailSize.toString(),
-      ),
-    [minScrubThumbnailSize],
-  );
+  const minScrubMountedRef = useRef(false);
+  useEffect(() => {
+    safeLocalStorage.setItem(
+      "stitch_dvr_min_scrub_thumbnail_size",
+      minScrubThumbnailSize.toString(),
+    );
+    if (minScrubMountedRef.current) {
+      window.dispatchEvent(
+        new CustomEvent<number>(SCRUB_THUMB_WIDTH_EVENT, {
+          detail: minScrubThumbnailSize,
+        }),
+      );
+    } else {
+      minScrubMountedRef.current = true;
+    }
+  }, [minScrubThumbnailSize]);
 
   const [footageScrubRows, setFootageScrubRows] = useState<number>(() => {
     return parseInt(
@@ -11606,7 +11614,7 @@ export default function App() {
               </button>
               <button
                 onClick={() => {
-                  recordSubsystemActivity("UI", `Switched view -> list (from ${viewMode})`);
+                  recordSubsystemActivity("UI", `Switched view -> folders (from ${viewMode})`);
                   setViewMode("list");
                   if (isMobileView) setIsMobileMenuOpen(false);
                 }}
@@ -11615,9 +11623,10 @@ export default function App() {
                     ? "bg-zinc-850 text-white shadow-sm font-bold border border-zinc-700/60"
                     : "text-zinc-400 hover:text-white"
                 }`}
+                title="Browse organized folders, filmstrips, Explorer selection, and batch metadata tools"
               >
-                <List className="w-3.5 h-3.5" />
-                <span>List</span>
+                <FolderOpen className="w-3.5 h-3.5 text-amber-400" />
+                <span>Folders</span>
               </button>
               <button
                 onClick={() => {
@@ -13017,100 +13026,105 @@ export default function App() {
             )}
             {viewMode === "list" && (
               <div className="flex flex-col flex-1 h-full min-h-0 font-group-ui font-group-hover-highlight">
-                <Profiler id="DetailedListView" onRender={onReactProfileRender}>
-                  <DetailedListView
-                isActive={viewMode === "list"}
-                activeAlbum={activeAlbum}
-                authorizedDrives={effectiveAuthorizedDrives}
-                listFocusSeq={listFocusSeq}
-                volume={globalVolume}
-                onVolumeChange={handleGlobalVolumeChange}
-                videos={activeAlbum ? allAlbumVideos : videos}
-                folderFilterContext={folderFilterContext}
-                lastViewedVideoId={lastViewedVideoId}
-                lastPlayedVideoName={lastPlayedVideoName}
-                onToggleExclude={handleToggleExclude}
-                onBatchToggleExclude={(videoIds, exclude) => {
-                  const idSet = new Set(videoIds);
-                  setVideos((prev) => {
-                    const newVids = prev.map((v) => idSet.has(v.id) ? { ...v, excluded: exclude } : v);
-                    videosRef.current = newVids;
-                    videoIds.forEach((id) => updateCachedMetadata(id, { excluded: exclude }));
-                    return newVids;
-                  });
-                }}
-                onUpdateVideo={(updatedVid) => {
-                  if (updatedVid.rotation !== undefined) {
-                    setMediaRotation(updatedVid.name, updatedVid.rotation);
-                    if (updatedVid.relativePath) {
-                      setMediaRotation(updatedVid.relativePath, updatedVid.rotation);
-                    }
-                  }
-                  setVideos((prev) => {
-                    const newVids = prev.map((v) => v.id === updatedVid.id ? updatedVid : v);
-                    videosRef.current = newVids;
-                    updateCachedMetadata(updatedVid.id, {
-                      duration: updatedVid.duration,
-                      startTime: updatedVid.startTime,
-                      name: updatedVid.name,
-                      size: updatedVid.size,
-                      rotation: updatedVid.rotation,
-                      timeOffsetHours: updatedVid.timeOffsetHours,
-                      userCalibrated: true,
-                    });
-                    return newVids;
-                  });
-                }}
-                onBatchUpdateVideos={(updatedVids) => {
-                  const map = new Map(updatedVids.map((v) => [v.id, v]));
-                  setVideos((prev) => {
-                    const newVids = prev.map((v) => map.get(v.id) || v);
-                    videosRef.current = newVids;
-                    updatedVids.forEach((v) => {
-                      updateCachedMetadata(v.id, {
-                        duration: v.duration,
-                        startTime: v.startTime,
-                        name: v.name,
-                        size: v.size,
-                        rotation: v.rotation,
-                        timeOffsetHours: v.timeOffsetHours,
-                        userCalibrated: true,
+                <Profiler id="AlbumDirectoryBrowser" onRender={onReactProfileRender}>
+                  <AlbumDirectoryBrowser
+                    explorerMode
+                    variant="player"
+                    isActive={viewMode === "list"}
+                    isVisible={viewMode === "list"}
+                    album={activeAlbum || null}
+                    authorizedDrives={effectiveAuthorizedDrives}
+                    listFocusSeq={listFocusSeq}
+                    volume={globalVolume}
+                    onVolumeChange={handleGlobalVolumeChange}
+                    videos={activeAlbum ? allAlbumVideos : videos}
+                    activePlayingVideo={activePlayingVideo || null}
+                    folderFilterContext={folderFilterContext}
+                    lastViewedVideoId={lastViewedVideoId}
+                    lastPlayedVideoName={lastPlayedVideoName}
+                    includePhotos={includePhotos}
+                    onTogglePhotos={() => setIncludePhotos((prev) => !prev)}
+                    minScrubThumbnailSize={minScrubThumbnailSize}
+                    onChangeMinScrubThumbnailSize={setMinScrubThumbnailSize}
+                    onToggleExclude={handleToggleExclude}
+                    onBatchToggleExclude={(videoIds, exclude) => {
+                      const idSet = new Set(videoIds);
+                      setVideos((prev) => {
+                        const newVids = prev.map((v) => idSet.has(v.id) ? { ...v, excluded: exclude } : v);
+                        videosRef.current = newVids;
+                        videoIds.forEach((id) => updateCachedMetadata(id, { excluded: exclude }));
+                        return newVids;
                       });
-                    });
-                    return newVids;
-                  });
-                }}
-                pictureDuration={pictureDuration}
-                onChangePictureDuration={setPictureDuration}
-                thumbnailScale={thumbnailScale}
-                onPlayVideo={(v, time) => {
-                  const targetTime = time ?? v.startTime;
-                  if (isTimelineFiltered) {
-                    setIsTimelineFiltered(false);
-                  }
-                  setTimeRange((prevRange) => {
-                    if (!prevRange || targetTime < prevRange.start || targetTime > prevRange.end) {
-                      return {
-                        start: getStartOfDay(targetTime),
-                        end: getEndOfDay(targetTime),
-                      };
-                    }
-                    return prevRange;
-                  });
-                  setGlobalFocusTime(targetTime);
-                  setActivePlayingVideo(v);
-                  setLastViewedVideoId(v.id);
-                  setFolderFilterContext(null);
-                  setJumpToTime({
-                    timestamp: targetTime,
-                    videoId: v.id,
-                    autoPlay: true,
-                    fromSearch: false,
-                    reqId: Date.now() + Math.random(),
-                  });
-                  setViewMode("player");
-                }}
-              />
+                    }}
+                    onUpdateVideo={(updatedVid) => {
+                      if (updatedVid.rotation !== undefined) {
+                        setMediaRotation(updatedVid.name, updatedVid.rotation);
+                        if (updatedVid.relativePath) {
+                          setMediaRotation(updatedVid.relativePath, updatedVid.rotation);
+                        }
+                      }
+                      setVideos((prev) => {
+                        const newVids = prev.map((v) => v.id === updatedVid.id ? updatedVid : v);
+                        videosRef.current = newVids;
+                        updateCachedMetadata(updatedVid.id, {
+                          duration: updatedVid.duration,
+                          startTime: updatedVid.startTime,
+                          name: updatedVid.name,
+                          size: updatedVid.size,
+                          rotation: updatedVid.rotation,
+                          timeOffsetHours: updatedVid.timeOffsetHours,
+                          userCalibrated: true,
+                        });
+                        return newVids;
+                      });
+                    }}
+                    onBatchUpdateVideos={(updatedVids) => {
+                      const map = new Map(updatedVids.map((v) => [v.id, v]));
+                      setVideos((prev) => {
+                        const newVids = prev.map((v) => map.get(v.id) || v);
+                        videosRef.current = newVids;
+                        updatedVids.forEach((v) => {
+                          updateCachedMetadata(v.id, {
+                            duration: v.duration,
+                            startTime: v.startTime,
+                            name: v.name,
+                            size: v.size,
+                            rotation: v.rotation,
+                            timeOffsetHours: v.timeOffsetHours,
+                            userCalibrated: true,
+                          });
+                        });
+                        return newVids;
+                      });
+                    }}
+                    onSelectMedia={(v, offsetSec = 0) => {
+                      const targetTime = v.startTime + (offsetSec ? offsetSec * 1000 : 0);
+                      if (isTimelineFiltered) {
+                        setIsTimelineFiltered(false);
+                      }
+                      setTimeRange((prevRange) => {
+                        if (!prevRange || targetTime < prevRange.start || targetTime > prevRange.end) {
+                          return {
+                            start: getStartOfDay(targetTime),
+                            end: getEndOfDay(targetTime),
+                          };
+                        }
+                        return prevRange;
+                      });
+                      setGlobalFocusTime(targetTime);
+                      setActivePlayingVideo(v);
+                      setLastViewedVideoId(v.id);
+                      setFolderFilterContext(null);
+                      setJumpToTime({
+                        timestamp: targetTime,
+                        videoId: v.id,
+                        autoPlay: true,
+                        fromSearch: false,
+                        reqId: Date.now() + Math.random(),
+                      });
+                      setViewMode("player");
+                    }}
+                  />
                 </Profiler>
               </div>
             )}
@@ -13986,8 +14000,8 @@ export default function App() {
             }}
             className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-zinc-900 hover:text-white rounded-lg transition-colors cursor-pointer text-left text-blue-400 hover:text-blue-300"
           >
-            <List className="w-3.5 h-3.5" />
-            <span>View Folder in List View</span>
+            <FolderOpen className="w-3.5 h-3.5 text-amber-400" />
+            <span>View Folder in Folders View</span>
           </button>
           <button
             onClick={() => {

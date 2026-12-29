@@ -1769,10 +1769,10 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
                   type="button"
                   onClick={() => onOpenInList(currentPoint)}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800/95 hover:bg-zinc-700 text-zinc-100 text-xs font-medium cursor-pointer transition-colors"
-                  title="Open in List View"
+                  title="Open in Folders View"
                 >
                   <ListIcon className="w-3.5 h-3.5 text-sky-300" />
-                  <span className="hidden sm:inline">List</span>
+                  <span className="hidden sm:inline">Folders</span>
                 </button>
               )}
 

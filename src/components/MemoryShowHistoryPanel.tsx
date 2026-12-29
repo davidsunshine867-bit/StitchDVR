@@ -196,10 +196,10 @@ const MemoryShowHistoryRow: React.FC<MemoryShowHistoryRowProps> = ({
               type="button"
               onClick={() => onOpenInList(point)}
               className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700/80 text-zinc-200 text-[10px] font-medium cursor-pointer transition-colors"
-              title="Open and highlight this item in the Map List View"
+              title="Open and highlight this item in Folders View"
             >
               <ListIcon className="w-3 h-3 shrink-0 text-sky-300" />
-              <span className="hidden sm:inline">List</span>
+              <span className="hidden sm:inline">Folders</span>
             </button>
             <HistoryAlbumAction
               matchingAlbums={matchingAlbums}
