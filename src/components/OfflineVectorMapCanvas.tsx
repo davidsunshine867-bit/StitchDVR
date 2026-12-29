@@ -104,6 +104,32 @@ export interface OfflineMapHoverPayload {
   allThumbRects?: MapScreenThumbRect[];
 }
 
+/** The round play button in the bottom right corner of a thumbnail. */
+export function thumbPlayButton(rect: { x: number; y: number; w: number; h: number }) {
+  const r = Math.max(7, Math.min(16, Math.min(rect.w, rect.h) * 0.19));
+  return { x: rect.x + rect.w - r - 3, y: rect.y + rect.h - r - 3, r };
+}
+
+export function drawThumbPlayButton(
+  ctx: CanvasRenderingContext2D,
+  { x, y, r }: { x: number; y: number; r: number },
+): void {
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(9, 9, 11, 0.82)";
+  ctx.fill();
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = Math.max(1.2, r * 0.12);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x - r * 0.3, y - r * 0.48);
+  ctx.lineTo(x + r * 0.55, y);
+  ctx.lineTo(x - r * 0.3, y + r * 0.48);
+  ctx.closePath();
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+}
+
 const camKey = (c: { mx: number; my: number; zoom: number }) =>
   `${c.mx.toFixed(9)},${c.my.toFixed(9)},${c.zoom.toFixed(4)}`;
 
@@ -113,6 +139,8 @@ interface OfflineVectorMapCanvasProps {
   clusters: OfflineMapPinCluster[];
   selectedClusterKey: string | null;
   onSelectCluster: (clusterKey: string | null) => void;
+  /** Adds a round play button to every thumbnail, which plays all of its items. */
+  onPlayGroup?: (members: OfflineMapPinCluster[]) => void;
   cameraTarget?: OfflineMapCameraTarget | null;
   fitTarget?: OfflineMapFitTarget | null;
   initialCamera?: OfflineMapCameraSnapshot | null;
@@ -546,6 +574,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   clusters,
   selectedClusterKey,
   onSelectCluster,
+  onPlayGroup,
   cameraTarget,
   fitTarget,
   initialCamera,
@@ -584,6 +613,8 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   onHoverClusterRef.current = onHoverClusterChange;
   const onMapMoveOrZoomOutRef = useRef(onMapMoveOrZoomOut);
   onMapMoveOrZoomOutRef.current = onMapMoveOrZoomOut;
+  const onPlayGroupRef = useRef(onPlayGroup);
+  onPlayGroupRef.current = onPlayGroup;
   const locationPickerRef = useRef(locationPicker);
   locationPickerRef.current = locationPicker;
   const onPickLocationRef = useRef(onPickLocation);
@@ -1802,6 +1833,8 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         ctx.textBaseline = "middle";
         ctx.fillText(txt, bx + bw / 2, by + bh / 2 + 0.5);
       }
+
+      if (onPlayGroupRef.current) drawThumbPlayButton(ctx, thumbPlayButton(sc.thumbRect!));
     }
 
     // Active pulsing beacon ring during screensaver + live screen position broadcast
@@ -2234,6 +2267,16 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     }
     return null;
   }, []);
+
+  const findHitPlayButton = useCallback(
+    (px: number, py: number): ScreenCluster | null => {
+      const card = onPlayGroupRef.current ? findHitThumbCard(px, py) : null;
+      if (!card) return null;
+      const btn = thumbPlayButton(card.thumbRect!);
+      return Math.hypot(px - btn.x, py - btn.y) <= btn.r + 2 ? card : null;
+    },
+    [findHitThumbCard],
+  );
 
   // Mouse wheel always zooms the map centered on the pointer (never resizes thumbnails)
   const handleWheel = useCallback(
@@ -2760,6 +2803,12 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         return;
       }
 
+      const playCard = findHitPlayButton(px, py);
+      if (playCard) {
+        onPlayGroupRef.current?.(playCard.members);
+        return;
+      }
+
       const hit = findHitCluster(px, py);
       if (!hit) {
         onSelectCluster(null);
@@ -2774,6 +2823,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     },
     [
       findHitCluster,
+      findHitPlayButton,
       onSelectCluster,
       animateCameraTo,
       emitCameraSnapshotNow,
@@ -2798,12 +2848,13 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       const rect = e.currentTarget.getBoundingClientRect();
       const px = e.clientX - rect.left;
       const py = e.clientY - rect.top;
+      if (findHitPlayButton(px, py)) return;
       const worldPx = TILE_SIZE * Math.pow(2, camRef.current.zoom);
       const mx = camRef.current.mx + (px - size.width / 2) / worldPx;
       const my = Math.max(0.05, Math.min(0.95, camRef.current.my + (py - size.height / 2) / worldPx));
       animateCameraTo(wrapLng(mercXToLng(mx)), mercYToLat(my), camRef.current.zoom + 1.8, 300);
     },
-    [size.width, size.height, animateCameraTo, fitPointsNow, onInteractionModeChange, onPolygonClosedChange],
+    [size.width, size.height, animateCameraTo, findHitPlayButton, fitPointsNow, onInteractionModeChange, onPolygonClosedChange],
   );
 
   // Accurate scale bar at current viewport center latitude

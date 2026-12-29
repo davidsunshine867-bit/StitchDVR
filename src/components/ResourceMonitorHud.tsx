@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { surfacePortalTarget, useSurfaceWindow } from "../multiscreen/surfaceContext";
 import {
   Activity,
   AlertTriangle,
@@ -29,15 +31,28 @@ import {
 import { OverlayBounds } from "./DateTimeHudOverlay";
 import { safeLocalStorage } from "../utils";
 
-export const RESOURCE_MONITOR_POSITION_STORAGE_KEY = "stitch_dvr_resource_monitor_pos";
+export const RESOURCE_MONITOR_POSITION_STORAGE_KEY = "stitch_dvr_resource_monitor_window_pos";
 export const RESOURCE_MONITOR_SIZE_STORAGE_KEY = "stitch_dvr_resource_monitor_size";
 
-const DEFAULT_POS = { xPercent: 1.5, yPercent: 32 };
+const DEFAULT_POS = { xPercent: 26, yPercent: 26 };
 const DEFAULT_SIZE = { width: 520, height: 540 };
+const MIN_SIZE = { width: 280, height: 200 };
+
+const RESIZE_EDGES = [
+  { x: 0, y: -1, className: "inset-x-3 top-0 h-1.5 cursor-ns-resize" },
+  { x: 0, y: 1, className: "inset-x-3 bottom-0 h-1.5 cursor-ns-resize" },
+  { x: -1, y: 0, className: "inset-y-3 left-0 w-1.5 cursor-ew-resize" },
+  { x: 1, y: 0, className: "inset-y-3 right-0 w-1.5 cursor-ew-resize" },
+  { x: -1, y: -1, className: "left-0 top-0 w-3 h-3 cursor-nwse-resize" },
+  { x: 1, y: -1, className: "right-0 top-0 w-3 h-3 cursor-nesw-resize" },
+  { x: -1, y: 1, className: "left-0 bottom-0 w-3 h-3 cursor-nesw-resize" },
+] as const;
 const MAX_GRAPH_POINTS = 60;
 
 export interface ResourceMonitorHudProps {
   isOpen: boolean;
+  /** Its player is on screen in this window. */
+  isShown: boolean;
   onClose: () => void;
   decoderState: DecoderRuntimeState;
   onManualOverride: (engine: DecoderEngine) => void;
@@ -296,6 +311,7 @@ const ResourceMonitorPanel: React.FC<ResourceMonitorHudProps> = ({
   onManualOverride,
   onResumeAuto,
   onBoundsChange,
+  isShown,
 }) => {
   const [copied, setCopied] = useState(false);
   const [showEventLog, setShowEventLog] = useState(true);
@@ -318,8 +334,8 @@ const ResourceMonitorPanel: React.FC<ResourceMonitorHudProps> = ({
         const s = JSON.parse(saved);
         if (typeof s.width === "number" && typeof s.height === "number") {
           return {
-            width: Math.max(400, Math.min(820, s.width)),
-            height: Math.max(360, Math.min(760, s.height)),
+            width: Math.max(MIN_SIZE.width, s.width),
+            height: Math.max(MIN_SIZE.height, s.height),
           };
         }
       }
@@ -331,6 +347,23 @@ const ResourceMonitorPanel: React.FC<ResourceMonitorHudProps> = ({
     w: size.width,
     h: size.height,
   });
+
+  // The panel lies over the whole window, so that the video area does not limit its size. The anchor
+  // stays in the player, which is where the bounds are reported for.
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const surfaceWin = useSurfaceWindow();
+  const [fullscreenEl, setFullscreenEl] = useState<Element | null>(null);
+  useEffect(() => {
+    const doc = surfaceWin.document;
+    const sync = () => setFullscreenEl(doc.fullscreenElement);
+    sync();
+    doc.addEventListener("fullscreenchange", sync);
+    return () => doc.removeEventListener("fullscreenchange", sync);
+  }, [surfaceWin]);
+  const layerHost =
+    fullscreenEl && anchor && fullscreenEl.contains(anchor) && !fullscreenEl.contains(surfacePortalTarget(surfaceWin))
+      ? fullscreenEl
+      : surfacePortalTarget(surfaceWin);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const isDraggingRef = useRef(false);
@@ -352,12 +385,12 @@ const ResourceMonitorPanel: React.FC<ResourceMonitorHudProps> = ({
   }, [size]);
 
   const reportBounds = useCallback(() => {
-    if (!isOpen || !containerRef.current) {
+    const player = anchor?.parentElement;
+    if (!isOpen || !isShown || !containerRef.current || !player) {
       onBoundsChange?.(null);
       return;
     }
-    const parentEl = containerRef.current.parentElement || document.body;
-    const parentRect = parentEl.getBoundingClientRect();
+    const parentRect = player.getBoundingClientRect();
     const elemRect = containerRef.current.getBoundingClientRect();
     const leftPx = elemRect.left - parentRect.left;
     const topPx = elemRect.top - parentRect.top;
@@ -368,6 +401,15 @@ const ResourceMonitorPanel: React.FC<ResourceMonitorHudProps> = ({
           : { w: elemRect.width, h: elemRect.height },
       );
     }
+    const isBesidePlayer =
+      elemRect.right <= parentRect.left ||
+      elemRect.left >= parentRect.right ||
+      elemRect.bottom <= parentRect.top ||
+      elemRect.top >= parentRect.bottom;
+    if (isBesidePlayer) {
+      onBoundsChange?.(null);
+      return;
+    }
     onBoundsChange?.({
       isOpen: true,
       top: Math.max(0, topPx),
@@ -376,10 +418,10 @@ const ResourceMonitorPanel: React.FC<ResourceMonitorHudProps> = ({
       right: Math.max(0, parentRect.width - (leftPx + elemRect.width)),
       isRightSide: leftPx + elemRect.width / 2 > parentRect.width / 2,
     });
-  }, [isOpen, onBoundsChange]);
+  }, [isOpen, isShown, anchor, onBoundsChange]);
 
   useEffect(() => {
-    if (!isOpen) {
+    if (!isOpen || !isShown) {
       onBoundsChange?.(null);
       return;
     }
@@ -387,12 +429,13 @@ const ResourceMonitorPanel: React.FC<ResourceMonitorHudProps> = ({
     const el = containerRef.current;
     const ro = el ? new ResizeObserver(reportBounds) : null;
     if (el && ro) ro.observe(el);
+    if (anchor?.parentElement && ro) ro.observe(anchor.parentElement);
     window.addEventListener("resize", reportBounds);
     return () => {
       if (ro) ro.disconnect();
       window.removeEventListener("resize", reportBounds);
     };
-  }, [isOpen, reportBounds, position, size, onBoundsChange]);
+  }, [isOpen, isShown, anchor, layerHost, reportBounds, position, size, onBoundsChange]);
 
   const handleMouseDown = (e: React.MouseEvent) => {
     const target = e.target as HTMLElement | null;
@@ -435,7 +478,9 @@ const ResourceMonitorPanel: React.FC<ResourceMonitorHudProps> = ({
     window.addEventListener("mouseup", onUp);
   };
 
-  const handleResizeStart = (e: React.MouseEvent) => {
+  // The panel fills whatever space it is in; only that space limits its size.
+  const handleResizeStart = (e: React.MouseEvent, edgeX: -1 | 0 | 1, edgeY: -1 | 0 | 1) => {
+    if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
     const el = containerRef.current;
@@ -443,34 +488,54 @@ const ResourceMonitorPanel: React.FC<ResourceMonitorHudProps> = ({
     if (!el || !parent) return;
 
     isResizingRef.current = true;
+    const win = el.ownerDocument.defaultView || window;
     const parentRect = parent.getBoundingClientRect();
     const elemRect = el.getBoundingClientRect();
     const startX = e.clientX;
     const startY = e.clientY;
-    const startW = elemRect.width;
-    const startH = elemRect.height;
-    const availW = Math.max(400, parentRect.right - elemRect.left - 8);
-    const availH = Math.max(360, parentRect.bottom - elemRect.top - 8);
+    const startLeft = elemRect.left - parentRect.left;
+    const startTop = elemRect.top - parentRect.top;
+    const maxW = parentRect.width - 16;
+    const maxH = parentRect.height - 16;
+    const clampW = (w: number, max: number) => Math.round(Math.max(MIN_SIZE.width, Math.min(max, w)));
+    const clampH = (h: number, max: number) => Math.round(Math.max(MIN_SIZE.height, Math.min(max, h)));
 
     const onMove = (ev: MouseEvent) => {
       if (!isResizingRef.current) return;
-      setSize({
-        width: Math.round(Math.max(400, Math.min(Math.min(820, availW), startW + (ev.clientX - startX)))),
-        height: Math.round(Math.max(360, Math.min(Math.min(760, availH), startH + (ev.clientY - startY)))),
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      const width =
+        edgeX === 0
+          ? elemRect.width
+          : edgeX > 0
+            ? clampW(elemRect.width + dx, maxW)
+            : clampW(elemRect.width - dx, startLeft + elemRect.width - 8);
+      const height =
+        edgeY === 0
+          ? elemRect.height
+          : edgeY > 0
+            ? clampH(elemRect.height + dy, maxH)
+            : clampH(elemRect.height - dy, startTop + elemRect.height - 8);
+      setSize({ width: Math.round(width), height: Math.round(height) });
+      setHudDims({ w: width, h: height });
+      // The left and top edges move the panel, and it is also pushed back when it grows past the far edge.
+      const left = edgeX < 0 ? startLeft + elemRect.width - width : startLeft;
+      const top = edgeY < 0 ? startTop + elemRect.height - height : startTop;
+      setPosition({
+        xPercent: (Math.max(8, Math.min(left, parentRect.width - width - 8)) / parentRect.width) * 100,
+        yPercent: (Math.max(8, Math.min(top, parentRect.height - height - 8)) / parentRect.height) * 100,
       });
     };
 
     const onUp = () => {
       isResizingRef.current = false;
-      document.body.style.cursor = "";
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      win.removeEventListener("mousemove", onMove);
+      win.removeEventListener("mouseup", onUp);
       reportBounds();
     };
 
-    document.body.style.cursor = "nwse-resize";
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    win.addEventListener("mousemove", onMove);
+    win.addEventListener("mouseup", onUp);
   };
 
   const comparison = useMemo(
@@ -488,12 +553,13 @@ const ResourceMonitorPanel: React.FC<ResourceMonitorHudProps> = ({
     }
   };
 
-  if (!isOpen) return null;
+  if (!isOpen || !isShown) return null;
 
   const history = decoderState.resourceHistory;
   const latest: SystemResourceSnapshot | null = decoderState.latestResource;
-  const chartW = Math.max(240, size.width - 36);
-  const chartH = 88;
+  const chartW = Math.max(240, hudDims.w - 36);
+  // The graph takes most of the height the panel gains.
+  const chartH = Math.round(88 + Math.max(0, hudDims.h - DEFAULT_SIZE.height) * 0.7);
 
   const buildPctLine = (getter: (s: SystemResourceSnapshot) => number | null): string => {
     if (history.length < 2) return "";
@@ -550,7 +616,7 @@ const ResourceMonitorPanel: React.FC<ResourceMonitorHudProps> = ({
       )
     : 0;
 
-  return (
+  const panel = (
     <div
       ref={containerRef}
       data-resource-monitor="true"
@@ -558,7 +624,7 @@ const ResourceMonitorPanel: React.FC<ResourceMonitorHudProps> = ({
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       onMouseDown={handleMouseDown}
-      className="resource-monitor-hud absolute z-[145] select-none rounded-xl bg-zinc-950/92 border border-zinc-700/90 backdrop-blur-md text-zinc-100 shadow-[0_24px_60px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col max-w-[calc(100%-16px)] max-h-[calc(100%-16px)]"
+      className="resource-monitor-hud absolute pointer-events-auto select-none rounded-xl bg-zinc-950/92 border border-zinc-700/90 backdrop-blur-md text-zinc-100 shadow-[0_24px_60px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col max-w-[calc(100%-16px)] max-h-[calc(100%-16px)]"
       style={{
         left: `max(8px, min(${position.xPercent}%, calc(100% - ${Math.ceil(hudDims.w) + 8}px)))`,
         top: `max(8px, min(${position.yPercent}%, calc(100% - ${Math.ceil(hudDims.h) + 8}px)))`,
@@ -887,12 +953,20 @@ const ResourceMonitorPanel: React.FC<ResourceMonitorHudProps> = ({
         </div>
       </div>
 
+      {RESIZE_EDGES.map(({ x, y, className }) => (
+        <div
+          key={`${x},${y}`}
+          data-resize-edge={`${x},${y}`}
+          onMouseDown={(e) => handleResizeStart(e, x, y)}
+          className={`no-drag-rm absolute z-20 ${className}`}
+        />
+      ))}
       {/* Resize Handle */}
       <div
         role="separator"
         aria-label="Resize Resource Monitor"
         title="Drag corner to resize Resource Monitor"
-        onMouseDown={handleResizeStart}
+        onMouseDown={(e) => handleResizeStart(e, 1, 1)}
         className="no-drag-rm absolute right-0 bottom-0 w-4 h-4 cursor-nwse-resize flex items-end justify-end p-0.5 text-zinc-500 hover:text-zinc-200 z-20"
       >
         <svg viewBox="0 0 12 12" className="w-3 h-3" fill="none">
@@ -900,6 +974,15 @@ const ResourceMonitorPanel: React.FC<ResourceMonitorHudProps> = ({
         </svg>
       </div>
     </div>
+  );
+  return (
+    <>
+      <span ref={setAnchor} className="hidden" />
+      {createPortal(
+        <div className="fixed inset-0 z-[145] pointer-events-none">{panel}</div>,
+        layerHost,
+      )}
+    </>
   );
 };
 

@@ -15,6 +15,8 @@ import {
   OfflineMapTheme,
   VisibleMapThumbEntry,
   VisibleMapThumbSnapshot,
+  drawThumbPlayButton,
+  thumbPlayButton,
 } from "./OfflineVectorMapCanvas";
 import { getDecodedMapImage } from "./mapThumbnailHelper";
 import {
@@ -27,6 +29,9 @@ const MIN_CAM_DIST = 1.38;
 const MAX_CAM_DIST = 4.5;
 // Above this thumbnail size, cards are painted at double resolution so they stay sharp
 const HI_RES_THUMB_SCALE = 1.5;
+const SPRITE_W = 192;
+const SPRITE_H = 128;
+const SPRITE_PLAY_BUTTON = thumbPlayButton({ x: 8, y: 8, w: SPRITE_W - 16, h: SPRITE_H - 26 });
 
 export interface GlobeHoverPayload {
   cluster: OfflineMapPinCluster;
@@ -49,6 +54,8 @@ interface WorldGlobe3DCanvasProps {
   clusters: OfflineMapPinCluster[];
   selectedClusterKey: string | null;
   onSelectCluster: (key: string | null) => void;
+  /** Adds a round play button to every thumbnail, which plays all of its items. */
+  onPlayGroup?: (members: OfflineMapPinCluster[]) => void;
   cameraTarget?: OfflineMapCameraTarget | null;
   /** Orbit position to start from (restores the previous view) */
   initialOrbit?: GlobeOrbitSnapshot | null;
@@ -551,8 +558,8 @@ function drawRoundedThumbCardTexture(
   isSelected: boolean,
   resolution: number,
 ): THREE.CanvasTexture {
-  const W = 192;
-  const H = 128;
+  const W = SPRITE_W;
+  const H = SPRITE_H;
   const c = document.createElement("canvas");
   c.width = W * resolution;
   c.height = H * resolution;
@@ -646,6 +653,8 @@ function drawRoundedThumbCardTexture(
     ctx.fillText(txt, bx + bw / 2, by + bh / 2 + 1);
   }
 
+  drawThumbPlayButton(ctx, SPRITE_PLAY_BUTTON);
+
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -678,6 +687,7 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
   clusters,
   selectedClusterKey,
   onSelectCluster,
+  onPlayGroup,
   cameraTarget,
   initialOrbit = null,
   onOrbitSave,
@@ -1601,6 +1611,15 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
     if (!wasClick) return;
     const hit = raycastHit(e.clientX, e.clientY);
     if (hit) {
+      const box = containerRef.current?.getBoundingClientRect();
+      if (onPlayGroup && hit.thumbRect && box) {
+        const u = ((e.clientX - box.left - hit.thumbRect.x) / hit.thumbRect.w) * SPRITE_W;
+        const v = ((e.clientY - box.top - hit.thumbRect.y) / hit.thumbRect.h) * SPRITE_H;
+        if (Math.hypot(u - SPRITE_PLAY_BUTTON.x, v - SPRITE_PLAY_BUTTON.y) <= SPRITE_PLAY_BUTTON.r + 5) {
+          onPlayGroup([hit.cluster]);
+          return;
+        }
+      }
       onSelectClusterRef.current(hit.cluster.key);
       flyToCoords(hit.cluster.coords.lat, hit.cluster.coords.lng, Math.min(camSphRef.current.dist, 2.0), 800);
     } else {

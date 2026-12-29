@@ -23,7 +23,8 @@ import {
   thumbnailCache,
   ThumbnailPrioritization,
 } from "../utils";
-import { createResumeRecorder, openByHand } from "../resumePlayback";
+import { createResumeRecorder, openByHand, useSavedPosition } from "../resumePlayback";
+import { SavedPositionMarker } from "./SavedPositionMarker";
 import { requestQueuedThumbnail } from "./ThumbnailGridView";
 import { useContextMenu } from "../context/ContextMenuContext";
 import { normalizeContextPathForDisplay } from "../contextMenuTypes";
@@ -475,6 +476,7 @@ interface AlbumFilmstripBarProps {
   previewCurrentTime?: number;
   previewDuration?: number;
   onSeekClick: (video: VideoFile, frac: number) => void;
+  onResume: (video: VideoFile) => void;
 }
 
 const AlbumFilmstripBar: React.FC<AlbumFilmstripBarProps> = React.memo(
@@ -487,6 +489,7 @@ const AlbumFilmstripBar: React.FC<AlbumFilmstripBarProps> = React.memo(
     previewCurrentTime = 0,
     previewDuration = 0,
     onSeekClick,
+    onResume,
   }) => {
     const isPic = isPhoto(video.file as any) || isPhoto(video.name);
     const containerRef = useRef<HTMLDivElement>(null);
@@ -698,6 +701,7 @@ const AlbumFilmstripBar: React.FC<AlbumFilmstripBarProps> = React.memo(
       preferredTileWidth,
     ]);
 
+    const savedSec = useSavedPosition(video);
     const totalDur = video.duration || 0;
     const playheadDur = previewDuration > 0 ? previewDuration : totalDur;
     const playheadPct =
@@ -755,6 +759,12 @@ const AlbumFilmstripBar: React.FC<AlbumFilmstripBarProps> = React.memo(
             <span>Loading filmstrip frames...</span>
           </div>
         )}
+
+        <SavedPositionMarker
+          seconds={savedSec}
+          duration={playheadDur}
+          onResume={() => onResume(video)}
+        />
 
         {/* Active playback position line */}
         {playheadPct !== null && (
@@ -1722,7 +1732,7 @@ const FilmstripMediaRow: React.FC<{
                 onSelect(video, 0);
               }}
               className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600/85 hover:bg-blue-500 text-white text-[11px] font-medium cursor-pointer transition-colors"
-              title="Play from start"
+              title="Play, from where you left off if there is a saved position"
             >
               <Play className="w-3 h-3 fill-current" />
               <span>Play</span>
@@ -1739,6 +1749,7 @@ const FilmstripMediaRow: React.FC<{
           isActivePreview={isActivePreview}
           previewCurrentTime={previewCurrentTime}
           previewDuration={previewDuration}
+          onResume={(vid) => onSelect(vid, 0)}
           onSeekClick={(vid, frac) => {
             if (actionCtx.explorerMode && actionCtx.onPreviewVideo) {
               actionCtx.onPreviewVideo(vid, frac);

@@ -169,6 +169,7 @@ import {
   MapGroupFanoutOverlay,
 } from "./MapGroupFanoutOverlay";
 import { MapPreviewOverlay } from "./MapPreviewSurfaces";
+import { setGroupLoop, useGroupLoop, type MapGroup } from "./mapGroupPlayback";
 import { getMapThumbScale } from "./mapThumbScale";
 import { chooseGpsSearchZoom, parseGpsSearch } from "../map/gpsSearch";
 import {
@@ -210,6 +211,7 @@ import {
 } from "./mapThumbnailHelper";
 import MapThumbSizeSlider from "./MapThumbSizeSlider";
 import {
+  getMapExpandSettings,
   saveMapExpandSettings,
   useMapExpandSettings,
 } from "./mapExpandSettings";
@@ -974,6 +976,9 @@ interface MapPlayerSessionState {
   mapFilter: MapAlbumFilterState;
   savedAlbum: Album | null;
   sourceListKey: string;
+  /** All items of one map thumbnail, which have their own Play Loop setting. */
+  isGroup?: boolean;
+  mirrorToMain?: boolean;
   timeRangeStart: number;
   timeRangeEnd: number;
   jumpToTime: {
@@ -1108,6 +1113,7 @@ interface WorldMapViewProps {
   /** The main player is on screen, in its own window or next to an undocked map. */
   isMainPlayerVisible?: boolean;
   onOpenMainPlayerWindow?: () => void;
+  onPlayGroupInMain?: (group: MapGroup) => void;
   onRedockMap?: () => void;
   onRedockMapPlayer?: () => void;
   /** Something started playing, and the map player is in the main window behind another tab. */
@@ -1573,6 +1579,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   onShowMapPlayer,
   isMainPlayerVisible = false,
   onOpenMainPlayerWindow,
+  onPlayGroupInMain,
 }) => {
   const isMapUndocked = Boolean(mapPopup);
   const isMapPlayerUndocked = Boolean(mapPlayerPopup);
@@ -4247,12 +4254,12 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     }
   }, [focusRequestId, focusedVideoId, focusedCoords, focusedZoom, allPoints, pointIndexById, isMapBuilding, flyTo]);
 
+  // Leaves the map where it is, so that the user can choose a spot in the area they are looking at.
   const startLocationPicker = useCallback(
     (
       targets: VideoFile[],
       initialCoords?: GpsCoordinates | null,
       clusterTargets: VideoFile[] = [],
-      flyZoom?: number,
     ) => {
       if (!targets || targets.length === 0) return;
       const primary = targets[0];
@@ -4289,11 +4296,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             ? String(Math.round(altVal * 10) / 10)
             : "",
       });
-      if (initialCoords || manualOv || matchedPt?.coords) {
-        flyTo(startCoords, flyZoom ?? 12);
-      }
     },
-    [allPoints, pointIndexById, currentBounds, flyTo],
+    [allPoints, pointIndexById, currentBounds],
   );
 
   // Trigger Map-Integrated Location Picker automatically when opened via Inspector or Context Menu
@@ -4312,7 +4316,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         null;
     }
     if (targetVideo) {
-      startLocationPicker([targetVideo], pickGpsRequest.coords || null, [], 12);
+      startLocationPicker([targetVideo], pickGpsRequest.coords || null);
     }
   }, [pickGpsRequest, allPoints, pointIndexById, startLocationPicker]);
 
@@ -4552,8 +4556,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       offsetSec?: number;
       title?: string;
       sourceListKey?: string;
+      /** Plays all items of one map thumbnail, from the first, in the ticked players. */
+      isGroup?: boolean;
     }) => {
-      const { points, focusPoint, offsetSec = 0, title, sourceListKey = "" } = opts;
+      const { points, focusPoint, offsetSec = 0, title, sourceListKey = "", isGroup = false } = opts;
       if (!mapPlayerHostProps || !points || points.length === 0) {
         if (focusPoint) {
           handleOpenPopup(focusPoint, offsetSec);
@@ -4561,7 +4567,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         return;
       }
 
-      if (mapPopup && !mapPlayerPopup) onShowMapPlayer?.();
+      const { autoPlayMainPlayer, autoPlayMapPlayer } = getMapExpandSettings();
+      const isMainOnly =
+        isGroup && autoPlayMainPlayer && !autoPlayMapPlayer && Boolean(onPlayGroupInMain);
+      if (mapPopup && !mapPlayerPopup && !isMainOnly) onShowMapPlayer?.();
 
       // If Map Player is already open with the exact same source list (e.g. filtered sidebar list), jump directly!
       if (
@@ -4613,7 +4622,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       if (!Number.isFinite(minStart)) minStart = Date.now();
       if (!Number.isFinite(maxEnd) || maxEnd <= minStart) maxEnd = minStart + 60000;
 
-      const rawFocus = focusPoint?.video || rawVideos[0];
+      const rawFocus = isGroup ? preparedVideos[0] : focusPoint?.video || rawVideos[0];
       const targetVideo =
         (rawFocus?.id ? aliasById.get(rawFocus.id) : undefined) || preparedVideos[0];
 
@@ -4637,14 +4646,9 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       setExpandingIndicator(null);
       setHoverInfo(null);
 
-      setMapPlayerSession({
-        sessionKey: Date.now() + Math.random(),
+      const group: MapGroup = {
         title: resolvedTitle,
         videos: preparedVideos,
-        gpsSeeds,
-        mapFilter,
-        savedAlbum: null,
-        sourceListKey,
         timeRangeStart: minStart,
         timeRangeEnd: maxEnd,
         jumpToTime: {
@@ -4656,6 +4660,20 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           autoPlay: true,
           fromSearch: false,
         },
+      };
+      if (isMainOnly) {
+        onPlayGroupInMain?.(group);
+        return;
+      }
+      setMapPlayerSession({
+        ...group,
+        sessionKey: Date.now() + Math.random(),
+        gpsSeeds,
+        mapFilter,
+        savedAlbum: null,
+        sourceListKey,
+        isGroup,
+        mirrorToMain: isGroup && autoPlayMainPlayer,
       });
     },
     [
@@ -4666,7 +4684,24 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       mapPopup,
       mapPlayerPopup,
       onShowMapPlayer,
+      onPlayGroupInMain,
     ],
+  );
+
+  const groupLoop = useGroupLoop();
+  const playMapGroup = useCallback(
+    (clusterKeys: string[]) => {
+      const points = clusterKeys.flatMap((key) => clusterMap.get(key)?.items ?? []);
+      if (points.length === 0) return;
+      const count = `${points.length.toLocaleString()} ${points.length === 1 ? "item" : "items"}`;
+      const place = points[0].locationLabel;
+      launchMapPlayerStitch({ points, title: place ? `${place} (${count})` : count, isGroup: true });
+    },
+    [clusterMap, launchMapPlayerStitch],
+  );
+  const handlePlayThumbnail = useCallback(
+    (members: OfflineMapPinCluster[]) => playMapGroup(members.map((m) => m.key)),
+    [playMapGroup],
   );
 
   const handleOpenPointContextMenu = useCallback(
@@ -6258,6 +6293,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 clusters={canvasClusters}
                 selectedClusterKey={selectedClusterKey}
                 onSelectCluster={handleSelectMapCluster}
+            onPlayGroup={handlePlayThumbnail}
                 cameraTarget={cameraTarget}
                 initialOrbit={savedMapSession.globeOrbit}
                 onOrbitSave={(orbit) => {
@@ -6455,6 +6491,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             clusters={canvasClusters}
             selectedClusterKey={selectedClusterKey}
             onSelectCluster={handleSelectMapCluster}
+            onPlayGroup={handlePlayThumbnail}
             cameraTarget={cameraTarget}
             fitTarget={fitTarget}
             initialCamera={savedMapSession.camera}
@@ -6898,6 +6935,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   title: fanoutState.primaryLabel || `${folderPts.length} items`,
                 });
               }}
+              onPlayAll={() => playMapGroup(fanoutState.clusterKey.split("|"))}
               onOpenInAlbum={(alb, item) => {
                 handleOpenInAlbumAction(alb, item.video, 0);
               }}
@@ -7902,8 +7940,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   slowScrub4h={mapPlayerHostProps.slowScrub4h}
                   slowScrub12h={mapPlayerHostProps.slowScrub12h}
                   pictureDuration={mapPlayerHostProps.pictureDuration}
-                  forceContinuousPlay={mapPlayerHostProps.forceContinuousPlay}
-                  setForceContinuousPlay={mapPlayerHostProps.setForceContinuousPlay}
+                  forceContinuousPlay={mapPlayerSession.isGroup ? groupLoop : mapPlayerHostProps.forceContinuousPlay}
+                  setForceContinuousPlay={mapPlayerSession.isGroup ? setGroupLoop : mapPlayerHostProps.setForceContinuousPlay}
+                  groupTitle={mapPlayerSession.isGroup ? mapPlayerSession.title : null}
+                  mirrorToMain={mapPlayerSession.mirrorToMain}
                   onUpdateVideo={mapPlayerHostProps.onUpdateVideo}
                   onToggleExclude={mapPlayerHostProps.onToggleExclude}
                   onRelinkVideo={mapPlayerHostProps.onRelinkVideo}

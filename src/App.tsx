@@ -428,6 +428,8 @@ import {
 } from "./multiscreen/multiScreenStore";
 import { eventWindow, SurfaceWindowContext } from "./multiscreen/surfaceContext";
 import { MapPreviewOverlay } from "./components/MapPreviewSurfaces";
+import { MapGroupBanner, MapGroupMirrorOverlay } from "./components/MapGroupSurfaces";
+import { dismissGroupMirror, setGroupLoop, useGroupLoop, type MapGroup } from "./components/mapGroupPlayback";
 import { ResumeNotice } from "./components/ResumeNotice";
 import { openByHand, setResumeNotice, startOverByHand } from "./resumePlayback";
 import { openPanelPopup, type PanelPopupHandle } from "./multiscreen/panelPopup";
@@ -1097,6 +1099,25 @@ export default function App() {
     autoPlay?: boolean;
     fromSearch?: boolean;
   } | number | null>(null);
+
+  // All items of a map thumbnail, playing in the main player in place of the album.
+  const [mainGroup, setMainGroup] = useState<MapGroup | null>(null);
+  const groupLoop = useGroupLoop();
+  const mainGroupAlbum = useMemo<Album | null>(
+    () =>
+      mainGroup && {
+        kind: "local",
+        id: "__temp_map_group__",
+        name: mainGroup.title,
+        directories: [],
+        includeSubfolders: false,
+        includePhotos: true,
+        includeVideos: true,
+        stitch: true,
+        isMapCollection: true,
+      },
+    [mainGroup?.title],
+  );
 
   const [globalVolume, setGlobalVolume] = useState<number>(() => {
     if (
@@ -1778,6 +1799,11 @@ export default function App() {
   const targetTimeRef = useRef<number>(Date.now());
 
   const [activeAlbum, setActiveAlbum] = useState<Album | null>(null);
+  // Opening something else ends a group from the map.
+  useEffect(() => {
+    setMainGroup(null);
+    dismissGroupMirror();
+  }, [jumpToTime, activeAlbum?.id]);
   const activeAlbumRef = useRef<Album | null>(null);
   const activeAlbumIdRef = useRef<string | null>(null);
   const activeAlbumNameRef = useRef<string>("None");
@@ -8537,6 +8563,28 @@ export default function App() {
     return videoEnd > range.end ? { start: range.start, end: videoEnd } : range;
   };
 
+  const handlePlayGroupInMain = (group: MapGroup) => {
+    setResumeNotice(null);
+    setMainGroup(group);
+    if (!playerPopup) setViewMode("player");
+  };
+
+  const handleBackToAlbum = () => {
+    setMainGroup(null);
+    // The album's own place was not touched while the group played.
+    const left = lastPlayerStateRef.current;
+    if (!left.activeVideoId) return;
+    setJumpToTime({
+      timestamp: left.currentTimestamp,
+      videoId: left.activeVideoId,
+      videoName: left.activeVideoName ?? undefined,
+      offsetSec: left.offsetSec,
+      autoPlay: false,
+      fromSearch: false,
+      reqId: Date.now() + Math.random(),
+    });
+  };
+
   const handleStartOver = (v: VideoFile) => {
     startOverByHand(v);
     setGlobalFocusTime(v.startTime);
@@ -11157,6 +11205,37 @@ export default function App() {
       />
   );
 
+  const mainGroupProps: Partial<React.ComponentProps<typeof UnifiedPlayer>> | null = mainGroup && {
+    videos: mainGroup.videos,
+    allVideos: mainGroup.videos,
+    timeRangeStart: mainGroup.timeRangeStart,
+    timeRangeEnd: mainGroup.timeRangeEnd,
+    onChangeTimeRange: (start, end) =>
+      setMainGroup((prev) => prev && { ...prev, timeRangeStart: start, timeRangeEnd: end }),
+    jumpToTime: mainGroup.jumpToTime,
+    activeAlbum: mainGroupAlbum,
+    groupTitle: mainGroup.title,
+    forceContinuousPlay: groupLoop,
+    setForceContinuousPlay: setGroupLoop,
+    isNonStitchedMode: false,
+    nonStitchedBrowserOpen: false,
+    startPaused: false,
+    daypartFilter: "all",
+    searchQuery: "",
+    activeFlagPlayback: null,
+    // These would move the album's own place.
+    onActiveVideoChange: undefined,
+    onPlayerStateSnapshotChange: undefined,
+    onSetAlbumThumbnail: undefined,
+    onDrillDown: undefined,
+    onSaveCombinedVideo: undefined,
+  };
+  const mainGroupSurface = mainGroup ? (
+    <MapGroupBanner title={mainGroup.title} backLabel="Back to album" onBack={handleBackToAlbum} />
+  ) : (
+    <MapGroupMirrorOverlay />
+  );
+
   return (
     <ContextMenuProvider albums={albums} handlers={contextMenuHandlers}>
     <div
@@ -12162,11 +12241,13 @@ export default function App() {
                 }}
               >
                 {viewMode === "player" && <MapPreviewOverlay player="main" />}
+                {viewMode === "player" && !playerPopup && mainGroupSurface}
                 {viewMode === "player" && !playerPopup && <ResumeNotice onStartOver={handleStartOver} />}
                 {playerPopup &&
                   createPortal(
                     <SurfaceWindowContext.Provider value={playerPopup.win}>
                       <MapPreviewOverlay player="main" />
+                      {mainGroupSurface}
                       <ResumeNotice onStartOver={handleStartOver} />
                     </SurfaceWindowContext.Provider>,
                     playerPopup.host,
@@ -12316,6 +12397,7 @@ export default function App() {
                     onToggleVideos={toggleVideos}
                     onSaveCombinedVideo={handleSaveCombinedVideo}
                     onOpenOnMap={handleOpenLocationOnMap}
+                    {...mainGroupProps}
                   />
                 </Profiler>
               </div>
@@ -12381,6 +12463,7 @@ export default function App() {
                     onShowMapPlayer={() => setViewMode("map")}
                     isMainPlayerVisible={Boolean(playerPopup) || viewMode === "player"}
                     onOpenMainPlayerWindow={() => void handleFocusPanel("player")}
+                    onPlayGroupInMain={handlePlayGroupInMain}
                     mapPopup={popups.map ?? null}
                     mapPlayerPopup={popups["map-player"] ?? null}
                     mapPlayerHostProps={{

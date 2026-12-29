@@ -53,7 +53,26 @@ function savePoints(): void {
   safeLocalStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(all)));
 }
 
+const pointListeners = new Set<() => void>();
+
+const subscribePoints = (listener: () => void) => {
+  pointListeners.add(listener);
+  return () => {
+    pointListeners.delete(listener);
+  };
+};
+
+/** Where this video was left, in seconds; 0 when there is nothing to resume. */
+export function getSavedPosition(video: VideoFile): number {
+  const key = resumeKey(video);
+  return (key && loadPoints().get(key)?.[0]) || 0;
+}
+
+export const useSavedPosition = (video: VideoFile) =>
+  useSyncExternalStore(subscribePoints, () => getSavedPosition(video));
+
 function scheduleSave(): void {
+  pointListeners.forEach((listener) => listener());
   saveTimer ??= setTimeout(savePoints, SAVE_EVERY_MS);
 }
 

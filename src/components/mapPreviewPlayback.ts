@@ -12,6 +12,7 @@ import {
   setPlayerAudioMuted,
   setPlayerAudioVolume,
 } from "../utils/playerAudioSync";
+import { isAnyGroupPlaying } from "./mapGroupPlayback";
 import { resumeMapThumbnails } from "./mapThumbnailHelper";
 
 /**
@@ -71,7 +72,8 @@ function applyAudio() {
   const audio = getPlayerAudioState();
   applyingAudio = true;
   el.volume = audio.level;
-  el.muted = audio.muted || state.audioBlocked;
+  // The sound of a group that is playing goes first.
+  el.muted = audio.muted || state.audioBlocked || isAnyGroupPlaying();
   window.setTimeout(() => {
     applyingAudio = false;
   }, 0);
@@ -96,7 +98,7 @@ function decoder(): HTMLVideoElement {
   });
   // The controls on the picture and the players share one volume.
   v.addEventListener("volumechange", () => {
-    if (applyingAudio) return;
+    if (applyingAudio || (v.muted && isAnyGroupPlaying())) return;
     const audio = getPlayerAudioState();
     if (state.audioBlocked && !v.muted) update({ audioBlocked: false });
     if (v.muted !== audio.muted) setPlayerAudioMuted(v.muted);

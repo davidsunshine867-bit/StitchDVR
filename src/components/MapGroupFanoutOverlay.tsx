@@ -35,6 +35,7 @@ import {
   requestMapThumbUrl,
 } from "./mapThumbnailHelper";
 import { useMapExpandSettings } from "./mapExpandSettings";
+import { useIsGroupPlaying } from "./mapGroupPlayback";
 import { AutoPlayChoices, MapPreviewVideo } from "./MapPreviewSurfaces";
 import {
   setMapPreviewStill,
@@ -798,6 +799,8 @@ interface MapGroupFanoutOverlayProps {
   fanout: MapFanoutState | null;
   onDismiss: () => void;
   onPlay: (item: FanoutMediaItem) => void;
+  /** Plays every item of the group, also the ones without a card. */
+  onPlayAll: () => void;
   onOpenInAlbum: (album: Album, item: FanoutMediaItem) => void;
   onOpenInfo: (item: FanoutMediaItem, thumbUrl: string | null) => void;
   onFilterMapWithFolder?: (item: FanoutMediaItem, folderPath: string) => void;
@@ -815,6 +818,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
   fanout,
   onDismiss,
   onPlay,
+  onPlayAll,
   onOpenInAlbum,
   onOpenInfo,
   onFilterMapWithFolder,
@@ -830,8 +834,11 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
   const animateSettings = useMapAnimateSettings();
   const qualitySettings = useMediaQualitySettings();
   const playInCard = expandSettings.autoPlayPreviewVideos;
-  const playInMain = expandSettings.autoPlayMainPlayer && visiblePlayers.main;
-  const playInMap = expandSettings.autoPlayMapPlayer && visiblePlayers.map;
+  // A group that is playing in a player is not interrupted by the card under the mouse.
+  const isGroupInMain = useIsGroupPlaying("main");
+  const isGroupInMap = useIsGroupPlaying("map");
+  const playInMain = expandSettings.autoPlayMainPlayer && visiblePlayers.main && !isGroupInMain;
+  const playInMap = expandSettings.autoPlayMapPlayer && visiblePlayers.map && !isGroupInMap;
   const playInPlayers = playInMain || playInMap;
   const playsSomewhere = playInCard || playInPlayers;
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
@@ -1249,7 +1256,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
         }}
       >
         <div
-          className="absolute -bottom-5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full text-[9.5px] font-semibold tracking-wide whitespace-nowrap shadow-lg"
+          className="absolute top-full mt-0.5 left-1/2 -translate-x-1/2 flex items-center gap-1.5 pl-2 pr-1 py-0.5 rounded-full text-[9.5px] font-semibold tracking-wide whitespace-nowrap shadow-lg"
           style={{
             backgroundColor: "rgba(9, 9, 11, 0.94)",
             border: `1px solid ${accentHex}`,
@@ -1259,6 +1266,19 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
           {isAnimating && fanout.items.length > slots.length
             ? `${shownProgress} / ${fanout.totalCount.toLocaleString()} cycling`
             : `${cards.length} of ${fanout.totalCount.toLocaleString()} expanded`}
+          <button
+            type="button"
+            data-play-group
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onPlayAll();
+            }}
+            className="pointer-events-auto flex items-center justify-center w-5 h-5 rounded-full bg-emerald-600 hover:bg-emerald-400 text-white cursor-pointer"
+            title={`Play all ${fanout.totalCount.toLocaleString()} items`}
+          >
+            <Play className="w-3 h-3 fill-current ml-px" />
+          </button>
         </div>
       </div>
 

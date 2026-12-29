@@ -100,7 +100,9 @@ import React, {
 import { createPortal } from "react-dom";
 import { MediaMirrorCanvas } from "./MediaMirrorCanvas";
 import { useIsPreviewOver } from "./mapPreviewPlayback";
-import { createResumeRecorder, registerResumeSampler } from "../resumePlayback";
+import { setGroupMirror, setGroupPlaying, useGroupMirror } from "./mapGroupPlayback";
+import { SavedPositionMarker } from "./SavedPositionMarker";
+import { createResumeRecorder, getSavedPosition, registerResumeSampler } from "../resumePlayback";
 import type { PanelPopupHandle } from "../multiscreen/panelPopup";
 import { eventWindow, SurfaceWindowContext, surfacePortalTarget } from "../multiscreen/surfaceContext";
 import {
@@ -447,6 +449,10 @@ interface UnifiedPlayerProps {
   onRelinkVideo?: (videoId: string, newFile: File) => void;
   forceContinuousPlay?: boolean;
   setForceContinuousPlay?: (val: boolean) => void;
+  /** Set while all items of a map thumbnail play here. */
+  groupTitle?: string | null;
+  /** The main player shows this player's picture. */
+  mirrorToMain?: boolean;
   startFullscreen?: boolean;
   startPaused?: boolean;
   onFullscreenHandled?: () => void;
@@ -763,6 +769,8 @@ function UnifiedPlayerCore({
   onRelinkVideo,
   forceContinuousPlay,
   setForceContinuousPlay,
+  groupTitle = null,
+  mirrorToMain = false,
   startFullscreen,
   startPaused,
   onFullscreenHandled,
@@ -8550,7 +8558,9 @@ function UnifiedPlayerCore({
 
   // While a card from the map is shown over this player, its own clip waits, so that only one
   // video is decoded.
-  const isPreviewOver = useIsPreviewOver(cfgStorage.isMapPlayer ? "map" : "main");
+  const playerId = cfgStorage.isMapPlayer ? "map" : "main";
+  const isMirrorOver = Boolean(useGroupMirror()) && playerId === "main";
+  const isPreviewOver = useIsPreviewOver(playerId) || isMirrorOver;
   const playPauseToggleRef = useRef(handlePlayPauseToggle);
   playPauseToggleRef.current = handlePlayPauseToggle;
   useEffect(() => {
@@ -8560,6 +8570,57 @@ function UnifiedPlayerCore({
       if (!isPlayingRef.current) playPauseToggleRef.current();
     };
   }, [isPreviewOver]);
+
+  useEffect(() => {
+    if (!groupTitle) return;
+    setGroupPlaying(playerId, isActive && isPlaying);
+    return () => setGroupPlaying(playerId, false);
+  }, [groupTitle, playerId, isActive, isPlaying]);
+  useEffect(() => {
+    if (!groupTitle || !mirrorToMain || !isActive) return;
+    setGroupMirror({
+      title: groupTitle,
+      getSource: () => {
+        const video = activeVideoRef.current;
+        if (video && isPhoto(video.file as unknown as File)) return photoImgRef.current;
+        return activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
+      },
+      togglePlay: () => playPauseToggleRef.current(),
+    });
+    return () => setGroupMirror(null);
+  }, [groupTitle, mirrorToMain, isActive]);
+
+  // The saved position moves along during playback, so the marker keeps the one from the start.
+  const leftOffRef = useRef({ videoId: "", seconds: 0 });
+  const leftOffAt = useMemo(() => {
+    if (!activeVideo) return 0;
+    const saved = getSavedPosition(activeVideo);
+    const last = leftOffRef.current;
+    // Starting over clears the saved position, but the marker still leads back to it.
+    if (saved > 0 || last.videoId !== activeVideo.id) {
+      leftOffRef.current = { videoId: activeVideo.id, seconds: saved };
+    }
+    return leftOffRef.current.seconds;
+  }, [activeVideo?.id, jumpToTime]);
+  const renderSavedPosition = () => {
+    if (!activeVideo || isFlagActive) return null;
+    if (Math.abs((currentTimestamp - activeVideo.startTime) / 1000 - leftOffAt) < 5) return null;
+    return (
+      <SavedPositionMarker
+        seconds={leftOffAt}
+        duration={activeVideo.duration || 0}
+        onResume={() => {
+          const el = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
+          if (el && el.readyState >= 1) el.currentTime = leftOffAt;
+          const timestamp = activeVideo.startTime + leftOffAt * 1000;
+          currentTimestampRef.current = timestamp;
+          setCurrentTimestamp(timestamp);
+          setGlobalFocusTime(timestamp);
+          if (!isPlayingRef.current) handlePlayPauseToggle();
+        }}
+      />
+    );
+  };
 
   // Remember where each video is left, for the next time it is opened by hand.
   useEffect(() => {
@@ -15919,6 +15980,7 @@ function UnifiedPlayerCore({
             <div className="absolute inset-0 rounded-lg overflow-hidden">
               {renderCurrentVideoTrackBody()}
             </div>
+            {renderSavedPosition()}
             {renderPlayhead(pct, "#4ADE80", isOverlay)}
           </div>
         </div>
@@ -17705,6 +17767,7 @@ function UnifiedPlayerCore({
 
         <ResourceMonitorHud
           isOpen={isResourceMonitorOpen}
+          isShown={isPopup || isVisibleInMainWindow}
           onClose={() => setIsResourceMonitorOpen(false)}
           decoderState={decoderState}
           onManualOverride={handleManualDecoderOverride}
@@ -20437,6 +20500,7 @@ function UnifiedPlayerCore({
                   }}
                 >
                   {renderCurrentVideoTrackBody()}
+                  {renderSavedPosition()}
 
                   {/* SponsorBlock Overlay Segments */}
                   {activeVideo.isYouTube && !isFlagActive && ytSponsorSegments.length > 0 && (
