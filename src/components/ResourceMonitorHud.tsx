@@ -289,7 +289,7 @@ const DecoderCompareCard: React.FC<CompareCardProps> = ({
   );
 };
 
-export const ResourceMonitorHud: React.FC<ResourceMonitorHudProps> = ({
+const ResourceMonitorPanel: React.FC<ResourceMonitorHudProps> = ({
   isOpen,
   onClose,
   decoderState,
@@ -739,9 +739,9 @@ export const ResourceMonitorHud: React.FC<ResourceMonitorHudProps> = ({
               </span>
             </div>
             <span className="text-[10px] text-zinc-400">
-              {latest?.gpuMemUsedMb !== null && latest?.gpuMemTotalMb !== null
+              {latest && latest.gpuMemUsedMb !== null && latest.gpuMemTotalMb !== null
                 ? `VRAM ${fmtGb(latest.gpuMemUsedMb)} / ${fmtGb(latest.gpuMemTotalMb)}`
-                : latest?.ramUsedMb !== null && latest?.ramTotalMb !== null
+                : latest && latest.ramUsedMb !== null && latest.ramTotalMb !== null
                   ? `RAM ${fmtGb(latest.ramUsedMb)} / ${fmtGb(latest.ramTotalMb)}`
                   : "60s window"}
             </span>
@@ -902,3 +902,70 @@ export const ResourceMonitorHud: React.FC<ResourceMonitorHudProps> = ({
     </div>
   );
 };
+
+interface PanelBoundaryState {
+  error: Error | null;
+}
+
+/** Keeps a Resource Monitor error inside the panel instead of replacing the whole app. */
+class ResourceMonitorBoundary extends React.Component<
+  ResourceMonitorHudProps & { children: React.ReactNode },
+  PanelBoundaryState
+> {
+  public state: PanelBoundaryState = { error: null };
+
+  public static getDerivedStateFromError(error: Error): PanelBoundaryState {
+    return { error };
+  }
+
+  // Closing the panel clears the error, so reopening it tries again.
+  public static getDerivedStateFromProps(
+    props: ResourceMonitorHudProps,
+    state: PanelBoundaryState,
+  ): PanelBoundaryState | null {
+    return state.error && !props.isOpen ? { error: null } : null;
+  }
+
+  public componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
+    console.error("Resource Monitor error:", error, errorInfo);
+    // @ts-ignore
+    this.props.onBoundsChange?.(null);
+  }
+
+  public render() {
+    // @ts-ignore
+    const { children, onClose } = this.props;
+    if (!this.state.error) return children;
+    return (
+      <div
+        role="alert"
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+        className="absolute z-[145] w-80 rounded-xl bg-zinc-950/92 border border-red-900/70 p-3 text-xs text-zinc-200 shadow-2xl"
+        style={{ left: `${DEFAULT_POS.xPercent}%`, top: `${DEFAULT_POS.yPercent}%` }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-bold text-red-200">Resource Monitor stopped</span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-white cursor-pointer"
+            title="Close Resource Monitor"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+        <p className="mt-1.5 text-zinc-400">Playback is not affected. Close this and open it again to retry.</p>
+        <p className="mt-1.5 font-mono text-[10px] text-red-300 break-words select-text">
+          {this.state.error.message}
+        </p>
+      </div>
+    );
+  }
+}
+
+export const ResourceMonitorHud: React.FC<ResourceMonitorHudProps> = (props) => (
+  <ResourceMonitorBoundary {...props}>
+    <ResourceMonitorPanel {...props} />
+  </ResourceMonitorBoundary>
+);
