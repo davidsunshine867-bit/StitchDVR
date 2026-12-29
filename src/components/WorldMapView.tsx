@@ -1079,6 +1079,39 @@ interface WorldMapViewProps {
   mapPlayerHostProps?: MapPlayerHostProps;
   authorizedDrives?: string[];
   onAuthorizeDrive?: (letter: string) => void;
+  onUndockMap?: () => void;
+  onUndockMapPlayer?: () => void;
+  isMapUndocked?: boolean;
+  isMapPlayerUndocked?: boolean;
+  externalCloseMapPlayerSeq?: number;
+  onSyncMultiScreenMapState?: (snap: {
+    pins: Array<{
+      id: string;
+      name: string;
+      lat: number;
+      lng: number;
+      isCalculated?: boolean;
+      isPhoto?: boolean;
+      locationLabel?: string | null;
+      startTime: number;
+      duration: number;
+      absolutePath?: string;
+    }>;
+    mapPlayerTitle: string | null;
+    mapPlayerItems: Array<{
+      id: string;
+      name: string;
+      absolutePath?: string;
+      relativePath?: string;
+      startTime: number;
+      duration: number;
+      size: number;
+      isPhoto: boolean;
+      gps?: { lat: number; lng: number } | null;
+      locationName?: string | null;
+    }>;
+    mapPlayerActiveIndex: number;
+  }) => void;
 }
 
 const THEME_STORAGE_KEY = "stitch_dvr_offline_map_theme";
@@ -1519,6 +1552,12 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   mapPlayerHostProps,
   authorizedDrives = [],
   onAuthorizeDrive,
+  onUndockMap,
+  onUndockMapPlayer,
+  isMapUndocked = false,
+  isMapPlayerUndocked = false,
+  externalCloseMapPlayerSeq = 0,
+  onSyncMultiScreenMapState,
 }) => {
   const [detailsTick, setDetailsTick] = useState(0);
   const [gpsTick, setGpsTick] = useState(0);
@@ -4689,6 +4728,60 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     }
   }, [mapPlayerSession, onSaveMapStitchAlbum, saveStitchAlbumName]);
 
+  const prevExternalCloseMapPlayerSeqRef = useRef<number>(externalCloseMapPlayerSeq);
+  useEffect(() => {
+    if (externalCloseMapPlayerSeq !== prevExternalCloseMapPlayerSeqRef.current) {
+      prevExternalCloseMapPlayerSeqRef.current = externalCloseMapPlayerSeq;
+      setMapPlayerSession(null);
+    }
+  }, [externalCloseMapPlayerSeq]);
+
+  useEffect(() => {
+    if (!onSyncMultiScreenMapState) return;
+    const timer = window.setTimeout(() => {
+      const pins = filteredPoints.slice(0, 300).map((pt) => ({
+        id: pt.video.id,
+        name: pt.video.name,
+        lat: pt.coords.lat,
+        lng: pt.coords.lng,
+        isCalculated: pt.isCalculated,
+        isPhoto: pt.isPhotoItem,
+        locationLabel: pt.cityName || pt.countryName || null,
+        startTime: pt.timestampMs || pt.video.startTime,
+        duration: pt.video.duration || 0,
+        absolutePath: pt.video.absolutePath || (pt.video.file as any)?.absolutePath,
+      }));
+      const mapPlayerItems = mapPlayerSession
+        ? mapPlayerSession.videos.slice(0, 300).map((v) => ({
+            id: v.id,
+            name: v.name,
+            absolutePath: v.absolutePath || (v.file as any)?.absolutePath,
+            relativePath: v.relativePath || v.file?.webkitRelativePath,
+            startTime: v.startTime,
+            duration: v.duration || 0,
+            size: v.size || 0,
+            isPhoto: isPhoto(v.file || v.name),
+            gps: null,
+            locationName: null,
+          }))
+        : [];
+      const activeIdx =
+        mapPlayerSession && mapPlayerSession.initialVideoId
+          ? Math.max(
+              0,
+              mapPlayerSession.videos.findIndex((v) => v.id === mapPlayerSession.initialVideoId),
+            )
+          : 0;
+      onSyncMultiScreenMapState({
+        pins,
+        mapPlayerTitle: mapPlayerSession?.title ?? null,
+        mapPlayerItems,
+        mapPlayerActiveIndex: activeIdx,
+      });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [filteredPoints, mapPlayerSession, onSyncMultiScreenMapState]);
+
   const handleOpenInAlbumAction = useCallback(
     (album: Album, video: VideoFile, startOffsetSec: number = 0) => {
       if (onOpenInAlbum) {
@@ -5266,6 +5359,22 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             <Maximize2 className="w-3.5 h-3.5 text-sky-300" />
             <span className="hidden md:inline">Full Screen</span>
           </button>
+
+          {onUndockMap && (
+            <button
+              type="button"
+              onClick={onUndockMap}
+              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors ${
+                isMapUndocked
+                  ? "bg-emerald-600/25 border-emerald-500/60 text-emerald-200 hover:bg-emerald-600/35"
+                  : "bg-zinc-800 hover:bg-zinc-700 border-transparent text-zinc-200"
+              }`}
+              title="Undock World Map into its own screen/window while keeping the Player in the main window"
+            >
+              <ExternalLink className="w-3.5 h-3.5 text-emerald-400" />
+              <span className="hidden md:inline">{isMapUndocked ? "Focus Map" : "Undock"}</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -6732,6 +6841,22 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                     >
                       <Save className="w-3.5 h-3.5" />
                       <span>Save Stitch as Album</span>
+                    </button>
+                  )}
+
+                  {onUndockMapPlayer && (
+                    <button
+                      type="button"
+                      onClick={onUndockMapPlayer}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer transition-colors ${
+                        isMapPlayerUndocked
+                          ? "bg-teal-600/25 border-teal-500/60 text-teal-200 hover:bg-teal-600/35"
+                          : "bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-200"
+                      }`}
+                      title="Undock Map Player onto another screen so Map and Map Player can live on separate monitors"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5 text-teal-300" />
+                      <span>{isMapPlayerUndocked ? "Focus Player" : "Undock Player"}</span>
                     </button>
                   )}
 

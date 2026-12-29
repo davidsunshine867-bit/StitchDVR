@@ -5,7 +5,8 @@
   "windows": [
     "main",
     "media-*",
-    "detached-captions"
+    "detached-captions",
+    "dock-*"
   ],
   "permissions": [
     "core:default",

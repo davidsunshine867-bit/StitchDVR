@@ -12,6 +12,7 @@ use tauri::{Emitter, Manager};
 
 mod casting;
 mod exiftool;
+mod multiscreen;
 mod steam_dash;
 mod youtube;
 
@@ -8973,7 +8974,16 @@ pub fn run() {
       is_isolated_webview_session,
       get_persisted_user_state_info,
       load_persisted_user_state,
-      save_persisted_user_state
+      save_persisted_user_state,
+      multiscreen::open_detached_panel_window,
+      multiscreen::close_detached_panel_window,
+      multiscreen::focus_detached_panel_window,
+      multiscreen::set_detached_panel_geometry,
+      multiscreen::move_panel_to_monitor,
+      multiscreen::get_detached_panel_windows,
+      multiscreen::get_main_window_geometry,
+      multiscreen::set_main_window_geometry,
+      multiscreen::redock_all_panels
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {
@@ -9022,6 +9032,7 @@ pub fn run() {
           ACTIVE_LIQUIDFLOW_JOB_GEN.fetch_add(1, Ordering::SeqCst);
           ACTIVE_RIFE_EXPORT_GEN.fetch_add(1, Ordering::SeqCst);
           terminate_active_caption_pids();
+          multiscreen::close_all_detached_panels(window.app_handle());
           let _ = window.hide();
         }
       }

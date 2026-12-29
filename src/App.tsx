@@ -83,7 +83,7 @@ import {
   setPlayerAudioVolume,
   syncPlayerAudioFromExternal,
 } from "./utils/playerAudioSync";
-import { SavedFlag, verifyFlagInCurrentAlbum, buildStitchedPlaylistForFlags, resolveFlagParentAlbum } from "./flagsUtils";
+import { SavedFlag, getSavedFlags, verifyFlagInCurrentAlbum, buildStitchedPlaylistForFlags, resolveFlagParentAlbum } from "./flagsUtils";
 import { isVideoMatchingSearch, getSearchEngineConfig, SearchScope, WatchHistoryItem, resolveHistoryItemAlbum } from "./searchUtils";
 import {
   AlbumLastWatchedState,
@@ -300,7 +300,11 @@ import {
   Youtube,
   Database,
   ChevronRight,
+  ChevronDown,
   Wand2,
+  ExternalLink,
+  Monitor,
+  ArrowDownLeft,
 } from "lucide-react";
 import {
   isWheelFontZoomEnabled,
@@ -381,8 +385,55 @@ import {
 import {
   BookmarkItem,
   findBookmarkByPath,
+  getBookmarks,
   removeBookmark,
 } from "./bookmarksUtils";
+import {
+  DOCKABLE_PANELS,
+  DOCKABLE_PANEL_MAP,
+  DockablePanelId,
+  MonitorInfo,
+  MonitorSnapPreset,
+  MultiScreenAction,
+  MultiScreenMessage,
+  MultiScreenPreferences,
+  MultiScreenSyncSnapshot,
+  PanelWindowGeometry,
+  SyncedMapPinSummary,
+  SyncedMediaSummary,
+  SyncedSessionSummary,
+  WindowLayoutPreset,
+} from "./multiscreen/multiScreenTypes";
+import {
+  createMultiScreenChannel,
+  deleteLayoutPreset,
+  duplicateLayoutPreset,
+  getAllDockablePanelIds,
+  listAvailableMonitors,
+  loadLastSessionLayoutSnapshot,
+  loadMultiScreenPrefs,
+  loadSavedLayouts,
+  nativeCloseDetachedPanel,
+  nativeFocusDetachedPanel,
+  nativeGetDetachedPanelWindows,
+  nativeGetMainWindowGeometry,
+  nativeMovePanelToMonitor,
+  nativeOpenDetachedPanel,
+  nativeRedockAllPanels,
+  nativeSetDetachedPanelGeometry,
+  nativeSetMainWindowGeometry,
+  overwriteLayoutPreset,
+  postMultiScreenMessage,
+  renameLayoutPreset,
+  saveLastSessionLayoutSnapshot,
+  saveLayoutsList,
+  saveMultiScreenPrefs,
+  saveNewLayoutPreset,
+  setDefaultLayoutPreset,
+} from "./multiscreen/multiScreenStore";
+import { LayoutManagerModal } from "./components/multiscreen/LayoutManagerModal";
+import { FloatingPanelShell } from "./components/multiscreen/FloatingPanelShell";
+import { DetachedPanelContent } from "./components/multiscreen/DetachedPanelWindow";
 
 export default function App() {
   const { displayVersion: appDisplayVersion } = useAppVersion();
@@ -10414,6 +10465,769 @@ export default function App() {
     [jumpToVideoImmediately, handlePlaySingleMedia, isRightPanelPinned],
   );
 
+  // ===== Multi-Screen / Undockable Panels & Layout Manager (v1.1.36) =====
+  const [msPrefs, setMsPrefs] = useState<MultiScreenPreferences>(() => loadMultiScreenPrefs());
+  const [msLayouts, setMsLayouts] = useState<WindowLayoutPreset[]>(() => loadSavedLayouts());
+  const [msMonitors, setMsMonitors] = useState<MonitorInfo[]>([]);
+  const [undockedPanels, setUndockedPanels] = useState<DockablePanelId[]>([]);
+  const [panelGeometries, setPanelGeometries] = useState<Record<string, PanelWindowGeometry>>({});
+  const [isLayoutManagerOpen, setIsLayoutManagerOpen] = useState(false);
+  const [isScreensMenuOpen, setIsScreensMenuOpen] = useState(false);
+  const screensMenuRef = useRef<HTMLDivElement | null>(null);
+  const [floatingZCounter, setFloatingZCounter] = useState(70);
+  const [floatingZMap, setFloatingZMap] = useState<Record<string, number>>({});
+  const [externalCloseMapPlayerSeq, setExternalCloseMapPlayerSeq] = useState(0);
+  const [msMapSyncState, setMsMapSyncState] = useState<{
+    pins: SyncedMapPinSummary[];
+    mapPlayerTitle: string | null;
+    mapPlayerItems: SyncedMediaSummary[];
+    mapPlayerActiveIndex: number;
+  }>({
+    pins: [],
+    mapPlayerTitle: null,
+    mapPlayerItems: [],
+    mapPlayerActiveIndex: 0,
+  });
+
+  const msChannelRef = useRef<BroadcastChannel | null>(null);
+  const msSnapshotRef = useRef<MultiScreenSyncSnapshot | null>(null);
+  const msRestoredStartupRef = useRef(false);
+
+  const handleRefreshMonitors = useCallback(async () => {
+    const list = await listAvailableMonitors();
+    setMsMonitors(list);
+    return list;
+  }, []);
+
+  useEffect(() => {
+    void handleRefreshMonitors();
+  }, [handleRefreshMonitors]);
+
+  useEffect(() => {
+    if (!isScreensMenuOpen) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (screensMenuRef.current && !screensMenuRef.current.contains(e.target as Node)) {
+        setIsScreensMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocDown);
+    return () => document.removeEventListener("mousedown", onDocDown);
+  }, [isScreensMenuOpen]);
+
+  const handleUpdateMsPrefs = useCallback((next: MultiScreenPreferences) => {
+    setMsPrefs(next);
+    saveMultiScreenPrefs(next);
+  }, []);
+
+  const handleSyncMapStateForMultiScreen = useCallback(
+    (snap: {
+      pins: SyncedMapPinSummary[];
+      mapPlayerTitle: string | null;
+      mapPlayerItems: SyncedMediaSummary[];
+      mapPlayerActiveIndex: number;
+    }) => {
+      setMsMapSyncState(snap);
+    },
+    [],
+  );
+
+  const buildMultiScreenSnapshot = useCallback((): MultiScreenSyncSnapshot => {
+    const activeVids = activeAlbum ? allAlbumVideos : videos;
+    const sampleSource = activeVids.length > 0 ? activeVids : currentViewVideos;
+    const itemsSample: SyncedMediaSummary[] = sampleSource.slice(0, 300).map((v) => ({
+      id: v.id,
+      name: v.name,
+      absolutePath: v.absolutePath || (v.file as any)?.absolutePath,
+      relativePath: v.relativePath || v.file?.webkitRelativePath,
+      startTime: v.startTime,
+      duration: v.duration || 0,
+      size: v.size || 0,
+      isPhoto: isPhoto(v.file || v.name),
+      gps: null,
+      locationName: null,
+      cameraModel: (v as any).cameraModel,
+      width: (v as any).width,
+      height: (v as any).height,
+      fps: (v as any).fps,
+    }));
+
+    const cur = activePlayingVideo;
+    const currentVideoSummary: SyncedMediaSummary | null = cur
+      ? {
+          id: cur.id,
+          name: cur.name,
+          absolutePath: cur.absolutePath || (cur.file as any)?.absolutePath,
+          relativePath: cur.relativePath || cur.file?.webkitRelativePath,
+          startTime: cur.startTime,
+          duration: cur.duration || 0,
+          size: cur.size || 0,
+          isPhoto: isPhoto(cur.file || cur.name),
+          gps: null,
+          locationName: null,
+        }
+      : null;
+
+    const syncedAlbums = albums.map((a) => {
+      const stats = a.stats;
+      const earliestYear = stats?.earliestTimestamp
+        ? new Date(stats.earliestTimestamp).getFullYear()
+        : null;
+      const latestYear = stats?.latestTimestamp
+        ? new Date(stats.latestTimestamp).getFullYear()
+        : null;
+      return {
+        id: a.id,
+        name: a.name,
+        itemCount: stats?.totalFiles ?? 0,
+        totalDurationSec: stats?.totalDurationSec ?? 0,
+        totalBytes: stats?.totalBytes ?? 0,
+        isMapCollection: a.isMapCollection,
+        isYouTube: isYouTubeAlbum(a),
+        folderCount: a.directories?.length ?? 0,
+        earliestYear,
+        latestYear,
+      };
+    });
+
+    const syncedFlags = getSavedFlags().slice(0, 300).map((f) => ({
+      id: f.id,
+      label: f.title,
+      category: f.category,
+      color: f.color,
+      videoId: f.mediaFiles?.[0]?.id,
+      videoName: f.mediaFiles?.[0]?.name,
+      timestamp: f.startMs,
+      endTimestamp: f.endMs,
+      albumId: f.albumId || undefined,
+    }));
+
+    let syncedSessions: SyncedSessionSummary[] = [];
+    try {
+      const rawFavs = safeLocalStorage.getItem("stitch_dvr_favorite_sessions");
+      if (rawFavs) {
+        const parsed = JSON.parse(rawFavs);
+        if (Array.isArray(parsed)) {
+          syncedSessions = parsed.slice(0, 200).map((s: any) => ({
+            id: String(s.id || s.sessionKey || Math.random()),
+            label: String(s.title || "Saved Session"),
+            startTime: Number(s.startMs || 0),
+            endTime: Number(s.endMs || 0),
+            itemCount: Number(s.clipCount || 0),
+            category: s.category ? String(s.category) : undefined,
+            isFavorite: true,
+          }));
+        }
+      }
+    } catch {}
+
+    const syncedBookmarks = getBookmarks().slice(0, 200).map((b) => ({
+      id: b.id,
+      name: b.label || b.name,
+      path: b.path,
+      kind: b.type === "file" ? b.mediaKind || "file" : b.type,
+      albumId: b.albumId || undefined,
+    }));
+
+    const audio = getPlayerAudioState();
+    return {
+      ts: Date.now(),
+      mainViewMode: viewMode,
+      activeAlbumId: activeAlbum?.id ?? null,
+      activeAlbumName: activeAlbum?.name ?? null,
+      totalActiveItems: activeVids.length,
+      currentVideo: currentVideoSummary,
+      isPlaying: Boolean(ThumbnailPrioritization.isPlaying),
+      volume: globalVolume,
+      muted: Boolean(audio.muted || globalVolume <= 0.001),
+      undockedPanels,
+      albums: syncedAlbums,
+      itemsSample,
+      mapPins: msMapSyncState.pins,
+      mapPlayerTitle: msMapSyncState.mapPlayerTitle,
+      mapPlayerItems: msMapSyncState.mapPlayerItems,
+      mapPlayerActiveIndex: msMapSyncState.mapPlayerActiveIndex,
+      flags: syncedFlags,
+      sessions: syncedSessions,
+      bookmarks: syncedBookmarks,
+      isTauri: isTauriDesktop(),
+    };
+  }, [
+    activeAlbum,
+    allAlbumVideos,
+    videos,
+    currentViewVideos,
+    activePlayingVideo,
+    albums,
+    viewMode,
+    globalVolume,
+    undockedPanels,
+    msMapSyncState,
+  ]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const snap = buildMultiScreenSnapshot();
+      msSnapshotRef.current = snap;
+      if (msChannelRef.current) {
+        postMultiScreenMessage(msChannelRef.current, { kind: "SYNC_STATE", payload: snap });
+      }
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [buildMultiScreenSnapshot]);
+
+  const bringFloatingToFront = useCallback((panelId: DockablePanelId) => {
+    setFloatingZCounter((prev) => {
+      const next = prev + 1;
+      setFloatingZMap((m) => ({ ...m, [panelId]: next }));
+      return next;
+    });
+  }, []);
+
+  const handleUndockPanel = useCallback(
+    async (
+      panelId: DockablePanelId,
+      opts?: {
+        x?: number;
+        y?: number;
+        width?: number;
+        height?: number;
+        maximized?: boolean;
+        alwaysOnTop?: boolean;
+        monitorIndex?: number | null;
+        preset?: MonitorSnapPreset;
+        skipMainSwitch?: boolean;
+      },
+    ) => {
+      const monitorsList = msMonitors.length > 0 ? msMonitors : await listAvailableMonitors();
+      if (monitorsList.length > 0 && msMonitors.length === 0) {
+        setMsMonitors(monitorsList);
+      }
+
+      const defaultTargetMonitor =
+        opts?.monitorIndex !== undefined
+          ? opts.monitorIndex
+          : msPrefs.cascadeOnSecondaryMonitor && monitorsList.length > 1
+            ? 1
+            : 0;
+
+      const meta = DOCKABLE_PANEL_MAP[panelId];
+      const existingIdx = undockedPanels.indexOf(panelId);
+
+      if (isTauriDesktop()) {
+        const openedGeo = await nativeOpenDetachedPanel(panelId, {
+          x: opts?.x,
+          y: opts?.y,
+          width: opts?.width ?? meta.defaultWidth,
+          height: opts?.height ?? meta.defaultHeight,
+          maximized: opts?.maximized ?? false,
+          alwaysOnTop: opts?.alwaysOnTop ?? msPrefs.defaultAlwaysOnTop,
+          monitorIndex: defaultTargetMonitor,
+        });
+        if (openedGeo) {
+          setPanelGeometries((prev) => ({ ...prev, [panelId]: openedGeo }));
+        }
+        if (opts?.preset && defaultTargetMonitor !== null) {
+          const snapped = await nativeMovePanelToMonitor(panelId, defaultTargetMonitor, opts.preset);
+          if (snapped) {
+            setPanelGeometries((prev) => ({ ...prev, [panelId]: snapped }));
+          }
+        }
+      } else {
+        const cascadeOffset = (existingIdx >= 0 ? existingIdx : undockedPanels.length) * 28;
+        const maxW = Math.max(480, (typeof window !== "undefined" ? window.innerWidth : 1280) - 80);
+        const maxH = Math.max(360, (typeof window !== "undefined" ? window.innerHeight : 760) - 100);
+        const width = Math.min(opts?.width ?? meta.defaultWidth, maxW);
+        const height = Math.min(opts?.height ?? meta.defaultHeight, maxH);
+        const x = opts?.x ?? Math.max(20, Math.min(200, 48 + cascadeOffset));
+        const y = opts?.y ?? Math.max(20, Math.min(180, 64 + cascadeOffset));
+        setPanelGeometries((prev) => ({
+          ...prev,
+          [panelId]: {
+            panelId,
+            x,
+            y,
+            width,
+            height,
+            maximized: Boolean(opts?.maximized),
+            alwaysOnTop: opts?.alwaysOnTop ?? msPrefs.defaultAlwaysOnTop,
+            visible: true,
+            monitorIndex: defaultTargetMonitor,
+          },
+        }));
+        bringFloatingToFront(panelId);
+      }
+
+      setUndockedPanels((prev) => (prev.includes(panelId) ? prev : [...prev, panelId]));
+
+      // Close matching right-side drawer when popping out a menu drawer
+      if (panelId === "sessions") setIsSessionsOpen(false);
+      if (panelId === "flags") setIsFlagsOpen(false);
+      if (panelId === "bookmarks") setIsBookmarksOpen(false);
+
+      // Keep main window showing a useful companion view (e.g. undocking Map leaves Player visible; undocking Player leaves Map visible)
+      if (!opts?.skipMainSwitch) {
+        if (panelId === "map" && viewModeRef.current === "map") {
+          setViewMode(undockedPanels.includes("player") ? "albums" : "player");
+        } else if (panelId === "player" && viewModeRef.current === "player") {
+          setViewMode(undockedPanels.includes("map") ? "albums" : "map");
+        } else if (panelId === "list" && viewModeRef.current === "list") {
+          setViewMode("player");
+        } else if (panelId === "albums" && viewModeRef.current === "albums") {
+          setViewMode("player");
+        } else if (panelId === "thumbnails" && viewModeRef.current === "thumbnails") {
+          setViewMode("player");
+        } else if (panelId === "remix" && viewModeRef.current === "remix") {
+          setViewMode("player");
+        } else if (panelId === "settings" && viewModeRef.current === "settings") {
+          setViewMode("player");
+        }
+      }
+
+      setIsScreensMenuOpen(false);
+      showAppToast(`Undocked ${meta.label}`, "info");
+    },
+    [msMonitors, msPrefs.cascadeOnSecondaryMonitor, msPrefs.defaultAlwaysOnTop, undockedPanels, bringFloatingToFront],
+  );
+
+  const handleRedockPanel = useCallback(async (panelId: DockablePanelId, focusInMain = false) => {
+    await nativeCloseDetachedPanel(panelId);
+    setUndockedPanels((prev) => prev.filter((id) => id !== panelId));
+    if (focusInMain) {
+      if (panelId === "sessions") {
+        setIsSessionsOpen(true);
+        setIsFlagsOpen(false);
+        setIsBookmarksOpen(false);
+      } else if (panelId === "flags") {
+        setIsFlagsOpen(true);
+        setIsSessionsOpen(false);
+        setIsBookmarksOpen(false);
+      } else if (panelId === "bookmarks") {
+        setIsBookmarksOpen(true);
+        setIsSessionsOpen(false);
+        setIsFlagsOpen(false);
+      } else if (panelId === "map-player") {
+        setViewMode("map");
+      } else if (panelId === "favorites") {
+        setIsSessionsOpen(true);
+      } else {
+        setViewMode(panelId as AppViewMode);
+      }
+    }
+  }, []);
+
+  const handleFocusPanel = useCallback(
+    async (panelId: DockablePanelId) => {
+      if (isTauriDesktop()) {
+        const focused = await nativeFocusDetachedPanel(panelId);
+        if (!focused) {
+          await handleUndockPanel(panelId);
+        }
+      } else {
+        bringFloatingToFront(panelId);
+      }
+    },
+    [bringFloatingToFront, handleUndockPanel],
+  );
+
+  const handleMovePanelToMonitor = useCallback(
+    async (panelId: DockablePanelId, monitorIndex: number, preset: MonitorSnapPreset) => {
+      if (!undockedPanels.includes(panelId)) {
+        await handleUndockPanel(panelId, { monitorIndex, preset });
+        return;
+      }
+      if (isTauriDesktop()) {
+        const geo = await nativeMovePanelToMonitor(panelId, monitorIndex, preset);
+        if (geo) {
+          setPanelGeometries((prev) => ({ ...prev, [panelId]: geo }));
+        }
+      } else {
+        setPanelGeometries((prev) => ({
+          ...prev,
+          [panelId]: {
+            ...(prev[panelId] || {
+              panelId,
+              x: 40,
+              y: 60,
+              width: 900,
+              height: 600,
+            }),
+            monitorIndex,
+            maximized: preset === "fill",
+          },
+        }));
+        bringFloatingToFront(panelId);
+      }
+    },
+    [undockedPanels, handleUndockPanel, bringFloatingToFront],
+  );
+
+  const handleTogglePanelAlwaysOnTop = useCallback(
+    async (panelId: DockablePanelId) => {
+      const current = Boolean(panelGeometries[panelId]?.alwaysOnTop);
+      const next = !current;
+      setPanelGeometries((prev) => ({
+        ...prev,
+        [panelId]: {
+          ...(prev[panelId] || {
+            panelId,
+            x: 60,
+            y: 60,
+            width: DOCKABLE_PANEL_MAP[panelId].defaultWidth,
+            height: DOCKABLE_PANEL_MAP[panelId].defaultHeight,
+          }),
+          alwaysOnTop: next,
+        },
+      }));
+      if (isTauriDesktop()) {
+        await nativeSetDetachedPanelGeometry(panelId, { alwaysOnTop: next });
+      }
+    },
+    [panelGeometries],
+  );
+
+  const handleUndockAllPanels = useCallback(async () => {
+    setIsScreensMenuOpen(false);
+    const allIds = getAllDockablePanelIds();
+    const monitorsList = msMonitors.length > 0 ? msMonitors : await listAvailableMonitors();
+    for (let i = 0; i < allIds.length; i++) {
+      const id = allIds[i];
+      if (!undockedPanels.includes(id)) {
+        const targetMon = monitorsList.length > 1 ? i % monitorsList.length : 0;
+        await handleUndockPanel(id, {
+          monitorIndex: targetMon,
+          skipMainSwitch: true,
+        });
+      }
+    }
+    showAppToast(`Undocked all ${allIds.length} panels`, "success");
+  }, [msMonitors, undockedPanels, handleUndockPanel]);
+
+  const handleRedockAllPanels = useCallback(async () => {
+    setIsScreensMenuOpen(false);
+    await nativeRedockAllPanels();
+    setUndockedPanels([]);
+    showAppToast("Redocked all panels into Main Window", "info");
+  }, []);
+
+  const captureCurrentPanelsRecord = useCallback(async (): Promise<{
+    panels: WindowLayoutPreset["panels"];
+    mainWindow?: WindowLayoutPreset["mainWindow"];
+  }> => {
+    const panels: WindowLayoutPreset["panels"] = {};
+    const liveGeos = isTauriDesktop() ? await nativeGetDetachedPanelWindows() : [];
+    const liveMap = new Map<string, PanelWindowGeometry>();
+    for (const g of liveGeos) {
+      liveMap.set(g.panelId, g);
+    }
+    for (const id of undockedPanels) {
+      const g = liveMap.get(id) || panelGeometries[id];
+      panels[id] = {
+        undocked: true,
+        x: g?.x,
+        y: g?.y,
+        width: g?.width,
+        height: g?.height,
+        maximized: g?.maximized,
+        alwaysOnTop: g?.alwaysOnTop,
+        monitorIndex: g?.monitorIndex ?? null,
+      };
+    }
+    let mainWindow: WindowLayoutPreset["mainWindow"] | undefined;
+    if (isTauriDesktop()) {
+      const mainGeo = await nativeGetMainWindowGeometry();
+      if (mainGeo) {
+        mainWindow = {
+          x: mainGeo.x,
+          y: mainGeo.y,
+          width: mainGeo.width,
+          height: mainGeo.height,
+          maximized: mainGeo.maximized,
+        };
+      }
+    }
+    return { panels, mainWindow };
+  }, [undockedPanels, panelGeometries]);
+
+  const handleApplyLayoutObject = useCallback(
+    async (
+      name: string,
+      mainViewMode: string,
+      panels: WindowLayoutPreset["panels"],
+      mainWindow?: WindowLayoutPreset["mainWindow"],
+    ) => {
+      await nativeRedockAllPanels();
+      const targetIds = (Object.entries(panels) as Array<[DockablePanelId, any]>)
+        .filter(([, cfg]) => cfg && cfg.undocked)
+        .map(([id]) => id);
+      setUndockedPanels([]);
+      if (mainWindow && isTauriDesktop()) {
+        await nativeSetMainWindowGeometry(mainWindow);
+      }
+      if (mainViewMode) {
+        setViewMode(mainViewMode as AppViewMode);
+      }
+      for (const id of targetIds) {
+        const cfg = panels[id];
+        if (!cfg) continue;
+        await handleUndockPanel(id, {
+          x: cfg.x,
+          y: cfg.y,
+          width: cfg.width,
+          height: cfg.height,
+          maximized: cfg.maximized,
+          alwaysOnTop: cfg.alwaysOnTop,
+          monitorIndex: cfg.monitorIndex ?? undefined,
+          skipMainSwitch: true,
+        });
+      }
+      showAppToast(`Applied layout "${name}"`, "success");
+    },
+    [handleUndockPanel],
+  );
+
+  const handleSaveNewLayout = useCallback(
+    async (name: string, notes?: string) => {
+      const { panels, mainWindow } = await captureCurrentPanelsRecord();
+      const next = saveNewLayoutPreset(name, viewModeRef.current, panels, mainWindow, notes);
+      setMsLayouts(next);
+      showAppToast(`Saved layout "${name}"`, "success");
+    },
+    [captureCurrentPanelsRecord],
+  );
+
+  const handleOverwriteLayout = useCallback(
+    async (layoutId: string) => {
+      const { panels, mainWindow } = await captureCurrentPanelsRecord();
+      const next = overwriteLayoutPreset(layoutId, viewModeRef.current, panels, mainWindow);
+      setMsLayouts(next);
+      const target = next.find((l) => l.id === layoutId);
+      showAppToast(`Updated layout "${target?.name || "Layout"}"`, "success");
+    },
+    [captureCurrentPanelsRecord],
+  );
+
+  const handleRenameLayout = useCallback((layoutId: string, name: string) => {
+    const next = renameLayoutPreset(layoutId, name);
+    setMsLayouts(next);
+  }, []);
+
+  const handleDuplicateLayout = useCallback((layoutId: string) => {
+    const next = duplicateLayoutPreset(layoutId);
+    setMsLayouts(next);
+    showAppToast("Layout duplicated", "info");
+  }, []);
+
+  const handleDeleteLayout = useCallback((layoutId: string) => {
+    const next = deleteLayoutPreset(layoutId);
+    setMsLayouts(next);
+    showAppToast("Layout deleted", "info");
+  }, []);
+
+  const handleSetDefaultLayout = useCallback((layoutId: string | null) => {
+    const next = setDefaultLayoutPreset(layoutId);
+    setMsLayouts(next);
+    showAppToast(layoutId ? "Startup default layout updated" : "Cleared default startup layout", "info");
+  }, []);
+
+  const handleApplyLayout = useCallback(
+    (layout: WindowLayoutPreset) => {
+      void handleApplyLayoutObject(layout.name, layout.mainViewMode, layout.panels, layout.mainWindow);
+    },
+    [handleApplyLayoutObject],
+  );
+
+  const handleApplyTemplate = useCallback(
+    (name: string, mainViewMode: string, panels: WindowLayoutPreset["panels"]) => {
+      void handleApplyLayoutObject(name, mainViewMode, panels);
+    },
+    [handleApplyLayoutObject],
+  );
+
+  // Persist last session layout automatically
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const panels: WindowLayoutPreset["panels"] = {};
+      for (const id of undockedPanels) {
+        const g = panelGeometries[id];
+        panels[id] = {
+          undocked: true,
+          x: g?.x,
+          y: g?.y,
+          width: g?.width,
+          height: g?.height,
+          maximized: g?.maximized,
+          alwaysOnTop: g?.alwaysOnTop,
+          monitorIndex: g?.monitorIndex ?? null,
+        };
+      }
+      saveLastSessionLayoutSnapshot({
+        mainViewMode: viewMode,
+        panels,
+      });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [undockedPanels, panelGeometries, viewMode]);
+
+  // Restore default or last layout once after mount
+  useEffect(() => {
+    if (msRestoredStartupRef.current) return;
+    msRestoredStartupRef.current = true;
+    const t = window.setTimeout(() => {
+      if (msPrefs.autoRestoreDefaultLayout) {
+        const def = msLayouts.find((l) => l.isDefault);
+        if (def) {
+          void handleApplyLayoutObject(def.name, def.mainViewMode, def.panels, def.mainWindow);
+          return;
+        }
+      }
+      if (msPrefs.autoRestoreLastLayout) {
+        const last = loadLastSessionLayoutSnapshot();
+        if (last && Object.values(last.panels).some((p) => p?.undocked)) {
+          void handleApplyLayoutObject("Last Session", last.mainViewMode, last.panels);
+        }
+      }
+    }, 900);
+    return () => window.clearTimeout(t);
+  }, [msPrefs.autoRestoreDefaultLayout, msPrefs.autoRestoreLastLayout, msLayouts, handleApplyLayoutObject]);
+
+  const handleMultiScreenAction = useCallback(
+    (action: MultiScreenAction) => {
+      switch (action.type) {
+        case "SELECT_ALBUM": {
+          void handleOpenAlbumById(action.albumId);
+          break;
+        }
+        case "PLAY_VIDEO":
+        case "PLAY_MAP_ITEM": {
+          const pool = allAlbumVideos.length > 0 ? allAlbumVideos : videosRef.current;
+          const found = pool.find((v) => v.id === action.videoId);
+          if (found) {
+            jumpToVideoImmediately(found);
+          }
+          break;
+        }
+        case "OPEN_IN_MAP": {
+          handleOpenLocationOnMap(
+            action.videoId || null,
+            action.lat !== undefined && action.lng !== undefined
+              ? { lat: action.lat, lng: action.lng }
+              : null,
+            10.5,
+          );
+          break;
+        }
+        case "SWITCH_MAIN_VIEW": {
+          setViewMode(action.viewMode as AppViewMode);
+          break;
+        }
+        case "FOCUS_MAIN": {
+          if (typeof window !== "undefined") window.focus();
+          break;
+        }
+        case "REDOCK_PANEL": {
+          void handleRedockPanel(action.panelId, action.focusInMain);
+          break;
+        }
+        case "UNDOCK_PANEL": {
+          void handleUndockPanel(action.panelId, { monitorIndex: action.monitorIndex });
+          break;
+        }
+        case "REDOCK_ALL": {
+          void handleRedockAllPanels();
+          break;
+        }
+        case "UNDOCK_ALL": {
+          void handleUndockAllPanels();
+          break;
+        }
+        case "APPLY_LAYOUT": {
+          const found = msLayouts.find((l) => l.id === action.layoutId);
+          if (found) handleApplyLayout(found);
+          break;
+        }
+        case "OPEN_LAYOUT_MANAGER": {
+          setIsLayoutManagerOpen(true);
+          break;
+        }
+        case "CLOSE_MAP_PLAYER": {
+          setExternalCloseMapPlayerSeq((n) => n + 1);
+          break;
+        }
+        case "SET_VOLUME": {
+          handleGlobalVolumeChange(action.muted ? 0 : action.volume);
+          break;
+        }
+        case "JUMP_TO_FLAG": {
+          const flag = getSavedFlags().find((f) => f.id === action.flagId);
+          if (flag) {
+            handlePlaySingleFlag(flag);
+          }
+          break;
+        }
+        case "JUMP_TO_SESSION": {
+          const newRange = { start: action.startTime, end: action.endTime };
+          setTimeRange(newRange);
+          timeRangeRef.current = newRange;
+          setViewMode("player");
+          break;
+        }
+        case "OPEN_BOOKMARK": {
+          const bm = getBookmarks().find((b) => b.id === action.bookmarkId);
+          if (bm) {
+            if (bm.type === "file") handlePlayFileBookmark(bm);
+            else handleOpenDriveOrFolderBookmark(bm);
+          }
+          break;
+        }
+        case "PANEL_CLOSED": {
+          setUndockedPanels((prev) => prev.filter((id) => id !== action.panelId));
+          break;
+        }
+        default:
+          break;
+      }
+    },
+    [
+      handleOpenAlbumById,
+      allAlbumVideos,
+      jumpToVideoImmediately,
+      handleOpenLocationOnMap,
+      handleRedockPanel,
+      handleUndockPanel,
+      handleRedockAllPanels,
+      handleUndockAllPanels,
+      msLayouts,
+      handleApplyLayout,
+      handleGlobalVolumeChange,
+      handlePlaySingleFlag,
+      handlePlayFileBookmark,
+      handleOpenDriveOrFolderBookmark,
+    ],
+  );
+
+  const handleMultiScreenActionRef = useRef(handleMultiScreenAction);
+  handleMultiScreenActionRef.current = handleMultiScreenAction;
+
+  useEffect(() => {
+    const ch = createMultiScreenChannel();
+    msChannelRef.current = ch;
+    if (!ch) return;
+    ch.onmessage = (ev: MessageEvent<MultiScreenMessage>) => {
+      const msg = ev.data;
+      if (!msg) return;
+      if (msg.kind === "REQUEST_SYNC") {
+        const snap = msSnapshotRef.current;
+        if (snap) postMultiScreenMessage(ch, { kind: "SYNC_STATE", payload: snap });
+      } else if (msg.kind === "ACTION") {
+        handleMultiScreenActionRef.current(msg.action);
+      }
+    };
+    return () => {
+      ch.close();
+      msChannelRef.current = null;
+    };
+  }, []);
+
   return (
     <ContextMenuProvider albums={albums} handlers={contextMenuHandlers}>
     <div
@@ -10842,6 +11656,143 @@ export default function App() {
               )}
             </button>
 
+            {/* Multi-Screen / Undock & Layout Manager Dropdown */}
+            <div ref={screensMenuRef} className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsScreensMenuOpen((prev) => !prev)}
+                data-font-group="top_nav"
+                className={`flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-mono transition-all cursor-pointer border select-none shrink-0 font-group-hover-highlight ${
+                  undockedPanels.length > 0 || isScreensMenuOpen
+                    ? "bg-sky-600/25 border-sky-500/60 text-sky-200"
+                    : "bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-zinc-800 hover:border-zinc-700"
+                }`}
+                title="Undock Player, Map, Map Player, or any menu onto multiple screens & manage saved layouts"
+              >
+                <Monitor className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                <span>Screens</span>
+                {undockedPanels.length > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-sky-500/30 border border-sky-400/50 text-[10px] font-bold text-sky-100 tabular-nums">
+                    {undockedPanels.length}
+                  </span>
+                )}
+                <ChevronDown className="w-3 h-3 text-zinc-400 shrink-0" />
+              </button>
+
+              {isScreensMenuOpen && (
+                <div className="absolute right-0 top-full mt-1.5 w-72 rounded-xl bg-zinc-950 border border-zinc-800 shadow-2xl z-[120] p-2 space-y-1.5">
+                  <div className="flex items-center justify-between px-2 py-1">
+                    <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400">
+                      Multi-Screen Windows
+                    </span>
+                    <span className="text-[10px] font-mono text-zinc-500">
+                      {msMonitors.length} display{msMonitors.length === 1 ? "" : "s"}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target: DockablePanelId =
+                        viewMode === "player" ||
+                        viewMode === "map" ||
+                        viewMode === "list" ||
+                        viewMode === "albums" ||
+                        viewMode === "thumbnails" ||
+                        viewMode === "remix" ||
+                        viewMode === "settings"
+                          ? viewMode
+                          : "player";
+                      void handleUndockPanel(target);
+                    }}
+                    className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600/30 border border-sky-500/40 text-sky-200 text-xs font-medium cursor-pointer transition-colors"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <ExternalLink className="w-3.5 h-3.5 text-sky-400" />
+                      Undock Active View ({viewMode})
+                    </span>
+                  </button>
+
+                  <div className="border-t border-zinc-800/80 pt-1.5 max-h-64 overflow-y-auto space-y-0.5">
+                    {DOCKABLE_PANELS.map((meta) => {
+                      const isOpen = undockedPanels.includes(meta.id);
+                      return (
+                        <div
+                          key={meta.id}
+                          className="flex items-center justify-between gap-1 px-2 py-1 rounded-md hover:bg-zinc-900"
+                        >
+                          <button
+                            type="button"
+                            onClick={() =>
+                              isOpen ? void handleFocusPanel(meta.id) : void handleUndockPanel(meta.id)
+                            }
+                            className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                          >
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: meta.accentHex }}
+                            />
+                            <span className="text-[11px] text-zinc-200 truncate">{meta.label}</span>
+                          </button>
+                          {isOpen ? (
+                            <button
+                              type="button"
+                              onClick={() => void handleRedockPanel(meta.id)}
+                              className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[10px] font-mono text-zinc-300 cursor-pointer shrink-0"
+                              title={`Redock ${meta.label}`}
+                            >
+                              Redock
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void handleUndockPanel(meta.id)}
+                              className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-sky-600/30 text-[10px] font-mono text-sky-300 cursor-pointer shrink-0"
+                              title={`Undock ${meta.label}`}
+                            >
+                              Undock
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="border-t border-zinc-800/80 pt-1.5 grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleUndockAllPanels()}
+                      className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] font-medium cursor-pointer"
+                    >
+                      <ExternalLink className="w-3 h-3 text-emerald-400" />
+                      Undock All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleRedockAllPanels()}
+                      disabled={undockedPanels.length === 0}
+                      className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 text-[11px] font-medium cursor-pointer"
+                    >
+                      <ArrowDownLeft className="w-3 h-3 text-amber-400" />
+                      Redock All
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsScreensMenuOpen(false);
+                      setIsLayoutManagerOpen(true);
+                    }}
+                    className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <Monitor className="w-3.5 h-3.5" />
+                    Layout Manager… ({msLayouts.length})
+                  </button>
+                </div>
+              )}
+            </div>
+
             {/* Source Folders, Rescan & Unload album Controls on Top Row (when activeAlbum and not albums view) */}
             {activeAlbum && viewMode !== "albums" && !isMobileView && (
               <div data-font-group="source_folders" className="flex items-center flex-wrap gap-2 min-w-0 font-group-hover-highlight">
@@ -11195,6 +12146,64 @@ export default function App() {
           )}
         </header>
 
+        {/* Active Undocked Windows Strip */}
+        {undockedPanels.length > 0 && msPrefs.showUndockedStrip && (
+          <div className="mx-2 mb-1.5 px-3 py-1.5 rounded-xl bg-zinc-900/90 border border-zinc-800/90 flex items-center justify-between gap-2 flex-wrap shrink-0 z-30">
+            <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+              <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400 mr-1">
+                Undocked:
+              </span>
+              {undockedPanels.map((pid) => {
+                const meta = DOCKABLE_PANEL_MAP[pid];
+                return (
+                  <div
+                    key={pid}
+                    className="inline-flex items-center rounded-md bg-zinc-800/90 border border-zinc-700/80 overflow-hidden"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => void handleFocusPanel(pid)}
+                      className="inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] text-zinc-100 hover:bg-zinc-700 cursor-pointer"
+                      title={`Focus ${meta.label}`}
+                    >
+                      <span
+                        className="w-1.5 h-1.5 rounded-full"
+                        style={{ backgroundColor: meta.accentHex }}
+                      />
+                      <span>{meta.shortLabel}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleRedockPanel(pid)}
+                      className="px-1 py-0.5 text-zinc-400 hover:text-white hover:bg-zinc-700 cursor-pointer border-l border-zinc-700/80"
+                      title={`Redock ${meta.label}`}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsLayoutManagerOpen(true)}
+                className="px-2 py-0.5 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[10px] font-mono text-sky-300 cursor-pointer"
+              >
+                Layouts
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleRedockAllPanels()}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-600/20 hover:bg-amber-600/35 border border-amber-500/40 text-[10px] font-mono text-amber-200 cursor-pointer"
+              >
+                <ArrowDownLeft className="w-3 h-3" />
+                Redock All
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Video Player Segment and right panel */}
         <div className={`flex-grow overflow-hidden min-h-0 relative flex flex-col gap-4 mb-2 mx-2 ${(isPlayerFullWindow || (isAppFullscreen && viewMode === "player")) ? "z-[65]" : "z-20"}`}>
           <div className={`flex-grow overflow-hidden min-h-0 bg-zinc-900 relative flex flex-col ${(isAppFullscreen || isPlayerFullWindow) && viewMode === "player" ? "rounded-none border-0" : "border border-zinc-800 rounded-2xl"}`}>
@@ -11246,7 +12255,7 @@ export default function App() {
             )}
             {(viewMode === "player" || videos.length > 0) && (
               <div
-                className={`flex flex-col flex-1 h-full min-h-0 font-group-video font-group-hover-highlight ${viewMode === "player" ? "flex" : "hidden"}`}
+                className={`relative flex flex-col flex-1 h-full min-h-0 font-group-video font-group-hover-highlight ${viewMode === "player" ? "flex" : "hidden"}`}
                 onDragOver={(e) => {
                   if (e.dataTransfer?.types?.includes("text/uri-list") || e.dataTransfer?.types?.includes("text/plain")) {
                     const txt = e.dataTransfer.getData("text/uri-list") || e.dataTransfer.getData("text/plain");
@@ -11297,6 +12306,15 @@ export default function App() {
                   }
                 }}
               >
+                <button
+                  type="button"
+                  onClick={() => void handleUndockPanel("player")}
+                  className="absolute top-2 right-2 z-40 inline-flex items-center gap-1 px-2 py-1 rounded-md bg-zinc-950/75 hover:bg-zinc-900 border border-zinc-700/70 hover:border-sky-500/60 text-zinc-200 hover:text-sky-200 text-[10px] font-mono opacity-60 hover:opacity-100 transition-all cursor-pointer backdrop-blur-sm"
+                  title="Undock Main Player onto another screen while keeping Map or Menus in the main window"
+                >
+                  <ExternalLink className="w-3 h-3 text-sky-400" />
+                  <span>{undockedPanels.includes("player") ? "Focus Undocked" : "Undock Player"}</span>
+                </button>
                 <Profiler id="UnifiedPlayer" onRender={onReactProfileRender}>
                   <UnifiedPlayer
                     isActive={viewMode === "player"}
@@ -11480,6 +12498,20 @@ export default function App() {
                     isMapViewActive={viewMode === "map"}
                     authorizedDrives={effectiveAuthorizedDrives}
                     onAuthorizeDrive={handleAuthorizeDrive}
+                    onUndockMap={() =>
+                      undockedPanels.includes("map")
+                        ? void handleFocusPanel("map")
+                        : void handleUndockPanel("map")
+                    }
+                    onUndockMapPlayer={() =>
+                      undockedPanels.includes("map-player")
+                        ? void handleFocusPanel("map-player")
+                        : void handleUndockPanel("map-player")
+                    }
+                    isMapUndocked={undockedPanels.includes("map")}
+                    isMapPlayerUndocked={undockedPanels.includes("map-player")}
+                    externalCloseMapPlayerSeq={externalCloseMapPlayerSeq}
+                    onSyncMultiScreenMapState={handleSyncMapStateForMultiScreen}
                     mapPlayerHostProps={{
                       volume: globalVolume,
                       onVolumeChange: handleGlobalVolumeChange,
@@ -13237,6 +14269,75 @@ export default function App() {
           setBootRunSeq((n) => n + 1);
         }}
       />
+      <LayoutManagerModal
+        isOpen={isLayoutManagerOpen}
+        onClose={() => setIsLayoutManagerOpen(false)}
+        isTauri={isTauriDesktop()}
+        monitors={msMonitors}
+        onRefreshMonitors={() => void handleRefreshMonitors()}
+        undockedPanels={undockedPanels}
+        panelGeometries={panelGeometries}
+        mainViewMode={viewMode}
+        prefs={msPrefs}
+        onUpdatePrefs={handleUpdateMsPrefs}
+        layouts={msLayouts}
+        onSaveNewLayout={(name, notes) => void handleSaveNewLayout(name, notes)}
+        onOverwriteLayout={(id) => void handleOverwriteLayout(id)}
+        onRenameLayout={handleRenameLayout}
+        onDuplicateLayout={handleDuplicateLayout}
+        onDeleteLayout={handleDeleteLayout}
+        onSetDefaultLayout={handleSetDefaultLayout}
+        onApplyLayout={handleApplyLayout}
+        onApplyTemplate={handleApplyTemplate}
+        onLayoutsImported={(next) => {
+          setMsLayouts(next);
+          saveLayoutsList(next);
+        }}
+        onUndockPanel={(id, opts) => void handleUndockPanel(id, opts)}
+        onRedockPanel={(id) => void handleRedockPanel(id)}
+        onFocusPanel={(id) => void handleFocusPanel(id)}
+        onMovePanelToMonitor={(id, monIdx, preset) => void handleMovePanelToMonitor(id, monIdx, preset)}
+        onTogglePanelAlwaysOnTop={(id) => void handleTogglePanelAlwaysOnTop(id)}
+        onUndockAll={() => void handleUndockAllPanels()}
+        onRedockAll={() => void handleRedockAllPanels()}
+      />
+
+      {!isTauriDesktop() &&
+        undockedPanels.map((panelId) => {
+          const geo = panelGeometries[panelId];
+          const zIdx = floatingZMap[panelId] || 75;
+          return (
+            <FloatingPanelShell
+              key={panelId}
+              panelId={panelId}
+              initialX={geo?.x}
+              initialY={geo?.y}
+              initialWidth={geo?.width ?? DOCKABLE_PANEL_MAP[panelId].defaultWidth}
+              initialHeight={geo?.height ?? DOCKABLE_PANEL_MAP[panelId].defaultHeight}
+              zIndex={zIdx}
+              alwaysOnTop={Boolean(geo?.alwaysOnTop)}
+              onFocus={() => bringFloatingToFront(panelId)}
+              onToggleAlwaysOnTop={() => void handleTogglePanelAlwaysOnTop(panelId)}
+              onRedock={() => void handleRedockPanel(panelId)}
+              onGeometryChange={(nextGeo) =>
+                setPanelGeometries((prev) => ({
+                  ...prev,
+                  [panelId]: {
+                    ...(prev[panelId] || { panelId }),
+                    panelId,
+                    ...nextGeo,
+                  },
+                }))
+              }
+            >
+              <DetachedPanelContent
+                panelId={panelId}
+                snapshot={msSnapshotRef.current || buildMultiScreenSnapshot()}
+                onAction={handleMultiScreenAction}
+              />
+            </FloatingPanelShell>
+          );
+        })}
       </div>
     </div>
     </ContextMenuProvider>

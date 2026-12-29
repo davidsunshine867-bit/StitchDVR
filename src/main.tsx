@@ -5,10 +5,15 @@ import { ErrorBoundary } from './ErrorBoundary.tsx';
 import './index.css';
 import { initAppearanceEngine } from './appearanceUtils';
 import { DetachedCaptionsStandaloneView } from './subtitles/DetachedCaptionsWindow';
+import { DetachedPanelStandaloneWindow } from './components/multiscreen/DetachedPanelWindow';
+import { isDockablePanelId } from './multiscreen/multiScreenStore';
 
-const isDetachedCaptionsWindow =
-  typeof window !== 'undefined' &&
-  new URLSearchParams(window.location.search).get('detachedCaptions') === '1';
+const searchParams =
+  typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+
+const isDetachedCaptionsWindow = searchParams?.get('detachedCaptions') === '1';
+const rawDetachedPanel = searchParams?.get('detachedPanel') ?? null;
+const detachedPanelId = isDockablePanelId(rawDetachedPanel) ? rawDetachedPanel : null;
 
 if (!isDetachedCaptionsWindow) {
   initAppearanceEngine();
@@ -29,7 +34,13 @@ console.error = (...args: unknown[]) => {
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
-      {isDetachedCaptionsWindow ? <DetachedCaptionsStandaloneView /> : <App />}
+      {isDetachedCaptionsWindow ? (
+        <DetachedCaptionsStandaloneView />
+      ) : detachedPanelId ? (
+        <DetachedPanelStandaloneWindow panelId={detachedPanelId} />
+      ) : (
+        <App />
+      )}
     </ErrorBoundary>
   </StrictMode>,
 );
