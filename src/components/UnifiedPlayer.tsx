@@ -556,6 +556,14 @@ interface SurfaceBounds {
   resourceMonitor: OverlayBounds | null;
 }
 
+/**
+ * While undocked, every update draws the controls in two windows. Clocks and scrub bars are updated
+ * this often, and the scrub panel nobody is using at PASSIVE_PANEL_INTERVAL_MS, which leaves the
+ * time for handing video frames to the undocked window.
+ */
+const UNDOCKED_STATE_INTERVAL_MS = 66;
+const PASSIVE_PANEL_INTERVAL_MS = 250;
+
 const EMPTY_SURFACE_BOUNDS: SurfaceBounds = {
   clock: null,
   ageClock: null,
@@ -809,6 +817,7 @@ function UnifiedPlayerCore({
 }: UnifiedPlayerProps) {
   const isUndocked = Boolean(undockedPopup);
   const undockedPopupRef = useRef(undockedPopup);
+  const lastUndockedStateUpdateMsRef = useRef(0);
   undockedPopupRef.current = undockedPopup;
   // The window the user last touched. Menus open there, and pointer math uses its geometry.
   const [interactionSurface, setInteractionSurface] = useState<SurfaceId>("main");
@@ -14585,7 +14594,13 @@ function UnifiedPlayerCore({
             }
           } else if (!pendingJumpRef.current) {
             // Smooth Playback Optimization: Update currentTimestampRef instantly, throttle React state updates
-            if (Math.abs(videoTimeMs - lastPlaybackStateUpdateTsRef.current) >= 15 || now - lastPlaybackStateUpdateTsRef.current > 40) {
+            if (
+              undockedPopupRef.current
+                ? now - lastUndockedStateUpdateMsRef.current >= UNDOCKED_STATE_INTERVAL_MS
+                : Math.abs(videoTimeMs - lastPlaybackStateUpdateTsRef.current) >= 15 ||
+                  now - lastPlaybackStateUpdateTsRef.current > 40
+            ) {
+              lastUndockedStateUpdateMsRef.current = now;
               lastPlaybackStateUpdateTsRef.current = videoTimeMs;
               setCurrentTimestamp(videoTimeMs);
             }
@@ -15415,6 +15430,26 @@ function UnifiedPlayerCore({
     }
   }, [activeFlagPlayback, sortedVideos, onActiveVideoChange, isPlaying, executeJump]);
 
+  // Clocks update less often while undocked, so show the exact frame once playback stops.
+  useEffect(() => {
+    if (!isUndocked || isPlaying) return;
+    setCurrentTimestamp(currentTimestampRef.current);
+  }, [isUndocked, isPlaying]);
+
+  // Last drawn scrub panel per window, reused while that window is only being watched.
+  const panelCacheRef = useRef<
+    Record<SurfaceId, { key: string; at: number; node: React.ReactNode } | null>
+  >({ main: null, popup: null });
+  const isPanelStaleRef = useRef(false);
+  isPanelStaleRef.current = false;
+  const [, refreshPanels] = useState(0);
+  useEffect(() => {
+    // Catch up after the last update, e.g. when playback pauses.
+    if (!isPanelStaleRef.current) return;
+    const timer = setTimeout(() => refreshPanels((n) => n + 1), PASSIVE_PANEL_INTERVAL_MS + 10);
+    return () => clearTimeout(timer);
+  });
+
   // Draws the complete player. Called once for the main window and, while undocked, once more for
   // the player window: same state, same handlers, each laid out for its own window. The names
   // destructured below deliberately shadow the main-window values above.
@@ -15443,6 +15478,30 @@ function UnifiedPlayerCore({
     if (surface.id === interactionSurfaceRef.current) set(open);
   };
   const portalTarget = surfacePortalTarget(surface.win);
+  const holdPanel = (draw: () => React.ReactNode): React.ReactNode => {
+    if (!isUndocked) {
+      panelCacheRef.current[surface.id] = null;
+      return draw();
+    }
+    const isHidden =
+      isPlayerLocked || shouldAutoHideControls || (!isPopup && !isVisibleInMainWindow);
+    const key = [
+      isHidden, isHere, isPlaying, activeVideo?.id, activeVideoIndex, extractedAudioUrl,
+      scrubBarMode, isExpandedMode, isAnyFullscreen, isPlayerLocked, isMobileView, volume,
+    ].join("|");
+    const now = performance.now();
+    const cached = panelCacheRef.current[surface.id];
+    if (cached && cached.key === key) {
+      if (isHidden) return cached.node;
+      if (!isHere && now - cached.at < PASSIVE_PANEL_INTERVAL_MS) {
+        isPanelStaleRef.current = true;
+        return cached.node;
+      }
+    }
+    const node = draw();
+    panelCacheRef.current[surface.id] = { key, at: now, node };
+    return node;
+  };
   // Below this width the labelled buttons would not fit on one line beside the top-right row.
   const showTopBarLabels = viewportSize.w >= 1720;
 
@@ -18669,6 +18728,7 @@ function UnifiedPlayerCore({
       )}
 
       {/* Playback Controls & Timelines */}
+      {holdPanel(() => (
       <div
         ref={isPopup ? undefined : lowerPanelRef}
         className={`flex gap-4 select-none ${isMobileView ? "flex-col p-2" : "flex-row"} ${
@@ -21152,6 +21212,7 @@ function UnifiedPlayerCore({
           )}
         </div>
       </div>
+      ))}
 
       {/* Cast & AirPlay Panel */}
       {isHere && showCastDashboard && (
