@@ -147,6 +147,7 @@ pub struct PanelWindowInfo {
   pub width: u32,
   pub height: u32,
   pub maximized: bool,
+  pub fullscreen: bool,
   pub always_on_top: bool,
   pub visible: bool,
   pub monitor_index: Option<usize>,
@@ -192,6 +193,7 @@ fn snapshot_window(app: &tauri::AppHandle, win: &WebviewWindow, panel_id: String
   // set_size() takes the inner size, so that is what a saved layout must hold.
   let size = win.inner_size().unwrap_or(PhysicalSize::new(1100, 720));
   let maximized = win.is_maximized().unwrap_or(false);
+  let fullscreen = win.is_fullscreen().unwrap_or(false);
   let always_on_top = win.is_always_on_top().unwrap_or(false);
   let visible = win.is_visible().unwrap_or(true);
   let monitor_index = detect_monitor_index(app, pos.x, pos.y, size.width, size.height);
@@ -203,6 +205,7 @@ fn snapshot_window(app: &tauri::AppHandle, win: &WebviewWindow, panel_id: String
     width: size.width,
     height: size.height,
     maximized,
+    fullscreen,
     always_on_top,
     visible,
     monitor_index,
@@ -252,13 +255,14 @@ pub fn set_detached_panel_geometry(
   if maximized == Some(false) {
     let _ = win.unmaximize();
   }
+  // Position first: moving to a display with another scale makes Windows resize the window.
+  if let (Some(px), Some(py)) = (x, y) {
+    let _ = win.set_position(PhysicalPosition::new(px, py));
+  }
   if let (Some(pw), Some(ph)) = (width, height) {
     if pw >= 320 && ph >= 220 {
       let _ = win.set_size(PhysicalSize::new(pw, ph));
     }
-  }
-  if let (Some(px), Some(py)) = (x, y) {
-    let _ = win.set_position(PhysicalPosition::new(px, py));
   }
   if maximized == Some(true) {
     let _ = win.maximize();

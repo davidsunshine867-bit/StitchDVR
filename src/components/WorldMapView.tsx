@@ -168,6 +168,9 @@ import {
   MapFanoutState,
   MapGroupFanoutOverlay,
 } from "./MapGroupFanoutOverlay";
+import { MapPreviewOverlay } from "./MapPreviewSurfaces";
+import { getMapThumbScale } from "./mapThumbScale";
+import { chooseGpsSearchZoom, parseGpsSearch } from "../map/gpsSearch";
 import {
   OfflineCity,
   OfflineMapBundle,
@@ -1102,6 +1105,9 @@ interface WorldMapViewProps {
   mapPopup?: PanelPopupHandle | null;
   /** The map player's own window, while it is undocked. */
   mapPlayerPopup?: PanelPopupHandle | null;
+  /** The main player is on screen, in its own window or next to an undocked map. */
+  isMainPlayerVisible?: boolean;
+  onOpenMainPlayerWindow?: () => void;
   onRedockMap?: () => void;
   onRedockMapPlayer?: () => void;
   /** Something started playing, and the map player is in the main window behind another tab. */
@@ -1565,6 +1571,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   onRedockMap,
   onRedockMapPlayer,
   onShowMapPlayer,
+  isMainPlayerVisible = false,
+  onOpenMainPlayerWindow,
 }) => {
   const isMapUndocked = Boolean(mapPopup);
   const isMapPlayerUndocked = Boolean(mapPlayerPopup);
@@ -1826,6 +1834,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const [useViewportForShow, setUseViewportForShow] = useState(false);
   const historyUidRef = useRef(0);
   const mapRootRef = useRef<HTMLDivElement | null>(null);
+  const mapViewportRef = useRef<HTMLDivElement | null>(null);
   const fsHudTimerRef = useRef<number | null>(null);
   const hoverPauseTimerRef = useRef<number | null>(null);
   const screensaverControlHoverRef = useRef(false);
@@ -3247,10 +3256,11 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   }, [filteredPoints, filterToViewport, currentBounds]);
 
   // Dedicated offline city search results (with nearby media count!)
+  const gpsMatch = useMemo(() => parseGpsSearch(cityQuery), [cityQuery]);
   const cityMatches = useMemo<Array<{ city: OfflineCity; nearbyCount: number }>>(() => {
     void citiesVersion;
     const q = cityQuery.trim();
-    if (q.length < 2) return [];
+    if (q.length < 2 || gpsMatch) return [];
     const found = searchOfflineCities(q, 8);
     return found.map((city) => {
       let nearbyCount = 0;
@@ -3264,7 +3274,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       }
       return { city, nearbyCount };
     });
-  }, [cityQuery, citiesVersion, filteredPoints]);
+  }, [cityQuery, gpsMatch, citiesVersion, filteredPoints]);
 
   // Coordinate dataset indexing now runs cooperatively inside Stage 3 above
 
@@ -4046,10 +4056,39 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     [flyTo],
   );
 
+  const handleJumpToGps = useCallback(
+    (coords: GpsCoordinates) => {
+      const rect = mapViewportRef.current?.getBoundingClientRect();
+      const thumbW = 70 * Math.max(1, getMapThumbScale());
+      setSelectedClusterKey(null);
+      // The globe cannot come close enough to show a single place.
+      setIs3DGlobe(false);
+      flyTo(
+        coords,
+        chooseGpsSearchZoom(
+          coords,
+          filteredPointsRef.current,
+          { width: rect?.width || 1000, height: rect?.height || 700 },
+          { width: thumbW, height: thumbW * 0.66 },
+        ),
+      );
+      setFilterToViewport(true);
+    },
+    [flyTo],
+  );
+
   // Auto-zoom smoothly ONLY when the user edits cityQuery during this mount
   const prevCityQueryRef = useRef<string>(cityQuery);
   useEffect(() => {
     if (cityQuery === prevCityQueryRef.current) return;
+    // Longer than for a city: the last digits of a position may still be on their way.
+    if (gpsMatch) {
+      const timer = setTimeout(() => {
+        prevCityQueryRef.current = cityQuery;
+        handleJumpToGps(gpsMatch);
+      }, 1000);
+      return () => clearTimeout(timer);
+    }
     prevCityQueryRef.current = cityQuery;
     const q = cityQuery.trim();
     if (q.length < 3 || cityMatches.length !== 1) return;
@@ -4057,7 +4096,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       handleJumpToCity(cityMatches[0].city);
     }, 550);
     return () => clearTimeout(timer);
-  }, [cityQuery, cityMatches, handleJumpToCity]);
+  }, [cityQuery, cityMatches, gpsMatch, handleJumpToCity, handleJumpToGps]);
 
   // Restore saved Map View filter boundary when user clicks "(N) From Map View Filter, Click to Open"
   const lastHandledMapFilterReqRef = useRef<number>(savedMapSession.lastConsumedMapFilterReqId);
@@ -4874,6 +4913,12 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     return () => playerSurface.host.remove();
   }, [playerSurface, mapPlayerPopup, hasMapPlayerSession]);
 
+  const isMapPlayerVisible = isMapPlayerUndocked || (isMapUndocked && isMapViewActive);
+  const visiblePlayers = useMemo(
+    () => ({ main: isMainPlayerVisible, map: isMapPlayerVisible }),
+    [isMainPlayerVisible, isMapPlayerVisible],
+  );
+
   // Both windows undocked: the main window shows a second, linked view of the map.
   const cameraLink = useMemo(
     () => (isMapUndocked && isMapPlayerUndocked ? createMapCameraLink() : null),
@@ -5525,12 +5570,17 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   value={cityQuery}
                   onChange={(e) => setCityQuery(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && cityMatches.length > 0) {
+                    if (e.key === "Enter" && gpsMatch) {
+                      e.preventDefault();
+                      prevCityQueryRef.current = cityQuery;
+                      handleJumpToGps(gpsMatch);
+                    } else if (e.key === "Enter" && cityMatches.length > 0) {
                       e.preventDefault();
                       handleJumpToCity(cityMatches[0].city);
                     }
                   }}
-                  placeholder="Jump to city (e.g. Vancouver BC, Paris)..."
+                  placeholder="City or GPS (Paris, or 35.6251, 139.7753)..."
+                  title="Type a city, or GPS coordinates in any common style: 35.625167° N, 139.775361° E, or 35°37'30.6&quot;N 139°46'31.3&quot;E, or a Google Maps link"
                   className="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-8 pr-7 py-1.5 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500/70"
                 />
                 {cityQuery && (
@@ -5544,6 +5594,23 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   </button>
                 )}
               </div>
+
+              {gpsMatch && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    prevCityQueryRef.current = cityQuery;
+                    handleJumpToGps(gpsMatch);
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 bg-zinc-950 border border-red-500/40 rounded-lg hover:bg-red-950/30 transition-colors cursor-pointer flex items-center gap-1.5 text-[11.5px] text-zinc-100"
+                  title="Go to this position"
+                >
+                  <Crosshair className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                  <span className="font-mono tabular-nums truncate">
+                    {gpsMatch.lat.toFixed(6)}, {gpsMatch.lng.toFixed(6)}
+                  </span>
+                </button>
+              )}
 
               {/* Instant City Search Results Dropdown */}
               {cityMatches.length > 0 && (
@@ -6168,7 +6235,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         )}
 
         {/* Map Viewport: 2D Offline/Real-World Vector Map OR Lazy-Loaded 3D Earth Globe */}
-        <div className="flex-1 min-w-0 h-full min-h-0 relative">
+        <div ref={mapViewportRef} className="flex-1 min-w-0 h-full min-h-0 relative">
           <MapBuildingOverlay
             state={mapBuildProgress}
             versionLabel={appDisplayVersion}
@@ -6223,7 +6290,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 arcTo={screensaverArc.to}
                 arcIsFlight={Boolean(screensaverArc.isFlight)}
                 arcFlightDurationMs={screensaverArc.durationMs || 2600}
-                activePulseCoords={screensaverPulseCoords}
+                activePulseCoords={screensaverPulseCoords ?? (screensaverActive ? null : gpsMatch)}
                 onActivePulseScreenPos={(pos) => {
                   pulseScreenPosRef.current = pos;
                 }}
@@ -6407,6 +6474,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             thumbTick={thumbTick}
             getClusterThumbUrl={getClusterThumbUrl}
             visibleThumbsGetterRef={visibleThumbsGetterRef}
+            searchMarker={gpsMatch}
             onHoverClusterChange={setHoverInfo}
             hideBuiltinTooltip
             arcFrom={screensaverArc.from}
@@ -6809,6 +6877,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               animateCycleStep={animateCycleStep}
               onVisibleSlotCountChange={handleVisibleSlotCountChange}
               onInteractionPauseChange={handleFanoutInteractionPause}
+              visiblePlayers={visiblePlayers}
+              onOpenPlayer={(player) =>
+                player === "main" ? onOpenMainPlayerWindow?.() : onUndockMapPlayer?.()
+              }
               onPlay={(item) => {
                 const folderPts: PlottedMediaPoint[] = fanoutState.items.map((fi) => ({
                   ...fi,
@@ -7570,6 +7642,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 initialCamera={savedMapSession.camera}
                 cameraLink={cameraLink}
                 cameraLinkId="remote"
+                searchMarker={gpsMatch}
                 onMapMoveOrZoomOut={is3DGlobe ? undefined : handleMapMoveOrZoomOut}
                 pinDisplayMode={pinDisplayMode}
                 animateThumbnails={effectiveRotateThumbnails}
@@ -7610,6 +7683,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               className={mapPlayerSession ? "flex flex-col flex-1 min-h-0" : "hidden"}
             />
             {!mapPlayerSession && mapPopup && <MapPlayerWaiting />}
+            {mapPopup && isMapViewActive && <MapPreviewOverlay player="map" />}
           </div>
         </div>
       </div>
@@ -7649,6 +7723,9 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               )}
             </PanelWindowBar>
             {!mapPlayerSession && <MapPlayerWaiting />}
+            <SurfaceWindowContext.Provider value={mapPlayerPopup.win}>
+              <MapPreviewOverlay player="map" />
+            </SurfaceWindowContext.Provider>
           </>,
           mapPlayerPopup.host,
         )}

@@ -136,6 +136,17 @@ function retryImageFromMainWindow(e: Event) {
     });
 }
 
+/** The shell opens web links in the default browser, but only for clicks in the main window. */
+function openWebLink(e: MouseEvent) {
+  const link = (e.target as Element | null)?.closest?.("a") as HTMLAnchorElement | null;
+  if (!link || link.target !== "_blank" || !/^https?:/i.test(link.href)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  void import("@tauri-apps/api/core")
+    .then(({ invoke }) => invoke("plugin:shell|open", { path: link.href }))
+    .catch((err) => console.warn("Could not open the link:", err));
+}
+
 /**
  * Opens an undocked window. It is a blank page that this window's React tree draws into, so it
  * shows the real screen with the real data, not a copy. Must run inside the click that asked for it.
@@ -199,6 +210,7 @@ export function openPanelPopup(opts: {
     connectInputWindow(win);
     win.addEventListener("pagehide", onPageHide);
     doc.addEventListener("error", retryImageFromMainWindow, true);
+    if (isTauriDesktop()) doc.addEventListener("click", openWebLink, true);
   };
 
   const headObserver = new MutationObserver(() => {

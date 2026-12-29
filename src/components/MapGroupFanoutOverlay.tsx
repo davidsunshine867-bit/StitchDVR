@@ -19,11 +19,8 @@ import { Album, VideoFile } from "../types";
 import { GpsCoordinates, ReverseGeocodeResult, formatGpsForGoogleMaps } from "../gpsUtils";
 import { getCachedMediaDetails, requestMediaFileDetails } from "../mediaDetailsCache";
 import {
-  applyMediaCorsForUrl,
-  createPlayableMediaUrl,
   formatDuration,
   formatInfoSize,
-  revokePlayableMediaUrl,
 } from "../utils";
 import { usePlayerAudioSync } from "../utils/playerAudioSync";
 import { isTauriDesktop, openInExplorer } from "../platformFs";
@@ -38,6 +35,16 @@ import {
   requestMapThumbUrl,
 } from "./mapThumbnailHelper";
 import { useMapExpandSettings } from "./mapExpandSettings";
+import { AutoPlayChoices, MapPreviewVideo } from "./MapPreviewSurfaces";
+import {
+  setMapPreviewStill,
+  showMapPreview,
+  stopMapPreview,
+  unblockMapPreviewAudio,
+  useMapPreview,
+  type PreviewPlayer,
+  type PreviewPlayers,
+} from "./mapPreviewPlayback";
 import { MapAnimateMode, useMapAnimateSettings } from "./mapAnimateSettings";
 import { useMediaQualitySettings } from "./mediaQualitySettings";
 import { getFolderFromMediaPath } from "../mapAdvancedFilter";
@@ -131,6 +138,7 @@ function buildObstacleRects(
   originRect: MapScreenThumbRect,
   obstacles: MapScreenThumbRect[] | undefined,
   preventCoveringMapThumbs: boolean,
+  pillHalfWidth: number,
 ): Rect[] {
   const out: Rect[] = [];
 
@@ -158,7 +166,7 @@ function buildObstacleRects(
   }
 
   // Keep top-center status pill clear
-  const pillHalfW = Math.min(290, width * 0.36);
+  const pillHalfW = Math.min(pillHalfWidth, width * 0.46);
   out.push({
     x1: Math.max(0, width * 0.5 - pillHalfW),
     y1: 0,
@@ -396,6 +404,7 @@ function layoutFanoutSlots(
   height: number,
   totalAvailable: number,
   preventCoveringMapThumbs: boolean,
+  pillHalfWidth: number,
 ): { slots: PositionedSlot[]; cardW: number; cardH: number } {
   if (totalAvailable === 0 || width < 180 || height < 140) {
     return { slots: [], cardW: 0, cardH: 0 };
@@ -409,6 +418,7 @@ function layoutFanoutSlots(
     originRect,
     obstacles,
     preventCoveringMapThumbs,
+    pillHalfWidth,
   );
 
   const safeLeft = 14;
@@ -601,7 +611,7 @@ function computeMegaPreviewRect(
 ): { left: number; top: number; width: number; height: number } {
   const pad = 10;
   const gap = 12;
-  const footerH = 74;
+  const footerH = 100;
   const cardRect: Rect = {
     x1: card.x - card.w * 0.5,
     y1: card.y - card.h * 0.5,
@@ -796,6 +806,9 @@ interface MapGroupFanoutOverlayProps {
   isAnimating?: boolean;
   onVisibleSlotCountChange?: (slotCount: number) => void;
   onInteractionPauseChange?: (paused: boolean) => void;
+  /** Which players can be seen now, and so can show the card under the mouse. */
+  visiblePlayers: PreviewPlayers;
+  onOpenPlayer: (player: PreviewPlayer) => void;
 }
 
 export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
@@ -810,10 +823,17 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
   isAnimating = false,
   onVisibleSlotCountChange,
   onInteractionPauseChange,
+  visiblePlayers,
+  onOpenPlayer,
 }) => {
   const expandSettings = useMapExpandSettings();
   const animateSettings = useMapAnimateSettings();
   const qualitySettings = useMediaQualitySettings();
+  const playInCard = expandSettings.autoPlayPreviewVideos;
+  const playInMain = expandSettings.autoPlayMainPlayer && visiblePlayers.main;
+  const playInMap = expandSettings.autoPlayMapPlayer && visiblePlayers.map;
+  const playInPlayers = playInMain || playInMap;
+  const playsSomewhere = playInCard || playInPlayers;
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [previewIdx, setPreviewIdx] = useState<number | null>(null);
   const [previewLocked, setPreviewLocked] = useState(false);
@@ -909,8 +929,10 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
       fanout.height,
       fanout.items.length,
       expandSettings.preventCoveringMapThumbs,
+      // Without the large preview the Auto-Play choices sit in the bar at the top.
+      playInPlayers && !playInCard ? 430 : 290,
     );
-  }, [fanout, originRect, expandSettings.preventCoveringMapThumbs]);
+  }, [fanout, originRect, expandSettings.preventCoveringMapThumbs, playInPlayers, playInCard]);
 
   // Report visible slot count to parent so Animate knows step budget
   useEffect(() => {
@@ -1061,27 +1083,20 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
   // Pre-warm mega-preview image (instant cached thumb + high-res upgrade) + optional auto-play video stream
   const [previewThumbUrl, setPreviewThumbUrl] = useState<string | null>(null);
   const [previewHighRes, setPreviewHighRes] = useState<HighResMapPreviewEntry | null>(null);
-  const [previewVideoUrl, setPreviewVideoUrl] = useState<string | null>(null);
-  const [previewVideoError, setPreviewVideoError] = useState(false);
   const playerAudio = usePlayerAudioSync();
-  const [autoplayBlockedMute, setAutoplayBlockedMute] = useState(false);
-  const syncingAudioElRef = useRef(false);
-  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const playback = useMapPreview();
+  const autoplayBlockedMute = playback.audioBlocked;
   const effectivePreviewMuted = playerAudio.muted || autoplayBlockedMute;
 
   useEffect(() => {
-    setAutoplayBlockedMute(false);
     if (!focusedCard) {
       setPreviewThumbUrl(null);
       setPreviewHighRes(null);
-      setPreviewVideoUrl(null);
-      setPreviewVideoError(false);
       return;
     }
     const video = focusedCard.item.video;
     const cachedThumb = getCachedMapThumbUrl(video);
     setPreviewThumbUrl(cachedThumb);
-    setPreviewVideoError(false);
     let alive = true;
     if (!cachedThumb && video.file) {
       void requestMapThumbUrl(video, {
@@ -1094,7 +1109,8 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
       });
     }
 
-    if (expandSettings.highResPreview && video.file) {
+    // A clip that plays needs no large still, which would decode the same video a second time.
+    if (expandSettings.highResPreview && video.file && (focusedCard.item.isPhotoItem || !playsSomewhere)) {
       const cachedHi = getCachedHighResMapPreview(video);
       setPreviewHighRes(cachedHi);
       if (!cachedHi) {
@@ -1106,77 +1122,46 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
       setPreviewHighRes(null);
     }
 
-    let createdVideoUrl: string | null = null;
-    if (!focusedCard.item.isPhotoItem && expandSettings.autoPlayPreviewVideos && video.file) {
-      createdVideoUrl = createPlayableMediaUrl(video.file) || null;
-      setPreviewVideoUrl(createdVideoUrl);
-    } else {
-      setPreviewVideoUrl(null);
-    }
-
     return () => {
       alive = false;
-      if (createdVideoUrl && createdVideoUrl.startsWith("blob:")) {
-        revokePlayableMediaUrl(createdVideoUrl);
-      }
     };
   }, [
     focusedCard?.item.video.id,
     focusedCard?.item.isPhotoItem,
     batchTag,
     expandSettings.highResPreview,
-    expandSettings.autoPlayPreviewVideos,
+    playsSomewhere,
     qualitySettings.previewMaxDim,
     qualitySettings.previewJpegQuality,
     qualitySettings.previewNativePhotos,
   ]);
 
+  // Play the card in the places that are ticked. One decode serves them all.
+  const focusedVideo = focusedCard?.item.video ?? null;
+  const focusedIsPhoto = Boolean(focusedCard?.item.isPhotoItem);
+  const stillUrl = previewHighRes?.url || previewThumbUrl;
   useEffect(() => {
-    const el = previewVideoRef.current;
-    if (!el || !previewVideoUrl) return;
-    applyMediaCorsForUrl(el, previewVideoUrl);
-    syncingAudioElRef.current = true;
-    try {
-      el.volume = playerAudio.volume;
-      el.muted = effectivePreviewMuted;
-    } finally {
-      window.setTimeout(() => {
-        syncingAudioElRef.current = false;
-      }, 0);
+    if (!focusedVideo) {
+      stopMapPreview({ hold: true });
+      return;
     }
-    const p = el.play();
-    if (p && typeof p.catch === "function") {
-      p.catch(() => {
-        if (!el.muted) {
-          syncingAudioElRef.current = true;
-          el.muted = true;
-          setAutoplayBlockedMute(true);
-          window.setTimeout(() => {
-            syncingAudioElRef.current = false;
-          }, 0);
-          void el.play().catch(() => undefined);
-        }
-      });
+    // A photo in the large preview is simply shown there.
+    if (!playInPlayers && (!playInCard || focusedIsPhoto)) {
+      stopMapPreview();
+      return;
     }
-  }, [previewVideoUrl]);
-
+    showMapPreview({
+      video: focusedVideo,
+      isPhoto: focusedIsPhoto,
+      stillUrl: getCachedMapThumbUrl(focusedVideo),
+      players: { main: playInMain, map: playInMap },
+    });
+    // The card's files are looked up by id; a new object for the same item must not restart it.
+  }, [focusedVideo?.id, focusedIsPhoto, playInCard, playInPlayers, playInMain, playInMap]);
   useEffect(() => {
-    const el = previewVideoRef.current;
-    if (!el || !previewVideoUrl) return;
-    syncingAudioElRef.current = true;
-    try {
-      if (Math.abs(el.volume - playerAudio.volume) > 0.002) {
-        el.volume = playerAudio.volume;
-      }
-      if (el.muted !== effectivePreviewMuted) {
-        el.muted = effectivePreviewMuted;
-      }
-    } finally {
-      window.setTimeout(() => {
-        syncingAudioElRef.current = false;
-      }, 0);
-    }
-  }, [previewVideoUrl, playerAudio.volume, effectivePreviewMuted]);
+    if (focusedVideo) setMapPreviewStill(focusedVideo.id, stillUrl);
+  }, [focusedVideo?.id, stillUrl]);
+  useEffect(() => () => stopMapPreview(), []);
 
   if (!fanout || cards.length === 0) return null;
 
@@ -1306,7 +1291,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
           className={`w-2 h-2 rounded-full shrink-0 ${isAnimating ? "animate-pulse" : ""}`}
           style={{ backgroundColor: accentHex }}
         />
-        <span className="truncate max-w-[230px] font-medium">
+        <span className="truncate max-w-[180px] font-medium">
           {fanout.groupLabel}
         </span>
         <span className="font-mono text-[10px] text-zinc-400">
@@ -1314,6 +1299,9 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
             ? `${shownProgress} / ${fanout.totalCount.toLocaleString()} shown`
             : `${cards.length} of ${fanout.totalCount.toLocaleString()} shown`}
         </span>
+        {playInPlayers && !playInCard ? (
+          <AutoPlayChoices visible={visiblePlayers} onOpenPlayer={onOpenPlayer} />
+        ) : (
         <span className="text-[10px] text-zinc-500 hidden md:inline">
           {isAnimating
             ? "· Auto-touring (hover card to pause)"
@@ -1321,6 +1309,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
               ? "· Click card to enlarge · move map to clear"
               : `· Hold card ${(expandSettings.previewExpandDelayMs / 1000).toFixed(expandSettings.previewExpandDelayMs % 100 === 0 ? 1 : 2)}s to enlarge · move map to clear`}
         </span>
+        )}
         <button
           type="button"
           onClick={onDismiss}
@@ -1358,7 +1347,11 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
 
               // Immediately warm the high-resolution preview in the background while hovering / ring fills
               if (item.video.file) {
-                if (expandSettings.highResPreview && !getCachedHighResMapPreview(item.video)) {
+                if (
+                  expandSettings.highResPreview &&
+                  (item.isPhotoItem || !playsSomewhere) &&
+                  !getCachedHighResMapPreview(item.video)
+                ) {
                   void requestHighResMapPreview(item.video);
                 }
                 if (!getCachedMapThumbUrl(item.video)) {
@@ -1465,7 +1458,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
       )}
 
       {/* Giant Hover / Click Expanded Preview — fills open map right to the edge without overlapping the thumbnail itself */}
-      {focusedCard && (() => {
+      {focusedCard && (playInCard || !playInPlayers || previewLocked) && (() => {
         const { item, slot } = focusedCard;
         const details = getCachedMediaDetails(item.video);
         void detailsTick;
@@ -1501,9 +1494,9 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
                 (expandSettings.highResPreview ? previewHighRes?.url : null) || previewThumbUrl;
               const showingVideo =
                 !item.isPhotoItem &&
-                expandSettings.autoPlayPreviewVideos &&
-                Boolean(previewVideoUrl) &&
-                !previewVideoError;
+                playInCard &&
+                playback.video?.id === item.video.id &&
+                !playback.failed;
 
               return (
                 <div
@@ -1514,33 +1507,8 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
                     showingVideo ? "" : "cursor-pointer group/fp"
                   }`}
                 >
-                  {showingVideo && previewVideoUrl ? (
-                    <video
-                      ref={previewVideoRef}
-                      key={item.video.id}
-                      src={previewVideoUrl}
-                      poster={displayUrl || undefined}
-                      autoPlay
-                      muted={effectivePreviewMuted}
-                      playsInline
-                      loop
-                      controls
-                      onVolumeChange={(e) => {
-                        if (syncingAudioElRef.current) return;
-                        const el = e.currentTarget;
-                        if (autoplayBlockedMute && !el.muted) {
-                          setAutoplayBlockedMute(false);
-                        }
-                        if (el.muted !== playerAudio.muted) {
-                          playerAudio.setMuted(el.muted);
-                        }
-                        if (Math.abs(el.volume - playerAudio.volume) > 0.005) {
-                          playerAudio.setVolume(el.volume);
-                        }
-                      }}
-                      onError={() => setPreviewVideoError(true)}
-                      className="w-full h-full object-contain bg-black"
-                    />
+                  {showingVideo ? (
+                    <MapPreviewVideo key={item.video.id} />
                   ) : displayUrl ? (
                     <img
                       src={displayUrl}
@@ -1573,13 +1541,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
                         onClick={(e) => {
                           e.stopPropagation();
                           if (autoplayBlockedMute) {
-                            setAutoplayBlockedMute(false);
-                            playerAudio.setMuted(false);
-                            const el = previewVideoRef.current;
-                            if (el) {
-                              el.muted = false;
-                              void el.play().catch(() => undefined);
-                            }
+                            unblockMapPreviewAudio();
                             return;
                           }
                           playerAudio.toggleMute();
@@ -1613,7 +1575,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
                         step={0.01}
                         value={effectivePreviewMuted ? 0 : playerAudio.volume}
                         onChange={(e) => {
-                          setAutoplayBlockedMute(false);
+                          if (autoplayBlockedMute) unblockMapPreviewAudio();
                           playerAudio.setVolume(parseFloat(e.target.value));
                         }}
                         className="w-16 accent-emerald-400 bg-zinc-700 rounded h-1 cursor-pointer"
@@ -1672,6 +1634,9 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
 
             {/* Compact high-density metadata + action bar */}
             <div className="shrink-0 bg-zinc-950/98 border-t border-zinc-800 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="w-full">
+                <AutoPlayChoices visible={visiblePlayers} onOpenPlayer={onOpenPlayer} />
+              </div>
               <div className="min-w-0 flex-1 space-y-0.5">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="text-[12.5px] font-semibold text-white truncate" title={item.video.name}>

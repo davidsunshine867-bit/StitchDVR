@@ -23,6 +23,7 @@ import {
   thumbnailCache,
   ThumbnailPrioritization,
 } from "../utils";
+import { createResumeRecorder, openByHand } from "../resumePlayback";
 import { requestQueuedThumbnail } from "./ThumbnailGridView";
 import { useContextMenu } from "../context/ContextMenuContext";
 import { normalizeContextPathForDisplay } from "../contextMenuTypes";
@@ -2634,8 +2635,11 @@ export default function AlbumDirectoryBrowser({
     [onVolumeChange],
   );
 
+  const [resumeRecorder] = useState(createResumeRecorder);
+
   const handleOpenPreview = useCallback(
     (video: VideoFile, frac: number = 0) => {
+      const resumeSec = frac > 0 ? 0 : openByHand(video);
       const clampedFrac = Math.max(0, Math.min(1, frac));
       ThumbnailPrioritization.tagPriorityRange(videos, video, 2);
       setLastSelectedVideoId(video.id);
@@ -2651,7 +2655,7 @@ export default function AlbumDirectoryBrowser({
         const el = previewVideoRef.current;
         const dur = el.duration && isFinite(el.duration) ? el.duration : video.duration || 0;
         if (el.readyState >= 1 && dur > 0) {
-          const targetSec = clampedFrac * dur;
+          const targetSec = resumeSec || clampedFrac * dur;
           el.currentTime = targetSec;
           el.volume = volume;
           el.muted = volume === 0;
@@ -2661,8 +2665,12 @@ export default function AlbumDirectoryBrowser({
           return;
         }
       }
-      const estSec = clampedFrac * (video.duration || 0);
-      pendingPreviewSeekRef.current = { videoId: video.id, frac: clampedFrac, sec: estSec };
+      const estSec = resumeSec || clampedFrac * (video.duration || 0);
+      pendingPreviewSeekRef.current = {
+        videoId: video.id,
+        frac: resumeSec > 0 ? undefined : clampedFrac,
+        sec: estSec,
+      };
       setPreviewCurrentTime(estSec);
       setPreviewDuration(video.duration || 0);
       setActivePreviewId(video.id);
@@ -4304,7 +4312,13 @@ export default function AlbumDirectoryBrowser({
                         }
                         el.play().catch(() => {});
                       }}
-                      onTimeUpdate={(e) => setPreviewCurrentTime(e.currentTarget.currentTime)}
+                      onTimeUpdate={(e) => {
+                        const el = e.currentTarget;
+                        setPreviewCurrentTime(el.currentTime);
+                        if (!el.seeking) {
+                          resumeRecorder.record(activePreviewVideo, el.currentTime, el.duration || activePreviewVideo.duration || 0);
+                        }
+                      }}
                       onDurationChange={(e) => {
                         const d = e.currentTarget.duration;
                         if (d && isFinite(d)) setPreviewDuration(d);

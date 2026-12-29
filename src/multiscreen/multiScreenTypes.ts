@@ -183,6 +183,7 @@ export interface PanelWindowGeometry {
   width: number;
   height: number;
   maximized?: boolean;
+  fullscreen?: boolean;
   alwaysOnTop?: boolean;
   visible?: boolean;
   monitorIndex?: number | null;
@@ -195,6 +196,7 @@ export interface SavedPanelLayoutEntry {
   width?: number;
   height?: number;
   maximized?: boolean;
+  fullscreen?: boolean;
   alwaysOnTop?: boolean;
   monitorIndex?: number | null;
 }

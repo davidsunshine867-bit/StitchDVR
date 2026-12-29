@@ -19,6 +19,7 @@ import {
 } from "./mapExpandSettings";
 import { useMediaQualitySettings } from "./mediaQualitySettings";
 import { MediaQualitySettingsPanel } from "./MediaQualitySettingsPanel";
+import { AutoPlayChoices } from "./MapPreviewSurfaces";
 import { MapAnimateSettingsPanel } from "./MapAnimateSettingsPanel";
 
 interface MapExpandSettingsPanelProps {
@@ -257,23 +258,16 @@ export const MapExpandSettingsPanel: React.FC<MapExpandSettingsPanelProps> = ({
         {/* Column 3: Auto-Play Videos + High-Res Preview + Reset Defaults */}
         <div className="bg-zinc-950/85 border border-zinc-800 rounded-xl px-3 py-2.5 flex flex-col justify-between gap-2.5">
           <div className="space-y-2.5">
-            <label className="flex items-start justify-between gap-3 cursor-pointer">
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5 font-semibold text-zinc-100">
-                  <Play className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>Auto-Play Videos</span>
-                </div>
-                <p className="text-[10.5px] text-zinc-500 mt-0.5 leading-snug">
-                  Starts video playback automatically inside the enlarged preview when hovering or clicking an expanded card.
-                </p>
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5 font-semibold text-zinc-100">
+                <Play className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span>Play the Card Under the Mouse</span>
               </div>
-              <input
-                type="checkbox"
-                checked={s.autoPlayPreviewVideos}
-                onChange={(e) => update({ autoPlayPreviewVideos: e.target.checked })}
-                className="accent-emerald-500 w-4 h-4 shrink-0 mt-0.5 cursor-pointer"
-              />
-            </label>
+              <AutoPlayChoices />
+              <p className="text-[10.5px] text-zinc-500 leading-snug">
+                Pick any combination. The clip is decoded once and mirrored, and thumbnail work waits while it plays.
+              </p>
+            </div>
 
             <label className="flex items-start justify-between gap-3 pt-2 border-t border-zinc-800/70 cursor-pointer">
               <div className="min-w-0">

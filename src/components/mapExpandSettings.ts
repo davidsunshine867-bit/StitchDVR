@@ -12,7 +12,10 @@ export interface MapExpandSettings {
   previewExpandDelayMs: number;
   previewHideDelayMs: number;
   highResPreview: boolean;
+  /** Where a moused-over card plays: the large preview, the main player, the map player. */
   autoPlayPreviewVideos: boolean;
+  autoPlayMainPlayer: boolean;
+  autoPlayMapPlayer: boolean;
 }
 
 export const MAP_EXPAND_SETTINGS_STORAGE_KEY = "stitch_dvr_map_expand_settings_v1";
@@ -29,6 +32,8 @@ export const DEFAULT_MAP_EXPAND_SETTINGS: MapExpandSettings = {
   previewHideDelayMs: 75,
   highResPreview: true,
   autoPlayPreviewVideos: true,
+  autoPlayMainPlayer: false,
+  autoPlayMapPlayer: false,
 };
 
 function clampMs(val: unknown, fallback: number, min: number, max: number): number {
@@ -57,6 +62,8 @@ function normalizeSettings(raw: Partial<MapExpandSettings> | null | undefined): 
       typeof raw?.autoPlayPreviewVideos === "boolean"
         ? raw.autoPlayPreviewVideos
         : d.autoPlayPreviewVideos,
+    autoPlayMainPlayer: raw?.autoPlayMainPlayer === true,
+    autoPlayMapPlayer: raw?.autoPlayMapPlayer === true,
   };
 }
 

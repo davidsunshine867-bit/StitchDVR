@@ -142,6 +142,8 @@ interface OfflineVectorMapCanvasProps {
   visibleThumbsGetterRef?: React.MutableRefObject<(() => VisibleMapThumbSnapshot | null) | null>;
   locationPicker?: { active: boolean; coords: GpsCoordinates | null; label?: string } | null;
   onPickLocation?: (coords: GpsCoordinates) => void;
+  /** Marks the exact place that was searched for with a crosshair. */
+  searchMarker?: GpsCoordinates | null;
   /** Shares the camera with another view of the same map, under this view's id. */
   cameraLink?: MapCameraLink | null;
   cameraLinkId?: string;
@@ -572,6 +574,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   onMapMoveOrZoomOut,
   visibleThumbsGetterRef,
   locationPicker = null,
+  searchMarker = null,
   onPickLocation,
   cameraLink = null,
   cameraLinkId = "map",
@@ -1957,6 +1960,51 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       ctx.restore();
     }
 
+    if (searchMarker) {
+      const { x, y } = projectPoint(searchMarker.lng, searchMarker.lat, cam, w, h);
+      ctx.save();
+      // The middle stays open, so the exact spot is not covered.
+      const cross = () => {
+        ctx.beginPath();
+        for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+          ctx.moveTo(x + dx * 7, y + dy * 7);
+          ctx.lineTo(x + dx * 44, y + dy * 44);
+        }
+        ctx.moveTo(x + 22, y);
+        ctx.arc(x, y, 22, 0, Math.PI * 2);
+        ctx.stroke();
+      };
+      ctx.lineCap = "round";
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.8)";
+      ctx.lineWidth = 5.5;
+      cross();
+      ctx.strokeStyle = "#ff3b30";
+      ctx.lineWidth = 2.4;
+      cross();
+      ctx.beginPath();
+      ctx.arc(x, y, 2.6, 0, Math.PI * 2);
+      ctx.fillStyle = "#ff3b30";
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = "#ffffff";
+      ctx.stroke();
+
+      const text = `${searchMarker.lat.toFixed(6)}, ${searchMarker.lng.toFixed(6)}`;
+      ctx.font = "600 11px ui-monospace, SFMono-Regular, monospace";
+      const bw = ctx.measureText(text).width + 16;
+      ctx.fillStyle = "rgba(9, 9, 11, 0.92)";
+      ctx.beginPath();
+      ctx.roundRect(x - bw / 2, y + 50, bw, 21, 6);
+      ctx.fill();
+      ctx.strokeStyle = "#ff3b30";
+      ctx.stroke();
+      ctx.fillStyle = "#ffffff";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(text, x, y + 61);
+      ctx.restore();
+    }
+
     // Only update React popup anchor when selected key actually exists
     if (selectedClusterKey && foundSelectedPos) {
       setSelectedScreenPos((prev) => {
@@ -1976,7 +2024,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     } else {
       setSelectedScreenPos((prev) => (prev === null ? prev : null));
     }
-  }, [bundle, size.width, size.height, palette, theme, layerOptions, clusters, selectedClusterKey, projectPoint, polygon, isPolygonClosed, pinDisplayMode, animateThumbnails, thumbTick, arcFrom, arcTo, activePulseCoords, locationPicker, cameraLink, cameraLinkId, surfaceWin]);
+  }, [bundle, size.width, size.height, palette, theme, layerOptions, clusters, selectedClusterKey, projectPoint, polygon, isPolygonClosed, pinDisplayMode, animateThumbnails, thumbTick, arcFrom, arcTo, activePulseCoords, locationPicker, searchMarker, cameraLink, cameraLinkId, surfaceWin]);
 
   // Queued frames must call the latest draw: a frame queued before a resize would otherwise
   // paint at the old size and stay stretched until the next interaction.

@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useMemo, useCallback, DragEvent, Profiler } from "react";
+import { createPortal } from "react-dom";
 import UnifiedPlayer from "./components/UnifiedPlayer";
 import CalendarSidebar from "./components/CalendarSidebar";
 import AlbumDirectoryBrowser from "./components/AlbumDirectoryBrowser";
@@ -161,6 +162,7 @@ import {
   invalidateThumbnailCount,
   BACKGROUND_PROCESSING_PAUSE_EVENT,
   isBackgroundProcessingPaused,
+  isBackgroundProcessingPausedByUser,
   setBackgroundProcessingPaused,
   resetBackgroundProcessingPaused,
   doesMediaMatchAlbumEntry,
@@ -420,10 +422,16 @@ import {
   saveLayoutsList,
   saveMultiScreenPrefs,
   saveNewLayoutPreset,
+  toSavedPanelEntry,
+  isOnSomeMonitor,
   setDefaultLayoutPreset,
 } from "./multiscreen/multiScreenStore";
-import { eventWindow } from "./multiscreen/surfaceContext";
+import { eventWindow, SurfaceWindowContext } from "./multiscreen/surfaceContext";
+import { MapPreviewOverlay } from "./components/MapPreviewSurfaces";
+import { ResumeNotice } from "./components/ResumeNotice";
+import { openByHand, setResumeNotice, startOverByHand } from "./resumePlayback";
 import { openPanelPopup, type PanelPopupHandle } from "./multiscreen/panelPopup";
+import { setPanelWindowFullscreen } from "./multiscreen/panelWindowControls";
 import { LayoutManagerModal } from "./components/multiscreen/LayoutManagerModal";
 import { UndockableView } from "./components/multiscreen/UndockableView";
 import { ScreensMenu } from "./components/multiscreen/ScreensMenu";
@@ -434,6 +442,7 @@ interface UndockPanelOptions {
   width?: number;
   height?: number;
   maximized?: boolean;
+  fullscreen?: boolean;
   alwaysOnTop?: boolean;
   monitorIndex?: number | null;
   preset?: MonitorSnapPreset;
@@ -1724,17 +1733,17 @@ export default function App() {
     subMessage: "",
   });
   const [isBackgroundPaused, setIsBackgroundPaused] = useState<boolean>(() =>
-    isBackgroundProcessingPaused(),
+    isBackgroundProcessingPausedByUser(),
   );
 
   useEffect(() => {
-    const syncPause = () => setIsBackgroundPaused(isBackgroundProcessingPaused());
+    const syncPause = () => setIsBackgroundPaused(isBackgroundProcessingPausedByUser());
     window.addEventListener(BACKGROUND_PROCESSING_PAUSE_EVENT, syncPause);
     return () => window.removeEventListener(BACKGROUND_PROCESSING_PAUSE_EVENT, syncPause);
   }, []);
 
   const handleToggleBackgroundPause = useCallback(() => {
-    const nextPaused = !isBackgroundProcessingPaused();
+    const nextPaused = !isBackgroundProcessingPausedByUser();
     setIsBackgroundPaused(nextPaused);
     setBackgroundProcessingPaused(nextPaused);
   }, []);
@@ -8508,15 +8517,48 @@ export default function App() {
     };
   }, [bootMode]);
 
+  // A video opened by hand without a chosen position carries on where it was left.
+  const resumeOffsetFor = (v: VideoFile): number => {
+    const seconds = openByHand(v);
+    setResumeNotice(seconds > 0 ? { video: v, seconds } : null);
+    return seconds;
+  };
+
+  // Playback stops at the end of the range, so the range has to hold the whole opened video.
+  const rangeHolding = (
+    v: VideoFile,
+    targetTime: number,
+    range: { start: number; end: number } | null,
+  ) => {
+    if (!range || v.startTime < range.start || targetTime > range.end) {
+      return { start: getStartOfDay(v.startTime), end: getEndOfDay(targetTime) };
+    }
+    const videoEnd = v.startTime + getMediaDurationMs(v, pictureDuration);
+    return videoEnd > range.end ? { start: range.start, end: videoEnd } : range;
+  };
+
+  const handleStartOver = (v: VideoFile) => {
+    startOverByHand(v);
+    setGlobalFocusTime(v.startTime);
+    setJumpToTime({
+      timestamp: v.startTime,
+      videoId: v.id,
+      videoName: v.name,
+      offsetSec: 0,
+      autoPlay: true,
+      fromSearch: false,
+      reqId: Date.now() + Math.random(),
+    });
+  };
+
   const handleSelectNonStitchedMedia = useCallback(
-    (v: VideoFile, offsetSec?: number) => {
+    (v: VideoFile, clickedOffsetSec?: number) => {
+      const offsetSec = clickedOffsetSec || resumeOffsetFor(v);
       setNonStitchedBrowserOpen(false);
       setViewMode("player");
       setFolderFilterContext(null);
       const safeOffset =
-        offsetSec && offsetSec > 0
-          ? Math.min(Math.max(0, (v.duration || 0) - 0.1), offsetSec)
-          : 0;
+        v.duration > 0 ? Math.min(Math.max(0, v.duration - 0.1), offsetSec) : offsetSec;
       const targetTs = v.startTime + safeOffset * 1000;
       setTimeRange((prevRange) => {
         const vEnd = v.startTime + getMediaDurationMs(v, pictureDuration);
@@ -10585,6 +10627,13 @@ export default function App() {
   const [msLayouts, setMsLayouts] = useState<WindowLayoutPreset[]>(() => loadSavedLayouts());
   const [msMonitors, setMsMonitors] = useState<MonitorInfo[]>([]);
   const [panelGeometries, setPanelGeometries] = useState<Record<string, PanelWindowGeometry>>({});
+  // Each window's last size and place while it was neither full screen nor maximized.
+  const ordinaryGeometriesRef = useRef<Partial<Record<string, PanelWindowGeometry>>>({});
+  const rememberOrdinaryGeometry = useCallback((list: PanelWindowGeometry[]) => {
+    for (const geo of list) {
+      if (!geo.fullscreen && !geo.maximized) ordinaryGeometriesRef.current[geo.panelId] = geo;
+    }
+  }, []);
   const [isLayoutManagerOpen, setIsLayoutManagerOpen] = useState(false);
   const [isScreensMenuOpen, setIsScreensMenuOpen] = useState(false);
   const screensButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -10650,13 +10699,15 @@ export default function App() {
         await new Promise((resolve) => window.setTimeout(resolve, 60));
       }
 
-      if (opts?.x !== undefined && opts?.y !== undefined) {
+      const place =
+        opts?.x !== undefined && opts?.y !== undefined
+          ? { x: opts.x, y: opts.y, width: opts.width, height: opts.height }
+          : null;
+      const monitorsNow = place ? await listAvailableMonitors() : [];
+      if (place && (monitorsNow.length === 0 || isOnSomeMonitor(monitorsNow, place))) {
         await nativeSetDetachedPanelGeometry(panelId, {
-          x: opts.x,
-          y: opts.y,
-          width: opts.width,
-          height: opts.height,
-          maximized: opts.maximized,
+          ...place,
+          maximized: opts?.maximized,
         });
       } else if (isNew || typeof opts?.monitorIndex === "number") {
         const monitors = await listAvailableMonitors();
@@ -10687,11 +10738,18 @@ export default function App() {
         });
       }
       await nativeFocusDetachedPanel(panelId);
+      if (opts?.fullscreen) {
+        rememberOrdinaryGeometry(await nativeGetDetachedPanelWindows());
+        await setPanelWindowFullscreen(popup, true);
+      }
       const geo = (await nativeGetDetachedPanelWindows()).find((g) => g.panelId === panelId);
-      if (geo) setPanelGeometries((prev) => ({ ...prev, [panelId]: geo }));
+      if (geo) {
+        rememberOrdinaryGeometry([geo]);
+        setPanelGeometries((prev) => ({ ...prev, [panelId]: geo }));
+      }
       return true;
     },
-    [msPrefs.openOnDisplay, msPrefs.defaultAlwaysOnTop, updatePopups],
+    [msPrefs.openOnDisplay, msPrefs.defaultAlwaysOnTop, updatePopups, rememberOrdinaryGeometry],
   );
 
   // Follow windows as they are dragged around, so that the saved arrangement is the real one.
@@ -10699,6 +10757,7 @@ export default function App() {
     if (undockedPanels.length === 0 || !isTauriDesktop()) return;
     const timer = window.setInterval(async () => {
       const list = await nativeGetDetachedPanelWindows();
+      rememberOrdinaryGeometry(list);
       setPanelGeometries((prev) => {
         const next = { ...prev };
         let changed = false;
@@ -10711,7 +10770,7 @@ export default function App() {
       });
     }, 4000);
     return () => window.clearInterval(timer);
-  }, [undockedPanels]);
+  }, [undockedPanels, rememberOrdinaryGeometry]);
 
   const handleRedockPanel = useCallback(async (panelId: DockablePanelId, focusInMain = false) => {
     popupsRef.current[panelId]?.close();
@@ -10854,17 +10913,10 @@ export default function App() {
       liveMap.set(g.panelId, g);
     }
     for (const id of undockedPanels) {
-      const g = liveMap.get(id) || panelGeometries[id];
-      panels[id] = {
-        undocked: true,
-        x: g?.x,
-        y: g?.y,
-        width: g?.width,
-        height: g?.height,
-        maximized: g?.maximized,
-        alwaysOnTop: g?.alwaysOnTop,
-        monitorIndex: g?.monitorIndex ?? null,
-      };
+      panels[id] = toSavedPanelEntry(
+        liveMap.get(id) || panelGeometries[id],
+        ordinaryGeometriesRef.current[id],
+      );
     }
     let mainWindow: WindowLayoutPreset["mainWindow"] | undefined;
     if (isTauriDesktop()) {
@@ -10913,6 +10965,7 @@ export default function App() {
           width: cfg.width,
           height: cfg.height,
           maximized: cfg.maximized,
+          fullscreen: cfg.fullscreen,
           alwaysOnTop: cfg.alwaysOnTop,
           monitorIndex: cfg.monitorIndex ?? undefined,
           skipMainSwitch: true,
@@ -10994,17 +11047,7 @@ export default function App() {
     const timer = window.setTimeout(() => {
       const panels: WindowLayoutPreset["panels"] = {};
       for (const id of undockedPanels) {
-        const g = panelGeometries[id];
-        panels[id] = {
-          undocked: true,
-          x: g?.x,
-          y: g?.y,
-          width: g?.width,
-          height: g?.height,
-          maximized: g?.maximized,
-          alwaysOnTop: g?.alwaysOnTop,
-          monitorIndex: g?.monitorIndex ?? null,
-        };
+        panels[id] = toSavedPanelEntry(panelGeometries[id], ordinaryGeometriesRef.current[id]);
       }
       saveLastSessionLayoutSnapshot({
         mainViewMode: viewMode,
@@ -12118,6 +12161,16 @@ export default function App() {
                   }
                 }}
               >
+                {viewMode === "player" && <MapPreviewOverlay player="main" />}
+                {viewMode === "player" && !playerPopup && <ResumeNotice onStartOver={handleStartOver} />}
+                {playerPopup &&
+                  createPortal(
+                    <SurfaceWindowContext.Provider value={playerPopup.win}>
+                      <MapPreviewOverlay player="main" />
+                      <ResumeNotice onStartOver={handleStartOver} />
+                    </SurfaceWindowContext.Provider>,
+                    playerPopup.host,
+                  )}
                 <Profiler id="UnifiedPlayer" onRender={onReactProfileRender}>
                   <UnifiedPlayer
                     isActive={viewMode === "player" || Boolean(playerPopup)}
@@ -12326,6 +12379,8 @@ export default function App() {
                     onRedockMap={() => void handleRedockPanel("map", true)}
                     onRedockMapPlayer={() => void handleRedockPanel("map-player", true)}
                     onShowMapPlayer={() => setViewMode("map")}
+                    isMainPlayerVisible={Boolean(playerPopup) || viewMode === "player"}
+                    onOpenMainPlayerWindow={() => void handleFocusPanel("player")}
                     mapPopup={popups.map ?? null}
                     mapPlayerPopup={popups["map-player"] ?? null}
                     mapPlayerHostProps={{
@@ -12832,20 +12887,13 @@ export default function App() {
                         return newVids;
                       });
                     }}
-                    onSelectMedia={(v, offsetSec = 0) => {
-                      const targetTime = v.startTime + (offsetSec ? offsetSec * 1000 : 0);
+                    onSelectMedia={(v, clickedOffsetSec = 0) => {
+                      const offsetSec = clickedOffsetSec || resumeOffsetFor(v);
+                      const targetTime = v.startTime + offsetSec * 1000;
                       if (isTimelineFiltered) {
                         setIsTimelineFiltered(false);
                       }
-                      setTimeRange((prevRange) => {
-                        if (!prevRange || targetTime < prevRange.start || targetTime > prevRange.end) {
-                          return {
-                            start: getStartOfDay(targetTime),
-                            end: getEndOfDay(targetTime),
-                          };
-                        }
-                        return prevRange;
-                      });
+                      setTimeRange((prevRange) => rangeHolding(v, targetTime, prevRange));
                       setGlobalFocusTime(targetTime);
                       setActivePlayingVideo(v);
                       setLastViewedVideoId(v.id);
@@ -12853,6 +12901,7 @@ export default function App() {
                       setJumpToTime({
                         timestamp: targetTime,
                         videoId: v.id,
+                        offsetSec,
                         autoPlay: true,
                         fromSearch: false,
                         reqId: Date.now() + Math.random(),
@@ -12925,23 +12974,16 @@ export default function App() {
                   setListFocusSeq((prev) => prev + 1);
                   setViewMode("list");
                 }}
-                onPlayVideo={(v, offsetSec) => {
-                  const targetTime = v.startTime + (offsetSec ? offsetSec * 1000 : 0);
+                onPlayVideo={(v, clickedOffsetSec) => {
+                  const offsetSec = clickedOffsetSec || resumeOffsetFor(v);
+                  const targetTime = v.startTime + offsetSec * 1000;
                   if (isTimelineFiltered) {
                     setIsTimelineFiltered(false);
                   }
                   if (v.excluded) {
                     handleToggleExclude(v);
                   }
-                  setTimeRange((prevRange) => {
-                    if (!prevRange || targetTime < prevRange.start || targetTime > prevRange.end) {
-                      return {
-                        start: getStartOfDay(targetTime),
-                        end: getEndOfDay(targetTime),
-                      };
-                    }
-                    return prevRange;
-                  });
+                  setTimeRange((prevRange) => rangeHolding(v, targetTime, prevRange));
                   setGlobalFocusTime(targetTime);
                   setActivePlayingVideo(v);
                   setLastViewedVideoId(v.id);

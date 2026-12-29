@@ -642,7 +642,7 @@ export const endBackgroundQueueYield = (): void => {
 export const isGpsBatchYieldActive = (): boolean => gpsBatchYieldCount > 0;
 
 export const isQueuesPausedForUiOrPlayback = (): boolean => {
-  if (backgroundProcessingPausedState || gpsBatchYieldCount > 0) return true;
+  if (isBackgroundProcessingPaused() || gpsBatchYieldCount > 0) return true;
   if (isViewTransitionBusy() || isMapWorkBusy() || isPlaybackBufferingActive()) return true;
   if (ThumbnailPrioritization.isScrubbing) return true;
   if (ThumbnailPrioritization.isPlaying && shouldSuppressSecondaryDecodersDuringPlayback()) {
@@ -752,13 +752,29 @@ export const BACKGROUND_PROCESSING_PAUSE_EVENT = "stitch-background-processing-p
 
 // Background processing pause is strictly session-only (never persisted across app restarts or album loads)
 let backgroundProcessingPausedState = false;
+let previewPlaybackActive = false;
 if (typeof window !== "undefined") {
   safeLocalStorage.removeItem(BACKGROUND_PROCESSING_PAUSE_KEY);
 }
 
 export const isBackgroundProcessingPaused = (): boolean => {
-  return backgroundProcessingPausedState;
+  return backgroundProcessingPausedState || previewPlaybackActive;
 };
+
+/** Only the user's own pause button, without the pause that a playing map preview asks for. */
+export const isBackgroundProcessingPausedByUser = (): boolean => backgroundProcessingPausedState;
+
+/** While a map preview plays, thumbnails, filmstrips and scans wait so that it plays smoothly. */
+export const setPreviewPlaybackActive = (active: boolean): void => {
+  if (previewPlaybackActive === active) return;
+  previewPlaybackActive = active;
+  if (!active && !isQueuesPausedForUiOrPlayback()) {
+    pumpVideoThumbQueue();
+    pumpPhotoThumbQueue();
+    void processFilmstripQueue();
+  }
+};
+export const isPreviewPlaybackActive = (): boolean => previewPlaybackActive;
 
 export const waitForUiIdle = async (maxWaitMs: number = 1200): Promise<void> => {
   const deadline = performance.now() + maxWaitMs;

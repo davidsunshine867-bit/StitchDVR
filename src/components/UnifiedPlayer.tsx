@@ -99,6 +99,8 @@ import React, {
 } from "react";
 import { createPortal } from "react-dom";
 import { MediaMirrorCanvas } from "./MediaMirrorCanvas";
+import { useIsPreviewOver } from "./mapPreviewPlayback";
+import { createResumeRecorder, registerResumeSampler } from "../resumePlayback";
 import type { PanelPopupHandle } from "../multiscreen/panelPopup";
 import { eventWindow, SurfaceWindowContext, surfacePortalTarget } from "../multiscreen/surfaceContext";
 import {
@@ -8545,6 +8547,38 @@ function UnifiedPlayerCore({
       activeEl.pause();
     }
   }, [isPlaying, getEffectiveDurationSec, timeRangeStart, timeRangeEnd, clearGapHold, executeJump, setLastManualScrubTime]);
+
+  // While a card from the map is shown over this player, its own clip waits, so that only one
+  // video is decoded.
+  const isPreviewOver = useIsPreviewOver(cfgStorage.isMapPlayer ? "map" : "main");
+  const playPauseToggleRef = useRef(handlePlayPauseToggle);
+  playPauseToggleRef.current = handlePlayPauseToggle;
+  useEffect(() => {
+    if (!isPreviewOver || !isPlayingRef.current) return;
+    playPauseToggleRef.current();
+    return () => {
+      if (!isPlayingRef.current) playPauseToggleRef.current();
+    };
+  }, [isPreviewOver]);
+
+  // Remember where each video is left, for the next time it is opened by hand.
+  useEffect(() => {
+    const recorder = createResumeRecorder();
+    const sample = () => {
+      const video = activeVideoRef.current;
+      const el = videoRef.current;
+      if (!video || !el || el.dataset.videoId !== video.id) return;
+      if (pendingJumpRef.current || el.seeking || el.readyState < 1) return;
+      recorder.record(video, el.currentTime, Number.isFinite(el.duration) ? el.duration : video.duration || 0);
+    };
+    const timer = setInterval(sample, 1000);
+    const unregister = registerResumeSampler(sample);
+    return () => {
+      sample();
+      clearInterval(timer);
+      unregister();
+    };
+  }, []);
 
   const prevForceContinuousPlayRef = useRef(forceContinuousPlay);
   useEffect(() => {

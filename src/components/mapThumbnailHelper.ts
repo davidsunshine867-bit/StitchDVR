@@ -5,6 +5,7 @@ import {
   filmstripCache,
   isBackgroundProcessingPaused,
   isPhoto,
+  isPreviewPlaybackActive,
   isQueuesPausedForUiOrPlayback,
   revokePlayableMediaUrl,
   setThumbnailCacheEntry,
@@ -80,7 +81,13 @@ function pickNextRunnableJob(list: QueuedThumbJob[], maxVideos: number): QueuedT
   return null;
 }
 
+/** Starts the thumbnails that waited for a map preview to finish playing. */
+export function resumeMapThumbnails(): void {
+  drainQueue();
+}
+
 function drainQueue(): void {
+  if (isPreviewPlaybackActive()) return;
   const caps = getThumbQualityConfig();
   // Always drain high-priority (expanded view / hover preload) jobs first, with higher concurrency
   while (activeCount < caps.maxConcurrentHigh && highQueue.length > 0) {
@@ -392,6 +399,7 @@ export function requestMapThumbUrl(
 
     const caps = getThumbQualityConfig();
     const canRunImmediately =
+      !isPreviewPlaybackActive() &&
       (priority === "high" ? activeCount < caps.maxConcurrentHigh : activeCount < caps.maxConcurrentNormal) &&
       (isPhotoJob || activeVideoCount < caps.maxConcurrentVideos);
 

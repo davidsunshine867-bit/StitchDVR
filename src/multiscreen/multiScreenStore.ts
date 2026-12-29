@@ -7,6 +7,7 @@ import {
   MonitorSnapPreset,
   MultiScreenPreferences,
   PanelWindowGeometry,
+  SavedPanelLayoutEntry,
   WindowLayoutPreset,
 } from "./multiScreenTypes";
 
@@ -319,6 +320,42 @@ export const BUILT_IN_STARTER_TEMPLATES: Array<{
     },
   },
 ];
+
+/**
+ * What a layout stores for one window. A full screen or maximized window reports the size of the
+ * display, so its last ordinary size and place are kept for when it leaves full screen.
+ */
+export function toSavedPanelEntry(
+  live: PanelWindowGeometry | undefined,
+  ordinary: PanelWindowGeometry | undefined,
+): SavedPanelLayoutEntry {
+  if (!live) return { undocked: true, monitorIndex: null };
+  const fillsDisplay = Boolean(live.fullscreen || live.maximized);
+  // An ordinary size from another display would bring the window back on the wrong one.
+  const bounds =
+    fillsDisplay && ordinary && ordinary.monitorIndex === live.monitorIndex ? ordinary : live;
+  return {
+    undocked: true,
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+    maximized: live.maximized,
+    fullscreen: live.fullscreen,
+    alwaysOnTop: live.alwaysOnTop,
+    monitorIndex: live.monitorIndex ?? null,
+  };
+}
+
+/** False when the saved place is on a display that is not connected now. */
+export function isOnSomeMonitor(
+  monitors: MonitorInfo[],
+  { x, y, width = 0, height = 0 }: { x: number; y: number; width?: number; height?: number },
+): boolean {
+  const cx = x + width / 2;
+  const cy = y + height / 2;
+  return monitors.some((m) => cx >= m.x && cx < m.x + m.width && cy >= m.y && cy < m.y + m.height);
+}
 
 // ===== Native Tauri v2 Window Helpers (with safe browser fallback) =====
 
