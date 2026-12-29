@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   Clock,
@@ -205,6 +205,43 @@ const InlineEditableValue: React.FC<{
   );
 };
 
+export const ADVANCED_INFO_MIN_WIDTH = 420;
+export const ADVANCED_INFO_MIN_HEIGHT = 200;
+const ADVANCED_INFO_DEFAULT_WIDTH = 900;
+
+export type AdvancedInfoResizeAxis = "x" | "y" | "both";
+
+/** `h: null` means the panel is as tall as its content. */
+export interface AdvancedInfoSize {
+  w: number;
+  h: number | null;
+  v: 2;
+}
+
+export function parseAdvancedInfoSize(saved: string | null): AdvancedInfoSize {
+  try {
+    const parsed = saved ? JSON.parse(saved) : null;
+    if (parsed && Number.isFinite(parsed.w)) {
+      if (parsed.v === 2) {
+        return {
+          w: Math.max(ADVANCED_INFO_MIN_WIDTH, parsed.w),
+          h: Number.isFinite(parsed.h) ? Math.max(ADVANCED_INFO_MIN_HEIGHT, parsed.h) : null,
+          v: 2,
+        };
+      }
+      // Saved before the middle column got wider: grow the panel so the other two keep their width.
+      return {
+        w: Math.max(ADVANCED_INFO_DEFAULT_WIDTH, Math.round(parsed.w * 1.15)),
+        h: null,
+        v: 2,
+      };
+    }
+  } catch {
+    // unreadable, use the default
+  }
+  return { w: ADVANCED_INFO_DEFAULT_WIDTH, h: null, v: 2 };
+}
+
 export interface AdvancedInfoPanelProps {
   video: VideoFile | null;
   mode: "hud" | "modal";
@@ -241,9 +278,13 @@ export interface AdvancedInfoPanelProps {
   shouldAutoHideControls?: boolean;
   width?: number;
   height?: number | null;
-  maxHeightCss?: string;
   onHeaderMouseDown?: (e: React.MouseEvent<HTMLDivElement>) => void;
-  onResizeMouseDown?: (e: React.MouseEvent<HTMLDivElement>) => void;
+  onResizeStart?: (
+    axis: AdvancedInfoResizeAxis,
+    e: React.MouseEvent<HTMLDivElement>,
+    panel: HTMLDivElement,
+  ) => void;
+  onResizeReset?: () => void;
 }
 
 export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
@@ -274,12 +315,13 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
   isPinned = false,
   onTogglePinned,
   shouldAutoHideControls = false,
-  width = 760,
+  width = ADVANCED_INFO_DEFAULT_WIDTH,
   height = null,
-  maxHeightCss,
   onHeaderMouseDown,
-  onResizeMouseDown,
+  onResizeStart,
+  onResizeReset,
 }) => {
+  const panelRef = useRef<HTMLDivElement>(null);
   const [detailsTick, setDetailsTick] = useState(0);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [albumMenuOpen, setAlbumMenuOpen] = useState(false);
@@ -565,29 +607,29 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
 
   const panelCard = (
     <div
+      ref={panelRef}
       data-font-group={mode === "hud" ? "hud_video_info" : undefined}
       className={`rounded-xl border flex flex-col shadow-2xl relative select-text font-sans group transition-colors ${
         ghostHidden
           ? "bg-transparent border-transparent pointer-events-none text-zinc-100"
           : "bg-[#090c11]/95 border-zinc-700/80 text-zinc-200 backdrop-blur-md"
-      } ${mode === "modal" ? "w-full max-w-[940px] overflow-hidden" : "font-group-hover-highlight"}`}
+      } ${mode === "modal" ? "w-full max-w-[1080px] overflow-hidden" : "font-group-hover-highlight"}`}
       style={
         mode === "hud"
           ? {
-              width: Math.max(780, width),
+              width,
               height: height || "auto",
+              minHeight: 0,
               maxWidth: "calc(100vw - 32px)",
-              maxHeight: maxHeightCss || "calc(100% - 32px)",
-              overflowY: "auto",
             }
-          : { maxHeight: "86vh", overflowY: "auto" }
+          : { maxHeight: "86vh" }
       }
       onClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
     >
       {/* Header Bar */}
       <div
-        className={`flex items-center justify-between gap-3 px-4 py-2.5 ${
+        className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-4 py-2.5 shrink-0 rounded-t-xl ${
           ghostHidden
             ? "hidden"
             : "border-b border-zinc-800/90 bg-zinc-900/65"
@@ -605,7 +647,7 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
           )}
           <SlidersHorizontal className="w-4 h-4 text-blue-400 shrink-0" />
           <div className="min-w-0">
-            <div className="text-[12px] font-semibold uppercase tracking-wider text-white flex items-center gap-2">
+            <div className="text-[12px] font-semibold uppercase tracking-wider text-white flex flex-wrap items-center gap-x-2 gap-y-1">
               <span>Advanced Information</span>
               {video && (
                 <span
@@ -671,8 +713,8 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
 
       {/* Main Horizontal 3-Column Content Body */}
       {video ? (
-        <div className="p-3.5 space-y-3">
-          <div className="grid grid-cols-1 md:grid-cols-[minmax(270px,1.28fr)_minmax(200px,1fr)_minmax(220px,1.08fr)] gap-3">
+        <div className="@container p-3.5 flex flex-col gap-3 flex-1 min-h-0 overflow-y-auto [color-scheme:dark]">
+          <div className="grid flex-[1_0_auto] grid-cols-1 @min-[640px]:grid-cols-[minmax(0,1.28fr)_minmax(0,1.5fr)_minmax(0,1.08fr)] gap-3">
             {/* Column 1: Identity & Timing */}
             <section className="rounded-lg bg-zinc-900/55 border border-zinc-800/80 p-3 flex flex-col gap-2 min-w-0">
               <h3 className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 border-b border-zinc-800/80 pb-1">
@@ -1049,7 +1091,7 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
                 <span className="text-[9.5px] uppercase tracking-wide text-zinc-500 font-semibold block">
                   Directory Path
                 </span>
-                <div className="text-[10.5px] font-mono text-zinc-400 break-all bg-zinc-950/70 px-2 py-1 rounded border border-zinc-800/70 select-all max-h-[48px] overflow-y-auto mt-0.5">
+                <div className="text-[10.5px] font-mono text-zinc-400 break-all bg-zinc-950/70 px-2 py-1 rounded border border-zinc-800/70 select-all max-h-[calc(8lh+10px)] overflow-y-auto mt-0.5">
                   {dirPath}
                 </div>
               </div>
@@ -1330,7 +1372,7 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
           </div>
 
           {/* Horizontal Bottom Action Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-800/80">
+          <div className="flex flex-wrap shrink-0 items-center justify-between gap-2 pt-2 border-t border-zinc-800/80">
             <div className="flex flex-wrap items-center gap-1.5">
               {onPlayMedia && (
                 <button
@@ -1452,22 +1494,32 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
         </div>
       )}
 
-      {/* Resize handle in HUD mode */}
-      {mode === "hud" && !ghostHidden && onResizeMouseDown && (
-        <div
-          className="absolute bottom-0 right-0 w-4 h-4 cursor-se-resize flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-          onMouseDown={onResizeMouseDown}
-        >
-          <svg
-            className="w-2.5 h-2.5 text-zinc-400 rotate-90"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
+      {/* Resize handles in HUD mode: right edge, bottom edge, corner */}
+      {mode === "hud" &&
+        !ghostHidden &&
+        onResizeStart &&
+        (
+          [
+            ["x", "top-3 bottom-4 -right-1 w-2 cursor-ew-resize", "Drag to change the width"],
+            ["y", "left-3 right-4 -bottom-1 h-2 cursor-ns-resize", "Drag to change the height"],
+            ["both", "-bottom-1 -right-1 w-5 h-5 cursor-nwse-resize", "Drag to resize"],
+          ] as const
+        ).map(([axis, placement, hint]) => (
+          <div
+            key={axis}
+            data-info-resize={axis}
+            className={`absolute z-10 rounded-full hover:bg-blue-500/40 transition-colors ${placement}`}
+            title={`${hint}. Double-click for automatic size.`}
+            onMouseDown={(e) => {
+              if (e.button === 0 && panelRef.current) onResizeStart(axis, e, panelRef.current);
+            }}
+            onDoubleClick={onResizeReset}
           >
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8h16M4 16h16" />
-          </svg>
-        </div>
-      )}
+            {axis === "both" && (
+              <div className="absolute bottom-1.5 right-1.5 w-2 h-2 border-r-2 border-b-2 border-zinc-500 rounded-sm" />
+            )}
+          </div>
+        ))}
     </div>
   );
 

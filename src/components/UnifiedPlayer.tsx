@@ -1,4 +1,11 @@
-import { AdvancedInfoPanel } from "./AdvancedInfoPanel";
+import {
+  ADVANCED_INFO_MIN_HEIGHT,
+  ADVANCED_INFO_MIN_WIDTH,
+  AdvancedInfoPanel,
+  parseAdvancedInfoSize,
+  type AdvancedInfoResizeAxis,
+  type AdvancedInfoSize,
+} from "./AdvancedInfoPanel";
 import {
   Play,
   Pause,
@@ -3347,20 +3354,9 @@ function UnifiedPlayerCore({
       }
     })();
   });
-  const [detailedInfoSize, setDetailedInfoSize] = useState(() => {
-    const saved = cfgStorage.getItem("stitch_dvr_detailed_info_size");
-    return (() => {
-      try {
-        const parsed = saved ? JSON.parse(saved) : null;
-        if (parsed && typeof parsed.w === "number" && parsed.w >= 540) {
-          return parsed;
-        }
-        return { w: 760, h: null };
-      } catch (e) {
-        return { w: 760, h: null };
-      }
-    })();
-  });
+  const [detailedInfoSize, setDetailedInfoSize] = useState<AdvancedInfoSize>(() =>
+    parseAdvancedInfoSize(cfgStorage.getItem("stitch_dvr_detailed_info_size")),
+  );
 
   // Clock / Date & Time HUD overlay state
   const [isClockOverlayOpen, setIsClockOverlayOpen] = useState(() => {
@@ -3537,6 +3533,7 @@ function UnifiedPlayerCore({
     startY: number;
     startWidth: number;
     startHeight: number;
+    axis?: AdvancedInfoResizeAxis;
   } | null>(null);
 
   const [wheelActionOverride, setWheelActionOverride] = useState<
@@ -3817,9 +3814,19 @@ function UnifiedPlayerCore({
             w: Math.max(150, infoResizeRef.current!.startWidth * newScale),
           }));
         } else if (infoViewMode === "full") {
+          const { axis, startWidth, startHeight, startY } = infoResizeRef.current;
+          const viewport = getInteractionViewport();
+          const maxW = (viewport?.clientWidth || getInteractionWindow().innerWidth) - 16;
+          const maxH = (viewport?.clientHeight || getInteractionWindow().innerHeight) - 16;
+          const nextW = Math.max(ADVANCED_INFO_MIN_WIDTH, Math.min(maxW, startWidth + dx));
+          const nextH = Math.max(
+            ADVANCED_INFO_MIN_HEIGHT,
+            Math.min(maxH, startHeight + e.clientY - startY),
+          );
           setDetailedInfoSize((prev) => ({
             ...prev,
-            w: Math.max(540, infoResizeRef.current!.startWidth * newScale),
+            w: axis === "y" ? prev.w : nextW,
+            h: axis === "x" ? prev.h : nextH,
           }));
         }
       }
@@ -5047,6 +5054,19 @@ function UnifiedPlayerCore({
     return () => observer.disconnect();
   }, []);
 
+  // The undocked window has its own size, so its controls wrap to a different height.
+  const [popupLowerPanelEl, setPopupLowerPanelEl] = useState<HTMLDivElement | null>(null);
+  const [popupLowerPanelHeight, setPopupLowerPanelHeight] = useState(0);
+  useEffect(() => {
+    if (!popupLowerPanelEl) return;
+    const observer = new ResizeObserver(() => {
+      // 0 while the controls are hidden: keep the last height so the info panel doesn't jump.
+      if (popupLowerPanelEl.offsetHeight) setPopupLowerPanelHeight(popupLowerPanelEl.offsetHeight);
+    });
+    observer.observe(popupLowerPanelEl);
+    return () => observer.disconnect();
+  }, [popupLowerPanelEl]);
+
   const videoViewportRef = useRef<HTMLDivElement>(null);
   const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({
     w: 1280,
@@ -5877,15 +5897,7 @@ function UnifiedPlayerCore({
           setDetailedInfoPos({ x: 16, y: 16 });
         }
       } catch {}
-      try {
-        const s = store.getItem("stitch_dvr_detailed_info_size");
-        const parsed = s ? JSON.parse(s) : null;
-        if (parsed && typeof parsed.w === "number" && parsed.w >= 540) {
-          setDetailedInfoSize(parsed);
-        } else {
-          setDetailedInfoSize({ w: 760, h: null });
-        }
-      } catch {}
+      setDetailedInfoSize(parseAdvancedInfoSize(store.getItem("stitch_dvr_detailed_info_size")));
 
       setIsClockOverlayOpen(store.getItem("stitch_dvr_clock_overlay_open") === "true");
       setIsAgeClockOverlayOpen(store.getItem("stitch_dvr_age_clock_overlay_open") === "true");
@@ -15478,6 +15490,14 @@ function UnifiedPlayerCore({
     if (surface.id === interactionSurfaceRef.current) set(open);
   };
   const portalTarget = surfacePortalTarget(surface.win);
+  // Expanded controls float over the video. lowerPanelHeight leaves out their 20px of padding.
+  const coveredByControls = !isExpandedMode
+    ? 0
+    : isPopup
+      ? popupLowerPanelHeight
+      : lowerPanelHeight
+        ? lowerPanelHeight + 20
+        : 0;
   const holdPanel = (draw: () => React.ReactNode): React.ReactNode => {
     if (!isUndocked) {
       panelCacheRef.current[surface.id] = null;
@@ -17719,6 +17739,14 @@ function UnifiedPlayerCore({
             style={{
               top: `${currentInfoPos.y}px`,
               left: `${currentInfoPos.x}px`,
+              // The panel shrinks inside this and scrolls, so its edges stay reachable.
+              ...(infoViewMode === "full"
+                ? {
+                    display: "flex",
+                    flexDirection: "column" as const,
+                    maxHeight: `max(${ADVANCED_INFO_MIN_HEIGHT}px, calc(100% - ${coveredByControls}px - ${currentInfoPos.y}px - 16px))`,
+                  }
+                : null),
               opacity:
                 isPlayerLocked ||
                 (shouldAutoHideControls && !currentIsInfoPinned)
@@ -17939,7 +17967,6 @@ function UnifiedPlayerCore({
                 }}
                 width={currentInfoSize.w}
                 height={currentInfoSize.h}
-                maxHeightCss={`calc(100% - ${isExpandedMode ? lowerPanelHeight : 0}px - ${currentInfoPos.y}px - 16px)`}
                 onHeaderMouseDown={(e) => {
                   e.preventDefault();
                   setIsDraggingInfo(true);
@@ -17950,17 +17977,19 @@ function UnifiedPlayerCore({
                     startPosY: currentInfoPos.y,
                   };
                 }}
-                onResizeMouseDown={(e) => {
+                onResizeStart={(axis, e, panel) => {
                   e.preventDefault();
                   e.stopPropagation();
                   setIsResizingInfo(true);
                   infoResizeRef.current = {
                     startX: e.clientX,
                     startY: e.clientY,
-                    startWidth: currentInfoSize.w,
-                    startHeight: currentInfoSize.h || 0,
+                    startWidth: panel.offsetWidth,
+                    startHeight: panel.offsetHeight,
+                    axis,
                   };
                 }}
+                onResizeReset={() => setDetailedInfoSize(parseAdvancedInfoSize(null))}
               />
             )}
         </div>
@@ -18730,7 +18759,7 @@ function UnifiedPlayerCore({
       {/* Playback Controls & Timelines */}
       {holdPanel(() => (
       <div
-        ref={isPopup ? undefined : lowerPanelRef}
+        ref={isPopup ? setPopupLowerPanelEl : lowerPanelRef}
         className={`flex gap-4 select-none ${isMobileView ? "flex-col p-2" : "flex-row"} ${
           isExpandedMode
             ? `absolute bottom-0 left-0 right-0 ${
