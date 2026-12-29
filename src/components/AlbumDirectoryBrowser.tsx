@@ -37,6 +37,11 @@ import {
   getEffectiveResolution,
   requestMediaFileDetails,
 } from "../mediaDetailsCache";
+import { compareNatural, sortMediaList } from "../naturalSort";
+import VirtualMediaRows, {
+  MediaScrollAnchor,
+  VirtualMediaRowsHandle,
+} from "./VirtualMediaRows";
 import AspectLockedFilmstrip, {
   getNeededFilmstripFrameCount,
 } from "./AspectLockedFilmstrip";
@@ -122,6 +127,8 @@ interface FolderTreeNode {
   isConfiguredRoot?: boolean;
   directCount: number;
   recursiveCount: number;
+  directIncluded: number;
+  recursiveIncluded: number;
   children: FolderTreeNode[];
 }
 
@@ -175,12 +182,17 @@ interface BrowserSessionSnapshot {
   filtersExpanded: boolean;
   lastSelectedVideoId: string | null;
   treeScrollTop: number;
-  mediaScrollTop: number;
+  mediaAnchor: MediaScrollAnchor | null;
 }
 
 // Persistent session cache per album+variant so folder, scroll offsets, filters, and clicked selection survive unmounts and hide/show transitions
 const browserSessionStateMap = new Map<string, BrowserSessionSnapshot>();
 const pendingBrowserFilmstripIds = new Set<string>();
+
+// Files that are only scrolled past shouldn't queue disk reads ahead of the ones on screen
+const SCROLL_SETTLE_MS = 120;
+// Upper bound on how often background metadata results refresh the whole view
+const DETAILS_REFRESH_MS = 700;
 
 const LS_BROWSER_VIEW_MODE = "stitch_dvr_dir_browser_view_mode";
 const LS_BROWSER_GRID_SIZE = "stitch_dvr_dir_browser_grid_size";
@@ -362,13 +374,16 @@ function useLazyMediaDetails(
       return;
     }
     let cancelled = false;
-    requestMediaFileDetails(video, false)
-      .then((res) => {
-        if (!cancelled && res) setDetails(res);
-      })
-      .catch(() => {});
+    const timer = setTimeout(() => {
+      requestMediaFileDetails(video, false)
+        .then((res) => {
+          if (!cancelled && res) setDetails(res);
+        })
+        .catch(() => {});
+    }, SCROLL_SETTLE_MS);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [enabled, inView, video]);
 
@@ -429,13 +444,16 @@ const MediaThumbnail: React.FC<{
       return;
     }
     let cancelled = false;
-    requestQueuedThumbnail(video.id, video.file)
-      .then((url) => {
-        if (!cancelled && url) setThumbUrl(url);
-      })
-      .catch(() => {});
+    const timer = setTimeout(() => {
+      requestQueuedThumbnail(video.id, video.file)
+        .then((url) => {
+          if (!cancelled && url) setThumbUrl(url);
+        })
+        .catch(() => {});
+    }, SCROLL_SETTLE_MS);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [isVisible, video.id, video.isYouTube, video.file, thumbUrl]);
 
@@ -1755,7 +1773,7 @@ FilmstripMediaRow.displayName = "FilmstripMediaRow";
 
 export default function AlbumDirectoryBrowser({
   album,
-  videos,
+  videos: latestVideos,
   activePlayingVideo,
   onSelectMedia,
   onSwitchToPlayback,
@@ -1782,6 +1800,12 @@ export default function AlbumDirectoryBrowser({
   authorizedDrives,
 }: AlbumDirectoryBrowserProps) {
   const effectiveVisible = isActive !== undefined ? isActive : isVisible;
+  // While hidden (e.g. behind the player), don't re-sort the album on every change
+  const [shownVideos, setShownVideos] = useState<VideoFile[]>(() =>
+    effectiveVisible ? latestVideos : [],
+  );
+  if (effectiveVisible && shownVideos !== latestVideos) setShownVideos(latestVideos);
+  const videos = effectiveVisible ? latestVideos : shownVideos;
   const showIncludeControls = explorerMode || Boolean(onToggleExclude || onBatchToggleExclude);
   const isSidebar = variant === "sidebar";
   const { openContextMenu } = useContextMenu();
@@ -1885,20 +1909,22 @@ export default function AlbumDirectoryBrowser({
   // Trigger memo recomputation cleanly when background metadata probe completes
   const [detailsTick, setDetailsTick] = useState<number>(0);
   useEffect(() => {
-    let rafId: number | null = null;
+    if (!effectiveVisible) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
     const onDetailsUpdate = () => {
-      if (rafId !== null) return;
-      rafId = requestAnimationFrame(() => {
-        rafId = null;
+      if (timer !== null) return;
+      timer = setTimeout(() => {
+        timer = null;
         setDetailsTick((n) => n + 1);
-      });
+      }, DETAILS_REFRESH_MS);
     };
+    setDetailsTick((n) => n + 1);
     window.addEventListener(MEDIA_DETAILS_UPDATED_EVENT, onDetailsUpdate);
     return () => {
       window.removeEventListener(MEDIA_DETAILS_UPDATED_EVENT, onDetailsUpdate);
-      if (rafId !== null) cancelAnimationFrame(rafId);
+      if (timer !== null) clearTimeout(timer);
     };
-  }, []);
+  }, [effectiveVisible]);
 
   const searchValue =
     externalSearchQuery !== undefined ? externalSearchQuery : internalSearch;
@@ -1912,10 +1938,31 @@ export default function AlbumDirectoryBrowser({
 
   const treeContainerRef = useRef<HTMLDivElement | null>(null);
   const mediaContainerRef = useRef<HTMLDivElement | null>(null);
-  const savedScrollRef = useRef<{ tree: number; media: number }>({
+  const [mediaScrollEl, setMediaScrollEl] = useState<HTMLDivElement | null>(null);
+  const attachMediaContainer = useCallback((el: HTMLDivElement | null) => {
+    mediaContainerRef.current = el;
+    setMediaScrollEl(el);
+  }, []);
+  const mediaRowsRef = useRef<VirtualMediaRowsHandle | null>(null);
+  const savedScrollRef = useRef<{ tree: number; media: MediaScrollAnchor | null }>({
     tree: initialSnap?.treeScrollTop ?? 0,
-    media: initialSnap?.mediaScrollTop ?? 0,
+    media: initialSnap?.mediaAnchor ?? null,
   });
+  // The list position to go to once the file is present in the list
+  const pendingScrollRef = useRef<{
+    id: string;
+    offset: number;
+    align: "start" | "center";
+    keepUntilFound: boolean;
+  } | null>(null);
+  const [pendingScrollSeq, setPendingScrollSeq] = useState(0);
+  const queueMediaScroll = useCallback(
+    (anchor: MediaScrollAnchor | null, align: "start" | "center", keepUntilFound: boolean) => {
+      pendingScrollRef.current = anchor ? { ...anchor, align, keepUntilFound } : null;
+      setPendingScrollSeq((n) => n + 1);
+    },
+    [],
+  );
 
   // Persist current browser snapshot into browserSessionStateMap whenever state changes
   const persistSessionSnapshot = useCallback(
@@ -1939,11 +1986,7 @@ export default function AlbumDirectoryBrowser({
           savedScrollRef.current.tree ??
           existing?.treeScrollTop ??
           0,
-        mediaScrollTop:
-          mediaContainerRef.current?.scrollTop ??
-          savedScrollRef.current.media ??
-          existing?.mediaScrollTop ??
-          0,
+        mediaAnchor: savedScrollRef.current.media,
         ...overrides,
       });
     },
@@ -1987,17 +2030,15 @@ export default function AlbumDirectoryBrowser({
     setLastSelectedVideoId(snap?.lastSelectedVideoId ?? null);
     savedScrollRef.current = {
       tree: snap?.treeScrollTop ?? 0,
-      media: snap?.mediaScrollTop ?? 0,
+      media: snap?.mediaAnchor ?? null,
     };
+    queueMediaScroll(savedScrollRef.current.media, "start", true);
     requestAnimationFrame(() => {
       if (treeContainerRef.current) {
         treeContainerRef.current.scrollTop = savedScrollRef.current.tree;
       }
-      if (mediaContainerRef.current) {
-        mediaContainerRef.current.scrollTop = savedScrollRef.current.media;
-      }
     });
-  }, [album?.id, variant]);
+  }, [album?.id, variant, queueMediaScroll]);
 
   // Restore exact scrollTop when returning to visible state (e.g. clicking "Album Folders" after watching a video)
   const restoreScrollPositions = useCallback(() => {
@@ -2005,14 +2046,11 @@ export default function AlbumDirectoryBrowser({
       ? browserSessionStateMap.get(`${album.id}:${variant}`)
       : undefined;
     const targetTree = savedScrollRef.current.tree || snap?.treeScrollTop || 0;
-    const targetMedia = savedScrollRef.current.media || snap?.mediaScrollTop || 0;
+    queueMediaScroll(savedScrollRef.current.media || snap?.mediaAnchor || null, "start", true);
 
     const apply = () => {
       if (treeContainerRef.current && targetTree > 0) {
         treeContainerRef.current.scrollTop = targetTree;
-      }
-      if (mediaContainerRef.current && targetMedia > 0) {
-        mediaContainerRef.current.scrollTop = targetMedia;
       }
     };
 
@@ -2022,7 +2060,7 @@ export default function AlbumDirectoryBrowser({
         apply();
       });
     });
-  }, [album?.id, variant]);
+  }, [album?.id, variant, queueMediaScroll]);
 
   const wasVisibleRef = useRef<boolean>(effectiveVisible);
   useEffect(() => {
@@ -2091,6 +2129,7 @@ export default function AlbumDirectoryBrowser({
     const fItemsMap = new Map<string, VideoFile[]>();
     const driveSet = new Set<string>();
     const rootRulesByDrive = new Map<string, string[]>();
+    const folderKeyByPath = new Map<string, string>();
 
     for (const r of rules) {
       driveSet.add(r.driveKey);
@@ -2102,12 +2141,14 @@ export default function AlbumDirectoryBrowser({
     for (const v of videos) {
       if (!showIncludeControls && v.excluded) continue;
       const fullPath = getMediaFullNormalizedPath(v);
-      let folderPath = getMediaFolderPath(v);
-      const matchedRule = rules.find((r) =>
-        doesMediaBelongToRule(fullPath, r.cleanPath, r.isFileRule),
-      );
-
+      const lastSlash = fullPath.lastIndexOf("\\");
+      let folderPath = lastSlash > 0 ? fullPath.slice(0, lastSlash) : "";
       let driveKey = extractDriveKey(fullPath);
+      // Matching album rules is slow, and only needed when the path itself is incomplete
+      const matchedRule =
+        driveKey === "Sources" || !folderPath
+          ? rules.find((r) => doesMediaBelongToRule(fullPath, r.cleanPath, r.isFileRule))
+          : undefined;
       if (driveKey === "Sources" && matchedRule) {
         driveKey = matchedRule.driveKey;
       }
@@ -2122,15 +2163,25 @@ export default function AlbumDirectoryBrowser({
       }
 
       driveSet.add(driveKey);
-      const dList = dItemsMap.get(driveKey) || [];
-      dList.push(v);
-      dItemsMap.set(driveKey, dList);
+      const dList = dItemsMap.get(driveKey);
+      if (dList) dList.push(v);
+      else dItemsMap.set(driveKey, [v]);
 
-      const folderKey = normalizePathSlashes(folderPath).toLowerCase();
-      const fList = fItemsMap.get(folderKey) || [];
-      fList.push(v);
-      fItemsMap.set(folderKey, fList);
+      let folderKey = folderKeyByPath.get(folderPath);
+      if (folderKey === undefined) {
+        folderKey = normalizePathSlashes(folderPath).toLowerCase();
+        folderKeyByPath.set(folderPath, folderKey);
+      }
+      const fList = fItemsMap.get(folderKey);
+      if (fList) fList.push(v);
+      else fItemsMap.set(folderKey, [v]);
     }
+
+    const countIncluded = (list: VideoFile[]) => {
+      let n = 0;
+      for (const v of list) if (!v.excluded) n++;
+      return n;
+    };
 
     const sortedDrives = Array.from(driveSet).sort((a, b) => a.localeCompare(b));
     const roots: FolderTreeNode[] = sortedDrives.map((driveKey) => {
@@ -2146,6 +2197,8 @@ export default function AlbumDirectoryBrowser({
         isDriveRoot: true,
         directCount: 0,
         recursiveCount: driveVideos.length,
+        directIncluded: 0,
+        recursiveIncluded: countIncluded(driveVideos),
         children: [],
       };
 
@@ -2170,14 +2223,17 @@ export default function AlbumDirectoryBrowser({
           const nodeKey = normalizePathSlashes(accDisplay).toLowerCase();
           let node = nodeMap.get(nodeKey);
           if (!node) {
+            const directItems = fItemsMap.get(nodeKey) || [];
             node = {
               key: nodeKey,
               name: seg,
               fullDisplayPath: accDisplay,
               driveKey,
               isConfiguredRoot: isConfigured && i === segments.length - 1,
-              directCount: (fItemsMap.get(nodeKey) || []).length,
+              directCount: directItems.length,
               recursiveCount: 0,
+              directIncluded: countIncluded(directItems),
+              recursiveIncluded: 0,
               children: [],
             };
             nodeMap.set(nodeKey, node);
@@ -2208,13 +2264,14 @@ export default function AlbumDirectoryBrowser({
       }
 
       const computeCounts = (node: FolderTreeNode): number => {
-        node.children.sort((a, b) =>
-          a.name.localeCompare(b.name, undefined, { numeric: true }),
-        );
+        node.children.sort((a, b) => compareNatural(a.name, b.name));
         let total = node.isDriveRoot ? 0 : node.directCount;
+        let included = node.directIncluded;
         for (const ch of node.children) {
           total += computeCounts(ch);
+          included += ch.recursiveIncluded;
         }
+        if (!node.isDriveRoot) node.recursiveIncluded = included;
         node.recursiveCount = node.isDriveRoot
           ? Math.max(total, driveVideos.length)
           : total;
@@ -2241,7 +2298,7 @@ export default function AlbumDirectoryBrowser({
         const combined: VideoFile[] = [];
         for (const [fKey, items] of folderItemsMap.entries()) {
           if (fKey === selectedFolderKey || fKey.startsWith(prefix)) {
-            combined.push(...items);
+            for (const item of items) combined.push(item);
           }
         }
         return combined;
@@ -2294,6 +2351,17 @@ export default function AlbumDirectoryBrowser({
   }, [filters]);
 
   // Filtered + Sorted media list
+  // Background metadata only changes the list when a filter, search or sort reads it
+  const listUsesDetails =
+    sortBy === "date" ||
+    sortBy === "location" ||
+    sortBy === "resolution" ||
+    sortBy === "fps" ||
+    filters.gpsMode !== "any" ||
+    Boolean(filters.locationQuery.trim() || filters.dateFrom || filters.dateTo) ||
+    Boolean(searchValue.trim());
+  const listDetailsTick = listUsesDetails ? detailsTick : 0;
+
   const visibleMedia = useMemo(() => {
     let list = [...scopedBaseMedia];
 
@@ -2421,53 +2489,77 @@ export default function AlbumDirectoryBrowser({
       });
     }
 
-    // Multi-field sort
-    list.sort((a, b) => {
-      const detA = getCachedMediaDetails(a);
-      const detB = getCachedMediaDetails(b);
-      let cmp = 0;
-
-      if (sortBy === "name") {
-        cmp = a.name.localeCompare(b.name, undefined, {
-          numeric: true,
-          sensitivity: "base",
+    // Multi-field sort (ties are ordered by name)
+    const byNumber = (value: (v: VideoFile) => number) =>
+      sortMediaList(list, sortAsc, { value, compare: (a, b) => a - b });
+    switch (sortBy) {
+      case "date":
+        return byNumber((v) => getEffectiveDateTakenMs(v, getCachedMediaDetails(v)));
+      case "size":
+        return byNumber((v) => v.size || 0);
+      case "duration":
+        return byNumber((v) => v.duration || 0);
+      case "resolution":
+        return byNumber((v) => getEffectiveResolution(v, getCachedMediaDetails(v))?.pixels ?? -1);
+      case "fps":
+        return byNumber((v) => getEffectiveFps(v, getCachedMediaDetails(v)) ?? -1);
+      case "location":
+        return sortMediaList(list, sortAsc, {
+          value: (v) => getEffectiveLocationText(v, getCachedMediaDetails(v)),
+          compare: (a, b) => {
+            if (!a || !b) return a ? -1 : b ? 1 : 0;
+            return compareNatural(a, b);
+          },
         });
-      } else if (sortBy === "date") {
-        cmp =
-          getEffectiveDateTakenMs(a, detA) - getEffectiveDateTakenMs(b, detB);
-      } else if (sortBy === "size") {
-        cmp = (a.size || 0) - (b.size || 0);
-      } else if (sortBy === "duration") {
-        cmp = (a.duration || 0) - (b.duration || 0);
-      } else if (sortBy === "location") {
-        const locA = getEffectiveLocationText(a, detA);
-        const locB = getEffectiveLocationText(b, detB);
-        if (locA && !locB) cmp = -1;
-        else if (!locA && locB) cmp = 1;
-        else if (!locA && !locB) cmp = 0;
-        else cmp = locA.localeCompare(locB, undefined, { numeric: true });
-      } else if (sortBy === "resolution") {
-        const resA = getEffectiveResolution(a, detA)?.pixels ?? -1;
-        const resB = getEffectiveResolution(b, detB)?.pixels ?? -1;
-        cmp = resA - resB;
-      } else if (sortBy === "fps") {
-        const fpsA = getEffectiveFps(a, detA) ?? -1;
-        const fpsB = getEffectiveFps(b, detB) ?? -1;
-        cmp = fpsA - fpsB;
-      }
+      default:
+        return sortMediaList(list, sortAsc);
+    }
+  }, [scopedBaseMedia, filters, searchValue, sortBy, sortAsc, listDetailsTick]);
 
-      if (cmp === 0) {
-        cmp = a.name.localeCompare(b.name, undefined, {
-          numeric: true,
-          sensitivity: "base",
-        });
-        return cmp;
-      }
-      return sortAsc ? cmp : -cmp;
+  // A different folder, sort or filter starts at the top, unless a position is waiting to be restored
+  const mountedScopeRef = useRef(false);
+  useEffect(() => {
+    if (!mountedScopeRef.current) {
+      mountedScopeRef.current = true;
+      return;
+    }
+    if (!pendingScrollRef.current && mediaContainerRef.current) {
+      mediaContainerRef.current.scrollTop = 0;
+    }
+  }, [selectedDrive, selectedFolderKey, includeSubfolders, filters, searchValue, sortBy, sortAsc]);
+
+  useEffect(() => {
+    const pending = pendingScrollRef.current;
+    if (!pending || !effectiveVisible || !mediaScrollEl) return;
+    const index = visibleMedia.findIndex((v) => v.id === pending.id);
+    if (index < 0) {
+      if (!pending.keepUntilFound) pendingScrollRef.current = null;
+      return;
+    }
+    // Two frames: the rows have to be mounted and measured first
+    let raf = requestAnimationFrame(() => {
+      raf = requestAnimationFrame(() => {
+        if (pendingScrollRef.current !== pending) return;
+        pendingScrollRef.current = null;
+        mediaRowsRef.current?.scrollToItem(index, pending.align, pending.offset);
+      });
     });
+    return () => cancelAnimationFrame(raf);
+  }, [visibleMedia, pendingScrollSeq, effectiveVisible, mediaScrollEl]);
 
-    return list;
-  }, [scopedBaseMedia, filters, searchValue, sortBy, sortAsc, detailsTick]);
+  // The user moving the list themselves cancels a waiting restore
+  useEffect(() => {
+    if (!mediaScrollEl) return;
+    const cancel = () => {
+      pendingScrollRef.current = null;
+    };
+    mediaScrollEl.addEventListener("wheel", cancel, { passive: true });
+    mediaScrollEl.addEventListener("pointerdown", cancel);
+    return () => {
+      mediaScrollEl.removeEventListener("wheel", cancel);
+      mediaScrollEl.removeEventListener("pointerdown", cancel);
+    };
+  }, [mediaScrollEl]);
 
   const handleSortHeaderClick = useCallback(
     (field: SortBy) => {
@@ -2485,17 +2577,21 @@ export default function AlbumDirectoryBrowser({
   const handleSelectItem = useCallback(
     (v: VideoFile, offsetSec?: number) => {
       const treeScrollTop = treeContainerRef.current?.scrollTop ?? 0;
-      const mediaScrollTop = mediaContainerRef.current?.scrollTop ?? 0;
-      savedScrollRef.current = { tree: treeScrollTop, media: mediaScrollTop };
+      const mediaAnchor = mediaRowsRef.current?.getTopAnchor() ?? null;
+      savedScrollRef.current = { tree: treeScrollTop, media: mediaAnchor };
       setLastSelectedVideoId(v.id);
       persistSessionSnapshot({
         lastSelectedVideoId: v.id,
         treeScrollTop,
-        mediaScrollTop,
+        mediaAnchor,
       });
       onSelectMedia(v, offsetSec);
     },
     [onSelectMedia, persistSessionSnapshot],
+  );
+  const handlePlayFromStart = useCallback(
+    (v: VideoFile) => handleSelectItem(v, 0),
+    [handleSelectItem],
   );
 
   const effectiveSelectedVideoId =
@@ -2970,13 +3066,8 @@ export default function AlbumDirectoryBrowser({
     setSelectedIds(fresh);
     setLastSelectedVideoId(targetMediaItem.id);
 
-    setTimeout(() => {
-      const el = mediaContainerRef.current?.querySelector(
-        `[data-explorer-item-id="${CSS.escape(targetMediaItem.id)}"]`,
-      ) as HTMLElement | null;
-      el?.scrollIntoView({ behavior: "smooth", block: "center" });
-    }, 80);
-  }, [targetMediaItem, folderItemsMap]);
+    queueMediaScroll({ id: targetMediaItem.id, offset: 0 }, "center", false);
+  }, [targetMediaItem, folderItemsMap, queueMediaScroll]);
 
   const prevFocusSeqRef = useRef<number>(listFocusSeq);
   useEffect(() => {
@@ -3032,11 +3123,8 @@ export default function AlbumDirectoryBrowser({
     [expandedKeys],
   );
 
-  const toggleExpand = (key: string) => {
-    setExpandedKeys((prev) => ({
-      ...prev,
-      [key]: !(prev[key] !== undefined ? prev[key] : true),
-    }));
+  const toggleExpand = (key: string, currentlyExpanded: boolean) => {
+    setExpandedKeys((prev) => ({ ...prev, [key]: !currentlyExpanded }));
   };
 
   const activeFolderLabel = useMemo(() => {
@@ -3055,7 +3143,7 @@ export default function AlbumDirectoryBrowser({
         const collected: VideoFile[] = [];
         for (const [fKey, list] of folderItemsMap.entries()) {
           if (fKey === node.key || fKey.startsWith(prefix)) {
-            collected.push(...list);
+            for (const item of list) collected.push(item);
           }
         }
         return collected;
@@ -3071,10 +3159,11 @@ export default function AlbumDirectoryBrowser({
     const isSelected = node.isDriveRoot
       ? selectedDrive === node.driveKey && selectedFolderKey === null
       : selectedFolderKey === node.key;
-    const scopedForNode = getVideosForTreeNode(node);
-    const includedInNode = scopedForNode.filter((v) => !v.excluded).length;
-    const allNodeIncluded = scopedForNode.length > 0 && includedInNode === scopedForNode.length;
-    const someNodeIncluded = includedInNode > 0 && includedInNode < scopedForNode.length;
+    const countsSubfolders = node.isDriveRoot || includeSubfolders;
+    const nodeCount = countsSubfolders ? node.recursiveCount : node.directCount;
+    const includedInNode = countsSubfolders ? node.recursiveIncluded : node.directIncluded;
+    const allNodeIncluded = nodeCount > 0 && includedInNode === nodeCount;
+    const someNodeIncluded = includedInNode > 0 && includedInNode < nodeCount;
 
     return (
       <div key={node.key} className="select-none">
@@ -3170,7 +3259,7 @@ export default function AlbumDirectoryBrowser({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                toggleExpand(node.key);
+                toggleExpand(node.key, expanded);
               }}
               className="p-0.5 rounded hover:bg-zinc-700/70 text-zinc-400 shrink-0 cursor-pointer mt-0.5"
               aria-label={expanded ? "Collapse folder" : "Expand folder"}
@@ -3185,20 +3274,20 @@ export default function AlbumDirectoryBrowser({
             <span className="w-4 shrink-0" />
           )}
 
-          {showIncludeControls && scopedForNode.length > 0 && (
+          {showIncludeControls && nodeCount > 0 && (
             <button
               type="button"
               data-no-drag="true"
               onClick={(e) => {
                 e.stopPropagation();
-                handleBatchInclude(scopedForNode, !allNodeIncluded);
+                handleBatchInclude(getVideosForTreeNode(node), !allNodeIncluded);
               }}
               className="p-0.5 rounded cursor-pointer shrink-0"
               title={
                 allNodeIncluded
-                  ? `All ${scopedForNode.length} included (click to exclude folder)`
+                  ? `All ${nodeCount} included (click to exclude folder)`
                   : someNodeIncluded
-                    ? `${includedInNode}/${scopedForNode.length} included (click to include all)`
+                    ? `${includedInNode}/${nodeCount} included (click to include all)`
                     : `Excluded (click to include folder)`
               }
             >
@@ -3961,12 +4050,15 @@ export default function AlbumDirectoryBrowser({
             )}
 
             <div
-              ref={mediaContainerRef}
+              ref={attachMediaContainer}
               onPointerDown={handleMediaPointerDown}
               onScroll={(e) => {
-                const top = (e.currentTarget as HTMLDivElement).scrollTop;
-                savedScrollRef.current.media = top;
-                persistSessionSnapshot({ mediaScrollTop: top });
+                // Nested scrollers bubble here in React; a hidden list reports no position
+                if (e.target !== e.currentTarget || e.currentTarget.clientHeight === 0) return;
+                const anchor = mediaRowsRef.current?.getTopAnchor();
+                if (!anchor || pendingScrollRef.current) return;
+                savedScrollRef.current.media = e.currentTarget.scrollTop > 0 ? anchor : null;
+                persistSessionSnapshot({ mediaAnchor: savedScrollRef.current.media });
               }}
               className="flex-1 overflow-y-auto p-2.5 min-h-0"
             >
@@ -3987,14 +4079,15 @@ export default function AlbumDirectoryBrowser({
                     </button>
                   )}
                 </div>
-              ) : viewMode === "thumbnails" ? (
-                <div
-                  style={{
-                    gridTemplateColumns: `repeat(auto-fill, minmax(${gridThumbSize}px, 1fr))`,
-                  }}
-                  className="grid gap-2.5 items-stretch"
-                >
-                  {visibleMedia.map((v) => {
+              ) : viewMode === "thumbnails" ? mediaScrollEl && (
+                <VirtualMediaRows
+                  ref={mediaRowsRef}
+                  items={visibleMedia}
+                  scrollParent={mediaScrollEl}
+                  minColumnWidth={gridThumbSize}
+                  gap={10}
+                  layoutKey={`grid-${gridThumbSize}`}
+                  renderItem={(v) => {
                     const isItemSelected = explorerMode
                       ? selectedIds.has(v.id)
                       : effectiveSelectedVideoId === v.id;
@@ -4011,17 +4104,22 @@ export default function AlbumDirectoryBrowser({
                         isSelected={isItemSelected}
                         isCurrentlyPlaying={activePlayingVideo?.id === v.id}
                         isLastViewed={isItemLastViewed}
-                        onSelect={(vid) => handleSelectItem(vid, 0)}
+                        onSelect={handlePlayFromStart}
                         openContextMenu={openContextMenu}
                         actionCtx={actionCtx}
                       />
                     );
-                  })}
-                </div>
+                  }}
+                />
               ) : viewMode === "detailed" ? (
-                isSidebar ? (
-                  <div className="space-y-1.5">
-                    {visibleMedia.map((v) => {
+                isSidebar ? mediaScrollEl && (
+                  <VirtualMediaRows
+                    ref={mediaRowsRef}
+                    items={visibleMedia}
+                    scrollParent={mediaScrollEl}
+                    gap={6}
+                    layoutKey={`rows-${listThumbSize}`}
+                    renderItem={(v) => {
                       const isItemSelected = explorerMode
                         ? selectedIds.has(v.id)
                         : effectiveSelectedVideoId === v.id;
@@ -4040,13 +4138,13 @@ export default function AlbumDirectoryBrowser({
                           isCurrentlyPlaying={activePlayingVideo?.id === v.id}
                           isLastViewed={isItemLastViewed}
                           isSidebar={true}
-                          onSelect={(vid) => handleSelectItem(vid, 0)}
+                          onSelect={handlePlayFromStart}
                           openContextMenu={openContextMenu}
                           actionCtx={actionCtx}
                         />
                       );
-                    })}
-                  </div>
+                    }}
+                  />
                 ) : (
                   <div className="overflow-x-auto rounded-lg border border-zinc-800/80 bg-zinc-950">
                     <div className="min-w-[1160px]">
@@ -4137,37 +4235,51 @@ export default function AlbumDirectoryBrowser({
                         <div>Camera</div>
                       </div>
 
-                      {visibleMedia.map((v) => {
-                        const isItemSelected = explorerMode
-                          ? selectedIds.has(v.id)
-                          : effectiveSelectedVideoId === v.id;
-                        const isItemLastViewed =
-                          highlightedVideoId === v.id ||
-                          lastViewedVideoId === v.id ||
-                          (Boolean(lastPlayedVideoName) && lastPlayedVideoName === v.name);
-                        return (
-                          <DetailedMediaRow
-                            key={v.id}
-                            video={v}
-                            albumId={album?.id}
-                            variant={variant}
-                            thumbWidth={listThumbSize}
-                            isSelected={isItemSelected}
-                            isCurrentlyPlaying={activePlayingVideo?.id === v.id}
-                            isLastViewed={isItemLastViewed}
-                            isSidebar={false}
-                            onSelect={(vid) => handleSelectItem(vid, 0)}
-                            openContextMenu={openContextMenu}
-                            actionCtx={actionCtx}
-                          />
-                        );
-                      })}
+                      {mediaScrollEl && (
+                        <VirtualMediaRows
+                          ref={mediaRowsRef}
+                          items={visibleMedia}
+                          scrollParent={mediaScrollEl}
+                          gap={0}
+                          layoutKey={`table-${listThumbSize}`}
+                          renderItem={(v) => {
+                            const isItemSelected = explorerMode
+                              ? selectedIds.has(v.id)
+                              : effectiveSelectedVideoId === v.id;
+                            const isItemLastViewed =
+                              highlightedVideoId === v.id ||
+                              lastViewedVideoId === v.id ||
+                              (Boolean(lastPlayedVideoName) && lastPlayedVideoName === v.name);
+                            return (
+                              <DetailedMediaRow
+                                key={v.id}
+                                video={v}
+                                albumId={album?.id}
+                                variant={variant}
+                                thumbWidth={listThumbSize}
+                                isSelected={isItemSelected}
+                                isCurrentlyPlaying={activePlayingVideo?.id === v.id}
+                                isLastViewed={isItemLastViewed}
+                                isSidebar={false}
+                                onSelect={handlePlayFromStart}
+                                openContextMenu={openContextMenu}
+                                actionCtx={actionCtx}
+                              />
+                            );
+                          }}
+                        />
+                      )}
                     </div>
                   </div>
                 )
-              ) : (
-                <div className="space-y-2.5">
-                  {visibleMedia.map((v) => {
+              ) : mediaScrollEl && (
+                <VirtualMediaRows
+                  ref={mediaRowsRef}
+                  items={visibleMedia}
+                  scrollParent={mediaScrollEl}
+                  gap={10}
+                  layoutKey={`film-${filmstripHeight}`}
+                  renderItem={(v) => {
                     const isItemSelected = explorerMode
                       ? selectedIds.has(v.id)
                       : effectiveSelectedVideoId === v.id;
@@ -4189,13 +4301,13 @@ export default function AlbumDirectoryBrowser({
                         isActivePreview={activePreviewId === v.id}
                         previewCurrentTime={previewCurrentTime}
                         previewDuration={previewDuration}
-                        onSelect={(vid, offsetSec) => handleSelectItem(vid, offsetSec)}
+                        onSelect={handleSelectItem}
                         openContextMenu={openContextMenu}
                         actionCtx={actionCtx}
                       />
                     );
-                  })}
-                </div>
+                  }}
+                />
               )}
             </div>
           </div>
