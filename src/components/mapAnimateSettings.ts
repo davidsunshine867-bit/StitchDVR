@@ -4,6 +4,7 @@ import { safeLocalStorage } from "../utils";
 export type MapAnimateMode = "sequential" | "random" | "all";
 
 export interface MapAnimateSettings {
+  enabled: boolean;
   mode: MapAnimateMode;
   sequentialIntervalSec: number;
   randomIntervalSec: number;
@@ -16,6 +17,7 @@ export const MAP_ANIMATE_SETTINGS_STORAGE_KEY = "stitch_dvr_map_animate_settings
 export const MAP_ANIMATE_SETTINGS_EVENT = "stitch-map-animate-settings-changed";
 
 export const DEFAULT_MAP_ANIMATE_SETTINGS: MapAnimateSettings = {
+  enabled: false,
   mode: "sequential",
   sequentialIntervalSec: 0.1,
   randomIntervalSec: 0.5,
@@ -126,6 +128,7 @@ function normalizeAnimateSettings(
   const mode: MapAnimateMode =
     raw?.mode === "random" || raw?.mode === "all" ? raw.mode : "sequential";
   return {
+    enabled: typeof raw?.enabled === "boolean" ? raw.enabled : d.enabled,
     mode,
     sequentialIntervalSec: clampSec(raw?.sequentialIntervalSec, d.sequentialIntervalSec, 0.001, 86400),
     randomIntervalSec: clampSec(raw?.randomIntervalSec, d.randomIntervalSec, 0.001, 86400),

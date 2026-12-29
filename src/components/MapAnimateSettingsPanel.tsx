@@ -176,12 +176,31 @@ export const MapAnimateSettingsPanel: React.FC<MapAnimateSettingsPanelProps> = (
 
   return (
     <div className={`space-y-2.5 ${compact ? "text-[11px]" : "text-xs"} ${className}`}>
+      {/* Auto-animate toggle for Expanded Thumbnails */}
+      <label className="flex items-center justify-between gap-3 bg-zinc-950/85 border border-zinc-800 rounded-xl px-3 py-2.5 cursor-pointer hover:border-zinc-700 transition-colors">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 font-semibold text-zinc-100">
+            <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span>Auto-Animate Expanded Thumbnails</span>
+          </div>
+          <p className="text-[10.5px] text-zinc-500 mt-0.5 leading-snug">
+            When a thumbnail group is expanded, automatically swap cards through the remaining items using the style and timing below (hovering any card pauses).
+          </p>
+        </div>
+        <input
+          type="checkbox"
+          checked={s.enabled}
+          onChange={(e) => update({ enabled: e.target.checked })}
+          className="accent-amber-500 w-4 h-4 shrink-0 cursor-pointer"
+        />
+      </label>
+
       {/* Mode selector strip + time format hint */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-zinc-950/85 border border-zinc-800 rounded-xl px-3 py-2">
+      <div className={`flex flex-wrap items-center justify-between gap-2 bg-zinc-950/85 border border-zinc-800 rounded-xl px-3 py-2 transition-opacity ${s.enabled ? "" : "opacity-60"}`}>
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-[11px] font-semibold text-zinc-300 mr-1 flex items-center gap-1">
             <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-            Animation Style:
+            Expanded Animation Style:
           </span>
           {modeCards.map((m) => {
             const active = s.mode === m.id;
@@ -208,7 +227,7 @@ export const MapAnimateSettingsPanel: React.FC<MapAnimateSettingsPanelProps> = (
       </div>
 
       {/* Wide 3-Column Layout: Sequential | Random | All */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 items-stretch">
+      <div className={`grid grid-cols-1 md:grid-cols-3 gap-2.5 items-stretch transition-opacity ${s.enabled ? "" : "opacity-60"}`}>
         {/* Column 1: Sequential */}
         <div
           onClick={() => {

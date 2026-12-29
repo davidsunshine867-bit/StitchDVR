@@ -213,7 +213,12 @@ import {
   formatDurationInputSec,
   useMapAnimateSettings,
 } from "./mapAnimateSettings";
-import { MapAnimateSettingsPanel } from "./MapAnimateSettingsPanel";
+import {
+  MAP_CYCLE_STYLE_META,
+  useMapCycleThumbnailsSettings,
+} from "./mapCycleThumbnailsSettings";
+import { MapCycleThumbnailsSettingsPanel } from "./MapCycleThumbnailsSettingsPanel";
+import { MapCycleThumbnailsOverlay } from "./MapCycleThumbnailsOverlay";
 import {
   ExploreModeStatus,
   FocusMemoryMeta,
@@ -1737,11 +1742,14 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   });
   const expandSettings = useMapExpandSettings();
   const animateSettings = useMapAnimateSettings();
+  const cycleSettings = useMapCycleThumbnailsSettings();
+  const effectiveRotateThumbnails =
+    rotateThumbnails || (animateThumbnails && cycleSettings.rotateUnderlyingThumbs);
   const expandOnHover = expandSettings.groupExpandEnabled;
   const [expandPopoverOpen, setExpandPopoverOpen] = useState(false);
   const [animatePopoverOpen, setAnimatePopoverOpen] = useState(false);
-  const rotateThumbnailsRef = useRef(rotateThumbnails);
-  rotateThumbnailsRef.current = rotateThumbnails;
+  const rotateThumbnailsRef = useRef(effectiveRotateThumbnails);
+  rotateThumbnailsRef.current = effectiveRotateThumbnails;
   const rotateTickRef = useRef(0);
   const shownClusterVideoIdRef = useRef<Map<string, string>>(new Map());
   const visibleThumbsGetterRef = useRef<(() => VisibleMapThumbSnapshot | null) | null>(null);
@@ -1916,13 +1924,13 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
   // Rotate button: slowly rotates all visible map thumbnails (not expanded view) every 1500ms
   useEffect(() => {
-    if (!rotateThumbnails || pinDisplayMode !== "thumbnails") return;
+    if (!effectiveRotateThumbnails || pinDisplayMode !== "thumbnails") return;
     const id = window.setInterval(() => {
       rotateTickRef.current = (rotateTickRef.current + 1) % 100000;
       setThumbTick((t) => (t + 1) % 100000);
     }, 1500);
     return () => window.clearInterval(id);
-  }, [rotateThumbnails, pinDisplayMode]);
+  }, [effectiveRotateThumbnails, pinDisplayMode]);
 
   // Sync browser Fullscreen exit (e.g. Esc key) cleanly with state
   useEffect(() => {
@@ -3758,98 +3766,54 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     animateThumbnails,
   ]);
 
-  // Animate button auto-tour (Sequential / Random / All modes driven by user settings):
+  // Expanded Thumbnail Animation timer (driven by Expand Settings -> Auto-Animate Expanded Thumbnails):
   useEffect(() => {
-    if (!animateThumbnails || screensaverActive || selectedClusterKey || pinDisplayMode !== "thumbnails") {
+    if (!animateSettings.enabled || !fanoutState || screensaverActive || selectedClusterKey || pinDisplayMode !== "thumbnails") {
       setAnimateCycleStep(0);
       setAnimatePausedByHover(false);
       return;
     }
     if (animatePausedByHover) return;
 
-    if (!fanoutState) {
-      const boot = window.setTimeout(() => {
-        openAnimateTourGroup(animateTourIdxRef.current);
-      }, 220);
-      return () => window.clearTimeout(boot);
-    }
-
     const total = fanoutState.items.length;
     const visSlots = Math.max(1, animateVisibleSlotsRef.current || Math.min(total, 36));
+    if (total <= visSlots && animateSettings.mode !== "random") return;
     const mode = animateSettings.mode;
 
     if (mode === "sequential") {
       const stepMs = Math.max(1, Math.round(animateSettings.sequentialIntervalSec * 1000));
-      if (total > visSlots) {
-        const maxSteps = total - visSlots;
-        if (animateCycleStep < maxSteps) {
-          const t = window.setTimeout(() => {
-            setAnimateCycleStep((s) => s + 1);
-          }, stepMs);
-          return () => window.clearTimeout(t);
-        }
-        const tNext = window.setTimeout(() => {
-          openAnimateTourGroup(animateTourIdxRef.current + 1);
-        }, Math.max(stepMs, Math.min(1200, Math.round(animateSettings.groupAdvanceHoldSec * 1000))));
-        return () => window.clearTimeout(tNext);
-      }
-      const holdMs = Math.max(250, Math.round(animateSettings.groupAdvanceHoldSec * 1000));
-      const tHold = window.setTimeout(() => {
-        openAnimateTourGroup(animateTourIdxRef.current + 1);
-      }, holdMs);
-      return () => window.clearTimeout(tHold);
+      const t = window.setTimeout(() => {
+        setAnimateCycleStep((s) => s + 1);
+      }, stepMs);
+      return () => window.clearTimeout(t);
     }
 
     if (mode === "random") {
       const stepMs = Math.max(1, Math.round(animateSettings.randomIntervalSec * 1000));
-      const perTick = Math.max(1, animateSettings.randomReplaceCount);
-      const maxSteps =
-        total > visSlots
-          ? Math.ceil((total - visSlots) / perTick)
-          : total > 1
-            ? Math.max(3, Math.ceil(visSlots / Math.max(1, perTick)))
-            : 0;
-      if (animateCycleStep < maxSteps) {
-        const t = window.setTimeout(() => {
-          setAnimateCycleStep((s) => s + 1);
-        }, stepMs);
-        return () => window.clearTimeout(t);
-      }
-      const holdMs = Math.max(stepMs, Math.round(animateSettings.groupAdvanceHoldSec * 1000));
-      const tNext = window.setTimeout(() => {
-        openAnimateTourGroup(animateTourIdxRef.current + 1);
-      }, holdMs);
-      return () => window.clearTimeout(tNext);
+      const t = window.setTimeout(() => {
+        setAnimateCycleStep((s) => s + 1);
+      }, stepMs);
+      return () => window.clearTimeout(t);
     }
 
     // mode === "all": replace all visible thumbnails with the next batch every allIntervalSec
     const allStepMs = Math.max(10, Math.round(animateSettings.allIntervalSec * 1000));
-    const totalPages = Math.max(1, Math.ceil(total / visSlots));
-    if (animateCycleStep + 1 < totalPages) {
-      const t = window.setTimeout(() => {
-        setAnimateCycleStep((s) => s + 1);
-      }, allStepMs);
-      return () => window.clearTimeout(t);
-    }
-    const tNext = window.setTimeout(() => {
-      openAnimateTourGroup(animateTourIdxRef.current + 1);
+    const t = window.setTimeout(() => {
+      setAnimateCycleStep((s) => s + 1);
     }, allStepMs);
-    return () => window.clearTimeout(tNext);
+    return () => window.clearTimeout(t);
   }, [
-    animateThumbnails,
+    animateSettings.enabled,
     animatePausedByHover,
     animateCycleStep,
     fanoutState,
     screensaverActive,
     selectedClusterKey,
     pinDisplayMode,
-    openAnimateTourGroup,
     animateSettings.mode,
     animateSettings.sequentialIntervalSec,
     animateSettings.randomIntervalSec,
-    animateSettings.randomReplaceCount,
     animateSettings.allIntervalSec,
-    animateSettings.groupAdvanceHoldSec,
   ]);
 
   // Dismiss fan-out immediately when switching out of thumbnails mode or entering screensaver / selecting a pin
@@ -3874,8 +3838,6 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     setExpandingIndicator(null);
     setAnimateCycleStep(0);
     setFanoutState(null);
-    // Turning Animate off on manual X/Esc so it doesn't immediately reopen
-    setAnimateThumbnails(false);
   }, [fanoutState?.clusterKey]);
 
   const handleToggleAnimateTour = useCallback(() => {
@@ -3887,10 +3849,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         setAnimateCycleStep(0);
         setAnimatePausedByHover(false);
         suppressedFanoutKeyRef.current = null;
+        setFanoutState(null);
       } else {
         setAnimateCycleStep(0);
         setAnimatePausedByHover(false);
-        setFanoutState((cur) => (cur?.sourceMode === "animate" ? null : cur));
       }
       return next;
     });
@@ -5086,16 +5048,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   ? "bg-amber-500/25 border-amber-400/70 text-amber-100"
                   : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"
               }`}
-              title={`Auto-tour visible thumbnails (${
-                animateSettings.mode === "sequential"
-                  ? `Sequential ${formatDurationInputSec(animateSettings.sequentialIntervalSec)}`
-                  : animateSettings.mode === "random"
-                    ? `Random ×${animateSettings.randomReplaceCount} every ${formatDurationInputSec(animateSettings.randomIntervalSec)}`
-                    : `All every ${formatDurationInputSec(animateSettings.allIntervalSec)}`
-              }; hover any card to pause)`}
+              title={`Cycle Thumbnails (${MAP_CYCLE_STYLE_META[cycleSettings.style].label} · ${cycleSettings.holdSec}s hold — zoom into any city or country for a mini memory show)`}
             >
               <Sparkles className={`w-3.5 h-3.5 ${animateThumbnails ? "text-amber-300 animate-pulse" : "text-zinc-400"}`} />
-              <span className="hidden xl:inline">Animate</span>
+              <span className="hidden xl:inline">Cycle Thumbnails</span>
             </button>
             <button
               type="button"
@@ -5110,7 +5066,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                     ? "bg-amber-500/15 border-amber-400/50 text-amber-200 hover:bg-amber-500/30"
                     : "bg-zinc-950 border-zinc-800 text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800"
               }`}
-              title="Animate settings (Sequential, Random, All, custom timing)"
+              title="Cycle Thumbnails settings (Presentation styles, order, video snippets, gentle enlargement)"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
             </button>
@@ -5122,14 +5078,14 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   onClick={() => setAnimatePopoverOpen(false)}
                 />
                 <div
-                  className="fixed left-1/2 -translate-x-1/2 top-[96px] z-50 w-[min(960px,calc(100vw-24px))] max-h-[calc(100vh-112px)] overflow-y-auto rounded-2xl bg-zinc-950/97 border border-zinc-700/90 shadow-[0_24px_60px_rgba(0,0,0,0.9)] backdrop-blur-md p-4 space-y-3"
+                  className="fixed left-1/2 -translate-x-1/2 top-[96px] z-50 w-[min(1040px,calc(100vw-24px))] max-h-[calc(100vh-112px)] overflow-y-auto rounded-2xl bg-zinc-950/97 border border-zinc-700/90 shadow-[0_24px_60px_rgba(0,0,0,0.9)] backdrop-blur-md p-4 space-y-3"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-zinc-800/80">
                     <div className="flex items-center gap-2">
                       <Sparkles className="w-4 h-4 text-amber-400" />
                       <span className="text-xs font-semibold text-zinc-100">
-                        Animate Tour Settings
+                        Cycle Thumbnails Settings
                       </span>
                     </div>
                     <button
@@ -5140,7 +5096,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                       <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                  <MapAnimateSettingsPanel compact />
+                  <MapCycleThumbnailsSettingsPanel compact />
                 </div>
               </>
             )}
@@ -6179,7 +6135,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   savedMapSession.globeOrbit = orbit;
                 }}
                 pinDisplayMode={pinDisplayMode}
-                animateThumbnails={rotateThumbnails}
+                animateThumbnails={effectiveRotateThumbnails}
                 thumbTick={thumbTick}
                 getClusterThumbUrl={getClusterThumbUrl}
                 visibleThumbsGetterRef={visibleThumbsGetterRef}
@@ -6384,7 +6340,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             isPolygonClosed={isPolygonClosed}
             onPolygonClosedChange={setIsPolygonClosed}
             pinDisplayMode={pinDisplayMode}
-            animateThumbnails={rotateThumbnails}
+            animateThumbnails={effectiveRotateThumbnails}
             thumbTick={thumbTick}
             getClusterThumbUrl={getClusterThumbUrl}
             visibleThumbsGetterRef={visibleThumbsGetterRef}
@@ -6714,12 +6670,78 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             />
           )}
 
+          {/* Cycle Thumbnails Mini Memory Show Overlay */}
+          {animateThumbnails &&
+            !screensaverActive &&
+            !selectedClusterKey &&
+            !fanoutState &&
+            pinDisplayMode === "thumbnails" && (
+              <MapCycleThumbnailsOverlay
+                visibleThumbsGetterRef={visibleThumbsGetterRef}
+                buildItemsForMembers={buildFanoutItemsForMembers}
+                onPlayItem={(item, groupItems, title) => {
+                  const folderPts: PlottedMediaPoint[] = groupItems.map((fi) => ({
+                    ...fi,
+                    folderPath: getItemFolderPath(fi.video),
+                  }));
+                  const focusPt =
+                    folderPts.find((p) => p.video.id === item.video.id) || {
+                      ...item,
+                      folderPath: getItemFolderPath(item.video),
+                    };
+                  launchMapPlayerStitch({
+                    points: folderPts,
+                    focusPoint: focusPt,
+                    offsetSec: 0,
+                    title: title || `${folderPts.length} items`,
+                  });
+                }}
+                onExpandGroup={(entry) => {
+                  const snap = visibleThumbsGetterRef.current?.();
+                  const hasReal = entry.items.some((c) => !c.isCalculated);
+                  setFanoutState({
+                    clusterKey: entry.clusterKey,
+                    groupLabel: entry.groupLabel || "Thumbnail Group",
+                    originX: entry.x,
+                    originY: entry.y,
+                    originRect: {
+                      x: entry.x - entry.thumbW * 0.5,
+                      y: entry.y - entry.thumbH * 0.5,
+                      w: entry.thumbW,
+                      h: entry.thumbH,
+                    },
+                    obstacles: snap?.items.map((it) => it.thumbRect) || [],
+                    width: snap?.width || 1200,
+                    height: snap?.height || 700,
+                    totalCount: entry.items.length,
+                    hasReal,
+                    items: entry.items,
+                    sourceMode: "hover",
+                  });
+                }}
+                onOpenInfo={(item, thumbUrl) => {
+                  const pt: PlottedMediaPoint = {
+                    ...item,
+                    folderPath: getItemFolderPath(item.video),
+                  };
+                  setAdvancedInfoTarget({ point: pt, thumbUrl });
+                }}
+                onOpenSettings={() => {
+                  setExpandPopoverOpen(false);
+                  setAnimatePopoverOpen(true);
+                }}
+                onStop={() => {
+                  setAnimateThumbnails(false);
+                }}
+              />
+            )}
+
           {/* Thumbnail Group Fan-Out Overlay (lines + clickable full-map images) */}
           {!screensaverActive && fanoutState && !selectedClusterKey && (
             <MapGroupFanoutOverlay
               fanout={fanoutState}
               onDismiss={handleDismissFanout}
-              isAnimating={animateThumbnails}
+              isAnimating={Boolean(fanoutState && animateSettings.enabled)}
               animateCycleStep={animateCycleStep}
               onVisibleSlotCountChange={handleVisibleSlotCountChange}
               onInteractionPauseChange={handleFanoutInteractionPause}
@@ -7346,7 +7368,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   className={`p-1.5 rounded-lg cursor-pointer ${
                     animateThumbnails ? "bg-amber-600/80 text-white" : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
                   }`}
-                  title="Auto-tour visible thumbnails in expanded view"
+                  title="Cycle Thumbnails (mini memory show on the map)"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                 </button>

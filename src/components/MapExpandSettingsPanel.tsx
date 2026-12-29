@@ -19,6 +19,7 @@ import {
 } from "./mapExpandSettings";
 import { useMediaQualitySettings } from "./mediaQualitySettings";
 import { MediaQualitySettingsPanel } from "./MediaQualitySettingsPanel";
+import { MapAnimateSettingsPanel } from "./MapAnimateSettingsPanel";
 
 interface MapExpandSettingsPanelProps {
   compact?: boolean;
@@ -307,6 +308,20 @@ export const MapExpandSettingsPanel: React.FC<MapExpandSettingsPanelProps> = ({
             </button>
           </div>
         </div>
+      </div>
+
+      {/* Expanded Thumbnail Animation (moved here from the old Animate button) */}
+      <div className="pt-2.5 border-t border-zinc-800/80 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-zinc-100">
+            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+            <span>Expanded Thumbnail Animation</span>
+          </div>
+          <span className="text-[10px] font-mono text-zinc-500">
+            Controls how cards animate inside an expanded thumbnail group
+          </span>
+        </div>
+        <MapAnimateSettingsPanel compact={compact} />
       </div>
 
       {compact && (
