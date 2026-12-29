@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { DisplaySelect } from "./DisplaySelect";
 import {
   ArrowDownLeft,
   Bookmark,
@@ -258,7 +259,7 @@ export const LayoutManagerModal: React.FC<LayoutManagerModalProps> = ({
               <p className="text-[11px] text-zinc-400 truncate">
                 {isTauri
                   ? "Native OS windows — drag, snap, and resize freely across all monitors."
-                  : "Floating window mode active in browser preview; becomes native OS multi-monitor windows on desktop."}
+                  : "Undocked screens open as browser windows here, and as normal Windows windows in the desktop app."}
               </p>
             </div>
           </div>
@@ -503,10 +504,7 @@ export const LayoutManagerModal: React.FC<LayoutManagerModalProps> = ({
                         <button
                           type="button"
                           onClick={() =>
-                            onUndockPanel(panel.id, {
-                              monitorIndex:
-                                prefs.cascadeOnSecondaryMonitor && monitors.length > 1 ? 1 : 0,
-                            })
+                            onUndockPanel(panel.id)
                           }
                           className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg bg-sky-600/85 hover:bg-sky-500 text-white text-[11px] font-semibold cursor-pointer transition-colors"
                         >
@@ -831,12 +829,16 @@ export const LayoutManagerModal: React.FC<LayoutManagerModalProps> = ({
 
           {activeTab === "options" && (
             <div className="space-y-3 max-w-2xl">
+              <label className="flex items-center justify-between gap-4 rounded-xl bg-zinc-900/60 border border-zinc-800 p-3.5">
+                <div>
+                  <div className="text-xs font-bold text-white">Open undocked windows on</div>
+                  <div className="text-[11px] text-zinc-400 mt-0.5">
+                    The display a window goes to when you undock it. You can drag it anywhere afterwards.
+                  </div>
+                </div>
+                <DisplaySelect prefs={prefs} onUpdatePrefs={onUpdatePrefs} monitors={monitors} />
+              </label>
               {[
-                {
-                  key: "cascadeOnSecondaryMonitor" as const,
-                  title: "Open new undocked windows on Display 2 automatically",
-                  desc: "When multiple monitors are detected, newly undocked panels open cleanly on your secondary display instead of covering the main window.",
-                },
                 {
                   key: "autoRestoreDefaultLayout" as const,
                   title: "Auto-restore Default Startup layout on launch",
@@ -851,11 +853,6 @@ export const LayoutManagerModal: React.FC<LayoutManagerModalProps> = ({
                   key: "defaultAlwaysOnTop" as const,
                   title: "Pin newly undocked windows Always on Top",
                   desc: "Keeps popped-out players, maps, or tool windows floating above other desktop apps by default.",
-                },
-                {
-                  key: "closeUndockedWithMain" as const,
-                  title: "Close all undocked windows when Main window exits",
-                  desc: "Prevents leftover detached windows from staying open after quitting StitchDVR.",
                 },
                 {
                   key: "showUndockedStrip" as const,

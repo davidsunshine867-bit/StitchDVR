@@ -53,7 +53,7 @@ export const DOCKABLE_PANELS: DockablePanelMeta[] = [
     id: "map-player",
     label: "Map Player",
     shortLabel: "Map Player",
-    description: "Dedicated stitched playback window for map pins & selections",
+    description: "Plays map pins & selections on any screen",
     accentHex: "#2dd4bf",
     accentClass: "text-teal-400 border-teal-500/40 bg-teal-500/15",
     defaultWidth: 1180,
@@ -141,7 +141,7 @@ export const DOCKABLE_PANELS: DockablePanelMeta[] = [
     id: "remix",
     label: "Remix Studio",
     shortLabel: "Remix",
-    description: "Highlight remix controls & live status panel",
+    description: "Highlight remix editor & export",
     accentHex: "#e879f9",
     accentClass: "text-fuchsia-400 border-fuchsia-500/40 bg-fuchsia-500/15",
     defaultWidth: 1020,
@@ -152,7 +152,7 @@ export const DOCKABLE_PANELS: DockablePanelMeta[] = [
     id: "settings",
     label: "Settings",
     shortLabel: "Settings",
-    description: "Quick configuration & preferences overview",
+    description: "All settings",
     accentHex: "#94a3b8",
     accentClass: "text-slate-300 border-slate-500/40 bg-slate-500/15",
     defaultWidth: 960,
@@ -220,132 +220,9 @@ export interface WindowLayoutPreset {
 export interface MultiScreenPreferences {
   autoRestoreLastLayout: boolean;
   autoRestoreDefaultLayout: boolean;
-  cascadeOnSecondaryMonitor: boolean;
+  /** Where undocked windows open: a display other than the main window's, its own, or a fixed one. */
+  openOnDisplay: "other" | "main" | number;
   defaultAlwaysOnTop: boolean;
-  closeUndockedWithMain: boolean;
   showUndockedStrip: boolean;
   lastActiveLayoutId: string | null;
 }
-
-export interface SyncedMediaSummary {
-  id: string;
-  name: string;
-  absolutePath?: string;
-  relativePath?: string;
-  startTime: number;
-  duration: number;
-  size: number;
-  isPhoto: boolean;
-  gps?: { lat: number; lng: number } | null;
-  locationName?: string | null;
-  cameraModel?: string;
-  width?: number;
-  height?: number;
-  fps?: number;
-}
-
-export interface SyncedAlbumSummary {
-  id: string;
-  name: string;
-  itemCount: number;
-  totalDurationSec: number;
-  totalBytes: number;
-  isMapCollection?: boolean;
-  isYouTube?: boolean;
-  folderCount: number;
-  earliestYear?: number | null;
-  latestYear?: number | null;
-}
-
-export interface SyncedFlagSummary {
-  id: string;
-  label: string;
-  category?: string;
-  color?: string;
-  videoId?: string;
-  videoName?: string;
-  timestamp: number;
-  endTimestamp?: number;
-  albumId?: string;
-}
-
-export interface SyncedSessionSummary {
-  id: string;
-  label: string;
-  startTime: number;
-  endTime: number;
-  itemCount: number;
-  category?: string;
-  isFavorite: boolean;
-}
-
-export interface SyncedBookmarkSummary {
-  id: string;
-  name: string;
-  path: string;
-  kind: string;
-  albumId?: string;
-}
-
-export interface SyncedMapPinSummary {
-  id: string;
-  name: string;
-  lat: number;
-  lng: number;
-  isCalculated?: boolean;
-  isPhoto?: boolean;
-  locationLabel?: string | null;
-  startTime: number;
-  duration: number;
-  absolutePath?: string;
-}
-
-export interface MultiScreenSyncSnapshot {
-  ts: number;
-  mainViewMode: string;
-  activeAlbumId: string | null;
-  activeAlbumName: string | null;
-  totalActiveItems: number;
-  currentVideo: SyncedMediaSummary | null;
-  isPlaying: boolean;
-  volume: number;
-  muted: boolean;
-  undockedPanels: DockablePanelId[];
-  albums: SyncedAlbumSummary[];
-  itemsSample: SyncedMediaSummary[];
-  mapPins: SyncedMapPinSummary[];
-  mapPlayerTitle: string | null;
-  mapPlayerItems: SyncedMediaSummary[];
-  mapPlayerActiveIndex: number;
-  flags: SyncedFlagSummary[];
-  sessions: SyncedSessionSummary[];
-  bookmarks: SyncedBookmarkSummary[];
-  isTauri: boolean;
-}
-
-export type MultiScreenAction =
-  | { type: "SELECT_ALBUM"; albumId: string }
-  | { type: "PLAY_VIDEO"; videoId: string; offsetSec?: number }
-  | { type: "PLAY_MAP_ITEM"; videoId: string; offsetSec?: number }
-  | { type: "OPEN_IN_MAP"; videoId?: string; lat?: number; lng?: number }
-  | { type: "SWITCH_MAIN_VIEW"; viewMode: string }
-  | { type: "FOCUS_MAIN" }
-  | { type: "REDOCK_PANEL"; panelId: DockablePanelId; focusInMain?: boolean }
-  | { type: "UNDOCK_PANEL"; panelId: DockablePanelId; monitorIndex?: number }
-  | { type: "REDOCK_ALL" }
-  | { type: "UNDOCK_ALL" }
-  | { type: "APPLY_LAYOUT"; layoutId: string }
-  | { type: "OPEN_LAYOUT_MANAGER" }
-  | { type: "CLOSE_MAP_PLAYER" }
-  | { type: "OPEN_MAP_PLAYER_STITCH"; title?: string }
-  | { type: "SET_VOLUME"; volume: number; muted: boolean }
-  | { type: "JUMP_TO_FLAG"; flagId: string; timestamp: number; videoId?: string }
-  | { type: "JUMP_TO_SESSION"; startTime: number; endTime: number }
-  | { type: "OPEN_BOOKMARK"; bookmarkId: string }
-  | { type: "TOGGLE_FAVORITE_SESSION"; sessionId: string }
-  | { type: "PANEL_CLOSED"; panelId: DockablePanelId };
-
-export type MultiScreenMessage =
-  | { kind: "SYNC_STATE"; payload: MultiScreenSyncSnapshot }
-  | { kind: "REQUEST_SYNC"; fromPanelId: DockablePanelId }
-  | { kind: "ACTION"; action: MultiScreenAction };

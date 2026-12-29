@@ -1,7 +1,7 @@
 /**
- * Lets a same-origin child window (the undocked player) share the app's global input handlers.
+ * Lets a same-origin child window (an undocked screen) share the app's global input handlers.
  *
- * The undocked player is rendered by this window's React tree into another window's document, so
+ * An undocked screen is rendered by this window's React tree into another window's document, so
  * hotkeys, drags and click-outside handlers registered on this `window` / `document` would never
  * hear events that happen over there. We remember those registrations and attach the very same
  * listeners to every connected child window, for as long as it stays open.
@@ -96,10 +96,4 @@ export function disconnectInputWindow(win: Window): void {
       // window already gone
     }
   });
-}
-
-/** True when an input event happened in another window than this one. */
-export function isEventFromOtherWindow(e: Event | { view?: unknown }): boolean {
-  const view = (e as UIEvent).view;
-  return Boolean(view) && view !== window;
 }

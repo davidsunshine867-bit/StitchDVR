@@ -9119,7 +9119,6 @@ pub fn run() {
       get_persisted_user_state_info,
       load_persisted_user_state,
       save_persisted_user_state,
-      multiscreen::open_detached_panel_window,
       multiscreen::close_detached_panel_window,
       multiscreen::focus_detached_panel_window,
       multiscreen::set_detached_panel_geometry,

@@ -1,14 +1,33 @@
 use serde::{Deserialize, Serialize};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
-use tauri::{LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
-/// Label of the undocked player window, matching `panel_label("player")`.
-const PLAYER_LABEL: &str = "dock-player";
+/// Every undocked window has its own address, which names the panel (see panelPopup.ts).
+const POPUP_URL_PREFIX: &str = "about:blank#stitch-";
+
+fn popup_title(panel_id: &str) -> String {
+  let name = match panel_id {
+    "player" => "Player",
+    "map" => "Map",
+    "map-player" => "Map Player",
+    "list" => "Folders",
+    "albums" => "Albums",
+    "thumbnails" => "Thumbnails",
+    "sessions" => "Sessions",
+    "favorites" => "Favorites",
+    "flags" => "Flags",
+    "bookmarks" => "Bookmarks",
+    "remix" => "Remix",
+    "settings" => "Settings",
+    _ => "Window",
+  };
+  format!("StitchDVR {name}")
+}
 
 /// Creates the main window from tauri.conf.json ("create": false there), so that it can open the
-/// undocked player as its own child page. That page shares this window's script context, which lets
-/// one <video> element feed both windows. Only a blank page may be opened
-/// (see playerPopup.ts); every other window.open() request is refused.
+/// undocked windows as its own child pages. Those pages share this window's script context, which
+/// lets one <video> element feed two windows and lets a screen move to another window with its
+/// state. Only these blank pages may be opened; every other window.open() request is refused.
 pub fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
   let config = app
     .config()
@@ -21,35 +40,61 @@ pub fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
   let handle = app.handle().clone();
   WebviewWindowBuilder::from_config(app, &config)?
     .on_new_window(move |url, features| {
-      if !url.as_str().starts_with("about:blank") || handle.get_webview_window(PLAYER_LABEL).is_some() {
+      let Some(panel_id) = url.as_str().strip_prefix(POPUP_URL_PREFIX).map(sanitize_panel_id) else {
+        return NewWindowResponse::Deny;
+      };
+      let label = panel_label(&panel_id);
+      if handle.get_webview_window(&label).is_some() {
         return NewWindowResponse::Deny;
       }
       let blank = WebviewUrl::External("about:blank".parse().expect("valid url"));
-      match WebviewWindowBuilder::new(&handle, PLAYER_LABEL, blank)
+      match WebviewWindowBuilder::new(&handle, &label, blank)
         .window_features(features)
-        .title("StitchDVR Player")
+        .title(popup_title(&panel_id))
         .min_inner_size(480.0, 320.0)
         .resizable(true)
         .focused(true)
         .build()
       {
-        Ok(window) => NewWindowResponse::Create { window },
+        Ok(window) => {
+          let app = handle.clone();
+          window.on_window_event(move |event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+              api.prevent_close();
+              request_panel_close(&app, &panel_id);
+            }
+          });
+          NewWindowResponse::Create { window }
+        }
         Err(e) => {
-          log::error!("Failed to open the undocked player window: {e}");
+          log::error!("Failed to open the undocked window {label}: {e}");
           NewWindowResponse::Deny
         }
       }
     })
     .on_page_load(|window, payload| {
-      // The undocked player is drawn by the main page, so it cannot outlive a reload of it.
+      // Undocked windows are drawn by the main page, so they cannot outlive a reload of it.
       if matches!(payload.event(), PageLoadEvent::Started) {
-        if let Some(player) = window.app_handle().get_webview_window(PLAYER_LABEL) {
-          let _ = player.close();
-        }
+        close_all_detached_panels(window.app_handle());
       }
     })
     .build()?;
   Ok(())
+}
+
+/// The main page takes its screen out of the window first and then closes it. If it does not
+/// answer, the window is closed anyway.
+fn request_panel_close(app: &tauri::AppHandle, panel_id: &str) {
+  let _ = app.emit_to("main", "stitch-dock-close-requested", panel_id);
+  let Some(win) = app.get_webview_window(&panel_label(panel_id)) else {
+    return;
+  };
+  let _ = std::thread::Builder::new()
+    .name("dock-close".into())
+    .spawn(move || {
+      std::thread::sleep(std::time::Duration::from_millis(1500));
+      let _ = win.destroy();
+    });
 }
 
 #[tauri::command]
@@ -144,7 +189,8 @@ fn detect_monitor_index(app: &tauri::AppHandle, x: i32, y: i32, w: u32, h: u32) 
 
 fn snapshot_window(app: &tauri::AppHandle, win: &WebviewWindow, panel_id: String) -> PanelWindowInfo {
   let pos = win.outer_position().unwrap_or(PhysicalPosition::new(80, 80));
-  let size = win.outer_size().unwrap_or(PhysicalSize::new(1100, 720));
+  // set_size() takes the inner size, so that is what a saved layout must hold.
+  let size = win.inner_size().unwrap_or(PhysicalSize::new(1100, 720));
   let maximized = win.is_maximized().unwrap_or(false);
   let always_on_top = win.is_always_on_top().unwrap_or(false);
   let visible = win.is_visible().unwrap_or(true);
@@ -163,121 +209,11 @@ fn snapshot_window(app: &tauri::AppHandle, win: &WebviewWindow, panel_id: String
   }
 }
 
-#[allow(clippy::too_many_arguments)]
-#[tauri::command]
-pub async fn open_detached_panel_window(
-  app: tauri::AppHandle,
-  panel_id: String,
-  title: String,
-  x: Option<i32>,
-  y: Option<i32>,
-  width: Option<u32>,
-  height: Option<u32>,
-  maximized: Option<bool>,
-  always_on_top: Option<bool>,
-  monitor_index: Option<usize>,
-) -> Result<PanelWindowInfo, String> {
-  let clean_id = sanitize_panel_id(&panel_id);
-  let label = panel_label(&clean_id);
-
-  if let Some(existing) = app.get_webview_window(&label) {
-    let _ = existing.unminimize();
-    let _ = existing.show();
-    if let (Some(px), Some(py)) = (x, y) {
-      let _ = existing.set_position(PhysicalPosition::new(px, py));
-    }
-    if let (Some(pw), Some(ph)) = (width, height) {
-      if pw >= 320 && ph >= 220 {
-        let _ = existing.set_size(PhysicalSize::new(pw, ph));
-      }
-    }
-    if let Some(aot) = always_on_top {
-      let _ = existing.set_always_on_top(aot);
-    }
-    if maximized == Some(true) {
-      let _ = existing.maximize();
-    } else if maximized == Some(false) {
-      let _ = existing.unmaximize();
-    }
-    let _ = existing.set_focus();
-    return Ok(snapshot_window(&app, &existing, clean_id));
-  }
-
-  let url = format!("index.html?detachedPanel={clean_id}");
-  let win_title = if title.trim().is_empty() {
-    format!("{clean_id} — StitchDVR")
-  } else {
-    format!("{} — StitchDVR", title.trim())
-  };
-
-  let mut init_w = width.unwrap_or(1180).clamp(380, 7680) as f64;
-  let mut init_h = height.unwrap_or(760).clamp(280, 4320) as f64;
-  let mut target_phys_pos: Option<(i32, i32)> = match (x, y) {
-    (Some(px), Some(py)) => Some((px, py)),
-    _ => None,
-  };
-
-  // If a target monitor index is requested and no explicit x/y were provided, center on that monitor
-  if target_phys_pos.is_none() {
-    if let Some(idx) = monitor_index {
-      if let Ok(monitors) = app.available_monitors() {
-        if let Some(m) = monitors.get(idx) {
-          let mp = m.position();
-          let ms = m.size();
-          let scale = m.scale_factor().max(1.0);
-          let mw_logical = (ms.width as f64) / scale;
-          let mh_logical = (ms.height as f64) / scale;
-          init_w = init_w.min((mw_logical * 0.92).max(480.0));
-          init_h = init_h.min((mh_logical * 0.90).max(360.0));
-          let pw = (init_w * scale) as i32;
-          let ph = (init_h * scale) as i32;
-          let tx = mp.x + ((ms.width as i32) - pw) / 2;
-          let ty = mp.y + ((ms.height as i32) - ph) / 2;
-          target_phys_pos = Some((tx, ty));
-        }
-      }
-    }
-  }
-
-  let builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
-    .title(&win_title)
-    .inner_size(init_w, init_h)
-    .min_inner_size(360.0, 260.0)
-    .resizable(true)
-    .maximizable(true)
-    .minimizable(true)
-    .closable(true)
-    .decorations(true)
-    .always_on_top(always_on_top.unwrap_or(false))
-    .focused(true);
-
-  let win = builder
-    .build()
-    .map_err(|e| format!("Failed to open detached panel window '{clean_id}': {e}"))?;
-
-  if let Some((px, py)) = target_phys_pos {
-    let _ = win.set_position(PhysicalPosition::new(px, py));
-  } else {
-    let _ = win.set_position(LogicalPosition::new(80.0, 60.0));
-    let _ = win.set_size(LogicalSize::new(init_w, init_h));
-  }
-  if let (Some(pw), Some(ph)) = (width, height) {
-    if target_phys_pos.is_some() && pw >= 360 && ph >= 260 {
-      let _ = win.set_size(PhysicalSize::new(pw, ph));
-    }
-  }
-  if maximized == Some(true) {
-    let _ = win.maximize();
-  }
-
-  Ok(snapshot_window(&app, &win, clean_id))
-}
-
 #[tauri::command]
 pub fn close_detached_panel_window(app: tauri::AppHandle, panel_id: String) -> Result<(), String> {
   let label = panel_label(&panel_id);
   if let Some(win) = app.get_webview_window(&label) {
-    let _ = win.close();
+    let _ = win.destroy();
   }
   Ok(())
 }
@@ -449,7 +385,7 @@ pub fn redock_all_panels(app: tauri::AppHandle) -> Result<usize, String> {
   let mut closed = 0usize;
   for (label, win) in app.webview_windows() {
     if label.starts_with("dock-") {
-      let _ = win.close();
+      let _ = win.destroy();
       closed += 1;
     }
   }
@@ -464,7 +400,7 @@ pub fn redock_all_panels(app: tauri::AppHandle) -> Result<usize, String> {
 pub fn close_all_detached_panels(app: &tauri::AppHandle) {
   for (label, win) in app.webview_windows() {
     if label.starts_with("dock-") {
-      let _ = win.close();
+      let _ = win.destroy();
     }
   }
 }

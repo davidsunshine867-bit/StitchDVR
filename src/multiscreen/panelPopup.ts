@@ -1,11 +1,15 @@
+import { flushSync } from "react-dom";
 import { isTauriDesktop } from "../platformFs";
 import { nativeCloseDetachedPanel } from "./multiScreenStore";
+import type { DockablePanelId } from "./multiScreenTypes";
+import { POPUP_ROOT_ID } from "./surfaceContext";
 import { connectInputWindow, disconnectInputWindow } from "./inputBridge";
 
-/** The desktop shell only allows window.open() for this address (see multiscreen.rs). */
-export const PLAYER_POPUP_URL = "about:blank#stitch-player";
+/** The desktop shell only allows window.open() for these addresses (see multiscreen.rs). */
+const popupUrl = (panelId: DockablePanelId) => `about:blank#stitch-${panelId}`;
 
-export interface PlayerPopupHandle {
+export interface PanelPopupHandle {
+  panelId: DockablePanelId;
   win: Window;
   /** React portal container. Lives inside the popup's document. */
   host: HTMLElement;
@@ -38,26 +42,34 @@ function copyAttributes(from: Element, to: Element) {
   }
 }
 
+const popupWindows = new Set<Window>();
+let stopSharingFrames: (() => void) | null = null;
+
 /**
- * While the player is undocked, whichever window is still painting drives animation frames, so
- * minimizing the main window does not freeze the playback clock.
+ * While something is undocked, whichever window is still painting drives animation frames, so
+ * minimizing the main window does not freeze the playback clock or the map.
  */
-function shareAnimationFrames(popup: Window): () => void {
+function installSharedFrames(): () => void {
   const nativeRaf = window.requestAnimationFrame;
   const nativeCancel = window.cancelAnimationFrame;
   const ID_BASE = 1_000_000_000;
   let nextId = ID_BASE;
-  const pending = new Map<number, { cb: FrameRequestCallback; own: number; other: number }>();
+  const pending = new Map<
+    number,
+    { cb: FrameRequestCallback; own: number; others: Array<[Window, number]> }
+  >();
 
   const settle = (id: number) => {
     const p = pending.get(id);
     if (!p) return null;
     pending.delete(id);
     nativeCancel.call(window, p.own);
-    try {
-      if (p.other) popup.cancelAnimationFrame(p.other);
-    } catch {
-      // popup gone
+    for (const [win, handle] of p.others) {
+      try {
+        win.cancelAnimationFrame(handle);
+      } catch {
+        // popup gone
+      }
     }
     return p;
   };
@@ -66,13 +78,15 @@ function shareAnimationFrames(popup: Window): () => void {
     const id = ++nextId;
     const run = () => settle(id)?.cb(performance.now());
     const own = nativeRaf.call(window, run);
-    let other = 0;
-    try {
-      if (!popup.closed) other = popup.requestAnimationFrame(run);
-    } catch {
-      // popup gone
-    }
-    pending.set(id, { cb, own, other });
+    const others: Array<[Window, number]> = [];
+    popupWindows.forEach((win) => {
+      try {
+        if (!win.closed) others.push([win, win.requestAnimationFrame(run)]);
+      } catch {
+        // popup gone
+      }
+    });
+    pending.set(id, { cb, own, others });
     return id;
   };
   window.cancelAnimationFrame = (id) => {
@@ -90,24 +104,59 @@ function shareAnimationFrames(popup: Window): () => void {
   };
 }
 
+function shareAnimationFrames(popup: Window): () => void {
+  popupWindows.add(popup);
+  if (!stopSharingFrames) stopSharingFrames = installSharedFrames();
+  return () => {
+    popupWindows.delete(popup);
+    if (popupWindows.size === 0) {
+      stopSharingFrames?.();
+      stopSharingFrames = null;
+    }
+  };
+}
+
+/** Local files are served to the main window; should an undocked window be refused one, pass it on. */
+function retryImageFromMainWindow(e: Event) {
+  const img = e.target as HTMLImageElement | null;
+  if (img?.nodeName !== "IMG" || img.dataset.retried || !/asset[.:]/.test(img.src)) return;
+  const src = img.src;
+  img.dataset.retried = "1";
+  void fetch(src)
+    .then((r) => (r.ok ? r.blob() : null))
+    .then((blob) => {
+      if (!blob || img.src !== src) return;
+      const url = URL.createObjectURL(blob);
+      img.addEventListener("load", () => URL.revokeObjectURL(url), { once: true });
+      img.src = url;
+    })
+    .catch(() => {})
+    .finally(() => {
+      delete img.dataset.retried;
+    });
+}
+
 /**
- * Opens the undocked player window. Must run inside the click that asked for it.
+ * Opens an undocked window. It is a blank page that this window's React tree draws into, so it
+ * shows the real screen with the real data, not a copy. Must run inside the click that asked for it.
  * Returns null when the window could not be opened.
  */
-export function openPlayerPopup(opts: {
+export function openPanelPopup(opts: {
+  panelId: DockablePanelId;
+  title: string;
   width: number;
   height: number;
   onClosed: () => void;
-}): PlayerPopupHandle | null {
+}): PanelPopupHandle | null {
   const win = window.open(
-    PLAYER_POPUP_URL,
-    `stitch_player_${Date.now()}`,
+    popupUrl(opts.panelId),
+    `stitch_${opts.panelId}_${Date.now()}`,
     `popup=yes,width=${Math.round(opts.width)},height=${Math.round(opts.height)}`,
   );
   if (!win) return null;
 
   const host = document.createElement("div");
-  host.id = "stitch-player-popup-root";
+  host.id = POPUP_ROOT_ID;
   host.style.cssText = "position:fixed;inset:0;display:flex;flex-direction:column;background:#000;";
   // React creates elements with container.ownerDocument. Keep them made by this window, so that
   // `instanceof HTMLElement` checks hold and nothing depends on the popup's lifetime.
@@ -139,14 +188,17 @@ export function openPlayerPopup(opts: {
     if (!doc?.body || !doc.head) return;
     if (doc === currentDoc && doc.body.contains(host)) return;
     currentDoc = doc;
-    doc.title = "StitchDVR Player";
+    doc.title = opts.title;
     styleEl = doc.createElement("style");
     doc.head.appendChild(styleEl);
     syncStyles();
     syncAttributes();
+    host.style.visibility = "";
+    host.style.pointerEvents = "";
     doc.body.appendChild(host);
     connectInputWindow(win);
     win.addEventListener("pagehide", onPageHide);
+    doc.addEventListener("error", retryImageFromMainWindow, true);
   };
 
   const headObserver = new MutationObserver(() => {
@@ -155,9 +207,18 @@ export function openPlayerPopup(opts: {
   const attrObserver = new MutationObserver(syncAttributes);
   const stopSharing = shareAnimationFrames(win);
 
+  // A canvas goes blank for good if its window closes around it, so everything is taken out first.
+  const rescueContent = () => {
+    if (host.ownerDocument.body.contains(host)) return;
+    host.style.visibility = "hidden";
+    host.style.pointerEvents = "none";
+    document.body.appendChild(host);
+  };
+
   const finish = () => {
     if (done) return;
     done = true;
+    rescueContent();
     window.clearInterval(poll);
     window.clearTimeout(styleTimer);
     headObserver.disconnect();
@@ -165,13 +226,16 @@ export function openPlayerPopup(opts: {
     window.removeEventListener("pagehide", closeWindow);
     stopSharing();
     disconnectInputWindow(win);
-    opts.onClosed();
+    unlistenClose?.();
+    flushSync(opts.onClosed);
+    host.remove();
   };
 
   function closeWindow() {
+    finish();
     if (isTauriDesktop()) {
       // The shell owns this window; window.close() would only remove its contents.
-      void nativeCloseDetachedPanel("player");
+      void nativeCloseDetachedPanel(opts.panelId);
     } else {
       try {
         win!.close();
@@ -179,11 +243,12 @@ export function openPlayerPopup(opts: {
         // already gone
       }
     }
-    finish();
   }
 
   function onPageHide() {
     // Also fires when the blank document is swapped, so check whether the window really closed.
+    if (done) return;
+    rescueContent();
     window.setTimeout(() => {
       if (win!.closed) finish();
     }, 0);
@@ -209,5 +274,21 @@ export function openPlayerPopup(opts: {
   window.addEventListener("pagehide", closeWindow);
   tick();
 
-  return { win, host, close: closeWindow };
+  // The shell asks before it closes the window, see multiscreen.rs.
+  let unlistenClose: (() => void) | null = null;
+  if (isTauriDesktop()) {
+    void import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen<string>("stitch-dock-close-requested", (e) => {
+          if (e.payload === opts.panelId) closeWindow();
+        }),
+      )
+      .then((unlisten) => {
+        if (done) unlisten();
+        else unlistenClose = unlisten;
+      })
+      .catch((err) => console.warn("Could not follow the undocked window:", err));
+  }
+
+  return { panelId: opts.panelId, win, host, close: closeWindow };
 }

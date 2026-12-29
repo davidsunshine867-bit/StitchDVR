@@ -1,4 +1,5 @@
 import { isTauriDesktop } from "../platformFs";
+import type { PanelPopupHandle } from "./panelPopup";
 
 async function invokeWindow<T>(command: string, args: Record<string, unknown>): Promise<T | null> {
   try {
@@ -10,11 +11,14 @@ async function invokeWindow<T>(command: string, args: Record<string, unknown>): 
   }
 }
 
-/** Resolves to true when the undocked player window is now in the requested state. */
-export async function setPlayerWindowFullscreen(win: Window, fullscreen: boolean): Promise<boolean> {
+/** Resolves to true when the undocked window is now in the requested state. */
+export async function setPanelWindowFullscreen(
+  { panelId, win }: PanelPopupHandle,
+  fullscreen: boolean,
+): Promise<boolean> {
   if (isTauriDesktop()) {
     return Boolean(
-      await invokeWindow<boolean>("set_detached_panel_fullscreen", { panelId: "player", fullscreen }),
+      await invokeWindow<boolean>("set_detached_panel_fullscreen", { panelId, fullscreen }),
     );
   }
   try {
@@ -22,15 +26,15 @@ export async function setPlayerWindowFullscreen(win: Window, fullscreen: boolean
     else if (win.document.fullscreenElement) await win.document.exitFullscreen();
     return true;
   } catch (err) {
-    console.warn("Undocked player fullscreen failed:", err);
+    console.warn("Undocked window full screen failed:", err);
     return false;
   }
 }
 
-export async function isPlayerWindowFullscreen(win: Window): Promise<boolean> {
+export async function isPanelWindowFullscreen({ panelId, win }: PanelPopupHandle): Promise<boolean> {
   if (isTauriDesktop()) {
     return Boolean(
-      await invokeWindow<boolean>("is_detached_panel_fullscreen", { panelId: "player" }),
+      await invokeWindow<boolean>("is_detached_panel_fullscreen", { panelId }),
     );
   }
   try {
@@ -41,7 +45,9 @@ export async function isPlayerWindowFullscreen(win: Window): Promise<boolean> {
 }
 
 /** Resolves to the new maximized state, or null where the shell cannot maximize. */
-export async function togglePlayerWindowMaximized(): Promise<boolean | null> {
+export async function togglePanelWindowMaximized({
+  panelId,
+}: PanelPopupHandle): Promise<boolean | null> {
   if (!isTauriDesktop()) return null;
-  return invokeWindow<boolean>("toggle_detached_panel_maximized", { panelId: "player" });
+  return invokeWindow<boolean>("toggle_detached_panel_maximized", { panelId });
 }

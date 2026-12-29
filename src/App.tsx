@@ -395,18 +395,11 @@ import {
   DockablePanelId,
   MonitorInfo,
   MonitorSnapPreset,
-  MultiScreenAction,
-  MultiScreenMessage,
   MultiScreenPreferences,
-  MultiScreenSyncSnapshot,
   PanelWindowGeometry,
-  SyncedMapPinSummary,
-  SyncedMediaSummary,
-  SyncedSessionSummary,
   WindowLayoutPreset,
 } from "./multiscreen/multiScreenTypes";
 import {
-  createMultiScreenChannel,
   deleteLayoutPreset,
   duplicateLayoutPreset,
   getAllDockablePanelIds,
@@ -414,17 +407,14 @@ import {
   loadLastSessionLayoutSnapshot,
   loadMultiScreenPrefs,
   loadSavedLayouts,
-  nativeCloseDetachedPanel,
   nativeFocusDetachedPanel,
   nativeGetDetachedPanelWindows,
   nativeGetMainWindowGeometry,
   nativeMovePanelToMonitor,
-  nativeOpenDetachedPanel,
   nativeRedockAllPanels,
   nativeSetDetachedPanelGeometry,
   nativeSetMainWindowGeometry,
   overwriteLayoutPreset,
-  postMultiScreenMessage,
   renameLayoutPreset,
   saveLastSessionLayoutSnapshot,
   saveLayoutsList,
@@ -432,10 +422,11 @@ import {
   saveNewLayoutPreset,
   setDefaultLayoutPreset,
 } from "./multiscreen/multiScreenStore";
-import { openPlayerPopup, type PlayerPopupHandle } from "./multiscreen/playerPopup";
+import { eventWindow } from "./multiscreen/surfaceContext";
+import { openPanelPopup, type PanelPopupHandle } from "./multiscreen/panelPopup";
 import { LayoutManagerModal } from "./components/multiscreen/LayoutManagerModal";
-import { FloatingPanelShell } from "./components/multiscreen/FloatingPanelShell";
-import { DetachedPanelContent } from "./components/multiscreen/DetachedPanelWindow";
+import { UndockableView } from "./components/multiscreen/UndockableView";
+import { ScreensMenu } from "./components/multiscreen/ScreensMenu";
 
 interface UndockPanelOptions {
   x?: number;
@@ -794,6 +785,8 @@ export default function App() {
 
   useEffect(() => {
     const handleKey = async (e: KeyboardEvent) => {
+      // Undocked windows go in and out of full screen on their own.
+      if (eventWindow(e) !== window) return;
       if (isStitchPlayerLocked()) {
         // Locked player owns all keyboard input (only 'U' or PIN digits inside keypad allowed).
         return;
@@ -910,6 +903,18 @@ export default function App() {
     setViewModeRaw(next);
   }, []);
   const viewModeRef = useRef(viewMode);
+  // Screens that are in their own window. Each window shows the one real screen, not a copy.
+  const [popups, setPopups] = useState<Partial<Record<DockablePanelId, PanelPopupHandle>>>({});
+  const popupsRef = useRef(popups);
+  const updatePopups = useCallback((panelId: DockablePanelId, popup: PanelPopupHandle | null) => {
+    const next = { ...popupsRef.current };
+    if (popup) next[panelId] = popup;
+    else delete next[panelId];
+    popupsRef.current = next;
+    setPopups(next);
+  }, []);
+  const undockedPanels = useMemo(() => Object.keys(popups) as DockablePanelId[], [popups]);
+  const playerPopup = popups.player ?? null;
   useEffect(() => {
     viewModeRef.current = viewMode;
   }, [viewMode]);
@@ -977,6 +982,12 @@ export default function App() {
 
   const handleTopNavMapClick = useCallback(async () => {
     if (viewMode === "map") {
+      if (isMobileView) setIsMobileMenuOpen(false);
+      return;
+    }
+    if (popupsRef.current.map) {
+      // This tab is the map player or the remote then; leave the map window where it is.
+      setViewMode("map");
       if (isMobileView) setIsMobileMenuOpen(false);
       return;
     }
@@ -10573,32 +10584,10 @@ export default function App() {
   const [msPrefs, setMsPrefs] = useState<MultiScreenPreferences>(() => loadMultiScreenPrefs());
   const [msLayouts, setMsLayouts] = useState<WindowLayoutPreset[]>(() => loadSavedLayouts());
   const [msMonitors, setMsMonitors] = useState<MonitorInfo[]>([]);
-  const [undockedPanels, setUndockedPanels] = useState<DockablePanelId[]>([]);
   const [panelGeometries, setPanelGeometries] = useState<Record<string, PanelWindowGeometry>>({});
   const [isLayoutManagerOpen, setIsLayoutManagerOpen] = useState(false);
   const [isScreensMenuOpen, setIsScreensMenuOpen] = useState(false);
-  const screensMenuRef = useRef<HTMLDivElement | null>(null);
-  const [floatingZCounter, setFloatingZCounter] = useState(70);
-  const [floatingZMap, setFloatingZMap] = useState<Record<string, number>>({});
-  const [externalCloseMapPlayerSeq, setExternalCloseMapPlayerSeq] = useState(0);
-  const [msMapSyncState, setMsMapSyncState] = useState<{
-    pins: SyncedMapPinSummary[];
-    mapPlayerTitle: string | null;
-    mapPlayerItems: SyncedMediaSummary[];
-    mapPlayerActiveIndex: number;
-  }>({
-    pins: [],
-    mapPlayerTitle: null,
-    mapPlayerItems: [],
-    mapPlayerActiveIndex: 0,
-  });
-
-  // The undocked player is not a second player: it is this window's player, shown in a second window.
-  const [playerPopup, setPlayerPopup] = useState<PlayerPopupHandle | null>(null);
-  const playerPopupRef = useRef<PlayerPopupHandle | null>(null);
-
-  const msChannelRef = useRef<BroadcastChannel | null>(null);
-  const msSnapshotRef = useRef<MultiScreenSyncSnapshot | null>(null);
+  const screensButtonRef = useRef<HTMLButtonElement | null>(null);
   const msRestoredStartupRef = useRef(false);
 
   const handleRefreshMonitors = useCallback(async () => {
@@ -10611,232 +10600,58 @@ export default function App() {
     void handleRefreshMonitors();
   }, [handleRefreshMonitors]);
 
-  useEffect(() => {
-    if (!isScreensMenuOpen) return;
-    const onDocDown = (e: MouseEvent) => {
-      if (screensMenuRef.current && !screensMenuRef.current.contains(e.target as Node)) {
-        setIsScreensMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onDocDown);
-    return () => document.removeEventListener("mousedown", onDocDown);
-  }, [isScreensMenuOpen]);
-
   const handleUpdateMsPrefs = useCallback((next: MultiScreenPreferences) => {
     setMsPrefs(next);
     saveMultiScreenPrefs(next);
   }, []);
 
-  const handleSyncMapStateForMultiScreen = useCallback(
-    (snap: {
-      pins: SyncedMapPinSummary[];
-      mapPlayerTitle: string | null;
-      mapPlayerItems: SyncedMediaSummary[];
-      mapPlayerActiveIndex: number;
-    }) => {
-      setMsMapSyncState(snap);
-    },
-    [],
-  );
-
-  const buildMultiScreenSnapshot = useCallback((): MultiScreenSyncSnapshot => {
-    const activeVids = activeAlbum ? allAlbumVideos : videos;
-    const sampleSource = activeVids.length > 0 ? activeVids : currentViewVideos;
-    const itemsSample: SyncedMediaSummary[] = sampleSource.slice(0, 300).map((v) => ({
-      id: v.id,
-      name: v.name,
-      absolutePath: v.absolutePath || (v.file as any)?.absolutePath,
-      relativePath: v.relativePath || v.file?.webkitRelativePath,
-      startTime: v.startTime,
-      duration: v.duration || 0,
-      size: v.size || 0,
-      isPhoto: isPhoto(v.file || v.name),
-      gps: null,
-      locationName: null,
-      cameraModel: (v as any).cameraModel,
-      width: (v as any).width,
-      height: (v as any).height,
-      fps: (v as any).fps,
-    }));
-
-    const cur = activePlayingVideo;
-    const currentVideoSummary: SyncedMediaSummary | null = cur
-      ? {
-          id: cur.id,
-          name: cur.name,
-          absolutePath: cur.absolutePath || (cur.file as any)?.absolutePath,
-          relativePath: cur.relativePath || cur.file?.webkitRelativePath,
-          startTime: cur.startTime,
-          duration: cur.duration || 0,
-          size: cur.size || 0,
-          isPhoto: isPhoto(cur.file || cur.name),
-          gps: null,
-          locationName: null,
-        }
-      : null;
-
-    const syncedAlbums = albums.map((a) => {
-      const stats = a.stats;
-      const earliestYear = stats?.earliestTimestamp
-        ? new Date(stats.earliestTimestamp).getFullYear()
-        : null;
-      const latestYear = stats?.latestTimestamp
-        ? new Date(stats.latestTimestamp).getFullYear()
-        : null;
-      return {
-        id: a.id,
-        name: a.name,
-        itemCount: stats?.totalFiles ?? 0,
-        totalDurationSec: stats?.totalDurationSec ?? 0,
-        totalBytes: stats?.totalBytes ?? 0,
-        isMapCollection: a.isMapCollection,
-        isYouTube: isYouTubeAlbum(a),
-        folderCount: a.directories?.length ?? 0,
-        earliestYear,
-        latestYear,
-      };
-    });
-
-    const syncedFlags = getSavedFlags().slice(0, 300).map((f) => ({
-      id: f.id,
-      label: f.title,
-      category: f.category,
-      color: f.color,
-      videoId: f.mediaFiles?.[0]?.id,
-      videoName: f.mediaFiles?.[0]?.name,
-      timestamp: f.startMs,
-      endTimestamp: f.endMs,
-      albumId: f.albumId || undefined,
-    }));
-
-    let syncedSessions: SyncedSessionSummary[] = [];
-    try {
-      const rawFavs = safeLocalStorage.getItem("stitch_dvr_favorite_sessions");
-      if (rawFavs) {
-        const parsed = JSON.parse(rawFavs);
-        if (Array.isArray(parsed)) {
-          syncedSessions = parsed.slice(0, 200).map((s: any) => ({
-            id: String(s.id || s.sessionKey || Math.random()),
-            label: String(s.title || "Saved Session"),
-            startTime: Number(s.startMs || 0),
-            endTime: Number(s.endMs || 0),
-            itemCount: Number(s.clipCount || 0),
-            category: s.category ? String(s.category) : undefined,
-            isFavorite: true,
-          }));
-        }
-      }
-    } catch {}
-
-    const syncedBookmarks = getBookmarks().slice(0, 200).map((b) => ({
-      id: b.id,
-      name: b.label || b.name,
-      path: b.path,
-      kind: b.type === "file" ? b.mediaKind || "file" : b.type,
-      albumId: b.albumId || undefined,
-    }));
-
-    const audio = getPlayerAudioState();
-    return {
-      ts: Date.now(),
-      mainViewMode: viewMode,
-      activeAlbumId: activeAlbum?.id ?? null,
-      activeAlbumName: activeAlbum?.name ?? null,
-      totalActiveItems: activeVids.length,
-      currentVideo: currentVideoSummary,
-      isPlaying: Boolean(ThumbnailPrioritization.isPlaying),
-      volume: globalVolume,
-      muted: Boolean(audio.muted || globalVolume <= 0.001),
-      undockedPanels,
-      albums: syncedAlbums,
-      itemsSample,
-      mapPins: msMapSyncState.pins,
-      mapPlayerTitle: msMapSyncState.mapPlayerTitle,
-      mapPlayerItems: msMapSyncState.mapPlayerItems,
-      mapPlayerActiveIndex: msMapSyncState.mapPlayerActiveIndex,
-      flags: syncedFlags,
-      sessions: syncedSessions,
-      bookmarks: syncedBookmarks,
-      isTauri: isTauriDesktop(),
-    };
-  }, [
-    activeAlbum,
-    allAlbumVideos,
-    videos,
-    currentViewVideos,
-    activePlayingVideo,
-    albums,
-    viewMode,
-    globalVolume,
-    undockedPanels,
-    msMapSyncState,
-  ]);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      const snap = buildMultiScreenSnapshot();
-      msSnapshotRef.current = snap;
-      if (msChannelRef.current) {
-        postMultiScreenMessage(msChannelRef.current, { kind: "SYNC_STATE", payload: snap });
-      }
-    }, 120);
-    return () => window.clearTimeout(timer);
-  }, [buildMultiScreenSnapshot]);
-
-  const bringFloatingToFront = useCallback((panelId: DockablePanelId) => {
-    setFloatingZCounter((prev) => {
-      const next = prev + 1;
-      setFloatingZMap((m) => ({ ...m, [panelId]: next }));
-      return next;
-    });
-  }, []);
-
-  // Opens the player window synchronously, because browsers only allow that during the click.
-  const undockPlayer = useCallback(
-    async (opts?: UndockPanelOptions) => {
+  // Opens the window synchronously, because browsers only allow that during the click.
+  const handleUndockPanel = useCallback(
+    async (panelId: DockablePanelId, opts?: UndockPanelOptions): Promise<boolean> => {
       setIsScreensMenuOpen(false);
-      if (!opts?.skipMainSwitch) setViewMode("player");
-      const meta = DOCKABLE_PANEL_MAP.player;
-      let popup = playerPopupRef.current;
+      const meta = DOCKABLE_PANEL_MAP[panelId];
+      let popup = popupsRef.current[panelId] ?? null;
       const isNew = !popup;
+      const othersOpen = Object.keys(popupsRef.current).length;
       if (!popup) {
-        popup = openPlayerPopup({
-          width: meta.defaultWidth,
-          height: meta.defaultHeight,
-          onClosed: () => {
-            playerPopupRef.current = null;
-            setPlayerPopup(null);
-            setUndockedPanels((prev) => prev.filter((id) => id !== "player"));
-          },
+        popup = openPanelPopup({
+          panelId,
+          title: `StitchDVR ${meta.shortLabel}`,
+          width: opts?.width ?? meta.defaultWidth,
+          height: opts?.height ?? meta.defaultHeight,
+          onClosed: () => updatePopups(panelId, null),
         });
         if (!popup) {
-          showAppToast("Could not open the player window.", "error");
-          return;
+          showAppToast(`Could not open the ${meta.shortLabel} window.`, "error");
+          return false;
         }
-        playerPopupRef.current = popup;
-        setPlayerPopup(popup);
-        setUndockedPanels((prev) => (prev.includes("player") ? prev : [...prev, "player"]));
+        updatePopups(panelId, popup);
+      }
+      if (!opts?.skipMainSwitch) {
+        if (panelId === "player") setViewMode("player");
+        // The Map tab stays: it becomes the map player, or the remote when both are undocked.
+        else if (panelId !== "map" && viewModeRef.current === panelId) setViewMode("player");
       }
 
       if (!isTauriDesktop()) {
         popup.win.focus();
-        return;
+        return true;
       }
 
       // The shell creates the window a moment after window.open() returns.
       const deadline = Date.now() + 8000;
-      while (!(await nativeGetDetachedPanelWindows()).some((g) => g.panelId === "player")) {
-        if (playerPopupRef.current !== popup) return;
+      while (!(await nativeGetDetachedPanelWindows()).some((g) => g.panelId === panelId)) {
+        if (popupsRef.current[panelId] !== popup) return false;
         if (Date.now() > deadline) {
           popup.close();
-          showAppToast("Could not open the player window.", "error");
-          return;
+          showAppToast(`Could not open the ${meta.shortLabel} window.`, "error");
+          return false;
         }
         await new Promise((resolve) => window.setTimeout(resolve, 60));
       }
 
       if (opts?.x !== undefined && opts?.y !== undefined) {
-        await nativeSetDetachedPanelGeometry("player", {
+        await nativeSetDetachedPanelGeometry(panelId, {
           x: opts.x,
           y: opts.y,
           width: opts.width,
@@ -10848,122 +10663,58 @@ export default function App() {
         if (monitors.length > 0) setMsMonitors(monitors);
         const mainIndex = (await nativeGetMainWindowGeometry())?.monitorIndex ?? 0;
         const otherIndex = monitors.findIndex((_, i) => i !== mainIndex);
-        const target =
-          opts?.monitorIndex ??
-          (msPrefs.cascadeOnSecondaryMonitor && otherIndex >= 0 ? otherIndex : mainIndex);
-        await nativeMovePanelToMonitor("player", target, opts?.preset ?? "center");
+        const wanted = msPrefs.openOnDisplay;
+        const preferred =
+          wanted === "other"
+            ? otherIndex
+            : wanted === "main"
+              ? mainIndex
+              : wanted < monitors.length
+                ? wanted
+                : -1; // that display is not connected now
+        const target = opts?.monitorIndex ?? (preferred >= 0 ? preferred : mainIndex);
+        const preset = opts?.preset ?? (opts?.maximized ? "fill" : "center");
+        const geo = await nativeMovePanelToMonitor(panelId, target, preset);
+        if (geo && preset === "center" && othersOpen > 0) {
+          // Do not hide the windows that are already open there.
+          const shift = 36 * (othersOpen % 6);
+          await nativeSetDetachedPanelGeometry(panelId, { x: geo.x + shift, y: geo.y + shift });
+        }
       }
       if (isNew) {
-        await nativeSetDetachedPanelGeometry("player", {
+        await nativeSetDetachedPanelGeometry(panelId, {
           alwaysOnTop: opts?.alwaysOnTop ?? msPrefs.defaultAlwaysOnTop,
         });
       }
-      await nativeFocusDetachedPanel("player");
-      const geo = (await nativeGetDetachedPanelWindows()).find((g) => g.panelId === "player");
-      if (geo) setPanelGeometries((prev) => ({ ...prev, player: geo }));
+      await nativeFocusDetachedPanel(panelId);
+      const geo = (await nativeGetDetachedPanelWindows()).find((g) => g.panelId === panelId);
+      if (geo) setPanelGeometries((prev) => ({ ...prev, [panelId]: geo }));
+      return true;
     },
-    [msPrefs.cascadeOnSecondaryMonitor, msPrefs.defaultAlwaysOnTop],
+    [msPrefs.openOnDisplay, msPrefs.defaultAlwaysOnTop, updatePopups],
   );
 
-  const handleUndockPanel = useCallback(
-    async (panelId: DockablePanelId, opts?: UndockPanelOptions) => {
-      if (panelId === "player") {
-        await undockPlayer(opts);
-        return;
-      }
-      const monitorsList = msMonitors.length > 0 ? msMonitors : await listAvailableMonitors();
-      if (monitorsList.length > 0 && msMonitors.length === 0) {
-        setMsMonitors(monitorsList);
-      }
-
-      const defaultTargetMonitor =
-        opts?.monitorIndex !== undefined
-          ? opts.monitorIndex
-          : msPrefs.cascadeOnSecondaryMonitor && monitorsList.length > 1
-            ? 1
-            : 0;
-
-      const meta = DOCKABLE_PANEL_MAP[panelId];
-      const existingIdx = undockedPanels.indexOf(panelId);
-
-      if (isTauriDesktop()) {
-        const openedGeo = await nativeOpenDetachedPanel(panelId, {
-          x: opts?.x,
-          y: opts?.y,
-          width: opts?.width ?? meta.defaultWidth,
-          height: opts?.height ?? meta.defaultHeight,
-          maximized: opts?.maximized ?? false,
-          alwaysOnTop: opts?.alwaysOnTop ?? msPrefs.defaultAlwaysOnTop,
-          monitorIndex: defaultTargetMonitor,
-        });
-        if (openedGeo) {
-          setPanelGeometries((prev) => ({ ...prev, [panelId]: openedGeo }));
+  // Follow windows as they are dragged around, so that the saved arrangement is the real one.
+  useEffect(() => {
+    if (undockedPanels.length === 0 || !isTauriDesktop()) return;
+    const timer = window.setInterval(async () => {
+      const list = await nativeGetDetachedPanelWindows();
+      setPanelGeometries((prev) => {
+        const next = { ...prev };
+        let changed = false;
+        for (const geo of list) {
+          if (JSON.stringify(prev[geo.panelId]) === JSON.stringify(geo)) continue;
+          next[geo.panelId] = geo;
+          changed = true;
         }
-        if (opts?.preset && defaultTargetMonitor !== null) {
-          const snapped = await nativeMovePanelToMonitor(panelId, defaultTargetMonitor, opts.preset);
-          if (snapped) {
-            setPanelGeometries((prev) => ({ ...prev, [panelId]: snapped }));
-          }
-        }
-      } else {
-        const cascadeOffset = (existingIdx >= 0 ? existingIdx : undockedPanels.length) * 28;
-        const maxW = Math.max(480, (typeof window !== "undefined" ? window.innerWidth : 1280) - 80);
-        const maxH = Math.max(360, (typeof window !== "undefined" ? window.innerHeight : 760) - 100);
-        const width = Math.min(opts?.width ?? meta.defaultWidth, maxW);
-        const height = Math.min(opts?.height ?? meta.defaultHeight, maxH);
-        const x = opts?.x ?? Math.max(20, Math.min(200, 48 + cascadeOffset));
-        const y = opts?.y ?? Math.max(20, Math.min(180, 64 + cascadeOffset));
-        setPanelGeometries((prev) => ({
-          ...prev,
-          [panelId]: {
-            panelId,
-            x,
-            y,
-            width,
-            height,
-            maximized: Boolean(opts?.maximized),
-            alwaysOnTop: opts?.alwaysOnTop ?? msPrefs.defaultAlwaysOnTop,
-            visible: true,
-            monitorIndex: defaultTargetMonitor,
-          },
-        }));
-        bringFloatingToFront(panelId);
-      }
-
-      setUndockedPanels((prev) => (prev.includes(panelId) ? prev : [...prev, panelId]));
-
-      // Close matching right-side drawer when popping out a menu drawer
-      if (panelId === "sessions") setIsSessionsOpen(false);
-      if (panelId === "flags") setIsFlagsOpen(false);
-      if (panelId === "bookmarks") setIsBookmarksOpen(false);
-
-      // Keep main window showing a useful companion view (e.g. undocking Map leaves Player visible)
-      if (!opts?.skipMainSwitch) {
-        if (panelId === "map" && viewModeRef.current === "map") {
-          setViewMode(undockedPanels.includes("player") ? "albums" : "player");
-        } else if (panelId === "list" && viewModeRef.current === "list") {
-          setViewMode("player");
-        } else if (panelId === "albums" && viewModeRef.current === "albums") {
-          setViewMode("player");
-        } else if (panelId === "thumbnails" && viewModeRef.current === "thumbnails") {
-          setViewMode("player");
-        } else if (panelId === "remix" && viewModeRef.current === "remix") {
-          setViewMode("player");
-        } else if (panelId === "settings" && viewModeRef.current === "settings") {
-          setViewMode("player");
-        }
-      }
-
-      setIsScreensMenuOpen(false);
-      showAppToast(`Undocked ${meta.label}`, "info");
-    },
-    [msMonitors, msPrefs.cascadeOnSecondaryMonitor, msPrefs.defaultAlwaysOnTop, undockedPanels, bringFloatingToFront, undockPlayer],
-  );
+        return changed ? next : prev;
+      });
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [undockedPanels]);
 
   const handleRedockPanel = useCallback(async (panelId: DockablePanelId, focusInMain = false) => {
-    if (panelId === "player") playerPopupRef.current?.close();
-    else await nativeCloseDetachedPanel(panelId);
-    setUndockedPanels((prev) => prev.filter((id) => id !== panelId));
+    popupsRef.current[panelId]?.close();
     if (focusInMain) {
       if (panelId === "sessions") {
         setIsSessionsOpen(true);
@@ -10988,20 +10739,25 @@ export default function App() {
   }, []);
 
   const handleFocusPanel = useCallback(
-    async (panelId: DockablePanelId) => {
-      if (panelId === "player") {
-        await undockPlayer({ skipMainSwitch: true });
-      } else if (isTauriDesktop()) {
-        const focused = await nativeFocusDetachedPanel(panelId);
-        if (!focused) {
-          await handleUndockPanel(panelId);
-        }
-      } else {
-        bringFloatingToFront(panelId);
-      }
-    },
-    [bringFloatingToFront, handleUndockPanel, undockPlayer],
+    (panelId: DockablePanelId) => handleUndockPanel(panelId, { skipMainSwitch: true }),
+    [handleUndockPanel],
   );
+
+  // The side drawers have no tab of their own: while undocked, their button shows the window.
+  useEffect(() => {
+    if (isSessionsOpen && popups.sessions) {
+      setIsSessionsOpen(false);
+      void handleFocusPanel("sessions");
+    }
+    if (isFlagsOpen && popups.flags) {
+      setIsFlagsOpen(false);
+      void handleFocusPanel("flags");
+    }
+    if (isBookmarksOpen && popups.bookmarks) {
+      setIsBookmarksOpen(false);
+      void handleFocusPanel("bookmarks");
+    }
+  }, [isSessionsOpen, isFlagsOpen, isBookmarksOpen, popups, handleFocusPanel]);
 
   const handleMovePanelToMonitor = useCallback(
     async (panelId: DockablePanelId, monitorIndex: number, preset: MonitorSnapPreset) => {
@@ -11029,10 +10785,9 @@ export default function App() {
             maximized: preset === "fill",
           },
         }));
-        bringFloatingToFront(panelId);
       }
     },
-    [undockedPanels, handleUndockPanel, bringFloatingToFront],
+    [undockedPanels, handleUndockPanel],
   );
 
   const handleTogglePanelAlwaysOnTop = useCallback(
@@ -11067,10 +10822,15 @@ export default function App() {
       const id = allIds[i];
       if (!undockedPanels.includes(id)) {
         const targetMon = monitorsList.length > 1 ? i % monitorsList.length : 0;
-        await handleUndockPanel(id, {
+        const opened = await handleUndockPanel(id, {
           monitorIndex: targetMon,
           skipMainSwitch: true,
         });
+        if (!opened) {
+          // The system only lets a click open windows for a few seconds.
+          showAppToast("Not every window opened. Click Undock All again for the rest.", "info");
+          return;
+        }
       }
     }
     showAppToast(`Undocked all ${allIds.length} panels`, "success");
@@ -11078,9 +10838,8 @@ export default function App() {
 
   const handleRedockAllPanels = useCallback(async () => {
     setIsScreensMenuOpen(false);
-    playerPopupRef.current?.close();
+    (Object.values(popupsRef.current) as PanelPopupHandle[]).forEach((popup) => popup.close());
     await nativeRedockAllPanels();
-    setUndockedPanels([]);
     showAppToast("Redocked all panels into Main Window", "info");
   }, []);
 
@@ -11130,7 +10889,7 @@ export default function App() {
       panels: WindowLayoutPreset["panels"],
       mainWindow?: WindowLayoutPreset["mainWindow"],
     ) => {
-      playerPopupRef.current?.close();
+      (Object.values(popupsRef.current) as PanelPopupHandle[]).forEach((popup) => popup.close());
       await nativeRedockAllPanels();
       // Window names can be reused only once the old windows are gone.
       for (let i = 0; i < 40 && (await nativeGetDetachedPanelWindows()).length > 0; i++) {
@@ -11139,7 +10898,6 @@ export default function App() {
       const targetIds = (Object.entries(panels) as Array<[DockablePanelId, any]>)
         .filter(([, cfg]) => cfg && cfg.undocked)
         .map(([id]) => id);
-      setUndockedPanels([]);
       if (mainWindow && isTauriDesktop()) {
         await nativeSetMainWindowGeometry(mainWindow);
       }
@@ -11216,9 +10974,17 @@ export default function App() {
     [handleApplyLayoutObject],
   );
 
+  // Presets count displays from the one the main window is on.
   const handleApplyTemplate = useCallback(
-    (name: string, mainViewMode: string, panels: WindowLayoutPreset["panels"]) => {
-      void handleApplyLayoutObject(name, mainViewMode, panels);
+    async (name: string, mainViewMode: string, panels: WindowLayoutPreset["panels"]) => {
+      const mainIndex = (await nativeGetMainWindowGeometry())?.monitorIndex ?? 0;
+      const placed = Object.fromEntries(
+        Object.entries(panels).map(([id, cfg]) => {
+          const n = cfg?.monitorIndex ?? 0;
+          return [id, { ...cfg, monitorIndex: n === 0 ? mainIndex : n <= mainIndex ? n - 1 : n }];
+        }),
+      ) as WindowLayoutPreset["panels"];
+      void handleApplyLayoutObject(name, mainViewMode, placed);
     },
     [handleApplyLayoutObject],
   );
@@ -11244,7 +11010,8 @@ export default function App() {
         mainViewMode: viewMode,
         panels,
       });
-    }, 350);
+      // Quitting closes the windows one by one; do not record that as the arrangement.
+    }, undockedPanels.length === 0 ? 3000 : 350);
     return () => window.clearTimeout(timer);
   }, [undockedPanels, panelGeometries, viewMode]);
 
@@ -11270,143 +11037,82 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [msPrefs.autoRestoreDefaultLayout, msPrefs.autoRestoreLastLayout, msLayouts, handleApplyLayoutObject]);
 
-  const handleMultiScreenAction = useCallback(
-    (action: MultiScreenAction) => {
-      switch (action.type) {
-        case "SELECT_ALBUM": {
-          void handleOpenAlbumById(action.albumId);
-          break;
-        }
-        case "PLAY_VIDEO":
-        case "PLAY_MAP_ITEM": {
-          const pool = allAlbumVideos.length > 0 ? allAlbumVideos : videosRef.current;
-          const found = pool.find((v) => v.id === action.videoId);
-          if (found) {
-            jumpToVideoImmediately(found);
+  // Shared by the pinned panel, the floating drawer and the undocked windows.
+  const renderSessionManager = (onClose: () => void, favoritesOnly = false) => (
+      <SessionManager
+        videos={unfilteredActiveVideos.length > 0 ? unfilteredActiveVideos : videos}
+        onSelectRange={(start, end, targetView = "player") => {
+          const newTimeRange = { start, end };
+          setTimeRange(newTimeRange);
+          timeRangeRef.current = newTimeRange;
+          if (targetView === "list") {
+            const allVids = unfilteredActiveVideos.length > 0 ? unfilteredActiveVideos : videosRef.current;
+            const targetVideo = allVids.find((v) => v.startTime >= start && v.startTime <= end) || allVids[0];
+            if (targetVideo) {
+              const fullPath = (
+                targetVideo.file?.webkitRelativePath ||
+                targetVideo.relativePath ||
+                (targetVideo.file as any)?.relativePath ||
+                targetVideo.absolutePath ||
+                ""
+              ).replace(/\\/g, "/");
+              const parentDir = fullPath.split("/").slice(0, -1).join("/");
+              setFolderFilterContext(parentDir);
+              setLastViewedVideoId(targetVideo.id);
+              setActivePlayingVideo(targetVideo);
+              setGlobalFocusTime(targetVideo.startTime);
+            }
           }
-          break;
-        }
-        case "OPEN_IN_MAP": {
-          handleOpenLocationOnMap(
-            action.videoId || null,
-            action.lat !== undefined && action.lng !== undefined
-              ? { lat: action.lat, lng: action.lng }
-              : null,
-            10.5,
-          );
-          break;
-        }
-        case "SWITCH_MAIN_VIEW": {
-          setViewMode(action.viewMode as AppViewMode);
-          break;
-        }
-        case "FOCUS_MAIN": {
-          if (typeof window !== "undefined") window.focus();
-          break;
-        }
-        case "REDOCK_PANEL": {
-          void handleRedockPanel(action.panelId, action.focusInMain);
-          break;
-        }
-        case "UNDOCK_PANEL": {
-          void handleUndockPanel(action.panelId, { monitorIndex: action.monitorIndex });
-          break;
-        }
-        case "REDOCK_ALL": {
-          void handleRedockAllPanels();
-          break;
-        }
-        case "UNDOCK_ALL": {
-          void handleUndockAllPanels();
-          break;
-        }
-        case "APPLY_LAYOUT": {
-          const found = msLayouts.find((l) => l.id === action.layoutId);
-          if (found) handleApplyLayout(found);
-          break;
-        }
-        case "OPEN_LAYOUT_MANAGER": {
-          setIsLayoutManagerOpen(true);
-          break;
-        }
-        case "CLOSE_MAP_PLAYER": {
-          setExternalCloseMapPlayerSeq((n) => n + 1);
-          break;
-        }
-        case "SET_VOLUME": {
-          handleGlobalVolumeChange(action.muted ? 0 : action.volume);
-          break;
-        }
-        case "JUMP_TO_FLAG": {
-          const flag = getSavedFlags().find((f) => f.id === action.flagId);
-          if (flag) {
-            handlePlaySingleFlag(flag);
-          }
-          break;
-        }
-        case "JUMP_TO_SESSION": {
-          const newRange = { start: action.startTime, end: action.endTime };
-          setTimeRange(newRange);
-          timeRangeRef.current = newRange;
-          setViewMode("player");
-          break;
-        }
-        case "OPEN_BOOKMARK": {
-          const bm = getBookmarks().find((b) => b.id === action.bookmarkId);
-          if (bm) {
-            if (bm.type === "file") handlePlayFileBookmark(bm);
-            else handleOpenDriveOrFolderBookmark(bm);
-          }
-          break;
-        }
-        case "PANEL_CLOSED": {
-          setUndockedPanels((prev) => prev.filter((id) => id !== action.panelId));
-          break;
-        }
-        default:
-          break;
-      }
-    },
-    [
-      handleOpenAlbumById,
-      allAlbumVideos,
-      jumpToVideoImmediately,
-      handleOpenLocationOnMap,
-      handleRedockPanel,
-      handleUndockPanel,
-      handleRedockAllPanels,
-      handleUndockAllPanels,
-      msLayouts,
-      handleApplyLayout,
-      handleGlobalVolumeChange,
-      handlePlaySingleFlag,
-      handlePlayFileBookmark,
-      handleOpenDriveOrFolderBookmark,
-    ],
+          setViewMode(targetView);
+          refinerRef.current.isCancelled = true;
+          startBackgroundRefiner(videosRef.current);
+          if (!isRightPanelPinned) setIsSessionsOpen(false);
+        }}
+        onClose={onClose}
+        timeFormat={getGlobalTimeFormat()}
+        isPinned={isRightPanelPinned}
+        initialFavoritesOnly={favoritesOnly}
+        onTogglePin={handleToggleRightPanelPinned}
+      />
   );
-
-  const handleMultiScreenActionRef = useRef(handleMultiScreenAction);
-  handleMultiScreenActionRef.current = handleMultiScreenAction;
-
-  useEffect(() => {
-    const ch = createMultiScreenChannel();
-    msChannelRef.current = ch;
-    if (!ch) return;
-    ch.onmessage = (ev: MessageEvent<MultiScreenMessage>) => {
-      const msg = ev.data;
-      if (!msg) return;
-      if (msg.kind === "REQUEST_SYNC") {
-        const snap = msSnapshotRef.current;
-        if (snap) postMultiScreenMessage(ch, { kind: "SYNC_STATE", payload: snap });
-      } else if (msg.kind === "ACTION") {
-        handleMultiScreenActionRef.current(msg.action);
-      }
-    };
-    return () => {
-      ch.close();
-      msChannelRef.current = null;
-    };
-  }, []);
+  const renderFlagManager = (onClose: () => void) => (
+      <FlagManager
+        isOpen
+        onClose={onClose}
+        videos={unfilteredActiveVideos.length > 0 ? unfilteredActiveVideos : videos}
+        activeAlbum={activeAlbum}
+        allAlbums={albums}
+        albumVideosCache={albumVideosCacheRef.current}
+        onPlaySingleFlag={handlePlaySingleFlag}
+        onPlayStitchedFlags={handlePlayStitchedFlags}
+        onOpenAlbum={handleOpenAlbumById}
+        onOpenFlagInAlbum={handleOpenFlagInAlbum}
+        onCancelFlagPlayback={handleCancelFlagPlayback}
+        isFlagPlaybackActive={Boolean(activeFlagPlayback)}
+        isPlayerLoopEnabled={forceContinuousPlay}
+        onTogglePlayerLoop={(nextLoop) => setForceContinuousPlay(nextLoop)}
+        onScrubFlag={handleScrubFlag}
+        timeFormat={getGlobalTimeFormat()}
+        isPinned={isRightPanelPinned}
+        onTogglePin={handleToggleRightPanelPinned}
+        activePlayingFlagId={realtimeFlagState?.activeFlagId || activeFlagPlayback?.activeFlag.id || null}
+        flagPlaybackProgress={realtimeFlagState?.flagProgress ?? activeFlagProgress}
+        flagPlaybackElapsedSec={realtimeFlagState?.flagElapsedSec ?? activeFlagElapsedSec}
+      />
+  );
+  const renderBookmarkManager = (onClose: () => void) => (
+      <BookmarkManager
+        isOpen
+        onClose={onClose}
+        videos={unfilteredActiveVideos.length > 0 ? unfilteredActiveVideos : videos}
+        allAlbums={albums}
+        authorizedDrives={effectiveAuthorizedDrives}
+        isPinned={isRightPanelPinned}
+        onTogglePin={handleToggleRightPanelPinned}
+        onOpenDriveOrFolderBookmark={handleOpenDriveOrFolderBookmark}
+        onPlayFileBookmark={handlePlayFileBookmark}
+      />
+  );
 
   return (
     <ContextMenuProvider albums={albums} handlers={contextMenuHandlers}>
@@ -11838,10 +11544,14 @@ export default function App() {
             </button>
 
             {/* Multi-Screen / Undock & Layout Manager Dropdown */}
-            <div ref={screensMenuRef} className="relative shrink-0">
+            <div className="shrink-0">
               <button
+                ref={screensButtonRef}
                 type="button"
-                onClick={() => setIsScreensMenuOpen((prev) => !prev)}
+                onClick={() => {
+                  if (!isScreensMenuOpen) void handleRefreshMonitors();
+                  setIsScreensMenuOpen((prev) => !prev);
+                }}
                 data-font-group="top_nav"
                 className={`flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-mono transition-all cursor-pointer border select-none shrink-0 font-group-hover-highlight ${
                   undockedPanels.length > 0 || isScreensMenuOpen
@@ -11860,118 +11570,26 @@ export default function App() {
                 <ChevronDown className="w-3 h-3 text-zinc-400 shrink-0" />
               </button>
 
-              {isScreensMenuOpen && (
-                <div className="absolute right-0 top-full mt-1.5 w-72 rounded-xl bg-zinc-950 border border-zinc-800 shadow-2xl z-[120] p-2 space-y-1.5">
-                  <div className="flex items-center justify-between px-2 py-1">
-                    <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-zinc-400">
-                      Multi-Screen Windows
-                    </span>
-                    <span className="text-[10px] font-mono text-zinc-500">
-                      {msMonitors.length} display{msMonitors.length === 1 ? "" : "s"}
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const target: DockablePanelId =
-                        viewMode === "player" ||
-                        viewMode === "map" ||
-                        viewMode === "list" ||
-                        viewMode === "albums" ||
-                        viewMode === "thumbnails" ||
-                        viewMode === "remix" ||
-                        viewMode === "settings"
-                          ? viewMode
-                          : "player";
-                      void handleUndockPanel(target);
-                    }}
-                    className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600/30 border border-sky-500/40 text-sky-200 text-xs font-medium cursor-pointer transition-colors"
-                  >
-                    <span className="flex items-center gap-1.5">
-                      <ExternalLink className="w-3.5 h-3.5 text-sky-400" />
-                      Undock Active View ({viewMode})
-                    </span>
-                  </button>
-
-                  <div className="border-t border-zinc-800/80 pt-1.5 max-h-64 overflow-y-auto space-y-0.5">
-                    {DOCKABLE_PANELS.map((meta) => {
-                      const isOpen = undockedPanels.includes(meta.id);
-                      return (
-                        <div
-                          key={meta.id}
-                          className="flex items-center justify-between gap-1 px-2 py-1 rounded-md hover:bg-zinc-900"
-                        >
-                          <button
-                            type="button"
-                            onClick={() =>
-                              isOpen ? void handleFocusPanel(meta.id) : void handleUndockPanel(meta.id)
-                            }
-                            className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
-                          >
-                            <span
-                              className="w-2 h-2 rounded-full shrink-0"
-                              style={{ backgroundColor: meta.accentHex }}
-                            />
-                            <span className="text-[11px] text-zinc-200 truncate">{meta.label}</span>
-                          </button>
-                          {isOpen ? (
-                            <button
-                              type="button"
-                              onClick={() => void handleRedockPanel(meta.id)}
-                              className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[10px] font-mono text-zinc-300 cursor-pointer shrink-0"
-                              title={`Redock ${meta.label}`}
-                            >
-                              Redock
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => void handleUndockPanel(meta.id)}
-                              className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-sky-600/30 text-[10px] font-mono text-sky-300 cursor-pointer shrink-0"
-                              title={`Undock ${meta.label}`}
-                            >
-                              Undock
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <div className="border-t border-zinc-800/80 pt-1.5 grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => void handleUndockAllPanels()}
-                      className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] font-medium cursor-pointer"
-                    >
-                      <ExternalLink className="w-3 h-3 text-emerald-400" />
-                      Undock All
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleRedockAllPanels()}
-                      disabled={undockedPanels.length === 0}
-                      className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-200 text-[11px] font-medium cursor-pointer"
-                    >
-                      <ArrowDownLeft className="w-3 h-3 text-amber-400" />
-                      Redock All
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsScreensMenuOpen(false);
-                      setIsLayoutManagerOpen(true);
-                    }}
-                    className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold cursor-pointer"
-                  >
-                    <Monitor className="w-3.5 h-3.5" />
-                    Layout Manager… ({msLayouts.length})
-                  </button>
-                </div>
-              )}
+              <ScreensMenu
+                isOpen={isScreensMenuOpen}
+                anchorRef={screensButtonRef}
+                onClose={() => setIsScreensMenuOpen(false)}
+                viewMode={viewMode}
+                monitors={msMonitors}
+                undockedPanels={undockedPanels}
+                prefs={msPrefs}
+                onUpdatePrefs={handleUpdateMsPrefs}
+                layoutCount={msLayouts.length}
+                onUndock={(id) => void handleUndockPanel(id)}
+                onRedock={(id) => void handleRedockPanel(id)}
+                onFocus={(id) => void handleFocusPanel(id)}
+                onUndockAll={() => void handleUndockAllPanels()}
+                onRedockAll={() => void handleRedockAllPanels()}
+                onOpenLayoutManager={() => {
+                  setIsScreensMenuOpen(false);
+                  setIsLayoutManagerOpen(true);
+                }}
+              />
             </div>
 
             {/* Source Folders, Rescan & Unload album Controls on Top Row (when activeAlbum and not albums view) */}
@@ -12388,11 +12006,16 @@ export default function App() {
         {/* Video Player Segment and right panel */}
         <div className={`flex-grow overflow-hidden min-h-0 relative flex flex-col gap-4 mb-2 mx-2 ${(isPlayerFullWindow || (isAppFullscreen && viewMode === "player")) ? "z-[65]" : "z-20"}`}>
           <div className={`flex-grow overflow-hidden min-h-0 bg-zinc-900 relative flex flex-col ${(isAppFullscreen || isPlayerFullWindow) && viewMode === "player" ? "rounded-none border-0" : "border border-zinc-800 rounded-2xl"}`}>
-            {viewMode === "albums" && (
-              <div className="flex flex-col flex-1 h-full min-h-0 font-group-ui font-group-hover-highlight">
+            {(viewMode === "albums" || popups.albums) && (
+              <div className={viewMode === "albums" ? "flex flex-col flex-1 h-full min-h-0 font-group-ui font-group-hover-highlight" : "hidden"}>
+                <UndockableView
+                  popup={popups.albums ?? null}
+                  onShow={() => void handleFocusPanel("albums")}
+                  onRedock={() => void handleRedockPanel("albums", true)}
+                >
                 <Profiler id="AlbumManager" onRender={onReactProfileRender}>
                   <AlbumManager
-                    isActive={viewMode === "albums"}
+                    isActive={viewMode === "albums" || Boolean(popups.albums)}
                     activeAlbumId={activeAlbum?.id || null}
                     albums={albums}
                     setAlbums={setAlbums}
@@ -12432,6 +12055,7 @@ export default function App() {
                     }}
                   />
                 </Profiler>
+                </UndockableView>
               </div>
             )}
             {(viewMode === "player" || videos.length > 0 || playerPopup) && (
@@ -12643,8 +12267,13 @@ export default function App() {
                 </Profiler>
               </div>
             )}
-            {viewMode === "remix" && (
-              <div className="flex flex-col flex-1 h-full min-h-0 overflow-hidden font-group-ui font-group-hover-highlight">
+            {(viewMode === "remix" || popups.remix) && (
+              <div className={viewMode === "remix" ? "flex flex-col flex-1 h-full min-h-0 overflow-hidden font-group-ui font-group-hover-highlight" : "hidden"}>
+                <UndockableView
+                  popup={popups.remix ?? null}
+                  onShow={() => void handleFocusPanel("remix")}
+                  onRedock={() => void handleRedockPanel("remix", true)}
+                >
                 <Profiler id="RemixStudioView" onRender={onReactProfileRender}>
                   <RemixStudioView
                     albums={albums}
@@ -12655,10 +12284,18 @@ export default function App() {
                     onBackToPlayer={() => setViewMode("player")}
                   />
                 </Profiler>
+                </UndockableView>
               </div>
             )}
-            {viewMode === "map" && (
-              <div className="flex flex-col flex-1 h-full min-h-0 overflow-hidden font-group-ui font-group-hover-highlight">
+            {(viewMode === "map" || popups.map || popups["map-player"]) && (
+              <div
+                className={`flex flex-col flex-1 h-full min-h-0 overflow-hidden font-group-ui font-group-hover-highlight ${
+                  viewMode === "map"
+                    ? ""
+                    : // Keeps the undocked windows running; display:none would pause them.
+                      "absolute inset-0 -z-10 opacity-0 pointer-events-none"
+                }`}
+              >
                 <Profiler id="WorldMapView" onRender={onReactProfileRender}>
                   <WorldMapView
                     videos={activeAlbum ? allAlbumVideos : videos}
@@ -12684,20 +12321,13 @@ export default function App() {
                     isMapViewActive={viewMode === "map"}
                     authorizedDrives={effectiveAuthorizedDrives}
                     onAuthorizeDrive={handleAuthorizeDrive}
-                    onUndockMap={() =>
-                      undockedPanels.includes("map")
-                        ? void handleFocusPanel("map")
-                        : void handleUndockPanel("map")
-                    }
-                    onUndockMapPlayer={() =>
-                      undockedPanels.includes("map-player")
-                        ? void handleFocusPanel("map-player")
-                        : void handleUndockPanel("map-player")
-                    }
-                    isMapUndocked={undockedPanels.includes("map")}
-                    isMapPlayerUndocked={undockedPanels.includes("map-player")}
-                    externalCloseMapPlayerSeq={externalCloseMapPlayerSeq}
-                    onSyncMultiScreenMapState={handleSyncMapStateForMultiScreen}
+                    onUndockMap={() => void handleUndockPanel("map")}
+                    onUndockMapPlayer={() => void handleUndockPanel("map-player")}
+                    onRedockMap={() => void handleRedockPanel("map", true)}
+                    onRedockMapPlayer={() => void handleRedockPanel("map-player", true)}
+                    onShowMapPlayer={() => setViewMode("map")}
+                    mapPopup={popups.map ?? null}
+                    mapPlayerPopup={popups["map-player"] ?? null}
                     mapPlayerHostProps={{
                       volume: globalVolume,
                       onVolumeChange: handleGlobalVolumeChange,
@@ -13031,8 +12661,13 @@ export default function App() {
                 </Profiler>
               </div>
             )}
-            {viewMode === "settings" && (
-              <div className="flex flex-col flex-1 h-full min-h-0 overflow-hidden font-group-ui font-group-hover-highlight">
+            {(viewMode === "settings" || popups.settings) && (
+              <div className={viewMode === "settings" ? "flex flex-col flex-1 h-full min-h-0 overflow-hidden font-group-ui font-group-hover-highlight" : "hidden"}>
+                <UndockableView
+                  popup={popups.settings ?? null}
+                  onShow={() => void handleFocusPanel("settings")}
+                  onRedock={() => void handleRedockPanel("settings", true)}
+                >
                 <Profiler id="SettingsManager" onRender={onReactProfileRender}>
                   <SettingsManager
                 albums={albums}
@@ -13116,16 +12751,22 @@ export default function App() {
                 onResetAllSettings={handleResetAllSettings}
               />
                 </Profiler>
+                </UndockableView>
               </div>
             )}
-            {viewMode === "list" && (
-              <div className="flex flex-col flex-1 h-full min-h-0 font-group-ui font-group-hover-highlight">
+            {(viewMode === "list" || popups.list) && (
+              <div className={viewMode === "list" ? "flex flex-col flex-1 h-full min-h-0 font-group-ui font-group-hover-highlight" : "hidden"}>
+                <UndockableView
+                  popup={popups.list ?? null}
+                  onShow={() => void handleFocusPanel("list")}
+                  onRedock={() => void handleRedockPanel("list", true)}
+                >
                 <Profiler id="AlbumDirectoryBrowser" onRender={onReactProfileRender}>
                   <AlbumDirectoryBrowser
                     explorerMode
                     variant="player"
-                    isActive={viewMode === "list"}
-                    isVisible={viewMode === "list"}
+                    isActive={viewMode === "list" || Boolean(popups.list)}
+                    isVisible={viewMode === "list" || Boolean(popups.list)}
                     album={activeAlbum || null}
                     authorizedDrives={effectiveAuthorizedDrives}
                     listFocusSeq={listFocusSeq}
@@ -13220,13 +12861,19 @@ export default function App() {
                     }}
                   />
                 </Profiler>
+                </UndockableView>
               </div>
             )}
-            {viewMode === "thumbnails" && (
-              <div className="flex flex-col flex-1 h-full min-h-0 overflow-hidden font-group-ui font-group-hover-highlight">
+            {(viewMode === "thumbnails" || popups.thumbnails) && (
+              <div className={viewMode === "thumbnails" ? "flex flex-col flex-1 h-full min-h-0 overflow-hidden font-group-ui font-group-hover-highlight" : "hidden"}>
+                <UndockableView
+                  popup={popups.thumbnails ?? null}
+                  onShow={() => void handleFocusPanel("thumbnails")}
+                  onRedock={() => void handleRedockPanel("thumbnails", true)}
+                >
                 <Profiler id="ThumbnailGridView" onRender={onReactProfileRender}>
                   <ThumbnailGridView
-                isActive={viewMode === "thumbnails"}
+                isActive={viewMode === "thumbnails" || Boolean(popups.thumbnails)}
                 videos={allAlbumMediaForThumbnails}
                 timeRange={timeRange}
                 isEntireTimelineView={isEntireAlbumRange}
@@ -13313,6 +12960,7 @@ export default function App() {
                 }}
               />
                 </Profiler>
+                </UndockableView>
               </div>
             )}
           </div>
@@ -13322,80 +12970,9 @@ export default function App() {
       {/* V22.4e: Pinned Permanent Panel (Docked side-by-side with main, forcing automatic resizing of center window) */}
       {!isMobileView && isRightPanelPinned && (isSessionsOpen || isFlagsOpen || isBookmarksOpen) && (
         <div className="h-full shrink-0 w-[420px] md:w-[480px] lg:w-[540px] xl:w-[600px] border-l border-zinc-800 bg-zinc-950 flex flex-col shadow-2xl relative z-20 animate-in slide-in-from-right duration-150">
-          {isSessionsOpen && (
-            <SessionManager
-              videos={unfilteredActiveVideos.length > 0 ? unfilteredActiveVideos : videos}
-              onSelectRange={(start, end, targetView = "player") => {
-                const newTimeRange = { start, end };
-                setTimeRange(newTimeRange);
-                timeRangeRef.current = newTimeRange;
-                if (targetView === "list") {
-                  const allVids = unfilteredActiveVideos.length > 0 ? unfilteredActiveVideos : videosRef.current;
-                  const targetVideo = allVids.find((v) => v.startTime >= start && v.startTime <= end) || allVids[0];
-                  if (targetVideo) {
-                    const fullPath = (
-                      targetVideo.file?.webkitRelativePath ||
-                      targetVideo.relativePath ||
-                      (targetVideo.file as any)?.relativePath ||
-                      targetVideo.absolutePath ||
-                      ""
-                    ).replace(/\\/g, "/");
-                    const parentDir = fullPath.split("/").slice(0, -1).join("/");
-                    setFolderFilterContext(parentDir);
-                    setLastViewedVideoId(targetVideo.id);
-                    setActivePlayingVideo(targetVideo);
-                    setGlobalFocusTime(targetVideo.startTime);
-                  }
-                }
-                setViewMode(targetView);
-                refinerRef.current.isCancelled = true;
-                startBackgroundRefiner(videosRef.current);
-                if (!isRightPanelPinned) setIsSessionsOpen(false);
-              }}
-              onClose={() => setIsSessionsOpen(false)}
-              timeFormat={getGlobalTimeFormat()}
-              isPinned={isRightPanelPinned}
-              onTogglePin={handleToggleRightPanelPinned}
-            />
-          )}
-          {isFlagsOpen && (
-            <FlagManager
-              isOpen={isFlagsOpen}
-              onClose={() => setIsFlagsOpen(false)}
-              videos={unfilteredActiveVideos.length > 0 ? unfilteredActiveVideos : videos}
-              activeAlbum={activeAlbum}
-              allAlbums={albums}
-              albumVideosCache={albumVideosCacheRef.current}
-              onPlaySingleFlag={handlePlaySingleFlag}
-              onPlayStitchedFlags={handlePlayStitchedFlags}
-              onOpenAlbum={handleOpenAlbumById}
-              onOpenFlagInAlbum={handleOpenFlagInAlbum}
-              onCancelFlagPlayback={handleCancelFlagPlayback}
-              isFlagPlaybackActive={Boolean(activeFlagPlayback)}
-              isPlayerLoopEnabled={forceContinuousPlay}
-              onTogglePlayerLoop={(nextLoop) => setForceContinuousPlay(nextLoop)}
-              onScrubFlag={handleScrubFlag}
-              timeFormat={getGlobalTimeFormat()}
-              isPinned={isRightPanelPinned}
-              onTogglePin={handleToggleRightPanelPinned}
-              activePlayingFlagId={realtimeFlagState?.activeFlagId || activeFlagPlayback?.activeFlag.id || null}
-              flagPlaybackProgress={realtimeFlagState?.flagProgress ?? activeFlagProgress}
-              flagPlaybackElapsedSec={realtimeFlagState?.flagElapsedSec ?? activeFlagElapsedSec}
-            />
-          )}
-          {isBookmarksOpen && (
-            <BookmarkManager
-              isOpen={isBookmarksOpen}
-              onClose={() => setIsBookmarksOpen(false)}
-              videos={unfilteredActiveVideos.length > 0 ? unfilteredActiveVideos : videos}
-              allAlbums={albums}
-              authorizedDrives={effectiveAuthorizedDrives}
-              isPinned={isRightPanelPinned}
-              onTogglePin={handleToggleRightPanelPinned}
-              onOpenDriveOrFolderBookmark={handleOpenDriveOrFolderBookmark}
-              onPlayFileBookmark={handlePlayFileBookmark}
-            />
-          )}
+          {isSessionsOpen && renderSessionManager(() => setIsSessionsOpen(false))}
+          {isFlagsOpen && renderFlagManager(() => setIsFlagsOpen(false))}
+          {isBookmarksOpen && renderBookmarkManager(() => setIsBookmarksOpen(false))}
         </div>
       )}
 
@@ -14137,86 +13714,21 @@ export default function App() {
 
       {(!isRightPanelPinned || isMobileView) && isSessionsOpen && (
         <div className="fixed inset-y-0 right-0 z-50 w-full sm:w-[480px] md:w-[540px] lg:w-[600px] shadow-2xl bg-zinc-950 border-l border-zinc-800 animate-fade-in flex flex-col">
-          <SessionManager
-            videos={unfilteredActiveVideos.length > 0 ? unfilteredActiveVideos : videos}
-            onSelectRange={(start, end, targetView = "player") => {
-              const newTimeRange = { start, end };
-              setTimeRange(newTimeRange);
-              timeRangeRef.current = newTimeRange;
-              if (targetView === "list") {
-                const allVids = unfilteredActiveVideos.length > 0 ? unfilteredActiveVideos : videosRef.current;
-                const targetVideo = allVids.find((v) => v.startTime >= start && v.startTime <= end) || allVids[0];
-                if (targetVideo) {
-                  const fullPath = (
-                    targetVideo.file?.webkitRelativePath ||
-                    targetVideo.relativePath ||
-                    (targetVideo.file as any)?.relativePath ||
-                    targetVideo.absolutePath ||
-                    ""
-                  ).replace(/\\/g, "/");
-                  const parentDir = fullPath.split("/").slice(0, -1).join("/");
-                  setFolderFilterContext(parentDir);
-                  setLastViewedVideoId(targetVideo.id);
-                  setActivePlayingVideo(targetVideo);
-                  setGlobalFocusTime(targetVideo.startTime);
-                }
-              }
-              setViewMode(targetView);
-              refinerRef.current.isCancelled = true;
-              startBackgroundRefiner(videosRef.current);
-              if (!isRightPanelPinned) setIsSessionsOpen(false);
-            }}
-            onClose={() => setIsSessionsOpen(false)}
-            timeFormat={getGlobalTimeFormat()}
-            isPinned={isRightPanelPinned}
-            onTogglePin={handleToggleRightPanelPinned}
-          />
+          {renderSessionManager(() => setIsSessionsOpen(false))}
         </div>
       )}
 
       {/* Flag Manager Drawer (Floating Unpinned Mode) */}
       {(!isRightPanelPinned || isMobileView) && isFlagsOpen && (
         <div className="fixed inset-y-0 right-0 z-50 w-full sm:w-[500px] md:w-[580px] lg:w-[650px] shadow-2xl bg-zinc-950 border-l border-zinc-800 animate-fade-in flex flex-col">
-          <FlagManager
-            isOpen={isFlagsOpen}
-            onClose={() => setIsFlagsOpen(false)}
-            videos={unfilteredActiveVideos.length > 0 ? unfilteredActiveVideos : videos}
-            activeAlbum={activeAlbum}
-            allAlbums={albums}
-            albumVideosCache={albumVideosCacheRef.current}
-            onPlaySingleFlag={handlePlaySingleFlag}
-            onPlayStitchedFlags={handlePlayStitchedFlags}
-            onOpenAlbum={handleOpenAlbumById}
-            onOpenFlagInAlbum={handleOpenFlagInAlbum}
-            onCancelFlagPlayback={handleCancelFlagPlayback}
-            isFlagPlaybackActive={Boolean(activeFlagPlayback)}
-            isPlayerLoopEnabled={forceContinuousPlay}
-            onTogglePlayerLoop={(nextLoop) => setForceContinuousPlay(nextLoop)}
-            onScrubFlag={handleScrubFlag}
-            timeFormat={getGlobalTimeFormat()}
-            isPinned={isRightPanelPinned}
-            onTogglePin={handleToggleRightPanelPinned}
-            activePlayingFlagId={realtimeFlagState?.activeFlagId || activeFlagPlayback?.activeFlag.id || null}
-            flagPlaybackProgress={realtimeFlagState?.flagProgress ?? activeFlagProgress}
-            flagPlaybackElapsedSec={realtimeFlagState?.flagElapsedSec ?? activeFlagElapsedSec}
-          />
+          {renderFlagManager(() => setIsFlagsOpen(false))}
         </div>
       )}
 
       {/* Bookmarks Manager Drawer (Floating Unpinned Mode) */}
       {(!isRightPanelPinned || isMobileView) && isBookmarksOpen && (
         <div className="fixed inset-y-0 right-0 z-50 w-full sm:w-[480px] md:w-[540px] lg:w-[600px] shadow-2xl bg-zinc-950 border-l border-zinc-800 animate-fade-in flex flex-col">
-          <BookmarkManager
-            isOpen={isBookmarksOpen}
-            onClose={() => setIsBookmarksOpen(false)}
-            videos={unfilteredActiveVideos.length > 0 ? unfilteredActiveVideos : videos}
-            allAlbums={albums}
-            authorizedDrives={effectiveAuthorizedDrives}
-            isPinned={isRightPanelPinned}
-            onTogglePin={handleToggleRightPanelPinned}
-            onOpenDriveOrFolderBookmark={handleOpenDriveOrFolderBookmark}
-            onPlayFileBookmark={handlePlayFileBookmark}
-          />
+          {renderBookmarkManager(() => setIsBookmarksOpen(false))}
         </div>
       )}
 
@@ -14522,42 +14034,26 @@ export default function App() {
         onRedockAll={() => void handleRedockAllPanels()}
       />
 
-      {!isTauriDesktop() &&
-        undockedPanels.filter((panelId) => panelId !== "player").map((panelId) => {
-          const geo = panelGeometries[panelId];
-          const zIdx = floatingZMap[panelId] || 75;
-          return (
-            <FloatingPanelShell
-              key={panelId}
-              panelId={panelId}
-              initialX={geo?.x}
-              initialY={geo?.y}
-              initialWidth={geo?.width ?? DOCKABLE_PANEL_MAP[panelId].defaultWidth}
-              initialHeight={geo?.height ?? DOCKABLE_PANEL_MAP[panelId].defaultHeight}
-              zIndex={zIdx}
-              alwaysOnTop={Boolean(geo?.alwaysOnTop)}
-              onFocus={() => bringFloatingToFront(panelId)}
-              onToggleAlwaysOnTop={() => void handleTogglePanelAlwaysOnTop(panelId)}
-              onRedock={() => void handleRedockPanel(panelId)}
-              onGeometryChange={(nextGeo) =>
-                setPanelGeometries((prev) => ({
-                  ...prev,
-                  [panelId]: {
-                    ...(prev[panelId] || { panelId }),
-                    panelId,
-                    ...nextGeo,
-                  },
-                }))
-              }
-            >
-              <DetachedPanelContent
-                panelId={panelId}
-                snapshot={msSnapshotRef.current || buildMultiScreenSnapshot()}
-                onAction={handleMultiScreenAction}
-              />
-            </FloatingPanelShell>
-          );
-        })}
+      {(["sessions", "favorites", "flags", "bookmarks"] as const).map((id) => {
+        const popup = popups[id];
+        if (!popup) return null;
+        const redock = () => void handleRedockPanel(id, true);
+        return (
+          <UndockableView
+            key={id}
+            popup={popup}
+            notice={false}
+            onShow={() => void handleFocusPanel(id)}
+            onRedock={redock}
+          >
+            {id === "flags"
+              ? renderFlagManager(redock)
+              : id === "bookmarks"
+                ? renderBookmarkManager(redock)
+                : renderSessionManager(redock, id === "favorites")}
+          </UndockableView>
+        );
+      })}
       </div>
     </div>
     </ContextMenuProvider>

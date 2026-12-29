@@ -1,3 +1,4 @@
+import { eventWindow } from "../multiscreen/surfaceContext";
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { 
   FolderClosed, FolderOpen, HardDrive, ChevronRight, ChevronDown, Check, 
@@ -1155,8 +1156,8 @@ export const GraphicalFolderPickerModal: React.FC<GraphicalFolderPickerModalProp
     const menuHeight = 360;
     const padding = 12;
 
-    const x = Math.min(window.innerWidth - menuWidth - padding, Math.max(padding, e.clientX));
-    const y = Math.min(window.innerHeight - menuHeight - padding, Math.max(padding, e.clientY));
+    const x = Math.min(eventWindow(e).innerWidth - menuWidth - padding, Math.max(padding, e.clientX));
+    const y = Math.min(eventWindow(e).innerHeight - menuHeight - padding, Math.max(padding, e.clientY));
 
     setContextMenu({ x, y, node });
 

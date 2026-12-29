@@ -1,6 +1,8 @@
 import { createContext, useContext } from "react";
 
-/** The window a player surface is shown in: the main window, or the undocked player window. */
+export const POPUP_ROOT_ID = "stitch-popup-root";
+
+/** The window a screen is shown in: the main window, or its own undocked window. */
 export const SurfaceWindowContext = createContext<Window | null>(null);
 
 export function useSurfaceWindow(): Window {
@@ -9,9 +11,29 @@ export function useSurfaceWindow(): Window {
 
 /** Where menus and dialogs of this surface should be mounted. */
 export function surfacePortalTarget(win: Window): HTMLElement {
-  if (win !== window) {
-    const host = win.document.getElementById("stitch-player-popup-root");
+  if (win !== window && !win.closed) {
+    const host = win.document.getElementById(POPUP_ROOT_ID);
     if (host) return host;
   }
-  return win.document.body;
+  return document.body;
+}
+
+/** The window an input event happened in. */
+export function eventWindow(e: { view?: unknown; nativeEvent?: unknown }): Window {
+  const native = (e.nativeEvent ?? e) as UIEvent;
+  return (native.view as Window | null) || window;
+}
+
+let lastInput: Window = window;
+if (typeof window !== "undefined") {
+  const remember = (e: Event) => {
+    lastInput = eventWindow(e as UIEvent);
+  };
+  window.addEventListener("pointerdown", remember, true);
+  window.addEventListener("contextmenu", remember, true);
+}
+
+/** The window that was last clicked in, for dialogs that are opened by code elsewhere. */
+export function lastInputWindow(): Window {
+  return lastInput.closed ? window : lastInput;
 }

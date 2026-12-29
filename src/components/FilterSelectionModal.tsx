@@ -1,3 +1,4 @@
+import { eventWindow, useSurfaceWindow } from "../multiscreen/surfaceContext";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckSquare, Search, Square, X } from "lucide-react";
 import { safeLocalStorage } from "../utils";
@@ -32,15 +33,15 @@ interface ModalSize {
   height: number;
 }
 
-function loadModalSize(storageKey: string): ModalSize {
+function loadModalSize(storageKey: string, win: Window): ModalSize {
   try {
     const raw = safeLocalStorage.getItem(storageKey);
     if (raw) {
       const p = JSON.parse(raw) as Partial<ModalSize>;
       if (typeof p.width === "number" && typeof p.height === "number") {
         return {
-          width: Math.max(340, Math.min(window.innerWidth - 32, p.width)),
-          height: Math.max(340, Math.min(window.innerHeight - 48, p.height)),
+          width: Math.max(340, Math.min(win.innerWidth - 32, p.width)),
+          height: Math.max(340, Math.min(win.innerHeight - 48, p.height)),
         };
       }
     }
@@ -48,8 +49,8 @@ function loadModalSize(storageKey: string): ModalSize {
     // ignore
   }
   return {
-    width: Math.min(540, Math.max(380, Math.round(window.innerWidth * 0.44))),
-    height: Math.min(620, Math.max(420, Math.round(window.innerHeight * 0.7))),
+    width: Math.min(540, Math.max(380, Math.round(win.innerWidth * 0.44))),
+    height: Math.min(620, Math.max(420, Math.round(win.innerHeight * 0.7))),
   };
 }
 
@@ -66,7 +67,8 @@ export const FilterSelectionModal: React.FC<FilterSelectionModalProps> = ({
   searchPlaceholder = "Search...",
   emptyText = "No matching items.",
 }) => {
-  const [size, setSize] = useState<ModalSize>(() => loadModalSize(storageKey));
+  const surfaceWin = useSurfaceWindow();
+  const [size, setSize] = useState<ModalSize>(() => loadModalSize(storageKey, surfaceWin));
   const [query, setQuery] = useState("");
   const [highlightedIds, setHighlightedIds] = useState<Set<string>>(new Set());
   const [marquee, setMarquee] = useState<{
@@ -88,7 +90,7 @@ export const FilterSelectionModal: React.FC<FilterSelectionModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
-    setSize(loadModalSize(storageKey));
+    setSize(loadModalSize(storageKey, surfaceWin));
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
@@ -230,11 +232,11 @@ export const FilterSelectionModal: React.FC<FilterSelectionModalProps> = ({
         setSize({
           width: Math.max(
             340,
-            Math.min(window.innerWidth - 32, st.initW + (ev.clientX - st.startX)),
+            Math.min(eventWindow(ev).innerWidth - 32, st.initW + (ev.clientX - st.startX)),
           ),
           height: Math.max(
             340,
-            Math.min(window.innerHeight - 48, st.initH + (ev.clientY - st.startY)),
+            Math.min(eventWindow(ev).innerHeight - 48, st.initH + (ev.clientY - st.startY)),
           ),
         });
       };

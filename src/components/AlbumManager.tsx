@@ -1,3 +1,4 @@
+import { useSurfaceWindow } from "../multiscreen/surfaceContext";
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { motion } from 'motion/react';
 import { GraphicalFolderPickerModal } from './GraphicalFolderPickerModal';
@@ -321,6 +322,7 @@ export default function AlbumManager({
   onPlayYouTubeNow,
   onOpenMapFilterForAlbum,
 }: AlbumManagerProps) {
+  const surfaceWin = useSurfaceWindow();
   const { displayVersion: appDisplayVersion } = useAppVersion();
   const { openContextMenu } = useContextMenu();
   const [newAlbumName, setNewAlbumName] = useState('');
@@ -959,8 +961,8 @@ export default function AlbumManager({
         const lineCount = Math.max(lines.length, 5);
 
         // Approximate widths & heights
-        const targetW = Math.min(window.innerWidth * 0.95, Math.max(860, maxLen * 9 + 100));
-        const targetH = Math.min(window.innerHeight * 0.95, Math.max(680, lineCount * 22 + 400));
+        const targetW = Math.min(surfaceWin.innerWidth * 0.95, Math.max(860, maxLen * 9 + 100));
+        const targetH = Math.min(surfaceWin.innerHeight * 0.95, Math.max(680, lineCount * 22 + 400));
         
         setModalSize({ w: targetW, h: targetH });
     }
@@ -6009,7 +6011,7 @@ export default function AlbumManager({
           <div 
             className="fixed z-[120] pointer-events-none bg-zinc-950 border border-zinc-800 rounded-xl overflow-hidden shadow-2xl flex flex-col w-[184px] select-none text-[11px] animate-fade-in"
             style={{ 
-              left: `${Math.min(window.innerWidth - 196, Math.max(12, hoverPosition.x - 92))}px`, 
+              left: `${Math.min(surfaceWin.innerWidth - 196, Math.max(12, hoverPosition.x - 92))}px`, 
               top: `${hoverPosition.y}px` 
             }}
           >

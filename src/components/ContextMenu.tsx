@@ -38,6 +38,7 @@ import { getEffectiveGpsCoords } from "../mediaDetailsCache";
 import { getAnyCachedGpsCoordsForVideo } from "../gpsIndexStore";
 import { showAppToast } from "../toastUtils";
 import { findBookmarkByPath, removeBookmark } from "../bookmarksUtils";
+import { surfacePortalTarget, useSurfaceWindow } from "../multiscreen/surfaceContext";
 import { ActiveContextModal } from "./ContextActionModals";
 
 interface ContextMenuProps {
@@ -93,6 +94,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   onOpenModal,
   handlers,
 }) => {
+  const surfaceWin = useSurfaceWindow();
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [coords, setCoords] = useState<{ left: number; top: number }>({
     left: x,
@@ -645,20 +647,20 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     const pad = 8;
     let nextLeft = x;
     let nextTop = y;
-    if (nextLeft + rect.width + pad > window.innerWidth) {
+    if (nextLeft + rect.width + pad > surfaceWin.innerWidth) {
       nextLeft = Math.max(pad, x - rect.width);
     }
-    if (nextLeft + rect.width + pad > window.innerWidth) {
-      nextLeft = Math.max(pad, window.innerWidth - rect.width - pad);
+    if (nextLeft + rect.width + pad > surfaceWin.innerWidth) {
+      nextLeft = Math.max(pad, surfaceWin.innerWidth - rect.width - pad);
     }
-    if (nextTop + rect.height + pad > window.innerHeight) {
+    if (nextTop + rect.height + pad > surfaceWin.innerHeight) {
       nextTop = Math.max(pad, y - rect.height);
     }
-    if (nextTop + rect.height + pad > window.innerHeight) {
-      nextTop = Math.max(pad, window.innerHeight - rect.height - pad);
+    if (nextTop + rect.height + pad > surfaceWin.innerHeight) {
+      nextTop = Math.max(pad, surfaceWin.innerHeight - rect.height - pad);
     }
     setCoords({ left: Math.max(pad, nextLeft), top: Math.max(pad, nextTop) });
-  }, [x, y, items.length]);
+  }, [x, y, items.length, surfaceWin]);
 
   useEffect(() => {
     setFocusedIndex(-1);
@@ -713,15 +715,15 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
     window.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("blur", onBlur);
+    surfaceWin.addEventListener("blur", onBlur);
     window.addEventListener("keydown", onKeyDown, true);
     return () => {
       window.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("blur", onBlur);
+      surfaceWin.removeEventListener("blur", onBlur);
       window.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [onClose, actionableIndices, focusedIndex, items]);
+  }, [onClose, actionableIndices, focusedIndex, items, surfaceWin]);
 
   const HeaderIcon =
     target.type === "drive" ? (
@@ -808,5 +810,5 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   );
 
   if (typeof document === "undefined") return menuElement;
-  return createPortal(menuElement, document.body);
+  return createPortal(menuElement, surfacePortalTarget(surfaceWin));
 };
