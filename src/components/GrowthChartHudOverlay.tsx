@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { useSurfaceWindow } from "../multiscreen/surfaceContext";
 import {
   X,
   Move,
@@ -642,6 +643,7 @@ export const GrowthChartHudOverlay: React.FC<GrowthChartHudOverlayProps> = ({
   onMenuOpenChange,
   isExpandedMode,
 }) => {
+  const surfaceWin = useSurfaceWindow();
   const cfgStorage = usePlayerConfigStorage();
   const didMountPersistRef = useRef(false);
 
@@ -1056,7 +1058,7 @@ export const GrowthChartHudOverlay: React.FC<GrowthChartHudOverlayProps> = ({
       });
 
       for (const other of otherIndependents) {
-        const otherEl = document.getElementById(`growth-chart-indep-${other.id}`);
+        const otherEl = surfaceWin.document.getElementById(`growth-chart-indep-${other.id}`);
         if (otherEl) {
           const otherRect = otherEl.getBoundingClientRect();
           const otherLeft = otherRect.left - parentRect.left;
@@ -1075,7 +1077,7 @@ export const GrowthChartHudOverlay: React.FC<GrowthChartHudOverlayProps> = ({
 
       if (!foundTarget) {
         for (const grp of layout.groups) {
-          const grpEl = document.getElementById(`growth-chart-group-${grp.id}`);
+          const grpEl = surfaceWin.document.getElementById(`growth-chart-group-${grp.id}`);
           if (grpEl) {
             const grpRect = grpEl.getBoundingClientRect();
             const grpLeft = grpRect.left - parentRect.left;
@@ -1264,7 +1266,7 @@ export const GrowthChartHudOverlay: React.FC<GrowthChartHudOverlayProps> = ({
     e.preventDefault();
     e.stopPropagation();
 
-    const groupEl = document.getElementById(`growth-chart-group-${groupId}`);
+    const groupEl = surfaceWin.document.getElementById(`growth-chart-group-${groupId}`);
     if (!groupEl) return;
     const parent = groupEl.offsetParent as HTMLElement;
     if (!parent) return;
@@ -1506,7 +1508,7 @@ export const GrowthChartHudOverlay: React.FC<GrowthChartHudOverlayProps> = ({
               {/* Drag Handle & Subject Label */}
               <div
                 onMouseDown={(e) => {
-                  const el = document.getElementById(`growth-chart-indep-${subj.id}`);
+                  const el = surfaceWin.document.getElementById(`growth-chart-indep-${subj.id}`);
                   handleDragIndependentStart(e, subj.id, pos, el);
                 }}
                 className="flex items-center gap-1.5 cursor-move flex-1 min-w-0"
@@ -1577,7 +1579,7 @@ export const GrowthChartHudOverlay: React.FC<GrowthChartHudOverlayProps> = ({
             {/* Bottom-Right Corner Resize Handle - Prominent & freely resizable */}
             <div
               onMouseDown={(e) =>
-                handleResizeIndependentStart(e, subj.id, size, document.getElementById(`growth-chart-indep-${subj.id}`))
+                handleResizeIndependentStart(e, subj.id, size, surfaceWin.document.getElementById(`growth-chart-indep-${subj.id}`))
               }
               className="absolute bottom-1 right-1 w-5 h-5 cursor-se-resize flex items-center justify-center text-zinc-400 hover:text-pink-400 transition-colors z-40 select-none group/resize"
               title="Drag to resize graph width & height freely"
@@ -1634,7 +1636,7 @@ export const GrowthChartHudOverlay: React.FC<GrowthChartHudOverlayProps> = ({
             <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-pink-500/30 shrink-0">
               <div
                 onMouseDown={(e) => {
-                  const el = document.getElementById(`growth-chart-group-${group.id}`);
+                  const el = surfaceWin.document.getElementById(`growth-chart-group-${group.id}`);
                   handleDragGroupStart(e, group.id, el);
                 }}
                 className="flex items-center gap-1.5 cursor-move flex-1 min-w-0"
@@ -1712,7 +1714,7 @@ export const GrowthChartHudOverlay: React.FC<GrowthChartHudOverlayProps> = ({
             {/* Bottom-Right Corner Resize Handle for Stacked Group */}
             <div
               onMouseDown={(e) =>
-                handleResizeGroupStart(e, group.id, group.width || 500, document.getElementById(`growth-chart-group-${group.id}`))
+                handleResizeGroupStart(e, group.id, group.width || 500, surfaceWin.document.getElementById(`growth-chart-group-${group.id}`))
               }
               className="absolute bottom-1 right-1 w-5 h-5 cursor-se-resize flex items-center justify-center text-zinc-400 hover:text-pink-400 transition-colors z-40 select-none group/resize"
               title="Drag to resize stacked group width freely"

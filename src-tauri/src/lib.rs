@@ -8984,9 +8984,13 @@ pub fn run() {
       multiscreen::get_detached_panel_windows,
       multiscreen::get_main_window_geometry,
       multiscreen::set_main_window_geometry,
-      multiscreen::redock_all_panels
+      multiscreen::redock_all_panels,
+      multiscreen::set_detached_panel_fullscreen,
+      multiscreen::is_detached_panel_fullscreen,
+      multiscreen::toggle_detached_panel_maximized
     ])
     .setup(|app| {
+      multiscreen::create_main_window(app)?;
       if cfg!(debug_assertions) {
         app.handle().plugin(
           tauri_plugin_log::Builder::default()
