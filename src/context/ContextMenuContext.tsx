@@ -1,5 +1,12 @@
 import React, { createContext, useCallback, useContext, useState } from "react";
+import { createPortal } from "react-dom";
 import { Album } from "../types";
+import {
+  eventWindow,
+  lastInputWindow,
+  surfacePortalTarget,
+  SurfaceWindowContext,
+} from "../multiscreen/surfaceContext";
 import { ContextMenuHandlers, ContextMenuTarget } from "../contextMenuTypes";
 import { ContextMenu } from "../components/ContextMenu";
 import { ActiveContextModal, ContextActionModals } from "../components/ContextActionModals";
@@ -8,6 +15,8 @@ interface ContextMenuState {
   x: number;
   y: number;
   target: ContextMenuTarget;
+  /** The window that was right-clicked in. */
+  win: Window;
 }
 
 interface ContextMenuContextValue {
@@ -43,6 +52,7 @@ export const ContextMenuProvider: React.FC<ContextMenuProviderProps> = ({
 }) => {
   const [menuState, setMenuState] = useState<ContextMenuState | null>(null);
   const [activeModal, setActiveModal] = useState<ActiveContextModal | null>(null);
+  const [modalWin, setModalWin] = useState<Window>(window);
 
   const openContextMenu = useCallback(
     (e: React.MouseEvent, target: ContextMenuTarget) => {
@@ -52,6 +62,7 @@ export const ContextMenuProvider: React.FC<ContextMenuProviderProps> = ({
         x: e.clientX,
         y: e.clientY,
         target,
+        win: eventWindow(e),
       });
     },
     [],
@@ -63,6 +74,7 @@ export const ContextMenuProvider: React.FC<ContextMenuProviderProps> = ({
 
   const openModalForTarget = useCallback((modal: ActiveContextModal) => {
     setMenuState(null);
+    setModalWin(lastInputWindow());
     setActiveModal(modal);
   }, []);
 
@@ -72,21 +84,28 @@ export const ContextMenuProvider: React.FC<ContextMenuProviderProps> = ({
     >
       {children}
       {menuState && (
+        <SurfaceWindowContext.Provider value={menuState.win}>
         <ContextMenu
           x={menuState.x}
           y={menuState.y}
           target={menuState.target}
           onClose={closeContextMenu}
-          onOpenModal={setActiveModal}
+          onOpenModal={openModalForTarget}
           handlers={handlers}
         />
+        </SurfaceWindowContext.Provider>
       )}
-      <ContextActionModals
-        modal={activeModal}
-        onClose={() => setActiveModal(null)}
-        albums={albums}
-        handlers={handlers}
-      />
+      <SurfaceWindowContext.Provider value={modalWin}>
+        {createPortal(
+          <ContextActionModals
+            modal={activeModal}
+            onClose={() => setActiveModal(null)}
+            albums={albums}
+            handlers={handlers}
+          />,
+          surfacePortalTarget(modalWin),
+        )}
+      </SurfaceWindowContext.Provider>
     </ContextMenuContext.Provider>
   );
 };

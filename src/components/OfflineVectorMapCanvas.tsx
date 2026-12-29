@@ -1,3 +1,5 @@
+import { useSurfaceWindow } from "../multiscreen/surfaceContext";
+import type { MapCameraLink } from "../multiscreen/mapCameraLink";
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from "react";
 import { Plus, Minus, Globe, Layers } from "lucide-react";
 import {
@@ -102,6 +104,9 @@ export interface OfflineMapHoverPayload {
   allThumbRects?: MapScreenThumbRect[];
 }
 
+const camKey = (c: { mx: number; my: number; zoom: number }) =>
+  `${c.mx.toFixed(9)},${c.my.toFixed(9)},${c.zoom.toFixed(4)}`;
+
 interface OfflineVectorMapCanvasProps {
   theme: OfflineMapTheme;
   layerOptions: OfflineMapLayerOptions;
@@ -137,6 +142,9 @@ interface OfflineVectorMapCanvasProps {
   visibleThumbsGetterRef?: React.MutableRefObject<(() => VisibleMapThumbSnapshot | null) | null>;
   locationPicker?: { active: boolean; coords: GpsCoordinates | null; label?: string } | null;
   onPickLocation?: (coords: GpsCoordinates) => void;
+  /** Shares the camera with another view of the same map, under this view's id. */
+  cameraLink?: MapCameraLink | null;
+  cameraLinkId?: string;
 }
 
 interface ThemePalette {
@@ -565,7 +573,10 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   visibleThumbsGetterRef,
   locationPicker = null,
   onPickLocation,
+  cameraLink = null,
+  cameraLinkId = "map",
 }) => {
+  const surfaceWin = useSurfaceWindow();
   const onHoverClusterRef = useRef(onHoverClusterChange);
   onHoverClusterRef.current = onHoverClusterChange;
   const onMapMoveOrZoomOutRef = useRef(onMapMoveOrZoomOut);
@@ -746,6 +757,9 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
 
   const palette = THEMES[theme];
 
+  /** The camera position that was last sent to, or received from, the linked view. */
+  const linkedCamKeyRef = useRef("");
+
   // Subscribe to progressive offline vector bundle
   useEffect(() => {
     const unsub = subscribeOfflineMapBundle((next) => {
@@ -768,8 +782,12 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     updateSize();
     const ro = new ResizeObserver(updateSize);
     ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+    surfaceWin.addEventListener("resize", updateSize);
+    return () => {
+      ro.disconnect();
+      surfaceWin.removeEventListener("resize", updateSize);
+    };
+  }, [surfaceWin]);
 
   // Build worldToScreen and cluster projection helper
   const projectPoint = useCallback(
@@ -795,7 +813,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
 
     const w = size.width;
     const h = size.height;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(surfaceWin.devicePixelRatio || 1, 2);
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
       canvas.width = Math.round(w * dpr);
       canvas.height = Math.round(h * dpr);
@@ -818,6 +836,15 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     const spanMx = viewRightMx - viewLeftMx;
     const minVisLng = spanMx >= 1 ? -180 : viewLeftMx * 360 - 180;
     const maxVisLng = spanMx >= 1 ? 180 : viewRightMx * 360 - 180;
+
+    if (cameraLink && linkedCamKeyRef.current !== camKey(cam)) {
+      const isFirst = linkedCamKeyRef.current === "";
+      linkedCamKeyRef.current = camKey(cam);
+      // The remote opens on the map's place, never the other way round.
+      if (!isFirst || cameraLinkId === "map") {
+        cameraLink.publish(cameraLinkId, { mx: cam.mx, my: cam.my, zoom: cam.zoom, width: w });
+      }
+    }
 
     if (onBoundsChangeRef.current || onCameraChangeRef.current) {
       const bKey = `${minVisLat.toFixed(3)},${maxVisLat.toFixed(3)},${minVisLng.toFixed(3)},${maxVisLng.toFixed(3)},${cam.zoom.toFixed(2)}`;
@@ -1949,7 +1976,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     } else {
       setSelectedScreenPos((prev) => (prev === null ? prev : null));
     }
-  }, [bundle, size.width, size.height, palette, theme, layerOptions, clusters, selectedClusterKey, projectPoint, polygon, isPolygonClosed, pinDisplayMode, animateThumbnails, thumbTick, arcFrom, arcTo, activePulseCoords, locationPicker]);
+  }, [bundle, size.width, size.height, palette, theme, layerOptions, clusters, selectedClusterKey, projectPoint, polygon, isPolygonClosed, pinDisplayMode, animateThumbnails, thumbTick, arcFrom, arcTo, activePulseCoords, locationPicker, cameraLink, cameraLinkId, surfaceWin]);
 
   // Queued frames must call the latest draw: a frame queued before a resize would otherwise
   // paint at the old size and stay stretched until the next interaction.
@@ -1957,6 +1984,26 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   drawRef.current = draw;
 
   const scheduleDrawRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    linkedCamKeyRef.current = "";
+    if (!cameraLink) return;
+    return cameraLink.join(cameraLinkId, (from) => {
+      if (animRef.current) {
+        cancelAnimationFrame(animRef.current.rafId);
+        animRef.current = null;
+      }
+      const cam = camRef.current;
+      cam.mx = from.mx;
+      cam.my = from.my;
+      cam.zoom = Math.max(
+        MIN_ZOOM,
+        Math.min(MAX_ZOOM, from.zoom + Math.log2(sizeRef.current.width / Math.max(1, from.width))),
+      );
+      linkedCamKeyRef.current = camKey(cam);
+      setHudZoom(cam.zoom);
+      scheduleDrawRef.current();
+    });
+  }, [cameraLink, cameraLinkId]);
   const scheduleDraw = useCallback(() => {
     if (renderRafRef.current) return;
     renderRafRef.current = requestAnimationFrame(() => {

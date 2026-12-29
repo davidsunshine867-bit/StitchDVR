@@ -86,6 +86,8 @@ interface SessionManagerProps {
   timeFormat?: '12h' | '24h';
   isPinned?: boolean;
   onTogglePin?: () => void;
+  /** Opens with the Favorites filter on. */
+  initialFavoritesOnly?: boolean;
   activeAlbum?: any;
   allAlbums?: any[];
 }
@@ -97,6 +99,7 @@ export default function SessionManager({
   timeFormat = '12h',
   isPinned = false,
   onTogglePin,
+  initialFavoritesOnly = false,
   activeAlbum,
   allAlbums = [],
 }: SessionManagerProps) {
@@ -130,6 +133,16 @@ export default function SessionManager({
     }
   });
 
+  // Another window may show this list too (Sessions and Favorites can both be undocked)
+  useEffect(() => {
+    const onUpdated = (e: Event) => {
+      const favs = (e as CustomEvent<FavoriteSession[]>).detail;
+      if (Array.isArray(favs)) setFavorites(favs);
+    };
+    window.addEventListener('stitch-favorites-updated', onUpdated);
+    return () => window.removeEventListener('stitch-favorites-updated', onUpdated);
+  }, []);
+
   // Save favorites to localStorage
   const saveFavorites = (favs: FavoriteSession[]) => {
     setFavorites(favs);
@@ -161,7 +174,9 @@ export default function SessionManager({
   // Filters and search
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
-  const [filterMode, setFilterMode] = useState<'all' | 'favorites'>('all');
+  const [filterMode, setFilterMode] = useState<'all' | 'favorites'>(
+    initialFavoritesOnly ? 'favorites' : 'all',
+  );
   const [selectedAlbumFilter, setSelectedAlbumFilter] = useState<string>('all');
   const [sortBy, setSortBy] = useState<string>('time-desc');
   const [showAddCategoryInput, setShowAddCategoryInput] = useState(false);

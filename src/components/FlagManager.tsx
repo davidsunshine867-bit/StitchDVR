@@ -1,3 +1,4 @@
+import { useSurfaceWindow } from "../multiscreen/surfaceContext";
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Virtuoso } from 'react-virtuoso';
 import {
@@ -133,6 +134,7 @@ export default function FlagManager({
   flagPlaybackProgress = 0,
   flagPlaybackElapsedSec = 0,
 }: FlagManagerProps) {
+  const surfaceWin = useSurfaceWindow();
   const { displayVersion: appDisplayVersion } = useAppVersion();
   // Load saved flags from storage and listen for broadcast updates
   const [flags, setFlags] = useState<SavedFlag[]>(() => getSavedFlags());
@@ -1434,8 +1436,8 @@ export default function FlagManager({
       {contextMenu && (
         <div
           style={{
-            top: `${Math.min(window.innerHeight - 280, contextMenu.y)}px`,
-            left: `${Math.min(window.innerWidth - 220, contextMenu.x)}px`,
+            top: `${Math.min(surfaceWin.innerHeight - 280, contextMenu.y)}px`,
+            left: `${Math.min(surfaceWin.innerWidth - 220, contextMenu.x)}px`,
           }}
           className="fixed z-[100070] w-52 bg-zinc-900 border border-zinc-700 rounded-xl shadow-[0_12px_40px_rgba(0,0,0,0.85)] p-1 flex flex-col gap-0.5 text-xs text-zinc-200 animate-in fade-in select-none font-sans"
           onClick={(e) => e.stopPropagation()}

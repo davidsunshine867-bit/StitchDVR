@@ -1,4 +1,5 @@
-import React, { useMemo, useState, useEffect, useCallback, useRef } from "react";
+import React, { useMemo, useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
+import { createPortal } from "react-dom";
 import AspectLockedFilmstrip from "./AspectLockedFilmstrip";
 import {
   MapPin,
@@ -233,6 +234,16 @@ import {
   MemoryShowHistoryPanel,
 } from "./MemoryShowHistoryPanel";
 import { useContextMenu } from "../context/ContextMenuContext";
+import type { PanelPopupHandle } from "../multiscreen/panelPopup";
+import { createSlot, moveSlot } from "../multiscreen/panelSlot";
+import { createMapCameraLink } from "../multiscreen/mapCameraLink";
+import {
+  eventWindow,
+  lastInputWindow,
+  surfacePortalTarget,
+  SurfaceWindowContext,
+} from "../multiscreen/surfaceContext";
+import { PanelWindowBar, usePanelFullscreen } from "./multiscreen/UndockableView";
 import {
   FS_MOUSE_SETTINGS_EVENT,
   FullscreenMouseBufferSettings,
@@ -1087,37 +1098,14 @@ interface WorldMapViewProps {
   onAuthorizeDrive?: (letter: string) => void;
   onUndockMap?: () => void;
   onUndockMapPlayer?: () => void;
-  isMapUndocked?: boolean;
-  isMapPlayerUndocked?: boolean;
-  externalCloseMapPlayerSeq?: number;
-  onSyncMultiScreenMapState?: (snap: {
-    pins: Array<{
-      id: string;
-      name: string;
-      lat: number;
-      lng: number;
-      isCalculated?: boolean;
-      isPhoto?: boolean;
-      locationLabel?: string | null;
-      startTime: number;
-      duration: number;
-      absolutePath?: string;
-    }>;
-    mapPlayerTitle: string | null;
-    mapPlayerItems: Array<{
-      id: string;
-      name: string;
-      absolutePath?: string;
-      relativePath?: string;
-      startTime: number;
-      duration: number;
-      size: number;
-      isPhoto: boolean;
-      gps?: { lat: number; lng: number } | null;
-      locationName?: string | null;
-    }>;
-    mapPlayerActiveIndex: number;
-  }) => void;
+  /** The map's own window, while it is undocked. */
+  mapPopup?: PanelPopupHandle | null;
+  /** The map player's own window, while it is undocked. */
+  mapPlayerPopup?: PanelPopupHandle | null;
+  onRedockMap?: () => void;
+  onRedockMapPlayer?: () => void;
+  /** Something started playing, and the map player is in the main window behind another tab. */
+  onShowMapPlayer?: () => void;
 }
 
 const THEME_STORAGE_KEY = "stitch_dvr_offline_map_theme";
@@ -1536,6 +1524,19 @@ const OpenInAlbumButton: React.FC<OpenInAlbumButtonProps> = ({
 // ============================================================================
 // Main WorldMapView
 // ============================================================================
+const REMOTE_BUTTON =
+  "inline-flex items-center gap-1 px-2 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] text-zinc-200 cursor-pointer transition-colors";
+
+const MapPlayerWaiting: React.FC = () => (
+  <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2 bg-black text-center p-6">
+    <Play className="w-7 h-7 text-teal-400" />
+    <div className="text-sm font-semibold text-white">Map Player</div>
+    <p className="text-xs text-zinc-400 max-w-sm">
+      Click a thumbnail or pin on the map and choose Play. It plays here.
+    </p>
+  </div>
+);
+
 const WorldMapView: React.FC<WorldMapViewProps> = ({
   videos,
   albums = [],
@@ -1559,11 +1560,21 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   onAuthorizeDrive,
   onUndockMap,
   onUndockMapPlayer,
-  isMapUndocked = false,
-  isMapPlayerUndocked = false,
-  externalCloseMapPlayerSeq = 0,
-  onSyncMultiScreenMapState,
+  mapPopup = null,
+  mapPlayerPopup = null,
+  onRedockMap,
+  onRedockMapPlayer,
+  onShowMapPlayer,
 }) => {
+  const isMapUndocked = Boolean(mapPopup);
+  const isMapPlayerUndocked = Boolean(mapPlayerPopup);
+  const mapPopupRef = useRef(mapPopup);
+  mapPopupRef.current = mapPopup;
+  const mapWindowFullscreen = usePanelFullscreen(mapPopup);
+  const playerWindowFullscreen = usePanelFullscreen(mapPlayerPopup);
+  const [isMapWindowFullscreen, setMapWindowFullscreen] = mapWindowFullscreen;
+  const setMapWindowFullscreenRef = useRef(setMapWindowFullscreen);
+  setMapWindowFullscreenRef.current = setMapWindowFullscreen;
   const [detailsTick, setDetailsTick] = useState(0);
   const [gpsTick, setGpsTick] = useState(0);
   const [citiesVersion, setCitiesVersion] = useState(0);
@@ -1583,6 +1594,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   );
   const [mapPlayerSyncEpoch, setMapPlayerSyncEpoch] = useState(0);
   const [isSaveStitchModalOpen, setIsSaveStitchModalOpen] = useState(false);
+  const [saveStitchWindow, setSaveStitchWindow] = useState<Window>(window);
   const [saveStitchAlbumName, setSaveStitchAlbumName] = useState("");
   const [saveStitchError, setSaveStitchError] = useState<string | null>(null);
   const saveStitchInputRef = useRef<HTMLInputElement | null>(null);
@@ -1932,14 +1944,33 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     return () => window.clearInterval(id);
   }, [effectiveRotateThumbnails, pinDisplayMode]);
 
+  // Exits Full Screen ONLY; Memory Show continues playing smoothly in non-fullscreen view
+  const exitFullscreen = useCallback(() => {
+    setIsFullscreen(false);
+    if (mapPopupRef.current) {
+      void setMapWindowFullscreenRef.current(false);
+    } else if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    }
+  }, []);
+
+  // The map's own window can also leave full screen by itself.
+  const wasMapWindowFullscreenRef = useRef(false);
+  useEffect(() => {
+    if (wasMapWindowFullscreenRef.current && !isMapWindowFullscreen) setIsFullscreen(false);
+    wasMapWindowFullscreenRef.current = isMapWindowFullscreen;
+  }, [isMapWindowFullscreen]);
+  useEffect(() => setIsFullscreen(false), [mapPopup]);
+
   // Sync browser Fullscreen exit (e.g. Esc key) cleanly with state
   useEffect(() => {
     const onFsChange = () => {
-      if (!document.fullscreenElement) {
+      if (!mapPopupRef.current && !document.fullscreenElement) {
         setIsFullscreen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
+      if (eventWindow(e) !== (mapPopupRef.current?.win ?? window)) return;
       if (e.key === "Escape") {
         if (historyExpanded) {
           setHistoryExpanded(false);
@@ -1950,11 +1981,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           return;
         }
         if (isFullscreen) {
-          if (document.fullscreenElement) {
-            void document.exitFullscreen().catch(() => {});
-          }
           // Exit Full Screen while KEEPING Memory Show running!
-          setIsFullscreen(false);
+          exitFullscreen();
         }
       }
     };
@@ -1976,19 +2004,15 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       setSelectedClusterKey(null);
       setHoverInfo(null);
     }
+    if (mapPopupRef.current) {
+      void setMapWindowFullscreenRef.current(true);
+      return;
+    }
     const el = mapRootRef.current;
     if (el && el.requestFullscreen && !document.fullscreenElement) {
       void el.requestFullscreen().catch(() => {
         // Fallback CSS fixed full-viewport mode still works inside iframes / Tauri WebView
       });
-    }
-  }, []);
-
-  // Exits Full Screen ONLY; Memory Show continues playing smoothly in non-fullscreen view
-  const exitFullscreen = useCallback(() => {
-    setIsFullscreen(false);
-    if (document.fullscreenElement) {
-      void document.exitFullscreen().catch(() => {});
     }
   }, []);
 
@@ -2094,7 +2118,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       const onMove = (ev: PointerEvent) => {
         const st = sidebarResizeRef.current;
         if (!st) return;
-        const maxW = Math.min(920, Math.round(window.innerWidth * 0.68));
+        const maxW = Math.min(920, Math.round(eventWindow(ev).innerWidth * 0.68));
         setSidebarWidth(Math.max(280, Math.min(maxW, st.initW + (ev.clientX - st.startX))));
       };
       const onUp = () => {
@@ -3998,10 +4022,17 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     setCameraTarget({ coords, zoom, seq: cameraSeqRef.current });
   }, []);
 
+  const filteredPointsRef = useRef(filteredPoints);
+  filteredPointsRef.current = filteredPoints;
   const fitAllPoints = useCallback(() => {
     if (clusters.length === 0) return;
     fitSeqRef.current += 1;
-    setFitTarget({ points: clusters.map((c) => c.coords), seq: fitSeqRef.current });
+    // Zoomed in, the clusters only cover the area in view.
+    const all = filteredPointsRef.current;
+    setFitTarget({
+      points: (all.length > 0 ? all : clusters).map((c) => c.coords),
+      seq: fitSeqRef.current,
+    });
   }, [clusters]);
 
   // Auto-zoom to city match when user presses Enter or types an unambiguous city (e.g. "Vancouver BC", "Paris")
@@ -4491,6 +4522,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         return;
       }
 
+      if (mapPopup && !mapPlayerPopup) onShowMapPlayer?.();
+
       // If Map Player is already open with the exact same source list (e.g. filtered sidebar list), jump directly!
       if (
         sourceListKey &&
@@ -4586,7 +4619,15 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         },
       });
     },
-    [mapPlayerHostProps, mapPlayerSession, handleOpenPopup, buildMapFilterSnapshotForPoints],
+    [
+      mapPlayerHostProps,
+      mapPlayerSession,
+      handleOpenPopup,
+      buildMapFilterSnapshotForPoints,
+      mapPopup,
+      mapPlayerPopup,
+      onShowMapPlayer,
+    ],
   );
 
   const handleOpenPointContextMenu = useCallback(
@@ -4655,6 +4696,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     }
     setSaveStitchAlbumName(suggested);
     setSaveStitchError(null);
+    setSaveStitchWindow(lastInputWindow());
     setIsSaveStitchModalOpen(true);
     window.setTimeout(() => {
       saveStitchInputRef.current?.focus();
@@ -4689,60 +4731,6 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       setSaveStitchError(null);
     }
   }, [mapPlayerSession, onSaveMapStitchAlbum, saveStitchAlbumName]);
-
-  const prevExternalCloseMapPlayerSeqRef = useRef<number>(externalCloseMapPlayerSeq);
-  useEffect(() => {
-    if (externalCloseMapPlayerSeq !== prevExternalCloseMapPlayerSeqRef.current) {
-      prevExternalCloseMapPlayerSeqRef.current = externalCloseMapPlayerSeq;
-      setMapPlayerSession(null);
-    }
-  }, [externalCloseMapPlayerSeq]);
-
-  useEffect(() => {
-    if (!onSyncMultiScreenMapState) return;
-    const timer = window.setTimeout(() => {
-      const pins = filteredPoints.slice(0, 300).map((pt) => ({
-        id: pt.video.id,
-        name: pt.video.name,
-        lat: pt.coords.lat,
-        lng: pt.coords.lng,
-        isCalculated: pt.isCalculated,
-        isPhoto: pt.isPhotoItem,
-        locationLabel: pt.cityName || pt.countryName || null,
-        startTime: pt.timestampMs || pt.video.startTime,
-        duration: pt.video.duration || 0,
-        absolutePath: pt.video.absolutePath || (pt.video.file as any)?.absolutePath,
-      }));
-      const mapPlayerItems = mapPlayerSession
-        ? mapPlayerSession.videos.slice(0, 300).map((v) => ({
-            id: v.id,
-            name: v.name,
-            absolutePath: v.absolutePath || (v.file as any)?.absolutePath,
-            relativePath: v.relativePath || v.file?.webkitRelativePath,
-            startTime: v.startTime,
-            duration: v.duration || 0,
-            size: v.size || 0,
-            isPhoto: isPhoto(v.file || v.name),
-            gps: null,
-            locationName: null,
-          }))
-        : [];
-      const activeIdx =
-        mapPlayerSession && mapPlayerSession.initialVideoId
-          ? Math.max(
-              0,
-              mapPlayerSession.videos.findIndex((v) => v.id === mapPlayerSession.initialVideoId),
-            )
-          : 0;
-      onSyncMultiScreenMapState({
-        pins,
-        mapPlayerTitle: mapPlayerSession?.title ?? null,
-        mapPlayerItems,
-        mapPlayerActiveIndex: activeIdx,
-      });
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [filteredPoints, mapPlayerSession, onSyncMultiScreenMapState]);
 
   const handleOpenInAlbumAction = useCallback(
     (album: Album, video: VideoFile, startOffsetSec: number = 0) => {
@@ -4823,7 +4811,76 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     setScreensaverCounter({ index, total, cycle });
   }, []);
 
-  return (
+  // The map and the map player are each drawn into a slot that can be put in another place or
+  // window. The player's slot holds the <video>, so it never leaves this window: its own window
+  // only shows a copy of the picture (see MediaMirrorCanvas).
+  const [mapSlot] = useState(() => createSlot("font-group-ui font-group-hover-highlight"));
+  const [playerSlot] = useState(() => createSlot());
+  const [isPlaced, setIsPlaced] = useState(false);
+  const hadMapPopupRef = useRef(false);
+  const [mapCanvasEpoch, setMapCanvasEpoch] = useState(0);
+  const mapHomeRef = useRef<HTMLDivElement | null>(null);
+  const playerOverMapRef = useRef<HTMLDivElement | null>(null);
+  const playerInMainRef = useRef<HTMLDivElement | null>(null);
+  const playerParkedRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const placeMap = () => moveSlot(mapSlot, mapPopup ? mapPopup.host : mapHomeRef.current!);
+    const placePlayer = () =>
+      moveSlot(
+        playerSlot,
+        (mapPopup
+          ? playerInMainRef.current
+          : mapPlayerPopup
+            ? playerParkedRef.current
+            : playerOverMapRef.current) ?? playerParkedRef.current!,
+      );
+    // While docked the player sits on top of the map: take it out before the map leaves this
+    // window, and put it back only once the map has returned.
+    if (mapPopup) {
+      placePlayer();
+      placeMap();
+    } else {
+      placeMap();
+      placePlayer();
+      // Closing a window can leave a canvas unable to draw; a new one takes over.
+      const isLost =
+        hadMapPopupRef.current &&
+        Array.from(mapSlot.querySelectorAll("canvas")).some(
+          (c: HTMLCanvasElement) =>
+            (c.getContext("2d") ?? c.getContext("webgl2") ?? c.getContext("webgl"))?.isContextLost?.(),
+        );
+      if (isLost) setMapCanvasEpoch((n) => n + 1);
+    }
+    hadMapPopupRef.current = Boolean(mapPopup);
+    setIsPlaced(true);
+  }, [mapPopup, mapPlayerPopup, mapSlot, playerSlot, isPlaced]);
+  useLayoutEffect(
+    () => () => {
+      playerSlot.remove();
+      mapSlot.remove();
+    },
+    [mapSlot, playerSlot],
+  );
+
+  // The player draws below the strip of its window, not over it.
+  const playerSurface = useMemo<PanelPopupHandle | null>(() => {
+    if (!mapPlayerPopup) return null;
+    return { ...mapPlayerPopup, host: createSlot() };
+  }, [mapPlayerPopup]);
+  const hasMapPlayerSession = Boolean(mapPlayerSession);
+  useLayoutEffect(() => {
+    if (!playerSurface || !mapPlayerPopup || !hasMapPlayerSession) return;
+    mapPlayerPopup.host.appendChild(playerSurface.host);
+    return () => playerSurface.host.remove();
+  }, [playerSurface, mapPlayerPopup, hasMapPlayerSession]);
+
+  // Both windows undocked: the main window shows a second, linked view of the map.
+  const cameraLink = useMemo(
+    () => (isMapUndocked && isMapPlayerUndocked ? createMapCameraLink() : null),
+    [isMapUndocked, isMapPlayerUndocked],
+  );
+
+  const mapView = (
     <div
       ref={mapRootRef}
       onMouseMove={isFullscreen ? bumpFsHud : undefined}
@@ -5319,16 +5376,20 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           {onUndockMap && (
             <button
               type="button"
-              onClick={onUndockMap}
+              onClick={isMapUndocked ? onRedockMap : onUndockMap}
               className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors ${
                 isMapUndocked
                   ? "bg-emerald-600/25 border-emerald-500/60 text-emerald-200 hover:bg-emerald-600/35"
                   : "bg-zinc-800 hover:bg-zinc-700 border-transparent text-zinc-200"
               }`}
-              title="Undock World Map into its own screen/window while keeping the Player in the main window"
+              title={
+                isMapUndocked
+                  ? "Move the map back into the main window"
+                  : "Move the map to its own window, on any screen. The main window becomes the map player."
+              }
             >
               <ExternalLink className="w-3.5 h-3.5 text-emerald-400" />
-              <span className="hidden md:inline">{isMapUndocked ? "Focus Map" : "Undock"}</span>
+              <span className="hidden md:inline">{isMapUndocked ? "Redock" : "Undock"}</span>
             </button>
           )}
 
@@ -6125,6 +6186,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               }
             >
               <WorldGlobe3DCanvas
+                key={mapCanvasEpoch}
                 theme={mapTheme}
                 clusters={canvasClusters}
                 selectedClusterKey={selectedClusterKey}
@@ -6320,6 +6382,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             </React.Suspense>
           ) : (
           <OfflineVectorMapCanvas
+            key={mapCanvasEpoch}
             theme={mapTheme}
             layerOptions={layerOptions}
             clusters={canvasClusters}
@@ -6368,6 +6431,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   }
                 : null
             }
+            cameraLink={cameraLink}
             onPickLocation={(coords) => {
               setLocationPickerSession((prev) => (prev ? { ...prev, coords } : prev));
             }}
@@ -6791,188 +6855,15 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             <ExpandingProgressBadge indicator={expandingIndicator} />
           )}
 
-          {/* Embedded Map Player inside Map Viewport (leaves top toolbar & left panel intact) */}
-          {mapPlayerSession && mapPlayerHostProps && (
-            <div className="absolute inset-0 z-30 flex flex-col bg-black border-t border-zinc-800/80">
-              <div className="shrink-0 bg-zinc-900/95 border-b border-zinc-800 px-3 py-1.5 flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-2 min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => setMapPlayerSession(null)}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 text-[11px] font-medium cursor-pointer shrink-0 transition-colors"
-                    title="Return to Map View"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    <span>Back to Map</span>
-                  </button>
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-500/40 text-sky-300 text-[10px] font-mono font-semibold uppercase tracking-wide shrink-0">
-                      Map Player
-                    </span>
-                    <span
-                      className="text-xs font-semibold text-white truncate max-w-[260px]"
-                      title={mapPlayerSession.title}
-                    >
-                      {mapPlayerSession.title}
-                    </span>
-                    <span className="text-[11px] font-mono text-zinc-400 shrink-0 tabular-nums">
-                      ({mapPlayerSession.videos.length.toLocaleString()} item
-                      {mapPlayerSession.videos.length === 1 ? "" : "s"} stitched)
-                    </span>
-                    {mapPlayerSession.savedAlbum ? (
-                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-mono shrink-0">
-                        Saved Album
-                      </span>
-                    ) : (
-                      <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[10px] font-mono shrink-0">
-                        Temporary Unsaved Stitch
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={handleToggleMapPlayerSyncConfig}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer transition-colors ${
-                      mapPlayerSyncConfig
-                        ? "bg-emerald-600/25 border-emerald-500/60 text-emerald-200 hover:bg-emerald-600/35"
-                        : "bg-amber-600/20 border-amber-500/50 text-amber-200 hover:bg-amber-600/30"
-                    }`}
-                    title={
-                      mapPlayerSyncConfig
-                        ? "Synced with Main Player Config (editing any setting in Map Player automatically turns Sync OFF; click to detach manually)"
-                        : "Custom Map Player Config (Sync OFF — click to re-sync all HUD/Clock/Age Clock/Scrub settings from Main Player)"
-                    }
-                  >
-                    {mapPlayerSyncConfig ? (
-                      <Link2 className="w-3.5 h-3.5 text-emerald-400" />
-                    ) : (
-                      <Link2Off className="w-3.5 h-3.5 text-amber-400" />
-                    )}
-                    <span>Sync Config: {mapPlayerSyncConfig ? "ON" : "OFF"}</span>
-                  </button>
-
-                  {onSaveMapStitchAlbum && (
-                    <button
-                      type="button"
-                      onClick={handleOpenSaveStitchModal}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold cursor-pointer shadow-sm transition-colors"
-                      title="Save this stitched map collection as a named album in your Albums list"
-                    >
-                      <Save className="w-3.5 h-3.5" />
-                      <span>Save Stitch as Album</span>
-                    </button>
-                  )}
-
-                  {onUndockMapPlayer && (
-                    <button
-                      type="button"
-                      onClick={onUndockMapPlayer}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer transition-colors ${
-                        isMapPlayerUndocked
-                          ? "bg-teal-600/25 border-teal-500/60 text-teal-200 hover:bg-teal-600/35"
-                          : "bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-200"
-                      }`}
-                      title="Undock Map Player onto another screen so Map and Map Player can live on separate monitors"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5 text-teal-300" />
-                      <span>{isMapPlayerUndocked ? "Focus Player" : "Undock Player"}</span>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => setMapPlayerSession(null)}
-                    className="p-1 rounded-md text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
-                    title="Close Map Player"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              <div
-                key={mapPlayerSession.sessionKey}
-                className="flex-1 min-h-0 relative flex flex-col"
-              >
-                <UnifiedPlayer
-                  isActive={Boolean(isMapViewActive && mapPlayerSession)}
-                  configNamespace={MAP_PLAYER_NAMESPACE}
-                  syncConfigWithMain={mapPlayerSyncConfig}
-                  configSyncEpoch={mapPlayerSyncEpoch}
-                  onAutoDetachConfigSync={handleAutoDetachMapPlayerConfig}
-                  videos={mapPlayerSession.videos}
-                  allVideos={mapPlayerSession.videos}
-                  timeRangeStart={mapPlayerSession.timeRangeStart}
-                  timeRangeEnd={mapPlayerSession.timeRangeEnd}
-                  onChangeTimeRange={(start, end) =>
-                    setMapPlayerSession((prev) =>
-                      prev ? { ...prev, timeRangeStart: start, timeRangeEnd: end } : prev,
-                    )
-                  }
-                  jumpToTime={mapPlayerSession.jumpToTime}
-                  activeAlbum={
-                    mapPlayerSession.savedAlbum || {
-                      kind: "local",
-                      id: "__temp_map_player__",
-                      name: mapPlayerSession.title,
-                      directories: [],
-                      includeSubfolders: false,
-                      includePhotos: true,
-                      includeVideos: true,
-                      stitch: true,
-                      isMapCollection: true,
-                      mapFilter: mapPlayerSession.mapFilter,
-                    }
-                  }
-                  volume={mapPlayerHostProps.volume}
-                  onVolumeChange={mapPlayerHostProps.onVolumeChange}
-                  thumbnailScale={mapPlayerHostProps.thumbnailScale}
-                  setThumbnailScale={mapPlayerHostProps.setThumbnailScale}
-                  currentFootageScale={mapPlayerHostProps.currentFootageScale}
-                  setCurrentFootageScale={mapPlayerHostProps.setCurrentFootageScale}
-                  footageScrubScale={mapPlayerHostProps.footageScrubScale}
-                  setFootageScrubScale={mapPlayerHostProps.setFootageScrubScale}
-                  albumScrubScale={mapPlayerHostProps.albumScrubScale}
-                  setAlbumScrubScale={mapPlayerHostProps.setAlbumScrubScale}
-                  hoverThumbnailScale={mapPlayerHostProps.hoverThumbnailScale}
-                  hoverThumbnailOffset={mapPlayerHostProps.hoverThumbnailOffset}
-                  thumbnailLimit={mapPlayerHostProps.thumbnailLimit}
-                  setThumbnailLimit={mapPlayerHostProps.setThumbnailLimit}
-                  transitionDelay={mapPlayerHostProps.transitionDelay}
-                  autoplayDelay={mapPlayerHostProps.autoplayDelay}
-                  preloadBuffer={mapPlayerHostProps.preloadBuffer}
-                  minScrubThumbnailSize={mapPlayerHostProps.minScrubThumbnailSize}
-                  footageScrubRows={mapPlayerHostProps.footageScrubRows}
-                  wheelScrubDelay={mapPlayerHostProps.wheelScrubDelay}
-                  slowScrub1h={mapPlayerHostProps.slowScrub1h}
-                  slowScrub4h={mapPlayerHostProps.slowScrub4h}
-                  slowScrub12h={mapPlayerHostProps.slowScrub12h}
-                  pictureDuration={mapPlayerHostProps.pictureDuration}
-                  forceContinuousPlay={mapPlayerHostProps.forceContinuousPlay}
-                  setForceContinuousPlay={mapPlayerHostProps.setForceContinuousPlay}
-                  onUpdateVideo={mapPlayerHostProps.onUpdateVideo}
-                  onToggleExclude={mapPlayerHostProps.onToggleExclude}
-                  onRelinkVideo={mapPlayerHostProps.onRelinkVideo}
-                  onOpenFlags={mapPlayerHostProps.onOpenFlags}
-                  includePhotos={mapPlayerHostProps.includePhotos}
-                  onTogglePhotos={mapPlayerHostProps.onTogglePhotos}
-                  includeVideos={mapPlayerHostProps.includeVideos}
-                  onToggleVideos={mapPlayerHostProps.onToggleVideos}
-                  isSystemModalOpen={mapPlayerHostProps.isSystemModalOpen || isSaveStitchModalOpen}
-                  isMobileView={mapPlayerHostProps.isMobileView}
-                  onOpenOnMap={(_, coords, zoom) => {
-                    setMapPlayerSession(null);
-                    if (coords) {
-                      setCameraTarget({ coords, zoom: zoom || 12, reqId: Date.now() });
-                    }
-                  }}
-                />
-              </div>
-            </div>
-          )}
+          {/* The Map Player covers the map while both share the main window */}
+          <div
+            ref={playerOverMapRef}
+            className={
+              mapPlayerSession && !mapPopup && !mapPlayerPopup
+                ? "absolute inset-0 z-30 flex flex-col"
+                : "hidden"
+            }
+          />
 
           {/* Upgraded Mouse-Over Thumbnail Preview Card (hidden while fan-out covers the map) */}
           {!screensaverActive && hoverInfo && !selectedClusterKey && !fanoutState && (() => {
@@ -7077,10 +6968,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               setHistoryExpanded(false);
               setHistoryPanelOpen(false);
               setScreensaverPaused(true);
-              setIsFullscreen(false);
-              if (document.fullscreenElement) {
-                void document.exitFullscreen().catch(() => {});
-              }
+              exitFullscreen();
               setSidebarOpen(true);
               handleSelectPoint(pt);
             }}
@@ -7088,10 +6976,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               setHistoryExpanded(false);
               setHistoryPanelOpen(false);
               setScreensaverPaused(true);
-              setIsFullscreen(false);
-              if (document.fullscreenElement) {
-                void document.exitFullscreen().catch(() => {});
-              }
+              exitFullscreen();
               handleOpenInAlbumAction(alb, pt.video, 0);
             }}
             onPlayFull={(pt) => {
@@ -7100,10 +6985,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             }}
             onInfo={(pt) => {
               setScreensaverPaused(true);
-              if (document.fullscreenElement) {
-                setIsFullscreen(false);
-                void document.exitFullscreen().catch(() => {});
-              }
+              if (isFullscreen) exitFullscreen();
               openModalForTarget({
                 kind: "mediaInfo",
                 target: {
@@ -7145,10 +7027,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 setHistoryExpanded(false);
                 setHistoryPanelOpen(false);
                 setScreensaverPaused(true);
-                setIsFullscreen(false);
-                if (document.fullscreenElement) {
-                  void document.exitFullscreen().catch(() => {});
-                }
+                exitFullscreen();
                 setSidebarOpen(true);
                 handleSelectPoint(pt);
               }}
@@ -7156,10 +7035,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 setHistoryExpanded(false);
                 setHistoryPanelOpen(false);
                 setScreensaverPaused(true);
-                setIsFullscreen(false);
-                if (document.fullscreenElement) {
-                  void document.exitFullscreen().catch(() => {});
-                }
+                exitFullscreen();
                 handleOpenInAlbumAction(alb, pt.video, 0);
               }}
               onPlay={(pt) => {
@@ -7168,10 +7044,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               }}
               onInfo={(pt) => {
                 setScreensaverPaused(true);
-                if (document.fullscreenElement) {
-                  setIsFullscreen(false);
-                  void document.exitFullscreen().catch(() => {});
-                }
+                if (isFullscreen) exitFullscreen();
                 openModalForTarget({
                   kind: "mediaInfo",
                   target: {
@@ -7616,13 +7489,368 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           onOpenOnMap={(_, coords) => {
             setAdvancedInfoTarget(null);
             if (coords) {
-              setCameraTarget({ coords, zoom: 12, reqId: Date.now() });
+              flyTo(coords, 12);
             }
           }}
         />
       )}
-      {isSaveStitchModalOpen && mapPlayerSession && (
-        <div
+    </div>
+  );
+
+  const playSelected = () => {
+    if (!selectedCluster || !selectedPoint) return;
+    launchMapPlayerStitch({
+      points: selectedCluster.items,
+      focusPoint: selectedPoint,
+      title: selectedPoint.locationLabel || `${selectedCluster.items.length} items here`,
+    });
+  };
+
+  return (
+    <div className="relative flex flex-col flex-1 h-full min-h-0 w-full bg-zinc-950 overflow-hidden">
+      {/* Where the map lives while it is docked */}
+      <div ref={mapHomeRef} className={mapPopup ? "hidden" : "flex flex-col flex-1 min-h-0"} />
+
+      {/* With the map in its own window, this window is the map player, or the remote for both */}
+      <div className={mapPopup ? "flex flex-col flex-1 min-h-0" : "hidden"}>
+        {mapPopup && (
+          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-zinc-900 border-b border-zinc-800 text-[11px]">
+            <span className="text-zinc-300">
+              {mapPlayerPopup
+                ? "Remote for the map and map player"
+                : "The map is in its own window. What you play there plays here."}
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={fitAllPoints}
+                className={REMOTE_BUTTON}
+                title="Show every pin on the map"
+              >
+                <Globe className="w-3.5 h-3.5 text-emerald-400" />
+                Fit All
+              </button>
+              <button
+                type="button"
+                onClick={() => void setMapWindowFullscreen(!isMapWindowFullscreen)}
+                className={REMOTE_BUTTON}
+              >
+                <Maximize2 className="w-3.5 h-3.5 text-sky-300" />
+                {isMapWindowFullscreen ? "Exit Map Full Screen" : "Map Full Screen"}
+              </button>
+              <button type="button" onClick={onUndockMap} className={REMOTE_BUTTON}>
+                <Monitor className="w-3.5 h-3.5 text-sky-300" />
+                Show Map
+              </button>
+              <button type="button" onClick={onRedockMap} className={REMOTE_BUTTON}>
+                <ArrowLeft className="w-3.5 h-3.5 text-amber-400" />
+                Redock Map
+              </button>
+              {mapPlayerPopup && (
+                <button type="button" onClick={onRedockMapPlayer} className={REMOTE_BUTTON}>
+                  <ArrowLeft className="w-3.5 h-3.5 text-amber-400" />
+                  Redock Player
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+        <div className="flex flex-1 min-h-0">
+          {mapPopup && mapPlayerPopup && isMapViewActive && (
+            <div className="relative w-[30%] min-w-[240px] shrink-0 border-r border-zinc-800 overflow-hidden">
+              <OfflineVectorMapCanvas
+                theme={mapTheme}
+                layerOptions={layerOptions}
+                clusters={canvasClusters}
+                selectedClusterKey={selectedClusterKey}
+                onSelectCluster={(key) => {
+                  setSelectedClusterKey(key);
+                  setClusterItemIndex(0);
+                }}
+                initialCamera={savedMapSession.camera}
+                cameraLink={cameraLink}
+                cameraLinkId="remote"
+                onMapMoveOrZoomOut={is3DGlobe ? undefined : handleMapMoveOrZoomOut}
+                pinDisplayMode={pinDisplayMode}
+                animateThumbnails={effectiveRotateThumbnails}
+                thumbTick={thumbTick}
+                getClusterThumbUrl={getClusterThumbUrl}
+              />
+              {selectedPoint && (
+                <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 max-w-[92%] px-3 py-1.5 rounded-xl bg-zinc-950/95 border border-zinc-700 shadow-2xl">
+                  <span className="text-xs text-white truncate">
+                    {selectedPoint.locationLabel || selectedPoint.video.name}
+                    {selectedCluster && selectedCluster.items.length > 1
+                      ? ` (${selectedCluster.items.length.toLocaleString()} items)`
+                      : ""}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={playSelected}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold cursor-pointer shrink-0"
+                  >
+                    <Play className="w-3 h-3" />
+                    Play
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedClusterKey(null)}
+                    className="p-0.5 text-zinc-400 hover:text-white cursor-pointer shrink-0"
+                    title="Close"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+          <div className="relative flex flex-col flex-1 min-w-0 min-h-0">
+            <div
+              ref={playerInMainRef}
+              className={mapPlayerSession ? "flex flex-col flex-1 min-h-0" : "hidden"}
+            />
+            {!mapPlayerSession && mapPopup && <MapPlayerWaiting />}
+          </div>
+        </div>
+      </div>
+
+      {/* The undocked player's video keeps running here; display:none would pause its frames */}
+      <div
+        ref={playerParkedRef}
+        className="absolute inset-0 -z-10 opacity-0 pointer-events-none flex flex-col"
+      />
+
+      {mapPopup &&
+        createPortal(
+          <PanelWindowBar
+            popup={mapPopup}
+            onRedock={() => onRedockMap?.()}
+            fullscreen={mapWindowFullscreen}
+            handleKeys={!isFullscreen}
+          />,
+          mapPopup.host,
+        )}
+      {mapPlayerPopup &&
+        createPortal(
+          <>
+            <PanelWindowBar
+              popup={mapPlayerPopup}
+              title={mapPlayerSession ? `Map Player: ${mapPlayerSession.title}` : undefined}
+              onRedock={() => onRedockMapPlayer?.()}
+              fullscreen={playerWindowFullscreen}
+              // The player has its own full screen keys and buttons.
+              handleKeys={!mapPlayerSession}
+            >
+              {mapPlayerSession && onSaveMapStitchAlbum && !mapPlayerSession.savedAlbum && (
+                <button type="button" onClick={handleOpenSaveStitchModal} className={REMOTE_BUTTON}>
+                  <Save className="w-3 h-3 text-emerald-400" />
+                  Save Stitch as Album
+                </button>
+              )}
+            </PanelWindowBar>
+            {!mapPlayerSession && <MapPlayerWaiting />}
+          </>,
+          mapPlayerPopup.host,
+        )}
+
+      {isPlaced &&
+        createPortal(
+          <SurfaceWindowContext.Provider value={mapPopup?.win ?? null}>
+            {mapView}
+          </SurfaceWindowContext.Provider>,
+          mapSlot,
+        )}
+      {isPlaced &&
+        mapPlayerSession &&
+        mapPlayerHostProps &&
+        createPortal(
+          <div className="flex-1 min-h-0 flex flex-col bg-black border-t border-zinc-800/80">
+              <div className="shrink-0 bg-zinc-900/95 border-b border-zinc-800 px-3 py-1.5 flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setMapPlayerSession(null)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 text-[11px] font-medium cursor-pointer shrink-0 transition-colors"
+                    title={mapPopup ? "Close this and wait for the next pick on the map" : "Return to Map View"}
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>{mapPopup ? "Close" : "Back to Map"}</span>
+                  </button>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-500/40 text-sky-300 text-[10px] font-mono font-semibold uppercase tracking-wide shrink-0">
+                      Map Player
+                    </span>
+                    <span
+                      className="text-xs font-semibold text-white truncate max-w-[260px]"
+                      title={mapPlayerSession.title}
+                    >
+                      {mapPlayerSession.title}
+                    </span>
+                    <span className="text-[11px] font-mono text-zinc-400 shrink-0 tabular-nums">
+                      ({mapPlayerSession.videos.length.toLocaleString()} item
+                      {mapPlayerSession.videos.length === 1 ? "" : "s"} stitched)
+                    </span>
+                    {mapPlayerSession.savedAlbum ? (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-mono shrink-0">
+                        Saved Album
+                      </span>
+                    ) : (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[10px] font-mono shrink-0">
+                        Temporary Unsaved Stitch
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleToggleMapPlayerSyncConfig}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer transition-colors ${
+                      mapPlayerSyncConfig
+                        ? "bg-emerald-600/25 border-emerald-500/60 text-emerald-200 hover:bg-emerald-600/35"
+                        : "bg-amber-600/20 border-amber-500/50 text-amber-200 hover:bg-amber-600/30"
+                    }`}
+                    title={
+                      mapPlayerSyncConfig
+                        ? "Synced with Main Player Config (editing any setting in Map Player automatically turns Sync OFF; click to detach manually)"
+                        : "Custom Map Player Config (Sync OFF — click to re-sync all HUD/Clock/Age Clock/Scrub settings from Main Player)"
+                    }
+                  >
+                    {mapPlayerSyncConfig ? (
+                      <Link2 className="w-3.5 h-3.5 text-emerald-400" />
+                    ) : (
+                      <Link2Off className="w-3.5 h-3.5 text-amber-400" />
+                    )}
+                    <span>Sync Config: {mapPlayerSyncConfig ? "ON" : "OFF"}</span>
+                  </button>
+
+                  {onSaveMapStitchAlbum && (
+                    <button
+                      type="button"
+                      onClick={handleOpenSaveStitchModal}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold cursor-pointer shadow-sm transition-colors"
+                      title="Save this stitched map collection as a named album in your Albums list"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>Save Stitch as Album</span>
+                    </button>
+                  )}
+
+                  {onUndockMapPlayer && (
+                    <button
+                      type="button"
+                      onClick={isMapPlayerUndocked ? onRedockMapPlayer : onUndockMapPlayer}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer transition-colors ${
+                        isMapPlayerUndocked
+                          ? "bg-teal-600/25 border-teal-500/60 text-teal-200 hover:bg-teal-600/35"
+                          : "bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-200"
+                      }`}
+                      title="Undock Map Player onto another screen so Map and Map Player can live on separate monitors"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5 text-teal-300" />
+                      <span>{isMapPlayerUndocked ? "Redock Player" : "Undock Player"}</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setMapPlayerSession(null)}
+                    className="p-1 rounded-md text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
+                    title="Close Map Player"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div
+                key={mapPlayerSession.sessionKey}
+                className="flex-1 min-h-0 relative flex flex-col"
+              >
+                <UnifiedPlayer
+                  isActive={isMapViewActive || isMapPlayerUndocked}
+                  isVisibleInMainWindow={isMapViewActive && (isMapUndocked || !isMapPlayerUndocked)}
+                  undockedPopup={playerSurface}
+                  onToggleUndock={isMapPlayerUndocked ? onRedockMapPlayer : onUndockMapPlayer}
+                  configNamespace={MAP_PLAYER_NAMESPACE}
+                  syncConfigWithMain={mapPlayerSyncConfig}
+                  configSyncEpoch={mapPlayerSyncEpoch}
+                  onAutoDetachConfigSync={handleAutoDetachMapPlayerConfig}
+                  videos={mapPlayerSession.videos}
+                  allVideos={mapPlayerSession.videos}
+                  timeRangeStart={mapPlayerSession.timeRangeStart}
+                  timeRangeEnd={mapPlayerSession.timeRangeEnd}
+                  onChangeTimeRange={(start, end) =>
+                    setMapPlayerSession((prev) =>
+                      prev ? { ...prev, timeRangeStart: start, timeRangeEnd: end } : prev,
+                    )
+                  }
+                  jumpToTime={mapPlayerSession.jumpToTime}
+                  activeAlbum={
+                    mapPlayerSession.savedAlbum || {
+                      kind: "local",
+                      id: "__temp_map_player__",
+                      name: mapPlayerSession.title,
+                      directories: [],
+                      includeSubfolders: false,
+                      includePhotos: true,
+                      includeVideos: true,
+                      stitch: true,
+                      isMapCollection: true,
+                      mapFilter: mapPlayerSession.mapFilter,
+                    }
+                  }
+                  volume={mapPlayerHostProps.volume}
+                  onVolumeChange={mapPlayerHostProps.onVolumeChange}
+                  thumbnailScale={mapPlayerHostProps.thumbnailScale}
+                  setThumbnailScale={mapPlayerHostProps.setThumbnailScale}
+                  currentFootageScale={mapPlayerHostProps.currentFootageScale}
+                  setCurrentFootageScale={mapPlayerHostProps.setCurrentFootageScale}
+                  footageScrubScale={mapPlayerHostProps.footageScrubScale}
+                  setFootageScrubScale={mapPlayerHostProps.setFootageScrubScale}
+                  albumScrubScale={mapPlayerHostProps.albumScrubScale}
+                  setAlbumScrubScale={mapPlayerHostProps.setAlbumScrubScale}
+                  hoverThumbnailScale={mapPlayerHostProps.hoverThumbnailScale}
+                  hoverThumbnailOffset={mapPlayerHostProps.hoverThumbnailOffset}
+                  thumbnailLimit={mapPlayerHostProps.thumbnailLimit}
+                  setThumbnailLimit={mapPlayerHostProps.setThumbnailLimit}
+                  transitionDelay={mapPlayerHostProps.transitionDelay}
+                  autoplayDelay={mapPlayerHostProps.autoplayDelay}
+                  preloadBuffer={mapPlayerHostProps.preloadBuffer}
+                  minScrubThumbnailSize={mapPlayerHostProps.minScrubThumbnailSize}
+                  footageScrubRows={mapPlayerHostProps.footageScrubRows}
+                  wheelScrubDelay={mapPlayerHostProps.wheelScrubDelay}
+                  slowScrub1h={mapPlayerHostProps.slowScrub1h}
+                  slowScrub4h={mapPlayerHostProps.slowScrub4h}
+                  slowScrub12h={mapPlayerHostProps.slowScrub12h}
+                  pictureDuration={mapPlayerHostProps.pictureDuration}
+                  forceContinuousPlay={mapPlayerHostProps.forceContinuousPlay}
+                  setForceContinuousPlay={mapPlayerHostProps.setForceContinuousPlay}
+                  onUpdateVideo={mapPlayerHostProps.onUpdateVideo}
+                  onToggleExclude={mapPlayerHostProps.onToggleExclude}
+                  onRelinkVideo={mapPlayerHostProps.onRelinkVideo}
+                  onOpenFlags={mapPlayerHostProps.onOpenFlags}
+                  includePhotos={mapPlayerHostProps.includePhotos}
+                  onTogglePhotos={mapPlayerHostProps.onTogglePhotos}
+                  includeVideos={mapPlayerHostProps.includeVideos}
+                  onToggleVideos={mapPlayerHostProps.onToggleVideos}
+                  isSystemModalOpen={mapPlayerHostProps.isSystemModalOpen || isSaveStitchModalOpen}
+                  isMobileView={mapPlayerHostProps.isMobileView}
+                  onOpenOnMap={(_, coords, zoom) => {
+                    // With the map in its own window both can be seen at once, so keep playing.
+                    if (!mapPopup && !mapPlayerPopup) setMapPlayerSession(null);
+                    if (coords) flyTo(coords, zoom || 12);
+                  }}
+                />
+              </div>
+            </div>,
+          playerSlot,
+        )}
+      {isSaveStitchModalOpen &&
+        mapPlayerSession &&
+        createPortal(
+          <div
           className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
           onClick={() => setIsSaveStitchModalOpen(false)}
         >
@@ -7694,8 +7922,9 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               </div>
             </form>
           </div>
-        </div>
-      )}
+        </div>,
+          surfacePortalTarget(saveStitchWindow),
+        )}
     </div>
   );
 };

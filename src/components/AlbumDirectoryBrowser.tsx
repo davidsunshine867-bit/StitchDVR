@@ -1,3 +1,4 @@
+import { eventWindow, useSurfaceWindow } from "../multiscreen/surfaceContext";
 import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { Album, VideoFile } from "../types";
 import {
@@ -1753,6 +1754,10 @@ const FilmstripMediaRow: React.FC<{
 );
 FilmstripMediaRow.displayName = "FilmstripMediaRow";
 
+// Read from the element itself: this view may be in its own window.
+const fullscreenElementOf = (el: Element | null): Element | null =>
+  (el?.getRootNode() as Document | undefined)?.fullscreenElement ?? null;
+
 export default function AlbumDirectoryBrowser({
   album,
   videos,
@@ -1781,6 +1786,7 @@ export default function AlbumDirectoryBrowser({
   onChangeMinScrubThumbnailSize,
   authorizedDrives,
 }: AlbumDirectoryBrowserProps) {
+  const surfaceWin = useSurfaceWindow();
   const effectiveVisible = isActive !== undefined ? isActive : isVisible;
   const showIncludeControls = explorerMode || Boolean(onToggleExclude || onBatchToggleExclude);
   const isSidebar = variant === "sidebar";
@@ -2550,8 +2556,8 @@ export default function AlbumDirectoryBrowser({
     if (previewVideoRef.current) {
       try { previewVideoRef.current.pause(); } catch {}
     }
-    if (previewContainerRef.current && document.fullscreenElement === previewContainerRef.current) {
-      document.exitFullscreen?.().catch?.(() => {});
+    if (previewContainerRef.current && fullscreenElementOf(previewContainerRef.current) === previewContainerRef.current) {
+      surfaceWin.document.exitFullscreen?.().catch?.(() => {});
     }
     pendingPreviewSeekRef.current = null;
     setIsPreviewPlaying(false);
@@ -2569,16 +2575,14 @@ export default function AlbumDirectoryBrowser({
   useEffect(() => {
     const onFsChange = () => {
       const container = previewContainerRef.current;
-      const fsEl = document.fullscreenElement || (document as any).webkitFullscreenElement;
+      const fsEl = fullscreenElementOf(container);
       setIsPreviewFullscreen(Boolean(container && fsEl === container));
     };
-    document.addEventListener("fullscreenchange", onFsChange);
-    document.addEventListener("webkitfullscreenchange", onFsChange);
+    surfaceWin.document.addEventListener("fullscreenchange", onFsChange);
     return () => {
-      document.removeEventListener("fullscreenchange", onFsChange);
-      document.removeEventListener("webkitfullscreenchange", onFsChange);
+      surfaceWin.document.removeEventListener("fullscreenchange", onFsChange);
     };
-  }, []);
+  }, [surfaceWin]);
 
   const activePreviewVideo = useMemo(
     () => (activePreviewId ? videos.find((v) => v.id === activePreviewId) || null : null),
@@ -4219,7 +4223,7 @@ export default function AlbumDirectoryBrowser({
                   const onMove = (ev: PointerEvent) => {
                     latestW = Math.max(
                       260,
-                      Math.min(window.innerWidth - 260, startW - (ev.clientX - startX)),
+                      Math.min(eventWindow(ev).innerWidth - 260, startW - (ev.clientX - startX)),
                     );
                     setPreviewPaneWidth(latestW);
                   };
@@ -4405,8 +4409,8 @@ export default function AlbumDirectoryBrowser({
                       onClick={() => {
                         const container = previewContainerRef.current;
                         if (!container) return;
-                        if (document.fullscreenElement === container) {
-                          document.exitFullscreen?.().catch?.(() => {});
+                        if (fullscreenElementOf(container) === container) {
+                          surfaceWin.document.exitFullscreen?.().catch?.(() => {});
                         } else if (container.requestFullscreen) {
                           container.requestFullscreen().catch?.(() => {});
                         }

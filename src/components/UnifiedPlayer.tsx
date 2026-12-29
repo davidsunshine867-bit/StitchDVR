@@ -99,14 +99,13 @@ import React, {
 } from "react";
 import { createPortal } from "react-dom";
 import { MediaMirrorCanvas } from "./MediaMirrorCanvas";
-import { isEventFromOtherWindow } from "../multiscreen/inputBridge";
-import type { PlayerPopupHandle } from "../multiscreen/playerPopup";
-import { SurfaceWindowContext, surfacePortalTarget } from "../multiscreen/surfaceContext";
+import type { PanelPopupHandle } from "../multiscreen/panelPopup";
+import { eventWindow, SurfaceWindowContext, surfacePortalTarget } from "../multiscreen/surfaceContext";
 import {
-  isPlayerWindowFullscreen,
-  setPlayerWindowFullscreen,
-  togglePlayerWindowMaximized,
-} from "../multiscreen/playerWindowControls";
+  isPanelWindowFullscreen,
+  setPanelWindowFullscreen,
+  togglePanelWindowMaximized,
+} from "../multiscreen/panelWindowControls";
 import { getFrameWithinSecond } from "../clockUtils";
 import NewFlagModal from "./NewFlagModal";
 import {
@@ -528,7 +527,7 @@ interface UnifiedPlayerProps {
   configSyncEpoch?: number;
   onAutoDetachConfigSync?: () => void;
   /** Window the player is undocked into. While set, this window acts as its remote control. */
-  undockedPopup?: PlayerPopupHandle | null;
+  undockedPopup?: PanelPopupHandle | null;
   /** Undocks the player, or brings it back. The button is hidden when this is missing. */
   onToggleUndock?: () => void;
   /** False while another view covers the player in the main window. */
@@ -9512,7 +9511,7 @@ function UnifiedPlayerCore({
   const setPopupFullscreenMode = useCallback(async (next: boolean) => {
     const popup = undockedPopupRef.current;
     if (!popup) return;
-    const ok = await setPlayerWindowFullscreen(popup.win, next);
+    const ok = await setPanelWindowFullscreen(popup, next);
     if (!ok) return;
     if (next) {
       setPopupFullViewport((prev) => {
@@ -9583,7 +9582,7 @@ function UnifiedPlayerCore({
     const { win } = undockedPopup;
     let cancelled = false;
     const syncWindowState = async () => {
-      const fs = await isPlayerWindowFullscreen(win);
+      const fs = await isPanelWindowFullscreen(undockedPopup);
       if (!cancelled && !fs && isTauriDesktop()) {
         setPopupMaximized(
           win.outerWidth >= win.screen.availWidth && win.outerHeight >= win.screen.availHeight,
@@ -9704,8 +9703,12 @@ function UnifiedPlayerCore({
 
     // Keys typed in the undocked window belong to its player only. Keys typed in the main window
     // belong to it only while the remote control is on screen.
-    const isKeyForAnotherPlayer = (e: KeyboardEvent) =>
-      isEventFromOtherWindow(e) ? !isUndocked : isUndocked && !isVisibleInMainWindow;
+    const isKeyForAnotherPlayer = (e: KeyboardEvent) => {
+      const from = eventWindow(e);
+      return from !== window
+        ? from !== undockedPopupRef.current?.win
+        : isUndocked && !isVisibleInMainWindow;
+    };
 
     const handleLockedSecondaryKeyEvent = (e: KeyboardEvent) => {
       if (isKeyForAnotherPlayer(e)) return;
@@ -9776,6 +9779,12 @@ function UnifiedPlayerCore({
         Boolean(target?.closest?.('input, textarea, [contenteditable="true"]'));
       if (isTextInput) {
         return; // Ignore all hotkeys while typing into any text box in the entire app!
+      }
+
+      if (e.key === "F11" && undockedPopupRef.current && eventWindow(e) === undockedPopupRef.current.win) {
+        e.preventDefault();
+        void setPopupFullscreenMode(!popupFullscreenRef.current);
+        return;
       }
 
       if (e.key === "Escape") {
@@ -9925,7 +9934,7 @@ function UnifiedPlayerCore({
   useEffect(() => {
     if (typeof window === "undefined") return;
     const handleGlobalPointerTrack = (e: MouseEvent) => {
-      if (isEventFromOtherWindow(e)) return;
+      if (eventWindow(e) !== window) return;
       lastGlobalPointerPosRef.current = { x: e.clientX, y: e.clientY };
       const overVideo = evaluatePointerOverVideoWindow(e.clientX, e.clientY, e.target);
       setIsPointerOverVideoWindow((prev) => (prev === overVideo ? prev : overVideo));
@@ -18268,7 +18277,7 @@ function UnifiedPlayerCore({
               setIsFullWindow((prev) => !prev);
               return;
             }
-            const next = await togglePlayerWindowMaximized();
+            const next = undockedPopup ? await togglePanelWindowMaximized(undockedPopup) : null;
             if (next !== null) setPopupMaximized(next);
           };
 

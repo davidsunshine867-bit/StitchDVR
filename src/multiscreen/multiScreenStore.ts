@@ -2,11 +2,9 @@ import { isTauriDesktop } from "../platformFs";
 import { safeLocalStorage } from "../utils";
 import {
   DOCKABLE_PANELS,
-  DOCKABLE_PANEL_MAP,
   DockablePanelId,
   MonitorInfo,
   MonitorSnapPreset,
-  MultiScreenMessage,
   MultiScreenPreferences,
   PanelWindowGeometry,
   WindowLayoutPreset,
@@ -15,21 +13,14 @@ import {
 export const WINDOW_LAYOUTS_STORAGE_KEY = "stitch_dvr_window_layouts_v1";
 export const MULTISCREEN_PREFS_STORAGE_KEY = "stitch_dvr_multiscreen_prefs_v1";
 export const MULTISCREEN_LAST_SESSION_KEY = "stitch_dvr_multiscreen_last_session_v1";
-export const MULTISCREEN_CHANNEL_NAME = "stitchdvr_multiscreen_v1";
 
 export const DEFAULT_MULTISCREEN_PREFS: MultiScreenPreferences = {
   autoRestoreLastLayout: false,
   autoRestoreDefaultLayout: false,
-  cascadeOnSecondaryMonitor: true,
+  openOnDisplay: "other",
   defaultAlwaysOnTop: false,
-  closeUndockedWithMain: true,
   showUndockedStrip: true,
   lastActiveLayoutId: null,
-};
-
-export const isDockablePanelId = (raw: string | null | undefined): raw is DockablePanelId => {
-  if (!raw) return false;
-  return raw in DOCKABLE_PANEL_MAP;
 };
 
 export function loadMultiScreenPrefs(): MultiScreenPreferences {
@@ -37,9 +28,13 @@ export function loadMultiScreenPrefs(): MultiScreenPreferences {
   if (!raw) return { ...DEFAULT_MULTISCREEN_PREFS };
   try {
     const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return { ...DEFAULT_MULTISCREEN_PREFS };
+    // Up to 1.1.43 this was a yes/no setting.
+    const { cascadeOnSecondaryMonitor, ...rest } = parsed;
     return {
       ...DEFAULT_MULTISCREEN_PREFS,
-      ...(parsed && typeof parsed === "object" ? parsed : {}),
+      ...(cascadeOnSecondaryMonitor === false ? { openOnDisplay: "main" as const } : {}),
+      ...rest,
     };
   } catch {
     return { ...DEFAULT_MULTISCREEN_PREFS };
@@ -79,7 +74,7 @@ export function saveNewLayoutPreset(
   panels: WindowLayoutPreset["panels"],
   mainWindow?: WindowLayoutPreset["mainWindow"],
   notes?: string,
-): WindowLayoutPreset {
+): WindowLayoutPreset[] {
   const now = Date.now();
   const preset: WindowLayoutPreset = {
     id: createLayoutId(),
@@ -93,8 +88,9 @@ export function saveNewLayoutPreset(
     panels,
   };
   const existing = loadSavedLayouts();
-  saveLayoutsList([preset, ...existing]);
-  return preset;
+  const next = [preset, ...existing];
+  saveLayoutsList(next);
+  return next;
 }
 
 export function overwriteLayoutPreset(
@@ -363,34 +359,6 @@ export async function listAvailableMonitors(): Promise<MonitorInfo[]> {
   }
 }
 
-export async function nativeOpenDetachedPanel(
-  panelId: DockablePanelId,
-  opts?: {
-    x?: number;
-    y?: number;
-    width?: number;
-    height?: number;
-    maximized?: boolean;
-    alwaysOnTop?: boolean;
-    monitorIndex?: number | null;
-  },
-): Promise<PanelWindowGeometry | null> {
-  if (!isTauriDesktop()) return null;
-  const meta = DOCKABLE_PANEL_MAP[panelId];
-  const invoke = await getInvoke();
-  return await invoke<PanelWindowGeometry>("open_detached_panel_window", {
-    panelId,
-    title: meta.label,
-    x: opts?.x ?? null,
-    y: opts?.y ?? null,
-    width: opts?.width ?? meta.defaultWidth,
-    height: opts?.height ?? meta.defaultHeight,
-    maximized: opts?.maximized ?? false,
-    alwaysOnTop: opts?.alwaysOnTop ?? false,
-    monitorIndex: opts?.monitorIndex ?? null,
-  });
-}
-
 export async function nativeCloseDetachedPanel(panelId: DockablePanelId): Promise<void> {
   if (!isTauriDesktop()) return;
   try {
@@ -506,27 +474,6 @@ export async function nativeRedockAllPanels(): Promise<number> {
   } catch {
     return 0;
   }
-}
-
-// ===== BroadcastChannel Live Sync Bus =====
-
-export function createMultiScreenChannel(): BroadcastChannel | null {
-  if (typeof BroadcastChannel === "undefined") return null;
-  try {
-    return new BroadcastChannel(MULTISCREEN_CHANNEL_NAME);
-  } catch {
-    return null;
-  }
-}
-
-export function postMultiScreenMessage(
-  channel: BroadcastChannel | null,
-  msg: MultiScreenMessage,
-): void {
-  if (!channel) return;
-  try {
-    channel.postMessage(msg);
-  } catch {}
 }
 
 export function getAllDockablePanelIds(): DockablePanelId[] {

@@ -1,3 +1,4 @@
+import { surfacePortalTarget, useSurfaceWindow } from "../multiscreen/surfaceContext";
 import { Album, AlbumScanStats } from "../types";
 import {
   safeLocalStorage,
@@ -263,6 +264,7 @@ const FloatingWindow: React.FC<FloatingWindowProps> = ({
   defaultPosition = { x: 140, y: 140 },
   defaultSize = { width: 660, height: 520 },
 }) => {
+  const surfaceWin = useSurfaceWindow();
   const [position, setPosition] = useState(defaultPosition);
   const [size, setSize] = useState(defaultSize);
   const [isDragging, setIsDragging] = useState(false);
@@ -391,7 +393,7 @@ const FloatingWindow: React.FC<FloatingWindowProps> = ({
         </svg>
       </div>
     </div>,
-    document.body,
+    surfacePortalTarget(surfaceWin),
   );
 };
 
@@ -1009,6 +1011,8 @@ export default function SettingsManager({
   albums = [],
   setAlbums,
 }: SettingsManagerProps) {
+  const surfaceWinRef = useRef<Window>(window);
+  surfaceWinRef.current = useSurfaceWindow();
   
   const { displayVersion: appDisplayVersion } = useAppVersion();
 
@@ -1583,7 +1587,7 @@ export default function SettingsManager({
         window.clearTimeout(focusedSectionTimerRef.current);
       }
       window.setTimeout(() => {
-        const el = document.getElementById(`settings-section-${sectionId}`);
+        const el = surfaceWinRef.current.document.getElementById(`settings-section-${sectionId}`);
         if (el) {
           el.scrollIntoView({ behavior: "smooth", block: "center" });
         }
