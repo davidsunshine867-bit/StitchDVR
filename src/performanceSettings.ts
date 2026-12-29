@@ -540,8 +540,15 @@ export function getCachedOsPowerThrottlingProbe(): OsPowerThrottlingProbe | null
   return cachedOsPowerProbe;
 }
 
+const OS_POWER_PROBE_MAX_AGE_MS = 10 * 60 * 1000;
+let osPowerProbeStartedAt = -Infinity;
+
+/** Starts powercfg.exe, and the answer is only used in diagnostics reports, so ask rarely. */
 export async function refreshOsPowerThrottlingProbe(): Promise<OsPowerThrottlingProbe | null> {
   if (!isTauriEnvironment()) return null;
+  const now = performance.now();
+  if (now - osPowerProbeStartedAt < OS_POWER_PROBE_MAX_AGE_MS) return cachedOsPowerProbe;
+  osPowerProbeStartedAt = now;
   try {
     const probe = await invokeTauriCommand<OsPowerThrottlingProbe>(
       "get_os_power_throttling_probe",
@@ -556,23 +563,34 @@ export async function refreshOsPowerThrottlingProbe(): Promise<OsPowerThrottling
   }
 }
 
+let powerSyncRunning = false;
+let powerSyncNext: { active: boolean; fullscreen: boolean } | null = null;
+
+/** One request at a time and the latest wins, so quick skipping cannot pile up or reorder them. */
 export async function syncPlaybackPowerPriorityToTauri(
   active: boolean,
   fullscreen: boolean,
-): Promise<PlaybackPowerPriorityStatus | null> {
-  if (!isTauriEnvironment()) return null;
+): Promise<void> {
+  if (!isTauriEnvironment()) return;
+  powerSyncNext = { active, fullscreen };
+  if (powerSyncRunning) return;
+  powerSyncRunning = true;
   try {
-    const status = await invokeTauriCommand<PlaybackPowerPriorityStatus>(
-      "set_playback_power_priority",
-      { active, fullscreen },
-    );
-    if (status && typeof status === "object") {
-      cachedPlaybackPowerStatus = status;
-      return status;
+    while (powerSyncNext) {
+      const args = powerSyncNext;
+      powerSyncNext = null;
+      try {
+        const status = await invokeTauriCommand<PlaybackPowerPriorityStatus>(
+          "set_playback_power_priority",
+          args,
+        );
+        if (status && typeof status === "object") cachedPlaybackPowerStatus = status;
+      } catch {
+        // Best effort: playback works without the priority boost.
+      }
     }
-    return null;
-  } catch {
-    return null;
+  } finally {
+    powerSyncRunning = false;
   }
 }
 

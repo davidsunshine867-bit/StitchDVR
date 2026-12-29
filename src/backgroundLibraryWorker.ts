@@ -295,6 +295,7 @@ export function startBackgroundLibraryWorker(hooks: BackgroundLibraryWorkerHooks
   const token = ++workerCancelToken;
   const bgLoadedVideos = new Map<string, VideoFile[]>();
   const processedThisCycle = new Set<string>();
+  const cacheSavedAt = new Map<string, number>();
   const warmedThumbIds = new Set<string>();
   const warmedStripIds = new Set<string>();
   let albumsRescanned = 0;
@@ -354,16 +355,25 @@ export function startBackgroundLibraryWorker(hooks: BackgroundLibraryWorkerHooks
             lastMessage: `Checking cache for "${alb.name}"`,
           });
 
-          const rec = await loadAlbumMediaCache(alb.id);
-          const hasCache = Boolean(rec && rec.entries && rec.entries.length > 0);
           const existingRam = hooks.getCachedVideos(alb.id);
+          // Reading a big album's cache blocks the page (about 1 s for 236k items), so read it once
+          // and use the copy in memory on later passes.
+          let savedAt = existingRam?.length ? cacheSavedAt.get(alb.id) : undefined;
+          let rec: Awaited<ReturnType<typeof loadAlbumMediaCache>> = null;
+          if (savedAt === undefined) {
+            rec = await loadAlbumMediaCache(alb.id);
+            if (rec?.entries?.length) {
+              savedAt = rec.savedAt || 0;
+              cacheSavedAt.set(alb.id, savedAt);
+            }
+          }
 
-          if (hasCache && rec) {
+          if (savedAt !== undefined) {
             cachedCount += 1;
             const rehydrated =
               existingRam && existingRam.length > 0
                 ? existingRam
-                : rehydrateCachedVideos(rec.entries);
+                : rehydrateCachedVideos(rec?.entries ?? []);
             if (rehydrated.length > 0) {
               bgLoadedVideos.set(alb.id, rehydrated);
               if (!existingRam || existingRam.length === 0) {
@@ -372,7 +382,7 @@ export function startBackgroundLibraryWorker(hooks: BackgroundLibraryWorkerHooks
             }
 
             // Check stale threshold (default 30 days)
-            const lastScanMs = alb.scanStats?.lastScannedTimestamp || rec.savedAt || 0;
+            const lastScanMs = alb.scanStats?.lastScannedTimestamp || savedAt;
             const ageMs = lastScanMs > 0 ? Date.now() - lastScanMs : Infinity;
             const maxAgeMs = Math.max(1, liveCfg.autoRescanDays) * DAY_MS;
             const shouldRescanStale =

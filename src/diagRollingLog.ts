@@ -9,11 +9,18 @@ const FLUSH_DEBOUNCE_MS = 200;
 
 export const ROLLING_LOG_STATUS_EVENT = "stitch-diag-rolling-status";
 
+export const MIN_LOG_BYTES = 100 * 1024;
+export const MAX_LOG_BYTES = 500 * 1024 * 1024;
+
+/** The rotating temp logs and the single live log are independent: either can be on alone. */
 export interface RollingDiagConfig {
-  enabled: boolean;
+  tempEnabled: boolean;
   tempDir: string;
-  customFilePath: string;
   maxFiles: number;
+  liveEnabled: boolean;
+  /** Empty means the default live file in the default temp folder. */
+  liveFilePath: string;
+  liveMaxBytes: number;
 }
 
 export interface BrowserTempDiagFile {
@@ -24,11 +31,15 @@ export interface BrowserTempDiagFile {
 }
 
 export interface RollingDiagStatus {
-  enabled: boolean;
+  tempEnabled: boolean;
+  liveEnabled: boolean;
   isDesktop: boolean;
   tempDir: string;
   defaultTempDir: string;
-  customFilePath: string;
+  liveFilePath: string;
+  /** Where the live log was last written, including the default location. */
+  activeLiveFile: string | null;
+  liveMaxBytes: number;
   maxFiles: number;
   maxFileBytes: number;
   totalBudgetBytes: number;
@@ -36,8 +47,8 @@ export interface RollingDiagStatus {
   activeTempFileBytes: number;
   tempFileCount: number;
   totalTempBytes: number;
-  customFileBytes: number | null;
-  customFileError: string | null;
+  liveFileBytes: number | null;
+  liveFileError: string | null;
   lastFlushAt: number | null;
   lastError: string | null;
   files: string[];
@@ -45,32 +56,48 @@ export interface RollingDiagStatus {
 }
 
 const DEFAULT_CONFIG: RollingDiagConfig = {
-  enabled: true,
+  tempEnabled: true,
   tempDir: "",
-  customFilePath: "",
   maxFiles: 5,
+  liveEnabled: false,
+  liveFilePath: "",
+  liveMaxBytes: 5 * 1024 * 1024,
 };
+
+const clampBytes = (n: number): number =>
+  Math.max(MIN_LOG_BYTES, Math.min(MAX_LOG_BYTES, Math.round(n)));
+const clampFiles = (n: number): number => Math.max(1, Math.min(100, Math.round(n)));
 
 function loadConfig(): RollingDiagConfig {
   try {
     const raw = safeLocalStorage.getItem(ROLLING_CONFIG_KEY);
     if (!raw) return { ...DEFAULT_CONFIG };
     const parsed = JSON.parse(raw);
-    const maxFiles = Math.max(
-      1,
-      Math.min(100, Math.round(Number(parsed?.maxFiles) || DEFAULT_CONFIG.maxFiles)),
-    );
+    const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+    const maxFiles = clampFiles(Number(parsed?.maxFiles) || DEFAULT_CONFIG.maxFiles);
+    // Before 1.1.46 one switch ran both logs, and the live file was capped at file size x file count.
+    const oldEnabled = typeof parsed?.enabled === "boolean" ? parsed.enabled : true;
+    const liveFilePath = text(parsed?.liveFilePath ?? parsed?.customFilePath);
+    const oldFileBytes =
+      Number(safeLocalStorage.getItem("stitch_dvr_advanced_diag_max_bytes")) || 1024 * 1024;
     return {
-      enabled: typeof parsed?.enabled === "boolean" ? parsed.enabled : true,
-      tempDir: typeof parsed?.tempDir === "string" ? parsed.tempDir.trim() : "",
-      customFilePath:
-        typeof parsed?.customFilePath === "string" ? parsed.customFilePath.trim() : "",
+      tempEnabled: typeof parsed?.tempEnabled === "boolean" ? parsed.tempEnabled : oldEnabled,
+      tempDir: text(parsed?.tempDir),
       maxFiles,
+      liveEnabled:
+        typeof parsed?.liveEnabled === "boolean"
+          ? parsed.liveEnabled
+          : oldEnabled && liveFilePath !== "",
+      liveFilePath,
+      liveMaxBytes: clampBytes(Number(parsed?.liveMaxBytes) || oldFileBytes * maxFiles),
     };
   } catch {
     return { ...DEFAULT_CONFIG };
   }
 }
+
+/** The live log needs a real file, so it only exists in the desktop app. */
+const isAnyLogOn = (): boolean => config.tempEnabled || (config.liveEnabled && isTauriDesktop());
 
 let config: RollingDiagConfig = loadConfig();
 let currentMaxFileBytesGetter: () => number = () => 1024 * 1024;
@@ -83,8 +110,9 @@ let cachedDefaultTempDir = "";
 let cachedStatus: RollingDiagStatus | null = null;
 let lastFlushAt: number | null = null;
 let lastError: string | null = null;
-let customFileBytes: number | null = null;
-let customFileError: string | null = null;
+let liveFileBytes: number | null = null;
+let liveFileError: string | null = null;
+let activeLiveFile: string | null = null;
 let activeTempFile: string | null = null;
 let activeTempFileBytes = 0;
 let tempFileCount = 0;
@@ -108,11 +136,14 @@ function getEffectiveMaxFileBytes(): number {
 function emitStatus(): void {
   const maxFileBytes = getEffectiveMaxFileBytes();
   cachedStatus = {
-    enabled: config.enabled,
+    tempEnabled: config.tempEnabled,
+    liveEnabled: config.liveEnabled,
     isDesktop: isTauriDesktop(),
     tempDir: config.tempDir || cachedDefaultTempDir,
     defaultTempDir: cachedDefaultTempDir,
-    customFilePath: config.customFilePath,
+    liveFilePath: config.liveFilePath,
+    activeLiveFile,
+    liveMaxBytes: config.liveMaxBytes,
     maxFiles: config.maxFiles,
     maxFileBytes,
     totalBudgetBytes: maxFileBytes * config.maxFiles,
@@ -120,8 +151,8 @@ function emitStatus(): void {
     activeTempFileBytes,
     tempFileCount,
     totalTempBytes,
-    customFileBytes,
-    customFileError,
+    liveFileBytes,
+    liveFileError,
     lastFlushAt,
     lastError,
     files: fileList,
@@ -146,7 +177,7 @@ function attachUnloadHooks(): void {
   if (unloadHooksAttached || typeof window === "undefined") return;
   unloadHooksAttached = true;
   const triggerFlush = () => {
-    if (pendingLines.length > 0 && config.enabled) {
+    if (pendingLines.length > 0 && isAnyLogOn()) {
       void flushRollingLogQueueNow();
     }
   };
@@ -168,9 +199,9 @@ export function initRollingDiagnostics(): void {
   rollingStartupInitialized = true;
   attachUnloadHooks();
   void refreshRollingDiagTempStatus();
-  if (config.enabled) {
+  if (isAnyLogOn()) {
     enqueueRollingLogLine(
-      `[${new Date().toISOString()}] [${new Date().toLocaleTimeString()}] [INFO   ] [SYSTEM    ] Stitch DVR Rolling Diagnostics initialized (persistent temp rolling log active)`,
+      `[${new Date().toISOString()}] [${new Date().toLocaleTimeString()}] [INFO   ] [SYSTEM    ] Stitch DVR diagnostics started (temp logs ${config.tempEnabled ? "on" : "off"}, live log ${config.liveEnabled ? "on" : "off"})`,
       true,
     );
   }
@@ -186,25 +217,38 @@ export function getRollingDiagStatus(): RollingDiagStatus {
 }
 
 export function updateRollingDiagConfig(partial: Partial<RollingDiagConfig>): RollingDiagConfig {
+  const wasOn = isAnyLogOn();
   config = {
-    enabled: typeof partial.enabled === "boolean" ? partial.enabled : config.enabled,
-    tempDir: typeof partial.tempDir === "string" ? partial.tempDir.trim() : config.tempDir,
-    customFilePath:
-      typeof partial.customFilePath === "string"
-        ? partial.customFilePath.trim()
-        : config.customFilePath,
-    maxFiles:
-      typeof partial.maxFiles === "number" && Number.isFinite(partial.maxFiles)
-        ? Math.max(1, Math.min(100, Math.round(partial.maxFiles)))
-        : config.maxFiles,
+    ...config,
+    ...partial,
+    tempDir: (partial.tempDir ?? config.tempDir).trim(),
+    liveFilePath: (partial.liveFilePath ?? config.liveFilePath).trim(),
+    maxFiles: Number.isFinite(partial.maxFiles) ? clampFiles(partial.maxFiles!) : config.maxFiles,
+    liveMaxBytes: Number.isFinite(partial.liveMaxBytes)
+      ? clampBytes(partial.liveMaxBytes!)
+      : config.liveMaxBytes,
   };
-  if (typeof partial.customFilePath === "string") {
-    customFileError = null;
+  if (partial.liveFilePath !== undefined || partial.liveEnabled !== undefined) {
+    liveFileError = null;
+    activeLiveFile = null;
+    liveFileBytes = null;
+  }
+  if (partial.tempEnabled !== undefined) lastError = null;
+  if (wasOn && !isAnyLogOn()) {
+    pendingLines = [];
+    pendingChars = 0;
   }
   saveConfig();
   emitStatus();
-  if (config.enabled) {
+  if (config.tempEnabled) {
     void refreshRollingDiagTempStatus();
+  }
+  // Create the live file right away, so it is there to see as soon as the switch goes on.
+  if (config.liveEnabled && (partial.liveEnabled || partial.liveFilePath !== undefined)) {
+    enqueueRollingLogLine(
+      `[${new Date().toISOString()}] [INFO   ] [SYSTEM    ] STITCH DVR live diagnostics log on (max ${(config.liveMaxBytes / (1024 * 1024)).toFixed(1)} MB)`,
+      true,
+    );
   }
   return { ...config };
 }
@@ -226,7 +270,7 @@ function buildSessionHeader(): string {
 }
 
 export function enqueueRollingLogLine(line: string, urgent: boolean = false): void {
-  if (!config.enabled) return;
+  if (!isAnyLogOn()) return;
   attachUnloadHooks();
 
   if (!sessionHeaderWritten) {
@@ -322,8 +366,26 @@ async function appendToBrowserTempStore(
   }));
 }
 
+interface NativeTempStatus {
+  tempDir: string;
+  fileCount: number;
+  totalBytes: number;
+  activeFile: string | null;
+  activeFileBytes: number;
+  files: string[];
+}
+
+function applyNativeTempStatus(st: NativeTempStatus): void {
+  if (!config.tempDir && st.tempDir) cachedDefaultTempDir = st.tempDir;
+  activeTempFile = st.activeFile;
+  activeTempFileBytes = st.activeFileBytes;
+  tempFileCount = st.fileCount;
+  totalTempBytes = st.totalBytes;
+  fileList = st.files || [];
+}
+
 export async function flushRollingLogQueueNow(): Promise<void> {
-  if (flushing || pendingLines.length === 0 || !config.enabled) return;
+  if (flushing || pendingLines.length === 0 || !isAnyLogOn()) return;
   flushing = true;
   const chunk = pendingLines.join("");
   pendingLines = [];
@@ -336,33 +398,29 @@ export async function flushRollingLogQueueNow(): Promise<void> {
     if (isTauriDesktop()) {
       const invoke = await getTauriInvoke();
       const res = await invoke<{
-        tempDir: string;
-        activeTempFile: string;
-        tempFileCount: number;
-        activeTempFileBytes: number;
-        totalTempBytes: number;
-        customFileBytes: number | null;
-        customFileError: string | null;
-        files: string[];
+        tempStatus: NativeTempStatus | null;
+        tempError: string | null;
+        liveFile: string | null;
+        liveFileBytes: number | null;
+        liveFileError: string | null;
       }>("diag_append_rolling_log", {
         chunk,
+        tempEnabled: config.tempEnabled,
         tempDir: config.tempDir || null,
-        customFilePath: config.customFilePath || null,
         maxFileBytes,
         maxFiles,
+        liveEnabled: config.liveEnabled,
+        liveFilePath: config.liveFilePath || null,
+        liveMaxBytes: config.liveMaxBytes,
       });
-      if (!config.tempDir && res.tempDir) {
-        cachedDefaultTempDir = res.tempDir;
+      if (res.tempStatus) applyNativeTempStatus(res.tempStatus);
+      if (config.liveEnabled) {
+        activeLiveFile = res.liveFile;
+        liveFileBytes = res.liveFileBytes;
+        liveFileError = res.liveFileError;
       }
-      activeTempFile = res.activeTempFile;
-      activeTempFileBytes = res.activeTempFileBytes;
-      tempFileCount = res.tempFileCount;
-      totalTempBytes = res.totalTempBytes;
-      customFileBytes = res.customFileBytes;
-      customFileError = res.customFileError;
-      fileList = res.files || [];
       lastFlushAt = Date.now();
-      lastError = null;
+      lastError = res.tempError;
     } else {
       await appendToBrowserTempStore(chunk, maxFileBytes, maxFiles);
       lastFlushAt = Date.now();
@@ -373,7 +431,7 @@ export async function flushRollingLogQueueNow(): Promise<void> {
   } finally {
     flushing = false;
     emitStatus();
-    if (pendingLines.length > 0 && config.enabled) {
+    if (pendingLines.length > 0 && isAnyLogOn()) {
       if (!flushTimer) {
         flushTimer = setTimeout(() => {
           flushTimer = null;
@@ -395,24 +453,9 @@ export async function refreshRollingDiagTempStatus(): Promise<RollingDiagStatus>
           // ignore
         }
       }
-      const res = await invoke<{
-        tempDir: string;
-        fileCount: number;
-        totalBytes: number;
-        activeFile: string | null;
-        activeFileBytes: number;
-        files: string[];
-      }>("diag_get_temp_status", {
-        tempDir: config.tempDir || null,
-      });
-      if (!config.tempDir && res.tempDir) {
-        cachedDefaultTempDir = res.tempDir;
-      }
-      activeTempFile = res.activeFile;
-      activeTempFileBytes = res.activeFileBytes;
-      tempFileCount = res.fileCount;
-      totalTempBytes = res.totalBytes;
-      fileList = res.files || [];
+      applyNativeTempStatus(
+        await invoke<NativeTempStatus>("diag_get_temp_status", { tempDir: config.tempDir || null }),
+      );
       lastError = null;
     } else {
       const raw = await get<BrowserTempDiagFile[]>(IDB_ROLLING_FILES_KEY);
@@ -454,15 +497,10 @@ export async function pickCustomLiveLogFile(): Promise<string | null> {
   if (!isTauriDesktop()) return null;
   const invoke = await getTauriInvoke();
   const chosen = await invoke<string | null>("diag_pick_log_file", {
-    defaultPath: config.customFilePath || null,
+    defaultPath: config.liveFilePath || null,
   });
   if (chosen) {
-    updateRollingDiagConfig({ customFilePath: chosen, enabled: true });
-    // Immediately write a marker so the user sees the file created on disk right away
-    enqueueRollingLogLine(
-      `[${new Date().toLocaleTimeString()}] [INFO] [SYSTEM] Live rolling log file attached: ${chosen}`,
-      true,
-    );
+    updateRollingDiagConfig({ liveFilePath: chosen, liveEnabled: true });
   }
   return chosen || null;
 }

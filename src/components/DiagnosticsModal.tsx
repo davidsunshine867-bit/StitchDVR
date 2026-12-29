@@ -62,6 +62,100 @@ function formatSizeShort(bytes: number): string {
   return `${(bytes / 1024).toFixed(1)} KB`;
 }
 
+const MB = 1024 * 1024;
+
+function LogSwitch({ on, label, onToggle }: { on: boolean; label: string; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      onClick={onToggle}
+      className="inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+    >
+      <span
+        className={`relative w-8 h-4 rounded-full border transition-colors ${
+          on ? "bg-emerald-600 border-emerald-500" : "bg-zinc-800 border-zinc-600"
+        }`}
+      >
+        <span
+          className={`absolute top-[1px] w-3 h-3 rounded-full bg-white transition-all ${on ? "left-[17px]" : "left-[1px]"}`}
+        />
+      </span>
+      <span className={`w-6 text-left font-bold ${on ? "text-emerald-300" : "text-zinc-400"}`}>
+        {on ? "ON" : "OFF"}
+      </span>
+    </button>
+  );
+}
+
+function LogSizePicker({
+  label,
+  bytes,
+  presetsMb,
+  onChange,
+}: {
+  label: string;
+  bytes: number;
+  presetsMb: number[];
+  onChange: (bytes: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  // Applied on Enter or on leaving the box: a half-typed size must not trim the log.
+  const commit = () => {
+    const mb = parseFloat(draft ?? "");
+    if (mb > 0) onChange(Math.round(Math.max(0.1, Math.min(500, mb)) * MB));
+    setDraft(null);
+  };
+  return (
+    <div className="flex items-center gap-1 flex-wrap">
+      <span className="text-zinc-400 mr-0.5">{label}</span>
+      {presetsMb.map((mb) => (
+        <button
+          key={mb}
+          type="button"
+          onClick={() => onChange(mb * MB)}
+          className={`px-2 py-0.5 rounded text-[10.5px] border transition-all cursor-pointer ${
+            bytes === mb * MB
+              ? "bg-amber-500 text-black font-bold border-amber-400 shadow-sm"
+              : "bg-zinc-900/80 border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-700"
+          }`}
+        >
+          {mb} MB
+        </button>
+      ))}
+      <input
+        type="number"
+        min="0.1"
+        max="500"
+        step="0.5"
+        aria-label={`${label} custom size in MB`}
+        title="Custom size in MB"
+        value={draft ?? String(Math.round((bytes / MB) * 10) / 10)}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => draft !== null && commit()}
+        onKeyDown={(e) => e.key === "Enter" && commit()}
+        className="w-14 bg-zinc-800 text-amber-300 font-bold px-1 py-0.5 text-[10.5px] rounded border border-zinc-700 focus:outline-none focus:border-amber-400 text-center"
+      />
+      <span className="text-[10px] text-zinc-400">MB</span>
+    </div>
+  );
+}
+
+function LogUsage({ used, max }: { used: number; max: number }) {
+  const percent = Math.min(100, Math.round((used / Math.max(1, max)) * 100));
+  return (
+    <div className="flex items-center gap-2 text-[10.5px]">
+      <span className="text-amber-300 font-bold">{formatSizeShort(used)}</span>
+      <span className="text-zinc-500">of {formatSizeShort(max)}</span>
+      <div className="w-16 h-2 bg-zinc-800 rounded-full overflow-hidden border border-zinc-700">
+        <div className="h-full bg-emerald-500 transition-all duration-300" style={{ width: `${percent}%` }} />
+      </div>
+    </div>
+  );
+}
+
 export default function DiagnosticsModal({
   isOpen,
   onClose,
@@ -177,15 +271,20 @@ export default function DiagnosticsModal({
     }
   };
 
-  const handleToggleRollingLog = () => {
-    const nextEnabled = !rollingStatus.enabled;
-    updateRollingDiagConfig({ enabled: nextEnabled });
-    if (nextEnabled) {
-      void flushRollingLogQueueNow();
-      showTempFeedback("Rolling live log enabled");
-    } else {
-      showTempFeedback("Rolling live log paused");
+  const handleToggleTempLogs = () => {
+    const tempEnabled = !rollingStatus.tempEnabled;
+    updateRollingDiagConfig({ tempEnabled });
+    showTempFeedback(tempEnabled ? "Temp log files on" : "Temp log files off. Existing files are kept.");
+  };
+
+  const handleToggleLiveLog = () => {
+    if (!rollingStatus.isDesktop) {
+      showTempFeedback("The live log file needs the desktop app.");
+      return;
     }
+    const liveEnabled = !rollingStatus.liveEnabled;
+    updateRollingDiagConfig({ liveEnabled });
+    showTempFeedback(liveEnabled ? "Live log file on" : "Live log file off. The existing file is kept.");
   };
 
   const handleMaxBytesChange = (bytes: number) => {
@@ -238,7 +337,7 @@ export default function DiagnosticsModal({
   const handleSetCustomLogFile = async () => {
     try {
       if (!rollingStatus.isDesktop) {
-        showTempFeedback("Live TXT file path picker requires the desktop app. Use Open Temp Diag Folder to download rotating web logs.");
+        showTempFeedback("The live log file needs the desktop app.");
         return;
       }
       const chosen = await pickCustomLiveLogFile();
@@ -251,8 +350,8 @@ export default function DiagnosticsModal({
   };
 
   const handleClearCustomLogFile = () => {
-    updateRollingDiagConfig({ customFilePath: "" });
-    showTempFeedback("Detached custom live log file (temp diag folder remains active)");
+    updateRollingDiagConfig({ liveFilePath: "" });
+    showTempFeedback("Live log file reset to the default location");
   };
 
   const handleClearTempFiles = async () => {
@@ -283,9 +382,7 @@ export default function DiagnosticsModal({
     setCurrentBytes(0);
   };
 
-  const activeFileBytes = rollingStatus.activeTempFileBytes || currentBytes;
-  const usedPercent = Math.min(100, Math.round((activeFileBytes / Math.max(1, maxBytes)) * 100));
-  const totalBudgetBytes = maxBytes * rollingStatus.maxFiles;
+  const liveLogOn = rollingStatus.liveEnabled && rollingStatus.isDesktop;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 animate-in fade-in duration-200 select-none">
@@ -334,26 +431,12 @@ export default function DiagnosticsModal({
                 )}
               </div>
               <p className="text-xs text-zinc-400 mt-0.5 truncate">
-                Crash-safe rolling log files, real-time error logs, transition traces, and telemetry.
+                Log files, errors, transition traces, and telemetry.
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5 flex-wrap">
-            {/* Rolling Live Log Toggle Button */}
-            <button
-              onClick={handleToggleRollingLog}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer border ${
-                rollingStatus.enabled
-                  ? "bg-emerald-950/70 border-emerald-500/60 text-emerald-300 hover:bg-emerald-900/70"
-                  : "bg-zinc-900 hover:bg-zinc-800 border-zinc-750 text-zinc-400 hover:text-white"
-              }`}
-              title="Continuously flush diagnostics to rotating log files so data survives crashes or freezes"
-            >
-              <FileText className={`w-3.5 h-3.5 ${rollingStatus.enabled ? "text-emerald-400" : "text-zinc-500"}`} />
-              <span>Rolling Log: {rollingStatus.enabled ? "ON" : "OFF"}</span>
-            </button>
-
             {/* Advanced Details Toggle Button */}
             <button
               onClick={handleToggleAdvanced}
@@ -399,196 +482,154 @@ export default function DiagnosticsModal({
           </div>
         </div>
 
-        {/* Rolling Log Rotation & Storage Location Bar */}
-        <div className="px-5 py-2.5 bg-amber-950/15 border-b border-amber-900/35 space-y-2 text-xs font-mono">
-          {/* Row 1: Per-file size, max files, Total Temp Diag File Size & meter */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-amber-300 font-bold flex items-center gap-1.5">
-                <Sliders className="w-3.5 h-3.5 text-amber-400" />
-                <span>Temp Diag File Size:</span>
-              </span>
-              <div className="flex items-center gap-1 flex-wrap">
-                {[
-                  { label: "512 KB", bytes: 512 * 1024 },
-                  { label: "1 MB", bytes: 1024 * 1024 },
-                  { label: "2 MB", bytes: 2 * 1024 * 1024 },
-                  { label: "5 MB", bytes: 5 * 1024 * 1024 },
-                  { label: "10 MB", bytes: 10 * 1024 * 1024 },
-                  { label: "25 MB", bytes: 25 * 1024 * 1024 },
-                ].map((preset) => (
+        {/* Log files: the live log and the temp logs are set up separately */}
+        <div className="px-5 py-2.5 bg-amber-950/15 border-b border-amber-900/35 space-y-2 text-[10.5px] font-mono">
+          <div className="grid md:grid-cols-2 gap-2">
+            <section
+              aria-label="Live log file"
+              className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-2.5 space-y-2 min-w-0"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-amber-300 font-bold flex items-center gap-1.5">
+                  <FileText className="w-3.5 h-3.5 text-amber-400" />
+                  Live Log File
+                </span>
+                <LogSwitch on={liveLogOn} label="Live log file" onToggle={handleToggleLiveLog} />
+              </div>
+              <p className="text-zinc-400">
+                One file, always up to date, so it survives a crash. When full, the oldest entries are removed.
+              </p>
+              <LogSizePicker
+                label="Max size:"
+                bytes={rollingStatus.liveMaxBytes}
+                presetsMb={[1, 5, 10, 25, 50]}
+                onChange={(liveMaxBytes) => updateRollingDiagConfig({ liveMaxBytes })}
+              />
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span
+                  className="flex-1 min-w-0 text-zinc-200 bg-zinc-900/90 border border-zinc-800 rounded px-2 py-0.5 truncate"
+                  title={rollingStatus.liveFilePath || rollingStatus.activeLiveFile || undefined}
+                >
+                  {!rollingStatus.isDesktop
+                    ? "Desktop app only"
+                    : rollingStatus.liveFilePath || rollingStatus.activeLiveFile || "Default location"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleSetCustomLogFile()}
+                  className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 cursor-pointer shrink-0 transition-colors"
+                  title="Choose where the live log file is saved"
+                >
+                  Choose File
+                </button>
+                {rollingStatus.liveFilePath && (
                   <button
-                    key={preset.label}
-                    onClick={() => handleMaxBytesChange(preset.bytes)}
-                    className={`px-2 py-0.5 rounded text-[10.5px] border transition-all cursor-pointer ${
-                      maxBytes === preset.bytes
-                        ? "bg-amber-500 text-black font-bold border-amber-400 shadow-sm"
-                        : "bg-zinc-900/80 border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-700"
-                    }`}
+                    type="button"
+                    onClick={handleClearCustomLogFile}
+                    className="p-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-400 hover:text-white cursor-pointer shrink-0"
+                    title="Reset to the default location"
                   >
-                    {preset.label}
+                    <RotateCcw className="w-3 h-3" />
                   </button>
-                ))}
-                <div className="flex items-center gap-1 ml-0.5 bg-zinc-900 border border-zinc-750 px-1.5 py-0.5 rounded">
+                )}
+              </div>
+              {liveLogOn && (
+                <LogUsage used={rollingStatus.liveFileBytes ?? 0} max={rollingStatus.liveMaxBytes} />
+              )}
+            </section>
+
+            <section
+              aria-label="Temp log files"
+              className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-2.5 space-y-2 min-w-0"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-amber-300 font-bold flex items-center gap-1.5">
+                  <Sliders className="w-3.5 h-3.5 text-amber-400" />
+                  Temp Log Files
+                </span>
+                <LogSwitch
+                  on={rollingStatus.tempEnabled}
+                  label="Temp log files"
+                  onToggle={handleToggleTempLogs}
+                />
+              </div>
+              <p className="text-zinc-400">
+                A set of smaller files. When the last one is full, the oldest file is deleted. Same entries as the live log.
+              </p>
+              <div className="flex items-center gap-x-3 gap-y-1.5 flex-wrap">
+                <LogSizePicker
+                  label="Size per file:"
+                  bytes={maxBytes}
+                  presetsMb={[1, 2, 5, 10]}
+                  onChange={handleMaxBytesChange}
+                />
+                <label className="flex items-center gap-1.5">
+                  <span className="text-zinc-400">Files:</span>
                   <input
                     type="number"
-                    min="0.5"
-                    max="500"
-                    step="0.5"
-                    value={Math.round((maxBytes / (1024 * 1024)) * 10) / 10}
-                    onChange={(e) => {
-                      const val = parseFloat(e.target.value);
-                      if (!Number.isNaN(val) && val > 0) {
-                        handleMaxBytesChange(Math.round(val * 1024 * 1024));
-                      }
-                    }}
-                    className="w-11 bg-zinc-800 text-amber-300 font-bold px-1 text-[10.5px] rounded border border-zinc-700 focus:outline-none focus:border-amber-400 text-center"
-                    title="Custom max size per rotating log file (MB)"
+                    min={1}
+                    max={100}
+                    value={maxFilesInput}
+                    onChange={(e) => handleMaxFilesChange(e.target.value)}
+                    onBlur={() => setMaxFilesInput(String(rollingStatus.maxFiles))}
+                    className="w-11 bg-zinc-800 text-amber-300 font-bold px-1 py-0.5 rounded border border-zinc-700 focus:outline-none focus:border-amber-400 text-center"
+                    title="How many files to keep"
                   />
-                  <span className="text-[10px] text-zinc-400">MB</span>
-                </div>
+                </label>
               </div>
-
-              <div className="flex items-center gap-1.5 bg-zinc-900 border border-zinc-750 px-2 py-0.5 rounded">
-                <span className="text-[10px] text-zinc-400">Max Files:</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={100}
-                  value={maxFilesInput}
-                  onChange={(e) => handleMaxFilesChange(e.target.value)}
-                  onBlur={() => setMaxFilesInput(String(rollingStatus.maxFiles))}
-                  className="w-11 bg-zinc-800 text-amber-300 font-bold px-1 text-[10.5px] rounded border border-zinc-700 focus:outline-none focus:border-amber-400 text-center"
-                  title="Maximum rotating log files to keep (oldest deleted automatically)"
-                />
-              </div>
-
-              <span className="px-2 py-0.5 rounded bg-emerald-950/60 border border-emerald-700/50 text-emerald-300 text-[10.5px] font-bold">
-                Total Temp Diag File Size: {formatSizeShort(totalBudgetBytes)}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2.5">
-              <div className="text-right text-[10.5px]">
-                <span className="text-zinc-400">Active: </span>
-                <span className="text-amber-300 font-bold">{formatSizeShort(activeFileBytes)}</span>
-                <span className="text-zinc-500"> / {formatSizeShort(maxBytes)}</span>
-                <span className="text-zinc-600 mx-1">·</span>
-                <span className="text-zinc-300">
-                  {rollingStatus.tempFileCount}/{rollingStatus.maxFiles} files
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span
+                  className="flex-1 min-w-0 text-zinc-200 bg-zinc-900/90 border border-zinc-800 rounded px-2 py-0.5 truncate"
+                  title={rollingStatus.isDesktop ? rollingStatus.tempDir : "Saved in the browser"}
+                >
+                  {rollingStatus.isDesktop ? rollingStatus.tempDir || "Default location" : "Saved in the browser"}
                 </span>
-              </div>
-              <div className="w-16 h-2 bg-zinc-800 rounded-full overflow-hidden border border-zinc-700">
-                <div
-                  className={`h-full transition-all duration-300 ${
-                    usedPercent > 85 ? "bg-amber-400" : "bg-emerald-500"
-                  }`}
-                  style={{ width: `${usedPercent}%` }}
-                />
-              </div>
-              <span
-                className={`font-bold text-[10px] px-1.5 py-0.5 rounded border ${
-                  rollingStatus.enabled
-                    ? "text-emerald-400 bg-emerald-950/60 border-emerald-700"
-                    : "text-zinc-400 bg-zinc-900 border-zinc-700"
-                }`}
-              >
-                {rollingStatus.enabled ? "Rotating" : "Paused"}
-              </span>
-            </div>
-          </div>
-
-          {/* Row 2: Temp Diag Folder & Custom Live Log TXT File */}
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-zinc-800/60 text-[10.5px]">
-            {/* Temp Diag Folder */}
-            <div className="flex items-center gap-1.5 min-w-0 flex-1">
-              <span className="text-zinc-500 shrink-0">Temp Diag Folder:</span>
-              <span
-                className="text-zinc-200 bg-zinc-900/90 border border-zinc-800 rounded px-2 py-0.5 truncate max-w-[300px]"
-                title={
-                  rollingStatus.isDesktop
-                    ? rollingStatus.tempDir || "Default OS Temp Folder"
-                    : "Automatic rotating browser temp storage (IndexedDB)"
-                }
-              >
-                {rollingStatus.isDesktop
-                  ? rollingStatus.tempDir || "Default OS Temp"
-                  : "Browser Temp Storage (IndexedDB)"}
-              </span>
-              <button
-                type="button"
-                onClick={() => void handleOpenTempFolder()}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 cursor-pointer shrink-0 transition-colors"
-                title={
-                  rollingStatus.isDesktop
-                    ? "Open the temp diagnostics folder in Windows Explorer"
-                    : "View & download rotating temp diagnostic files"
-                }
-              >
-                <FolderOpen className="w-3 h-3 text-amber-400" />
-                <span>Open Temp Diag Folder</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleSetTempFolder()}
-                className="px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 cursor-pointer shrink-0 transition-colors"
-                title="Choose a custom folder for ongoing rolling temp diagnostic files"
-              >
-                Set Folder
-              </button>
-              {rollingStatus.isDesktop && rollingStatus.tempDir && rollingStatus.tempDir !== rollingStatus.defaultTempDir && (
                 <button
                   type="button"
-                  onClick={() => void handleResetTempFolder()}
-                  className="p-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-400 hover:text-white cursor-pointer shrink-0"
-                  title="Reset Temp Diag Folder to default"
+                  onClick={() => void handleOpenTempFolder()}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 cursor-pointer shrink-0 transition-colors"
+                  title={
+                    rollingStatus.isDesktop
+                      ? "Open the temp diagnostics folder in Windows Explorer"
+                      : "View and download the temp log files"
+                  }
                 >
-                  <RotateCcw className="w-3 h-3" />
+                  <FolderOpen className="w-3 h-3 text-amber-400" />
+                  <span>Open Folder</span>
                 </button>
-              )}
-            </div>
-
-            {/* Optional Custom Live Log TXT File */}
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-zinc-500 shrink-0">Live Log File:</span>
-              <span
-                className={`rounded px-2 py-0.5 border truncate max-w-[220px] ${
-                  rollingStatus.customFilePath
-                    ? "bg-emerald-950/35 border-emerald-700/50 text-emerald-200"
-                    : "bg-zinc-900/70 border-zinc-800 text-zinc-500 italic"
-                }`}
-                title={rollingStatus.customFilePath || "Optional: choose a TXT file to mirror diagnostics in real time"}
-              >
-                {rollingStatus.customFilePath || "Not set (temp folder active)"}
-              </span>
-              <button
-                type="button"
-                onClick={() => void handleSetCustomLogFile()}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-950/60 hover:bg-blue-900/70 border border-blue-700/60 text-blue-200 cursor-pointer shrink-0 transition-colors"
-                title="Choose a TXT file location to continuously write live diagnostics to"
-              >
-                <FileText className="w-3 h-3" />
-                <span>{rollingStatus.customFilePath ? "Change File" : "Set Live Log File"}</span>
-              </button>
-              {rollingStatus.customFilePath && (
                 <button
                   type="button"
-                  onClick={handleClearCustomLogFile}
-                  className="p-1 rounded bg-zinc-900 hover:bg-red-950/60 border border-zinc-700 hover:border-red-700/60 text-zinc-400 hover:text-red-300 cursor-pointer shrink-0"
-                  title="Clear custom live log file path"
+                  onClick={() => void handleSetTempFolder()}
+                  className="px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 cursor-pointer shrink-0 transition-colors"
+                  title="Choose where the temp log files are saved"
                 >
-                  <X className="w-3 h-3" />
+                  Set Folder
                 </button>
+                {rollingStatus.isDesktop &&
+                  rollingStatus.tempDir &&
+                  rollingStatus.tempDir !== rollingStatus.defaultTempDir && (
+                    <button
+                      type="button"
+                      onClick={() => void handleResetTempFolder()}
+                      className="p-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-400 hover:text-white cursor-pointer shrink-0"
+                      title="Reset to the default location"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                    </button>
+                  )}
+              </div>
+              {rollingStatus.tempEnabled && (
+                <LogUsage used={rollingStatus.totalTempBytes} max={rollingStatus.totalBudgetBytes} />
               )}
-            </div>
+            </section>
           </div>
 
-          {(rollingFeedback || rollingStatus.customFileError || rollingStatus.lastError) && (
+          {(rollingFeedback || rollingStatus.liveFileError || rollingStatus.lastError) && (
             <div className="flex items-center justify-between gap-2 text-[10.5px] pt-0.5">
               {rollingFeedback && <span className="text-emerald-300">{rollingFeedback}</span>}
-              {(rollingStatus.customFileError || rollingStatus.lastError) && (
+              {(rollingStatus.liveFileError || rollingStatus.lastError) && (
                 <span className="text-rose-400 ml-auto">
-                  {rollingStatus.customFileError || rollingStatus.lastError}
+                  {rollingStatus.liveFileError || rollingStatus.lastError}
                 </span>
               )}
             </div>
@@ -629,7 +670,7 @@ export default function DiagnosticsModal({
               </div>
               {(!rollingStatus.browserFiles || rollingStatus.browserFiles.length === 0) ? (
                 <div className="text-[10.5px] text-zinc-500 italic py-2">
-                  No temp diagnostic files written yet. Keep Rolling Log ON to capture events automatically.
+                  No temp diagnostic files written yet. Turn Temp Log Files on to record them.
                 </div>
               ) : (
                 <div className="max-h-32 overflow-y-auto space-y-1">
@@ -851,7 +892,7 @@ export default function DiagnosticsModal({
                 <p className="text-zinc-400">No events found matching current filter.</p>
                 <p className="text-zinc-600 text-[11px] mt-1">
                   {isAdvanced
-                    ? "Advanced details is active. Playback ticks, clip boundary transitions, photo buffers, and seeks will appear here and flush to rolling logs in real time."
+                    ? "Advanced details is active. Playback ticks, clip boundary transitions, photo buffers, and seeks will appear here and be saved to any log file that is on."
                     : 'Turn on "Advanced Details" above to record high-resolution playback decisions and photo transitions.'}
                 </p>
               </div>
@@ -920,7 +961,9 @@ export default function DiagnosticsModal({
             <span className="text-zinc-500">Stitch DVR Diagnostic Engine</span>
             <span>•</span>
             <span className="text-emerald-400/90">
-              Rolling log rotates oldest files automatically so crash diagnostics stay saved
+              {liveLogOn || rollingStatus.tempEnabled
+                ? "Recording to disk. Oldest entries are removed automatically."
+                : "Nothing is being saved to disk. Turn on a log file to record crashes."}
             </span>
           </div>
           <div className="flex items-center gap-3">
