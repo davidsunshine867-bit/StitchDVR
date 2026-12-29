@@ -3300,7 +3300,7 @@ async fn run_liquidflow_self_test(
         hw_encoders,
         synth_fps: 0.0,
         elapsed_ms: started.elapsed().as_millis() as u64,
-        summary: "FFmpeg sidecar binary is missing from this desktop build.".into(),
+        summary: "FFmpeg binary is missing from this desktop build.".into(),
         logs,
       });
     };
@@ -3318,7 +3318,7 @@ async fn run_liquidflow_self_test(
         hw_encoders,
         synth_fps: 0.0,
         elapsed_ms: started.elapsed().as_millis() as u64,
-        summary: "rife-ncnn-vulkan sidecar binary is missing from this desktop build.".into(),
+        summary: "rife-ncnn-vulkan binary is missing from this desktop build.".into(),
         logs,
       });
     };
@@ -3446,7 +3446,7 @@ async fn run_liquidflow_self_test(
     };
     let summary = if ok {
       format!(
-        "RIFE Vulkan sidecar passed on GPU {gpu}: synthesized {produced} test frames in {:.2}s ({synth_fps:.1} frames/sec).",
+        "RIFE Vulkan passed on GPU {gpu}: synthesized {produced} test frames in {:.2}s ({synth_fps:.1} frames/sec).",
         rife_elapsed_sec
       )
     } else {
@@ -3546,14 +3546,14 @@ async fn interpolate_clip_fps(
       "ffmpeg.exe",
       "ffmpeg",
     ])
-    .ok_or_else(|| "Could not locate ffmpeg sidecar binary.".to_string())?;
+    .ok_or_else(|| "Could not locate ffmpeg binary.".to_string())?;
 
     let rife = find_sidecar_binary(&[
       "rife-ncnn-vulkan-x86_64-pc-windows-msvc.exe",
       "rife-ncnn-vulkan.exe",
       "rife-ncnn-vulkan",
     ])
-    .ok_or_else(|| "Could not locate rife-ncnn-vulkan sidecar binary.".to_string())?;
+    .ok_or_else(|| "Could not locate rife-ncnn-vulkan binary.".to_string())?;
 
     let model_dir = find_rife_model_dir(&app_clone)?;
     let model_dir_str = normalize_win_path_str(&model_dir);
@@ -6451,7 +6451,7 @@ async fn extract_single_embedded_subtitle(
       "ffmpeg.exe",
       "ffmpeg",
     ])
-    .ok_or_else(|| "FFmpeg sidecar binary not found.".to_string())?;
+    .ok_or_else(|| "FFmpeg binary not found.".to_string())?;
 
     let content = run_ffmpeg_extract_subtitle_vtt(&ffmpeg, &clean, stream_index)
       .ok_or_else(|| format!("Failed to extract subtitle stream #{stream_index}."))?;
@@ -6514,7 +6514,7 @@ async fn extract_embedded_audio_track(
       "ffmpeg.exe",
       "ffmpeg",
     ])
-    .ok_or_else(|| "FFmpeg sidecar binary is required to decode/switch embedded MKV audio tracks.".to_string())?;
+    .ok_or_else(|| "FFmpeg binary is required to decode/switch embedded MKV audio tracks.".to_string())?;
 
     let meta = fs::metadata(&clean).map_err(|e| format!("Cannot read file metadata: {e}"))?;
     let mtime = meta
@@ -6627,7 +6627,7 @@ async fn generate_whisper_subtitles(
       "ffmpeg.exe",
       "ffmpeg",
     ]) else {
-      return Err("FFmpeg sidecar binary is required to extract 16kHz audio for local Whisper.".to_string());
+      return Err("FFmpeg binary is required to extract 16kHz audio for local Whisper.".to_string());
     };
 
     let model_dir = whisper.parent().unwrap_or_else(|| Path::new("."));
@@ -6773,14 +6773,14 @@ async fn export_rife_video(
       "ffmpeg.exe",
       "ffmpeg",
     ])
-    .ok_or_else(|| "Could not locate ffmpeg sidecar binary.".to_string())?;
+    .ok_or_else(|| "Could not locate ffmpeg binary.".to_string())?;
 
     let rife = find_sidecar_binary(&[
       "rife-ncnn-vulkan-x86_64-pc-windows-msvc.exe",
       "rife-ncnn-vulkan.exe",
       "rife-ncnn-vulkan",
     ])
-    .ok_or_else(|| "Could not locate rife-ncnn-vulkan sidecar binary.".to_string())?;
+    .ok_or_else(|| "Could not locate rife-ncnn-vulkan binary.".to_string())?;
 
     let model_dir = find_rife_model_dir(&app_clone)?;
     let model_dir_str = normalize_win_path_str(&model_dir);
@@ -7877,7 +7877,7 @@ async fn remix_export_video(
       "ffmpeg.exe",
       "ffmpeg",
     ])
-    .ok_or_else(|| "Could not locate ffmpeg sidecar binary.".to_string())?;
+    .ok_or_else(|| "Could not locate ffmpeg binary.".to_string())?;
 
     let encoders = detect_hw_h264_encoders(&ffmpeg);
     let preferred_enc = if encoders.iter().any(|e| e == "h264_nvenc") {
@@ -8461,7 +8461,7 @@ async fn get_app_storage_overview(
           is_subdir_of_app_cache: false,
           disk_free_bytes: df,
           disk_total_bytes: dt,
-          notes: Some("Application executable, sidecars, and bundled runtime libraries (read-only).".into()),
+          notes: Some("Application executable and bundled runtime libraries (read-only).".into()),
         });
       }
     }
@@ -8971,6 +8971,7 @@ pub fn run() {
       casting::cast_get_live_mirror_status,
       exiftool::check_exiftool_sidecar,
       exiftool::write_gps_metadata,
+      exiftool::write_date_metadata,
       is_isolated_webview_session,
       get_persisted_user_state_info,
       load_persisted_user_state,

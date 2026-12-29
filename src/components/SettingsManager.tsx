@@ -6932,7 +6932,7 @@ export default function SettingsManager({
                       GPS Meta-data Extraction
                       <SettingInfoTooltip
                         title="GPS Meta-data Extraction"
-                        description="Decodes GPS coordinates and speed telemetry from video metadata and sidecar files."
+                        description="Decodes GPS coordinates and speed telemetry from video metadata and companion files."
                         defaultValue="Enabled"
                       />
                     </span>
@@ -8849,10 +8849,10 @@ export default function SettingsManager({
                     )}
                     {perfCaps?.isDesktopTauri && (
                       <p className="text-zinc-500 font-mono text-[10px]">
-                        Native Sidecar Probe:{" "}
+                        Native FFmpeg Probe:{" "}
                         {perfCaps.ffmpegSidecarAvailable
                           ? `FFmpeg detected (hwaccels: ${perfCaps.ffmpegHwAccels.length > 0 ? perfCaps.ffmpegHwAccels.join(", ") : "CPU only"})`
-                          : "Bundled FFmpeg sidecar not found in app directory (playback uses WebView2 D3D11 GPU decoder directly)."}
+                          : "Bundled FFmpeg binary not found in app directory (playback uses WebView2 D3D11 GPU decoder directly)."}
                       </p>
                     )}
                   </div>
@@ -9378,12 +9378,12 @@ export default function SettingsManager({
                   </div>
                 </div>
 
-                {/* RIFE Sidecar Self-Test & Troubleshooter */}
+                {/* RIFE Self-Test & Troubleshooter */}
                 <div className="p-3.5 rounded-xl bg-zinc-950/90 border border-zinc-800 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <span className="text-xs font-semibold text-zinc-200 block">
-                        RIFE Vulkan Sidecar Verification &amp; Benchmark
+                        RIFE Vulkan Verification &amp; Benchmark
                       </span>
                       <span className="text-[11px] text-zinc-400 block mt-0.5">
                         Verifies FFmpeg, rife-ncnn-vulkan, and the rife-v4.6 model on your selected GPU with a quick 8-frame Vulkan synthesis test.
@@ -9402,7 +9402,7 @@ export default function SettingsManager({
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${isRunningRifeSelfTest ? "animate-spin" : ""}`} />
                       <span>
-                        {isRunningRifeSelfTest ? "Testing RIFE Vulkan..." : "Run RIFE Sidecar Self-Test"}
+                        {isRunningRifeSelfTest ? "Testing RIFE Vulkan..." : "Run RIFE Self-Test"}
                       </span>
                     </button>
                   </div>
@@ -9423,7 +9423,7 @@ export default function SettingsManager({
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-[11px] font-mono pt-1 border-t border-white/10">
                         <div>
-                          <span className="text-zinc-400 block">FFmpeg Sidecar</span>
+                          <span className="text-zinc-400 block">FFmpeg Binary</span>
                           <span className={rifeSelfTestResult.ffmpegFound ? "text-emerald-300" : "text-red-300"}>
                             {rifeSelfTestResult.ffmpegFound ? "Found" : "Missing"}
                           </span>
@@ -10158,7 +10158,7 @@ export default function SettingsManager({
                 </div>
               ) : (
                 <div className="bg-zinc-950 p-3.5 rounded-xl border border-zinc-800 text-[11px] font-mono text-zinc-500">
-                  Available in the desktop app (uses the bundled FFmpeg sidecar).
+                  Available in the desktop app (uses bundled FFmpeg).
                 </div>
               )}
             </div>

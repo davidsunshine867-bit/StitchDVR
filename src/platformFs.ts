@@ -431,7 +431,7 @@ export const remuxSteamDashSegment = async (params: {
   fullSession?: boolean;
 }): Promise<SteamDashRemuxResult> => {
   if (!isTauriDesktop()) {
-    throw new Error("Steam Game Recording remuxing requires the StitchDVR desktop app (bundled FFmpeg sidecar).");
+    throw new Error("Steam Game Recording remuxing requires the StitchDVR desktop app (bundled FFmpeg).");
   }
   const { invoke } = await getTauriCore();
   return await invoke<SteamDashRemuxResult>("remux_steam_dash_segment", {

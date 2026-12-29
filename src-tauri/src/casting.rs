@@ -2569,7 +2569,7 @@ pub async fn cast_start_live_mirror(
     stop_live_mirror_internal();
 
     let ffmpeg = find_ffmpeg_sidecar().ok_or_else(|| {
-      "FFmpeg sidecar was not found. Make sure FFmpeg is bundled with the Windows app to mirror the live screen.".to_string()
+      "FFmpeg was not found. Make sure FFmpeg is bundled with the Windows app to mirror the live screen.".to_string()
     })?;
 
     let token = generate_token();

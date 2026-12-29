@@ -518,7 +518,7 @@ fn run_ffmpeg_mux(
   cmd.arg("-c").arg("copy").arg("-movflags").arg("+faststart").arg(out_tmp);
   cmd.stdout(Stdio::null()).stderr(Stdio::piped());
 
-  let output = cmd.output().map_err(|e| format!("Failed to launch FFmpeg sidecar: {e}"))?;
+  let output = cmd.output().map_err(|e| format!("Failed to launch FFmpeg: {e}"))?;
   if output.status.success() && out_tmp.is_file() && fs::metadata(out_tmp).map(|m| m.len()).unwrap_or(0) > 1024 {
     return Ok(());
   }
@@ -674,7 +674,7 @@ pub async fn remux_steam_dash_segment(
     }
 
     let ffmpeg = find_ffmpeg_sidecar()
-      .ok_or_else(|| "Bundled FFmpeg sidecar binary was not found. Reinstall StitchDVR to enable Steam recording playback.".to_string())?;
+      .ok_or_else(|| "Bundled FFmpeg binary was not found. Reinstall StitchDVR to enable Steam recording playback.".to_string())?;
 
     let nonce = SystemTime::now()
       .duration_since(UNIX_EPOCH)
@@ -799,7 +799,7 @@ pub async fn extract_steam_dash_thumbnail(
       return Err("Steam recording folder was moved or deleted.".to_string());
     }
     let ffmpeg = find_ffmpeg_sidecar()
-      .ok_or_else(|| "FFmpeg sidecar binary not found.".to_string())?;
+      .ok_or_else(|| "FFmpeg binary not found.".to_string())?;
 
     let info = detect_steam_dash_folder(&dir)
       .ok_or_else(|| "Invalid Steam DASH recording folder.".to_string())?;

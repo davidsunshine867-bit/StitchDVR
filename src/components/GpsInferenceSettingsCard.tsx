@@ -755,12 +755,12 @@ export const GpsInferenceSettingsCard: React.FC<GpsInferenceSettingsCardProps> =
           )}
         </div>
 
-        {/* ExifTool Sidecar & Opt-In Write-Back Settings */}
+        {/* ExifTool Opt-In Write-Back Settings */}
         <div className="bg-zinc-950/55 border border-zinc-800 rounded-xl p-3.5 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="text-xs font-bold font-mono text-zinc-200 flex items-center gap-1.5">
               <HardDrive className="w-3.5 h-3.5 text-indigo-400" />
-              <span>ExifTool Sidecar Write-Back</span>
+              <span>ExifTool Metadata Write-Back</span>
             </div>
             {isDesktop ? (
               <div className="flex items-center gap-1.5">
@@ -774,7 +774,7 @@ export const GpsInferenceSettingsCard: React.FC<GpsInferenceSettingsCardProps> =
                   >
                     {exifStatus.available
                       ? `Ready (v${exifStatus.version || "detected"})`
-                      : "Sidecar missing"}
+                      : "ExifTool missing"}
                   </span>
                 )}
                 <button

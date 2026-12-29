@@ -83,6 +83,33 @@ interface FlagManagerProps {
   flagPlaybackElapsedSec?: number;
 }
 
+type FlagSortOption =
+  | 'created-desc'
+  | 'created-asc'
+  | 'time-asc'
+  | 'time-desc'
+  | 'duration-desc'
+  | 'duration-asc'
+  | 'title-asc'
+  | 'album-asc';
+
+const VALID_FLAG_SORT_OPTIONS: readonly FlagSortOption[] = [
+  'created-desc',
+  'created-asc',
+  'time-asc',
+  'time-desc',
+  'duration-desc',
+  'duration-asc',
+  'title-asc',
+  'album-asc',
+];
+
+const FLAG_SORT_STORAGE_KEY = 'stitch_dvr_flag_sort_by';
+
+// Kept strictly in-memory for the active program session: survives closing/reopening Flag Manager
+// and resets automatically when closing the program.
+let sessionFlagSearchQuery = '';
+
 export default function FlagManager({
   isOpen = true,
   onClose,
@@ -127,20 +154,26 @@ export default function FlagManager({
   // Multi-selection state
   const [selectedFlagIds, setSelectedFlagIds] = useState<Set<string>>(new Set());
 
-  // Search & Filtering state
-  const [searchQuery, setSearchQuery] = useState('');
+  // Search (preserved in memory until deleted or program closes) & Sort (persisted permanently & exported/imported in config)
+  const [searchQuery, setSearchQuery] = useState<string>(() => sessionFlagSearchQuery);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [selectedAlbumFilter, setSelectedAlbumFilter] = useState<string>('all');
   const [selectedTypeFilter, setSelectedTypeFilter] = useState<'all' | 'point' | 'range'>('all');
-  const [sortBy, setSortBy] = useState<
-    'created-desc' | 'created-asc' | 'time-asc' | 'time-desc' | 'duration-desc' | 'duration-asc' | 'title-asc' | 'album-asc'
-  >(() => {
-    const saved = safeLocalStorage.getItem('stitch_dvr_flag_sort_by');
-    if (saved && ['created-desc', 'created-asc', 'time-asc', 'time-desc', 'duration-desc', 'duration-asc', 'title-asc', 'album-asc'].includes(saved)) {
-      return saved as any;
+  const [sortBy, setSortBy] = useState<FlagSortOption>(() => {
+    const saved = safeLocalStorage.getItem(FLAG_SORT_STORAGE_KEY);
+    if (saved && (VALID_FLAG_SORT_OPTIONS as readonly string[]).includes(saved)) {
+      return saved as FlagSortOption;
     }
     return 'time-asc';
   });
+
+  useEffect(() => {
+    sessionFlagSearchQuery = searchQuery;
+  }, [searchQuery]);
+
+  useEffect(() => {
+    safeLocalStorage.setItem(FLAG_SORT_STORAGE_KEY, sortBy);
+  }, [sortBy]);
 
   // Categories
   const [categories, setCategories] = useState<string[]>(() => getFlagCategories());
@@ -923,7 +956,11 @@ export default function FlagManager({
           <span className="text-[11px] text-zinc-500 hidden sm:inline">Sort:</span>
           <select
             value={sortBy}
-            onChange={(e: any) => setSortBy(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value as FlagSortOption;
+              setSortBy(next);
+              safeLocalStorage.setItem(FLAG_SORT_STORAGE_KEY, next);
+            }}
             className="bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-xs text-zinc-300 focus:outline-none focus:border-zinc-500 cursor-pointer"
           >
             <option value="time-asc">Timeline Date (Oldest First)</option>

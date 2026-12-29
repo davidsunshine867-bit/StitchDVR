@@ -64,11 +64,11 @@ const EXPECTED_WINDOWS_SIDECAR_REL: &str = "src-tauri/binaries/exiftool-x86_64-p
 fn expected_sidecar_hint() -> String {
   if cfg!(target_os = "windows") {
     format!(
-      "Place ExifTool executable at '{}' to bundle the sidecar, or install 'exiftool' on PATH.",
+      "Place ExifTool executable at '{}' or install 'exiftool' on PATH.",
       EXPECTED_WINDOWS_SIDECAR_REL
     )
   } else {
-    "Place ExifTool target-triple binary inside 'src-tauri/binaries/' or install 'exiftool' on PATH.".to_string()
+    "Place ExifTool executable inside 'src-tauri/binaries/' or install 'exiftool' on PATH.".to_string()
   }
 }
 
@@ -294,7 +294,7 @@ pub async fn check_exiftool_sidecar() -> Result<ExifToolSidecarStatus, String> {
     }
   })
   .await
-  .map_err(|e| format!("Failed checking ExifTool sidecar: {e}"))
+  .map_err(|e| format!("Failed checking ExifTool: {e}"))
 }
 
 #[tauri::command]
@@ -305,7 +305,7 @@ pub async fn write_gps_metadata(
     let (resolved, _) = resolve_exiftool_binary();
     let Some((exiftool_bin, _source)) = resolved else {
       let msg = format!(
-        "ExifTool sidecar binary not found. {}",
+        "ExifTool binary not found. {}",
         expected_sidecar_hint()
       );
       let results: Vec<WriteGpsFileResult> = request
@@ -551,4 +551,402 @@ pub async fn write_gps_metadata(
   })
   .await
   .map_err(|e| format!("GPS metadata write-back failed: {e}"))
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteDateMetadataItem {
+  pub path: String,
+  /// Local timestamp formatted strictly as "YYYY:MM:DD HH:MM:SS"
+  pub local_timestamp_exif: String,
+  /// UTC timestamp formatted strictly as "YYYY:MM:DD HH:MM:SS"
+  pub utc_timestamp_exif: String,
+  /// Optional timezone offset formatted strictly as "+HH:MM" or "-HH:MM"
+  pub utc_offset: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteDateMetadataRequest {
+  pub items: Vec<WriteDateMetadataItem>,
+  pub keep_original_backup: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteDateFileResult {
+  pub path: String,
+  pub status: String, // "written" | "skipped" | "failed"
+  pub container_kind: String,
+  pub verified: bool,
+  pub verified_timestamp: Option<String>,
+  pub backup_kept: bool,
+  pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteDateMetadataResponse {
+  pub available: bool,
+  pub binary_path: Option<String>,
+  pub total: usize,
+  pub written: usize,
+  pub verified_count: usize,
+  pub skipped: usize,
+  pub failed: usize,
+  pub results: Vec<WriteDateFileResult>,
+  pub message: String,
+}
+
+fn is_valid_exif_timestamp(s: &str) -> bool {
+  let b = s.as_bytes();
+  if b.len() != 19 {
+    return false;
+  }
+  let digit_positions = [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18];
+  if !digit_positions.iter().all(|&i| b[i].is_ascii_digit()) {
+    return false;
+  }
+  b[4] == b':' && b[7] == b':' && b[10] == b' ' && b[13] == b':' && b[16] == b':'
+}
+
+fn is_valid_utc_offset(s: &str) -> bool {
+  let b = s.as_bytes();
+  if b.len() != 6 {
+    return false;
+  }
+  (b[0] == b'+' || b[0] == b'-')
+    && b[1].is_ascii_digit()
+    && b[2].is_ascii_digit()
+    && b[3] == b':'
+    && b[4].is_ascii_digit()
+    && b[5].is_ascii_digit()
+}
+
+fn verify_date_with_exiftool(
+  bin: &Path,
+  file_path: &Path,
+  expected_local: &str,
+  expected_utc: &str,
+) -> (bool, Option<String>, String) {
+  let mut cmd = Command::new(bin);
+  cmd
+    .arg("-j")
+    .arg("-charset")
+    .arg("filename=UTF8")
+    .arg("-DateTimeOriginal")
+    .arg("-CreateDate")
+    .arg("-QuickTime:CreateDate")
+    .arg("-Keys:CreationDate")
+    .arg("--")
+    .arg(file_path);
+  cmd.stdin(Stdio::null());
+  cmd.stdout(Stdio::piped());
+  cmd.stderr(Stdio::piped());
+  apply_no_window_flags(&mut cmd);
+
+  let out = match cmd.output() {
+    Ok(o) => o,
+    Err(err) => {
+      return (false, None, format!("Verification read failed: {err}"));
+    }
+  };
+  if !out.status.success() {
+    let err_txt = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    return (
+      false,
+      None,
+      if err_txt.is_empty() {
+        "ExifTool verification read returned non-zero status".to_string()
+      } else {
+        err_txt
+      },
+    );
+  }
+
+  let json_txt = String::from_utf8_lossy(&out.stdout);
+  let parsed: serde_json::Value = match serde_json::from_str(&json_txt) {
+    Ok(v) => v,
+    Err(err) => {
+      return (false, None, format!("Verification JSON parse failed: {err}"));
+    }
+  };
+  let Some(obj) = parsed.as_array().and_then(|arr| arr.first()).and_then(|v| v.as_object()) else {
+    return (false, None, "Empty ExifTool verification payload".to_string());
+  };
+
+  for key in [
+    "Keys:CreationDate",
+    "DateTimeOriginal",
+    "QuickTime:CreateDate",
+    "CreateDate",
+  ] {
+    if let Some(val) = obj.get(key).and_then(|v| v.as_str()) {
+      let trimmed = val.trim();
+      if trimmed.starts_with(expected_local) || trimmed.starts_with(expected_utc) {
+        return (true, Some(trimmed.to_string()), "Verified written timestamp tags".to_string());
+      }
+    }
+  }
+
+  let first_found = [
+    "Keys:CreationDate",
+    "DateTimeOriginal",
+    "QuickTime:CreateDate",
+    "CreateDate",
+  ]
+  .iter()
+  .find_map(|k| obj.get(*k).and_then(|v| v.as_str()).map(|s| s.to_string()));
+
+  match first_found {
+    Some(found) => (
+      false,
+      Some(found.clone()),
+      format!("Verified read-back differs ({found})"),
+    ),
+    None => (false, None, "Timestamp tags not present after write-back".to_string()),
+  }
+}
+
+#[tauri::command]
+pub async fn write_date_metadata(
+  request: WriteDateMetadataRequest,
+) -> Result<WriteDateMetadataResponse, String> {
+  tauri::async_runtime::spawn_blocking(move || {
+    let (resolved, _) = resolve_exiftool_binary();
+    let Some((exiftool_bin, _source)) = resolved else {
+      let msg = format!(
+        "ExifTool binary not found. {}",
+        expected_sidecar_hint()
+      );
+      let results: Vec<WriteDateFileResult> = request
+        .items
+        .iter()
+        .map(|item| {
+          let (_, ext) = classify_container_extension(Path::new(&item.path));
+          WriteDateFileResult {
+            path: item.path.clone(),
+            status: "failed".to_string(),
+            container_kind: ext,
+            verified: false,
+            verified_timestamp: None,
+            backup_kept: request.keep_original_backup,
+            message: msg.clone(),
+          }
+        })
+        .collect();
+      return WriteDateMetadataResponse {
+        available: false,
+        binary_path: None,
+        total: results.len(),
+        written: 0,
+        verified_count: 0,
+        skipped: 0,
+        failed: results.len(),
+        results,
+        message: msg,
+      };
+    };
+
+    let mut results: Vec<WriteDateFileResult> = Vec::with_capacity(request.items.len());
+    let mut written = 0usize;
+    let mut verified_count = 0usize;
+    let mut skipped = 0usize;
+    let mut failed = 0usize;
+
+    for item in request.items {
+      let raw_path = item.path.trim();
+      let local_ts = item.local_timestamp_exif.trim();
+      let utc_ts = item.utc_timestamp_exif.trim();
+      let offset_opt = item
+        .utc_offset
+        .as_deref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
+
+      if raw_path.is_empty() {
+        failed += 1;
+        results.push(WriteDateFileResult {
+          path: item.path,
+          status: "failed".to_string(),
+          container_kind: String::new(),
+          verified: false,
+          verified_timestamp: None,
+          backup_kept: request.keep_original_backup,
+          message: "Empty file path".to_string(),
+        });
+        continue;
+      }
+
+      if !is_valid_exif_timestamp(local_ts)
+        || !is_valid_exif_timestamp(utc_ts)
+        || offset_opt.is_some_and(|o| !is_valid_utc_offset(o))
+      {
+        failed += 1;
+        results.push(WriteDateFileResult {
+          path: item.path,
+          status: "failed".to_string(),
+          container_kind: String::new(),
+          verified: false,
+          verified_timestamp: None,
+          backup_kept: request.keep_original_backup,
+          message: "Invalid timestamp format".to_string(),
+        });
+        continue;
+      }
+
+      let target_path = normalize_win_pathbuf(PathBuf::from(raw_path));
+      let (support, ext) = classify_container_extension(&target_path);
+
+      if !target_path.is_file() {
+        failed += 1;
+        results.push(WriteDateFileResult {
+          path: item.path,
+          status: "failed".to_string(),
+          container_kind: ext,
+          verified: false,
+          verified_timestamp: None,
+          backup_kept: request.keep_original_backup,
+          message: "Target file does not exist or is not accessible on disk".to_string(),
+        });
+        continue;
+      }
+
+      if support == ContainerWriteSupport::ReadOnlyContainer {
+        skipped += 1;
+        results.push(WriteDateFileResult {
+          path: item.path,
+          status: "skipped".to_string(),
+          container_kind: ext.clone(),
+          verified: false,
+          verified_timestamp: None,
+          backup_kept: request.keep_original_backup,
+          message: format!(
+            "Skipped '.{}': read-only / unsupported container for ExifTool date write-back (saved in StitchDVR only)",
+            if ext.is_empty() { "unknown" } else { &ext }
+          ),
+        });
+        continue;
+      }
+
+      let local_with_offset = match offset_opt {
+        Some(off) => format!("{local_ts}{off}"),
+        None => local_ts.to_string(),
+      };
+
+      let mut cmd = Command::new(&exiftool_bin);
+      cmd.arg("-charset").arg("filename=UTF8");
+      if !request.keep_original_backup {
+        cmd.arg("-overwrite_original");
+      }
+
+      match support {
+        ContainerWriteSupport::QuickTimeVideo => {
+          cmd
+            .arg(format!("-QuickTime:CreateDate={utc_ts}"))
+            .arg(format!("-QuickTime:ModifyDate={utc_ts}"))
+            .arg(format!("-QuickTime:TrackCreateDate={utc_ts}"))
+            .arg(format!("-QuickTime:TrackModifyDate={utc_ts}"))
+            .arg(format!("-QuickTime:MediaCreateDate={utc_ts}"))
+            .arg(format!("-QuickTime:MediaModifyDate={utc_ts}"))
+            .arg(format!("-Keys:CreationDate={local_with_offset}"))
+            .arg(format!("-UserData:DateTimeOriginal={local_with_offset}"));
+        }
+        ContainerWriteSupport::ImageExifXmp => {
+          cmd
+            .arg(format!("-DateTimeOriginal={local_ts}"))
+            .arg(format!("-CreateDate={local_ts}"))
+            .arg(format!("-ModifyDate={local_ts}"))
+            .arg(format!("-XMP:DateCreated={local_with_offset}"));
+          if let Some(off) = offset_opt {
+            cmd
+              .arg(format!("-OffsetTimeOriginal={off}"))
+              .arg(format!("-OffsetTimeDigitized={off}"))
+              .arg(format!("-OffsetTime={off}"));
+          }
+        }
+        ContainerWriteSupport::ReadOnlyContainer => unreachable!(),
+      }
+
+      cmd.arg("--").arg(&target_path);
+      cmd.stdin(Stdio::null());
+      cmd.stdout(Stdio::piped());
+      cmd.stderr(Stdio::piped());
+      apply_no_window_flags(&mut cmd);
+
+      let out = match cmd.output() {
+        Ok(o) => o,
+        Err(err) => {
+          failed += 1;
+          results.push(WriteDateFileResult {
+            path: item.path,
+            status: "failed".to_string(),
+            container_kind: ext,
+            verified: false,
+            verified_timestamp: None,
+            backup_kept: request.keep_original_backup,
+            message: format!("Failed launching ExifTool: {err}"),
+          });
+          continue;
+        }
+      };
+
+      if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        failed += 1;
+        results.push(WriteDateFileResult {
+          path: item.path,
+          status: "failed".to_string(),
+          container_kind: ext,
+          verified: false,
+          verified_timestamp: None,
+          backup_kept: request.keep_original_backup,
+          message: if !stderr.is_empty() {
+            stderr
+          } else if !stdout.is_empty() {
+            stdout
+          } else {
+            "ExifTool date write failed with non-zero exit code".to_string()
+          },
+        });
+        continue;
+      }
+
+      written += 1;
+      let (verified, v_ts, verify_msg) =
+        verify_date_with_exiftool(&exiftool_bin, &target_path, local_ts, utc_ts);
+      if verified {
+        verified_count += 1;
+      }
+
+      results.push(WriteDateFileResult {
+        path: item.path,
+        status: "written".to_string(),
+        container_kind: ext,
+        verified,
+        verified_timestamp: v_ts,
+        backup_kept: request.keep_original_backup,
+        message: verify_msg,
+      });
+    }
+
+    let summary_msg = format!(
+      "ExifTool finished: {written} written ({verified_count} verified), {skipped} skipped, {failed} failed"
+    );
+
+    WriteDateMetadataResponse {
+      available: true,
+      binary_path: Some(exiftool_bin.to_string_lossy().to_string()),
+      total: results.len(),
+      written,
+      verified_count,
+      skipped,
+      failed,
+      results,
+      message: summary_msg,
+    }
+  })
+  .await
+  .map_err(|e| format!("Date metadata write-back failed: {e}"))
 }

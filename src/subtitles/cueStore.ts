@@ -951,7 +951,7 @@ export async function generateLocalWhisperTrack(
   } catch (err: any) {
     return {
       ok: false,
-      error: err?.message || String(err) || "Local Whisper sidecar not installed.",
+      error: err?.message || String(err) || "Local Whisper is not installed.",
     };
   }
 }

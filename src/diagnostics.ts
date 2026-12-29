@@ -1112,7 +1112,7 @@ function formatRuntimeSnapshotSection(appContext?: AppInspectorContext): string 
   try {
     const ytDiag = youtubeDiagProvider ? youtubeDiagProvider() : null;
     if (ytDiag && (ytDiag.backendSnapshot || ytDiag.settings)) {
-      out += `### YOUTUBE SIDECAR, RESOLVER & PROXY DIAGNOSTICS:\n`;
+      out += `### YOUTUBE RESOLVER & PROXY DIAGNOSTICS:\n`;
       if (ytDiag.settings) {
         out += `- Settings: defaultMaxResolution=${ytDiag.settings.defaultMaxResolution}p, defaultCacheResolution=${ytDiag.settings.defaultCacheResolution ?? ytDiag.settings.defaultMaxResolution}p, preferCachedLocal=${ytDiag.settings.preferCachedLocal}, autoPrefetchNext=${ytDiag.settings.autoPrefetchNext}, sponsorBlockEnabled=${ytDiag.settings.sponsorBlockEnabled}\n`;
       }

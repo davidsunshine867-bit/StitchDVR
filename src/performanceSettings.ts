@@ -753,7 +753,7 @@ export async function runLiquidFlowSelfTest(
       hwEncoders: [],
       synthFps: 0,
       elapsedMs: 0,
-      summary: "Sidecar self-test requires the StitchDVR Windows Desktop App.",
+      summary: "Self-test requires the StitchDVR Windows Desktop App.",
       logs: ["Not running in Tauri desktop environment."],
     };
   }

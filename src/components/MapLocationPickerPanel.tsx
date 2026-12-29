@@ -474,7 +474,7 @@ export const MapLocationPickerPanel: React.FC<MapLocationPickerPanelProps> = ({
         </button>
       </div>
 
-      {/* Opt-In File Metadata Write-Back (ExifTool Tauri v2 Sidecar) */}
+      {/* Opt-In File Metadata Write-Back (ExifTool) */}
       <div className="rounded-lg bg-zinc-900/60 border border-zinc-800/90 p-2.5 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-[10.5px] font-mono font-semibold text-indigo-300">
@@ -491,7 +491,7 @@ export const MapLocationPickerPanel: React.FC<MapLocationPickerPanelProps> = ({
             >
               {exifStatus.available
                 ? `v${exifStatus.version || "ready"}`
-                : "Sidecar missing"}
+                : "ExifTool missing"}
             </span>
           )}
         </div>

@@ -11051,7 +11051,7 @@ function UnifiedPlayerCore({
       setSteamDashRemuxing(false);
       setMissingFileError({
         video: targetVideo,
-        message: "Steam Game Recordings require the desktop app (FFmpeg sidecar) to remux MPEG-DASH chunks for playback.",
+        message: "Steam Game Recordings require the desktop app (bundled FFmpeg) to remux MPEG-DASH chunks for playback.",
       });
       return;
     }
@@ -11300,7 +11300,7 @@ function UnifiedPlayerCore({
       "";
     if (!sourcePath) {
       setLiquidFlowJob(null);
-      setLiquidFlowFallbackReason("Native file path unavailable for RIFE sidecar.");
+      setLiquidFlowFallbackReason("Native file path unavailable for RIFE processing.");
       liquidFlowAppliedRef.current = null;
       setLiquidFlowApplied(null);
       return;

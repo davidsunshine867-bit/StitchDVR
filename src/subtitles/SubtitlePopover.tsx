@@ -85,7 +85,7 @@ const HOLD_OPTIONS: Array<{ id: SubtitleHoldMode; label: string }> = [
 ];
 
 const SOURCE_BADGE: Record<SubtitleTrack["source"], string> = {
-  sidecar: "SIDECAR",
+  sidecar: "LOCAL FILE",
   embedded: "MUXED",
   imported: "LOCAL",
   whisper: "WHISPER",
@@ -195,7 +195,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
             type="button"
             onClick={onRescanLocalSidecars}
             className="flex items-center gap-1 px-1.5 py-1 rounded-md text-[10px] font-mono text-zinc-300 hover:text-white hover:bg-zinc-800 transition-colors cursor-pointer"
-            title="Reload embedded MKV/MP4 audio & subtitle tracks and local sidecar files"
+            title="Reload embedded MKV/MP4 audio & subtitle tracks and local subtitle files"
           >
             <RefreshCw className={`w-3 h-3 ${isMediaTracksLoading ? "animate-spin text-cyan-400" : ""}`} />
             <span>Reload</span>
@@ -437,7 +437,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
 
               {totalSubtitleCount === 0 && embeddedSubtitleMetas.length === 0 && (
                 <div className="px-2.5 py-2 rounded-lg bg-zinc-900/50 border border-dashed border-zinc-800 text-[11px] text-zinc-400 leading-snug">
-                  No subtitle tracks found yet. Import a `.srt`, `.vtt`, `.ass`, `.ssa`, or `.lrc` file (or drop onto the video), or click <b>Reload</b> in the desktop app to scan embedded MKV/MP4 tracks with the bundled FFmpeg sidecar.
+                  No subtitle tracks found yet. Import a `.srt`, `.vtt`, `.ass`, `.ssa`, or `.lrc` file (or drop onto the video), or click <b>Reload</b> in the desktop app to scan embedded MKV/MP4 tracks with bundled FFmpeg.
                 </div>
               )}
             </div>
@@ -710,7 +710,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
 
               {audioTracks.length === 0 && (
                 <div className="px-2.5 py-2 rounded-lg bg-zinc-900/50 border border-dashed border-zinc-800 text-[11px] text-zinc-400 leading-snug">
-                  No additional embedded audio tracks detected. In the StitchDVR desktop app, click <b>Reload</b> to inspect MKV/MP4 audio streams (DDP5.1, EAC3, AC3, AAC, Opus, DTS, FLAC) using the bundled FFmpeg sidecar.
+                  No additional embedded audio tracks detected. In the StitchDVR desktop app, click <b>Reload</b> to inspect MKV/MP4 audio streams (DDP5.1, EAC3, AC3, AAC, Opus, DTS, FLAC) using bundled FFmpeg.
                 </div>
               )}
 
@@ -1111,7 +1111,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                     ? "opacity-60 cursor-wait bg-zinc-900 border-zinc-800 text-zinc-400"
                     : "bg-zinc-900/60 hover:bg-zinc-800/80 border-zinc-800 text-zinc-300 cursor-pointer"
                 }`}
-                title="Uses a local offline whisper.cpp sidecar if installed, never uploads audio or connects to the internet"
+                title="Uses a local offline whisper.cpp binary if installed, never uploads audio or connects to the internet"
               >
                 <Mic className="w-3 h-3 text-emerald-400" />
                 <span>

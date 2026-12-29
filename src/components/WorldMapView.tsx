@@ -7601,6 +7601,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           calculatedGpsOverride={advancedInfoTarget.point.isCalculated ? advancedInfoTarget.point.calcMatch || null : null}
           calcGpsSettings={calculatedGpsSettings}
           matchingAlbums={resolveMatchingAlbums(advancedInfoTarget.point)}
+          onUpdateVideo={mapPlayerHostProps.onUpdateVideo}
           onClose={() => setAdvancedInfoTarget(null)}
           onPlayMedia={() => {
             const pt = advancedInfoTarget.point;

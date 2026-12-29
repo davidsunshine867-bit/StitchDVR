@@ -86,7 +86,7 @@ export async function checkExifToolSidecar(): Promise<ExifToolSidecarStatus> {
       version: null,
       expectedSidecarPath: "src-tauri/binaries/exiftool-x86_64-pc-windows-msvc.exe",
       installHint:
-        "ExifTool sidecar write-back requires the StitchDVR Desktop app with 'src-tauri/binaries/exiftool-x86_64-pc-windows-msvc.exe'.",
+        "ExifTool metadata write-back requires the StitchDVR Desktop app.",
     };
   }
   try {
@@ -101,7 +101,7 @@ export async function checkExifToolSidecar(): Promise<ExifToolSidecarStatus> {
       expectedSidecarPath: "src-tauri/binaries/exiftool-x86_64-pc-windows-msvc.exe",
       installHint:
         err?.message ||
-        "Unable to query ExifTool sidecar. Expected 'src-tauri/binaries/exiftool-x86_64-pc-windows-msvc.exe'.",
+        "Unable to check ExifTool availability in this desktop build.",
     };
   }
 }
@@ -251,6 +251,167 @@ export async function writeGpsMetadataBatch(
     const msg = err?.message || String(err);
     reportDiagnostic("ERROR", "ENGINE", `ExifTool batch write failed: ${msg}`);
     reportAdvancedDiagnostic("ERROR", "ENGINE", `ExifTool batch write failed: ${msg}`);
+    throw err;
+  } finally {
+    endBackgroundQueueYield();
+  }
+}
+
+export interface WriteDateMetadataTarget {
+  video: VideoFile;
+  timestampMs: number;
+}
+
+export interface WriteDateFileResult {
+  path: string;
+  status: "written" | "skipped" | "failed" | string;
+  containerKind: string;
+  verified: boolean;
+  verifiedTimestamp: string | null;
+  backupKept: boolean;
+  message: string;
+}
+
+export interface WriteDateMetadataResponse {
+  available: boolean;
+  binaryPath: string | null;
+  total: number;
+  written: number;
+  verifiedCount: number;
+  skipped: number;
+  failed: number;
+  results: WriteDateFileResult[];
+  message: string;
+}
+
+function formatExifLocalParts(timestampMs: number): {
+  localTimestampExif: string;
+  utcTimestampExif: string;
+  utcOffset: string;
+} {
+  const d = new Date(timestampMs);
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+
+  const localTimestampExif =
+    `${d.getFullYear()}:${pad2(d.getMonth() + 1)}:${pad2(d.getDate())} ` +
+    `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+
+  const utcTimestampExif =
+    `${d.getUTCFullYear()}:${pad2(d.getUTCMonth() + 1)}:${pad2(d.getUTCDate())} ` +
+    `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())}`;
+
+  // getTimezoneOffset() is minutes behind UTC (e.g., -300 for UTC+5, +300 for UTC-5)
+  const totalMinEast = -d.getTimezoneOffset();
+  const sign = totalMinEast >= 0 ? "+" : "-";
+  const absMin = Math.abs(totalMinEast);
+  const utcOffset = `${sign}${pad2(Math.floor(absMin / 60))}:${pad2(absMin % 60)}`;
+
+  return { localTimestampExif, utcTimestampExif, utcOffset };
+}
+
+export async function writeDateMetadataBatch(
+  targets: WriteDateMetadataTarget[],
+  keepOriginalBackup: boolean = getKeepOriginalBackupSetting(),
+): Promise<WriteDateMetadataResponse> {
+  if (!isTauriDesktop()) {
+    return {
+      available: false,
+      binaryPath: null,
+      total: targets.length,
+      written: 0,
+      verifiedCount: 0,
+      skipped: 0,
+      failed: targets.length,
+      results: targets.map((t) => ({
+        path: resolveVideoDiskPath(t.video) || t.video.name,
+        status: "failed",
+        containerKind: "",
+        verified: false,
+        verifiedTimestamp: null,
+        backupKept: keepOriginalBackup,
+        message: "Metadata file write-back is only available in StitchDVR Desktop.",
+      })),
+      message: "ExifTool write-back requires the Desktop runtime.",
+    };
+  }
+
+  const validItems: Array<{
+    target: WriteDateMetadataTarget;
+    path: string;
+    localTimestampExif: string;
+    utcTimestampExif: string;
+    utcOffset: string;
+  }> = [];
+
+  for (const t of targets) {
+    const path = resolveVideoDiskPath(t.video);
+    if (!path || !Number.isFinite(t.timestampMs) || t.timestampMs <= 0) continue;
+    const parts = formatExifLocalParts(t.timestampMs);
+    validItems.push({ target: t, path, ...parts });
+  }
+
+  if (validItems.length === 0) {
+    return {
+      available: true,
+      binaryPath: null,
+      total: targets.length,
+      written: 0,
+      verifiedCount: 0,
+      skipped: targets.length,
+      failed: 0,
+      results: targets.map((t) => ({
+        path: t.video.name,
+        status: "skipped",
+        containerKind: "",
+        verified: false,
+        verifiedTimestamp: null,
+        backupKept: keepOriginalBackup,
+        message: "No local disk path available for this item.",
+      })),
+      message: "No local files with writable disk paths selected.",
+    };
+  }
+
+  beginBackgroundQueueYield();
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const response = await invoke<WriteDateMetadataResponse>("write_date_metadata", {
+      request: {
+        items: validItems.map((it) => ({
+          path: it.path,
+          localTimestampExif: it.localTimestampExif,
+          utcTimestampExif: it.utcTimestampExif,
+          utcOffset: it.utcOffset,
+        })),
+        keepOriginalBackup,
+      },
+    });
+
+    for (let i = 0; i < response.results.length; i++) {
+      const r = response.results[i];
+      const match = validItems[i];
+      if (!match) continue;
+      if (r.status === "failed") {
+        reportDiagnostic("WARN", "ENGINE", `ExifTool date write failed for ${match.target.video.name}: ${r.message}`, {
+          path: r.path,
+          container: r.containerKind,
+        });
+      }
+    }
+
+    reportDiagnostic("INFO", "ENGINE", response.message, {
+      total: response.total,
+      written: response.written,
+      verified: response.verifiedCount,
+      skipped: response.skipped,
+      failed: response.failed,
+      keepOriginalBackup,
+    });
+
+    return response;
+  } catch (err: any) {
+    const msg = err?.message || String(err);
+    reportDiagnostic("ERROR", "ENGINE", `ExifTool date batch write failed: ${msg}`);
     throw err;
   } finally {
     endBackgroundQueueYield();

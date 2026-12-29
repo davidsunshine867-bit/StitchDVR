@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Check,
+  Clock,
   Copy,
   Crosshair,
+  Edit2,
   ExternalLink,
   Film,
   FolderOpen,
@@ -46,6 +48,7 @@ import {
 } from "../gpsManualStore";
 import {
   getKeepOriginalBackupSetting,
+  writeDateMetadataBatch,
   writeGpsMetadataBatch,
 } from "../exiftoolService";
 import { isTauriDesktop } from "../platformFs";
@@ -112,6 +115,34 @@ function formatCreatedDate(ts: number): string {
   const min = String(d.getMinutes()).padStart(2, "0");
   const sec = String(d.getSeconds()).padStart(2, "0");
   return `${y}-${m}-${day}, ${h12}:${min}:${sec} ${ampm}`;
+}
+
+function toLocalDateTimeInputValue(ts: number): string {
+  if (!ts || !Number.isFinite(ts) || ts <= 0) return "";
+  const d = new Date(ts);
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  return (
+    `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}` +
+    `T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
+  );
+}
+
+function parseLocalDateTimeInputValue(val: string): number | null {
+  const m = val
+    .trim()
+    .match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (!m) {
+    const fallback = new Date(val).getTime();
+    return Number.isFinite(fallback) && fallback > 0 ? fallback : null;
+  }
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const hour = Number(m[4]);
+  const minute = Number(m[5]);
+  const second = m[6] ? Number(m[6]) : 0;
+  const ms = new Date(year, month - 1, day, hour, minute, second).getTime();
+  return Number.isFinite(ms) && ms > 0 ? ms : null;
 }
 
 const InlineEditableValue: React.FC<{
@@ -253,6 +284,9 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [albumMenuOpen, setAlbumMenuOpen] = useState(false);
   const [writingExif, setWritingExif] = useState(false);
+  const [writingDateExif, setWritingDateExif] = useState(false);
+  const [editingTimeField, setEditingTimeField] = useState<"created" | "playback" | null>(null);
+  const [timeDraft, setTimeDraft] = useState("");
   const isDesktop = isTauriDesktop();
 
   const isPhotoItem = useMemo(
@@ -281,6 +315,7 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
     window.addEventListener(MEDIA_DETAILS_UPDATED_EVENT, onUpdated);
     window.addEventListener(MANUAL_GPS_OVERRIDES_UPDATED_EVENT, onOverrideOrRerun);
     window.addEventListener(RERUN_GPS_INFERENCE_EVENT, onOverrideOrRerun);
+    setEditingTimeField(null);
     return () => {
       window.removeEventListener(MEDIA_DETAILS_UPDATED_EVENT, onUpdated);
       window.removeEventListener(MANUAL_GPS_OVERRIDES_UPDATED_EVENT, onOverrideOrRerun);
@@ -386,6 +421,86 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
     }
   };
 
+  const openTimeEditor = (field: "created" | "playback") => {
+    if (!video) return;
+    const seedTs =
+      field === "playback" && typeof currentTimestamp === "number" && currentTimestamp > 0
+        ? currentTimestamp
+        : video.startTime || video.lastModified || Date.now();
+    setTimeDraft(toLocalDateTimeInputValue(seedTs));
+    setEditingTimeField(field);
+  };
+
+  const computeNewStartTimeFromDraft = (): number | null => {
+    if (!video) return null;
+    const parsedMs = parseLocalDateTimeInputValue(timeDraft);
+    if (!parsedMs) return null;
+    if (
+      editingTimeField === "playback" &&
+      typeof currentTimestamp === "number" &&
+      currentTimestamp > 0 &&
+      video.startTime > 0
+    ) {
+      const offsetMs = currentTimestamp - video.startTime;
+      const shiftedStart = parsedMs - offsetMs;
+      return shiftedStart > 0 ? shiftedStart : parsedMs;
+    }
+    return parsedMs;
+  };
+
+  const handleWriteDateTags = async (timestampMs: number) => {
+    if (!video || writingDateExif || !timestampMs || timestampMs <= 0) return;
+    setWritingDateExif(true);
+    try {
+      const res = await writeDateMetadataBatch(
+        [{ video, timestampMs }],
+        getKeepOriginalBackupSetting(),
+      );
+      const first = res.results[0];
+      showAppToast({
+        variant:
+          res.verifiedCount > 0 ? "success" : res.skipped > 0 ? "info" : "error",
+        title: "ExifTool Date Write-Back",
+        message: first?.message || res.message,
+      });
+      setDetailsTick((n) => n + 1);
+    } catch (err: any) {
+      showAppToast({
+        variant: "error",
+        title: "ExifTool Date Write Error",
+        message: err?.message || String(err),
+      });
+    } finally {
+      setWritingDateExif(false);
+    }
+  };
+
+  const handleSaveTimeEdit = async (writeToFile: boolean) => {
+    if (!video) return;
+    const nextStartTime = computeNewStartTimeFromDraft();
+    if (!nextStartTime) {
+      showAppToast({
+        variant: "error",
+        title: "Invalid Date / Time",
+        message: "Please enter a valid date and time.",
+      });
+      return;
+    }
+    if (onUpdateVideo) {
+      onUpdateVideo({ ...video, startTime: nextStartTime });
+    }
+    if (writeToFile) {
+      await handleWriteDateTags(nextStartTime);
+    } else {
+      showAppToast({
+        variant: "success",
+        title: editingTimeField === "playback" ? "Playback Time Updated" : "Created Time Updated",
+        message: `Clip start set to ${formatCreatedDate(nextStartTime)}.`,
+      });
+    }
+    setEditingTimeField(null);
+  };
+
   const resolutionInfo = useMemo(() => {
     const w = details?.width ?? fallbackDimensions?.width ?? null;
     const h = details?.height ?? fallbackDimensions?.height ?? null;
@@ -455,11 +570,11 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
         ghostHidden
           ? "bg-transparent border-transparent pointer-events-none text-zinc-100"
           : "bg-[#090c11]/95 border-zinc-700/80 text-zinc-200 backdrop-blur-md"
-      } ${mode === "modal" ? "w-full max-w-[900px] overflow-hidden" : "font-group-hover-highlight"}`}
+      } ${mode === "modal" ? "w-full max-w-[940px] overflow-hidden" : "font-group-hover-highlight"}`}
       style={
         mode === "hud"
           ? {
-              width: Math.max(540, width),
+              width: Math.max(780, width),
               height: height || "auto",
               maxWidth: "calc(100vw - 32px)",
               maxHeight: maxHeightCss || "calc(100% - 32px)",
@@ -557,7 +672,7 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
       {/* Main Horizontal 3-Column Content Body */}
       {video ? (
         <div className="p-3.5 space-y-3">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-[minmax(270px,1.28fr)_minmax(200px,1fr)_minmax(220px,1.08fr)] gap-3">
             {/* Column 1: Identity & Timing */}
             <section className="rounded-lg bg-zinc-900/55 border border-zinc-800/80 p-3 flex flex-col gap-2 min-w-0">
               <h3 className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 border-b border-zinc-800/80 pb-1">
@@ -622,47 +737,236 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
                 </div>
               </div>
 
-              <div>
-                <span className="text-[9.5px] uppercase tracking-wide text-zinc-500 font-semibold block">
-                  Created At
-                </span>
-                <span className="text-[11.5px] font-mono text-zinc-200 break-words">
-                  <InlineEditableValue
-                    value={
-                      video.startTime > 0
-                        ? new Date(video.startTime).toISOString().slice(0, 16)
-                        : ""
-                    }
-                    displayValue={formatCreatedDate(video.startTime || video.lastModified)}
-                    type="datetime-local"
-                    onSave={
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[9.5px] uppercase tracking-wide text-zinc-500 font-semibold">
+                    Created At
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {onUpdateVideo && editingTimeField !== "created" && (
+                      <button
+                        type="button"
+                        onClick={() => openTimeEditor("created")}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 text-[9.5px] font-mono cursor-pointer transition-colors"
+                        title="Edit created date & time"
+                      >
+                        <Edit2 className="w-2.5 h-2.5" />
+                        <span>Edit</span>
+                      </button>
+                    )}
+                    {isDesktop && video.startTime > 0 && editingTimeField !== "created" && (
+                      <button
+                        type="button"
+                        disabled={writingDateExif}
+                        onClick={() => void handleWriteDateTags(video.startTime)}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-950/75 hover:bg-indigo-900/80 border border-indigo-700/60 text-indigo-200 text-[9.5px] font-mono cursor-pointer transition-colors disabled:opacity-50"
+                        title="Write created date & time directly into file metadata via ExifTool"
+                      >
+                        {writingDateExif ? (
+                          <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                        ) : (
+                          <HardDrive className="w-2.5 h-2.5" />
+                        )}
+                        <span>{writingDateExif ? "Writing..." : "Write Date"}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {editingTimeField !== "created" ? (
+                  <span
+                    onDoubleClick={
                       onUpdateVideo
-                        ? (val) => {
-                            const t = new Date(val).getTime();
-                            if (!isNaN(t)) onUpdateVideo({ ...video, startTime: t });
+                        ? (e) => {
+                            e.stopPropagation();
+                            openTimeEditor("created");
                           }
                         : undefined
                     }
-                  />
-                </span>
+                    title={onUpdateVideo ? "Double-click to edit created date & time" : undefined}
+                    className={`text-[11.5px] font-mono text-zinc-100 break-words block ${
+                      onUpdateVideo ? "cursor-text hover:underline decoration-dotted underline-offset-2" : ""
+                    }`}
+                  >
+                    {formatCreatedDate(video.startTime || video.lastModified)}
+                  </span>
+                ) : (
+                  <div className="rounded-md bg-zinc-950/90 border border-blue-500/60 p-2 space-y-2 mt-1">
+                    <div className="flex items-center justify-between gap-2 text-[9.5px] font-mono uppercase tracking-wider text-blue-300">
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="w-3 h-3" />
+                        Edit Created Time (Local)
+                      </span>
+                    </div>
+                    <input
+                      type="datetime-local"
+                      step={1}
+                      value={timeDraft}
+                      autoFocus
+                      onChange={(e) => setTimeDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === "Enter") void handleSaveTimeEdit(false);
+                        else if (e.key === "Escape") setEditingTimeField(null);
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      className="w-full min-w-[235px] px-2 py-1.5 rounded bg-zinc-900 border border-zinc-700 focus:border-blue-500 text-white text-[12px] font-mono outline-none [color-scheme:dark]"
+                    />
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={writingDateExif}
+                        onClick={() => void handleSaveTimeEdit(false)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white text-[10.5px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                      >
+                        <Check className="w-3 h-3" />
+                        <span>Save</span>
+                      </button>
+                      {isDesktop && (
+                        <button
+                          type="button"
+                          disabled={writingDateExif}
+                          onClick={() => void handleSaveTimeEdit(true)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-[10.5px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                          title="Save locally and write timestamp into file metadata via ExifTool"
+                        >
+                          {writingDateExif ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <HardDrive className="w-3 h-3" />
+                          )}
+                          <span>{writingDateExif ? "Writing..." : "Write to File"}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setEditingTimeField(null)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[10.5px] font-medium cursor-pointer transition-colors"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {typeof currentTimestamp === "number" && currentTimestamp > 0 && (
-                <div className="pt-1 border-t border-zinc-800/70">
-                  <span className="text-[9.5px] uppercase tracking-wide text-zinc-500 font-semibold block">
-                    Playback Clock
-                  </span>
-                  <span className="text-[11.5px] font-mono font-semibold text-blue-400">
-                    {new Date(currentTimestamp).toLocaleString("en-US", {
-                      month: "short",
-                      day: "numeric",
-                      year: "numeric",
-                      hour: "numeric",
-                      minute: "2-digit",
-                      second: "2-digit",
-                      hour12: true,
-                    })}
-                  </span>
+                <div className="pt-1.5 border-t border-zinc-800/70 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[9.5px] uppercase tracking-wide text-zinc-500 font-semibold">
+                      Playback Clock
+                    </span>
+                    {onUpdateVideo && editingTimeField !== "playback" && (
+                      <button
+                        type="button"
+                        onClick={() => openTimeEditor("playback")}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-blue-300 text-[9.5px] font-mono cursor-pointer transition-colors"
+                        title="Edit playback clock at current frame (adjusts clip start time automatically)"
+                      >
+                        <Edit2 className="w-2.5 h-2.5" />
+                        <span>Edit</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {editingTimeField !== "playback" ? (
+                    <span
+                      onDoubleClick={
+                        onUpdateVideo
+                          ? (e) => {
+                              e.stopPropagation();
+                              openTimeEditor("playback");
+                            }
+                          : undefined
+                      }
+                      title={
+                        onUpdateVideo
+                          ? "Double-click to edit playback time at this frame"
+                          : undefined
+                      }
+                      className={`text-[11.5px] font-mono font-semibold text-blue-400 block ${
+                        onUpdateVideo
+                          ? "cursor-text hover:underline decoration-dotted underline-offset-2"
+                          : ""
+                      }`}
+                    >
+                      {new Date(currentTimestamp).toLocaleString("en-US", {
+                        month: "short",
+                        day: "numeric",
+                        year: "numeric",
+                        hour: "numeric",
+                        minute: "2-digit",
+                        second: "2-digit",
+                        hour12: true,
+                      })}
+                    </span>
+                  ) : (
+                    <div className="rounded-md bg-zinc-950/90 border border-blue-500/60 p-2 space-y-2 mt-1">
+                      <div className="text-[9.5px] font-mono uppercase tracking-wider text-blue-300 flex items-center gap-1">
+                        <Clock className="w-3 h-3" />
+                        <span>Edit Playback Time (Local)</span>
+                      </div>
+                      <input
+                        type="datetime-local"
+                        step={1}
+                        value={timeDraft}
+                        autoFocus
+                        onChange={(e) => setTimeDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === "Enter") void handleSaveTimeEdit(false);
+                          else if (e.key === "Escape") setEditingTimeField(null);
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        className="w-full min-w-[235px] px-2 py-1.5 rounded bg-zinc-900 border border-zinc-700 focus:border-blue-500 text-white text-[12px] font-mono outline-none [color-scheme:dark]"
+                      />
+                      {(() => {
+                        const previewStart = computeNewStartTimeFromDraft();
+                        return previewStart ? (
+                          <div className="text-[10px] font-mono text-zinc-400 leading-snug">
+                            New clip start:{" "}
+                            <span className="text-zinc-200">{formatCreatedDate(previewStart)}</span>
+                          </div>
+                        ) : null;
+                      })()}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={writingDateExif}
+                          onClick={() => void handleSaveTimeEdit(false)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white text-[10.5px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                        >
+                          <Check className="w-3 h-3" />
+                          <span>Save</span>
+                        </button>
+                        {isDesktop && (
+                          <button
+                            type="button"
+                            disabled={writingDateExif}
+                            onClick={() => void handleSaveTimeEdit(true)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-[10.5px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                            title="Update playback time locally and write new clip start timestamp into file metadata via ExifTool"
+                          >
+                            {writingDateExif ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <HardDrive className="w-3 h-3" />
+                            )}
+                            <span>{writingDateExif ? "Writing..." : "Write to File"}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setEditingTimeField(null)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[10.5px] font-medium cursor-pointer transition-colors"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </section>
@@ -842,7 +1146,7 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
                         disabled={writingExif}
                         onClick={() => void handleWriteGpsTags(realGpsInfo.coords!)}
                         className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-indigo-950/70 hover:bg-indigo-900/80 border border-indigo-700/60 text-indigo-200 text-[10.5px] font-mono cursor-pointer transition-colors disabled:opacity-50"
-                        title="Write GPS tags directly into file metadata via ExifTool sidecar"
+                        title="Write GPS tags directly into file metadata via ExifTool"
                       >
                         {writingExif ? (
                           <Loader2 className="w-3 h-3 animate-spin" />
@@ -938,7 +1242,7 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
                         disabled={writingExif}
                         onClick={() => void handleWriteGpsTags(calculatedGpsOverride.coords)}
                         className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-indigo-950/70 hover:bg-indigo-900/80 border border-indigo-700/60 text-indigo-200 text-[10.5px] font-mono cursor-pointer transition-colors disabled:opacity-50"
-                        title="Write Calculated GPS tags into file metadata via ExifTool sidecar"
+                        title="Write Calculated GPS tags into file metadata via ExifTool"
                       >
                         {writingExif ? (
                           <Loader2 className="w-3 h-3 animate-spin" />
