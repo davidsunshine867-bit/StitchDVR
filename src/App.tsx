@@ -16,6 +16,12 @@ import {
   markBootHealthy,
   startBootLockupWatchdog,
 } from "./bootSafety";
+import {
+  flushUserStateBackupSave,
+  hydrateUserStateFromNativeBackup,
+  isPersistentUserStateKey,
+  scheduleUserStateBackupSave,
+} from "./services/userStateBackup";
 import { RemixStudioView } from "./components/RemixStudioView";
 import AlbumManager from "./components/AlbumManager";
 import { DriveAuthBar } from "./components/DriveAuthBar";
@@ -1197,10 +1203,48 @@ export default function App() {
     ];
   });
 
-  // Save to localStorage whenever albums list changes
+  // Save to localStorage + native disk backup whenever albums list changes
   useEffect(() => {
     safeLocalStorage.setItem("stitch_dvr_albums", JSON.stringify(albums));
+    scheduleUserStateBackupSave();
   }, [albums]);
+
+  // Hydrate albums & settings from native backup if WebView2 ever launched with an empty/fresh profile,
+  // and keep the atomic disk backup synced across edits and shutdown.
+  useEffect(() => {
+    if (!isTauriDesktop()) return;
+    let cancelled = false;
+    void hydrateUserStateFromNativeBackup().then((result) => {
+      if (cancelled) return;
+      if (result.restoredAlbums && result.restoredAlbums.length > 0) {
+        console.log(
+          `[UserStateBackup] Restored ${result.restoredAlbums.length} album(s) and ${result.restoredKeyCount} setting key(s) from persistent backup.`,
+        );
+        setAlbums(result.restoredAlbums);
+      }
+    });
+
+    const handleFlush = () => {
+      void flushUserStateBackupSave();
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        void flushUserStateBackupSave();
+      }
+    };
+    window.addEventListener("beforeunload", handleFlush);
+    window.addEventListener("pagehide", handleFlush);
+    document.addEventListener("visibilitychange", handleVisibility);
+    const syncTimer = window.setInterval(handleFlush, 15000);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener("beforeunload", handleFlush);
+      window.removeEventListener("pagehide", handleFlush);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.clearInterval(syncTimer);
+    };
+  }, []);
 
   const albumsLiveRef = useRef<Album[]>(albums);
   albumsLiveRef.current = albums;
@@ -7418,8 +7462,22 @@ export default function App() {
     clearAllBackgroundMediaQueuesAndCaches({ clearCaches: true });
     albumVideosCacheRef.current = {};
     albumLruOrderRef.current = [];
+
+    // Preserve user albums and settings when clearing temporary caches
+    const preservedEntries: Array<[string, string]> = [];
+    for (const key of safeLocalStorage.getKeys()) {
+      if (isPersistentUserStateKey(key) || key === "stitch_dvr_version") {
+        const val = safeLocalStorage.getItem(key);
+        if (val !== null) {
+          preservedEntries.push([key, val]);
+        }
+      }
+    }
     safeLocalStorage.clear();
-    
+    for (const [key, val] of preservedEntries) {
+      safeLocalStorage.setItem(key, val);
+    }
+
     const wipePromises: Promise<any>[] = [];
     wipePromises.push(
       keys().then((dbKeys) => Promise.all(dbKeys.map((k) => del(k))))
@@ -7429,7 +7487,7 @@ export default function App() {
         window.caches.keys().then((names) => Promise.all(names.map((name) => window.caches.delete(name))))
       );
     }
-    
+
     Promise.all(wipePromises)
       .then(() => {
         safeLocalStorage.setItem("stitch_dvr_version", getCurrentDisplayVersion());
@@ -7455,6 +7513,7 @@ export default function App() {
     safeLocalStorage.removeItem("stitch_dvr_include_videos");
     safeLocalStorage.removeItem("stitch_dvr_authorized_drives");
     safeLocalStorage.clear();
+    void flushUserStateBackupSave({ allowEmptyAlbumsOverwrite: true, force: true });
   };
 
   const [isScanning, setIsScanning] = useState(false);

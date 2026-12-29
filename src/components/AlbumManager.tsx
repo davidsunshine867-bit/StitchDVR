@@ -44,6 +44,7 @@ import {
   setAlbumPersistedCover,
   setAlbumScrubSamples,
 } from '../albumThumbStore';
+import { loadAlbumMediaCache, rehydrateCachedVideos } from '../albumMediaCache';
 import { useContextMenu } from '../context/ContextMenuContext';
 import { normalizeContextPathForDisplay } from '../contextMenuTypes';
 import { buildVideoFilesForYouTubeAlbum, classifyYouTubeSourceUrl, convertYouTubeItemToVideoFile } from '../youtube/youtubeStore';
@@ -67,6 +68,57 @@ interface CachedAlbumCoreEntry {
 
 const albumCoreArrayCache = new WeakMap<VideoFile[], Map<string, CachedAlbumCoreEntry>>();
 const SCRUB_ANCHOR_LIMIT = 300;
+
+const ScrollingAlbumTitle: React.FC<{ text: string }> = ({ text }) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const textRef = useRef<HTMLHeadingElement | null>(null);
+  const [overflowPx, setOverflowPx] = useState(0);
+  const [hovered, setHovered] = useState(false);
+
+  useEffect(() => {
+    const measure = () => {
+      const container = containerRef.current;
+      const el = textRef.current;
+      if (!container || !el) return;
+      const diff = Math.ceil(el.scrollWidth - container.clientWidth);
+      setOverflowPx(diff > 3 ? diff : 0);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    if (containerRef.current) ro.observe(containerRef.current);
+    if (textRef.current) ro.observe(textRef.current);
+    return () => ro.disconnect();
+  }, [text]);
+
+  const durationSec = overflowPx > 0 ? Math.max(5.5, Math.min(18, overflowPx / 26 + 3.2)) : 0;
+
+  return (
+    <div
+      ref={containerRef}
+      className="min-w-0 max-w-full overflow-hidden flex-1"
+      title={text}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+    >
+      <h4
+        ref={textRef}
+        className="text-sm sm:text-base font-bold text-white tracking-tight whitespace-nowrap inline-block will-change-transform"
+        style={
+          overflowPx > 0
+            ? ({
+                '--marquee-offset': `-${overflowPx + 8}px`,
+                animation: `flagMarqueeBackAndForth ${durationSec.toFixed(2)}s ease-in-out infinite alternate`,
+                animationPlayState: hovered ? 'paused' : 'running',
+              } as React.CSSProperties)
+            : undefined
+        }
+      >
+        {text}
+      </h4>
+    </div>
+  );
+};
 
 interface AlbumManagerProps {
   albums: Album[];
@@ -1100,7 +1152,7 @@ export default function AlbumManager({
     if (isYouTubeAlbum(album)) {
       return buildVideoFilesForYouTubeAlbum(album);
     }
-    if (isMobileView || album.directories.length === 0) {
+    if (isMobileView || (album.directories.length === 0 && !album.isMapCollection)) {
       return [];
     }
 
@@ -1118,7 +1170,13 @@ export default function AlbumManager({
     const albumIncludePhotos = album.includePhotos !== undefined ? album.includePhotos : false;
     const albumIncludeVideos = album.includeVideos !== undefined ? album.includeVideos : true;
     const entries = album.directories.map((d) => d.trim()).filter(Boolean);
-    if (entries.length === 0) return [];
+    if (entries.length === 0) {
+      if (album.isMapCollection && (hasCachedForAlbum || activeAlbumId === album.id)) {
+        if (albumIncludePhotos && albumIncludeVideos) return sourceVideos;
+        return sourceVideos.filter((v) => (isPhoto(v.file) ? albumIncludePhotos : albumIncludeVideos));
+      }
+      return [];
+    }
 
     if (hasCachedForAlbum) {
       // Cached list already belongs strictly to this album; only filter media type if needed
@@ -1221,7 +1279,7 @@ export default function AlbumManager({
         continue;
       }
 
-      if (isMobileView || album.directories.length === 0) {
+      if (isMobileView || (album.directories.length === 0 && !album.isMapCollection)) {
         coreMap[album.id] = {
           albumVids: [],
           sortedVids: [],
@@ -1298,7 +1356,18 @@ export default function AlbumManager({
       } else {
         const entries = album.directories.map((d) => d.trim()).filter(Boolean);
         if (entries.length === 0) {
-          albumVids = [];
+          if (album.isMapCollection && activeAlbumId === album.id) {
+            if (albumIncludePhotos && albumIncludeVideos) {
+              albumVids = sourceArray;
+            } else {
+              albumVids = sourceArray.filter((v) => {
+                const isPic = isPhoto(v.file);
+                return isPic ? albumIncludePhotos : albumIncludeVideos;
+              });
+            }
+          } else {
+            albumVids = [];
+          }
         } else {
           const matcher = compileAlbumEntryMatcher(entries);
           albumVids = sourceArray.filter((v) => {
@@ -1443,7 +1512,7 @@ export default function AlbumManager({
         if (ytCount === 0) return true;
         return (filmstripCache[a.id]?.length || 0) > 0 || Boolean(a.videos?.[0]?.thumbnailUrl);
       }
-      if (!a.directories || a.directories.length === 0) return true;
+      if ((!a.directories || a.directories.length === 0) && !a.isMapCollection) return true;
       if (a.scanStats && a.scanStats.totalFiles === 0) return true;
       if ((filmstripCache[a.id]?.length || 0) === 0) return false;
       const idxSamples = albumMetricsById[a.id]?.scrubEntries || albumScrubIndexCache[a.id]?.samples;
@@ -2022,6 +2091,9 @@ export default function AlbumManager({
       if (isYouTubeAlbum(album)) {
         return `yt:${album.videos?.length || 0}`;
       }
+      if (!isYouTubeAlbum(album) && album.isMapCollection) {
+        return `map|${album.mapFilter?.itemCount ?? album.scanStats?.totalFiles ?? 0}|${album.includeSubfolders !== false ? '1' : '0'}|${album.directories.join('||')}`;
+      }
       return `${album.includeSubfolders !== false ? '1' : '0'}|${album.directories.join('||')}`;
     };
 
@@ -2291,10 +2363,11 @@ export default function AlbumManager({
         return true;
       }
 
-      if (!album.directories || album.directories.length === 0) return false;
+      if ((!album.directories || album.directories.length === 0) && !album.isMapCollection) return false;
 
       // If we haven't loaded this album's files into RAM yet, we MUST return true so the
-      // scheduler preloads it via scanNativePaths and generates its persistent thumbnails!
+      // scheduler preloads it (via scanNativePaths for folders, or IndexedDB cache for map albums)
+      // and generates its persistent thumbnails!
       const vids = getAvailableVideosForAlbum(album);
       if (vids.length === 0) {
         // Known empty from a completed scan? Skip it.
@@ -2477,7 +2550,31 @@ export default function AlbumManager({
       }
 
       let vids: VideoFile[] = getAvailableVideosForAlbum(album);
-      if (vids.length === 0 && isTauriDesktop() && album.directories.length > 0) {
+      if (vids.length === 0 && !isYouTubeAlbum(album) && album.isMapCollection) {
+        const cachedMapRec = await loadAlbumMediaCache(album.id);
+        if (cachedMapRec && cachedMapRec.entries.length > 0) {
+          const rehydrated = rehydrateCachedVideos(cachedMapRec.entries).sort((a, b) => a.startTime - b.startTime);
+          if (rehydrated.length > 0) {
+            bgLoadedAlbumVideosRef.current[album.id] = rehydrated;
+            bgLoadedOrderRef.current = [album.id, ...bgLoadedOrderRef.current.filter((id) => id !== album.id)];
+            vids = rehydrated;
+            const maxStopsLimit = getAlbumScrubMaxStops();
+            if (maxStopsLimit > 0 && (!rec?.scrubSamples || rec.scrubSamples.length === 0)) {
+              const downsampled = downsampleChronologicalItems(rehydrated, maxStopsLimit).map((v) =>
+                videoFileToScrubSample(v, rec?.videoThumbs)
+              );
+              const savedRec = setAlbumScrubSamples(album.id, downsampled, rehydrated.length);
+              setAlbumScrubIndexCache((prev) => ({
+                ...prev,
+                [album.id]: {
+                  samples: savedRec.scrubSamples || [],
+                  totalCount: savedRec.scrubTotalCount || rehydrated.length,
+                },
+              }));
+            }
+          }
+        }
+      } else if (vids.length === 0 && isTauriDesktop() && album.directories.length > 0) {
         vids = await preloadLocalAlbumIntoRam(album);
       }
       if (vids.length === 0) {
@@ -4926,7 +5023,7 @@ export default function AlbumManager({
                       handleDropYouTubeUrlOnAlbum(e, album);
                     }
                   }}
-                  className={`bg-zinc-900 border rounded-2xl p-3.5 sm:p-4 transition-colors grid grid-cols-1 lg:grid-cols-[650px_1fr] xl:grid-cols-[690px_1fr] gap-4 ${
+                  className={`bg-zinc-900 border rounded-2xl p-3.5 sm:p-4 transition-colors grid grid-cols-1 lg:grid-cols-[720px_1fr] xl:grid-cols-[790px_1fr] 2xl:grid-cols-[840px_1fr] gap-4 ${
                     isEditing 
                       ? 'border-blue-500 bg-zinc-900/90 shadow-lg' 
                       : isActive
@@ -4964,10 +5061,8 @@ export default function AlbumManager({
                             />
                           ) : (
                             <div className="flex items-center justify-between gap-2 flex-nowrap w-full min-w-0">
-                              <div className="flex items-center gap-2 flex-nowrap min-w-0 flex-1">
-                                <h4 className="text-sm sm:text-base font-bold text-white tracking-tight truncate min-w-0" title={album.name}>
-                                  {album.name}
-                                </h4>
+                              <div className="flex items-center gap-2 flex-nowrap min-w-0 flex-1 overflow-hidden">
+                                <ScrollingAlbumTitle text={album.name} />
                                 {isYouTubeAlbum(album) ? (
                                   <span className="text-[10px] bg-red-500/15 border border-red-500/30 text-red-300 px-1.5 py-0.5 rounded font-mono font-bold shrink-0">
                                     YOUTUBE
@@ -5165,19 +5260,36 @@ export default function AlbumManager({
                                   />
                                 </div>
                               )}
-                              {!isYouTubeAlbum(album) && album.isMapCollection && (
-                                <button
-                                  type="button"
-                                  onClick={() => onOpenMapFilterForAlbum?.(album)}
-                                  className="text-left text-emerald-300 hover:text-emerald-200 px-2.5 py-1.5 rounded-xl bg-emerald-950/40 hover:bg-emerald-950/70 border border-emerald-700/50 hover:border-emerald-400/70 transition-colors cursor-pointer leading-tight flex items-center gap-1.5"
-                                  title="Open World Map zoomed to this album's saved filter boundary so you can view or adjust it"
-                                >
-                                  <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                                  <span className="truncate font-medium">
-                                    {(album.mapFilter?.itemCount ?? album.scanStats?.totalFiles ?? sortedVids.length).toLocaleString()} From Map View Filter, Click to Open
-                                  </span>
-                                </button>
-                              )}
+                              {!isYouTubeAlbum(album) && album.isMapCollection && (() => {
+                                const mf = album.mapFilter;
+                                const filterKind = mf?.filterKind;
+                                const filterKindLabel =
+                                  filterKind === 'both'
+                                    ? 'From Map Area + Advanced Filter'
+                                    : filterKind === 'area'
+                                      ? 'From Map Area Filter'
+                                      : filterKind === 'advanced'
+                                        ? 'From Map Advanced Filter'
+                                        : filterKind === 'viewport'
+                                          ? 'From Map Viewport Filter'
+                                          : 'From Map View Filter';
+                                const summaryText = mf?.summaryLabels && mf.summaryLabels.length > 0
+                                  ? ` (${mf.summaryLabels.join(' • ')})`
+                                  : '';
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenMapFilterForAlbum?.(album)}
+                                    className="text-left text-emerald-300 hover:text-emerald-200 px-2.5 py-1.5 rounded-xl bg-emerald-950/40 hover:bg-emerald-950/70 border border-emerald-700/50 hover:border-emerald-400/70 transition-colors cursor-pointer leading-tight flex items-center gap-1.5"
+                                    title={`Open World Map restored to the exact saved setup${summaryText}. Manual folders added above are kept separate and never alter this Map View filter.`}
+                                  >
+                                    <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                    <span className="truncate font-medium">
+                                      {(mf?.itemCount ?? album.scanStats?.totalFiles ?? sortedVids.length).toLocaleString()} {filterKindLabel}, Click to Open
+                                    </span>
+                                  </button>
+                                );
+                              })()}
                             </div>
                           )}
                         </div>

@@ -4041,6 +4041,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     if (f.sourceFilter) setSourceFilter(f.sourceFilter);
     if (f.mediaFilter) setMediaFilter(f.mediaFilter);
     if (typeof f.searchQuery === "string") setSearchQuery(f.searchQuery);
+    if (typeof f.cityQuery === "string") setCityQuery(f.cityQuery);
     setSelectedAlbumIds(
       f.selectedAlbumIds === null || f.selectedAlbumIds === undefined
         ? null
@@ -4053,27 +4054,76 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     );
     setFilterToViewport(Boolean(f.filterToViewport));
 
-    let shapePts: GpsCoordinates[] = [];
-    if (f.polygonPts && f.polygonPts.length >= 3) {
-      shapePts = f.polygonPts.map((p) => ({ lat: p.lat, lng: p.lng }));
-    } else if (f.bounds) {
-      shapePts = [
-        { lat: f.bounds.maxLat, lng: f.bounds.minLng },
-        { lat: f.bounds.maxLat, lng: f.bounds.maxLng },
-        { lat: f.bounds.minLat, lng: f.bounds.maxLng },
-        { lat: f.bounds.minLat, lng: f.bounds.minLng },
-      ];
+    // Restore exact Advanced Map Filter rules (or reset cleanly if none were active when saved)
+    if (f.hasAdvancedFilter && f.advancedFilter && typeof f.advancedFilter === "object") {
+      try {
+        const clonedAdv = JSON.parse(JSON.stringify(f.advancedFilter)) as MapAdvancedFilterState;
+        updateAdvancedFilter({
+          ...DEFAULT_MAP_ADVANCED_FILTER,
+          ...clonedAdv,
+          folders: Array.isArray(clonedAdv.folders) ? [...clonedAdv.folders] : [],
+          resolutionTiers: Array.isArray(clonedAdv.resolutionTiers) ? [...clonedAdv.resolutionTiers] : [],
+          fpsBuckets: Array.isArray(clonedAdv.fpsBuckets) ? [...clonedAdv.fpsBuckets] : [],
+          cameraTypes: Array.isArray(clonedAdv.cameraTypes) ? [...clonedAdv.cameraTypes] : [],
+          cameraModels: Array.isArray(clonedAdv.cameraModels) ? [...clonedAdv.cameraModels] : [],
+          dayparts: Array.isArray(clonedAdv.dayparts) ? [...clonedAdv.dayparts] : [],
+          dateRanges: Array.isArray(clonedAdv.dateRanges) ? [...clonedAdv.dateRanges] : [],
+          selectedYears: Array.isArray(clonedAdv.selectedYears) ? [...clonedAdv.selectedYears] : [],
+          selectedMonths: Array.isArray(clonedAdv.selectedMonths) ? [...clonedAdv.selectedMonths] : [],
+        });
+      } catch {
+        updateAdvancedFilter({ ...DEFAULT_MAP_ADVANCED_FILTER });
+      }
+    } else if (f.filterKind !== undefined || f.hasAdvancedFilter === false || f.advancedFilter === null) {
+      updateAdvancedFilter({ ...DEFAULT_MAP_ADVANCED_FILTER });
     }
 
-    if (shapePts.length >= 3) {
+    // Restore exact Age Clock filter state if captured
+    if (f.ageSearchConfig && typeof f.ageSearchConfig === "object") {
+      try {
+        setAgeSearchConfig(JSON.parse(JSON.stringify(f.ageSearchConfig)) as AgeSearchConfig);
+      } catch {
+        // Ignore malformed snapshot
+      }
+    }
+
+    // Restore polygon ONLY if the album actually had a polygon/area filter (never draw a fake box for advanced-only filters)
+    const isExplicitViewportOnly =
+      f.areaKind === "viewport" || (!f.hasAreaFilter && Boolean(f.filterToViewport));
+    const hasRealPolygon =
+      !isExplicitViewportOnly &&
+      Boolean(f.isPolygonClosed) &&
+      Array.isArray(f.polygonPts) &&
+      f.polygonPts.length >= 3 &&
+      (f.areaKind === "polygon" || f.areaKind === undefined);
+
+    if (hasRealPolygon && f.polygonPts) {
+      const shapePts = f.polygonPts.map((p) => ({ lat: p.lat, lng: p.lng }));
       setPolygonPts(shapePts);
       setIsPolygonClosed(true);
-      fitSeqRef.current += 1;
-      setFitTarget({ points: shapePts, seq: fitSeqRef.current });
-    } else if (f.camera) {
-      flyTo({ lat: f.camera.lat, lng: f.camera.lng }, f.camera.zoom);
+      if (f.camera && Number.isFinite(f.camera.lat) && Number.isFinite(f.camera.lng) && Number.isFinite(f.camera.zoom)) {
+        flyTo({ lat: f.camera.lat, lng: f.camera.lng }, f.camera.zoom);
+      } else {
+        fitSeqRef.current += 1;
+        setFitTarget({ points: shapePts, seq: fitSeqRef.current });
+      }
+    } else {
+      setPolygonPts([]);
+      setIsPolygonClosed(false);
+      if (f.camera && Number.isFinite(f.camera.lat) && Number.isFinite(f.camera.lng) && Number.isFinite(f.camera.zoom)) {
+        flyTo({ lat: f.camera.lat, lng: f.camera.lng }, f.camera.zoom);
+      } else if (f.bounds) {
+        const boundPts: GpsCoordinates[] = [
+          { lat: f.bounds.maxLat, lng: f.bounds.minLng },
+          { lat: f.bounds.maxLat, lng: f.bounds.maxLng },
+          { lat: f.bounds.minLat, lng: f.bounds.maxLng },
+          { lat: f.bounds.minLat, lng: f.bounds.minLng },
+        ];
+        fitSeqRef.current += 1;
+        setFitTarget({ points: boundPts, seq: fitSeqRef.current });
+      }
     }
-  }, [focusedMapFilter, flyTo]);
+  }, [focusedMapFilter, flyTo, updateAdvancedFilter]);
 
   // Auto-select & fly to item when opened from Player, Context Menu, Media Info, or Map menu
   const lastHandledFocusRef = useRef<number>(savedMapSession.lastConsumedFocusReqId);
@@ -4297,24 +4347,53 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
   const buildMapFilterSnapshotForPoints = useCallback(
     (points: PlottedMediaPoint[]): MapAlbumFilterState => {
+      const hasRealPolygon = Boolean(isPolygonClosed && polygonPts.length >= 3);
+      const hasViewportArea = Boolean(!hasRealPolygon && filterToViewport && currentBounds);
+      const hasAreaFilter = hasRealPolygon || hasViewportArea;
+      const areaKind: MapAlbumFilterState["areaKind"] = hasRealPolygon
+        ? "polygon"
+        : hasViewportArea
+          ? "viewport"
+          : "none";
+
+      const hasAdvanced = hasActiveMapAdvancedFilter(advancedFilter);
+      const clonedAdvancedFilter = hasAdvanced
+        ? (JSON.parse(JSON.stringify(advancedFilter)) as Record<string, any>)
+        : null;
+
+      let filterKind: MapAlbumFilterState["filterKind"] = "all";
+      if (hasRealPolygon && hasAdvanced) filterKind = "both";
+      else if (hasRealPolygon) filterKind = "area";
+      else if (hasViewportArea && hasAdvanced) filterKind = "both";
+      else if (hasAdvanced) filterKind = "advanced";
+      else if (hasViewportArea) filterKind = "viewport";
+
       let savedPolygon: Array<{ lat: number; lng: number }> | undefined;
       let savedBounds: MapAlbumFilterState["bounds"] = null;
 
-      if (isPolygonClosed && polygonPts.length >= 3) {
+      if (hasRealPolygon) {
         savedPolygon = polygonPts.map((p) => ({ lat: p.lat, lng: p.lng }));
-      } else if (filterToViewport && currentBounds) {
+        let minLat = Infinity;
+        let maxLat = -Infinity;
+        let minLng = Infinity;
+        let maxLng = -Infinity;
+        for (let i = 0; i < polygonPts.length; i++) {
+          const p = polygonPts[i];
+          if (p.lat < minLat) minLat = p.lat;
+          if (p.lat > maxLat) maxLat = p.lat;
+          if (p.lng < minLng) minLng = p.lng;
+          if (p.lng > maxLng) maxLng = p.lng;
+        }
+        if (Number.isFinite(minLat)) {
+          savedBounds = { minLat, maxLat, minLng, maxLng };
+        }
+      } else if (currentBounds) {
         savedBounds = {
           minLat: currentBounds.minLat,
           maxLat: currentBounds.maxLat,
           minLng: currentBounds.minLng,
           maxLng: currentBounds.maxLng,
         };
-        savedPolygon = [
-          { lat: currentBounds.maxLat, lng: currentBounds.minLng },
-          { lat: currentBounds.maxLat, lng: currentBounds.maxLng },
-          { lat: currentBounds.minLat, lng: currentBounds.maxLng },
-          { lat: currentBounds.minLat, lng: currentBounds.minLng },
-        ];
       } else if (points.length > 0) {
         let minLat = Infinity;
         let maxLat = -Infinity;
@@ -4335,18 +4414,36 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           minLng: Math.max(-180, minLng - lngPad),
           maxLng: Math.min(180, maxLng + lngPad),
         };
-        savedPolygon = [
-          { lat: savedBounds.maxLat, lng: savedBounds.minLng },
-          { lat: savedBounds.maxLat, lng: savedBounds.maxLng },
-          { lat: savedBounds.minLat, lng: savedBounds.maxLng },
-          { lat: savedBounds.minLat, lng: savedBounds.minLng },
-        ];
       }
+
+      const summaryLabels: string[] = [];
+      if (hasRealPolygon) summaryLabels.push("Area Polygon");
+      else if (hasViewportArea) summaryLabels.push("Viewport Area");
+      if (hasAdvanced) {
+        for (const chip of activeAdvSummaryChips) {
+          summaryLabels.push(chip);
+        }
+      }
+      if (selectedCityNames && selectedCityNames.size > 0) {
+        summaryLabels.push(`${selectedCityNames.size} City`);
+      }
+      if (sourceFilter !== "all") summaryLabels.push(`GPS: ${sourceFilter}`);
+      if (mediaFilter !== "all") summaryLabels.push(`Media: ${mediaFilter}`);
+      if (searchQuery.trim()) summaryLabels.push(`Search: "${searchQuery.trim()}"`);
+
+      const savedAgeConfig = ageSearchConfig?.enabled
+        ? (JSON.parse(JSON.stringify(ageSearchConfig)) as Record<string, any>)
+        : null;
 
       return {
         itemCount: points.length,
-        polygonPts: savedPolygon,
-        isPolygonClosed: Boolean(savedPolygon && savedPolygon.length >= 3),
+        filterKind,
+        hasAreaFilter,
+        areaKind,
+        hasAdvancedFilter: hasAdvanced,
+        advancedFilter: clonedAdvancedFilter,
+        polygonPts: hasRealPolygon ? savedPolygon : undefined,
+        isPolygonClosed: hasRealPolygon,
         bounds: savedBounds,
         camera: savedMapSession.camera ? { ...savedMapSession.camera } : null,
         filterToViewport,
@@ -4355,6 +4452,9 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         sourceFilter,
         mediaFilter,
         searchQuery,
+        cityQuery,
+        ageSearchConfig: savedAgeConfig,
+        summaryLabels,
       };
     },
     [
@@ -4367,6 +4467,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       sourceFilter,
       mediaFilter,
       searchQuery,
+      cityQuery,
+      advancedFilter,
+      activeAdvSummaryChips,
+      ageSearchConfig,
     ],
   );
 

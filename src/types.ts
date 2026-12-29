@@ -122,8 +122,15 @@ export interface YouTubeVideoItem {
 
 export type YouTubeWatchFilter = 'all' | 'unwatched' | 'in_progress' | 'watched';
 
+export type MapAlbumFilterKind = 'area' | 'advanced' | 'both' | 'viewport' | 'all';
+
 export interface MapAlbumFilterState {
   itemCount: number;
+  filterKind?: MapAlbumFilterKind;
+  hasAreaFilter?: boolean;
+  areaKind?: 'polygon' | 'viewport' | 'none';
+  hasAdvancedFilter?: boolean;
+  advancedFilter?: Record<string, any> | null;
   polygonPts?: Array<{ lat: number; lng: number }>;
   isPolygonClosed?: boolean;
   bounds?: {
@@ -143,6 +150,9 @@ export interface MapAlbumFilterState {
   sourceFilter?: 'all' | 'real' | 'calculated';
   mediaFilter?: 'all' | 'video' | 'photo';
   searchQuery?: string;
+  cityQuery?: string;
+  ageSearchConfig?: Record<string, any> | null;
+  summaryLabels?: string[];
 }
 
 export interface LocalAlbum {

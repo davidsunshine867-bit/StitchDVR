@@ -2321,6 +2321,26 @@ mod win_instance_isolation {
     let _ = fs::write(marker_path(&root, pid), payload);
   }
 
+  fn copy_dir_recursive_skip_locks(src: &Path, dst: &Path) {
+    let Ok(entries) = fs::read_dir(src) else {
+      return;
+    };
+    let _ = fs::create_dir_all(dst);
+    for entry in entries.flatten() {
+      let name = entry.file_name().to_string_lossy().to_string();
+      if name.eq_ignore_ascii_case("LOCK") || name.ends_with(".tmp") {
+        continue;
+      }
+      let src_path = entry.path();
+      let dst_path = dst.join(entry.file_name());
+      if src_path.is_dir() {
+        copy_dir_recursive_skip_locks(&src_path, &dst_path);
+      } else if src_path.is_file() {
+        let _ = fs::copy(&src_path, &dst_path);
+      }
+    }
+  }
+
   fn seed_isolated_profile(primary_ebwebview: &Path, isolated_dir: &Path) {
     let _ = fs::create_dir_all(isolated_dir.join("Default").join("Local Storage").join("leveldb"));
     let copy_if_exists = |src: PathBuf, dst: PathBuf| {
@@ -2337,20 +2357,14 @@ mod win_instance_isolation {
       isolated_dir.join("Default").join("Preferences"),
     );
 
-    let src_ldb = primary_ebwebview.join("Default").join("Local Storage").join("leveldb");
-    let dst_ldb = isolated_dir.join("Default").join("Local Storage").join("leveldb");
-    if let Ok(entries) = fs::read_dir(&src_ldb) {
-      for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if name.eq_ignore_ascii_case("LOCK") || name.ends_with(".tmp") {
-          continue;
-        }
-        let p = entry.path();
-        if p.is_file() {
-          let _ = fs::copy(&p, dst_ldb.join(entry.file_name()));
-        }
-      }
-    }
+    copy_dir_recursive_skip_locks(
+      &primary_ebwebview.join("Default").join("Local Storage").join("leveldb"),
+      &isolated_dir.join("Default").join("Local Storage").join("leveldb"),
+    );
+    copy_dir_recursive_skip_locks(
+      &primary_ebwebview.join("Default").join("IndexedDB"),
+      &isolated_dir.join("Default").join("IndexedDB"),
+    );
   }
 
   fn is_file_exclusively_locked(path: &Path) -> bool {
@@ -2393,6 +2407,10 @@ mod win_instance_isolation {
     SESSION_DISK_CACHE_DIR.get().cloned()
   }
 
+  pub fn is_isolated() -> bool {
+    CURRENT_ISOLATED.get().copied().unwrap_or(false)
+  }
+
   pub fn prepare_on_launch() {
     let Some(root) = app_local_root() else {
       return;
@@ -2418,14 +2436,18 @@ mod win_instance_isolation {
       .filter(|m| m.pid != my_pid && !m.isolated)
       .collect();
 
-    // Wait briefly if a just-closed StitchDVR instance (or its orphaned msedgewebview2.exe children)
-    // is still flushing EBWebView, so the new instance opens cleanly without a blank/white screen.
-    let deadline = Instant::now() + Duration::from_millis(2200);
+    // Always prefer the user's real persistent EBWebView profile.
+    // On rapid close/reopen, updates, or orphaned WebView2 subprocesses, wait patiently (up to 8s)
+    // and clear stuck orphans instead of silently diverting to a fresh temporary profile.
+    let start_instant = Instant::now();
+    let closing_deadline = start_instant + Duration::from_millis(8000);
+    let running_host_deadline = start_instant + Duration::from_millis(2500);
     let mut primary_busy_by_live_app = false;
 
     loop {
       let procs = snapshot_processes();
       let mut any_host_alive = false;
+      let mut any_running_host_alive = false;
       let mut any_webview_descendant = false;
       let mut orphan_webview_pids: Vec<(u32, u64)> = Vec::new();
 
@@ -2437,6 +2459,9 @@ mod win_instance_isolation {
         let desc = find_webview_descendants(m.pid, &procs);
         if host_alive {
           any_host_alive = true;
+          if m.state == "running" {
+            any_running_host_alive = true;
+          }
         }
         if !desc.is_empty() {
           any_webview_descendant = true;
@@ -2451,16 +2476,17 @@ mod win_instance_isolation {
 
       let profile_locked = is_webview_profile_locked(&primary_ebwebview);
 
+      // Primary profile is completely free — always reuse it!
       if !any_host_alive && !any_webview_descendant && !profile_locked {
         break;
       }
 
       // If parent StitchDVR already exited and its orphaned msedgewebview2.exe subprocesses have
-      // already had >850ms to flush and are still stuck holding EBWebView locks, clear them.
+      // had >600ms to flush and are still holding EBWebView locks, clear them cleanly.
       if !any_host_alive && !orphan_webview_pids.is_empty() {
         let mut terminated_any = false;
         for (dpid, age_ms) in &orphan_webview_pids {
-          if *age_ms >= 850 || Instant::now() + Duration::from_millis(350) >= deadline {
+          if *age_ms >= 600 || start_instant.elapsed() >= Duration::from_millis(1200) {
             terminate_pid(*dpid);
             terminated_any = true;
           }
@@ -2471,20 +2497,17 @@ mod win_instance_isolation {
         }
       }
 
-      // If another StitchDVR window is actively "running" (not closing), do not stall waiting 2s;
-      // immediately spin up an isolated session profile so both instances stay crash-free.
-      let actively_running_other = other_primary.iter().any(|m| {
-        m.state == "running"
-          && procs.iter().any(|(pid, _, exe)| *pid == m.pid && (exe == &my_exe_lower || exe.contains("stitchdvr")))
-          && is_pid_alive(m.pid)
-      });
-      if actively_running_other {
+      // Even if another host still has state="running" (e.g. rapid Alt+F4/reopen before CloseRequested
+      // flushed, or NSIS updater restarting StitchDVR), still wait briefly before assuming true dual-instance.
+      if any_running_host_alive && Instant::now() >= running_host_deadline {
         primary_busy_by_live_app = true;
         break;
       }
 
-      if Instant::now() >= deadline {
-        primary_busy_by_live_app = any_host_alive || any_webview_descendant || profile_locked;
+      if Instant::now() >= closing_deadline {
+        // Only divert to an isolated session if another StitchDVR host process is genuinely still alive
+        // or the primary WebView2 profile is actively locked.
+        primary_busy_by_live_app = any_host_alive || profile_locked;
         break;
       }
 
@@ -2623,6 +2646,7 @@ mod win_instance_isolation {
   use std::path::PathBuf;
   pub fn terminate_pid(_pid: u32) {}
   pub fn session_disk_cache_dir() -> Option<PathBuf> { None }
+  pub fn is_isolated() -> bool { false }
   pub fn prepare_on_launch() {}
   pub fn mark_closing() {}
   pub fn mark_exited() {}
@@ -8731,6 +8755,119 @@ async fn clear_app_disk_bucket(
   .map_err(|e| format!("Disk bucket cleanup failed: {e}"))?
 }
 
+fn persisted_user_state_dir() -> Option<PathBuf> {
+  #[cfg(target_os = "windows")]
+  {
+    let base = std::env::var_os("LOCALAPPDATA")?;
+    return Some(PathBuf::from(base).join("com.ds867.stitchdvr"));
+  }
+  #[cfg(not(target_os = "windows"))]
+  {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+      .map(PathBuf::from)
+      .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(base.join("com.ds867.stitchdvr"))
+  }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedUserStateInfo {
+  path: String,
+  backup_path: String,
+  primary_profile_dir: String,
+  exists: bool,
+  size_bytes: u64,
+  is_isolated_session: bool,
+}
+
+#[tauri::command]
+fn is_isolated_webview_session() -> bool {
+  win_instance_isolation::is_isolated()
+}
+
+#[tauri::command]
+fn get_persisted_user_state_info() -> Result<PersistedUserStateInfo, String> {
+  let root = persisted_user_state_dir().ok_or_else(|| "Could not resolve app data directory.".to_string())?;
+  let state_path = root.join("user_state.json");
+  let backup_path = root.join("user_state.bak.json");
+  let profile_dir = root.join("EBWebView");
+  let meta = fs::metadata(&state_path).ok();
+  Ok(PersistedUserStateInfo {
+    path: normalize_win_path_str(&state_path),
+    backup_path: normalize_win_path_str(&backup_path),
+    primary_profile_dir: normalize_win_path_str(&profile_dir),
+    exists: meta.as_ref().map(|m| m.is_file()).unwrap_or(false),
+    size_bytes: meta.map(|m| m.len()).unwrap_or(0),
+    is_isolated_session: win_instance_isolation::is_isolated(),
+  })
+}
+
+#[tauri::command]
+fn load_persisted_user_state() -> Result<Option<String>, String> {
+  let Some(root) = persisted_user_state_dir() else {
+    return Ok(None);
+  };
+  let primary = root.join("user_state.json");
+  let backup = root.join("user_state.bak.json");
+
+  for candidate in [primary, backup] {
+    if !candidate.is_file() {
+      continue;
+    }
+    if let Ok(raw) = fs::read_to_string(&candidate) {
+      let trimmed = raw.trim();
+      if !trimmed.is_empty() && serde_json::from_str::<serde_json::Value>(trimmed).is_ok() {
+        return Ok(Some(trimmed.to_string()));
+      }
+    }
+  }
+  Ok(None)
+}
+
+#[tauri::command]
+fn save_persisted_user_state(json: String) -> Result<(), String> {
+  let trimmed = json.trim();
+  if trimmed.is_empty() {
+    return Err("Refusing to write empty user state.".to_string());
+  }
+  let parsed: serde_json::Value = serde_json::from_str(trimmed)
+    .map_err(|e| format!("Invalid user state JSON: {e}"))?;
+  if !parsed.is_object() {
+    return Err("User state payload must be a JSON object.".to_string());
+  }
+
+  let root = persisted_user_state_dir().ok_or_else(|| "Could not resolve app data directory.".to_string())?;
+  fs::create_dir_all(&root).map_err(|e| format!("Failed to create config directory: {e}"))?;
+
+  let primary = root.join("user_state.json");
+  let backup = root.join("user_state.bak.json");
+  let tmp = root.join(format!("user_state.{}.tmp", std::process::id()));
+
+  fs::write(&tmp, trimmed.as_bytes())
+    .map_err(|e| format!("Failed to write temp user state file: {e}"))?;
+
+  if primary.is_file() {
+    if let Ok(existing_raw) = fs::read_to_string(&primary) {
+      if serde_json::from_str::<serde_json::Value>(existing_raw.trim()).is_ok() {
+        let _ = fs::copy(&primary, &backup);
+      }
+    }
+  }
+
+  #[cfg(target_os = "windows")]
+  {
+    if primary.exists() {
+      let _ = fs::remove_file(&primary);
+    }
+  }
+  fs::rename(&tmp, &primary).map_err(|e| {
+    let _ = fs::remove_file(&tmp);
+    format!("Failed to commit user state file: {e}")
+  })?;
+  Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   win_instance_isolation::prepare_on_launch();
@@ -8832,7 +8969,11 @@ pub fn run() {
       casting::cast_send_live_mirror,
       casting::cast_get_live_mirror_status,
       exiftool::check_exiftool_sidecar,
-      exiftool::write_gps_metadata
+      exiftool::write_gps_metadata,
+      is_isolated_webview_session,
+      get_persisted_user_state_info,
+      load_persisted_user_state,
+      save_persisted_user_state
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {
