@@ -26,6 +26,8 @@ import {
 interface UpdatePromptModalProps {
   update: AvailableUpdateInfo | null;
   onClose: () => void;
+  /** Render as a side-by-side card to the right of the startup splash screen without blocking it */
+  inlineBesideSplash?: boolean;
 }
 
 const AUTO_INSTALL_IDLE_SECONDS = 20;
@@ -35,6 +37,7 @@ const WEEK_OPTIONS = Array.from({ length: 52 }, (_, idx) => idx + 1);
 export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
   update,
   onClose,
+  inlineBesideSplash = false,
 }) => {
   const [selectedWeeks, setSelectedWeeks] = useState<number>(() =>
     getUpdaterPrefs().snoozeWeeks,
@@ -144,15 +147,13 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
       ? "Installing update..."
       : "Downloading update...";
 
-  return (
-    <div
-      className="fixed inset-0 z-[120000] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-in fade-in duration-150 select-none pointer-events-auto"
-      onClick={() => {
-        if (!isInstalling) void handleDismiss();
-      }}
-    >
+  const cardContent = (
       <div
-        className="bg-zinc-900 border border-blue-500/40 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col font-sans animate-in zoom-in-95 duration-150"
+        className={`bg-zinc-900 border border-blue-500/45 rounded-2xl w-full shadow-2xl overflow-hidden flex flex-col font-sans ${
+          inlineBesideSplash
+            ? "max-w-[480px] shadow-[0_24px_80px_rgba(0,0,0,0.8)]"
+            : "max-w-lg animate-in zoom-in-95 duration-150"
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -173,9 +174,11 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
                 </span>
               </div>
               <p className="text-xs text-zinc-400 mt-0.5">
-                {formattedReleaseDate
-                  ? `Released ${formattedReleaseDate} • Ready to download & install`
-                  : "A new version of StitchDVR is ready to install."}
+                {inlineBesideSplash
+                  ? "Would you like to update now or skip to continue?"
+                  : formattedReleaseDate
+                    ? `Released ${formattedReleaseDate} • Ready to download & install`
+                    : "A new version of StitchDVR is ready to install."}
               </p>
             </div>
           </div>
@@ -302,27 +305,54 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
             </button>
           </div>
 
-          {/* Install & Restart Button */}
-          <button
-            type="button"
-            disabled={isInstalling}
-            onClick={() => void handleInstallAndRestart()}
-            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-black font-bold text-xs shadow-lg shadow-emerald-600/20 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed shrink-0"
-          >
-            {isInstalling ? (
-              <>
-                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                <span>{progress?.phase === "restarting" ? "Restarting..." : "Updating..."}</span>
-              </>
-            ) : (
-              <>
-                <Download className="w-3.5 h-3.5" />
-                <span>{installError ? "Retry Install & Restart" : "Install & Restart Now"}</span>
-              </>
+          <div className="flex items-center gap-2 shrink-0">
+            {inlineBesideSplash && (
+              <button
+                type="button"
+                disabled={isInstalling}
+                onClick={() => void handleDismiss()}
+                className="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold border border-zinc-700 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                title="Skip this update for now and finish launching StitchDVR"
+              >
+                Skip
+              </button>
             )}
-          </button>
+            {/* Install & Restart Button */}
+            <button
+              type="button"
+              disabled={isInstalling}
+              onClick={() => void handleInstallAndRestart()}
+              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-black font-bold text-xs shadow-lg shadow-emerald-600/20 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed shrink-0"
+            >
+              {isInstalling ? (
+                <>
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  <span>{progress?.phase === "restarting" ? "Restarting..." : "Updating..."}</span>
+                </>
+              ) : (
+                <>
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{installError ? "Retry Update" : inlineBesideSplash ? "Update Now" : "Install & Restart Now"}</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
       </div>
+  );
+
+  if (inlineBesideSplash) {
+    return cardContent;
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-[120000] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-in fade-in duration-150 select-none pointer-events-auto"
+      onClick={() => {
+        if (!isInstalling) void handleDismiss();
+      }}
+    >
+      {cardContent}
     </div>
   );
 };

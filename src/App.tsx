@@ -361,6 +361,7 @@ import {
   AvailableUpdateInfo,
   OPEN_UPDATE_MODAL_EVENT,
   UPDATER_PREFS_EVENT,
+  UpdateCheckResult,
   WEEK_MS,
   checkForAppUpdate,
   clearSnooze,
@@ -465,10 +466,13 @@ export default function App() {
     { id: "album", label: "Loading Album", status: "pending" },
     { id: "config", label: "Player Configuration", status: "pending" },
     { id: "map", label: "Map", status: "pending" },
+    { id: "updates", label: "Check for updates", status: "pending" },
   ]);
   const [bootRunSeq, setBootRunSeq] = useState(0);
   const bootBgCancelRef = useRef(false);
   const bootStartedRef = useRef(false);
+  const dismissSplashRef = useRef<(() => void) | null>(null);
+  const splashSkippedManuallyRef = useRef(false);
   const isSafeModeActive = bootMode === "safe";
 
   const isRestoringLastStateRef = useRef<boolean>(
@@ -571,9 +575,10 @@ export default function App() {
         });
     };
 
-    // Boot-up auto-update check (runs immediately when Always Check is enabled or not snoozed)
+    // When launching directly without splash (e.g. Safe Mode prompt or standalone media file), run a gentle background check.
+    // Otherwise, the startup loading screen runs "Check for updates" as its final visible stage.
     let bootTimer: ReturnType<typeof setTimeout> | null = null;
-    if (isTauriRuntime()) {
+    if (isTauriRuntime() && (bootInspection.shouldPromptSafeMode || Boolean(standaloneMediaPath))) {
       const initialPrefs = getUpdaterPrefs();
       if (initialPrefs.alwaysCheck || !isSnoozed()) {
         bootTimer = setTimeout(() => {
@@ -8072,6 +8077,8 @@ export default function App() {
     const skipMap = bootMode === "no-map" || bootMapDisabled;
 
     let splashDismissed = false;
+    let updateStagePromise: Promise<void> | null = null;
+
     const updateStage = (
       id: BootStageItem["id"],
       status: BootStageItem["status"],
@@ -8102,9 +8109,86 @@ export default function App() {
       }, 360);
     };
 
-    // Hard 3-second maximum for the visible loading screen
+    dismissSplashRef.current = () => dismissSplash(false);
+
+    // Final splash stage: Check for updates at the end of the loading screen.
+    // Holds the splash screen open and places the Update window to the right if an update is found.
+    const runFinalUpdateCheckStage = () => {
+      if (updateStagePromise) return updateStagePromise;
+      updateStagePromise = (async () => {
+        if (splashDismissed || splashSkippedManuallyRef.current) return;
+
+        updateStage("updates", "loading", "Checking...");
+        setBootProgressPct(90);
+
+        const initialPrefs = getUpdaterPrefs();
+        if (!isTauriRuntime()) {
+          updateStage("updates", "done", "Up to date");
+          setBootProgressPct(100);
+          await new Promise<void>((r) => window.setTimeout(r, 280));
+          if (!splashDismissed && !splashSkippedManuallyRef.current) {
+            dismissSplash(false);
+          }
+          return;
+        }
+
+        const result = await Promise.race<UpdateCheckResult>([
+          checkForAppUpdate({ ignoreSnooze: initialPrefs.alwaysCheck }),
+          new Promise<UpdateCheckResult>((resolve) =>
+            window.setTimeout(
+              () =>
+                resolve({
+                  status: "error",
+                  currentVersion: appDisplayVersion,
+                  error: "Timed out",
+                }),
+              6000,
+            ),
+          ),
+        ]);
+
+        if (result.status === "update-available") {
+          if (splashDismissed || splashSkippedManuallyRef.current) {
+            setAvailableUpdate(result.update);
+            return;
+          }
+          updateStage("updates", "done", `${result.update.newVersion} ready`);
+          setBootProgressPct(100);
+          // Keep splash screen visible while presenting the Update / Skip window to its right
+          setAvailableUpdate(result.update);
+          return;
+        }
+
+        if (result.status === "snoozed") {
+          updateStage("updates", "skipped", "Snoozed");
+        } else if (result.status === "up-to-date") {
+          updateStage("updates", "done", "Up to date");
+        } else if (result.status === "unsupported") {
+          updateStage("updates", "skipped", "Skipped");
+        } else {
+          updateStage("updates", "skipped", "Offline");
+        }
+
+        setBootProgressPct(100);
+        await new Promise<void>((r) => window.setTimeout(r, 320));
+        if (!splashDismissed && !splashSkippedManuallyRef.current) {
+          dismissSplash(false);
+        }
+      })();
+      return updateStagePromise;
+    };
+
+    // Hard 3-second maximum for cache warm stages before transitioning to final update check stage
     const splashTimer = window.setTimeout(() => {
-      dismissSplash(true);
+      if (splashDismissed || splashSkippedManuallyRef.current) return;
+      setBootStages((prev) =>
+        prev.map((s) =>
+          s.id !== "updates" && (s.status === "loading" || s.status === "pending")
+            ? { ...s, status: "background", detail: "Background" }
+            : s,
+        ),
+      );
+      void runFinalUpdateCheckStage();
     }, SPLASH_MAX_MS);
 
     // Hard 10-second maximum for silent low-priority background warming
@@ -8124,7 +8208,7 @@ export default function App() {
       try {
         // Stage 1: Load already-cached album records & persisted thumbnails (NEVER generate new ones)
         updateStage("album", "loading", "Loading cache...");
-        setBootProgressPct(18);
+        setBootProgressPct(15);
         const albumIds = albums.map((a) => a.id);
         let hydratedThumbs = 0;
         if (albumIds.length > 0) {
@@ -8155,7 +8239,7 @@ export default function App() {
               ? `${hydratedThumbs.toLocaleString()} cached`
               : `${albumIds.length} album${albumIds.length === 1 ? "" : "s"}`,
         );
-        setBootProgressPct(48);
+        setBootProgressPct(38);
 
         // Stage 2: Player Configuration & resume snapshot check
         updateStage("config", "loading", "Restoring...");
@@ -8165,19 +8249,19 @@ export default function App() {
             ? `Resume ${startupLastState.snap.viewMode}`
             : "Ready";
         updateStage("config", "done", resumeLabel);
-        setBootProgressPct(66);
+        setBootProgressPct(56);
 
         // Stage 3: Map cache pre-warm & 6–25 World View preview thumbnails
         if (skipMap) {
           updateStage("map", "skipped", "Disabled");
-          setBootProgressPct(100);
+          setBootProgressPct(85);
           window.clearTimeout(splashTimer);
-          dismissSplash(false);
+          await runFinalUpdateCheckStage();
           return;
         }
 
         updateStage("map", "loading", "Warming index...");
-        setBootProgressPct(76);
+        setBootProgressPct(64);
         const mapResult = await prewarmMapSessionCache(
           albums,
           albumVideosCacheRef.current,
@@ -8189,7 +8273,7 @@ export default function App() {
             onStatus: (label, frac) => {
               if (!splashDismissed) {
                 updateStage("map", "loading", label.length > 22 ? "Warming..." : label);
-                setBootProgressPct(66 + Math.round(frac * 32));
+                setBootProgressPct(56 + Math.round(frac * 28));
               }
             },
           },
@@ -8213,13 +8297,11 @@ export default function App() {
         }
 
         window.clearTimeout(splashTimer);
-        if (!splashDismissed) {
-          dismissSplash(false);
-        }
+        await runFinalUpdateCheckStage();
       } catch (err) {
         console.warn("[StitchDVR Boot] Startup warm encountered an error:", err);
         window.clearTimeout(splashTimer);
-        dismissSplash(false);
+        await runFinalUpdateCheckStage();
       } finally {
         window.clearTimeout(bgSafetyTimer);
       }
@@ -8228,6 +8310,7 @@ export default function App() {
     void runWarmup();
 
     return () => {
+      dismissSplashRef.current = null;
       window.clearTimeout(splashTimer);
       window.clearTimeout(bgSafetyTimer);
       window.clearTimeout(healthyTimer);
@@ -14092,10 +14175,12 @@ export default function App() {
         versionLabel={appDisplayVersion}
       />
 
-      <UpdatePromptModal
-        update={availableUpdate}
-        onClose={() => setAvailableUpdate(null)}
-      />
+      {!splashVisible && (
+        <UpdatePromptModal
+          update={availableUpdate}
+          onClose={() => setAvailableUpdate(null)}
+        />
+      )}
 
       <RifeExportModal
         isOpen={Boolean(contextRifeVideo)}
@@ -14217,12 +14302,37 @@ export default function App() {
         stages={bootStages}
         progressPercent={bootProgressPct}
         versionLabel={appDisplayVersion}
+        rightSlot={
+          availableUpdate ? (
+            <UpdatePromptModal
+              update={availableUpdate}
+              inlineBesideSplash
+              onClose={() => {
+                setAvailableUpdate(null);
+                if (dismissSplashRef.current) {
+                  dismissSplashRef.current();
+                } else {
+                  setSplashFadingOut(true);
+                  window.setTimeout(() => {
+                    setSplashVisible(false);
+                    setSplashFadingOut(false);
+                  }, 320);
+                }
+              }}
+            />
+          ) : undefined
+        }
         onSkip={() => {
-          setSplashFadingOut(true);
-          window.setTimeout(() => {
-            setSplashVisible(false);
-            setSplashFadingOut(false);
-          }, 220);
+          splashSkippedManuallyRef.current = true;
+          if (dismissSplashRef.current) {
+            dismissSplashRef.current();
+          } else {
+            setSplashFadingOut(true);
+            window.setTimeout(() => {
+              setSplashVisible(false);
+              setSplashFadingOut(false);
+            }, 220);
+          }
         }}
       />
       <SafeModePromptModal
@@ -14245,6 +14355,7 @@ export default function App() {
             { id: "album", label: "Loading Album", status: "pending" },
             { id: "config", label: "Player Configuration", status: "pending" },
             { id: "map", label: "Map", status: "skipped", detail: "Disabled" },
+            { id: "updates", label: "Check for updates", status: "pending" },
           ]);
           setBootProgressPct(6);
           setSplashVisible(true);
@@ -14261,6 +14372,7 @@ export default function App() {
             { id: "album", label: "Loading Album", status: "pending" },
             { id: "config", label: "Player Configuration", status: "pending" },
             { id: "map", label: "Map", status: "pending" },
+            { id: "updates", label: "Check for updates", status: "pending" },
           ]);
           setBootProgressPct(6);
           setSplashVisible(true);

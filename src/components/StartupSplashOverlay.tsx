@@ -15,7 +15,7 @@ import {
 export type BootStageStatus = "pending" | "loading" | "done" | "skipped" | "background";
 
 export interface BootStageItem {
-  id: "album" | "config" | "map";
+  id: "album" | "config" | "map" | "updates";
   label: string;
   detail?: string;
   status: BootStageStatus;
@@ -28,6 +28,7 @@ interface StartupSplashOverlayProps {
   progressPercent: number;
   versionLabel?: string;
   onSkip: () => void;
+  rightSlot?: React.ReactNode;
 }
 
 const SPLASH_BANNER_SRC = "/src/assets/images/stitchdvr_splash_banner_1798354791652.jpg";
@@ -41,14 +42,16 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({
   progressPercent,
   versionLabel = "V1.1.11",
   onSkip,
+  rightSlot,
 }) => {
   if (!visible) return null;
 
   const clampedPct = Math.max(0, Math.min(100, Math.round(progressPercent)));
+  const hasRightPanel = Boolean(rightSlot);
 
   return (
     <div
-      className={`fixed inset-0 z-[400] flex items-center justify-center bg-[#06080b] text-zinc-100 select-none transition-opacity duration-400 ${
+      className={`fixed inset-0 z-[400] flex items-center justify-center bg-[#06080b] text-zinc-100 select-none overflow-y-auto py-6 transition-opacity duration-400 ${
         fadingOut ? "opacity-0 pointer-events-none" : "opacity-100"
       }`}
       role="status"
@@ -64,7 +67,14 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({
         }}
       />
 
-      <div className="relative z-10 w-full max-w-[600px] mx-6 flex flex-col items-center">
+      <div
+        className={`relative z-10 w-full px-6 flex items-center justify-center gap-6 transition-all duration-300 ${
+          hasRightPanel
+            ? "max-w-[1120px] flex-col lg:flex-row lg:items-center"
+            : "max-w-[648px] flex-col"
+        }`}
+      >
+      <div className="w-full max-w-[560px] flex flex-col items-center shrink-0">
         {/* Hero Splash Banner — easy to replace image later */}
         <div className="w-full rounded-2xl overflow-hidden border border-zinc-800/90 bg-zinc-950 shadow-[0_24px_80px_rgba(0,0,0,0.75)] ring-1 ring-white/5">
           <img
@@ -181,6 +191,13 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({
             <SkipForward className="w-3 h-3" />
           </button>
         </div>
+      </div>
+
+      {hasRightPanel && (
+        <div className="w-full max-w-[480px] shrink-0 animate-in fade-in slide-in-from-right-4 duration-200">
+          {rightSlot}
+        </div>
+      )}
       </div>
     </div>
   );
