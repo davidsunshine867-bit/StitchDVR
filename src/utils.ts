@@ -416,6 +416,7 @@ let mapWorkBusyUntil = 0;
 let playbackBufferingUntil = 0;
 let playbackSettlingUntil = 0;
 let playbackUnderPressureUntil = 0;
+let footageScrubCancelledUntilPause = false;
 let lastMouseMoveAt = 0;
 let lastMouseClientX = -1;
 let lastMouseClientY = -1;
@@ -534,6 +535,12 @@ export const syncActiveVideoDwell = (videoId?: string | null) => {
   }
 };
 
+export const resetActiveVideoDwell = () => {
+  if (activeVideoDwellId) {
+    activeVideoShownAt = performance.now();
+  }
+};
+
 export const getActiveVideoUpDurationMs = (): number => {
   if (!activeVideoDwellId || activeVideoShownAt <= 0) return 0;
   return Math.max(0, performance.now() - activeVideoShownAt);
@@ -644,9 +651,24 @@ export const isQueuesPausedForUiOrPlayback = (): boolean => {
   return false;
 };
 
+export const cancelFootageScrubUntilPause = () => {
+  footageScrubCancelledUntilPause = true;
+};
+
+export const resetFootageScrubCancelOnPause = () => {
+  footageScrubCancelledUntilPause = false;
+};
+
+export const isFootageScrubCancelledUntilPause = (): boolean => {
+  return footageScrubCancelledUntilPause;
+};
+
 export const reportPlaybackDecodePressure = (holdMs: number = 5500) => {
   const target = performance.now() + holdMs;
   if (target > playbackUnderPressureUntil) playbackUnderPressureUntil = target;
+  if (ThumbnailPrioritization.isPlaying) {
+    footageScrubCancelledUntilPause = true;
+  }
 };
 
 export const clearPlaybackDecodePressure = () => {
@@ -662,7 +684,6 @@ export const shouldSuppressSecondaryDecodersDuringPlayback = (): boolean => {
   if (isPlaybackBufferingActive()) return true;
   if (isPlaybackPressureActive()) return true;
   if (ThumbnailPrioritization.prebufferInFlight) return true;
-  if (ThumbnailPrioritization.controlsHiddenDuringPlayback) return true;
   const rawPlaybackPrio = safeLocalStorage.getItem("stitch_dvr_playback_priority");
   const isExclusive =
     rawPlaybackPrio === "ultra" || ThumbnailPrioritization.isFullscreenPriorityActive;
@@ -1850,11 +1871,11 @@ export const pumpVideoThumbQueue = () => {
     hasVisible &&
     !uiBusy &&
     !suppressDuringPlayback &&
-    !isExclusivePlayback &&
+    !isFootageScrubCancelledUntilPause() &&
     !ThumbnailPrioritization.isScrubbing &&
     isActiveVideoFilmstripDoneForPlayback();
 
-  if (isPlaying && !canTrickleVisibleDuringPlayback && (suppressDuringPlayback || isExclusivePlayback || !hasImmediate)) {
+  if (isPlaying && !canTrickleVisibleDuringPlayback && (suppressDuringPlayback || isExclusivePlayback || isFootageScrubCancelledUntilPause() || !hasImmediate)) {
     scheduleVideoThumbPump(suppressDuringPlayback ? 750 : activeFilmstripWorkers > 0 ? 450 : 380);
     return;
   }
@@ -1957,7 +1978,7 @@ export const pumpVideoThumbQueue = () => {
         if (videoThumbQueue.length > 0) {
           // Slower, gentler spacing between thumbnails during active playback (especially fullscreen/ultra)
           const nextDelay = ThumbnailPrioritization.isPlaying
-            ? (isExclusivePlayback ? 950 : 650)
+            ? (isExclusivePlayback ? 1100 : 750)
             : task.priorityTier === 'background'
               ? 35
               : 8;
@@ -1991,11 +2012,11 @@ const pumpPhotoThumbQueue = () => {
     hasPriorityPhoto &&
     !uiBusy &&
     !suppressDuringPlayback &&
-    !isExclusivePlayback &&
+    !isFootageScrubCancelledUntilPause() &&
     !ThumbnailPrioritization.isScrubbing &&
     isActiveVideoFilmstripDoneForPlayback();
 
-  if (isPlaying && (suppressDuringPlayback || isExclusivePlayback) && !canTricklePhotoDuringPlayback) {
+  if (isPlaying && (suppressDuringPlayback || isExclusivePlayback || isFootageScrubCancelledUntilPause()) && !canTricklePhotoDuringPlayback) {
     schedulePhotoThumbPump(suppressDuringPlayback ? 750 : 380);
     return;
   }
@@ -2558,7 +2579,12 @@ export const processFilmstripQueue = async () => {
           ? Math.max(120, getActiveVideoFilmstripDwellRemainingMs() + 30)
           : ThumbnailPrioritization.isPlaying ? 250 : 120;
       scheduleFilmstripQueueRetry(waitMs);
-    } else if (ThumbnailPrioritization.isPlaying && !isBackgroundProcessingPaused() && filmstripQueue.length === 0) {
+    } else if (
+      ThumbnailPrioritization.isPlaying &&
+      !isBackgroundProcessingPaused() &&
+      !isFootageScrubCancelledUntilPause() &&
+      filmstripQueue.length === 0
+    ) {
       // Gently wake low-priority gapless scrub bar thumbnail trickle once the current filmstrip finishes
       if (videoThumbQueue.length > 0) scheduleVideoThumbPump(300);
       if (photoThumbQueue.length > 0) schedulePhotoThumbPump(300);

@@ -172,11 +172,16 @@ import {
   getActiveVideoFilmstripHoldRemainingMs,
   ACTIVE_VIDEO_FILMSTRIP_PLAYING_DWELL_MS,
   syncActiveVideoDwell,
+  resetActiveVideoDwell,
   getActiveVideoUpDurationMs,
   getActiveVideoFilmstripDwellRemainingMs,
   isActiveVideoFilmstripDoneForPlayback,
+  cancelFootageScrubUntilPause,
+  resetFootageScrubCancelOnPause,
+  isFootageScrubCancelledUntilPause,
   reportPlaybackDecodePressure,
   setPlaybackBuffering,
+  isPlaybackBufferingActive,
   isPlaybackPressureActive,
   shouldSuppressSecondaryDecodersDuringPlayback,
   pumpVideoThumbQueue,
@@ -4696,11 +4701,13 @@ function UnifiedPlayerCore({
 
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
     if (isPlaying && !wasPlaying) {
+      resetActiveVideoDwell();
       notifyPlaybackTransition(650);
       settleTimer = setTimeout(() => {
         processFilmstripQueue();
-      }, 680);
+      }, 3050);
     } else if (!isPlaying && wasPlaying) {
+      resetFootageScrubCancelOnPause();
       processFilmstripQueue();
       pumpVideoThumbQueue();
     }
@@ -6736,11 +6743,10 @@ function UnifiedPlayerCore({
 
     const isDetailedOrAdvanced = scrubBarMode === "detailed" || scrubBarMode === "advanced";
     // Keep Current Video filmstrip active in Detailed/Advanced mode or when Current Video is selected in Basic/Compact/Minimal,
-    // except do not burn a secondary hardware decoder while controls are auto-hidden during active playback.
+    // including during smooth playback when controls auto-hide so it is ready right after the 3s playback dwell.
     const activeFilmstripShown =
       timelineActive &&
       !isPlayerLocked &&
-      !(isPlaying && scrubBarsHiddenNow) &&
       (isDetailedOrAdvanced || compactScrubSource === "current");
     ThumbnailPrioritization.activeFilmstripVisible = activeFilmstripShown;
 
@@ -6917,10 +6923,10 @@ function UnifiedPlayerCore({
     continuousMap.totalContig,
   ]);
 
-  // Low-priority gapless scrub bar thumbnail trickle during playback:
-  // Once the current video has been up >= 3s AND its own filmstrip is finished,
-  // slowly populate ONE missing visible gapless scrub bar thumbnail at a time
-  // with generous breathing room so playback never stutters.
+  // Low-priority Footage Scrub (gapless) thumbnail trickle during playback:
+  // Once the current video has been playing smoothly >= 3s AND its own filmstrip is complete,
+  // slowly populate ONE random missing visible Footage Scrub thumbnail at a time.
+  // If playback becomes choppy, generation is cancelled until video playback is paused.
   useEffect(() => {
     const isGaplessBarShown =
       isActive &&
@@ -6942,53 +6948,43 @@ function UnifiedPlayerCore({
     const tick = () => {
       if (cancelled) return;
       if (!isPlayingRef.current || !isActiveRef.current || isBackgroundProcessingPaused()) {
-        scheduleNext(600);
+        scheduleNext(650);
+        return;
+      }
+      // If playback got choppy at any point during this play session, stop until paused.
+      if (isFootageScrubCancelledUntilPause()) {
         return;
       }
       if (
         scrubStateRef.current !== null ||
         isWheelScrubbingActiveRef.current ||
         isUiBusy() ||
-        shouldAutoHideControlsRef.current ||
         shouldSuppressSecondaryDecodersDuringPlayback() ||
-        isFullscreenPriorityRef.current ||
         !isActiveVideoFilmstripDoneForPlayback()
       ) {
-        scheduleNext(600);
+        scheduleNext(700);
         return;
       }
 
       const blocks = renderableContinuousBlocksRef.current || [];
       if (blocks.length === 0) {
-        scheduleNext(600);
+        scheduleNext(700);
         return;
       }
 
-      // Avoid queuing a backlog while playing: wait until the previous gapless block finishes
+      // Avoid queuing a backlog while playing: wait until the previous Footage Scrub block finishes
       const hasAnyBlockInFlight = blocks.some((b: any) => {
         if (!b) return false;
         const tid = b.id || b.originalId;
         return Boolean((tid && generatingThumbIdsRef.current.has(tid)) || (b.id && generatingThumbIdsRef.current.has(b.id)));
       });
       if (hasAnyBlockInFlight) {
-        scheduleNext(350);
+        scheduleNext(400);
         return;
       }
 
-      const curActiveId = activeVideoRef.current?.id;
-      const curActiveOrigId = (activeVideoRef.current as any)?.originalId;
-      let activeBlockIdx = blocks.findIndex(
-        (b: any) =>
-          b &&
-          (b.id === curActiveId ||
-            b.originalId === curActiveId ||
-            (curActiveOrigId && (b.id === curActiveOrigId || b.originalId === curActiveOrigId)))
-      );
-      if (activeBlockIdx < 0) activeBlockIdx = Math.floor(blocks.length / 2);
-
-      // Prefer missing blocks closest to the currently playing clip first
-      let chosen: any = null;
-      let bestDist = Infinity;
+      // Collect all missing valid Footage Scrub blocks and pick one at random
+      const missingBlocks: any[] = [];
       for (let i = 0; i < blocks.length; i++) {
         const b = blocks[i];
         if (!b) continue;
@@ -6999,16 +6995,17 @@ function UnifiedPlayerCore({
         const resolved = resolveVideoFile(b);
         const f = b.file || b.originalVideo?.file || (b.clusterVideos && b.clusterVideos.find((cv: any) => cv?.file)?.file) || resolved?.file;
         if (!f) continue;
-        const dist = Math.abs(i - activeBlockIdx);
-        if (dist < bestDist) {
-          bestDist = dist;
-          chosen = b;
-        }
+        missingBlocks.push(b);
       }
+
+      const chosen =
+        missingBlocks.length > 0
+          ? missingBlocks[Math.floor(Math.random() * missingBlocks.length)]
+          : null;
 
       const rawPrio = cfgStorageRef.current.getItem("stitch_dvr_playback_priority");
       const isExclusive = rawPrio === "ultra" || isFullscreenPriorityRef.current;
-      const paceMs = isExclusive ? 950 : 650;
+      const paceMs = isExclusive ? 1100 : 750;
 
       if (chosen) {
         ensureBlockThumbnail(chosen, true);
@@ -9969,10 +9966,19 @@ function UnifiedPlayerCore({
         if (cancelled) return;
         if (ThumbnailPrioritization.activeFilmstripVisible === false) return;
 
-        // When playing, wait until the current video has been up for at least 3 seconds so startup & rapid skips stay instant.
-        // Once up >= 3s, smoothly prioritize ONLY this active video's filmstrip (even in fullscreen or ultra priority mode).
+        // When playing, wait until the current video has been playing for at least 3 seconds so startup & rapid skips stay instant.
+        // Once up >= 3s, prioritize ONLY this active video's filmstrip if playback is running smoothly.
         if (isPlayingRef.current && getActiveVideoUpDurationMs() < ACTIVE_VIDEO_FILMSTRIP_PLAYING_DWELL_MS) {
           scheduleActiveStrip(Math.max(100, getActiveVideoFilmstripDwellRemainingMs() + 25));
+          return;
+        }
+
+        // If playback is choppy or buffering, skip/defer filmstrip generation and keep smooth playback #1 priority.
+        if (
+          isPlayingRef.current &&
+          (isPlaybackPressureActive() || isPlaybackBufferingActive() || shouldSuppressSecondaryDecodersDuringPlayback())
+        ) {
+          scheduleActiveStrip(1200);
           return;
         }
 
@@ -13324,6 +13330,7 @@ function UnifiedPlayerCore({
             ) {
               const wasUnderPressure = isPlaybackPressureActive();
               reportPlaybackDecodePressure(isHevcOr4kNow ? 6500 : 4000);
+              cancelFootageScrubUntilPause();
               if (!wasUnderPressure) {
                 reportAdvancedDiagnostic(
                   "INFO",
