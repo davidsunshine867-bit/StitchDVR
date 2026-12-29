@@ -20,8 +20,13 @@ static CAST_V2_SESSION: OnceLock<Mutex<Option<CastV2Handle>>> = OnceLock::new();
 static CAST_DEVICES_CACHE: OnceLock<Mutex<HashMap<String, CastDeviceInfo>>> = OnceLock::new();
 static CAST_TOKEN_SEQ: AtomicU64 = AtomicU64::new(1);
 static CAST_REQ_ID_SEQ: AtomicU64 = AtomicU64::new(1);
+// Requests received from other devices, used to tell a blocked connection from a playback failure.
+static CAST_REMOTE_HITS: AtomicU64 = AtomicU64::new(0);
 
 const CHROMECAST_DEFAULT_RECEIVER_APP_ID: &str = "CC1AD845";
+// Chromecast expects transport streams to carry audio, so the live mirror sends a silent track.
+#[cfg(target_os = "windows")]
+const SILENT_AUDIO_INPUT: &str = "anullsrc=r=48000:cl=stereo";
 const CAST_NS_CONN: &str = "urn:x-cast:com.google.cast.tp.connection";
 const CAST_NS_HEARTBEAT: &str = "urn:x-cast:com.google.cast.tp.heartbeat";
 const CAST_NS_RECEIVER: &str = "urn:x-cast:com.google.cast.receiver";
@@ -54,6 +59,14 @@ enum CastV2Cmd {
   Volume(f64),
   Mute(bool),
   Disconnect,
+  // Close this connection but leave the TV's player running for a new cast to the same device
+  Release,
+}
+
+enum CastLoadState {
+  Playing,
+  Failed(String),
+  Pending,
 }
 
 #[derive(Debug, Clone)]
@@ -390,6 +403,50 @@ fn disconnect_cast_v2_session() {
   }
 }
 
+fn release_cast_v2_session_for(device_id: &str) {
+  if let Ok(mut slot) = cast_v2_slot().lock() {
+    if let Some(handle) = slot.take() {
+      // Stopping the player here would race with, and could kill, the new cast to the same device.
+      let cmd = if handle.device_id == device_id {
+        CastV2Cmd::Release
+      } else {
+        CastV2Cmd::Disconnect
+      };
+      let _ = handle.tx.send(cmd);
+    }
+  }
+}
+
+fn classify_cast_media_message(val: &serde_json::Value) -> CastLoadState {
+  let kind = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
+  let detail = val
+    .get("detailedErrorCode")
+    .and_then(|v| v.as_i64())
+    .map(|c| format!(" (Chromecast error {c})"))
+    .unwrap_or_default();
+  match kind {
+    "LOAD_FAILED" => CastLoadState::Failed(format!("The Chromecast could not play this video{detail}.")),
+    "LOAD_CANCELLED" => CastLoadState::Failed("The Chromecast cancelled the cast.".to_string()),
+    "INVALID_REQUEST" | "INVALID_PLAYER_STATE" => {
+      let reason = val.get("reason").and_then(|v| v.as_str()).unwrap_or(kind);
+      CastLoadState::Failed(format!("The Chromecast rejected the cast request ({reason})."))
+    }
+    "ERROR" => CastLoadState::Failed(format!("The Chromecast reported a playback error{detail}.")),
+    "MEDIA_STATUS" => {
+      let state = val.pointer("/status/0/playerState").and_then(|v| v.as_str()).unwrap_or("");
+      let idle = val.pointer("/status/0/idleReason").and_then(|v| v.as_str()).unwrap_or("");
+      if state == "PLAYING" || state == "PAUSED" {
+        CastLoadState::Playing
+      } else if state == "IDLE" && idle == "ERROR" {
+        CastLoadState::Failed(format!("The Chromecast stopped with a playback error{detail}."))
+      } else {
+        CastLoadState::Pending
+      }
+    }
+    _ => CastLoadState::Pending,
+  }
+}
+
 fn connect_and_load_chromecast(
   device_id: String,
   host: String,
@@ -400,7 +457,7 @@ fn connect_and_load_chromecast(
   title: String,
   start_sec: f64,
 ) -> Result<(), String> {
-  disconnect_cast_v2_session();
+  release_cast_v2_session_for(&device_id);
 
   let addr_str = format!("{host}:{port}");
   let sock_addr: SocketAddr = addr_str
@@ -485,7 +542,57 @@ fn connect_and_load_chromecast(
       map.insert("currentTime".to_string(), serde_json::json!(start_sec));
     }
   }
+  let hits_before = CAST_REMOTE_HITS.load(Ordering::Relaxed);
   castv2_send_raw(&mut stream, sender_id, &app_transport, CAST_NS_MEDIA, &load_obj.to_string())?;
+
+  // Wait for the TV to actually play, so failures are shown instead of a false "now playing"
+  let mut loaded_media_session: Option<u64> = None;
+  let mut failure: Option<String> = None;
+  let mut playing = false;
+  let load_deadline = Instant::now() + Duration::from_secs(15);
+  let mut last_load_ping = Instant::now();
+  while Instant::now() < load_deadline && !playing && failure.is_none() {
+    if last_load_ping.elapsed() >= Duration::from_secs(5) {
+      castv2_send_raw(&mut stream, sender_id, "receiver-0", CAST_NS_HEARTBEAT, r#"{"type":"PING"}"#)?;
+      last_load_ping = Instant::now();
+    }
+    let Some(msg) = castv2_try_read_msg(&mut stream)? else { continue };
+    if msg.namespace == CAST_NS_HEARTBEAT && msg.payload_utf8.contains("\"PING\"") {
+      let _ = castv2_send_raw(&mut stream, sender_id, "receiver-0", CAST_NS_HEARTBEAT, r#"{"type":"PONG"}"#);
+    } else if msg.namespace == CAST_NS_MEDIA {
+      if let Ok(val) = serde_json::from_str::<serde_json::Value>(&msg.payload_utf8) {
+        if let Some(id) = val.pointer("/status/0/mediaSessionId").and_then(|v| v.as_u64()) {
+          loaded_media_session = Some(id);
+        }
+        match classify_cast_media_message(&val) {
+          CastLoadState::Playing => playing = true,
+          CastLoadState::Failed(reason) => failure = Some(reason),
+          CastLoadState::Pending => {}
+        }
+      }
+    }
+  }
+
+  if !playing {
+    let tv_reached_pc = CAST_REMOTE_HITS.load(Ordering::Relaxed) != hits_before;
+    let problem = if !tv_reached_pc {
+      Some("The Chromecast connected but could not fetch the video from this PC. Allow StitchDVR through Windows Firewall on your network, then cast again.".to_string())
+    } else {
+      failure
+    };
+    if let Some(reason) = problem {
+      if let Some(sid) = session_id.as_deref() {
+        let p = serde_json::json!({
+          "type": "STOP",
+          "sessionId": sid,
+          "requestId": next_cast_req_id(),
+        });
+        let _ = castv2_send_raw(&mut stream, sender_id, "receiver-0", CAST_NS_RECEIVER, &p.to_string());
+      }
+      return Err(reason);
+    }
+    // The TV is fetching the video without reporting an error, so leave a slow start running.
+  }
 
   let (tx, rx): (Sender<CastV2Cmd>, Receiver<CastV2Cmd>) = mpsc::channel();
   if let Ok(mut slot) = cast_v2_slot().lock() {
@@ -498,7 +605,7 @@ fn connect_and_load_chromecast(
   let worker_device_id = device_id;
   let worker_session_id = session_id;
   thread::spawn(move || {
-    let mut media_session_id: Option<u64> = None;
+    let mut media_session_id: Option<u64> = loaded_media_session;
     let mut last_ping = Instant::now();
 
     loop {
@@ -553,6 +660,7 @@ fn connect_and_load_chromecast(
             });
             let _ = castv2_send_raw(&mut stream, sender_id, "receiver-0", CAST_NS_RECEIVER, &p.to_string());
           }
+          CastV2Cmd::Release => return,
           CastV2Cmd::Stop | CastV2Cmd::Disconnect => {
             if let Some(sid) = worker_session_id.as_deref() {
               let p = serde_json::json!({
@@ -847,7 +955,25 @@ document.getElementById('fsBtn').onclick=()=>{{
   )
 }
 
+// FFmpeg lists bare segment names, and players drop the playlist's own query string when they
+// resolve them, so each segment needs the stream token added or it is refused with a 403.
+fn add_token_to_playlist(playlist: &str, token: &str) -> String {
+  let mut out = String::with_capacity(playlist.len() + 256);
+  for line in playlist.lines() {
+    out.push_str(line);
+    if !line.trim().is_empty() && !line.starts_with('#') {
+      out.push_str("?t=");
+      out.push_str(token);
+    }
+    out.push('\n');
+  }
+  out
+}
+
 fn handle_cast_http_request(request: tiny_http::Request) {
+  if request.remote_addr().map(|a| !a.ip().is_loopback()).unwrap_or(false) {
+    CAST_REMOTE_HITS.fetch_add(1, Ordering::Relaxed);
+  }
   let method = request.method().clone();
   let url = request.url().to_string();
 
@@ -932,16 +1058,27 @@ fn handle_cast_http_request(request: tiny_http::Request) {
     }
 
     let full_path = dir.join(file_name);
-    let file = match File::open(&full_path) {
-      Ok(f) => f,
+    let is_m3u8 = file_name.ends_with(".m3u8");
+    let opened: io::Result<(Box<dyn Read + Send>, usize)> = if is_m3u8 {
+      fs::read_to_string(&full_path).map(|text| {
+        let body = add_token_to_playlist(&text, &token).into_bytes();
+        let len = body.len();
+        (Box::new(io::Cursor::new(body)) as Box<dyn Read + Send>, len)
+      })
+    } else {
+      File::open(&full_path).map(|f| {
+        let len = f.metadata().map(|m| m.len()).unwrap_or(0) as usize;
+        (Box::new(f) as Box<dyn Read + Send>, len)
+      })
+    };
+    let (body, len) = match opened {
+      Ok(v) => v,
       Err(_) => {
         let _ = request.respond(tiny_http::Response::from_string("Segment not ready").with_status_code(404));
         return;
       }
     };
-    let len = file.metadata().map(|m| m.len()).unwrap_or(0) as usize;
     let mut headers = Vec::new();
-    let is_m3u8 = file_name.ends_with(".m3u8");
     let mime = if is_m3u8 { "application/vnd.apple.mpegurl" } else { "video/MP2T" };
     if let Some(h) = make_header("Content-Type", mime) {
       headers.push(h);
@@ -965,7 +1102,7 @@ fn handle_cast_http_request(request: tiny_http::Request) {
     let _ = request.respond(tiny_http::Response::new(
       tiny_http::StatusCode(200),
       headers,
-      file,
+      body,
       Some(len),
       None,
     ));
@@ -2633,18 +2770,29 @@ pub async fn cast_start_live_mirror(
             .arg("-video_size")
             .arg(format!("{width}x{height}"))
             .arg("-i")
-            .arg("desktop");
+            .arg("desktop")
+            .arg("-f")
+            .arg("lavfi")
+            .arg("-i")
+            .arg(SILENT_AUDIO_INPUT);
 
           let vf = match layer.fit.as_str() {
             "cover" => format!("scale={out_w}:{out_h}:force_original_aspect_ratio=increase,crop={out_w}:{out_h},format=yuv420p"),
             "stretch" => format!("scale={out_w}:{out_h},format=yuv420p"),
             _ => format!("scale={out_w}:{out_h}:force_original_aspect_ratio=decrease,pad={out_w}:{out_h}:(ow-iw)/2:(oh-ih)/2:color=0x{bg_hex},format=yuv420p"),
           };
-          cmd.arg("-vf").arg(vf);
+          cmd
+            .arg("-map")
+            .arg("0:v")
+            .arg("-map")
+            .arg("1:a")
+            .arg("-vf")
+            .arg(vf);
         }
       } else {
         let (unique_rects, filter_complex) =
           build_compositor_filter(&resolved_layers, out_w, out_h, fps, &bg_hex);
+        let audio_input_idx = unique_rects.len();
         for (x, y, width, height) in unique_rects {
           cmd
             .arg("-f")
@@ -2663,10 +2811,16 @@ pub async fn cast_start_live_mirror(
             .arg("desktop");
         }
         cmd
+          .arg("-f")
+          .arg("lavfi")
+          .arg("-i")
+          .arg(SILENT_AUDIO_INPUT)
           .arg("-filter_complex")
           .arg(filter_complex)
           .arg("-map")
-          .arg("[vout]");
+          .arg("[vout]")
+          .arg("-map")
+          .arg(format!("{audio_input_idx}:a"));
       }
 
       let maxrate_kbps = ((bitrate_kbps as f64) * 1.3).round() as u32;
@@ -2698,6 +2852,10 @@ pub async fn cast_start_live_mirror(
         .arg(format!("{maxrate_kbps}k"))
         .arg("-bufsize")
         .arg(format!("{bufsize_kbps}k"))
+        .arg("-c:a")
+        .arg("aac")
+        .arg("-b:a")
+        .arg("128k")
         .arg("-f")
         .arg("hls")
         .arg("-hls_time")
@@ -2825,6 +2983,16 @@ pub async fn cast_send_live_mirror(
     .and_then(|m| m.get(&device_id).cloned())
     .ok_or_else(|| "Selected device was not found. Click Scan Network and try again.".to_string())?;
 
+  let mut layout_config = layout_config;
+  if dev.protocol == "chromecast" {
+    // Older Chromecasts top out at 1080p30 or 720p60 (H.264 level 4.1)
+    if let Some(cfg) = layout_config.as_mut() {
+      if cfg.output_height.unwrap_or(720) > 720 {
+        cfg.fps = cfg.fps.map(|f| f.min(30));
+      }
+    }
+  }
+
   let mirror = cast_start_live_mirror(app, capture_source, monitor_index, layout_config).await?;
   let hls_url = mirror.hls_url.clone();
   let watch_url = mirror.watch_url.clone();
@@ -2840,7 +3008,11 @@ pub async fn cast_send_live_mirror(
         "LIVE".to_string(),
         "StitchDVR Live App".to_string(),
         0.0,
-      )?;
+      )
+      .map_err(|e| {
+        stop_live_mirror_internal();
+        e
+      })?;
       Ok(CastSendResult {
         ok: true,
         mode: "direct".to_string(),

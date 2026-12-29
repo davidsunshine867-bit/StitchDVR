@@ -388,6 +388,12 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
             layerCount: layoutConfig.layers.length,
             message: res.message,
           });
+          // The app may lower the frame rate to suit the device, so show what is really being sent
+          void callTauri<LiveMirrorInfo | null>("cast_get_live_mirror_status")
+            .then((info) => {
+              if (info && info.active) setMirrorInfo(info);
+            })
+            .catch(() => {});
           setSharedCastSession({
             activeDevice: dev,
             mode: "mirror",
@@ -425,6 +431,10 @@ export const WindowsCastModal: React.FC<WindowsCastModalProps> = ({
       }
     } catch (err) {
       setErrorMsg(String(err || "Failed to cast to device."));
+      if (activeDevice?.id === dev.id) {
+        clearSharedCastSession();
+        onActiveDeviceChange(null);
+      }
     } finally {
       setSendingId(null);
     }
