@@ -613,11 +613,25 @@ export function seedAlbumGpsRecordsBulk(
  * Fast O(N) cross-album deduplication sweep. Copies any already-known Real, Calculated, or N/A
  * GPS results from RAM, mediaDetailsCache, or any other loaded album without touching disk.
  */
-export function reconcileAlbumGpsFromGlobalIndex(
+/** Lets the page paint and respond during a long sweep: await it every few hundred items. */
+function createPageYielder(sliceMs = 8): () => Promise<void> | undefined {
+  let sliceStart = performance.now();
+  return () => {
+    if (performance.now() - sliceStart < sliceMs) return undefined;
+    return new Promise((resolve) =>
+      setTimeout(() => {
+        sliceStart = performance.now();
+        resolve();
+      }, 0),
+    );
+  };
+}
+
+export async function reconcileAlbumGpsFromGlobalIndex(
   albumId: string,
   videos: VideoFile[],
   albumTotal?: number,
-): number {
+): Promise<number> {
   if (!videos || videos.length === 0) return 0;
   let map = albumItemsMap.get(albumId);
   if (!map) {
@@ -626,7 +640,13 @@ export function reconcileAlbumGpsFromGlobalIndex(
   }
 
   let resolvedCount = 0;
+  const yieldToPage = createPageYielder();
   for (let i = 0; i < videos.length; i++) {
+    if (i % 200 === 0) {
+      await yieldToPage();
+      // Album deleted or reloaded meanwhile
+      if (albumItemsMap.get(albumId) !== map) return resolvedCount;
+    }
     const v = videos[i];
     if (!v) continue;
     const key = getGpsFileKey(v);
@@ -824,11 +844,13 @@ export function startBackgroundGpsScanner(
 
           // Instant zero-disk cross-album reconciliation sweep first!
           // Copies any already-polled Real, Calculated, or N/A records from other albums in O(N).
-          reconcileAlbumGpsFromGlobalIndex(album.id, vids, total);
+          await reconcileAlbumGpsFromGlobalIndex(album.id, vids, total);
 
           // Build remaining unchecked queue (only truly never-seen files ever touch disk!)
           const unchecked: VideoFile[] = [];
+          const yieldToPage = createPageYielder();
           for (let i = 0; i < total; i++) {
+            if (i % 200 === 0) await yieldToPage();
             const v = vids[i];
             const key = getGpsFileKey(v);
             if (!itemsMap[key]) {

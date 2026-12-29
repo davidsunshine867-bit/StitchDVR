@@ -27,6 +27,7 @@ import {
   notifyRollingLogLimitsChanged,
   registerMaxFileBytesGetter,
 } from "./diagRollingLog";
+import { isTauriDesktop } from "./platformFs";
 
 export type DiagnosticLevel = "INFO" | "WARN" | "ERROR" | "SUCCESS";
 
@@ -677,10 +678,32 @@ export function installPerformanceDiagnostics(): void {
   window.addEventListener("click", handleUserActionCapture, { capture: true, passive: true });
 }
 
+/** The desktop app reports a frozen window, or slow background work, once it is over. */
+async function listenForNativeStalls(): Promise<void> {
+  if (!isTauriDesktop()) return;
+  try {
+    const { listen } = await import("@tauri-apps/api/event");
+    await listen<{ source: string; durationMs: number }>("stitch-native-stall", ({ payload }) => {
+      const seconds = (payload.durationMs / 1000).toFixed(1);
+      reportDiagnostic(
+        "WARN",
+        "PERF",
+        payload.source === "window"
+          ? `[WINDOW-STALL] The app window stopped responding for ${seconds}s. No video or photo can load during that time.`
+          : `[SLOW-NATIVE] Background task "${payload.source}" took ${seconds}s.`,
+        payload,
+      );
+    });
+  } catch {
+    // Diagnostics only.
+  }
+}
+
 // Initialize global window error handlers & interaction latency tracers once
 if (typeof window !== "undefined") {
   installPerformanceDiagnostics();
   initRollingDiagnostics();
+  void listenForNativeStalls();
 
   window.addEventListener("error", (event) => {
     const msg = String(event.message || "");

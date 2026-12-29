@@ -14,6 +14,7 @@ mod casting;
 mod exiftool;
 mod multiscreen;
 mod steam_dash;
+mod window_watchdog;
 mod youtube;
 
 #[derive(Debug, Clone, Serialize)]
@@ -1570,8 +1571,15 @@ fn apply_native_playback_power_state(active: bool, fullscreen: bool) -> Playback
 }
 
 #[tauri::command]
-fn set_playback_power_priority(active: bool, fullscreen: bool) -> PlaybackPowerPriorityStatus {
-  apply_native_playback_power_state(active, fullscreen)
+async fn set_playback_power_priority(
+  app: tauri::AppHandle,
+  active: bool,
+  fullscreen: bool,
+) -> Result<PlaybackPowerPriorityStatus, String> {
+  window_watchdog::run_off_window_thread(app, "set_playback_power_priority", move || {
+    apply_native_playback_power_state(active, fullscreen)
+  })
+  .await
 }
 
 #[tauri::command]
@@ -1596,8 +1604,13 @@ fn get_playback_power_priority_status() -> PlaybackPowerPriorityStatus {
   }
 }
 
+// Launches powercfg.exe and waits for it, so it must never run on the window thread.
 #[tauri::command]
-fn get_os_power_throttling_probe() -> OsPowerThrottlingProbe {
+async fn get_os_power_throttling_probe(app: tauri::AppHandle) -> Result<OsPowerThrottlingProbe, String> {
+  window_watchdog::run_off_window_thread(app, "get_os_power_throttling_probe", os_power_throttling_probe).await
+}
+
+fn os_power_throttling_probe() -> OsPowerThrottlingProbe {
   let prio = get_playback_power_priority_status();
   let win_build = detect_windows_build_number();
   #[cfg(target_os = "windows")]
@@ -2787,7 +2800,7 @@ fn probe_ffmpeg_hw_accels() -> (bool, Vec<String>) {
   (true, accels)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_desktop_gpu_mode(mode: String) -> Result<(), String> {
   let normalized = mode.trim().to_ascii_lowercase();
   if !matches!(normalized.as_str(), "auto" | "hardware" | "software") {
@@ -2802,7 +2815,7 @@ fn set_desktop_gpu_mode(mode: String) -> Result<(), String> {
   Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_webview2_compositor_preset(preset: String) -> Result<(), String> {
   let normalized = preset.trim().to_ascii_lowercase();
   if !matches!(
@@ -4580,7 +4593,7 @@ fn clean_explorer_path(raw: &str) -> Result<String, String> {
   Ok(s)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_in_explorer(path: String, select: Option<bool>) -> Result<(), String> {
   let clean = clean_explorer_path(&path)?;
   let should_select = select.unwrap_or(false);
@@ -4867,7 +4880,7 @@ fn open_in_explorer(path: String, select: Option<bool>) -> Result<(), String> {
   }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn reveal_in_file_explorer(path: String) -> Result<(), String> {
   open_in_explorer(path, Some(true))
 }
@@ -7319,15 +7332,14 @@ async fn export_rife_video(
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DiagLogWriteResult {
-  temp_dir: String,
-  active_temp_file: String,
-  temp_file_count: u32,
-  active_temp_file_bytes: u64,
-  total_temp_bytes: u64,
-  custom_file_bytes: Option<u64>,
-  custom_file_error: Option<String>,
-  files: Vec<String>,
+  temp_status: Option<DiagTempStatus>,
+  temp_error: Option<String>,
+  live_file: Option<String>,
+  live_file_bytes: Option<u64>,
+  live_file_error: Option<String>,
 }
+
+const DEFAULT_LIVE_LOG_NAME: &str = "stitch-dvr-live-diagnostics.txt";
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -7404,7 +7416,7 @@ fn make_diag_filename(dir: &Path) -> std::path::PathBuf {
   candidate
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn diag_get_default_temp_dir() -> Result<String, String> {
   let dir = resolve_diag_temp_dir(None)?;
   Ok(normalize_win_path_str(&dir))
@@ -7536,25 +7548,26 @@ async fn diag_pick_log_file(default_path: Option<String>) -> Result<Option<Strin
 
 #[tauri::command(async)]
 fn diag_get_temp_status(temp_dir: Option<String>) -> Result<DiagTempStatus, String> {
-  let dir = resolve_diag_temp_dir(temp_dir.as_deref())?;
-  let files = list_sorted_diag_files(&dir);
-  let total_bytes: u64 = files.iter().map(|(_, len, _)| *len).sum();
-  let active = files.last();
-  let names = files
-    .iter()
-    .filter_map(|(p, _, _)| p.file_name().and_then(|n| n.to_str()).map(|s| s.to_string()))
-    .collect();
-  Ok(DiagTempStatus {
-    temp_dir: normalize_win_path_str(&dir),
-    file_count: files.len() as u32,
-    total_bytes,
-    active_file: active.map(|(p, _, _)| normalize_win_path_str(p)),
-    active_file_bytes: active.map(|(_, len, _)| *len).unwrap_or(0),
-    files: names,
-  })
+  Ok(read_diag_temp_status(&resolve_diag_temp_dir(temp_dir.as_deref())?))
 }
 
-#[tauri::command]
+fn read_diag_temp_status(dir: &Path) -> DiagTempStatus {
+  let files = list_sorted_diag_files(dir);
+  let active = files.last();
+  DiagTempStatus {
+    temp_dir: normalize_win_path_str(dir),
+    file_count: files.len() as u32,
+    total_bytes: files.iter().map(|(_, len, _)| *len).sum(),
+    active_file: active.map(|(p, _, _)| normalize_win_path_str(p)),
+    active_file_bytes: active.map(|(_, len, _)| *len).unwrap_or(0),
+    files: files
+      .iter()
+      .filter_map(|(p, _, _)| p.file_name().and_then(|n| n.to_str()).map(|s| s.to_string()))
+      .collect(),
+  }
+}
+
+#[tauri::command(async)]
 fn diag_open_temp_folder(temp_dir: Option<String>) -> Result<String, String> {
   let dir = resolve_diag_temp_dir(temp_dir.as_deref())?;
   let dir_str = normalize_win_path_str(&dir);
@@ -7571,98 +7584,213 @@ fn diag_clear_temp_folder(temp_dir: Option<String>) -> Result<(), String> {
   Ok(())
 }
 
-#[tauri::command(async)]
-fn diag_append_rolling_log(
-  chunk: String,
-  temp_dir: Option<String>,
-  custom_file_path: Option<String>,
-  max_file_bytes: u64,
-  max_files: u32,
-) -> Result<DiagLogWriteResult, String> {
+/// Appends to the live log. When it would pass `max_bytes`, the oldest entries are dropped and the
+/// newest are kept in the same file.
+fn append_live_log(path: &Path, chunk: &[u8], max_bytes: u64) -> std::io::Result<u64> {
   use std::io::Write;
-  // Appends now run off the window thread: keep them in order and rotation single-file.
-  static LOG_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-  let _guard = LOG_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-  let max_bytes = max_file_bytes.max(102_400);
-  let keep_files = (max_files.max(1)).min(200) as usize;
-  let chunk_bytes = chunk.as_bytes();
+  let len = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+  if len > 0 && len.saturating_add(chunk.len() as u64) > max_bytes {
+    if is_stitch_log(path)? {
+      // Cut to 75% so a full log is not rewritten on every append.
+      let keep = (max_bytes / 4 * 3).saturating_sub(chunk.len() as u64);
+      trim_live_log(path, len, keep)?;
+    } else {
+      // Not one of our logs: never delete someone's own text, move it aside instead.
+      let stamp = std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+      fs::rename(path, path.with_extension(format!("{stamp}.bak.txt")))?;
+    }
+  }
+  let mut file = fs::OpenOptions::new().create(true).append(true).open(path)?;
+  file.write_all(chunk)?;
+  file.flush()?;
+  Ok(file.metadata()?.len())
+}
 
-  let dir = resolve_diag_temp_dir(temp_dir.as_deref())?;
-  let mut files = list_sorted_diag_files(&dir);
+fn is_stitch_log(path: &Path) -> std::io::Result<bool> {
+  let mut head = Vec::new();
+  fs::File::open(path)?.take(4096).read_to_end(&mut head)?;
+  Ok(String::from_utf8_lossy(&head).contains("STITCH DVR"))
+}
 
+fn trim_live_log(path: &Path, len: u64, keep: u64) -> std::io::Result<()> {
+  let mut tail = Vec::new();
+  let mut file = fs::File::open(path)?;
+  file.seek(SeekFrom::Start(len.saturating_sub(keep)))?;
+  file.read_to_end(&mut tail)?;
+  drop(file);
+  // Start on a whole line.
+  let start = tail.iter().position(|b| *b == b'\n').map(|i| i + 1).unwrap_or(tail.len());
+  let mut out = b"==== STITCH DVR LIVE DIAGNOSTICS (older entries removed to stay within the size limit) ====\n".to_vec();
+  out.extend_from_slice(&tail[start..]);
+
+  // Write a copy and swap it in, so a crash midway cannot lose the log.
+  let mut tmp_name = path.as_os_str().to_os_string();
+  tmp_name.push(".tmp");
+  let tmp = PathBuf::from(tmp_name);
+  fs::write(&tmp, &out)?;
+  if fs::rename(&tmp, path).is_err() {
+    // Another program has the log open: rewrite it in place.
+    let res = fs::write(path, &out);
+    let _ = fs::remove_file(&tmp);
+    res?;
+  }
+  Ok(())
+}
+
+fn append_temp_logs(dir: &Path, chunk: &[u8], max_bytes: u64, keep_files: usize) -> Result<(), String> {
+  use std::io::Write;
+  let mut files = list_sorted_diag_files(dir);
   let active_path = match files.last() {
-    Some((p, len, _)) if (*len + chunk_bytes.len() as u64) <= max_bytes => p.clone(),
-    _ => make_diag_filename(&dir),
+    Some((p, len, _)) if (*len + chunk.len() as u64) <= max_bytes => p.clone(),
+    _ => {
+      let created = make_diag_filename(dir);
+      files.push((created.clone(), 0, 0));
+      created
+    }
   };
-
   let mut active_file = fs::OpenOptions::new()
     .create(true)
     .append(true)
     .open(&active_path)
     .map_err(|e| format!("Failed to open temp diag log '{}': {e}", active_path.display()))?;
   active_file
-    .write_all(chunk_bytes)
+    .write_all(chunk)
     .and_then(|_| active_file.flush())
     .map_err(|e| format!("Failed to write temp diag log '{}': {e}", active_path.display()))?;
 
-  // Re-list and prune oldest files beyond max_files
-  files = list_sorted_diag_files(&dir);
+  // Active file is last in the list, so the oldest go first.
   while files.len() > keep_files {
-    let oldest = files.remove(0);
-    if oldest.0 != active_path {
-      let _ = fs::remove_file(&oldest.0);
+    let _ = fs::remove_file(files.remove(0).0);
+  }
+  Ok(())
+}
+
+#[tauri::command(async)]
+fn diag_append_rolling_log(
+  chunk: String,
+  temp_enabled: bool,
+  temp_dir: Option<String>,
+  max_file_bytes: u64,
+  max_files: u32,
+  live_enabled: bool,
+  live_file_path: Option<String>,
+  live_max_bytes: u64,
+) -> Result<DiagLogWriteResult, String> {
+  // Appends run off the window thread: keep them in order and rotation single-file.
+  static LOG_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+  let _guard = LOG_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+  let chunk_bytes = chunk.as_bytes();
+
+  // The two logs are independent: a failure in one must not stop the other.
+  let mut live_file_bytes: Option<u64> = None;
+  let mut live_file_error: Option<String> = None;
+  let mut live_file: Option<String> = None;
+  if live_enabled {
+    let target = match live_file_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+      Some(raw) => Ok(PathBuf::from(normalize_win_cli_str(raw))),
+      None => resolve_diag_temp_dir(None).map(|d| d.join(DEFAULT_LIVE_LOG_NAME)),
+    };
+    match target {
+      Ok(path) => {
+        if let Some(parent) = path.parent() {
+          let _ = fs::create_dir_all(parent);
+        }
+        live_file = Some(normalize_win_path_str(&path));
+        match append_live_log(&path, chunk_bytes, live_max_bytes.max(102_400)) {
+          Ok(len) => live_file_bytes = Some(len),
+          Err(e) => live_file_error = Some(format!("Live log write failed: {e}")),
+        }
+      }
+      Err(e) => live_file_error = Some(e),
     }
   }
 
-  // Re-read final state
-  files = list_sorted_diag_files(&dir);
-  let total_temp_bytes: u64 = files.iter().map(|(_, len, _)| *len).sum();
-  let active_temp_file_bytes = fs::metadata(&active_path).map(|m| m.len()).unwrap_or(0);
-  let names = files
-    .iter()
-    .filter_map(|(p, _, _)| p.file_name().and_then(|n| n.to_str()).map(|s| s.to_string()))
-    .collect();
-
-  // Optional custom live log TXT file (also rotated to .bak when exceeding total budget)
-  let mut custom_file_bytes: Option<u64> = None;
-  let mut custom_file_error: Option<String> = None;
-  if let Some(raw_custom) = custom_file_path.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-    let custom_pb = std::path::PathBuf::from(normalize_win_cli_str(raw_custom));
-    if let Some(parent) = custom_pb.parent() {
-      let _ = fs::create_dir_all(parent);
-    }
-    let total_budget = max_bytes.saturating_mul(keep_files as u64);
-    if let Ok(meta) = fs::metadata(&custom_pb) {
-      if meta.len().saturating_add(chunk_bytes.len() as u64) > total_budget {
-        let bak_path = custom_pb.with_extension("bak.txt");
-        let _ = fs::remove_file(&bak_path);
-        let _ = fs::rename(&custom_pb, &bak_path);
-      }
-    }
-    match fs::OpenOptions::new().create(true).append(true).open(&custom_pb) {
-      Ok(mut f) => {
-        if let Err(e) = f.write_all(chunk_bytes).and_then(|_| f.flush()) {
-          custom_file_error = Some(format!("Write failed: {e}"));
-        } else {
-          custom_file_bytes = fs::metadata(&custom_pb).ok().map(|m| m.len());
-        }
-      }
-      Err(e) => {
-        custom_file_error = Some(format!("Open failed: {e}"));
-      }
+  let mut temp_error: Option<String> = None;
+  let mut temp_status: Option<DiagTempStatus> = None;
+  if temp_enabled {
+    let result = resolve_diag_temp_dir(temp_dir.as_deref()).and_then(|dir| {
+      let keep = max_files.clamp(1, 200) as usize;
+      append_temp_logs(&dir, chunk_bytes, max_file_bytes.max(102_400), keep)?;
+      Ok(read_diag_temp_status(&dir))
+    });
+    match result {
+      Ok(st) => temp_status = Some(st),
+      Err(e) => temp_error = Some(e),
     }
   }
 
   Ok(DiagLogWriteResult {
-    temp_dir: normalize_win_path_str(&dir),
-    active_temp_file: normalize_win_path_str(&active_path),
-    temp_file_count: files.len() as u32,
-    active_temp_file_bytes,
-    total_temp_bytes,
-    custom_file_bytes,
-    custom_file_error,
-    files: names,
+    temp_status,
+    temp_error,
+    live_file,
+    live_file_bytes,
+    live_file_error,
   })
+}
+
+#[cfg(test)]
+mod diag_log_tests {
+  use super::*;
+
+  fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("stitch-diag-test-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+  }
+
+  #[test]
+  fn live_log_stays_within_limit_and_keeps_newest() {
+    let path = scratch("live").join("live.txt");
+    let max = 100_000u64;
+    append_live_log(&path, b"STITCH DVR session\n", max).unwrap();
+    for i in 0..5000 {
+      let len = append_live_log(&path, format!("line {i:05} {}\n", "x".repeat(60)).as_bytes(), max).unwrap();
+      assert!(len <= max, "log grew to {len}");
+    }
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.starts_with("==== STITCH DVR LIVE"));
+    assert!(text.trim_end().lines().last().unwrap().starts_with("line 04999"));
+    assert!(!text.contains("line 00000"));
+    // Whole, consecutive lines after the marker.
+    let nums: Vec<u32> = text.lines().skip(1).map(|l| l[5..10].parse().unwrap()).collect();
+    assert!(nums.windows(2).all(|w| w[1] == w[0] + 1));
+    assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+  }
+
+  #[test]
+  fn live_log_shrinks_when_limit_is_lowered() {
+    let path = scratch("shrink").join("live.txt");
+    fs::write(&path, format!("STITCH DVR\n{}", "old line\n".repeat(100_000))).unwrap();
+    let len = append_live_log(&path, b"newest\n", 102_400).unwrap();
+    assert!(len <= 102_400);
+    assert!(fs::read_to_string(&path).unwrap().ends_with("newest\n"));
+  }
+
+  #[test]
+  fn live_log_never_deletes_a_foreign_file() {
+    let dir = scratch("foreign");
+    let path = dir.join("notes.txt");
+    fs::write(&path, "my notes\n".repeat(20_000)).unwrap();
+    append_live_log(&path, b"log\n", 102_400).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "log\n");
+    let kept = fs::read_dir(&dir).unwrap().flatten().find(|e| e.path() != path).unwrap();
+    assert_eq!(fs::read_to_string(kept.path()).unwrap(), "my notes\n".repeat(20_000));
+  }
+
+  #[test]
+  fn temp_logs_rotate() {
+    let dir = scratch("temp");
+    for _ in 0..40 {
+      append_temp_logs(&dir, &[b'a'; 40_000], 102_400, 3).unwrap();
+    }
+    let files = list_sorted_diag_files(&dir);
+    assert_eq!(files.len(), 3);
+    assert!(files.iter().all(|f| f.1 <= 102_400));
+  }
 }
 
 // ============================================================================
@@ -8787,7 +8915,7 @@ fn is_isolated_webview_session() -> bool {
   win_instance_isolation::is_isolated()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_persisted_user_state_info() -> Result<PersistedUserStateInfo, String> {
   let root = persisted_user_state_dir().ok_or_else(|| "Could not resolve app data directory.".to_string())?;
   let state_path = root.join("user_state.json");
@@ -8805,7 +8933,11 @@ fn get_persisted_user_state_info() -> Result<PersistedUserStateInfo, String> {
 }
 
 #[tauri::command]
-fn load_persisted_user_state() -> Result<Option<String>, String> {
+async fn load_persisted_user_state(app: tauri::AppHandle) -> Result<Option<String>, String> {
+  window_watchdog::run_off_window_thread(app, "load_persisted_user_state", read_persisted_user_state).await?
+}
+
+fn read_persisted_user_state() -> Result<Option<String>, String> {
   let Some(root) = persisted_user_state_dir() else {
     return Ok(None);
   };
@@ -8826,8 +8958,19 @@ fn load_persisted_user_state() -> Result<Option<String>, String> {
   Ok(None)
 }
 
+// Runs every 15 s during playback. On the window thread a slow disk here stalled every video load.
 #[tauri::command]
-fn save_persisted_user_state(json: String) -> Result<(), String> {
+async fn save_persisted_user_state(app: tauri::AppHandle, json: String) -> Result<(), String> {
+  window_watchdog::run_off_window_thread(app, "save_persisted_user_state", move || {
+    write_persisted_user_state(&json)
+  })
+  .await?
+}
+
+fn write_persisted_user_state(json: &str) -> Result<(), String> {
+  // Saves share one temp file name, so only one may run at a time.
+  static SAVE_LOCK: Mutex<()> = Mutex::new(());
+  let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
   let trimmed = json.trim();
   if trimmed.is_empty() {
     return Err("Refusing to write empty user state.".to_string());
@@ -8991,6 +9134,7 @@ pub fn run() {
     ])
     .setup(|app| {
       multiscreen::create_main_window(app)?;
+      window_watchdog::start(app.handle().clone());
       if cfg!(debug_assertions) {
         app.handle().plugin(
           tauri_plugin_log::Builder::default()

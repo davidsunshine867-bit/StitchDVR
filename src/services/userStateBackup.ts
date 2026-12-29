@@ -69,6 +69,7 @@ let isIsolatedSessionFlag = false;
 let lastSavedJson = "";
 let lastKnownBackupHasRealAlbums = false;
 let lastKnownBackupAlbumsRaw: string | null = null;
+let saveInFlight = false;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
 function collectLocalUserStateEntries(): Record<string, string> {
@@ -175,6 +176,8 @@ export async function flushUserStateBackupSave(options?: {
 }): Promise<void> {
   if (!isTauriDesktop()) return;
   if (!hydrated && !options?.force) return;
+  // Don't queue saves behind a slow disk. The 15 s timer picks up whatever changed meanwhile.
+  if (saveInFlight && !options?.force) return;
 
   if (saveTimer !== null) {
     clearTimeout(saveTimer);
@@ -208,6 +211,7 @@ export async function flushUserStateBackupSave(options?: {
     entries,
   };
 
+  saveInFlight = true;
   try {
     const invoke = await getTauriInvoke();
     await invoke("save_persisted_user_state", { json: JSON.stringify(payload) });
@@ -221,6 +225,8 @@ export async function flushUserStateBackupSave(options?: {
     }
   } catch (err) {
     console.warn("[UserStateBackup] Failed to persist native backup:", err);
+  } finally {
+    saveInFlight = false;
   }
 }
 
