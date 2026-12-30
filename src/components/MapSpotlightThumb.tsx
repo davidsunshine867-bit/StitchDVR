@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from "react";
-import { Film, Image as ImageIcon, Play } from "lucide-react";
+import { Film, Image as ImageIcon } from "lucide-react";
 import type { VideoFile } from "../types";
 import { getCachedMapThumbUrl, getCachedSharpMapThumb, requestSharpMapThumb } from "./mapThumbnailHelper";
+import { VideoTriangle } from "./MapThumbMarks";
 
 /** Room between the picture and its pin. */
 const PIN_GAP = 18;
@@ -80,9 +81,8 @@ export const MapSpotlightThumb: React.FC<MapSpotlightThumbProps> = ({
             )}
           </span>
         )}
-        <span className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity">
-          <Play className="w-9 h-9 text-white" />
-        </span>
+        <span className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity" />
+        {!isPhotoItem && <VideoTriangle />}
       </button>
     </div>
   );

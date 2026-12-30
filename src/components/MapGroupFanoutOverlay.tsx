@@ -15,6 +15,7 @@ import {
   Waves,
   X,
 } from "lucide-react";
+import { FilmstripButton, filmstripButtonTitle, VideoTriangle } from "./MapThumbMarks";
 import { Album, VideoFile } from "../types";
 import { GpsCoordinates, ReverseGeocodeResult, formatGpsForGoogleMaps } from "../gpsUtils";
 import { getCachedMediaDetails, requestMediaFileDetails } from "../mediaDetailsCache";
@@ -1292,19 +1293,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
           {isAnimating && fanout.items.length > slots.length
             ? `${shownProgress} / ${fanout.totalCount.toLocaleString()} cycling`
             : `${cards.length} of ${fanout.totalCount.toLocaleString()} expanded`}
-          <button
-            type="button"
-            data-play-group
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              onPlayAll();
-            }}
-            className="pointer-events-auto flex items-center justify-center w-5 h-5 rounded-full bg-emerald-600 hover:bg-emerald-400 text-white cursor-pointer"
-            title={`Play all ${fanout.totalCount.toLocaleString()} items`}
-          >
-            <Play className="w-3 h-3 fill-current ml-px" />
-          </button>
+          <FilmstripButton title={filmstripButtonTitle(fanout.totalCount)} onPress={onPlayAll} />
         </div>
       </div>
 
@@ -1465,6 +1454,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
             title={`${item.video.name}${item.timestampMs > 0 ? " · " + new Date(item.timestampMs).toLocaleDateString() : ""}`}
           >
             <FanoutCardThumb item={item} batchTag={batchTag} cardCount={cards.length} />
+            {!item.isPhotoItem && <VideoTriangle />}
             <div
               className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/92 via-black/55 to-transparent flex items-center justify-between gap-2 font-mono text-zinc-100 ${
                 isHuge ? "px-3 py-1.5 text-[12px]" : isLarge ? "px-2 py-1 text-[10px]" : "px-1.5 py-0.5 text-[9px]"

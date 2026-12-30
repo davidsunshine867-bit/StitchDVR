@@ -15,14 +15,19 @@ import {
   OfflineMapTheme,
   VisibleMapThumbEntry,
   VisibleMapThumbSnapshot,
-  drawThumbPlayButton,
-  thumbPlayButton,
 } from "./OfflineVectorMapCanvas";
 import { getDecodedMapImage } from "./mapThumbnailHelper";
 import {
   getMapThumbScale,
   subscribeMapThumbScale,
 } from "./mapThumbScale";
+import {
+  drawThumbFilmstripButton,
+  drawVideoTriangle,
+  filmstripButtonTitle,
+  isOnThumbButton,
+  thumbFilmstripButton,
+} from "./MapThumbMarks";
 
 const GLOBE_RADIUS = 1.0;
 const MIN_CAM_DIST = 1.38;
@@ -31,7 +36,7 @@ const MAX_CAM_DIST = 4.5;
 const HI_RES_THUMB_SCALE = 1.5;
 const SPRITE_W = 192;
 const SPRITE_H = 128;
-const SPRITE_PLAY_BUTTON = thumbPlayButton({ x: 8, y: 8, w: SPRITE_W - 16, h: SPRITE_H - 26 });
+const SPRITE_BUTTON = thumbFilmstripButton({ x: 8, y: 8, w: SPRITE_W - 16, h: SPRITE_H - 26 });
 
 export interface GlobeHoverPayload {
   cluster: OfflineMapPinCluster;
@@ -54,8 +59,10 @@ interface WorldGlobe3DCanvasProps {
   clusters: OfflineMapPinCluster[];
   selectedClusterKey: string | null;
   onSelectCluster: (key: string | null) => void;
-  /** Adds a round play button to every thumbnail, which plays all of its items. */
+  /** Adds a filmstrip button to every thumbnail, which plays all of its items. */
   onPlayGroup?: (members: OfflineMapPinCluster[]) => void;
+  /** Whether a video is among the items, which puts a triangle on the thumbnail. */
+  hasClusterVideo?: (clusterKey: string) => boolean;
   cameraTarget?: OfflineMapCameraTarget | null;
   /** Orbit position to start from (restores the previous view) */
   initialOrbit?: GlobeOrbitSnapshot | null;
@@ -557,6 +564,7 @@ function drawRoundedThumbCardTexture(
   itemCount: number,
   isSelected: boolean,
   resolution: number,
+  hasVideo: boolean,
 ): THREE.CanvasTexture {
   const W = SPRITE_W;
   const H = SPRITE_H;
@@ -631,6 +639,8 @@ function drawRoundedThumbCardTexture(
   ctx.lineWidth = 2;
   ctx.stroke();
 
+  if (hasVideo) drawVideoTriangle(ctx, { x: pad, y: pad, w: cw, h: ch });
+
   // Count badge if > 1
   if (itemCount > 1) {
     const txt = itemCount > 999 ? "999+" : String(itemCount);
@@ -653,7 +663,7 @@ function drawRoundedThumbCardTexture(
     ctx.fillText(txt, bx + bw / 2, by + bh / 2 + 1);
   }
 
-  drawThumbPlayButton(ctx, SPRITE_PLAY_BUTTON);
+  drawThumbFilmstripButton(ctx, SPRITE_BUTTON, false);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -688,6 +698,7 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
   selectedClusterKey,
   onSelectCluster,
   onPlayGroup,
+  hasClusterVideo,
   cameraTarget,
   initialOrbit = null,
   onOrbitSave,
@@ -729,6 +740,8 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
   onMapMoveOrZoomOutRef.current = onMapMoveOrZoomOut;
   const getThumbRef = useRef(getClusterThumbUrl);
   getThumbRef.current = getClusterThumbUrl;
+  const hasClusterVideoRef = useRef(hasClusterVideo);
+  hasClusterVideoRef.current = hasClusterVideo;
   const slowAutoRotateRef = useRef(slowAutoRotate);
   slowAutoRotateRef.current = slowAutoRotate;
   const activePulseCoordsRef = useRef(activePulseCoords);
@@ -1259,7 +1272,14 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
         const img = url
           ? getDecodedMapImage(url, () => setThumbRebuildSeq((n) => n + 1))
           : null;
-        const tex = drawRoundedThumbCardTexture(img, c.hasReal, c.itemCount, isSelected, thumbResolution);
+        const tex = drawRoundedThumbCardTexture(
+          img,
+          c.hasReal,
+          c.itemCount,
+          isSelected,
+          thumbResolution,
+          Boolean(hasClusterVideoRef.current?.(c.key)),
+        );
         const mat = new THREE.SpriteMaterial({
           map: tex,
           transparent: true,
@@ -1563,14 +1583,33 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
     };
   }, [visibleThumbsGetterRef]);
 
+  // The cards are textures, so the raised button is drawn on a small canvas above the globe
+  const raisedButtonRef = useRef<HTMLCanvasElement>(null);
+  const showRaisedButton = (rect: MapScreenThumbRect | null) => {
+    const canvas = raisedButtonRef.current;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) return;
+    canvas.style.display = rect ? "block" : "none";
+    if (!rect) return;
+    const scale = rect.w / SPRITE_W;
+    const dpr = window.devicePixelRatio || 1;
+    const hw = SPRITE_BUTTON.hw * scale;
+    const hh = SPRITE_BUTTON.hh * scale;
+    const half = hw * 2 + 14;
+    canvas.width = canvas.height = Math.ceil(half * 2 * dpr);
+    canvas.style.width = canvas.style.height = `${half * 2}px`;
+    canvas.style.left = `${rect.x + SPRITE_BUTTON.x * scale - half}px`;
+    canvas.style.top = `${rect.y + SPRITE_BUTTON.y * scale - half}px`;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawThumbFilmstripButton(ctx, { x: half, y: half, hw, hh }, true);
+  };
+
   const isOnPlayButton = (hit: GlobeHoverPayload, clientX: number, clientY: number): boolean => {
     const box = containerRef.current?.getBoundingClientRect();
     if (!onPlayGroup || !hit.thumbRect || !box) return false;
     const u = ((clientX - box.left - hit.thumbRect.x) / hit.thumbRect.w) * SPRITE_W;
     const v = ((clientY - box.top - hit.thumbRect.y) / hit.thumbRect.h) * SPRITE_H;
-    return (
-      Math.hypot(u - SPRITE_PLAY_BUTTON.x, v - SPRITE_PLAY_BUTTON.y) <= SPRITE_PLAY_BUTTON.r + 5
-    );
+    return isOnThumbButton(SPRITE_BUTTON, u, v, 5);
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1605,6 +1644,7 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
       camSphRef.current.velLng = -dx * scale * 0.65;
       camSphRef.current.velLat = dy * scale * 0.65;
       onHoverClusterRef.current?.(null);
+      showRaisedButton(null);
       sceneRefs.current?.requestRender();
       return;
     }
@@ -1612,7 +1652,9 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
     const hit = raycastHit(e.clientX, e.clientY);
     const isPlayButton = hit !== null && isOnPlayButton(hit, e.clientX, e.clientY);
     e.currentTarget.style.cursor = isPlayButton ? "pointer" : "";
-    // The play button counts as outside the thumbnail, so resting on it never expands the group.
+    e.currentTarget.title = isPlayButton ? filmstripButtonTitle(hit.cluster.itemCount) : "";
+    showRaisedButton(isPlayButton ? hit.thumbRect! : null);
+    // The filmstrip button counts as outside the thumbnail, so resting on it never expands the group.
     onHoverClusterRef.current?.(isPlayButton ? null : hit);
   };
 
@@ -1638,6 +1680,7 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     e.preventDefault();
     camSphRef.current.isFlying = false;
+    showRaisedButton(null);
     const prevDist = camSphRef.current.dist;
     const factor = e.deltaY > 0 ? 1.12 : 0.89;
     const nextDist = Math.max(
@@ -1670,6 +1713,7 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
       onWheel={handleWheel}
     >
       <div ref={containerRef} className="w-full h-full" />
+      <canvas ref={raisedButtonRef} className="absolute pointer-events-none" style={{ display: "none" }} />
 
       {/* Selected pin floating popup */}
       {selectedClusterKey &&
