@@ -454,10 +454,10 @@ interface UndockPanelOptions {
   skipMainSwitch?: boolean;
 }
 
-/** Start screen row for the update check: "Skipped" right away while the user has update checks snoozed. */
+/** Start screen row for the update check: "Snoozed" right away while the user has update checks snoozed. */
 const getInitialUpdateStage = (): BootStageItem =>
   isTauriRuntime() && isSnoozed()
-    ? { id: "updates", label: "Check for updates", status: "skipped", detail: "Skipped" }
+    ? { id: "updates", label: "Check for updates", status: "skipped", detail: "Snoozed" }
     : { id: "updates", label: "Check for updates", status: "pending" };
 
 export default function App() {
@@ -8234,7 +8234,7 @@ export default function App() {
       updateStagePromise = (async () => {
         if (splashDismissed || splashSkippedManuallyRef.current) return;
 
-        // Snoozed checks already read "Skipped" from the first frame; keep it that way.
+        // Snoozed checks already read "Snoozed" from the first frame; keep it that way.
         if (!isSnoozed()) updateStage("updates", "loading", "Checking...");
         setBootProgressPct(90);
 
@@ -8277,7 +8277,7 @@ export default function App() {
         }
 
         if (result.status === "snoozed") {
-          updateStage("updates", "skipped", "Skipped");
+          updateStage("updates", "skipped", "Snoozed");
         } else if (result.status === "up-to-date") {
           updateStage("updates", "done", "Up to date");
         } else if (result.status === "unsupported") {
