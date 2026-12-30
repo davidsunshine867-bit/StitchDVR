@@ -15,6 +15,7 @@ use serde::Serialize;
 use tauri::Emitter;
 
 const TMP_PREFIX: &str = ".tmp_repair_";
+const COPY_PREFIX: &str = "repaired_";
 const CANCELLED: &str = "Cancelled";
 
 /// One copy is made at a time, so that several damaged clips in a row don't compete for the processor.
@@ -89,7 +90,7 @@ fn cache_name(source: &str, meta: &fs::Metadata, reencode: bool) -> String {
   meta.len().hash(&mut hasher);
   let modified = meta.modified().unwrap_or(UNIX_EPOCH);
   modified.duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0).hash(&mut hasher);
-  format!("repaired_{:016x}_{}.mp4", hasher.finish(), if reencode { "full" } else { "sound" })
+  format!("{COPY_PREFIX}{:016x}_{}.mp4", hasher.finish(), if reencode { "full" } else { "sound" })
 }
 
 fn run_recipe(
@@ -243,7 +244,7 @@ pub async fn repair_video(
         VideoRepairProgress { source_path: source_path.clone(), percent },
       );
     })?;
-    crate::steam_dash::enforce_cache_limit(&cache_dir, Some(&cached));
+    crate::steam_dash::enforce_cache_limit_on(&cache_dir, Some(&cached), COPY_PREFIX);
     Ok(VideoRepairResult {
       cached_path: crate::normalize_win_path_str(&cached),
       picture_reencoded,
