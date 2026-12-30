@@ -18,6 +18,7 @@ import {
   hasMapThumbFailed,
   isMapThumbQueueBusy,
   isMapThumbReady,
+  isMapThumbRequested,
   loadStoredMapThumbs,
   makeMapThumbAhead,
 } from "./mapThumbnailHelper";
@@ -53,7 +54,11 @@ let pumpTimer: number | null = null;
 let isLookingUp = false;
 
 const isMissing = (video: VideoFile): boolean =>
-  Boolean(video.file) && !inProgress.has(video.id) && !hasMapThumbFailed(video) && !isMapThumbReady(video);
+  Boolean(video.file) &&
+  !inProgress.has(video.id) &&
+  !isMapThumbRequested(video) &&
+  !hasMapThumbFailed(video) &&
+  !isMapThumbReady(video);
 
 /** On the disk it must be made in any case; in memory only as long as it doesn't push out others. */
 const isWorthMaking = (): boolean => canStoreThumbs() || thumbnailCache.size < MEMORY_SHARE;

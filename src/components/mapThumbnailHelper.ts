@@ -161,6 +161,9 @@ export function focusMapThumbnails(videos: VideoFile[], batchTag: string): void 
 /** True while thumbnails that are on screen still wait for their turn. */
 export const isMapThumbQueueBusy = (): boolean => highQueue.length > 0 || normalQueue.length > 0;
 
+/** True while a card or pin is already getting this thumbnail. */
+export const isMapThumbRequested = (video: VideoFile): boolean => pendingPromises.has(video.id);
+
 /** In memory or on disk, so that it can be shown at once. */
 export const isMapThumbReady = (video: VideoFile): boolean =>
   getCachedMapThumbUrl(video) !== null || isThumbStored(video, getMapThumbVariant());
@@ -452,15 +455,25 @@ async function generateThumb(video: VideoFile): Promise<string | null> {
   return url;
 }
 
+type AheadResult = "done" | "failed" | "retry";
+/** A card that comes on screen meanwhile waits for these instead of making the same picture again. */
+const aheadJobs = new Map<string, Promise<AheadResult>>();
+
 /**
  * Makes a thumbnail ahead of time, outside the queue of the ones on screen. Returns "retry" when it
  * had to make way for a video.
  */
-export async function makeMapThumbAhead(
+export function makeMapThumbAhead(
   video: VideoFile,
   engine: "cpu" | "gpu",
   keepInMemory: boolean,
-): Promise<"done" | "failed" | "retry"> {
+): Promise<AheadResult> {
+  const job = runAhead(video, engine, keepInMemory).finally(() => aheadJobs.delete(video.id));
+  aheadJobs.set(video.id, job);
+  return job;
+}
+
+async function runAhead(video: VideoFile, engine: "cpu" | "gpu", keepInMemory: boolean): Promise<AheadResult> {
   const variant = getMapThumbVariant();
   try {
     let url: string | null = null;
@@ -476,7 +489,7 @@ export async function makeMapThumbAhead(
       return "failed";
     }
     if (isStorable(url)) storeThumb(video, variant, url);
-    if (keepInMemory || !isStorable(url)) setThumbnailCacheEntry(video.id, url);
+    if (keepInMemory || lookups.has(video.id) || !isStorable(url)) setThumbnailCacheEntry(video.id, url);
     return "done";
   } catch (err) {
     if (err instanceof CaptureInterrupted) return "retry";
@@ -503,7 +516,7 @@ interface ThumbRequest {
   front?: boolean;
 }
 
-/** Requests that are being looked for on the disk; they can still become more urgent. */
+/** Requests that wait for the disk or for a picture in progress; they can still become more urgent. */
 const lookups = new Map<string, ThumbRequest>();
 
 export function requestMapThumbUrl(
@@ -543,9 +556,13 @@ export function requestMapThumbUrl(
   const request: ThumbRequest = { priority, batchTag: options?.batchTag, front: options?.front };
   let p: Promise<string | null>;
   const variant = getMapThumbVariant();
-  if (mayThumbBeStored(video, variant)) {
+  const ahead = aheadJobs.get(video.id);
+  if (ahead || mayThumbBeStored(video, variant)) {
     lookups.set(video.id, request);
-    p = readStoredThumb(video, variant).then((url) => {
+    const found = ahead
+      ? ahead.then(() => getCachedMapThumbUrl(video))
+      : readStoredThumb(video, variant);
+    p = found.then((url) => {
       lookups.delete(video.id);
       if (!url) return enqueueThumb(video, request);
       pendingPromises.delete(video.id);
