@@ -1,7 +1,10 @@
-import React, { useMemo, useState } from "react";
-import { Calendar, Clock, FileCheck2, HardDrive, Layers, Loader2, X } from "lucide-react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Calendar, Clock, FileCheck2, HardDrive, Layers, Loader2, Move, X } from "lucide-react";
 import { VideoFile } from "../types";
 import { isTauriDesktop } from "../platformFs";
+import { createSlot, moveSlot } from "../multiscreen/panelSlot";
+import { surfacePortalTarget } from "../multiscreen/surfaceContext";
 import {
   getKeepOriginalBackupSetting,
   writeDateMetadataBatch,
@@ -11,11 +14,67 @@ import {
   updateCachedMediaDetailsDateTaken,
 } from "../mediaDetailsCache";
 
-export interface BatchDateTakenModalProps {
-  isOpen: boolean;
+export interface DateTakenChange {
+  video: VideoFile;
+  timestampMs: number;
+}
+
+interface DateTakenWindowProps {
+  /** The files that were selected when the window was opened. A later selection changes nothing. */
   videos: VideoFile[];
+  /** The main window, or the undocked window to show this in. */
+  win: Window;
+  /** True while files are being written. */
+  isWritingRef: React.MutableRefObject<boolean>;
   onClose: () => void;
-  onApplyVideos: (updatedVideos: VideoFile[]) => void;
+  onApply: (changes: DateTakenChange[]) => void;
+}
+
+/** Keeps enough of the title bar on screen to grab it. */
+const MIN_VISIBLE_PX = 120;
+
+function useMovableWindow(win: Window) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
+  const moveTo = useCallback(
+    (x: number, y: number) => {
+      const width = ref.current?.offsetWidth ?? 0;
+      setPosition({
+        x: Math.max(MIN_VISIBLE_PX - width, Math.min(win.innerWidth - MIN_VISIBLE_PX, x)),
+        y: Math.max(0, Math.min(win.innerHeight - 50, y)),
+      });
+    },
+    [win],
+  );
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    moveTo((win.innerWidth - el.offsetWidth) / 2, (win.innerHeight - el.offsetHeight) / 2);
+    const onResize = () => moveTo(el.offsetLeft, el.offsetTop);
+    win.addEventListener("resize", onResize);
+    return () => win.removeEventListener("resize", onResize);
+  }, [win, moveTo]);
+
+  const grabRef = useRef<{ x: number; y: number } | null>(null);
+  const handleProps = {
+    onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
+      if (e.button !== 0 || (e.target as HTMLElement).closest("button") || !ref.current) return;
+      grabRef.current = {
+        x: e.clientX - ref.current.offsetLeft,
+        y: e.clientY - ref.current.offsetTop,
+      };
+      e.currentTarget.setPointerCapture(e.pointerId);
+    },
+    onPointerMove: (e: React.PointerEvent<HTMLElement>) => {
+      const grab = grabRef.current;
+      if (grab) moveTo(e.clientX - grab.x, e.clientY - grab.y);
+    },
+    onLostPointerCapture: () => {
+      grabRef.current = null;
+    },
+  };
+  return { ref, position, handleProps };
 }
 
 type DateChangeMode = "keep" | "year" | "full-date";
@@ -46,12 +105,23 @@ function clampDayInMonth(year: number, monthIdx: number, day: number): number {
   return Math.max(1, Math.min(lastDay, day));
 }
 
-export const BatchDateTakenModal: React.FC<BatchDateTakenModalProps> = ({
-  isOpen,
+/** Changes the date taken of a set of files. It floats over the app, which stays usable. */
+export const DateTakenWindow: React.FC<DateTakenWindowProps> = ({
   videos,
+  win,
+  isWritingRef,
   onClose,
-  onApplyVideos,
+  onApply,
 }) => {
+  const [slot] = useState(() => {
+    const el = createSlot();
+    el.style.display = "contents";
+    return el;
+  });
+  useLayoutEffect(() => moveSlot(slot, surfacePortalTarget(win)), [slot, win]);
+  useEffect(() => () => slot.remove(), [slot]);
+  const { ref: frameRef, position, handleProps } = useMovableWindow(win);
+
   const seedMs = useMemo(() => {
     if (!videos || videos.length === 0) return Date.now();
     const first = getEffectiveDateTakenMs(videos[0]);
@@ -168,20 +238,11 @@ export const BatchDateTakenModal: React.FC<BatchDateTakenModalProps> = ({
     stepMs,
   ]);
 
-  if (!isOpen) return null;
-
   const hasAnyChangeEnabled = dateMode !== "keep" || changeTimeEnabled;
 
   const applyLocally = () => {
-    const updated = computedItems.map(({ video, nextMs }) => {
-      updateCachedMediaDetailsDateTaken(video, nextMs);
-      return {
-        ...video,
-        startTime: nextMs,
-      };
-    });
-    onApplyVideos(updated);
-    return updated;
+    computedItems.forEach(({ video, nextMs }) => updateCachedMediaDetailsDateTaken(video, nextMs));
+    onApply(computedItems.map(({ video, nextMs }) => ({ video, timestampMs: nextMs })));
   };
 
   const handleApplyAppOnly = () => {
@@ -193,53 +254,42 @@ export const BatchDateTakenModal: React.FC<BatchDateTakenModalProps> = ({
   const handleApplyAndWriteDisk = async () => {
     if (!hasAnyChangeEnabled || computedItems.length === 0 || isSavingToDisk) return;
     setIsSavingToDisk(true);
+    isWritingRef.current = true;
     setStatusMessage(null);
     setWriteProgress({ done: 0, total: computedItems.length });
 
     applyLocally();
 
-    const CHUNK_SIZE = 50;
-    let totalWritten = 0;
-    let totalVerified = 0;
-    let totalFailed = 0;
-    let totalSkipped = 0;
-    let fatalMsg: string | null = null;
-
     try {
-      for (let i = 0; i < computedItems.length; i += CHUNK_SIZE) {
-        const chunk = computedItems.slice(i, i + CHUNK_SIZE).map((it) => ({
-          video: it.video,
-          timestampMs: it.nextMs,
-        }));
-        const res = await writeDateMetadataBatch(chunk, keepOriginalBackup);
-        if (!res.available) {
-          fatalMsg = res.message || "Metadata write-back requires StitchDVR Desktop.";
-          break;
-        }
-        totalWritten += res.written;
-        totalVerified += res.verifiedCount;
-        totalFailed += res.failed;
-        totalSkipped += res.skipped;
-        setWriteProgress({
-          done: Math.min(computedItems.length, i + chunk.length),
-          total: computedItems.length,
-        });
-      }
-
-      if (fatalMsg) {
-        setStatusMessage({ ok: false, text: fatalMsg });
-      } else {
+      const res = await writeDateMetadataBatch(
+        computedItems.map((it) => ({ video: it.video, timestampMs: it.nextMs })),
+        keepOriginalBackup,
+        (done) => setWriteProgress({ done, total: computedItems.length }),
+      );
+      if (!res.available) {
         setStatusMessage({
-          ok: totalFailed === 0,
-          text: `Applied in app & wrote metadata: ${totalWritten} written (${totalVerified} verified)${totalSkipped > 0 ? `, ${totalSkipped} skipped` : ""}${totalFailed > 0 ? `, ${totalFailed} failed` : ""}.`,
+          ok: false,
+          text: res.message || "Metadata write-back requires StitchDVR Desktop.",
+        });
+      } else {
+        const firstFailure = res.results.find((r) => r.status === "failed");
+        setStatusMessage({
+          ok: res.failed === 0,
+          text:
+            `Applied in app & wrote metadata: ${res.written} written (${res.verifiedCount} verified)` +
+            (res.skipped > 0 ? `, ${res.skipped} skipped` : "") +
+            (res.failed > 0 ? `, ${res.failed} failed` : "") +
+            "." +
+            (firstFailure ? ` First problem: ${firstFailure.message}` : ""),
         });
       }
     } catch (err: any) {
       setStatusMessage({
         ok: false,
-        text: err?.message || "Failed writing date metadata to disk.",
+        text: err?.message || String(err) || "Failed writing date metadata to disk.",
       });
     } finally {
+      isWritingRef.current = false;
       setIsSavingToDisk(false);
     }
   };
@@ -255,35 +305,46 @@ export const BatchDateTakenModal: React.FC<BatchDateTakenModalProps> = ({
     ];
   }, [computedItems]);
 
-  return (
-    <div
-      className="fixed inset-0 z-[160] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
-      onClick={onClose}
-    >
+  const fileCount = `${videos.length} ${videos.length === 1 ? "file" : "files"}`;
+
+  return createPortal(
       <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl max-h-[92vh] bg-zinc-900 border border-zinc-700 rounded-2xl shadow-2xl flex flex-col overflow-hidden text-zinc-100"
+        ref={frameRef}
+        role="dialog"
+        aria-label="Change Date Taken"
+        data-date-taken-window
+        className="fixed z-[100040] w-[672px] max-w-[calc(100vw-16px)] max-h-[92vh] bg-zinc-900 border border-zinc-600 rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.9)] flex flex-col overflow-hidden text-zinc-100"
+        style={{ left: position?.x ?? 0, top: position?.y ?? 0 }}
       >
-        {/* Header */}
-        <div className="px-5 py-3.5 border-b border-zinc-800 bg-zinc-950/70 flex items-center justify-between gap-3 shrink-0">
+        {/* Header, also the handle to move the window */}
+        <div
+          {...handleProps}
+          title="Drag to move this window"
+          className="px-5 py-3.5 border-b border-zinc-800 bg-zinc-950/70 flex items-center justify-between gap-3 shrink-0 cursor-move select-none touch-none"
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <Calendar className="w-5 h-5 text-blue-400 shrink-0" />
             <div className="min-w-0">
               <h3 className="text-sm font-bold text-white truncate">
-                Batch Change Date Taken
+                Change Date Taken
               </h3>
               <p className="text-[11px] font-mono text-zinc-400">
-                {videos.length} selected {videos.length === 1 ? "file" : "files"} — preserve time or step sequentially
+                Changes only the {fileCount} selected when this was opened
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <Move className="w-4 h-4 text-zinc-500" />
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isSavingToDisk}
+              title="Close without saving"
+              className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Body */}
@@ -552,7 +613,10 @@ export const BatchDateTakenModal: React.FC<BatchDateTakenModalProps> = ({
               )}
             </div>
           </div>
+        </div>
 
+        {(writeProgress && isSavingToDisk) || statusMessage ? (
+        <div className="px-5 py-3 border-t border-zinc-800 shrink-0">
           {/* Progress & Feedback */}
           {writeProgress && isSavingToDisk && (
             <div className="rounded-lg bg-zinc-950 border border-zinc-800 p-3 space-y-1.5">
@@ -588,6 +652,7 @@ export const BatchDateTakenModal: React.FC<BatchDateTakenModalProps> = ({
             </div>
           )}
         </div>
+        ) : null}
 
         {/* Footer */}
         <div className="px-5 py-3.5 border-t border-zinc-800 bg-zinc-950 flex items-center justify-between gap-3 flex-wrap shrink-0">
@@ -639,9 +704,7 @@ export const BatchDateTakenModal: React.FC<BatchDateTakenModalProps> = ({
             )}
           </div>
         </div>
-      </div>
-    </div>
+      </div>,
+    slot,
   );
 };
-
-export default BatchDateTakenModal;

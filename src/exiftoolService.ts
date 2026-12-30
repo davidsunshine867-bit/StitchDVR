@@ -312,6 +312,7 @@ function formatExifLocalParts(timestampMs: number): {
 export async function writeDateMetadataBatch(
   targets: WriteDateMetadataTarget[],
   keepOriginalBackup: boolean = getKeepOriginalBackupSetting(),
+  onProgress?: (filesDone: number) => void,
 ): Promise<WriteDateMetadataResponse> {
   if (!isTauriDesktop()) {
     return {
@@ -374,8 +375,11 @@ export async function writeDateMetadataBatch(
 
   beginBackgroundQueueYield();
   try {
-    const { invoke } = await import("@tauri-apps/api/core");
+    const { invoke, Channel } = await import("@tauri-apps/api/core");
+    const progress = new Channel<number>();
+    progress.onmessage = (done) => onProgress?.(done);
     const response = await invoke<WriteDateMetadataResponse>("write_date_metadata", {
+      onProgress: progress,
       request: {
         items: validItems.map((it) => ({
           path: it.path,
@@ -392,7 +396,7 @@ export async function writeDateMetadataBatch(
       const match = validItems[i];
       if (!match) continue;
       if (r.status === "failed") {
-        reportDiagnostic("WARN", "ENGINE", `ExifTool date write failed for ${match.target.video.name}: ${r.message}`, {
+        reportDiagnostic("WARN", "ENGINE", `Date write failed for ${match.target.video.name}: ${r.message}`, {
           path: r.path,
           container: r.containerKind,
         });

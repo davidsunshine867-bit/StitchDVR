@@ -8609,6 +8609,7 @@ function UnifiedPlayerCore({
       <SavedPositionMarker
         seconds={leftOffAt}
         duration={activeVideo.duration || 0}
+        onEnter={() => scheduleHoverState(null)}
         onResume={() => {
           const el = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
           if (el && el.readyState >= 1) el.currentTime = leftOffAt;

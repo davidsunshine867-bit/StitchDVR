@@ -10732,7 +10732,7 @@ export default function SettingsManager({
                 {updaterPrefs.alwaysCheck ? (
                   <p className="text-[11px] text-emerald-400">
                     <span className="font-semibold">Always Check</span> enabled, checks for updates on launch and every{" "}
-                    <span className="font-mono font-semibold">{updaterPrefs.autoInstall ? "30 minutes" : "4 hours"}</span> while running 24/7.
+                    <span className="font-mono font-semibold">4 hours</span> while running 24/7.
                     {updaterPrefs.autoInstall && " Updates install and restart StitchDVR by themselves when nothing is playing or exporting."}
                   </p>
                 ) : (

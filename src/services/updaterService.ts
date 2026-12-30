@@ -14,7 +14,6 @@ export const OPEN_UPDATE_MODAL_EVENT = "stitchdvr-open-update-modal";
 
 export const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 export const ALWAYS_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
-export const AUTO_INSTALL_CHECK_INTERVAL_MS = 30 * 60 * 1000;
 
 export interface UpdaterPrefs {
   alwaysCheck: boolean;
@@ -146,10 +145,6 @@ export function setAutoInstall(enabled: boolean): UpdaterPrefs {
     snoozedUntil: enabled ? null : current.snoozedUntil,
     autoInstall: Boolean(enabled),
   });
-}
-
-export function getBackgroundCheckIntervalMs(prefs: UpdaterPrefs = getUpdaterPrefs()): number {
-  return prefs.autoInstall ? AUTO_INSTALL_CHECK_INTERVAL_MS : ALWAYS_CHECK_INTERVAL_MS;
 }
 
 export function setSnoozeWeeks(

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { surfacePortalTarget, useSurfaceWindow } from "../multiscreen/surfaceContext";
 import { createPortal } from 'react-dom';
-import { Flag, X, Tag, Plus, Check, Clock, Play, Pause, Film, Image as ImageIcon, Layers } from 'lucide-react';
+import { Flag, X, Tag, Plus, Check, Clock, Play, Pause, Film, Image as ImageIcon, Layers, FolderOpen } from 'lucide-react';
 import { VideoFile, Album } from '../types';
 import {
   SavedFlag,
@@ -86,13 +86,6 @@ export default function NewFlagModal({
 
   const liveVideosCount = useMemo(() => liveSpannedMedia.filter(m => !m.isPhoto).length, [liveSpannedMedia]);
   const livePhotosCount = useMemo(() => liveSpannedMedia.filter(m => m.isPhoto).length, [liveSpannedMedia]);
-
-  // Auto-pause playback when user focuses text box to prevent accidental time drift while typing description
-  const handleInputFocus = () => {
-    if (isPlaying && onTogglePlay) {
-      onTogglePlay();
-    }
-  };
 
   // Categories helper
   const handleAddCustomCategory = () => {
@@ -187,91 +180,86 @@ export default function NewFlagModal({
   const content = (
     <div className="fixed inset-0 z-[100050] pointer-events-none select-none">
       <div
-        className="fixed bottom-20 left-4 z-[100050] pointer-events-auto w-[calc(100vw-32px)] sm:w-[420px] max-h-[85vh] overflow-y-auto rounded-2xl bg-zinc-900/95 border border-zinc-700/90 shadow-[0_20px_60px_rgba(0,0,0,0.9)] p-4 text-white flex flex-col gap-3 font-sans animate-in fade-in slide-in-from-bottom-3 duration-150 ring-1 ring-emerald-500/30 backdrop-blur-md"
+        className="fixed bottom-20 left-4 z-[100050] pointer-events-auto w-[calc(100vw-32px)] sm:w-[550px] max-h-[min(85vh,calc(100vh-88px))] overflow-hidden rounded-2xl bg-zinc-900/95 border border-zinc-700/90 shadow-[0_20px_60px_rgba(0,0,0,0.9)] text-white flex flex-col font-sans animate-in fade-in slide-in-from-bottom-3 duration-150 ring-1 ring-emerald-500/30 backdrop-blur-md"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === 'Escape') onClose();
         }}
       >
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-4 pb-3 flex flex-col gap-3">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-zinc-800 pb-2.5">
-          <div className="flex items-center gap-2">
-            <div className="p-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.3)]">
-              <Flag className="w-4 h-4 fill-current" />
-            </div>
-            <div>
-              <h2 className="text-sm font-bold text-white tracking-wide flex items-center gap-1.5">
-                <span>+ Flag Marker</span>
-                {activeAlbum && (
-                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700 truncate max-w-[130px]">
-                    {activeAlbum.name}
-                  </span>
-                )}
-              </h2>
-              <p className="text-[10px] text-zinc-400">
-                Mark 3s point flag or play/scrub to set exact range
-              </p>
-            </div>
+        <div className="flex items-center gap-2.5 border-b border-zinc-800 pb-2.5">
+          <div className="p-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.3)] shrink-0">
+            <Flag className="w-4 h-4 fill-current" />
           </div>
-          <div className="flex items-center gap-1.5">
-            {onTogglePlay && (
-              <button
-                type="button"
-                onClick={onTogglePlay}
-                className={`p-1.5 rounded-lg border text-xs font-bold transition-all cursor-pointer flex items-center gap-1 ${
-                  isPlaying
-                    ? 'bg-amber-500/20 border-amber-500/50 text-amber-300 hover:bg-amber-500/30'
-                    : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border-zinc-700'
-                }`}
-                title={isPlaying ? 'Pause Playback to Type (Space)' : 'Resume Playback'}
-              >
-                {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 fill-current" />}
-                <span className="text-[10px]">{isPlaying ? 'Playing' : 'Paused'}</span>
-              </button>
-            )}
-            <button
-              onClick={onClose}
-              className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 transition-colors cursor-pointer"
-              title="Cancel & Close (Esc)"
-            >
-              <X className="w-4 h-4" />
-            </button>
+          <div className="min-w-0">
+            <h2 className="text-sm font-bold text-white tracking-wide">New Flag</h2>
+            <p className="text-[10px] text-zinc-400">
+              Save this point, or play or scrub to where the range should end
+            </p>
           </div>
         </div>
 
-        {/* Current Active Media & Live Scrub Context */}
-        <div className="flex flex-col gap-1.5 bg-zinc-950/80 border border-zinc-800 rounded-xl p-2.5 text-xs">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 truncate flex-1 min-w-0">
-              {activeVideo && isPhoto(activeVideo.file) ? (
-                <ImageIcon className="w-3.5 h-3.5 text-pink-400 shrink-0" />
-              ) : (
-                <Film className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-              )}
-              <span className="text-zinc-200 font-medium truncate text-[11px]" title={activeVideo?.name}>
-                {activeVideo?.name || 'Active Playback'}
-              </span>
+        {/* Album the flag belongs to, always with its full name */}
+        <div
+          data-flag-album
+          className="flex items-start gap-2 bg-emerald-950/40 border border-emerald-700/50 rounded-xl px-2.5 py-2"
+        >
+          <FolderOpen className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+          <div className="min-w-0 flex-1">
+            <div className="text-[10px] text-emerald-300/90">
+              {activeAlbum ? "This flag opens in album:" : "This flag is not in an album"}
             </div>
-            <div className="flex items-center gap-1 shrink-0 text-zinc-400 font-mono text-[10px]">
-              <Clock className="w-3 h-3 text-zinc-500" />
-              <span>Start: {new Date(flagStartMs).toLocaleTimeString()}</span>
-            </div>
+            {activeAlbum && (
+              <div className="text-sm font-bold text-white leading-snug [overflow-wrap:anywhere]">
+                {activeAlbum.name}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Range: what is playing, and the play control that sets the end of the range */}
+        <div className="flex flex-col gap-2 bg-zinc-950/80 border border-zinc-800 rounded-xl p-2.5 text-xs">
+          <div className="flex items-start gap-1.5 min-w-0">
+            {activeVideo && isPhoto(activeVideo.file) ? (
+              <ImageIcon className="w-3.5 h-3.5 text-pink-400 shrink-0 mt-0.5" />
+            ) : (
+              <Film className="w-3.5 h-3.5 text-blue-400 shrink-0 mt-0.5" />
+            )}
+            <span className="text-zinc-200 font-medium text-[11px] min-w-0 [overflow-wrap:anywhere]">
+              {activeVideo?.name || 'Active Playback'}
+            </span>
           </div>
 
-          {/* Range Duration & Spanned Media Info */}
-          <div className="flex items-center justify-between pt-1 border-t border-zinc-850/80 text-[10px] font-mono">
-            <span className="text-zinc-400 flex items-center gap-1">
-              <Layers className="w-3 h-3 text-blue-400" />
+          <div className="flex items-center flex-wrap gap-x-3 gap-y-2 pt-2 border-t border-zinc-800">
+            {onTogglePlay && (
+              <button
+                type="button"
+                data-flag-play
+                onClick={onTogglePlay}
+                className={`px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 ${
+                  isPlaying
+                    ? 'bg-amber-500/20 border-amber-500/60 text-amber-200 hover:bg-amber-500/30'
+                    : 'bg-zinc-800 hover:bg-zinc-700 text-white border-zinc-600'
+                }`}
+                title={isPlaying ? 'Pause the video' : 'Play the video'}
+              >
+                {isPlaying ? <Pause className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
+                <span>{isPlaying ? 'Pause' : 'Play'}</span>
+              </button>
+            )}
+            <div className="flex items-center gap-1.5 text-zinc-300 font-mono text-[11px] tabular-nums">
+              <Clock className="w-3 h-3 text-zinc-500" />
               <span>
-                {liveSpannedMedia.length} item{liveSpannedMedia.length === 1 ? '' : 's'} (
-                {liveVideosCount} vid{liveVideosCount === 1 ? '' : 's'}, {livePhotosCount} pic{livePhotosCount === 1 ? '' : 's'})
+                {new Date(rangeStart).toLocaleTimeString()}
+                {liveRangeDurationSec > 0.1 && ` to ${new Date(rangeEnd).toLocaleTimeString()}`}
               </span>
-            </span>
-            <div className="flex items-center gap-1">
-              <span className="text-zinc-500">Range:</span>
+            </div>
+            <div className="flex items-center gap-1.5 ml-auto text-[11px] font-mono">
+              <span className="text-zinc-400">Range:</span>
               <span
-                className={`font-bold px-1.5 py-0.5 rounded border ${
+                className={`font-bold px-1.5 py-0.5 rounded border tabular-nums ${
                   liveRangeDurationSec > 0.1
                     ? 'text-blue-300 bg-blue-950/80 border-blue-700/80 shadow-[0_0_8px_rgba(59,130,246,0.3)]'
                     : 'text-zinc-400 bg-zinc-900 border-zinc-800'
@@ -281,19 +269,26 @@ export default function NewFlagModal({
               </span>
             </div>
           </div>
+
+          <div className="text-[10px] font-mono text-zinc-400 flex items-center gap-1">
+            <Layers className="w-3 h-3 text-blue-400 shrink-0" />
+            <span>
+              {liveSpannedMedia.length} item{liveSpannedMedia.length === 1 ? '' : 's'} (
+              {liveVideosCount} vid{liveVideosCount === 1 ? '' : 's'}, {livePhotosCount} pic{livePhotosCount === 1 ? '' : 's'})
+            </span>
+          </div>
         </div>
 
         {/* Title / Name Input */}
         <div className="flex flex-col gap-1">
           <label className="text-[11px] font-semibold text-zinc-300 flex items-center justify-between">
             <span>Flag Name:</span>
-            <span className="text-[9px] text-zinc-500 font-normal">Press Enter to save default flag</span>
+            <span className="text-[9px] text-zinc-500 font-normal">Enter saves a 3s point</span>
           </label>
           <input
             ref={inputRef}
             type="text"
             value={title}
-            onFocus={handleInputFocus}
             onChange={(e) => setTitle(e.target.value)}
             onKeyDown={(e) => {
               e.stopPropagation();
@@ -340,7 +335,6 @@ export default function NewFlagModal({
               <input
                 type="text"
                 value={customCatName}
-                onFocus={handleInputFocus}
                 onChange={(e) => setCustomCatName(e.target.value)}
                 onKeyDown={(e) => {
                   e.stopPropagation();
@@ -364,7 +358,7 @@ export default function NewFlagModal({
           )}
 
           {/* Category Chips */}
-          <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto pr-1">
+          <div className="flex flex-wrap gap-1 max-h-28 overflow-y-auto pr-1">
             {categories.map((cat) => {
               const isSelected = selectedCategory === cat;
               return (
@@ -393,7 +387,6 @@ export default function NewFlagModal({
           </label>
           <textarea
             value={notes}
-            onFocus={handleInputFocus}
             onChange={(e) => setNotes(e.target.value)}
             onKeyDown={(e) => e.stopPropagation()}
             placeholder="Add relevant notes..."
@@ -402,33 +395,39 @@ export default function NewFlagModal({
           />
         </div>
 
-        {/* Action Buttons: Save Flag (Default 3s) vs Save Range */}
-        <div className="flex flex-col sm:flex-row items-center gap-2 pt-2 border-t border-zinc-800">
-          {/* Primary Default Action: Save Flag (3s Point) */}
+        </div>
+
+        {/* Action Buttons, always in view */}
+        <div className="shrink-0 flex flex-wrap items-stretch gap-2 px-4 pt-3 pb-4 border-t border-zinc-800">
           <button
             type="button"
             onClick={() => handleSave(true)}
-            className="w-full sm:flex-1 py-2 px-3 rounded-xl font-bold text-xs bg-gradient-to-t from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-black shadow-[0_0_14px_rgba(16,185,129,0.3)] transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] cursor-pointer"
+            className="flex-1 whitespace-nowrap py-2 px-2 rounded-xl font-bold text-xs bg-gradient-to-t from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-black shadow-[0_0_14px_rgba(16,185,129,0.3)] transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] cursor-pointer"
             title="Save as 3-second point flag (Default, Press Enter)"
           >
-            <Flag className="w-3 h-3 fill-current" />
-            <span>Save Flag (3s Point)</span>
+            <Flag className="w-3 h-3 fill-current shrink-0" />
+            <span>Save Point (3s)</span>
           </button>
-
-          {/* Secondary Action: Save Range with Live Timeline/Scrub Duration Counter */}
           <button
             type="button"
             onClick={() => handleSave(false)}
-            className="w-full sm:flex-1 py-2 px-3 rounded-xl font-bold text-xs bg-gradient-to-t from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white shadow-[0_0_14px_rgba(59,130,246,0.3)] transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] cursor-pointer border border-blue-400/30"
+            className="flex-1 whitespace-nowrap py-2 px-2 rounded-xl font-bold text-xs bg-gradient-to-t from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white shadow-[0_0_14px_rgba(59,130,246,0.3)] transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] cursor-pointer border border-blue-400/30"
             title="Save range from flag start to current playback/scrub point"
           >
-            <Clock className="w-3 h-3" />
-            <div className="flex items-center gap-1">
-              <span>Save Range</span>
-              <span className="px-1 py-0.2 rounded bg-black/40 font-mono text-[10px] text-blue-200 border border-blue-400/40">
-                {liveRangeDurationSec > 0.1 ? `${liveRangeDurationSec.toFixed(1)}s` : '3.0s'}
-              </span>
-            </div>
+            <Clock className="w-3 h-3 shrink-0" />
+            <span>Save Range</span>
+            <span className="px-1 rounded bg-black/40 font-mono text-[10px] text-blue-200 border border-blue-400/40 tabular-nums">
+              {liveRangeDurationSec > 0.1 ? `${liveRangeDurationSec.toFixed(1)}s` : '3.0s'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex-1 whitespace-nowrap py-2 px-2 rounded-xl font-bold text-xs bg-red-600 hover:bg-red-500 text-white transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] cursor-pointer"
+            title="Close without saving (Esc)"
+          >
+            <X className="w-3.5 h-3.5 shrink-0" />
+            <span>Cancel</span>
           </button>
         </div>
       </div>

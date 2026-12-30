@@ -43,13 +43,13 @@ import {
 import AspectLockedFilmstrip, {
   getNeededFilmstripFrameCount,
 } from "./AspectLockedFilmstrip";
-import BatchDateTakenModal from "./BatchDateTakenModal";
 import BatchRifeExportModal from "./BatchRifeExportModal";
 import { rifeExportQueue, useRifeExportQueue } from "../rifeExportQueue";
 import {
   HardDrive,
   Folder,
   FolderOpen,
+  FilterX,
   ChevronRight,
   ChevronDown,
   Film,
@@ -106,6 +106,8 @@ export interface AlbumDirectoryBrowserProps {
   onBatchToggleExclude?: (videoIds: string[], exclude: boolean) => void;
   onUpdateVideo?: (video: VideoFile) => void;
   onBatchUpdateVideos?: (updatedVids: VideoFile[]) => void;
+  /** Opens the Change Date Taken window for these files, in the window it was asked for in. */
+  onChangeDateTaken?: (videos: VideoFile[], win: Window) => void;
   lastViewedVideoId?: string | null;
   lastPlayedVideoName?: string | null;
   listFocusSeq?: number;
@@ -763,6 +765,7 @@ const AlbumFilmstripBar: React.FC<AlbumFilmstripBarProps> = React.memo(
         <SavedPositionMarker
           seconds={savedSec}
           duration={playheadDur}
+          onEnter={() => setHoverFrac(null)}
           onResume={() => onResume(video)}
         />
 
@@ -1789,6 +1792,7 @@ export default function AlbumDirectoryBrowser({
   onBatchToggleExclude,
   onUpdateVideo,
   onBatchUpdateVideos,
+  onChangeDateTaken,
   lastViewedVideoId,
   lastPlayedVideoName,
   listFocusSeq = 0,
@@ -2538,7 +2542,6 @@ export default function AlbumDirectoryBrowser({
   } | null>(null);
 
   // Batch modals state
-  const [batchDateVideos, setBatchDateVideos] = useState<VideoFile[] | null>(null);
   const [batchOffsetVideos, setBatchOffsetVideos] = useState<VideoFile[] | null>(null);
   const [batchOffsetInput, setBatchOffsetInput] = useState<string>("+0h");
   const [batchRifeVideos, setBatchRifeVideos] = useState<VideoFile[] | null>(null);
@@ -3022,7 +3025,9 @@ export default function AlbumDirectoryBrowser({
       onExplorerClick: handleExplorerItemClick,
       onExplorerDoubleClick: (vid) => handleSelectItem(vid, 0),
       onPreviewVideo: explorerMode ? (vid, frac) => handleOpenPreview(vid, frac ?? 0) : undefined,
-      onBatchChangeDateTaken: onBatchUpdateVideos || onUpdateVideo ? (vids) => setBatchDateVideos(vids) : undefined,
+      onBatchChangeDateTaken: onChangeDateTaken
+        ? (vids) => onChangeDateTaken(vids, surfaceWin)
+        : undefined,
       onBatchOffset:
         onBatchUpdateVideos || onUpdateVideo
           ? (vids) => {
@@ -3042,6 +3047,8 @@ export default function AlbumDirectoryBrowser({
       handleExplorerItemClick,
       handleOpenPreview,
       onBatchUpdateVideos,
+      onChangeDateTaken,
+      surfaceWin,
       onUpdateVideo,
       handleBatchInclude,
     ],
@@ -3136,7 +3143,7 @@ export default function AlbumDirectoryBrowser({
                     accent: "red" as const,
                     onClick: () => handleBatchInclude(scoped, false),
                   },
-                  ...(onBatchUpdateVideos || onUpdateVideo
+                  ...(onChangeDateTaken
                     ? [
                         {
                           id: "tree-batch-date-taken",
@@ -3144,7 +3151,7 @@ export default function AlbumDirectoryBrowser({
                           icon: "clock" as const,
                           accent: "blue" as const,
                           dividerBefore: true,
-                          onClick: () => setBatchDateVideos(scoped),
+                          onClick: () => onChangeDateTaken(scoped, surfaceWin),
                         },
                       ]
                     : []),
@@ -3949,7 +3956,7 @@ export default function AlbumDirectoryBrowser({
                     <>
                       <button
                         type="button"
-                        onClick={() => setBatchDateVideos(selectedVideosList)}
+                        onClick={() => onChangeDateTaken?.(selectedVideosList, surfaceWin)}
                         className="px-2.5 py-1 rounded-md bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
                         title="Batch change Year, Date, or Time (with optional interval spacing)"
                       >
@@ -3994,20 +4001,41 @@ export default function AlbumDirectoryBrowser({
               className="flex-1 overflow-y-auto p-2.5 min-h-0"
             >
               {visibleMedia.length === 0 ? (
-                <div className="h-full min-h-[140px] flex flex-col items-center justify-center text-center text-zinc-500 text-xs font-mono p-4 gap-2">
-                  <Folder className="w-7 h-7 text-zinc-700" />
-                  <span>No media files match this folder or filter.</span>
-                  {(activeFilterCount > 0 || searchValue.trim()) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFilters(DEFAULT_FILTERS);
-                        setSearchValue("");
-                      }}
-                      className="px-2.5 py-1 rounded bg-zinc-900 border border-zinc-700 text-zinc-300 hover:text-white text-[11px] cursor-pointer"
-                    >
-                      Clear Search &amp; Filters
-                    </button>
+                <div className="h-full min-h-[140px] flex flex-col items-center justify-center text-center text-zinc-400 text-xs p-4 gap-2">
+                  {scopedBaseMedia.length > 0 ? (
+                    <>
+                      <FilterX className="w-8 h-8 text-amber-400" />
+                      <span className="text-base font-semibold text-white">
+                        Filter Returned Zero Results
+                      </span>
+                      <span className="max-w-md break-words">
+                        {scopedBaseMedia.length.toLocaleString()}{" "}
+                        {scopedBaseMedia.length === 1 ? "file is" : "files are"} hidden by{" "}
+                        {[
+                          searchValue.trim() && `the search "${searchValue.trim()}"`,
+                          activeFilterCount > 0 &&
+                            `${activeFilterCount} ${activeFilterCount === 1 ? "filter" : "filters"}`,
+                        ]
+                          .filter(Boolean)
+                          .join(" and ")}
+                        .
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFilters(DEFAULT_FILTERS);
+                          setSearchValue("");
+                        }}
+                        className="mt-1 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-black text-sm font-semibold cursor-pointer"
+                      >
+                        Clear Filter
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <Folder className="w-7 h-7 text-zinc-600" />
+                      <span>No media files in this folder.</span>
+                    </>
                   )}
                 </div>
               ) : viewMode === "thumbnails" ? (
@@ -4477,22 +4505,6 @@ export default function AlbumDirectoryBrowser({
             top: `${Math.min(dragBox.startY, dragBox.currentY)}px`,
             width: `${Math.abs(dragBox.currentX - dragBox.startX)}px`,
             height: `${Math.abs(dragBox.currentY - dragBox.startY)}px`,
-          }}
-        />
-      )}
-
-      {/* Batch Change Date Taken Modal */}
-      {batchDateVideos && (
-        <BatchDateTakenModal
-          isOpen={Boolean(batchDateVideos)}
-          videos={batchDateVideos}
-          onClose={() => setBatchDateVideos(null)}
-          onApplyVideos={(updated) => {
-            if (onBatchUpdateVideos) {
-              onBatchUpdateVideos(updated);
-            } else if (onUpdateVideo) {
-              updated.forEach((v) => onUpdateVideo(v));
-            }
           }}
         />
       )}

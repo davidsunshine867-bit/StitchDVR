@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import UnifiedPlayer from "./components/UnifiedPlayer";
 import CalendarSidebar from "./components/CalendarSidebar";
 import AlbumDirectoryBrowser from "./components/AlbumDirectoryBrowser";
+import { DateTakenWindow, type DateTakenChange } from "./components/DateTakenWindow";
 import ThumbnailGridView from "./components/ThumbnailGridView";
 import WorldMapView, { notifyMapAlbumFilesAdded, prewarmMapSessionCache } from "./components/WorldMapView";
 import {
@@ -359,7 +360,7 @@ import {
   useAppVersion,
 } from "./config/version";
 import {
-  getBackgroundCheckIntervalMs,
+  ALWAYS_CHECK_INTERVAL_MS,
   AvailableUpdateInfo,
   OPEN_UPDATE_MODAL_EVENT,
   UPDATER_PREFS_EVENT,
@@ -603,7 +604,7 @@ export default function App() {
     }
 
     // 24/7 periodic background update scheduler:
-    // - Always Check enabled: calls home once every 4 hours (every 30 minutes with automatic install).
+    // - Always Check enabled: calls home once every 4 hours.
     // - Otherwise: checks every 15 minutes whether an active snooze expired or the configured N-week interval elapsed.
     let alwaysCheckTimer: ReturnType<typeof setInterval> | null = null;
     let snoozeHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
@@ -623,7 +624,7 @@ export default function App() {
       if (prefs.alwaysCheck) {
         if (
           triggerImmediateIfDue &&
-          Date.now() - getLastUpdateCheckAt() >= getBackgroundCheckIntervalMs(prefs)
+          Date.now() - getLastUpdateCheckAt() >= ALWAYS_CHECK_INTERVAL_MS
         ) {
           runBackgroundUpdateCheck(true);
         }
@@ -631,7 +632,7 @@ export default function App() {
           if (getUpdaterPrefs().alwaysCheck) {
             runBackgroundUpdateCheck(true);
           }
-        }, getBackgroundCheckIntervalMs(prefs));
+        }, ALWAYS_CHECK_INTERVAL_MS);
       } else {
         const HEARTBEAT_MS = 15 * 60 * 1000;
         snoozeHeartbeatTimer = setInterval(() => {
@@ -916,6 +917,45 @@ export default function App() {
   const viewModeRef = useRef(viewMode);
   // Screens that are in their own window. Each window shows the one real screen, not a copy.
   const [popups, setPopups] = useState<Partial<Record<DockablePanelId, PanelPopupHandle>>>({});
+
+  // Change Date Taken stays open on top of every screen, for the files it was opened for.
+  const [dateTakenRequest, setDateTakenRequest] = useState<{
+    id: number;
+    videos: VideoFile[];
+    win: Window;
+  } | null>(null);
+  const isWritingDatesRef = useRef(false);
+  const openDateTakenWindow = useCallback((files: VideoFile[], win: Window) => {
+    if (isWritingDatesRef.current) {
+      showAppToast({
+        variant: "info",
+        title: "Still writing dates",
+        message: "Wait until the open Change Date Taken window is done.",
+      });
+      return;
+    }
+    setDateTakenRequest({ id: Date.now(), videos: files, win });
+  }, []);
+  const applyDatesTaken = useCallback((changes: DateTakenChange[]) => {
+    const startTimes = new Map(changes.map((c) => [c.video.id, c.timestampMs]));
+    changes.forEach(({ video, timestampMs }) => {
+      updateCachedMetadata(video.id, {
+        name: video.name,
+        size: video.size,
+        startTime: timestampMs,
+        userCalibrated: true,
+      });
+    });
+    // Only the date: the files may have been changed in other ways since the window was opened.
+    setVideos((prev) => {
+      const next = prev.map((v) => {
+        const startTime = startTimes.get(v.id);
+        return startTime === undefined ? v : { ...v, startTime };
+      });
+      videosRef.current = next;
+      return next;
+    });
+  }, []);
   const popupsRef = useRef(popups);
   const updatePopups = useCallback((panelId: DockablePanelId, popup: PanelPopupHandle | null) => {
     const next = { ...popupsRef.current };
@@ -12951,6 +12991,7 @@ export default function App() {
                         return newVids;
                       });
                     }}
+                    onChangeDateTaken={openDateTakenWindow}
                     onBatchUpdateVideos={(updatedVids) => {
                       const map = new Map(updatedVids.map((v) => [v.id, v]));
                       setVideos((prev) => {
@@ -14158,6 +14199,21 @@ export default function App() {
         onUndockAll={() => void handleUndockAllPanels()}
         onRedockAll={() => void handleRedockAllPanels()}
       />
+
+      {dateTakenRequest && (
+        <DateTakenWindow
+          key={dateTakenRequest.id}
+          videos={dateTakenRequest.videos}
+          win={
+            Object.values(popups).some((p) => p?.win === dateTakenRequest.win)
+              ? dateTakenRequest.win
+              : window
+          }
+          isWritingRef={isWritingDatesRef}
+          onClose={() => setDateTakenRequest(null)}
+          onApply={applyDatesTaken}
+        />
+      )}
 
       {(["sessions", "favorites", "flags", "bookmarks"] as const).map((id) => {
         const popup = popups[id];

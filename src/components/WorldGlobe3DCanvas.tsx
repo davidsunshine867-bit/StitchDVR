@@ -1563,6 +1563,16 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
     };
   }, [visibleThumbsGetterRef]);
 
+  const isOnPlayButton = (hit: GlobeHoverPayload, clientX: number, clientY: number): boolean => {
+    const box = containerRef.current?.getBoundingClientRect();
+    if (!onPlayGroup || !hit.thumbRect || !box) return false;
+    const u = ((clientX - box.left - hit.thumbRect.x) / hit.thumbRect.w) * SPRITE_W;
+    const v = ((clientY - box.top - hit.thumbRect.y) / hit.thumbRect.h) * SPRITE_H;
+    return (
+      Math.hypot(u - SPRITE_PLAY_BUTTON.x, v - SPRITE_PLAY_BUTTON.y) <= SPRITE_PLAY_BUTTON.r + 5
+    );
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     camSphRef.current.isFlying = false;
     dragRef.current = {
@@ -1600,7 +1610,10 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
     }
 
     const hit = raycastHit(e.clientX, e.clientY);
-    onHoverClusterRef.current?.(hit);
+    const isPlayButton = hit !== null && isOnPlayButton(hit, e.clientX, e.clientY);
+    e.currentTarget.style.cursor = isPlayButton ? "pointer" : "";
+    // The play button counts as outside the thumbnail, so resting on it never expands the group.
+    onHoverClusterRef.current?.(isPlayButton ? null : hit);
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1611,14 +1624,9 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
     if (!wasClick) return;
     const hit = raycastHit(e.clientX, e.clientY);
     if (hit) {
-      const box = containerRef.current?.getBoundingClientRect();
-      if (onPlayGroup && hit.thumbRect && box) {
-        const u = ((e.clientX - box.left - hit.thumbRect.x) / hit.thumbRect.w) * SPRITE_W;
-        const v = ((e.clientY - box.top - hit.thumbRect.y) / hit.thumbRect.h) * SPRITE_H;
-        if (Math.hypot(u - SPRITE_PLAY_BUTTON.x, v - SPRITE_PLAY_BUTTON.y) <= SPRITE_PLAY_BUTTON.r + 5) {
-          onPlayGroup([hit.cluster]);
-          return;
-        }
+      if (isOnPlayButton(hit, e.clientX, e.clientY)) {
+        onPlayGroup?.([hit.cluster]);
+        return;
       }
       onSelectClusterRef.current(hit.cluster.key);
       flyToCoords(hit.cluster.coords.lat, hit.cluster.coords.lng, Math.min(camSphRef.current.dist, 2.0), 800);

@@ -1,4 +1,5 @@
 import React from "react";
+import splashBanner from "../assets/images/stitchdvr_splash_banner_1798354791652.jpg";
 import {
   CheckCircle2,
   Loader2,
@@ -31,7 +32,6 @@ interface StartupSplashOverlayProps {
   rightSlot?: React.ReactNode;
 }
 
-const SPLASH_BANNER_SRC = "/src/assets/images/stitchdvr_splash_banner_1798354791652.jpg";
 const YOUTUBE_URL = "https://www.youtube.com/DavidSunshine867";
 const WEBSITE_URL = "https://www.ds867.com";
 
@@ -78,7 +78,7 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({
         {/* Hero Splash Banner — easy to replace image later */}
         <div className="w-full rounded-2xl overflow-hidden border border-zinc-800/90 bg-zinc-950 shadow-[0_24px_80px_rgba(0,0,0,0.75)] ring-1 ring-white/5">
           <img
-            src={SPLASH_BANNER_SRC}
+            src={splashBanner}
             alt="StitchDVR"
             referrerPolicy="no-referrer"
             className="w-full aspect-video object-cover block"

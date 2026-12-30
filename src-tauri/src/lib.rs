@@ -12,6 +12,7 @@ use tauri::{Emitter, Manager};
 
 mod casting;
 mod exiftool;
+mod mp4_dates;
 mod multiscreen;
 mod steam_dash;
 mod window_watchdog;

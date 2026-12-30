@@ -2701,8 +2701,9 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
           }
         }
       }
+      // The play button counts as outside the thumbnail, so resting on it never expands the group.
       onHoverClusterRef.current?.(
-        hit
+        hit && !findHitPlayButton(px, py)
           ? {
               members: hit.members,
               itemCount: hit.itemCount,

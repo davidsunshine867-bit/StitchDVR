@@ -60,6 +60,7 @@ export const MapLocationPickerPanel: React.FC<MapLocationPickerPanelProps> = ({
     applyToCluster && clusterTargets.length > 1 ? clusterTargets : targets;
   const primaryVideo = effectiveTargets[0] || targets[0] || null;
   const existingManual = primaryVideo ? getManualGpsOverride(primaryVideo) : null;
+  const hasSavedPin = effectiveTargets.some((v) => getManualGpsOverride(v));
 
   const [latText, setLatText] = useState<string>(() => coords.lat.toFixed(6));
   const [lngText, setLngText] = useState<string>(() => coords.lng.toFixed(6));
@@ -78,6 +79,8 @@ export const MapLocationPickerPanel: React.FC<MapLocationPickerPanelProps> = ({
     text: string;
   } | null>(null);
 
+  const isSaved = statusBanner?.kind === "success";
+
   const searchTimerRef = useRef<number | null>(null);
   const isDesktop = isTauriDesktop();
 
@@ -85,6 +88,7 @@ export const MapLocationPickerPanel: React.FC<MapLocationPickerPanelProps> = ({
   useEffect(() => {
     setLatText(coords.lat.toFixed(6));
     setLngText(coords.lng.toFixed(6));
+    setStatusBanner(null);
   }, [coords.lat, coords.lng]);
 
   // Check ExifTool sidecar availability cleanly once on desktop
@@ -460,19 +464,31 @@ export const MapLocationPickerPanel: React.FC<MapLocationPickerPanelProps> = ({
         </button>
         <button
           type="button"
-          disabled={reverting || effectiveTargets.length === 0}
+          disabled={saving}
+          onClick={onClose}
+          className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white text-[11.5px] font-semibold cursor-pointer transition-colors"
+          title={isSaved ? "Close this panel" : "Close without saving the pin"}
+        >
+          <X className="w-3.5 h-3.5" />
+          <span>{isSaved ? "Close" : "Cancel"}</span>
+        </button>
+      </div>
+      {hasSavedPin && (
+        <button
+          type="button"
+          disabled={reverting}
           onClick={() => void handleRevert()}
-          className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 border border-zinc-700 text-zinc-200 text-[11px] font-medium cursor-pointer transition-colors"
-          title="Reset manual override back to original or auto-inferred GPS"
+          className="w-full inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 border border-zinc-700 text-zinc-200 text-[11px] font-medium cursor-pointer transition-colors"
+          title="Go back to the original or auto-inferred GPS"
         >
           {reverting ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
           ) : (
             <RotateCcw className="w-3.5 h-3.5" />
           )}
-          <span>Reset</span>
+          <span>Remove Saved Pin</span>
         </button>
-      </div>
+      )}
 
       {/* Opt-In File Metadata Write-Back (ExifTool) */}
       <div className="rounded-lg bg-zinc-900/60 border border-zinc-800/90 p-2.5 space-y-2">
