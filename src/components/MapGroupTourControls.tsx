@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronsLeft, ChevronsRight, Pause, Play } from "lucide-react";
-import { getCachedMapThumbUrl, getDecodedMapImage, hasMapThumbFailed } from "./mapThumbnailHelper";
+import {
+  getCachedMapThumbUrl,
+  getDecodedMapImage,
+  hasMapThumbFailed,
+  isMapThumbReady,
+  loadStoredMapThumbs,
+} from "./mapThumbnailHelper";
+import type { VideoFile } from "../types";
 import type { FanoutMediaItem } from "./MapGroupFanoutOverlay";
 import type { MapScreenThumbRect } from "./OfflineVectorMapCanvas";
 
@@ -69,7 +76,7 @@ export const AutoTourControl: React.FC<{
 );
 
 const isSettled = (item: FanoutMediaItem): boolean =>
-  !item.video.file || hasMapThumbFailed(item.video) || getCachedMapThumbUrl(item.video) !== null;
+  !item.video.file || hasMapThumbFailed(item.video) || isMapThumbReady(item.video);
 
 /**
  * All items of the group side by side. A blue line below the pictures shows which thumbnails are
@@ -109,12 +116,17 @@ const MiniScrubBar: React.FC<{
     // One picture stands for its neighbours too, as there is no room for all of them
     const cells = Math.max(1, Math.min(total, Math.floor(width / CELL_W)));
     const cellW = width / cells;
+    const toLoad: VideoFile[] = [];
     for (let c = 0; c < cells; c++) {
       const first = Math.floor((c * total) / cells);
       const last = Math.max(first + 1, Math.floor(((c + 1) * total) / cells));
       let url: string | null = null;
       for (let i = first; i < last && !url; i++) url = getCachedMapThumbUrl(items[i].video);
-      if (!url) continue;
+      if (!url) {
+        const stored = items.slice(first, last).find((it) => isMapThumbReady(it.video));
+        if (stored) toLoad.push(stored.video);
+        continue;
+      }
       const img = getDecodedMapImage(url);
       if (!img) {
         isComplete = false;
@@ -134,6 +146,11 @@ const MiniScrubBar: React.FC<{
         cellW - 0.5,
         STRIP_H,
       );
+    }
+
+    if (toLoad.length > 0) {
+      isComplete = false;
+      void loadStoredMapThumbs(toLoad);
     }
 
     ctx.fillStyle = "#2563eb";
@@ -184,6 +201,12 @@ const MiniScrubBar: React.FC<{
 
   const pointedItem = pointed !== null ? items[pointed] : undefined;
   const pointedUrl = pointedItem ? getCachedMapThumbUrl(pointedItem.video) : null;
+  const [, setLoadedTick] = useState(0);
+  useEffect(() => {
+    const video = pointed !== null ? items[pointed]?.video : undefined;
+    if (!video || getCachedMapThumbUrl(video) || !isMapThumbReady(video)) return;
+    void loadStoredMapThumbs([video]).then(() => setLoadedTick((n) => n + 1));
+  }, [pointed, items]);
   const bubbleLeft =
     pointed !== null
       ? Math.max(0, Math.min(width - BUBBLE_W, ((pointed + 0.5) / total) * width - BUBBLE_W / 2))

@@ -263,7 +263,7 @@ let perfSpanObserver: PerfSpanObserver | null = null;
 export const registerPerfSpanObserver = (fn: PerfSpanObserver | null) => {
   perfSpanObserver = fn;
 };
-const emitPerfSpan = (subsystem: string, detail: string, durationMs?: number) => {
+export const emitPerfSpan = (subsystem: string, detail: string, durationMs?: number) => {
   try {
     perfSpanObserver?.(subsystem, detail, durationMs);
   } catch {
