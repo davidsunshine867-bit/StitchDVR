@@ -96,6 +96,7 @@ import {
 } from "../gpsUtils";
 import AiVisionSettingsModal from "./AiVisionSettingsModal";
 import { RifeExportPanel } from "./RifeExportModal";
+import { FilmstripSettingsCard } from "./FilmstripSettingsCard";
 import { DecoderSwitchSettingsCard } from "./DecoderSwitchSettingsCard";
 import { GpsInferenceSettingsCard } from "./GpsInferenceSettingsCard";
 import { StorageCacheManager } from "./StorageCacheManager";
@@ -693,6 +694,13 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     tabLabel: "Engine Options",
     title: "Mouse-Idle Thumbnail & Priority Controls",
     keywords: "mouse idle thumbnail priority pause while moving cursor wait interval ms visible concurrency decoders slow timeout prompt",
+  },
+  {
+    id: "eng_filmstrip",
+    tabId: "engine_options",
+    tabLabel: "Engine Options",
+    title: "Filmstrip Creation Priority, Start Delay & Buffers",
+    keywords: "filmstrip creation priority aggressive balanced passive off while playing auto tune start delay seconds playback buffer idle buffer ahead cpu gpu ffmpeg loading percent",
   },
   {
     id: "eng_search",
@@ -7800,6 +7808,10 @@ export default function SettingsManager({
                 </div>
               </div>
             </div>
+            </SearchableSettingCard>
+
+            <SearchableSettingCard sectionId="eng_filmstrip" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("eng_filmstrip")} onOpenTab={handleSelectSettingsTab}>
+              <FilmstripSettingsCard />
             </SearchableSettingCard>
 
             {/* V6.02: SEARCH ENGINE & CAR DVR ACTION DETECTION SECTION */}

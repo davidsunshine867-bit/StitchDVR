@@ -442,6 +442,24 @@ export const remuxSteamDashSegment = async (params: {
   });
 };
 
+export const probeFilmstripDuration = async (sourcePath: string): Promise<number> => {
+  const { invoke } = await getTauriCore();
+  return (await invoke<{ durationSec: number }>("filmstrip_probe", { sourcePath })).durationSec;
+};
+
+/** One filmstrip picture, decoded on the processor by the bundled FFmpeg. */
+export const readFilmstripFrame = async (
+  sourcePath: string,
+  timeSec: number,
+  width: number,
+  threads: number,
+  keyframeOnly: boolean,
+): Promise<ImageBitmap> => {
+  const { invoke } = await getTauriCore();
+  const bytes = await invoke<ArrayBuffer>("filmstrip_frame", { sourcePath, timeSec, width, threads, keyframeOnly });
+  return await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
+};
+
 export const extractSteamDashThumbnail = async (
   folderPath: string,
   chunkIndex?: number,

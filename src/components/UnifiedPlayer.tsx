@@ -86,6 +86,8 @@ import {
   isSteamDashVideo,
 } from "../types";
 import AlbumDirectoryBrowser from "./AlbumDirectoryBrowser";
+import { FilmstripLoadingText } from "./FilmstripLoadingText";
+import { getFilmstripSettings, useFilmstripSettings } from "../filmstripSettings";
 import AspectLockedFilmstrip, {
   getNeededFilmstripFrameCount,
 } from "./AspectLockedFilmstrip";
@@ -192,11 +194,8 @@ import {
   notifyActiveVideoInteraction,
   isActiveVideoFilmstripHeldOff,
   getActiveVideoFilmstripHoldRemainingMs,
-  ACTIVE_VIDEO_FILMSTRIP_PLAYING_DWELL_MS,
   syncActiveVideoDwell,
   resetActiveVideoDwell,
-  getActiveVideoUpDurationMs,
-  getActiveVideoFilmstripDwellRemainingMs,
   isActiveVideoFilmstripDoneForPlayback,
   cancelFootageScrubUntilPause,
   resetFootageScrubCancelOnPause,
@@ -4817,7 +4816,7 @@ function UnifiedPlayerCore({
       notifyPlaybackTransition(650);
       settleTimer = setTimeout(() => {
         processFilmstripQueue();
-      }, 3050);
+      }, getFilmstripSettings().startDelaySec * 1000 + 50);
     } else if (!isPlaying && wasPlaying) {
       resetFootageScrubCancelOnPause();
       processFilmstripQueue();
@@ -6865,7 +6864,7 @@ function UnifiedPlayerCore({
 
     const isDetailedOrAdvanced = scrubBarMode === "detailed" || scrubBarMode === "advanced";
     // Keep Current Video filmstrip active in Detailed/Advanced mode or when Current Video is selected in Basic/Compact/Minimal,
-    // including during smooth playback when controls auto-hide so it is ready right after the 3s playback dwell.
+    // including during smooth playback when controls auto-hide so it is ready right after the start delay.
     const activeFilmstripShown =
       timelineActive &&
       !isPlayerLocked &&
@@ -10387,22 +10386,6 @@ function UnifiedPlayerCore({
         if (cancelled) return;
         if (ThumbnailPrioritization.activeFilmstripVisible === false) return;
 
-        // When playing, wait until the current video has been playing for at least 3 seconds so startup & rapid skips stay instant.
-        // Once up >= 3s, prioritize ONLY this active video's filmstrip if playback is running smoothly.
-        if (isPlayingRef.current && getActiveVideoUpDurationMs() < ACTIVE_VIDEO_FILMSTRIP_PLAYING_DWELL_MS) {
-          scheduleActiveStrip(Math.max(100, getActiveVideoFilmstripDwellRemainingMs() + 25));
-          return;
-        }
-
-        // If playback is choppy or buffering, skip/defer filmstrip generation and keep smooth playback #1 priority.
-        if (
-          isPlayingRef.current &&
-          (isPlaybackPressureActive() || isPlaybackBufferingActive() || shouldSuppressSecondaryDecodersDuringPlayback())
-        ) {
-          scheduleActiveStrip(1200);
-          return;
-        }
-
         // Re-check 500ms hold-off in case user recently clicked/scrubbed/jumped inside this video
         if (isActiveVideoFilmstripHeldOff() || scrubStateRef.current !== null || isWheelScrubbingActiveRef.current) {
           scheduleActiveStrip(Math.max(80, getActiveVideoFilmstripHoldRemainingMs()));
@@ -10435,7 +10418,8 @@ function UnifiedPlayerCore({
             activeVideo.startTime,
             undefined,
             undefined,
-            true
+            true,
+            () => ThumbnailPrioritization.activeVideo?.id === activeVideo.id
           ).then((u) => {
             if (u && u.length > 20) {
               filmstripFailCountMap.delete(activeVideo.id);
@@ -10456,7 +10440,11 @@ function UnifiedPlayerCore({
               filmstripFailCountMap.set(activeVideo.id, fails);
               if (fails >= 2) {
                 filmstripCache.set(activeVideo.id, "error");
+              } else {
+                scheduleActiveStrip(1000);
               }
+            } else {
+              scheduleActiveStrip(500);
             }
           }).catch(() => {});
           processFilmstripQueue();
@@ -10464,8 +10452,8 @@ function UnifiedPlayerCore({
       }, delayMs);
     };
 
-    const dwellWait = isPlaying ? getActiveVideoFilmstripDwellRemainingMs() + 25 : 0;
-    const initialWait = Math.max(500, isVideoSwitch ? 500 : getActiveVideoFilmstripHoldRemainingMs(), dwellWait);
+    // The filmstrip queue itself applies the start delay and waits for smooth playback
+    const initialWait = Math.max(500, isVideoSwitch ? 500 : getActiveVideoFilmstripHoldRemainingMs());
     scheduleActiveStrip(initialWait);
 
     return () => {
@@ -10473,6 +10461,79 @@ function UnifiedPlayerCore({
       if (timer) clearTimeout(timer);
     };
   }, [activeVideo?.id, isActive, coreTimelineConstruction, isPlaying, isAnyFullscreen, perfSettings.prioritizeFullscreenPlayback, scrubBarMode, compactScrubSource, isPlayerLocked, resolveVideoFile]);
+
+  // Keep the filmstrips of upcoming videos ready: the Playback Buffer while playing,
+  // plus the Idle Buffer while paused. One is requested at a time, nearest first.
+  const filmstripSettings = useFilmstripSettings();
+  const wantedAheadFilmstripsRef = useRef(new Set<string>());
+  const filmstripsAhead =
+    filmstripSettings.playbackBuffer + (isPlaying ? 0 : filmstripSettings.idleBuffer);
+  useEffect(() => {
+    wantedAheadFilmstripsRef.current = new Set();
+    if (!activeVideo || !isActive || !coreTimelineConstruction || isPlayerLocked || filmstripsAhead <= 0) return;
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const upcoming: { video: VideoFile; file: File; ids: string[] }[] = [];
+    const startIdx = findExactSortedIndex(sortedVideos, activeVideo);
+    const seen = new Set<any>([activeVideo.file]);
+    // The limit only matters for long runs of photos
+    const lastIdx = Math.min(sortedVideos.length, startIdx + 1 + 500);
+    for (let i = startIdx + 1; startIdx >= 0 && i < lastIdx && upcoming.length < filmstripsAhead; i++) {
+      const video = sortedVideos[i];
+      if (isPhoto(video.file as any) || isPhoto(video.name)) continue;
+      if (video.isYouTube && !video.youtubeCachedPath) continue;
+      const resolved = resolveVideoFile(video);
+      const file = (resolved?.file || video.file) as File | undefined;
+      if (!file || seen.has(file)) continue;
+      seen.add(file);
+      const ids = [video.id, (video as any).originalId, resolved?.id].filter(Boolean) as string[];
+      upcoming.push({ video, file, ids });
+    }
+    wantedAheadFilmstripsRef.current = new Set(upcoming.map((u) => u.video.id));
+
+    const buildNext = () => {
+      if (cancelled || ThumbnailPrioritization.activeFilmstripVisible === false) return;
+      const next = upcoming.find(
+        ({ video, ids }) =>
+          (filmstripFailCountMap.get(video.id) || 0) < 2 && !ids.some((id) => filmstripCache.get(id)),
+      );
+      if (!next) return;
+      const { video, file, ids } = next;
+      const frames = Math.min(
+        18,
+        Math.max(
+          8,
+          getNeededFilmstripFrameCount(
+            globalWidth || window.innerWidth || 1200,
+            Math.max(32, Math.round(48 * thumbnailScale)),
+            minScrubThumbnailSize,
+          ),
+        ),
+      );
+      void generateFilmstrip(file, frames, video.startTime, undefined, undefined, false, () =>
+        wantedAheadFilmstripsRef.current.has(video.id),
+      ).then((url) => {
+        if (url && url.length > 20) {
+          filmstripFailCountMap.delete(video.id);
+          ids.forEach((id) => filmstripCache.set(id, url));
+          invalidateThumbnailCount();
+          window.dispatchEvent(new CustomEvent("filmstrip-generated", { detail: { id: video.id } }));
+        } else if (!wasLastFilmstripPreempted(file) && !isBackgroundProcessingPaused()) {
+          filmstripFailCountMap.set(video.id, (filmstripFailCountMap.get(video.id) || 0) + 1);
+        }
+        if (!cancelled) timer = setTimeout(buildNext, url ? 60 : 600);
+      });
+    };
+    // After the current video's own request, which goes in first
+    timer = setTimeout(buildNext, 800);
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [activeVideo?.id, isActive, coreTimelineConstruction, isPlayerLocked, filmstripsAhead, sortedVideos, resolveVideoFile, scrubBarMode, compactScrubSource]);
 
   // Sync cached thumbnails/filmstrips by iterating the small caches directly
   // (avoids scanning 114k+ video entries on every videos change!)
@@ -15923,7 +15984,13 @@ function UnifiedPlayerCore({
 
     return (
       <div className="absolute inset-0 flex items-center justify-center opacity-40 text-[10px] text-zinc-400 font-mono">
-        {isPicture ? "Loading photo..." : "Loading filmstrip..."}
+        {isPicture ? (
+          "Loading photo..."
+        ) : filmstripCache.get(activeVideo.id) === "error" ? (
+          "Filmstrip unavailable for this video"
+        ) : (
+          <FilmstripLoadingText file={(resolveVideoFile(activeVideo) || activeVideo).file as File} />
+        )}
       </div>
     );
   };

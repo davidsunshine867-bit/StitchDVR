@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback, useDeferredValue } from 'react';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
+import { FilmstripLoadingText } from './FilmstripLoadingText';
 import AspectLockedFilmstrip from './AspectLockedFilmstrip';
 import { VideoFile, Album } from '../types';
 import {
@@ -302,7 +303,7 @@ const FileFilmstripBar: React.FC<FileFilmstripBarProps> = ({
         ) : (
           <div className="w-full h-full flex items-center justify-center gap-2 text-[10px] font-mono text-zinc-500 bg-gradient-to-r from-zinc-900 via-zinc-850 to-zinc-900 animate-pulse">
             <Film className="w-3.5 h-3.5 text-zinc-600" />
-            <span>Loading filmstrip preview...</span>
+            {isPic ? <span>Loading photo...</span> : <FilmstripLoadingText file={video.file} />}
           </div>
         )}
 

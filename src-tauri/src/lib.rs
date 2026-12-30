@@ -12,6 +12,7 @@ use tauri::{Emitter, Manager};
 
 mod casting;
 mod exiftool;
+mod filmstrip;
 mod mp4_dates;
 mod multiscreen;
 mod steam_dash;
@@ -9113,6 +9114,8 @@ pub fn run() {
       casting::cast_stop_live_mirror,
       casting::cast_send_live_mirror,
       casting::cast_get_live_mirror_status,
+      filmstrip::filmstrip_probe,
+      filmstrip::filmstrip_frame,
       exiftool::check_exiftool_sidecar,
       exiftool::write_gps_metadata,
       exiftool::write_date_metadata,

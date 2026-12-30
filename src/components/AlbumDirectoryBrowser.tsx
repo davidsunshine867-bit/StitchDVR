@@ -40,6 +40,7 @@ import {
   getEffectiveResolution,
   requestMediaFileDetails,
 } from "../mediaDetailsCache";
+import { FilmstripLoadingText } from "./FilmstripLoadingText";
 import AspectLockedFilmstrip, {
   getNeededFilmstripFrameCount,
 } from "./AspectLockedFilmstrip";
@@ -758,7 +759,7 @@ const AlbumFilmstripBar: React.FC<AlbumFilmstripBarProps> = React.memo(
         ) : (
           <div className="w-full h-full flex items-center justify-center gap-2 text-[11px] font-mono text-zinc-500 bg-zinc-900 animate-pulse">
             <Film className="w-4 h-4 text-zinc-600" />
-            <span>Loading filmstrip frames...</span>
+            <FilmstripLoadingText file={video.file} />
           </div>
         )}
 
