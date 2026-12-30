@@ -25,8 +25,8 @@ export const DEFAULT_FILMSTRIP_SETTINGS: FilmstripSettings = {
   autoTune: true,
   priority: "balanced",
   startDelaySec: 3,
-  playbackBuffer: 1,
-  idleBuffer: 5,
+  playbackBuffer: 2,
+  idleBuffer: 4,
   engine: "auto",
 };
 

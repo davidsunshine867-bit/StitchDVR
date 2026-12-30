@@ -101,6 +101,12 @@ export const scanNativePaths = async (
   return Array.isArray(res) ? res : [];
 };
 
+/** For each group of paths, the position of the first file that exists, or 0 if none does. */
+export const firstExistingPaths = async (groups: string[][]): Promise<number[]> => {
+  const { invoke } = await getTauriCore();
+  return invoke<number[]>("first_existing_paths", { groups });
+};
+
 export const readNativeFileSlice = async (
   path: string,
   start: number,

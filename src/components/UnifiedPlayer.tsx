@@ -199,12 +199,15 @@ import {
   isActiveVideoFilmstripDoneForPlayback,
   cancelFootageScrubUntilPause,
   resetFootageScrubCancelOnPause,
-  isFootageScrubCancelledUntilPause,
   reportPlaybackDecodePressure,
   setPlaybackBuffering,
   isPlaybackBufferingActive,
   isPlaybackPressureActive,
-  shouldSuppressSecondaryDecodersDuringPlayback,
+  shouldHoldVisibleThumbsDuringPlayback,
+  getVisibleThumbPaceMs,
+  hasVisibleThumbWork,
+  setNearFilmstripsMissing,
+  FILMSTRIPS_BEFORE_THUMBS,
   pumpVideoThumbQueue,
   syncQueuedVisibleThumbTiers,
   invalidateThumbnailCount,
@@ -341,6 +344,13 @@ import {
 } from "../performanceSettings";
 import { convertNativeFileSrc, isTauriDesktop, openInExplorer, remuxSteamDashSegment } from "../platformFs";
 import { showAppToast } from "../toastUtils";
+import {
+  checkMediaFile,
+  clearVideoUnplayable,
+  describeMediaFileState,
+  isVideoUnplayable,
+  markVideoUnplayable,
+} from "../mediaFileCheck";
 import { WindowsCastModal, CastDeviceInfo } from "./WindowsCastModal";
 import {
   CAST_SESSION_EVENT,
@@ -979,13 +989,14 @@ function UnifiedPlayerCore({
       for (let i = curIdx + 1; i < list.length; i++) {
         const cand = list[i];
         const candIsFlag = (cand as any)?.flagId !== undefined || (cand as any)?.flagStartOffsetSec !== undefined;
+        if (isVideoUnplayable(cand.id)) continue;
         if (cand.id !== curItem.id || (curIsFlag && candIsFlag && cand !== curItem)) {
           return cand;
         }
       }
       return undefined;
     }
-    return list.find((v) => v.startTime > curItem.startTime && v.id !== curItem.id);
+    return list.find((v) => v.startTime > curItem.startTime && v.id !== curItem.id && !isVideoUnplayable(v.id));
   };
 
   const allVideosIndex = useMemo(() => {
@@ -2792,6 +2803,7 @@ function UnifiedPlayerCore({
   const [missingFileError, setMissingFileError] = useState<{
     video: VideoFile;
     message?: string;
+    isIncomplete?: boolean;
   } | null>(null);
   const fileRelinkInputRef = useRef<HTMLInputElement>(null);
 
@@ -2915,6 +2927,8 @@ function UnifiedPlayerCore({
         missingFileError.video.name = selectedFile.name;
         missingFileError.video.size = selectedFile.size;
       }
+      clearVideoUnplayable(vidId);
+      preloadFailedIdsRef.current.delete(vidId);
       setMissingFileError(null);
       setCodecWarning(false);
       try {
@@ -3123,7 +3137,50 @@ function UnifiedPlayerCore({
     [checkStreamHealthForElement],
   );
 
+  // Clips that failed while being loaded ahead of time; loading them again would only fail again
+  const preloadFailedIdsRef = useRef(new Set<string>());
+
+  /** Leaves a broken clip out and says why, without touching the clip on screen. */
+  const reportBrokenFile = (video: VideoFile, message: string) => {
+    if (!isVideoUnplayable(video.id)) showAppToast({ title: "Skipping a video", message, variant: "error", durationMs: 9000 });
+    markVideoUnplayable(video.id);
+    reportDiagnostic("ERROR", "STREAM", `[FILE-UNPLAYABLE] ${message}`);
+    reportAdvancedDiagnostic("ERROR", "STREAM", `[FILE-UNPLAYABLE] ${message}`);
+  };
+
+  /** The player that loads the next clip failed. The clip on screen is fine and must not get the blame. */
+  const handleStandbyVideoError = (el: HTMLVideoElement, videoId: string) => {
+    ThumbnailPrioritization.prebufferInFlight = false;
+    if (preloadFailedIdsRef.current.has(videoId)) return;
+    preloadFailedIdsRef.current.add(videoId);
+    const video = sortedVideosRef.current.find((v) => v.id === videoId);
+    reportAdvancedDiagnostic(
+      "WARN",
+      "BUFFER",
+      `[PREBUFFER-FAILED] "${video?.name ?? videoId}": code ${el.error?.code ?? "?"} ${el.error?.message || ""}`,
+    );
+    if (!video?.file || video.isYouTube || isSteamDashVideo(video)) return;
+    void checkMediaFile(video.file).then((result) => {
+      if (result.state === "ok") return;
+      reportBrokenFile(video, describeMediaFileState(video, result));
+      preloadNextVideoIfReadyRef.current();
+    });
+  };
+
   const handleVideoError = (index: 1 | 2) => {
+    const failedEl = index === 1 ? videoRef1.current : videoRef2.current;
+    const failedId = failedEl?.dataset.videoId;
+    if (failedEl && failedId && failedId !== activeVideoRef.current?.id) {
+      if (failedEl.crossOrigin && !failedEl.dataset.corsFallback) {
+        failedEl.dataset.corsFallback = "1";
+        failedEl.removeAttribute("crossorigin");
+        failedEl.load();
+      } else {
+        handleStandbyVideoError(failedEl, failedId);
+      }
+      return;
+    }
+
     if (!activeVideo || !activeVideo.file) {
       setMissingFileError({
         video: activeVideo || ({} as any),
@@ -3224,36 +3281,24 @@ function UnifiedPlayerCore({
       return;
     }
 
-    try {
-      const reader = new FileReader();
-      reader.onerror = () => {
-        // Disk read failed - file moved or renamed!
-        setMissingFileError({
-          video: activeVideo,
-          message: `File "${activeVideo.name}" cannot be found on disk. It may have been renamed or moved after scanning.`,
-        });
-        setCodecWarning(false);
-        setStreamHealthWarning(null);
-      };
-      reader.onload = () => {
-        // File slice was read successfully -> decoding / codec / MIME wrapper issue
-        const errCode = el?.error?.code ?? "unknown";
-        const errMsg = el?.error?.message ? ` (${el.error.message})` : "";
-        attemptStreamMimeFallbackOrFail(
-          el,
-          activeVideo,
-          `Video element decode error code ${errCode}${errMsg}`,
-        );
-      };
-      reader.readAsArrayBuffer(activeVideo.file.slice(0, 32));
-    } catch (err: any) {
-      setMissingFileError({
-        video: activeVideo,
-        message: `File "${activeVideo.name}" cannot be accessed: ${err?.message || "File not found"}`,
-      });
+    const errCode = el?.error?.code ?? "unknown";
+    const errMsg = el?.error?.message ? ` (${el.error.message})` : "";
+    void checkMediaFile(activeVideo.file).then((result) => {
+      const isStillActive = activeVideoRef.current?.id === activeVideo.id;
+      if (result.state === "ok") {
+        // The file itself is fine, so this is a codec or container problem
+        if (isStillActive) {
+          attemptStreamMimeFallbackOrFail(el, activeVideo, `Video element decode error code ${errCode}${errMsg}`);
+        }
+        return;
+      }
+      const message = describeMediaFileState(activeVideo, result);
+      reportBrokenFile(activeVideo, message);
+      if (!isStillActive) return;
+      setMissingFileError({ video: activeVideo, message, isIncomplete: result.state === "incomplete" });
       setCodecWarning(false);
       setStreamHealthWarning(null);
-    }
+    });
   };
 
   // Google Chromecast & Apple AirPlay states
@@ -6609,6 +6654,9 @@ function UnifiedPlayerCore({
     return null;
   }, [thumbnails, resolveVideoFile]);
 
+  const getBlockThumbnailRef = useRef(getBlockThumbnail);
+  getBlockThumbnailRef.current = getBlockThumbnail;
+
   const getBlockFilmstrip = useCallback((b: any): string | null => {
     if (!b) return null;
     if (filmstrips[b.id] && filmstrips[b.id] !== "error") return filmstrips[b.id];
@@ -7047,7 +7095,7 @@ function UnifiedPlayerCore({
   // Low-priority Footage Scrub (gapless) thumbnail trickle during playback:
   // Once the current video has been playing smoothly >= 3s AND its own filmstrip is complete,
   // slowly populate ONE random missing visible Footage Scrub thumbnail at a time.
-  // If playback becomes choppy, generation is cancelled until video playback is paused.
+  // Choppy playback holds it back according to the Filmstrip Creation Priority.
   useEffect(() => {
     const isGaplessBarShown =
       isActive &&
@@ -7072,15 +7120,11 @@ function UnifiedPlayerCore({
         scheduleNext(650);
         return;
       }
-      // If playback got choppy at any point during this play session, stop until paused.
-      if (isFootageScrubCancelledUntilPause()) {
-        return;
-      }
       if (
         scrubStateRef.current !== null ||
         isWheelScrubbingActiveRef.current ||
         isUiBusy() ||
-        shouldSuppressSecondaryDecodersDuringPlayback() ||
+        shouldHoldVisibleThumbsDuringPlayback() ||
         !isActiveVideoFilmstripDoneForPlayback()
       ) {
         scheduleNext(700);
@@ -7100,7 +7144,7 @@ function UnifiedPlayerCore({
         return Boolean((tid && generatingThumbIdsRef.current.has(tid)) || (b.id && generatingThumbIdsRef.current.has(b.id)));
       });
       if (hasAnyBlockInFlight) {
-        scheduleNext(400);
+        scheduleNext(Math.min(400, getVisibleThumbPaceMs()));
         return;
       }
 
@@ -7124,13 +7168,9 @@ function UnifiedPlayerCore({
           ? missingBlocks[Math.floor(Math.random() * missingBlocks.length)]
           : null;
 
-      const rawPrio = cfgStorageRef.current.getItem("stitch_dvr_playback_priority");
-      const isExclusive = rawPrio === "ultra" || isFullscreenPriorityRef.current;
-      const paceMs = isExclusive ? 1100 : 750;
-
       if (chosen) {
         ensureBlockThumbnail(chosen, true);
-        scheduleNext(paceMs);
+        scheduleNext(getVisibleThumbPaceMs());
       } else {
         // Re-check occasionally in case the user pans/zooms or a new block becomes visible
         scheduleNext(1500);
@@ -9070,6 +9110,7 @@ function UnifiedPlayerCore({
         let prevVideo = timelineList[currentIndex - 1];
         for (let i = currentIndex - 1; i >= 0; i--) {
           const cand = timelineList[i];
+          if (isVideoUnplayable(cand.id)) continue;
           const candIsFlag = (cand as any)?.flagId !== undefined || (cand as any)?.flagStartOffsetSec !== undefined;
           if (cand.id !== activeVideo.id || (curIsFlag && candIsFlag && cand !== activeVideo)) {
             prevVideo = cand;
@@ -10463,7 +10504,8 @@ function UnifiedPlayerCore({
   }, [activeVideo?.id, isActive, coreTimelineConstruction, isPlaying, isAnyFullscreen, perfSettings.prioritizeFullscreenPlayback, scrubBarMode, compactScrubSource, isPlayerLocked, resolveVideoFile]);
 
   // Keep the filmstrips of upcoming videos ready: the Playback Buffer while playing,
-  // plus the Idle Buffer while paused. One is requested at a time, nearest first.
+  // plus the Idle Buffer while paused. One is requested at a time, nearest first. After the
+  // nearest ones the thumbnails on screen take their turn, then the remaining filmstrips.
   const filmstripSettings = useFilmstripSettings();
   const wantedAheadFilmstripsRef = useRef(new Set<string>());
   const filmstripsAhead =
@@ -10493,13 +10535,39 @@ function UnifiedPlayerCore({
     }
     wantedAheadFilmstripsRef.current = new Set(upcoming.map((u) => u.video.id));
 
+    // Thumbnails that stay blank (unreadable files, or held back by a setting) must not stop the filmstrips
+    let thumbsLeft = Infinity;
+    let thumbsStalledAt = 0;
+    const isThumbsTurn = () => {
+      const missing = (renderableContinuousBlocksRef.current || []).filter((b: any) => {
+        const id = b?.id || b?.originalId;
+        return id && thumbnailCache.get(id) !== "error" && !getBlockThumbnailRef.current(b);
+      }).length;
+      if (missing === 0 && !hasVisibleThumbWork()) return false;
+      const now = performance.now();
+      if (missing < thumbsLeft) {
+        thumbsLeft = missing;
+        thumbsStalledAt = now;
+      }
+      return now - thumbsStalledAt < 6000;
+    };
+
     const buildNext = () => {
-      if (cancelled || ThumbnailPrioritization.activeFilmstripVisible === false) return;
+      if (cancelled || ThumbnailPrioritization.activeFilmstripVisible === false) {
+        setNearFilmstripsMissing(false);
+        return;
+      }
       const next = upcoming.find(
         ({ video, ids }) =>
           (filmstripFailCountMap.get(video.id) || 0) < 2 && !ids.some((id) => filmstripCache.get(id)),
       );
+      const isNear = Boolean(next) && upcoming.indexOf(next!) < FILMSTRIPS_BEFORE_THUMBS;
+      setNearFilmstripsMissing(isNear);
       if (!next) return;
+      if (!isNear && isThumbsTurn()) {
+        timer = setTimeout(buildNext, 300);
+        return;
+      }
       const { video, file, ids } = next;
       const frames = Math.min(
         18,
@@ -10531,6 +10599,7 @@ function UnifiedPlayerCore({
 
     return () => {
       cancelled = true;
+      setNearFilmstripsMissing(false);
       if (timer) clearTimeout(timer);
     };
   }, [activeVideo?.id, isActive, coreTimelineConstruction, isPlayerLocked, filmstripsAhead, sortedVideos, resolveVideoFile, scrubBarMode, compactScrubSource]);
@@ -13231,7 +13300,7 @@ function UnifiedPlayerCore({
         nextVid = curSorted[0];
       }
     }
-    if (!nextVid || nextVid.id === curActive?.id) return;
+    if (!nextVid || nextVid.id === curActive?.id || preloadFailedIdsRef.current.has(nextVid.id)) return;
 
     if (isPhoto(nextVid.file as any) || isPhoto(nextVid.name)) {
       const key = nextVid.id || nextVid.name || (nextVid.file as any);
@@ -17105,53 +17174,61 @@ function UnifiedPlayerCore({
               </div>
             )}
 
-            {/* Missing or Renamed File Not Found Error Overlay */}
+            {/* A file that can't be opened: a bar at the top, so the picture and the controls stay free */}
             {missingFileError && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-zinc-950/90 z-30 select-none animate-fadeIn pointer-events-auto">
-                <div className="w-16 h-16 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center mb-4 text-amber-400 shadow-[0_0_25px_rgba(245,158,11,0.2)]">
-                  <FileQuestion className="w-8 h-8" />
+              <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 w-[min(620px,calc(100%-24px))] flex items-start gap-3 rounded-xl border border-amber-500/40 bg-zinc-950/95 p-3 text-left shadow-2xl select-none animate-fadeIn pointer-events-auto">
+                <FileQuestion className="w-5 h-5 mt-0.5 shrink-0 text-amber-400" />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div>
+                    <h3 className="text-white text-xs font-semibold">
+                      {isSteamDashVideo(missingFileError.video)
+                        ? "Steam Recording Unavailable"
+                        : missingFileError.isIncomplete
+                          ? "This Video File Is Incomplete"
+                          : "Video File Can't Be Opened"}
+                    </h3>
+                    <p className="text-zinc-300 text-[11px] mt-0.5 leading-relaxed break-words">
+                      {missingFileError.message ||
+                        "This video file could not be opened. If you renamed or moved it after scanning, you can locate it or skip it."}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSkipMissingFile}
+                      className="flex items-center gap-1.5 px-2.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-[11px] font-medium cursor-pointer"
+                    >
+                      <StepForward className="w-3.5 h-3.5" />
+                      <span>Skip to Next</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleLocateFileClick}
+                      className="flex items-center gap-1.5 px-2.5 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-lg text-[11px] font-medium border border-zinc-700 cursor-pointer"
+                      title="Choose the file, if it was renamed or moved"
+                    >
+                      <FolderSearch className="w-3.5 h-3.5" />
+                      <span>Locate File</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleIgnoreMissingFile}
+                      className="flex items-center gap-1.5 px-2.5 py-1.5 bg-zinc-800 hover:bg-red-950/40 hover:text-red-300 text-zinc-300 rounded-lg text-[11px] font-medium border border-zinc-700 cursor-pointer"
+                      title="Leave this file out of playback"
+                    >
+                      <X className="w-3.5 h-3.5 text-red-400" />
+                      <span>Exclude File</span>
+                    </button>
+                  </div>
                 </div>
-                <h3 className="text-white text-lg font-semibold mb-1">
-                  {isSteamDashVideo(missingFileError.video)
-                    ? "Steam Recording Unavailable"
-                    : "File Not Found or Renamed"}
-                </h3>
-                <p className="text-amber-200/90 text-xs font-mono mb-2 max-w-md bg-zinc-900/90 px-3 py-1.5 rounded-lg border border-zinc-800 break-all">
-                  {missingFileError.video.name}
-                </p>
-                <p className="text-zinc-400 text-xs max-w-md mb-6 leading-relaxed">
-                  {missingFileError.message ||
-                    "This video file could not be opened from disk. If you renamed or moved it after scanning, you can locate it manually or skip it."}
-                </p>
-                <div className="flex flex-wrap items-center justify-center gap-3">
-                  <button
-                    type="button"
-                    onClick={handleLocateFileClick}
-                    className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-medium shadow-md shadow-blue-500/20 transition-all cursor-pointer active:scale-95"
-                    title="Browse disk to re-link renamed or moved file"
-                  >
-                    <FolderSearch className="w-4 h-4" />
-                    <span>Locate File Manually</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSkipMissingFile}
-                    className="flex items-center gap-1.5 px-3.5 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-lg text-xs font-medium border border-zinc-700 transition-all cursor-pointer active:scale-95"
-                    title="Skip to next available video"
-                  >
-                    <StepForward className="w-4 h-4" />
-                    <span>Skip to Next</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleIgnoreMissingFile}
-                    className="flex items-center gap-1.5 px-3.5 py-2 bg-zinc-850 hover:bg-red-950/40 hover:border-red-900/60 hover:text-red-300 text-zinc-400 rounded-lg text-xs font-medium border border-zinc-800 transition-all cursor-pointer active:scale-95"
-                    title="Exclude this file so it will be ignored during playback"
-                  >
-                    <X className="w-4 h-4 text-red-400" />
-                    <span>Ignore & Exclude File</span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setMissingFileError(null)}
+                  className="p-0.5 rounded text-zinc-400 hover:text-white cursor-pointer shrink-0"
+                  title="Close"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
             )}
 

@@ -743,6 +743,15 @@ fn scan_native_paths_blocking(
   Ok(results)
 }
 
+/// For each group of paths, the position of the first file that exists, or 0 if none does.
+#[tauri::command(async)]
+fn first_existing_paths(groups: Vec<Vec<String>>) -> Vec<usize> {
+  groups
+    .iter()
+    .map(|paths| paths.iter().position(|p| Path::new(p).is_file()).unwrap_or(0))
+    .collect()
+}
+
 #[tauri::command(async)]
 fn read_native_file_slice(path: String, start: u64, end: u64) -> Result<tauri::ipc::Response, String> {
   if end <= start {
@@ -9026,6 +9035,7 @@ pub fn run() {
       list_directory_entries,
       scan_native_paths,
       read_native_file_slice,
+      first_existing_paths,
       set_desktop_gpu_mode,
       set_webview2_compositor_preset,
       get_desktop_gpu_capabilities,
