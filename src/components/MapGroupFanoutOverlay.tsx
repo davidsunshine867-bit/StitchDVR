@@ -32,7 +32,9 @@ import {
   HighResMapPreviewEntry,
   getCachedHighResMapPreview,
   getCachedMapThumbUrl,
-  prioritizeMapThumbnails,
+  fillMapGroupThumbnails,
+  focusMapThumbnails,
+  cancelHighPriorityBatch,
   requestHighResMapPreview,
   getCachedSharpMapThumb,
   requestMapThumbUrl,
@@ -53,7 +55,9 @@ import {
   type PreviewPlayer,
   type PreviewPlayers,
 } from "./mapPreviewPlayback";
-import { MapAnimateMode, useMapAnimateSettings } from "./mapAnimateSettings";
+import { useMapAnimateSettings } from "./mapAnimateSettings";
+import { useGroupTour } from "./mapGroupTour";
+import { AutoTourControl, GroupCyclePanel, getCyclePanelRect } from "./MapGroupTourControls";
 import { useMediaQualitySettings } from "./mediaQualitySettings";
 import { getFolderFromMediaPath } from "../mapAdvancedFilter";
 import type { MapScreenThumbRect } from "./OfflineVectorMapCanvas";
@@ -147,8 +151,19 @@ function buildObstacleRects(
   obstacles: MapScreenThumbRect[] | undefined,
   preventCoveringMapThumbs: boolean,
   pillHalfWidth: number,
+  cyclePanel: MapScreenThumbRect | null,
 ): Rect[] {
   const out: Rect[] = [];
+
+  // The arrows and the mini scrub bar at the source thumbnail
+  if (cyclePanel) {
+    out.push({
+      x1: cyclePanel.x - 6,
+      y1: cyclePanel.y - 6,
+      x2: cyclePanel.x + cyclePanel.w + 6,
+      y2: cyclePanel.y + cyclePanel.h + 6,
+    });
+  }
 
   // Always keep the highlighted source thumbnail + its top-right X button + bottom badge clear
   out.push({
@@ -413,6 +428,7 @@ function layoutFanoutSlots(
   totalAvailable: number,
   preventCoveringMapThumbs: boolean,
   pillHalfWidth: number,
+  cyclePanel: MapScreenThumbRect | null = null,
 ): { slots: PositionedSlot[]; cardW: number; cardH: number } {
   if (totalAvailable === 0 || width < 180 || height < 140) {
     return { slots: [], cardW: 0, cardH: 0 };
@@ -427,6 +443,7 @@ function layoutFanoutSlots(
     obstacles,
     preventCoveringMapThumbs,
     pillHalfWidth,
+    cyclePanel,
   );
 
   const safeLeft = 14;
@@ -757,7 +774,9 @@ const FanoutCardThumb: React.FC<{
   item: FanoutMediaItem;
   batchTag: string;
   cardCount: number;
-}> = React.memo(({ item, batchTag, cardCount }) => {
+  /** While scrubbing through a group, only a card that stays gets its sharper picture. */
+  canChangeFast: boolean;
+}> = React.memo(({ item, batchTag, cardCount, canChangeFast }) => {
   const isSharp = cardCount <= SHARP_EXPANDED_MAX_CARDS;
   const [sharpUrl, setSharpUrl] = useState<string | null>(() =>
     isSharp ? getCachedSharpMapThumb(item.video, cardCount) : null,
@@ -767,13 +786,19 @@ const FanoutCardThumb: React.FC<{
     setSharpUrl(cached);
     if (!isSharp || cached || !item.video.file) return;
     let alive = true;
-    void requestSharpMapThumb(item.video, cardCount).then((url) => {
-      if (alive && url) setSharpUrl(url);
-    });
+    const timer = window.setTimeout(
+      () => {
+        void requestSharpMapThumb(item.video, cardCount).then((url) => {
+          if (alive && url) setSharpUrl(url);
+        });
+      },
+      canChangeFast ? 300 : 0,
+    );
     return () => {
       alive = false;
+      window.clearTimeout(timer);
     };
-  }, [item.video, cardCount, isSharp]);
+  }, [item.video, cardCount, isSharp, canChangeFast]);
 
   const [thumbUrl, setThumbUrl] = useState<string | null>(() => getCachedMapThumbUrl(item.video));
 
@@ -831,10 +856,6 @@ interface MapGroupFanoutOverlayProps {
   onOpenInfo: (item: FanoutMediaItem, thumbUrl: string | null) => void;
   onFilterMapWithFolder?: (item: FanoutMediaItem, folderPath: string) => void;
   resolveMatchingAlbums: (item: FanoutMediaItem) => Album[];
-  animateCycleStep?: number;
-  isAnimating?: boolean;
-  onVisibleSlotCountChange?: (slotCount: number) => void;
-  onInteractionPauseChange?: (paused: boolean) => void;
   /** Which players can be seen now, and so can show the card under the mouse. */
   visiblePlayers: PreviewPlayers;
   onOpenPlayer: (player: PreviewPlayer) => void;
@@ -849,10 +870,6 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
   onOpenInfo,
   onFilterMapWithFolder,
   resolveMatchingAlbums,
-  animateCycleStep = 0,
-  isAnimating = false,
-  onVisibleSlotCountChange,
-  onInteractionPauseChange,
   visiblePlayers,
   onOpenPlayer,
 }) => {
@@ -906,10 +923,9 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
         setPreviewIdx((cur) => (previewLocked ? cur : null));
         setHoveredIdx(null);
         setAlbumMenuOpen(false);
-        onInteractionPauseChange?.(false);
       }
     }, delay);
-  }, [clearHideTimer, previewLocked, onInteractionPauseChange, expandSettings.previewHideDelayMs]);
+  }, [clearHideTimer, previewLocked, expandSettings.previewHideDelayMs]);
 
   useEffect(() => {
     return () => {
@@ -927,8 +943,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
     setPreviewIdx(null);
     setPreviewLocked(false);
     setAlbumMenuOpen(false);
-    onInteractionPauseChange?.(false);
-  }, [fanout?.clusterKey, clearHideTimer, clearPreviewDelayTimer, onInteractionPauseChange]);
+  }, [fanout?.clusterKey, clearHideTimer, clearPreviewDelayTimer]);
 
   // ESC dismisses fan-out (or closes locked preview first)
   useEffect(() => {
@@ -954,135 +969,77 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
     };
   }, [fanout]);
 
-  const { slots, cardW } = useMemo(() => {
-    if (!fanout) return { slots: [] as PositionedSlot[], cardW: 0, cardH: 0 };
-    return layoutFanoutSlots(
-      originRect,
-      fanout.obstacles,
-      fanout.width,
-      fanout.height,
-      fanout.items.length,
-      expandSettings.preventCoveringMapThumbs,
-      // Without the large preview the Auto-Play choices sit in the bar at the top.
-      playInPlayers && !playInCard ? 430 : 290,
-    );
-  }, [fanout, originRect, expandSettings.preventCoveringMapThumbs, playInPlayers, playInCard]);
+  const total = fanout?.items.length ?? 0;
+  const { slots, cardW, cyclePanel } = useMemo(() => {
+    if (!fanout) return { slots: [] as PositionedSlot[], cardW: 0, cyclePanel: null };
+    const layOut = (panel: MapScreenThumbRect | null) => ({
+      ...layoutFanoutSlots(
+        originRect,
+        fanout.obstacles,
+        fanout.width,
+        fanout.height,
+        total,
+        expandSettings.preventCoveringMapThumbs,
+        // Without the large preview the Auto-Play choices sit in the bar at the top.
+        playInPlayers && !playInCard ? 520 : 310,
+        panel,
+      ),
+      cyclePanel: panel,
+    });
+    const layout = layOut(null);
+    // Only a tour through more items than fit needs room for the arrows and the scrub bar
+    if (!animateSettings.enabled || layout.slots.length === 0 || total <= layout.slots.length) return layout;
+    return layOut(getCyclePanelRect(originRect, fanout.width, fanout.height));
+  }, [
+    fanout,
+    total,
+    originRect,
+    expandSettings.preventCoveringMapThumbs,
+    playInPlayers,
+    playInCard,
+    animateSettings.enabled,
+  ]);
 
-  // Report visible slot count to parent so Animate knows step budget
-  useEffect(() => {
-    onVisibleSlotCountChange?.(slots.length);
-  }, [slots.length, onVisibleSlotCountChange]);
-
-  // Stateful slot assignment supporting Sequential, Random (N per tick), and All (batch swap)
-  const animAllocRef = useRef<{
-    sig: string;
-    lastStep: number;
-    cursor: number;
-    assignedIndices: number[];
-    updatedSlots: Set<number>;
-    shownCount: number;
-  }>({
-    sig: "",
-    lastStep: -1,
-    cursor: 0,
-    assignedIndices: [],
-    updatedSlots: new Set(),
-    shownCount: 0,
+  const progressRef = useRef<HTMLDivElement | null>(null);
+  const [isOnCyclePanel, setIsOnCyclePanel] = useState(false);
+  const tour = useGroupTour({
+    groupKey: fanout?.clusterKey ?? "",
+    slotCount: slots.length,
+    total,
+    settings: animateSettings,
+    isHeld: hoveredIdx !== null || previewIdx !== null || isOnCyclePanel,
+    resumeDelayMs: expandSettings.previewHideDelayMs,
+    progressRef,
   });
+  const { state: tourState, isTouring, isCycling, turn, jumpTo } = tour;
+  const isPanelShown = isCycling && cyclePanel !== null;
+  useEffect(() => {
+    if (!isPanelShown) setIsOnCyclePanel(false);
+  }, [isPanelShown]);
 
-  const { cards, recentlyUpdatedSlots, shownProgressCount } = useMemo(() => {
-    if (!fanout || slots.length === 0) {
-      return {
-        cards: [] as Array<{ slot: PositionedSlot; item: FanoutMediaItem }>,
-        recentlyUpdatedSlots: new Set<number>(),
-        shownProgressCount: 0,
-      };
-    }
+  const cards = useMemo(
+    () =>
+      fanout
+        ? slots
+            .slice(0, tourState.indices.length)
+            .map((slot, idx) => ({ slot, item: fanout.items[tourState.indices[idx]] }))
+        : [],
+    [fanout, slots, tourState.indices],
+  );
 
-    const items = fanout.items;
-    const slotCount = slots.length;
-    const total = items.length;
-    const mode: MapAnimateMode = animateSettings.mode;
-    const sig = `${fanout.clusterKey}|${slotCount}|${total}|${mode}`;
-
-    const alloc = animAllocRef.current;
-    if (alloc.sig !== sig || !isAnimating || animateCycleStep <= 0 || alloc.lastStep > animateCycleStep) {
-      const initialIndices = new Array<number>(slotCount);
-      for (let i = 0; i < slotCount; i++) {
-        initialIndices[i] = i % total;
-      }
-      alloc.sig = sig;
-      alloc.lastStep = 0;
-      alloc.cursor = Math.min(total, slotCount);
-      alloc.assignedIndices = initialIndices;
-      alloc.updatedSlots = new Set<number>();
-      alloc.shownCount = Math.min(total, slotCount);
-    }
-
-    if (isAnimating && animateCycleStep > alloc.lastStep && total > 0) {
-      const stepDelta = Math.min(8, animateCycleStep - alloc.lastStep);
-      for (let s = 0; s < stepDelta; s++) {
-        const curStep = alloc.lastStep + s + 1;
-        if (mode === "sequential") {
-          const slotIdx = (curStep - 1) % slotCount;
-          const itemIdx = (slotCount + curStep - 1) % total;
-          alloc.assignedIndices[slotIdx] = itemIdx;
-          alloc.updatedSlots = new Set([slotIdx]);
-          alloc.shownCount = Math.min(total, slotCount + curStep);
-        } else if (mode === "random") {
-          const replaceCount = Math.min(slotCount, Math.max(1, animateSettings.randomReplaceCount));
-          // Pick `replaceCount` distinct slots randomly via partial Fisher-Yates
-          const pool: number[] = new Array(slotCount);
-          for (let i = 0; i < slotCount; i++) pool[i] = i;
-          for (let i = 0; i < replaceCount; i++) {
-            const j = i + Math.floor(Math.random() * (slotCount - i));
-            const tmp = pool[i];
-            pool[i] = pool[j];
-            pool[j] = tmp;
-          }
-          const picked = new Set<number>();
-          for (let i = 0; i < replaceCount; i++) {
-            const sIdx = pool[i];
-            picked.add(sIdx);
-            if (total > slotCount) {
-              alloc.assignedIndices[sIdx] = alloc.cursor % total;
-              alloc.cursor += 1;
-            } else if (total > 1) {
-              // Ensure slot visually swaps to a different image in smaller groups
-              let candidate = Math.floor(Math.random() * total);
-              if (candidate === alloc.assignedIndices[sIdx]) {
-                candidate = (candidate + 1) % total;
-              }
-              alloc.assignedIndices[sIdx] = candidate;
-            }
-          }
-          alloc.updatedSlots = picked;
-          alloc.shownCount = Math.min(total, Math.max(slotCount, alloc.cursor));
-        } else {
-          // mode === "all": replace all visible thumbnails with the next batch at once
-          const batchStart = (curStep * slotCount) % total;
-          const allPicked = new Set<number>();
-          for (let i = 0; i < slotCount; i++) {
-            alloc.assignedIndices[i] = (batchStart + i) % total;
-            allPicked.add(i);
-          }
-          alloc.updatedSlots = allPicked;
-          alloc.shownCount = Math.min(total, (curStep + 1) * slotCount);
-        }
-      }
-      alloc.lastStep = animateCycleStep;
-    }
-
-    const out = slots.map((slot, idx) => ({
-      slot,
-      item: items[alloc.assignedIndices[idx] % total],
-    }));
-    return {
-      cards: out,
-      recentlyUpdatedSlots: new Set(alloc.updatedSlots),
-      shownProgressCount: alloc.shownCount,
-    };
-  }, [fanout, slots, isAnimating, animateCycleStep, animateSettings.mode, animateSettings.randomReplaceCount]);
+  /** Shows other cards by hand; a preview that is still open belongs to a card that goes away. */
+  const browse = useCallback(
+    (move: () => void) => {
+      clearHideTimer();
+      clearPreviewDelayTimer();
+      setHoveredIdx(null);
+      setPreviewIdx(null);
+      setPreviewLocked(false);
+      setAlbumMenuOpen(false);
+      move();
+    },
+    [clearHideTimer, clearPreviewDelayTimer],
+  );
 
   const focusedCard = previewIdx !== null ? cards[previewIdx] ?? null : null;
 
@@ -1100,19 +1057,30 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
 
   const batchTag = fanout ? `group:${fanout.clusterKey}` : "";
 
-  // Prioritize all currently visible expanded cards (plus next lookahead items during Animate)
+  // The cards on screen first, then the rest of the group while the tour runs
   useEffect(() => {
-    if (!fanout || cards.length === 0) return;
-    const toWarm = cards.map((c) => c.item.video);
-    if (isAnimating && fanout.items.length > cards.length) {
-      const start = Math.min(fanout.items.length, cards.length + animateCycleStep);
-      const end = Math.min(fanout.items.length, start + 8);
-      for (let i = start; i < end; i++) {
-        toWarm.push(fanout.items[i].video);
-      }
-    }
-    prioritizeMapThumbnails(toWarm, batchTag, toWarm.length);
-  }, [fanout, cards, batchTag, isAnimating, animateCycleStep]);
+    if (cards.length > 0) focusMapThumbnails(cards.map((c) => c.item.video), batchTag);
+  }, [cards, batchTag]);
+  useEffect(() => {
+    if (batchTag) return () => cancelHighPriorityBatch(batchTag);
+  }, [batchTag]);
+
+  const groupVideos = useMemo(() => fanout?.items.map((it) => it.video) ?? [], [fanout]);
+  const tourWindowRef = useRef({ start: 0, end: 0 });
+  tourWindowRef.current = { start: tourState.end - tourState.indices.length, end: tourState.end };
+  const fillRef = useRef<ReturnType<typeof fillMapGroupThumbnails> | null>(null);
+  useEffect(() => {
+    if (!isCycling) return;
+    const fill = fillMapGroupThumbnails(groupVideos, `${batchTag}:rest`, () => tourWindowRef.current);
+    fillRef.current = fill;
+    return () => {
+      fillRef.current = null;
+      fill.stop();
+    };
+  }, [isCycling, groupVideos, batchTag]);
+  useEffect(() => {
+    fillRef.current?.wake();
+  }, [tourState.end]);
 
   // Pre-warm mega-preview image (instant cached thumb + high-res upgrade) + optional auto-play video stream
   const [previewThumbUrl, setPreviewThumbUrl] = useState<string | null>(null);
@@ -1206,11 +1174,6 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
   const closeLeft = Math.min(fanout.width - 28, Math.max(4, originRect.x + originRect.w - 11));
   const closeTop = Math.min(fanout.height - 28, Math.max(4, originRect.y - 11));
 
-  const shownProgress =
-    isAnimating && animateCycleStep > 0
-      ? Math.min(fanout.items.length, shownProgressCount)
-      : cards.length;
-
   return (
     <div className="absolute inset-0 z-[18] pointer-events-none overflow-hidden">
       {/* Subtle dark veil so fanned-out photos pop while uncovered map thumbnails stay crisp & hoverable */}
@@ -1282,7 +1245,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
           zIndex: 21,
         }}
       >
-        <div
+        {!isPanelShown && <div
           className="absolute top-full mt-0.5 left-1/2 -translate-x-1/2 flex items-center gap-1.5 pl-2 pr-1 py-0.5 rounded-full text-[9.5px] font-semibold tracking-wide whitespace-nowrap shadow-lg"
           style={{
             backgroundColor: "rgba(9, 9, 11, 0.94)",
@@ -1290,12 +1253,24 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
             color: accentHex,
           }}
         >
-          {isAnimating && fanout.items.length > slots.length
-            ? `${shownProgress} / ${fanout.totalCount.toLocaleString()} cycling`
-            : `${cards.length} of ${fanout.totalCount.toLocaleString()} expanded`}
+          {`${cards.length} of ${fanout.totalCount.toLocaleString()} expanded`}
           <FilmstripButton title={filmstripButtonTitle(fanout.totalCount)} onPress={onPlayAll} />
-        </div>
+        </div>}
       </div>
+
+      {isPanelShown && (
+        <GroupCyclePanel
+          rect={cyclePanel}
+          originRect={originRect}
+          items={fanout.items}
+          windowStart={tourState.end - tourState.indices.length}
+          windowEnd={tourState.end}
+          accentHex={accentHex}
+          onTurn={(direction) => browse(() => turn(direction))}
+          onJump={(index) => browse(() => jumpTo(index))}
+          onHoldChange={setIsOnCyclePanel}
+        />
+      )}
 
       {/* Close X button pinned directly at the top-right corner of the source thumbnail */}
       <button
@@ -1319,31 +1294,37 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
 
       {/* Top-center discrete status pill bar to dismiss manually */}
       <div
-        className="absolute top-2 left-1/2 -translate-x-1/2 pointer-events-auto z-30 flex items-center gap-2 px-3 py-1 rounded-full bg-zinc-950/92 border border-zinc-700/80 shadow-xl backdrop-blur-md text-[11px] text-zinc-200"
+        className="absolute top-2 left-1/2 -translate-x-1/2 w-max whitespace-nowrap pointer-events-auto z-30 flex items-center gap-2 px-3 py-1 rounded-full bg-zinc-950/92 border border-zinc-700/80 shadow-xl backdrop-blur-md text-[11px] text-zinc-200"
         onPointerDown={(e) => e.stopPropagation()}
       >
         <span
-          className={`w-2 h-2 rounded-full shrink-0 ${isAnimating ? "animate-pulse" : ""}`}
+          className={`w-2 h-2 rounded-full shrink-0 ${isTouring && !tour.isPaused ? "animate-pulse" : ""}`}
           style={{ backgroundColor: accentHex }}
         />
         <span className="truncate max-w-[180px] font-medium">
           {fanout.groupLabel}
         </span>
         <span className="font-mono text-[10px] text-zinc-400">
-          {isAnimating && fanout.items.length > slots.length
-            ? `${shownProgress} / ${fanout.totalCount.toLocaleString()} shown`
+          {isCycling
+            ? `${tourState.end.toLocaleString()} / ${total.toLocaleString()} shown`
             : `${cards.length} of ${fanout.totalCount.toLocaleString()} shown`}
         </span>
         {playInPlayers && !playInCard ? (
           <AutoPlayChoices visible={visiblePlayers} onOpenPlayer={onOpenPlayer} />
-        ) : (
+        ) : !isTouring && (
         <span className="text-[10px] text-zinc-500 hidden md:inline">
-          {isAnimating
-            ? "· Auto-touring (hover card to pause)"
-            : expandSettings.previewExpandMode === "click"
+          {expandSettings.previewExpandMode === "click"
               ? "· Click card to enlarge · move map to clear"
               : `· Hold card ${(expandSettings.previewExpandDelayMs / 1000).toFixed(expandSettings.previewExpandDelayMs % 100 === 0 ? 1 : 2)}s to enlarge · move map to clear`}
         </span>
+        )}
+        {isTouring && (
+          <AutoTourControl
+            isShort={playInPlayers && !playInCard}
+            isPaused={tour.isPaused}
+            onPausedChange={tour.setPaused}
+            progressRef={progressRef}
+          />
         )}
         <button
           type="button"
@@ -1358,7 +1339,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
       {/* Interactive maximized fanned-out thumbnail cards (deep blue outline to distinguish from glowing map thumbnails) */}
       {cards.map(({ slot, item }, idx) => {
         const isHot = hoveredIdx === idx || previewIdx === idx;
-        const isJustUpdated = isAnimating && recentlyUpdatedSlots.has(idx) && !isHot;
+        const isJustUpdated = isTouring && tourState.updatedSlots.has(idx) && !isHot;
         const isLarge = cardW >= 132;
         const isHuge = cardW >= 240;
         const borderClass = isHot
@@ -1378,7 +1359,6 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
               clearPreviewDelayTimer();
               setAlbumMenuOpen(false);
               setHoveredIdx(idx);
-              onInteractionPauseChange?.(true);
 
               // Immediately warm the high-resolution preview in the background while hovering / ring fills
               if (item.video.file) {
@@ -1434,11 +1414,9 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
               if (previewIdx === idx && previewLocked) {
                 setPreviewLocked(false);
                 setPreviewIdx(null);
-                onInteractionPauseChange?.(false);
               } else {
                 setPreviewIdx(idx);
                 setPreviewLocked(true);
-                onInteractionPauseChange?.(true);
               }
             }}
             className={`absolute pointer-events-auto rounded-lg overflow-hidden bg-zinc-950 cursor-pointer transition-all duration-150 group ${borderClass}`}
@@ -1453,7 +1431,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
             }}
             title={`${item.video.name}${item.timestampMs > 0 ? " · " + new Date(item.timestampMs).toLocaleDateString() : ""}`}
           >
-            <FanoutCardThumb item={item} batchTag={batchTag} cardCount={cards.length} />
+            <FanoutCardThumb item={item} batchTag={batchTag} cardCount={cards.length} canChangeFast={isCycling} />
             {!item.isPhotoItem && <VideoTriangle />}
             <div
               className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/92 via-black/55 to-transparent flex items-center justify-between gap-2 font-mono text-zinc-100 ${
@@ -1518,7 +1496,6 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
             onMouseEnter={() => {
               isPointerOverCardOrPreviewRef.current = true;
               clearHideTimer();
-              onInteractionPauseChange?.(true);
             }}
             onMouseLeave={() => {
               isPointerOverCardOrPreviewRef.current = false;
@@ -1630,7 +1607,6 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
                       setPreviewLocked(false);
                       setPreviewIdx(null);
                       setHoveredIdx(null);
-                      onInteractionPauseChange?.(false);
                     }}
                     className="absolute top-2.5 right-2.5 p-1.5 rounded-full bg-black/75 border border-zinc-600 text-zinc-200 hover:text-white hover:bg-zinc-800 cursor-pointer"
                     title="Close preview"

@@ -294,10 +294,7 @@ self.onmessage = (ev: MessageEvent<WorkerMessage>) => {
         if (pt.isCalc) cell.hasCalculated = true;
         else cell.hasReal = true;
         if (pt.isOcean) cell.oceanCount += 1;
-        const memberCap = step <= 0.00002 ? 2000 : 96;
-        if (cell.memberIndices.length < memberCap) {
-          cell.memberIndices.push(pt.idx);
-        }
+        cell.memberIndices.push(pt.idx);
       }
     }
 
