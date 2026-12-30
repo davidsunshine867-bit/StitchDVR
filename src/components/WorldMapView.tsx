@@ -234,6 +234,7 @@ import {
   ScreensaverPace,
   ScreensaverPhase,
 } from "./MapScreensaverOverlay";
+import { MemoryShowBackButtons } from "./SkipButtons";
 import { DetectedHomeBase } from "./mapDiscoveryUtils";
 import {
   MemoryShowHistoryEntry,
@@ -1734,7 +1735,14 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     if (raw === "slow" || raw === "medium" || raw === "brisk" || raw === "discovery") return raw;
     return "discovery";
   });
-  const [screensaverNav, setScreensaverNav] = useState<{ seq: number; dir: 1 | -1 }>({ seq: 0, dir: 1 });
+  const [screensaverNav, setScreensaverNav] = useState<{ seq: number; dir: 1 | -1; backSec: number }>({
+    seq: 0,
+    dir: 1,
+    backSec: 0,
+  });
+  const showNextMemory = () => setScreensaverNav((n) => ({ seq: n.seq + 1, dir: 1, backSec: 0 }));
+  /** Memory Show: back one memory, or back by a number of seconds. */
+  const showGoBack = (backSec: number) => setScreensaverNav((n) => ({ seq: n.seq + 1, dir: -1, backSec }));
   const [screensaverCounter, setScreensaverCounter] = useState<{ index: number; total: number; cycle: number }>({
     index: 0,
     total: 0,
@@ -5506,6 +5514,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
           {screensaverActive ? (
             <div className="flex items-center gap-1 bg-zinc-950 border border-emerald-500/40 rounded-lg p-0.5">
+              <MemoryShowBackButtons onGoBack={showGoBack} />
               <button
                 type="button"
                 onClick={() => setScreensaverPaused((p) => !p)}
@@ -5542,15 +5551,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setScreensaverNav((n) => ({ seq: n.seq + 1, dir: -1 }))}
-                className="p-1 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer"
-                title="Previous memory"
-              >
-                <SkipBack className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setScreensaverNav((n) => ({ seq: n.seq + 1, dir: 1 }))}
+                onClick={showNextMemory}
                 className="p-1 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer"
                 title="Next memory"
               >
@@ -7067,6 +7068,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             points={useViewportForShow ? listPoints : filteredPoints}
             navSeq={screensaverNav.seq}
             navDir={screensaverNav.dir}
+            navBackSec={screensaverNav.backSec}
             pulseScreenPosRef={pulseScreenPosRef}
             onFocusMemory={handleScreensaverFocus}
             onPhaseChange={handleScreensaverPhase}
@@ -7214,6 +7216,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 px-2 py-1.5 rounded-xl bg-zinc-950/80 border border-white/15 backdrop-blur-md shadow-2xl text-[11px]">
+                {screensaverActive && <MemoryShowBackButtons onGoBack={showGoBack} />}
                 <button
                   type="button"
                   onClick={() => {
@@ -7261,15 +7264,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   <>
                     <button
                       type="button"
-                      onClick={() => setScreensaverNav((n) => ({ seq: n.seq + 1, dir: -1 }))}
-                      className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 cursor-pointer"
-                      title="Previous memory"
-                    >
-                      <SkipBack className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setScreensaverNav((n) => ({ seq: n.seq + 1, dir: 1 }))}
+                      onClick={showNextMemory}
                       className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 cursor-pointer"
                       title="Next memory"
                     >
