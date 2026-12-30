@@ -211,6 +211,7 @@ import {
   prioritizeMapThumbnails,
   requestMapThumbUrl,
 } from "./mapThumbnailHelper";
+import { VideoTriangle } from "./MapThumbMarks";
 import MapThumbSizeSlider from "./MapThumbSizeSlider";
 import {
   getMapExpandSettings,
@@ -3357,6 +3358,19 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
   // Resolve a thumbnail URL for a map pin/cluster (used by both 2D and 3D Thumbnail pin modes).
   // Also records the exact video displayed on each cluster so hovering opens with that exact picture first!
+  /** Clusters are asked on every drawn frame, so each group is looked through only once. */
+  const hasClusterVideo = useMemo(() => {
+    const known = new Map<string, boolean>();
+    return (key: string): boolean => {
+      let has = known.get(key);
+      if (has === undefined) {
+        has = clusterMap.get(key)?.items.some((item) => !item.isPhotoItem) ?? false;
+        known.set(key, has);
+      }
+      return has;
+    };
+  }, [clusterMap]);
+
   const getClusterThumbUrl = useCallback(
     (cluster: OfflineMapPinCluster, _shuffleIdx: number): string | null => {
       const grp = clusterMap.get(cluster.key);
@@ -6036,6 +6050,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                                 title="Play stitched timeline starting at this item in Map Player"
                               >
                                 <MapSidebarThumb video={pt.video} isPhotoItem={pt.isPhotoItem} />
+                                {!pt.isPhotoItem && <VideoTriangle className="group-hover/th:opacity-0" />}
                                 <span
                                   className={`absolute top-1 right-1 text-[8.5px] font-mono px-1 rounded bg-black/80 ${
                                     pt.isCalculated ? "text-amber-300" : "text-emerald-300"
@@ -6297,6 +6312,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 selectedClusterKey={selectedClusterKey}
                 onSelectCluster={handleSelectMapCluster}
             onPlayGroup={handlePlayThumbnail}
+            hasClusterVideo={hasClusterVideo}
                 cameraTarget={cameraTarget}
                 initialOrbit={savedMapSession.globeOrbit}
                 onOrbitSave={(orbit) => {
@@ -6480,6 +6496,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             selectedCoords={activeSpotlight?.cluster.coords ?? null}
             onSelectCluster={handleSelectMapCluster}
             onPlayGroup={handlePlayThumbnail}
+            hasClusterVideo={hasClusterVideo}
             cameraTarget={cameraTarget}
             fitTarget={fitTarget}
             initialCamera={savedMapSession.camera}
@@ -6640,6 +6657,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
                       />
+                      {!selectedPoint.isPhotoItem && <VideoTriangle className="group-hover/popth:opacity-0" />}
                       <div className="absolute inset-0 bg-black/0 group-hover/popth:bg-black/30 flex items-center justify-center transition-colors">
                         <Play className="w-6 h-6 text-white opacity-0 group-hover/popth:opacity-100" />
                       </div>

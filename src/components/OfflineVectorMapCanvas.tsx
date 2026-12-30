@@ -15,6 +15,13 @@ import {
   getMapThumbScale,
   subscribeMapThumbScale,
 } from "./mapThumbScale";
+import {
+  drawThumbFilmstripButton,
+  filmstripButtonTitle,
+  drawVideoTriangle,
+  isOnThumbButton,
+  thumbFilmstripButton,
+} from "./MapThumbMarks";
 
 export type OfflineMapTheme = "dark" | "atlas" | "blueprint" | "real";
 
@@ -104,32 +111,6 @@ export interface OfflineMapHoverPayload {
   allThumbRects?: MapScreenThumbRect[];
 }
 
-/** The round play button in the bottom right corner of a thumbnail. */
-export function thumbPlayButton(rect: { x: number; y: number; w: number; h: number }) {
-  const r = Math.max(7, Math.min(16, Math.min(rect.w, rect.h) * 0.19));
-  return { x: rect.x + rect.w - r - 3, y: rect.y + rect.h - r - 3, r };
-}
-
-export function drawThumbPlayButton(
-  ctx: CanvasRenderingContext2D,
-  { x, y, r }: { x: number; y: number; r: number },
-): void {
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fillStyle = "rgba(9, 9, 11, 0.82)";
-  ctx.fill();
-  ctx.strokeStyle = "#ffffff";
-  ctx.lineWidth = Math.max(1.2, r * 0.12);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(x - r * 0.3, y - r * 0.48);
-  ctx.lineTo(x + r * 0.55, y);
-  ctx.lineTo(x - r * 0.3, y + r * 0.48);
-  ctx.closePath();
-  ctx.fillStyle = "#ffffff";
-  ctx.fill();
-}
-
 const camKey = (c: { mx: number; my: number; zoom: number }) =>
   `${c.mx.toFixed(9)},${c.my.toFixed(9)},${c.zoom.toFixed(4)}`;
 
@@ -141,8 +122,10 @@ interface OfflineVectorMapCanvasProps {
   /** Where the selected item is, for one that has no cluster of its own. */
   selectedCoords?: GpsCoordinates | null;
   onSelectCluster: (clusterKey: string | null) => void;
-  /** Adds a round play button to every thumbnail, which plays all of its items. */
+  /** Adds a filmstrip button to every thumbnail, which plays all of its items. */
   onPlayGroup?: (members: OfflineMapPinCluster[]) => void;
+  /** Whether a video is among the items, which puts a triangle on the thumbnail. */
+  hasClusterVideo?: (clusterKey: string) => boolean;
   cameraTarget?: OfflineMapCameraTarget | null;
   fitTarget?: OfflineMapFitTarget | null;
   initialCamera?: OfflineMapCameraSnapshot | null;
@@ -578,6 +561,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   selectedCoords = null,
   onSelectCluster,
   onPlayGroup,
+  hasClusterVideo,
   cameraTarget,
   fitTarget,
   initialCamera,
@@ -618,6 +602,10 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   onMapMoveOrZoomOutRef.current = onMapMoveOrZoomOut;
   const onPlayGroupRef = useRef(onPlayGroup);
   onPlayGroupRef.current = onPlayGroup;
+  const hasClusterVideoRef = useRef(hasClusterVideo);
+  hasClusterVideoRef.current = hasClusterVideo;
+  /** The thumbnail whose filmstrip button is under the mouse. */
+  const hoveredButtonKeyRef = useRef<string | null>(null);
   const locationPickerRef = useRef(locationPicker);
   locationPickerRef.current = locationPicker;
   const onPickLocationRef = useRef(onPickLocation);
@@ -1818,6 +1806,8 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       ctx.lineWidth = isSelected ? 2.6 : 2.1;
       ctx.stroke();
 
+      if (sc.members.some((m) => hasClusterVideoRef.current?.(m.key))) drawVideoTriangle(ctx, sc.thumbRect!);
+
       // Count badge
       if (sc.itemCount > 1) {
         const txt = sc.itemCount > 999 ? "999+" : String(sc.itemCount);
@@ -1837,7 +1827,13 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         ctx.fillText(txt, bx + bw / 2, by + bh / 2 + 0.5);
       }
 
-      if (onPlayGroupRef.current) drawThumbPlayButton(ctx, thumbPlayButton(sc.thumbRect!));
+      if (onPlayGroupRef.current) {
+        drawThumbFilmstripButton(
+          ctx,
+          thumbFilmstripButton(sc.thumbRect!),
+          sc.key === hoveredButtonKeyRef.current,
+        );
+      }
     }
 
     // Active pulsing beacon ring during screensaver + live screen position broadcast
@@ -2275,8 +2271,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     (px: number, py: number): ScreenCluster | null => {
       const card = onPlayGroupRef.current ? findHitThumbCard(px, py) : null;
       if (!card) return null;
-      const btn = thumbPlayButton(card.thumbRect!);
-      return Math.hypot(px - btn.x, py - btn.y) <= btn.r + 2 ? card : null;
+      return isOnThumbButton(thumbFilmstripButton(card.thumbRect!), px, py) ? card : null;
     },
     [findHitThumbCard],
   );
@@ -2688,6 +2683,12 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       // Hover hit-test
       const hit = findHitCluster(px, py);
       setHoveredCluster((prev) => (prev?.key === hit?.key && prev?.itemCount === hit?.itemCount ? prev : hit));
+      const buttonCard = findHitPlayButton(px, py);
+      if ((buttonCard?.key ?? null) !== hoveredButtonKeyRef.current) {
+        hoveredButtonKeyRef.current = buttonCard?.key ?? null;
+        e.currentTarget.title = buttonCard ? filmstripButtonTitle(buttonCard.itemCount) : "";
+        scheduleDraw();
+      }
       let allThumbRects: MapScreenThumbRect[] | undefined;
       if (hit && pinDisplayMode === "thumbnails" && thumbCardsRef.current.length > 0) {
         allThumbRects = [];
@@ -2704,9 +2705,9 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
           }
         }
       }
-      // The play button counts as outside the thumbnail, so resting on it never expands the group.
+      // The filmstrip button counts as outside the thumbnail, so resting on it never expands the group.
       onHoverClusterRef.current?.(
-        hit && !findHitPlayButton(px, py)
+        hit && !buttonCard
           ? {
               members: hit.members,
               itemCount: hit.itemCount,
@@ -2892,6 +2893,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         onPointerCancel={handlePointerUp}
         onPointerLeave={() => {
           setHoveredCluster(null);
+          hoveredButtonKeyRef.current = null;
           setCursorCoords(null);
           onHoverClusterRef.current?.(null);
         }}
