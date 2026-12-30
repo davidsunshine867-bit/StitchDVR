@@ -127,6 +127,106 @@ export function cancelHighPriorityBatch(batchTag: string): void {
   }
 }
 
+/** True when no picture could be made of this file, so that asking again is of no use. */
+export function hasMapThumbFailed(video: VideoFile): boolean {
+  return failedIds.has(video.id);
+}
+
+/**
+ * The expanded cards that are on screen now go before everything else. Cards of the same group that
+ * were passed while scrubbing are taken off the list, so that they don't hold these up.
+ */
+export function focusMapThumbnails(videos: VideoFile[], batchTag: string): void {
+  const wanted = new Set(videos.map((v) => v.id));
+  for (let i = highQueue.length - 1; i >= 0; i--) {
+    const job = highQueue[i];
+    if (job.batchTag !== batchTag || wanted.has(job.id)) continue;
+    highQueue.splice(i, 1);
+    queuedJobsById.delete(job.id);
+    job.cancel();
+  }
+  prioritizeMapThumbnails(videos, batchTag, videos.length);
+  const first = highQueue.filter((job) => wanted.has(job.id));
+  const rest = highQueue.filter((job) => !wanted.has(job.id));
+  highQueue.splice(0, highQueue.length, ...first, ...rest);
+}
+
+/**
+ * Makes the thumbnails of a whole expanded group in the background: first the next cards, then the
+ * previous ones, then the rest in order. Waits while a video plays. Returns a function to stop it,
+ * and one to call when other cards are shown.
+ */
+export function fillMapGroupThumbnails(
+  videos: VideoFile[],
+  batchTag: string,
+  getWindow: () => { start: number; end: number },
+): { stop: () => void; wake: () => void } {
+  const waiting = new Set<string>();
+  // In order, each file is asked for once: in a huge group the oldest pictures leave the memory again
+  let frontier = 0;
+  let isStopped = false;
+  let retryTimer: number | null = null;
+
+  const isMissing = (video: VideoFile | undefined): video is VideoFile =>
+    Boolean(video?.file) && !waiting.has(video!.id) && !failedIds.has(video!.id) && !getCachedMapThumbUrl(video);
+
+  const pickNext = (): VideoFile | null => {
+    const { start, end } = getWindow();
+    const size = end - start;
+    for (let i = Math.max(0, start); i < Math.min(videos.length, end + size); i++) {
+      if (isMissing(videos[i])) return videos[i];
+    }
+    for (let i = Math.min(videos.length, start) - 1; i >= Math.max(0, start - size); i--) {
+      if (isMissing(videos[i])) return videos[i];
+    }
+    while (frontier < videos.length) {
+      const video = videos[frontier++];
+      if (isMissing(video)) return video;
+    }
+    return null;
+  };
+
+  const retryLater = () => {
+    if (retryTimer !== null || isStopped) return;
+    retryTimer = window.setTimeout(() => {
+      retryTimer = null;
+      wake();
+    }, 700);
+  };
+
+  const wake = () => {
+    while (!isStopped && waiting.size < getThumbQualityConfig().maxConcurrentHigh) {
+      if (ThumbnailPrioritization.isPlaying || isPreviewPlaybackActive() || isBackgroundProcessingPaused()) {
+        retryLater();
+        return;
+      }
+      const video = pickNext();
+      if (!video) return;
+      waiting.add(video.id);
+      void requestMapThumbUrl(video, { allowWhileBackgroundPaused: true, priority: "high", batchTag }).then((url) => {
+        waiting.delete(video.id);
+        if (url || failedIds.has(video.id)) {
+          wake();
+        } else {
+          // Taken off the list for something more urgent
+          frontier = Math.min(frontier, Math.max(0, videos.indexOf(video)));
+          retryLater();
+        }
+      });
+    }
+  };
+
+  wake();
+  return {
+    wake,
+    stop: () => {
+      isStopped = true;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      cancelHighPriorityBatch(batchTag);
+    },
+  };
+}
+
 function promoteQueuedJob(
   id: string,
   priority: MapThumbPriority,
