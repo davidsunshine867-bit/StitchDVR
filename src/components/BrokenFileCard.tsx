@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight, Copy, FileWarning, FolderOpen, FolderSearch, RotateCw, X } from "lucide-react";
 import { type BrokenFile, dismissAllBrokenFiles, dismissBrokenFile, reviewBrokenFile, useBrokenFiles } from "../brokenFiles";
+import { useIsWindowFullscreen } from "../fullscreenState";
 import { surfacePortalTarget } from "../multiscreen/surfaceContext";
 import { showInExplorer } from "../showInExplorer";
 import { showAppToast } from "../toastUtils";
@@ -18,32 +19,27 @@ const copy = async (text: string, what: string) => {
   showAppToast(ok ? { variant: "success", message: `${what} copied` } : { variant: "error", message: `Couldn't copy the ${what.toLowerCase()}` });
 };
 
-/** The host has to be inside the full screen element, because nothing outside it is drawn. */
-const getHost = (win: Window): HTMLElement => {
-  const target = win.closed ? window : win;
-  return (target.document.fullscreenElement as HTMLElement | null) ?? surfacePortalTarget(target);
-};
-
-/** Warns about files that can't be played. Stays until each one has been opened and then dismissed. */
+/**
+ * Warns about files that can't be played. Stays until each one has been opened and then dismissed.
+ * In full screen nothing shows; the card waits until full screen is left.
+ */
 export const BrokenFileCard: React.FC = () => {
   const files = useBrokenFiles();
   const [index, setIndex] = useState(0);
   const [, redraw] = useState(0);
   const file: BrokenFile | undefined = files[Math.min(index, files.length - 1)];
-  const win = file?.win;
+  // An undocked window that was closed leaves its cards to the main one
+  const win = file && (file.win.closed ? window : file.win);
+  const isFullscreen = useIsWindowFullscreen(win);
 
   useEffect(() => {
     if (!win) return;
     const update = () => redraw((n) => n + 1);
-    win.document.addEventListener("fullscreenchange", update);
     win.addEventListener("pagehide", update);
-    return () => {
-      win.document.removeEventListener("fullscreenchange", update);
-      win.removeEventListener("pagehide", update);
-    };
+    return () => win.removeEventListener("pagehide", update);
   }, [win]);
 
-  if (!file) return null;
+  if (!file || !win || isFullscreen) return null;
   const at = files.indexOf(file);
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
 
@@ -161,6 +157,6 @@ export const BrokenFileCard: React.FC = () => {
         )}
       </section>
     </div>,
-    getHost(file.win),
+    surfacePortalTarget(win),
   );
 };

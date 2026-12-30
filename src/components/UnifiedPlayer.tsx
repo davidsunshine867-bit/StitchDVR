@@ -343,6 +343,7 @@ import {
 import { convertNativeFileSrc, isTauriDesktop, remuxSteamDashSegment } from "../platformFs";
 import { showInExplorer } from "../showInExplorer";
 import { resumeMapThumbnails } from "./mapThumbnailHelper";
+import { useIsWindowFullscreen, useReportFullscreen } from "../fullscreenState";
 import { forgetBrokenFile, moveBrokenFiles, reportBrokenFileCard } from "../brokenFiles";
 import { showAppToast } from "../toastUtils";
 import {
@@ -3143,6 +3144,8 @@ function UnifiedPlayerCore({
   const preloadFailedIdsRef = useRef(new Set<string>());
 
   const playerWin = undockedPopup?.win ?? window;
+  // Full screen shows the picture only: no errors, until it is left
+  const areErrorsHidden = useIsWindowFullscreen(playerWin);
   const lastPlayerWinRef = useRef(playerWin);
   useEffect(() => {
     moveBrokenFiles(lastPlayerWinRef.current, playerWin);
@@ -9543,6 +9546,7 @@ function UnifiedPlayerCore({
 
   // ===== Undocked player window =====
   const [popupFullscreen, setPopupFullscreen] = useState(false);
+  useReportFullscreen(undockedPopup?.win, popupFullscreen);
   const [popupMaximized, setPopupMaximized] = useState(false);
   const [popupFullViewport, setPopupFullViewport] = useState(true);
   const popupViewportBeforeFsRef = useRef(true);
@@ -16646,7 +16650,7 @@ function UnifiedPlayerCore({
           </div>
         )}
 
-        {activeVideo?.isYouTube && ytStreamError && (
+        {activeVideo?.isYouTube && ytStreamError && !areErrorsHidden && (
           <div
             className="absolute inset-0 z-35 flex items-center justify-center bg-black/75 p-6"
             onClick={(e) => e.stopPropagation()}
@@ -21905,7 +21909,7 @@ function UnifiedPlayerCore({
         </div>
       )}
       {/* Threshold Hit Modal */}
-      {isHere && currentLimitHit && (
+      {isHere && currentLimitHit && !areErrorsHidden && (
         <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/75 p-4 animate-in fade-in duration-200">
           <div className="bg-zinc-900 border border-yellow-500/50 p-6 rounded-xl w-full max-w-md shadow-2xl flex flex-col gap-6">
             <div className="flex items-center gap-3">

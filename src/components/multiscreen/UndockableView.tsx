@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDownLeft, ExternalLink, Maximize2, Monitor } from "lucide-react";
+import { useReportFullscreen } from "../../fullscreenState";
 import type { PanelPopupHandle } from "../../multiscreen/panelPopup";
 import { createSlot, moveSlot } from "../../multiscreen/panelSlot";
 import { DOCKABLE_PANEL_MAP } from "../../multiscreen/multiScreenTypes";
@@ -15,6 +16,7 @@ export function usePanelFullscreen(
   popup: PanelPopupHandle | null,
 ): [boolean, (next: boolean) => Promise<void>] {
   const [isFullscreen, setIsFullscreen] = useState(false);
+  useReportFullscreen(popup?.win, isFullscreen);
   useEffect(() => {
     setIsFullscreen(false);
     if (!popup) return;

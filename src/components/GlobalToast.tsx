@@ -1,22 +1,46 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
+import { useIsWindowFullscreen } from "../fullscreenState";
 import { APP_TOAST_EVENT, AppToastItem } from "../toastUtils";
+
+const isError = (toast: AppToastItem) => toast.variant === "error" || toast.variant === "warning";
 
 export const GlobalToast: React.FC = () => {
   const [toasts, setToasts] = useState<AppToastItem[]>([]);
+  const isFullscreen = useIsWindowFullscreen(window);
+  const isFullscreenRef = useRef(isFullscreen);
+  isFullscreenRef.current = isFullscreen;
+  /** Errors from full screen, which are told only after it is left. */
+  const heldRef = useRef<AppToastItem[]>([]);
+  const showRef = useRef<(toast: AppToastItem) => void>(() => {});
+
+  useEffect(() => {
+    if (isFullscreen) return;
+    const held = heldRef.current;
+    heldRef.current = [];
+    held.forEach((toast) => showRef.current(toast));
+  }, [isFullscreen]);
 
   useEffect(() => {
     const timers = new Map<string, number>();
 
-    const handleToast = (e: Event) => {
-      const detail = (e as CustomEvent<AppToastItem>).detail;
-      if (!detail) return;
+    const show = (detail: AppToastItem) => {
+      if (isFullscreenRef.current && isError(detail)) {
+        const others = heldRef.current.filter((t) => t.message !== detail.message);
+        heldRef.current = [...others.slice(-3), detail];
+        return;
+      }
       setToasts((prev) => [...prev.slice(-3), detail]);
       const t = window.setTimeout(() => {
         setToasts((prev) => prev.filter((item) => item.id !== detail.id));
         timers.delete(detail.id);
       }, detail.durationMs);
       timers.set(detail.id, t);
+    };
+    showRef.current = show;
+    const handleToast = (e: Event) => {
+      const detail = (e as CustomEvent<AppToastItem>).detail;
+      if (detail) show(detail);
     };
 
     window.addEventListener(APP_TOAST_EVENT, handleToast);
@@ -27,14 +51,15 @@ export const GlobalToast: React.FC = () => {
     };
   }, []);
 
-  if (toasts.length === 0) return null;
+  const visible = isFullscreen ? toasts.filter((t) => !isError(t)) : toasts;
+  if (visible.length === 0) return null;
 
   return (
     <div
       className="fixed bottom-4 right-4 z-[280] flex flex-col gap-2 max-w-sm w-full pointer-events-none px-2 sm:px-0"
       aria-live="polite"
     >
-      {toasts.map((toast) => {
+      {visible.map((toast) => {
         const borderClass =
           toast.variant === "success"
             ? "border-emerald-500/60 bg-zinc-950/95"

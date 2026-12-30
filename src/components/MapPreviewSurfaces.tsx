@@ -13,6 +13,7 @@ import {
   type PreviewPlayer,
   type PreviewPlayers,
 } from "./mapPreviewPlayback";
+import { useIsWindowFullscreen } from "../fullscreenState";
 import { saveMapExpandSettings, useMapExpandSettings } from "./mapExpandSettings";
 
 /** Play, seek and sound for a mirrored picture, which has no controls of its own. */
@@ -99,6 +100,7 @@ export const MapPreviewVideo: React.FC = () => {
 
 /** Covers a player while a card from the map is shown in it. */
 export const MapPreviewOverlay: React.FC<{ player: PreviewPlayer }> = ({ player }) => {
+  const isFullscreen = useIsWindowFullscreen(useSurfaceWindow());
   const { video, isPhoto, stillUrl, players, hasFrame, failed } = useMapPreview();
   if (!video || !players[player]) return null;
   const isClip = !isPhoto && !failed;
@@ -126,7 +128,7 @@ export const MapPreviewOverlay: React.FC<{ player: PreviewPlayer }> = ({ player 
             {failed ? "" : "Loading preview…"}
           </div>
         ))}
-      {failed && (
+      {failed && !isFullscreen && (
         <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-black/85 border border-amber-500/50 text-xs text-amber-200">
           <AlertTriangle className="w-3.5 h-3.5" />
           This video can't be previewed.

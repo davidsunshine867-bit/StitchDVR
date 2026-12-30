@@ -376,6 +376,7 @@ import {
 } from "./services/updaterService";
 import { ContextMenuProvider } from "./context/ContextMenuContext";
 import { BookmarkManager } from "./components/BookmarkManager";
+import { useReportFullscreen } from "./fullscreenState";
 import { GlobalToast } from "./components/GlobalToast";
 import { BrokenFileCard } from "./components/BrokenFileCard";
 import RifeExportModal from "./components/RifeExportModal";
@@ -775,6 +776,7 @@ export default function App() {
   const [isWheelZoomActive, setIsWheelZoomActive] = useState<boolean>(() => isWheelFontZoomEnabled());
   const [currentTheme, setCurrentTheme] = useState<string>(() => getColorTheme());
   const [isAppFullscreen, setIsAppFullscreen] = useState<boolean>(false);
+  useReportFullscreen(window, isAppFullscreen);
   const [isPlayerFullWindow, setIsPlayerFullWindow] = useState<boolean>(false);
 
   useEffect(() => {
