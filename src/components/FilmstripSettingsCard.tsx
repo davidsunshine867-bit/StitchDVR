@@ -17,7 +17,7 @@ const PRIORITIES: { id: FilmstripPriority; title: string; desc: string }[] = [
 ];
 
 const ENGINES: { id: FilmstripEngine; title: string; desc: string }[] = [
-  { id: "auto", title: "Automatic", desc: "CPU while a video plays, GPU while paused." },
+  { id: "auto", title: "Automatic", desc: "CPU while a video plays, CPU and GPU together while paused." },
   { id: "cpu", title: "Always CPU", desc: "Keeps the graphics card free for playback." },
   { id: "gpu", title: "Always GPU", desc: "Uses the built-in video player, as before." },
 ];

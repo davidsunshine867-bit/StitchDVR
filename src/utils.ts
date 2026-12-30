@@ -684,6 +684,7 @@ export const reportPlaybackDecodePressure = (holdMs: number = 5500) => {
   const target = performance.now() + holdMs;
   if (target > playbackUnderPressureUntil) playbackUnderPressureUntil = target;
   if (ThumbnailPrioritization.isPlaying) {
+    backOffPlaybackThumbs();
     footageScrubCancelledUntilPause = true;
   }
 };
@@ -731,11 +732,61 @@ export const shouldHoldFilmstripDuringPlayback = (): boolean => {
 const isThumbCpuEngineSelected = (): boolean =>
   isTauriDesktop() && getFilmstripSettings().engine !== "gpu";
 
+const THUMB_BACKOFF_MIN_MS = 15000;
+const THUMB_BACKOFF_MAX_MS = 120000;
+let lastPlaybackThumbAt = -Infinity;
+let thumbBackoffMs = 0;
+let thumbBackoffUntil = -Infinity;
+
 /**
- * Thumbnails read whole pieces of other videos, often from the drive the playing video is on, and
- * that made it choppy. While a video plays, only the preview under the mouse is still made.
+ * Playback got choppy. When a thumbnail was being read shortly before, thumbnails are the likely
+ * cause (often they share a drive with the playing video), so they stay away longer each time.
  */
-export const shouldHoldVisibleThumbsDuringPlayback = (): boolean => ThumbnailPrioritization.isPlaying;
+const backOffPlaybackThumbs = (): void => {
+  const now = performance.now();
+  if (now < thumbBackoffUntil || now - lastPlaybackThumbAt > 4000) return;
+  const isRepeat = now - thumbBackoffUntil < THUMB_BACKOFF_MAX_MS;
+  thumbBackoffMs = isRepeat ? Math.min(THUMB_BACKOFF_MAX_MS, thumbBackoffMs * 2) : THUMB_BACKOFF_MIN_MS;
+  thumbBackoffUntil = now + thumbBackoffMs;
+  emitPerfSpan("ENGINE", `Playback got choppy, thumbnails wait ${Math.round(thumbBackoffMs / 1000)} s`);
+};
+
+/**
+ * While a video plays, thumbnails on screen are made only on the processor, one at a time, and only
+ * as long as playback stays smooth. Unlike filmstrips, no priority setting overrides that.
+ */
+export const shouldHoldVisibleThumbsDuringPlayback = (): boolean =>
+  ThumbnailPrioritization.isPlaying &&
+  (areThumbsOutOfTurnWhilePlaying() ||
+    shouldSuppressSecondaryDecodersDuringPlayback() ||
+    isPlaybackSettling() ||
+    getActiveVideoFilmstripDwellRemainingMs() > 0);
+
+/** Playing: thumbnails won't be made for a while, so the remaining filmstrips need not wait for them. */
+export const areThumbsOutOfTurnWhilePlaying = (): boolean =>
+  ThumbnailPrioritization.isPlaying &&
+  (!isThumbCpuEngineSelected() ||
+    getEffectiveFilmstripPriority() === "off" ||
+    ThumbnailPrioritization.isFullscreenPriorityActive ||
+    isPlaybackBufferingActive() ||
+    isPlaybackPressureActive() ||
+    performance.now() < thumbBackoffUntil);
+
+/** Playing: the visible thumbnails may be made now, because the filmstrips due before them are done. */
+const canMakeVisibleThumbsWhilePlaying = (): boolean =>
+  ThumbnailPrioritization.isPlaying &&
+  !shouldHoldVisibleThumbsDuringPlayback() &&
+  !isUiPausingQueues() &&
+  !isActiveVideoFilmstripHeldOff() &&
+  activeFilmstripWorkers === 0 &&
+  !isFilmstripAheadOfThumbs();
+
+/** Rest after a thumbnail while playing: short on a fast drive, longer when reading was slow. */
+const getPlaybackThumbRestMs = (tookMs: number): number => {
+  const level = getEffectiveFilmstripPriority();
+  const base = level === "aggressive" ? 40 : level === "balanced" ? 200 : 600;
+  return Math.min(4000, Math.max(base, tookMs > 700 ? tookMs * 2 : 0));
+};
 
 /** Whether even the preview under the mouse has to wait while a video plays. */
 const shouldHoldHoverThumbDuringPlayback = (): boolean => {
@@ -755,8 +806,11 @@ export const isCurrentVideoFilmstripPlayingPriorityReady = (): boolean => {
   return getActiveVideoFilmstripDwellRemainingMs() <= 0;
 };
 
-/** The nearest filmstrips come first, then the visible thumbnails, then the remaining filmstrips. */
-export const FILMSTRIPS_BEFORE_THUMBS = 2;
+/**
+ * How many upcoming filmstrips go before the visible thumbnails: the next one while playing. While
+ * paused only the filmstrip on screen does.
+ */
+export const getFilmstripsBeforeThumbs = (): number => (ThumbnailPrioritization.isPlaying ? 1 : 0);
 let nearFilmstripsMissing = false;
 
 /** The player reports whether one of the nearest upcoming filmstrips still has to be made. */
@@ -768,7 +822,9 @@ export const setNearFilmstripsMissing = (missing: boolean): void => {
 
 const isFilmstripAheadOfThumbs = (): boolean => {
   if (!isThumbCpuEngineSelected()) return activeFilmstripWorkers > 0;
-  if (runningFilmstripItem && getFilmstripKind(runningFilmstripItem) === "active") return true;
+  // Paused: the graphics card makes the filmstrip on screen while the processor makes thumbnails
+  if (areBothEnginesFree()) return false;
+  if ([...runningFilmstrips].some((r) => getFilmstripKind(r.item) === "active")) return true;
   return nearFilmstripsMissing && !getFilmstripWait("ahead");
 };
 
@@ -1569,6 +1625,8 @@ const videoThumbInFlight = new Map<string, Promise<string>>();
 let activeVideoThumbDecoders = 0;
 let visibleThumbsRunning = 0;
 let immediateThumbsRunning = 0;
+let gpuThumbsRunning = 0;
+const GPU_THUMB_WORKERS = 2;
 /** The scrub bar preview being decoded. A newer one takes its place. */
 let cancelHoverDecode: { startedAt: number; cancel: () => void } | null = null;
 const HOVER_DECODE_GRACE_MS = 500;
@@ -1774,7 +1832,8 @@ const runVideoThumbDecode = async (
   file: File,
   stage: number,
   seekTimeSeconds?: number,
-  isHoverPreview: boolean = false
+  isHoverPreview: boolean = false,
+  gpuFirst: boolean = false
 ): Promise<string> => {
   // Fast single-chunk FFmpeg thumbnail extraction for unremuxed Steam DASH recordings
   const steamFolder = (file as any)?.__steamDashFolderPath as string | undefined;
@@ -1785,6 +1844,12 @@ const runVideoThumbDecode = async (
       if (dataUrl && dataUrl.length > 20) return dataUrl;
     } catch {}
     return '';
+  }
+
+  if (gpuFirst) {
+    const url = createPlayableMediaUrl(file) || '';
+    const first = url ? await attemptVideoThumbDecode(url, stage, seekTimeSeconds) : null;
+    if (first?.dataUrl) return first.dataUrl;
   }
 
   if (!isHoverPreview) {
@@ -1981,7 +2046,8 @@ export const pumpVideoThumbQueue = () => {
   const hasImmediate = videoThumbQueue.some((q) => q.priorityTier === 'immediate');
   const hasVisible = videoThumbQueue.some((q) => q.priorityTier === 'visible');
 
-  if (isPlaying && (suppressDuringPlayback || !hasImmediate)) {
+  const canPlayVisible = hasVisible && canMakeVisibleThumbsWhilePlaying();
+  if (isPlaying && !canPlayVisible && (suppressDuringPlayback || !hasImmediate)) {
     scheduleVideoThumbPump(suppressDuringPlayback ? 750 : activeFilmstripWorkers > 0 ? 450 : 380);
     return;
   }
@@ -1999,11 +2065,11 @@ export const pumpVideoThumbQueue = () => {
       scheduleVideoThumbPump(160);
       return;
     }
-    if (isPlaying) {
+    if (isPlaying && !canPlayVisible) {
       scheduleVideoThumbPump(320);
       return;
     }
-    if (hasVisible && mouseMoving && idleCfg.pauseVisibleDuringMouseMove) {
+    if (!isPlaying && hasVisible && mouseMoving && idleCfg.pauseVisibleDuringMouseMove) {
       scheduleVideoThumbPump(Math.max(40, getMouseIdleRemainingMs(idleCfg.mouseIdleDelayMs) + 15));
       return;
     }
@@ -2016,7 +2082,13 @@ export const pumpVideoThumbQueue = () => {
   const visibleLimit = Math.max(1, Math.min(4, idleCfg.visibleThumbConcurrency || 2));
   // During active playback, strictly cap gapless thumbnail decoding to 1 gentle worker at a time
   const cores = navigator.hardwareConcurrency || 4;
-  const idleLimit = isThumbCpuEngineSelected() && cores >= 12 ? Math.max(3, visibleLimit) : visibleLimit;
+  const bothEngines = areBothEnginesFree();
+  const cpuLimit = isThumbCpuEngineSelected()
+    ? Math.max(visibleLimit, bothEngines && cores >= 12 ? 4 : cores >= 12 || (bothEngines && cores >= 8) ? 3 : 1)
+    : visibleLimit;
+  // Paused: the graphics card joins the processor as soon as it has no filmstrip to make
+  const gpuLimit = bothEngines && !isFilmstripOnGpu() ? GPU_THUMB_WORKERS : 0;
+  const idleLimit = cpuLimit + gpuLimit;
   const maxWorkers = isPlaying
     ? 1
     : hasImmediate
@@ -2046,7 +2118,7 @@ export const pumpVideoThumbQueue = () => {
       scheduleVideoThumbPump(400);
       break;
     }
-    if (isPlaying && bestWeight === 1) {
+    if (isPlaying && bestWeight === 1 && !canPlayVisible) {
       scheduleVideoThumbPump(350);
       break;
     }
@@ -2062,6 +2134,11 @@ export const pumpVideoThumbQueue = () => {
     const task = videoThumbQueue.splice(bestIdx, 1)[0];
     if (!task) break;
 
+    const isGpuTask =
+      task.priorityTier === 'visible' &&
+      gpuThumbsRunning < gpuLimit &&
+      visibleThumbsRunning - immediateThumbsRunning - gpuThumbsRunning >= cpuLimit;
+    if (isGpuTask) gpuThumbsRunning++;
     activeVideoThumbDecoders++;
     const isVisibleTask = task.priorityTier !== 'background';
     if (isVisibleTask) visibleThumbsRunning++;
@@ -2075,7 +2152,8 @@ export const pumpVideoThumbQueue = () => {
     }
 
     const thumbT0 = performance.now();
-    runVideoThumbDecode(task.file, task.stage, task.seekTimeSeconds, isImmediateTask)
+    if (isPlaying && !isImmediateTask) lastPlaybackThumbAt = thumbT0;
+    runVideoThumbDecode(task.file, task.stage, task.seekTimeSeconds, isImmediateTask, isGpuTask)
       .then((res) => {
         if (res) {
           invalidateThumbnailCount();
@@ -2092,11 +2170,13 @@ export const pumpVideoThumbQueue = () => {
         activeVideoThumbDecoders = Math.max(0, activeVideoThumbDecoders - 1);
         if (isVisibleTask) visibleThumbsRunning--;
         if (isImmediateTask) immediateThumbsRunning--;
+        if (isGpuTask) gpuThumbsRunning--;
+        if (isPlaying && !isImmediateTask) lastPlaybackThumbAt = performance.now();
         videoThumbInFlight.delete(task.dedupeKey);
         if (videoThumbQueue.length > 0) {
           // Slower, gentler spacing between thumbnails during active playback (especially fullscreen/ultra)
           const nextDelay = ThumbnailPrioritization.isPlaying
-            ? 400
+            ? (isImmediateTask ? 400 : getPlaybackThumbRestMs(performance.now() - thumbT0))
             : task.priorityTier === 'background'
               ? 35
               : 8;
@@ -2126,7 +2206,8 @@ const pumpPhotoThumbQueue = () => {
     isPlaying && (rawPlaybackPrio === "ultra" || ThumbnailPrioritization.isFullscreenPriorityActive);
   const suppressDuringPlayback = shouldSuppressSecondaryDecodersDuringPlayback();
 
-  if (isPlaying && (suppressDuringPlayback || !hasImmediate)) {
+  const canPlayVisible = hasVisible && canMakeVisibleThumbsWhilePlaying();
+  if (isPlaying && (suppressDuringPlayback || (!hasImmediate && !canPlayVisible))) {
     schedulePhotoThumbPump(suppressDuringPlayback ? 750 : 380);
     return;
   }
@@ -2167,7 +2248,7 @@ const pumpPhotoThumbQueue = () => {
       schedulePhotoThumbPump(Math.max(40, getMouseIdleRemainingMs(idleCfg.mouseIdleDelayMs) + 15));
       break;
     }
-    if ((bestWeight >= 2 && (mouseMoving || uiBusy)) || (bestWeight >= 1 && isPlaying)) {
+    if ((bestWeight >= 2 && (mouseMoving || uiBusy)) || (isPlaying && (bestWeight >= 2 || (bestWeight === 1 && !canPlayVisible)))) {
       schedulePhotoThumbPump(Math.max(50, getMouseIdleRemainingMs(idleCfg.mouseIdleDelayMs) + 20));
       break;
     }
@@ -2485,10 +2566,28 @@ const getFileDedupeKey = (file: File): string => `${file.name}_${file.size}_${fi
 const filmstripQueue: FilmstripQueueItem[] = [];
 const filmstripInFlightPromises = new Map<string, Promise<string>>();
 const preemptedFilmstripKeys = new Set<string>();
-const MAX_CONCURRENT_FILMSTRIPS = 1;
+type FilmstripWorkEngine = "cpu" | "gpu";
+/** Engines that are taken, including the short rest after a filmstrip. */
+const busyFilmstripEngines = new Set<FilmstripWorkEngine>();
+const runningFilmstrips = new Set<{ item: FilmstripQueueItem; engine: FilmstripWorkEngine }>();
 let activeFilmstripWorkers = 0;
 let filmstripRetryTimer: any = null;
-let runningFilmstripItem: FilmstripQueueItem | null = null;
+
+const getRunningFilmstrip = (fileKey: string): FilmstripQueueItem | undefined =>
+  [...runningFilmstrips].find((r) => r.item.fileKey === fileKey)?.item;
+
+/** Paused with the Automatic engine: processor and graphics card may both work, each on its own file. */
+export const areBothEnginesFree = (): boolean =>
+  isTauriDesktop() && !ThumbnailPrioritization.isPlaying && getFilmstripSettings().engine === "auto";
+
+const isFilmstripOnGpu = (): boolean => [...runningFilmstrips].some((r) => r.engine === "gpu");
+
+const getFreeFilmstripEngine = (): FilmstripWorkEngine | null => {
+  if (!areBothEnginesFree()) {
+    return activeFilmstripWorkers > 0 ? null : isFilmstripCpuEngineSelected() ? "cpu" : "gpu";
+  }
+  return !busyFilmstripEngines.has("gpu") ? "gpu" : !busyFilmstripEngines.has("cpu") ? "cpu" : null;
+};
 
 export const wasLastFilmstripPreempted = (file?: File | null): boolean => {
   if (!file) return false;
@@ -2550,6 +2649,10 @@ const getFilmstripKind = (item: FilmstripQueueItem): FilmstripKind =>
 /** Why a filmstrip can't be built right now, or null when it can. */
 const getFilmstripWait = (kind: FilmstripKind): FilmstripWait | null => {
   if (isBackgroundProcessingPaused()) return { reason: "paused", ms: 400 };
+  // Paused: thumbnails on screen go before every filmstrip that is not on screen
+  if (kind !== "active" && !ThumbnailPrioritization.isPlaying && visibleThumbsRunning > immediateThumbsRunning) {
+    return { reason: "busy", ms: 250 };
+  }
   if (kind === "other") {
     return shouldPauseNonActiveFilmstrips() ? { reason: "busy", ms: getNonActiveFilmstripWaitMs() } : null;
   }
@@ -2614,72 +2717,77 @@ const takeNextFilmstrip = (): FilmstripQueueItem | null => {
   return null;
 };
 
-export const processFilmstripQueue = async () => {
-  if (activeFilmstripWorkers >= MAX_CONCURRENT_FILMSTRIPS || filmstripQueue.length === 0) return;
+const buildFilmstrip = async (running: FilmstripQueueItem, engine: FilmstripWorkEngine): Promise<void> => {
+  const { file, fileKey, reportError } = running;
+  const entry = { item: running, engine };
   activeFilmstripWorkers++;
+  busyFilmstripEngines.add(engine);
+  runningFilmstrips.add(entry);
+  preemptedFilmstripKeys.delete(fileKey);
+  let url = '';
 
   try {
-    for (let item = takeNextFilmstrip(); item; item = takeNextFilmstrip()) {
-      const running = item;
-      const { file, fileKey, reportError } = running;
-      runningFilmstripItem = running;
-      preemptedFilmstripKeys.delete(fileKey);
-      running.onActiveStart?.();
-      let url = '';
-
-      try {
-        const shouldAbortTask = () => {
-          if (!isFilmstripStillWanted(running)) return true;
-          const kind = getFilmstripKind(running);
-          if (getFilmstripWait(kind)) return true;
-          // The video on screen goes first
-          return (
-            kind !== "active" &&
-            filmstripQueue.some((q) => getFilmstripKind(q) === "active") &&
-            !getFilmstripWait("active")
-          );
-        };
-        url = await doGenerateFilmstrip(file, running.frames, reportError, shouldAbortTask, () => {
-          preemptedFilmstripKeys.add(fileKey);
-        });
-      } catch (err: any) {
-        reportError?.(err?.message || "Unexpected filmstrip error");
+    running.onActiveStart?.();
+    const shouldAbortTask = () => {
+      if (!isFilmstripStillWanted(running)) return true;
+      // Playback started: the graphics card belongs to the video, the processor carries on with the filmstrip
+      if (engine === "gpu" && ThumbnailPrioritization.isPlaying && isFilmstripCpuEngineSelected() && !cpuFilmstripFailures.has(fileKey)) {
+        return true;
       }
+      const kind = getFilmstripKind(running);
+      if (getFilmstripWait(kind)) return true;
+      // The video on screen goes first
+      return (
+        kind !== "active" &&
+        filmstripQueue.some((q) => getFilmstripKind(q) === "active") &&
+        !getFilmstripWait("active")
+      );
+    };
+    url = await doGenerateFilmstrip(file, running.frames, engine, reportError, shouldAbortTask, () => {
+      preemptedFilmstripKeys.add(fileKey);
+    });
+  } catch (err: any) {
+    reportError?.(err?.message || "Unexpected filmstrip error");
+  }
 
-      runningFilmstripItem = null;
-      if (url) {
-        preemptedFilmstripKeys.delete(fileKey);
-        invalidateThumbnailCount();
-      }
-      if (
-        !url &&
-        preemptedFilmstripKeys.has(fileKey) &&
-        filmstripInFlightPromises.has(fileKey) &&
-        running.isWanted &&
-        isFilmstripStillWanted(running)
-      ) {
-        // The player still needs it: carry on from the last finished picture once the reason to wait is gone
-        filmstripQueue.push(running);
-      } else {
-        filmstripInFlightPromises.delete(fileKey);
-        running.resolve(url);
-      }
+  runningFilmstrips.delete(entry);
+  if (url) {
+    preemptedFilmstripKeys.delete(fileKey);
+    invalidateThumbnailCount();
+  }
+  if (
+    !url &&
+    preemptedFilmstripKeys.has(fileKey) &&
+    filmstripInFlightPromises.has(fileKey) &&
+    running.isWanted &&
+    isFilmstripStillWanted(running)
+  ) {
+    // The player still needs it: carry on from the last finished picture once the reason to wait is gone
+    filmstripQueue.push(running);
+  } else {
+    filmstripInFlightPromises.delete(fileKey);
+    running.resolve(url);
+  }
 
-      // Brief yield between filmstrips so event loop and UI stay snappy
-      await new Promise((r) => setTimeout(r, ThumbnailPrioritization.isPlaying ? 140 : 45));
-    }
-  } finally {
-    activeFilmstripWorkers--;
-    if (
-      filmstripQueue.length === 0 &&
-      ThumbnailPrioritization.isPlaying &&
-      !isBackgroundProcessingPaused() &&
-      !isFootageScrubCancelledUntilPause()
-    ) {
-      // Gently wake low-priority gapless scrub bar thumbnail trickle once the current filmstrip finishes
-      if (videoThumbQueue.length > 0) scheduleVideoThumbPump(300);
-      if (photoThumbQueue.length > 0) schedulePhotoThumbPump(300);
-    }
+  // Brief yield between filmstrips so event loop and UI stay snappy
+  await new Promise((r) => setTimeout(r, ThumbnailPrioritization.isPlaying ? 140 : 45));
+  busyFilmstripEngines.delete(engine);
+  activeFilmstripWorkers--;
+  void processFilmstripQueue();
+  if (activeFilmstripWorkers === 0 && !isBackgroundProcessingPaused()) {
+    // Thumbnails take their turn
+    if (videoThumbQueue.length > 0) scheduleVideoThumbPump(20);
+    if (photoThumbQueue.length > 0) schedulePhotoThumbPump(20);
+  }
+};
+
+export const processFilmstripQueue = async () => {
+  while (filmstripQueue.length > 0) {
+    const engine = getFreeFilmstripEngine();
+    if (!engine) return;
+    const item = takeNextFilmstrip();
+    if (!item) return;
+    void buildFilmstrip(item, engine);
   }
 };
 
@@ -2695,7 +2803,7 @@ export const getFilmstripStatus = (file?: File | null): FilmstripStatus => {
   const fileKey = getFileDedupeKey(file);
   const work = filmstripWork.get(fileKey);
   const percent = work ? Math.floor((work.done / work.frames) * 100) : 0;
-  if (runningFilmstripItem?.fileKey === fileKey) return { percent, waiting: null };
+  if (getRunningFilmstrip(fileKey)) return { percent, waiting: null };
   const queued = filmstripQueue.find((q) => q.fileKey === fileKey);
   const kind = queued ? getFilmstripKind(queued) : isActiveFilmstripFile(file, fileKey) ? "active" : "other";
   const wait = getFilmstripWait(kind);
@@ -2901,7 +3009,8 @@ export const generateFilmstrip = (
   const existingPromise = filmstripInFlightPromises.get(fileKey);
   if (existingPromise) {
     // Promote existing queued item if newly elevated to active video priority
-    if (isWanted && runningFilmstripItem?.fileKey === fileKey) runningFilmstripItem.isWanted = isWanted;
+    const running = getRunningFilmstrip(fileKey);
+    if (isWanted && running) running.isWanted = isWanted;
     const queuedItem = filmstripQueue.find((q) => q.fileKey === fileKey);
     if (queuedItem) {
       if (isWanted) queuedItem.isWanted = isWanted;
@@ -3325,6 +3434,7 @@ const attemptGenerateFilmstrip = (
 const doGenerateFilmstrip = async (
   file: File,
   frames: number = 8,
+  engine: FilmstripWorkEngine,
   reportError?: (error: string) => void,
   shouldAbort?: () => boolean,
   onPreempted?: () => void
@@ -3414,7 +3524,7 @@ const doGenerateFilmstrip = async (
   }
 
   const sourcePath = getFilmstripSourcePath(file);
-  if (sourcePath && isFilmstripCpuEngineSelected() && !cpuFilmstripFailures.has(fileKey)) {
+  if (sourcePath && engine === "cpu" && isTauriDesktop() && !cpuFilmstripFailures.has(fileKey)) {
     const strip = await generateFilmstripOnCpu(sourcePath, fileKey, frames, shouldAbort || (() => false), onPreempted);
     if (strip !== null) return strip;
     if (shouldAbort && shouldAbort()) {

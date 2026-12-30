@@ -203,9 +203,11 @@ import {
   isPlaybackBufferingActive,
   isPlaybackPressureActive,
   shouldHoldVisibleThumbsDuringPlayback,
+  areThumbsOutOfTurnWhilePlaying,
   hasVisibleThumbWork,
   setNearFilmstripsMissing,
-  FILMSTRIPS_BEFORE_THUMBS,
+  getFilmstripsBeforeThumbs,
+  areBothEnginesFree,
   pumpVideoThumbQueue,
   syncQueuedVisibleThumbTiers,
   invalidateThumbnailCount,
@@ -6819,6 +6821,11 @@ function UnifiedPlayerCore({
     return true;
   }, [getBlockThumbnail, resolveVideoFile, queueThumbStateUpdate]);
 
+  const ensureBlockThumbnailRef = useRef(ensureBlockThumbnail);
+  ensureBlockThumbnailRef.current = ensureBlockThumbnail;
+  /** Files that give no picture must not be tried over and over while a video plays. */
+  const playbackThumbTriesRef = useRef(new Map<string, number>());
+
   const requestImmediateHoverThumbnail = useCallback((b: any, offsetSec?: number) => {
     if (!b || !hoverPreviewEn) return;
     if (getBlockThumbnail(b)) return;
@@ -7136,6 +7143,44 @@ function UnifiedPlayerCore({
     compactScrubSource,
     continuousMap.totalContig,
   ]);
+
+  // While playing, the thumbnails of the Gapless bar are made in between the filmstrips, nearest to
+  // the playing video first. The queue itself decides when one may run.
+  useEffect(() => {
+    const isGaplessBarShown =
+      isActive &&
+      coreTimelineConstruction &&
+      !isPlayerLocked &&
+      (scrubBarMode === "detailed" || scrubBarMode === "advanced" || compactScrubSource === "gapless") &&
+      continuousMap.totalContig > 0;
+    if (!isPlaying || !isGaplessBarShown) return;
+
+    const timer = setInterval(() => {
+      if (shouldHoldVisibleThumbsDuringPlayback() || isBackgroundProcessingPaused() || hasVisibleThumbWork()) return;
+      const blocks = renderableContinuousBlocksRef.current || [];
+      const active = activeVideoRef.current;
+      const at = Math.max(0, blocks.findIndex((b: any) => active && (b.id === active.id || b.originalId === active.id)));
+      const byDistance = blocks
+        .map((block: any, i: number) => ({ block, distance: i >= at ? i - at : (at - i) * 2 }))
+        .sort((a, b) => a.distance - b.distance);
+      const chosen: any[] = [];
+      for (const { block } of byDistance) {
+        const id = block?.id || block?.originalId;
+        if (!id || thumbnailCache.get(id) === "error" || getBlockThumbnailRef.current(block)) continue;
+        if ((playbackThumbTriesRef.current.get(id) || 0) >= 2) continue;
+        chosen.push(block);
+        if (chosen.length >= 4) break;
+      }
+      // The queue takes the newest request first
+      for (const block of chosen.reverse()) {
+        const id = block.id || block.originalId;
+        if (ensureBlockThumbnailRef.current(block, true)) {
+          playbackThumbTriesRef.current.set(id, (playbackThumbTriesRef.current.get(id) || 0) + 1);
+        }
+      }
+    }, 150);
+    return () => clearInterval(timer);
+  }, [isPlaying, isActive, coreTimelineConstruction, isPlayerLocked, scrubBarMode, compactScrubSource, continuousMap.totalContig]);
 
   const navigationTargets = useMemo(() => {
     const list = allVideos || videos;
@@ -10438,8 +10483,9 @@ function UnifiedPlayerCore({
   }, [activeVideo?.id, isActive, coreTimelineConstruction, isPlaying, isAnyFullscreen, perfSettings.prioritizeFullscreenPlayback, scrubBarMode, compactScrubSource, isPlayerLocked, resolveVideoFile]);
 
   // Keep the filmstrips of upcoming videos ready: the Playback Buffer while playing,
-  // plus the Idle Buffer while paused. One is requested at a time, nearest first. After the
-  // nearest ones the thumbnails on screen take their turn, then the remaining filmstrips.
+  // plus the Idle Buffer while paused, nearest first. Playing: the next filmstrip, then the
+  // thumbnails on screen, then the remaining filmstrips. Paused: the thumbnails go first, then two
+  // filmstrips at a time, one on the graphics card and one on the processor.
   const filmstripSettings = useFilmstripSettings();
   const wantedAheadFilmstripsRef = useRef(new Set<string>());
   const filmstripsAhead =
@@ -10450,6 +10496,12 @@ function UnifiedPlayerCore({
 
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    const requested = new Set<string>();
+    const scheduleNext = (delayMs: number) => {
+      if (cancelled) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(buildNext, delayMs);
+    };
 
     const upcoming: { video: VideoFile; file: File; ids: string[] }[] = [];
     const startIdx = findExactSortedIndex(sortedVideos, activeVideo);
@@ -10473,7 +10525,7 @@ function UnifiedPlayerCore({
     let thumbsLeft = Infinity;
     let thumbsStalledAt = 0;
     const isThumbsTurn = () => {
-      if (shouldHoldVisibleThumbsDuringPlayback()) return false;
+      if (areThumbsOutOfTurnWhilePlaying()) return false;
       const missing = (renderableContinuousBlocksRef.current || []).filter((b: any) => {
         const id = b?.id || b?.originalId;
         return id && thumbnailCache.get(id) !== "error" && !getBlockThumbnailRef.current(b);
@@ -10494,13 +10546,15 @@ function UnifiedPlayerCore({
       }
       const next = upcoming.find(
         ({ video, ids }) =>
+          !requested.has(video.id) &&
           (filmstripFailCountMap.get(video.id) || 0) < 2 && !ids.some((id) => filmstripCache.get(id)),
       );
-      const isNear = Boolean(next) && upcoming.indexOf(next!) < FILMSTRIPS_BEFORE_THUMBS;
-      setNearFilmstripsMissing(isNear);
-      if (!next) return;
+      const nearCount = getFilmstripsBeforeThumbs();
+      const isNear = Boolean(next) && upcoming.indexOf(next!) < nearCount;
+      setNearFilmstripsMissing(isNear || upcoming.slice(0, nearCount).some((u) => requested.has(u.video.id)));
+      if (!next || requested.size >= (areBothEnginesFree() ? 2 : 1)) return;
       if (!isNear && isThumbsTurn()) {
-        timer = setTimeout(buildNext, 300);
+        scheduleNext(requested.size > 0 ? 300 : 150);
         return;
       }
       const { video, file, ids } = next;
@@ -10515,9 +10569,11 @@ function UnifiedPlayerCore({
           ),
         ),
       );
+      requested.add(video.id);
       void generateFilmstrip(file, frames, video.startTime, undefined, undefined, false, () =>
         wantedAheadFilmstripsRef.current.has(video.id),
       ).then((url) => {
+        requested.delete(video.id);
         if (url && url.length > 20) {
           filmstripFailCountMap.delete(video.id);
           ids.forEach((id) => filmstripCache.set(id, url));
@@ -10526,8 +10582,10 @@ function UnifiedPlayerCore({
         } else if (!wasLastFilmstripPreempted(file) && !isBackgroundProcessingPaused()) {
           filmstripFailCountMap.set(video.id, (filmstripFailCountMap.get(video.id) || 0) + 1);
         }
-        if (!cancelled) timer = setTimeout(buildNext, url ? 60 : 600);
+        scheduleNext(url ? 20 : 600);
       });
+      // A second one for the other engine
+      if (areBothEnginesFree()) scheduleNext(20);
     };
     // After the current video's own request, which goes in first
     timer = setTimeout(buildNext, 800);
@@ -10537,7 +10595,7 @@ function UnifiedPlayerCore({
       setNearFilmstripsMissing(false);
       if (timer) clearTimeout(timer);
     };
-  }, [activeVideo?.id, isActive, coreTimelineConstruction, isPlayerLocked, filmstripsAhead, sortedVideos, resolveVideoFile, scrubBarMode, compactScrubSource]);
+  }, [activeVideo?.id, isActive, coreTimelineConstruction, isPlayerLocked, isPlaying, filmstripsAhead, sortedVideos, resolveVideoFile, scrubBarMode, compactScrubSource]);
 
   // Sync cached thumbnails/filmstrips by iterating the small caches directly
   // (avoids scanning 114k+ video entries on every videos change!)
