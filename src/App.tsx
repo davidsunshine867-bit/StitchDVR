@@ -454,6 +454,12 @@ interface UndockPanelOptions {
   skipMainSwitch?: boolean;
 }
 
+/** Start screen row for the update check: "Skipped" right away while the user has update checks snoozed. */
+const getInitialUpdateStage = (): BootStageItem =>
+  isTauriRuntime() && isSnoozed()
+    ? { id: "updates", label: "Check for updates", status: "skipped", detail: "Skipped" }
+    : { id: "updates", label: "Check for updates", status: "pending" };
+
 export default function App() {
   const { displayVersion: appDisplayVersion } = useAppVersion();
   const rifeQueueSnapshot = useRifeExportQueue();
@@ -484,7 +490,7 @@ export default function App() {
     { id: "album", label: "Loading Album", status: "pending" },
     { id: "config", label: "Player Configuration", status: "pending" },
     { id: "map", label: "Map", status: "pending" },
-    { id: "updates", label: "Check for updates", status: "pending" },
+    getInitialUpdateStage(),
   ]);
   const [bootRunSeq, setBootRunSeq] = useState(0);
   const bootBgCancelRef = useRef(false);
@@ -8228,7 +8234,8 @@ export default function App() {
       updateStagePromise = (async () => {
         if (splashDismissed || splashSkippedManuallyRef.current) return;
 
-        updateStage("updates", "loading", "Checking...");
+        // Snoozed checks already read "Skipped" from the first frame; keep it that way.
+        if (!isSnoozed()) updateStage("updates", "loading", "Checking...");
         setBootProgressPct(90);
 
         const initialPrefs = getUpdaterPrefs();
@@ -8270,7 +8277,7 @@ export default function App() {
         }
 
         if (result.status === "snoozed") {
-          updateStage("updates", "skipped", "Snoozed");
+          updateStage("updates", "skipped", "Skipped");
         } else if (result.status === "up-to-date") {
           updateStage("updates", "done", "Up to date");
         } else if (result.status === "unsupported") {
@@ -14146,7 +14153,7 @@ export default function App() {
             { id: "album", label: "Loading Album", status: "pending" },
             { id: "config", label: "Player Configuration", status: "pending" },
             { id: "map", label: "Map", status: "skipped", detail: "Disabled" },
-            { id: "updates", label: "Check for updates", status: "pending" },
+            getInitialUpdateStage(),
           ]);
           setBootProgressPct(6);
           setSplashVisible(true);
@@ -14163,7 +14170,7 @@ export default function App() {
             { id: "album", label: "Loading Album", status: "pending" },
             { id: "config", label: "Player Configuration", status: "pending" },
             { id: "map", label: "Map", status: "pending" },
-            { id: "updates", label: "Check for updates", status: "pending" },
+            getInitialUpdateStage(),
           ]);
           setBootProgressPct(6);
           setSplashVisible(true);
