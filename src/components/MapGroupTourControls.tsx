@@ -14,7 +14,7 @@ const READY_H = 3;
 const BAR_H = STRIP_H + 1 + READY_H;
 const CELL_W = 20;
 const BUBBLE_W = 168;
-const BUBBLE_H = 112;
+const BUBBLE_H = 126;
 
 /** Below the source thumbnail, or above it at the lower edge of the map. */
 export function getCyclePanelRect(
@@ -232,7 +232,9 @@ const MiniScrubBar: React.FC<{
           )}
           <span className="px-1.5 py-0.5 text-[9.5px] font-mono text-zinc-300 text-center whitespace-nowrap">
             {(pointed! + 1).toLocaleString()} / {total.toLocaleString()}
-            {pointedItem.timestampMs > 0 && ` · ${new Date(pointedItem.timestampMs).toLocaleDateString()}`}
+            {pointedItem.timestampMs > 0 && (
+              <span className="block text-zinc-400">{new Date(pointedItem.timestampMs).toLocaleDateString()}</span>
+            )}
           </span>
         </div>
       )}
