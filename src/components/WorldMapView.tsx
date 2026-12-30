@@ -235,6 +235,7 @@ import {
   ScreensaverPhase,
 } from "./MapScreensaverOverlay";
 import { MemoryShowBackButtons } from "./SkipButtons";
+import { type HotkeyActionId, announceHotkey, isTypingTarget, matchHotkey } from "../hotkeys";
 import { DetectedHomeBase } from "./mapDiscoveryUtils";
 import {
   MemoryShowHistoryEntry,
@@ -4975,7 +4976,35 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   );
 
   // The info card is drawn outside the map, so it has to go when the map is out of sight.
+  // Hot keys of the Memory Show. A player or viewer that covers the map has its own.
+  const runShowHotkeyRef = useRef<(id: HotkeyActionId, seconds: number) => void>(() => {});
+  runShowHotkeyRef.current = (id, seconds) => {
+    if (id === "playPause") setScreensaverPaused((p) => !p);
+    else if (id === "back1" || id === "back2" || id === "back3") showGoBack(seconds);
+    else if (id === "previous") showGoBack(0);
+    else if (id === "forward1" || id === "next") showNextMemory();
+    else if (id === "mute") setScreensaverMuted((m) => !m);
+    else if (id === "fullscreen") {
+      if (isFullscreen) exitFullscreen();
+      else enterFullscreen(false);
+    }
+  };
   const isMapShown = Boolean(mapPopup) || (isMapViewActive && (!mapPlayerSession || Boolean(mapPlayerPopup)));
+  const isShowUsingKeys = screensaverActive && isMapShown && !popupTarget;
+  useEffect(() => {
+    if (!isShowUsingKeys) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (eventWindow(e) !== (mapPopup?.win ?? window) || isTypingTarget(e)) return;
+      const hotkey = matchHotkey(e, "show");
+      if (!hotkey) return;
+      e.preventDefault();
+      if (hotkey.isBlocked) return;
+      runShowHotkeyRef.current(hotkey.action.id, hotkey.seconds);
+      announceHotkey({ id: hotkey.action.id, scope: "show", win: eventWindow(e) });
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [isShowUsingKeys, mapPopup]);
 
   const mapView = (
     <div
@@ -5559,7 +5588,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               </button>
               <select
                 value={screensaverPace}
-                onChange={(e) => setScreensaverPace(e.target.value as ScreensaverPace)}
+                onChange={(e) => {
+                  setScreensaverPace(e.target.value as ScreensaverPace);
+                  e.target.blur(); // so that the hot keys work again
+                }}
                 className="bg-zinc-900 border border-zinc-700 text-zinc-100 rounded-md px-1.5 py-1 text-[10.5px] cursor-pointer outline-none"
                 title="Memory Show mode and pace"
               >
@@ -7284,7 +7316,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                     </button>
                     <select
                       value={screensaverPace}
-                      onChange={(e) => setScreensaverPace(e.target.value as ScreensaverPace)}
+                      onChange={(e) => {
+                  setScreensaverPace(e.target.value as ScreensaverPace);
+                  e.target.blur(); // so that the hot keys work again
+                }}
                       className="bg-zinc-800 border border-zinc-700 text-zinc-100 rounded-lg px-2 py-1 text-[10.5px] cursor-pointer outline-none"
                       title="Memory Show mode and pace"
                     >
@@ -7298,7 +7333,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
                 <select
                   value={mapTheme}
-                  onChange={(e) => setMapTheme(e.target.value as OfflineMapTheme)}
+                  onChange={(e) => {
+                    setMapTheme(e.target.value as OfflineMapTheme);
+                    e.target.blur();
+                  }}
                   className="bg-zinc-800 border border-zinc-700 text-zinc-100 rounded-lg px-2 py-1 text-[10.5px] cursor-pointer outline-none"
                   title="Map style"
                 >
