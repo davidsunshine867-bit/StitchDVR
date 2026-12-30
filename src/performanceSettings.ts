@@ -713,16 +713,6 @@ export async function probeVideoFileInfo(sourcePath: string): Promise<VideoFileP
   }
 }
 
-export async function revealInFileExplorer(path: string): Promise<boolean> {
-  if (!isTauriEnvironment() || !path) return false;
-  try {
-    await invokeTauriCommand("reveal_in_file_explorer", { path });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 let liquidFlowDiagSnapshot: LiquidFlowDiagnosticSnapshot = {
   playbackState: "Idle",
   activeMethod: getPerformanceSettings().liquidFlowMethod,

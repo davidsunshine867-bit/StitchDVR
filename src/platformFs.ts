@@ -306,12 +306,21 @@ export interface RenameEntryResult {
   isDir: boolean;
 }
 
-export const openInExplorer = async (path: string, select: boolean = false): Promise<void> => {
+export interface ExplorerOutcome {
+  folder: string;
+  /** The path is gone, so its nearest folder is shown. */
+  missing: boolean;
+  selected: boolean;
+  inFront: boolean;
+}
+
+/** Use showInExplorer, which also tells the user what went wrong. */
+export const openInExplorer = async (path: string, select: boolean): Promise<ExplorerOutcome> => {
   if (!isTauriDesktop()) {
     throw new Error("Open in Windows Explorer is only available in the StitchDVR desktop app.");
   }
   const { invoke } = await getTauriCore();
-  await invoke("open_in_explorer", { path, select });
+  return invoke<ExplorerOutcome>("open_in_explorer", { path, select });
 };
 
 export const getDriveProperties = async (path: string): Promise<DrivePropertiesInfo | null> => {

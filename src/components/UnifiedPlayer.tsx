@@ -342,12 +342,16 @@ import {
   refreshOsPowerThrottlingProbe,
   InterpolationProgressEvent,
 } from "../performanceSettings";
-import { convertNativeFileSrc, isTauriDesktop, openInExplorer, remuxSteamDashSegment } from "../platformFs";
+import { convertNativeFileSrc, isTauriDesktop, remuxSteamDashSegment } from "../platformFs";
+import { showInExplorer } from "../showInExplorer";
+import { forgetBrokenFile, moveBrokenFiles, reportBrokenFileCard } from "../brokenFiles";
 import { showAppToast } from "../toastUtils";
 import {
+  type MediaFileProblem,
   checkMediaFile,
+  checkPhotoFile,
   clearVideoUnplayable,
-  describeMediaFileState,
+  getMediaFileProblem,
   isVideoUnplayable,
   markVideoUnplayable,
 } from "../mediaFileCheck";
@@ -578,6 +582,9 @@ interface SurfaceBounds {
   caption: OverlayBounds | null;
   resourceMonitor: OverlayBounds | null;
 }
+
+const UNREADABLE_VIDEO_ADVICE =
+  "Try it in another program. If it plays there, install the HEVC or Dolby Vision video extensions from the Microsoft Store, or convert the video. If it doesn't, copy it again from the camera or a backup.";
 
 /**
  * While undocked, every update draws the controls in two windows. Clocks and scrub bars are updated
@@ -2803,7 +2810,7 @@ function UnifiedPlayerCore({
   const [missingFileError, setMissingFileError] = useState<{
     video: VideoFile;
     message?: string;
-    isIncomplete?: boolean;
+    advice?: string;
   } | null>(null);
   const fileRelinkInputRef = useRef<HTMLInputElement>(null);
 
@@ -2887,48 +2894,44 @@ function UnifiedPlayerCore({
 
   const [steamDashRemuxing, setSteamDashRemuxing] = useState(false);
 
-  const handleIgnoreMissingFile = () => {
-    if (missingFileError?.video && onToggleExclude) {
-      onToggleExclude(missingFileError.video);
-    }
-    const curStart = missingFileError?.video.startTime || currentTimestamp;
+  /** Leaves a broken file out of playback, and moves on if the player stands still on it. */
+  const excludeBrokenFile = (video: VideoFile) => {
+    onToggleExclude?.(video);
+    if (activeVideoRef.current?.id !== video.id) return;
     setMissingFileError(null);
-    const nextVid = sortedVideos.find(
-      (v) => v.startTime > curStart && v.id !== missingFileError?.video.id && !v.excluded,
+    const nextVid = sortedVideosRef.current.find(
+      (v) => v.startTime > video.startTime && v.id !== video.id && !v.excluded && !isVideoUnplayable(v.id),
     );
     if (nextVid) {
       setCurrentTimestamp(nextVid.startTime);
     }
   };
 
-  const handleSkipMissingFile = () => {
-    const curStart = activeVideo?.startTime || currentTimestamp;
-    setMissingFileError(null);
-    const nextVid = sortedVideos.find(
-      (v) => v.startTime > curStart && v.id !== activeVideo?.id && !v.excluded,
-    );
-    if (nextVid) {
-      setCurrentTimestamp(nextVid.startTime);
-    }
-  };
-
-  const handleLocateFileClick = () => {
+  const relinkVideoRef = useRef<VideoFile | null>(null);
+  const handleLocateFileClick = (video: VideoFile) => {
+    relinkVideoRef.current = video;
     fileRelinkInputRef.current?.click();
   };
 
   const handleFileRelinked = (e: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = e.target.files?.[0];
-    if (selectedFile && missingFileError?.video) {
-      const vidId = missingFileError.video.id;
+    const video = relinkVideoRef.current;
+    if (selectedFile && video) {
+      const vidId = video.id;
+      forgetBrokenFile(video);
       if (onRelinkVideo) {
         onRelinkVideo(vidId, selectedFile);
       } else {
-        missingFileError.video.file = selectedFile;
-        missingFileError.video.name = selectedFile.name;
-        missingFileError.video.size = selectedFile.size;
+        video.file = selectedFile;
+        video.name = selectedFile.name;
+        video.size = selectedFile.size;
       }
       clearVideoUnplayable(vidId);
       preloadFailedIdsRef.current.delete(vidId);
+      if (activeVideo?.id !== vidId) {
+        e.target.value = "";
+        return;
+      }
       setMissingFileError(null);
       setCodecWarning(false);
       try {
@@ -3140,12 +3143,74 @@ function UnifiedPlayerCore({
   // Clips that failed while being loaded ahead of time; loading them again would only fail again
   const preloadFailedIdsRef = useRef(new Set<string>());
 
-  /** Leaves a broken clip out and says why, without touching the clip on screen. */
-  const reportBrokenFile = (video: VideoFile, message: string) => {
-    if (!isVideoUnplayable(video.id)) showAppToast({ title: "Skipping a video", message, variant: "error", durationMs: 9000 });
+  const playerWin = undockedPopup?.win ?? window;
+  const lastPlayerWinRef = useRef(playerWin);
+  useEffect(() => {
+    moveBrokenFiles(lastPlayerWinRef.current, playerWin);
+    lastPlayerWinRef.current = playerWin;
+  }, [playerWin]);
+
+  /** Leaves a broken file out of playback and shows its warning card, without touching what is on screen. */
+  const reportBrokenFile = (video: VideoFile, problem: MediaFileProblem) => {
     markVideoUnplayable(video.id);
-    reportDiagnostic("ERROR", "STREAM", `[FILE-UNPLAYABLE] ${message}`);
-    reportAdvancedDiagnostic("ERROR", "STREAM", `[FILE-UNPLAYABLE] ${message}`);
+    const line = `[FILE-UNPLAYABLE] "${video.name}": ${problem.cause}`;
+    reportDiagnostic("ERROR", "STREAM", line);
+    reportAdvancedDiagnostic("ERROR", "STREAM", line);
+    reportBrokenFileCard({
+      video,
+      ...problem,
+      isPhoto: isPhoto(video.file as unknown as File),
+      win: playerWin,
+      onExclude: onToggleExclude && (() => excludeBrokenFile(video)),
+    });
+  };
+
+  // What is on screen can't be played. The warning card says so; nothing is drawn over the picture.
+  useEffect(() => {
+    if (!missingFileError?.video?.id) return;
+    const { video, message, advice } = missingFileError;
+    reportBrokenFileCard({
+      video,
+      cause: message || "The file can't be opened.",
+      advice: advice || "If it was renamed or moved, use Locate File. If its drive is not connected, connect it.",
+      win: playerWin,
+      isOnScreen: true,
+      onLocate: isSteamDashVideo(video) ? undefined : () => handleLocateFileClick(video),
+      onExclude: onToggleExclude && (() => excludeBrokenFile(video)),
+    });
+  }, [missingFileError]);
+
+  useEffect(() => {
+    if (!codecWarning || missingFileError || !activeVideo || streamHealthWarning?.videoId !== activeVideo.id) return;
+    const video = activeVideo;
+    reportBrokenFileCard({
+      video,
+      cause: `${streamHealthWarning.title}. ${streamHealthWarning.details}`,
+      advice: UNREADABLE_VIDEO_ADVICE,
+      win: playerWin,
+      isOnScreen: true,
+      onRetry: () => {
+        if (activeVideoRef.current?.id !== video.id) return;
+        setCodecWarning(false);
+        setStreamHealthWarning(null);
+        streamRetryAttemptRef.current = { videoId: video.id, attempt: 0 };
+        hasVerifiedVideoFramesRef.current = false;
+        const el = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
+        attemptStreamMimeFallbackOrFail(el, video, "Manual stream reload");
+      },
+      onExclude: onToggleExclude && (() => excludeBrokenFile(video)),
+    });
+    return () => {
+      // The picture came after all
+      if (hasVerifiedVideoFramesRef.current && activeVideoRef.current?.id === video.id) forgetBrokenFile(video);
+    };
+  }, [codecWarning, streamHealthWarning, missingFileError]);
+
+  const handlePhotoError = (photo: VideoFile) => {
+    if (!photo.file || photo.isYouTube) return;
+    void checkPhotoFile(photo.file).then((problem) => {
+      if (problem) reportBrokenFile(photo, problem);
+    });
   };
 
   /** The player that loads the next clip failed. The clip on screen is fine and must not get the blame. */
@@ -3162,7 +3227,7 @@ function UnifiedPlayerCore({
     if (!video?.file || video.isYouTube || isSteamDashVideo(video)) return;
     void checkMediaFile(video.file).then((result) => {
       if (result.state === "ok") return;
-      reportBrokenFile(video, describeMediaFileState(video, result));
+      reportBrokenFile(video, getMediaFileProblem(result));
       preloadNextVideoIfReadyRef.current();
     });
   };
@@ -3289,13 +3354,19 @@ function UnifiedPlayerCore({
         // The file itself is fine, so this is a codec or container problem
         if (isStillActive) {
           attemptStreamMimeFallbackOrFail(el, activeVideo, `Video element decode error code ${errCode}${errMsg}`);
+        } else {
+          // Playback already moved on to the next clip
+          reportBrokenFile(activeVideo, {
+            cause: `The file is complete, but its video could not be read${errMsg}.`,
+            advice: UNREADABLE_VIDEO_ADVICE,
+          });
         }
         return;
       }
-      const message = describeMediaFileState(activeVideo, result);
-      reportBrokenFile(activeVideo, message);
+      const problem = getMediaFileProblem(result);
+      reportBrokenFile(activeVideo, problem);
       if (!isStillActive) return;
-      setMissingFileError({ video: activeVideo, message, isIncomplete: result.state === "incomplete" });
+      setMissingFileError({ video: activeVideo, message: problem.cause, advice: problem.advice });
       setCodecWarning(false);
       setStreamHealthWarning(null);
     });
@@ -5028,35 +5099,6 @@ function UnifiedPlayerCore({
       return String(raw).replace(/\//g, "\\");
     }
     return getFullFilePath(video);
-  };
-
-  const handleRevealVideoInExplorer = async (video: VideoFile) => {
-    const targetPath = getRevealFilePath(video);
-    if (!targetPath) {
-      showAppToast({
-        variant: "error",
-        title: "Windows Explorer",
-        message: "No file path is available for this item.",
-      });
-      return;
-    }
-    if (!isTauriDesktop()) {
-      showAppToast({
-        variant: "info",
-        title: "Windows Explorer",
-        message: "Reveal in Windows Explorer is only available in the StitchDVR desktop app.",
-      });
-      return;
-    }
-    try {
-      await openInExplorer(targetPath, true);
-    } catch (err: any) {
-      showAppToast({
-        variant: "error",
-        title: "Windows Explorer",
-        message: err?.message || "Unable to reveal file in Windows Explorer.",
-      });
-    }
   };
 
   const videoRef1 = useRef<HTMLVideoElement>(null);
@@ -16881,6 +16923,7 @@ function UnifiedPlayerCore({
                   transitionProperty: "none",
                 }}
                 onLoad={() => setMediaMountTick((t) => t + 1)}
+                onError={() => handlePhotoError(activeVideo)}
                 draggable={!hasAnyZoomModification}
                 onDragStart={(e) => {
                   if (!hasAnyZoomModification) handleVideoDragStart(e, activeVideo);
@@ -17171,118 +17214,6 @@ function UnifiedPlayerCore({
               <div className="absolute top-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3.5 py-2 rounded-xl bg-zinc-950/90 border border-emerald-500/35 text-emerald-200 text-xs font-mono shadow-lg pointer-events-none">
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
                 <span>Remuxing Steam Recording via FFmpeg...</span>
-              </div>
-            )}
-
-            {/* A file that can't be opened: a bar at the top, so the picture and the controls stay free */}
-            {missingFileError && (
-              <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 w-[min(620px,calc(100%-24px))] flex items-start gap-3 rounded-xl border border-amber-500/40 bg-zinc-950/95 p-3 text-left shadow-2xl select-none animate-fadeIn pointer-events-auto">
-                <FileQuestion className="w-5 h-5 mt-0.5 shrink-0 text-amber-400" />
-                <div className="min-w-0 flex-1 space-y-2">
-                  <div>
-                    <h3 className="text-white text-xs font-semibold">
-                      {isSteamDashVideo(missingFileError.video)
-                        ? "Steam Recording Unavailable"
-                        : missingFileError.isIncomplete
-                          ? "This Video File Is Incomplete"
-                          : "Video File Can't Be Opened"}
-                    </h3>
-                    <p className="text-zinc-300 text-[11px] mt-0.5 leading-relaxed break-words">
-                      {missingFileError.message ||
-                        "This video file could not be opened. If you renamed or moved it after scanning, you can locate it or skip it."}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleSkipMissingFile}
-                      className="flex items-center gap-1.5 px-2.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-[11px] font-medium cursor-pointer"
-                    >
-                      <StepForward className="w-3.5 h-3.5" />
-                      <span>Skip to Next</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleLocateFileClick}
-                      className="flex items-center gap-1.5 px-2.5 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-lg text-[11px] font-medium border border-zinc-700 cursor-pointer"
-                      title="Choose the file, if it was renamed or moved"
-                    >
-                      <FolderSearch className="w-3.5 h-3.5" />
-                      <span>Locate File</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleIgnoreMissingFile}
-                      className="flex items-center gap-1.5 px-2.5 py-1.5 bg-zinc-800 hover:bg-red-950/40 hover:text-red-300 text-zinc-300 rounded-lg text-[11px] font-medium border border-zinc-700 cursor-pointer"
-                      title="Leave this file out of playback"
-                    >
-                      <X className="w-3.5 h-3.5 text-red-400" />
-                      <span>Exclude File</span>
-                    </button>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setMissingFileError(null)}
-                  className="p-0.5 rounded text-zinc-400 hover:text-white cursor-pointer shrink-0"
-                  title="Close"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            )}
-
-            {codecWarning && !missingFileError && !isPhoto(activeVideo.file as unknown as File) && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center p-8 text-center bg-zinc-900/90 z-20">
-                <AlertTriangle className="w-12 h-12 text-yellow-500 mb-4 animate-bounce" />
-                <h3 className="text-white text-lg font-medium mb-2">
-                  {streamHealthWarning?.videoId === activeVideo.id
-                    ? streamHealthWarning.title
-                    : "Unsupported Video Format (H.265 / HEVC)"}
-                </h3>
-                <p className="text-zinc-400 text-sm max-w-lg mb-3 leading-relaxed">
-                  {streamHealthWarning?.videoId === activeVideo.id
-                    ? streamHealthWarning.details
-                    : "This browser cannot decode this video codec. Use Microsoft Edge with HEVC/Dolby Vision Video Extensions enabled or convert the video."}
-                </p>
-                {streamProbeInfo && activeStreamProbeRef.current?.videoId === activeVideo.id && (
-                  <p className="text-amber-300/90 text-[11px] font-mono bg-zinc-950/80 border border-zinc-800 px-3 py-1.5 rounded-lg mb-5 max-w-lg">
-                    {streamProbeInfo.summary}
-                  </p>
-                )}
-                <div className="flex flex-wrap items-center justify-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCodecWarning(false);
-                      setStreamHealthWarning(null);
-                      streamRetryAttemptRef.current = { videoId: activeVideo.id, attempt: 0 };
-                      hasVerifiedVideoFramesRef.current = false;
-                      const activeEl = activeVideoIndex === 1 ? videoRef1.current : videoRef2.current;
-                      attemptStreamMimeFallbackOrFail(activeEl, activeVideo, "Manual stream reload");
-                    }}
-                    className="flex items-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-semibold shadow-lg shadow-amber-500/20 transition-all cursor-pointer active:scale-95"
-                  >
-                    <RotateCw className="w-4 h-4" />
-                    <span>Retry Stream</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSkipMissingFile}
-                    className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold shadow-lg shadow-blue-500/25 transition-all cursor-pointer active:scale-95"
-                  >
-                    <StepForward className="w-4 h-4" />
-                    <span>Skip to Next Item</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleIgnoreMissingFile}
-                    className="flex items-center gap-2 px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-xl text-xs font-semibold border border-zinc-700 transition-all cursor-pointer active:scale-95"
-                  >
-                    <X className="w-4 h-4 text-red-400" />
-                    <span>Ignore & Exclude File</span>
-                  </button>
-                </div>
               </div>
             )}
           </>
@@ -21855,7 +21786,7 @@ function UnifiedPlayerCore({
                   e.stopPropagation();
                   const v = resolveVideoFile(contextMenu.video) || contextMenu.video;
                   setContextMenu(null);
-                  void handleRevealVideoInExplorer(v);
+                  void showInExplorer(getRevealFilePath(v), true);
                 }}
                 className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-amber-950/40 hover:text-amber-200 rounded-lg transition-colors cursor-pointer text-left font-semibold text-[11px]"
               >

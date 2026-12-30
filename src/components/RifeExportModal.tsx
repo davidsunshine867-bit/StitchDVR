@@ -27,8 +27,8 @@ import {
   getStoredDetectedRefreshRateHz,
   pickRifeSavePath,
   pickRifeSourceVideo,
-  revealInFileExplorer,
 } from "../performanceSettings";
+import { showInExplorer } from "../showInExplorer";
 import {
   buildSuggestedRifeExportPath,
   formatEstimatedCompletionText,
@@ -564,7 +564,7 @@ export const RifeExportPanel: React.FC<RifeExportPanelProps> = ({
           <div className="flex justify-end">
             <button
               type="button"
-              onClick={() => void revealInFileExplorer(trackedJob.outputPath)}
+              onClick={() => void showInExplorer(trackedJob.outputPath, true)}
               className="px-3 py-1.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/40 text-xs font-medium text-emerald-200 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <FolderOpen className="w-3.5 h-3.5" />

@@ -15,7 +15,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { formatInfoDuration, formatInfoSize } from "../utils";
-import { revealInFileExplorer } from "../performanceSettings";
+import { showInExplorer } from "../showInExplorer";
 import {
   RifeExportQueueItem,
   formatEstimatedCompletionText,
@@ -299,7 +299,7 @@ export const LiquidFlowExportQueueModal: React.FC = () => {
                           <button
                             type="button"
                             onClick={() =>
-                              void revealInFileExplorer(item.outputPath || item.sourcePath)
+                              void showInExplorer(item.outputPath || item.sourcePath, true)
                             }
                             className="px-2.5 py-1 rounded-md bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-[11px] font-medium text-emerald-200 flex items-center gap-1 cursor-pointer whitespace-nowrap"
                           >
@@ -577,9 +577,7 @@ export const LiquidFlowExportQueueModal: React.FC = () => {
                       <button
                         type="button"
                         onClick={() =>
-                          void revealInFileExplorer(
-                            selectedItem.outputPath || selectedItem.sourcePath,
-                          )
+                          void showInExplorer(selectedItem.outputPath || selectedItem.sourcePath, true)
                         }
                         className="px-3.5 py-2 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/45 text-xs font-semibold text-emerald-200 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                       >

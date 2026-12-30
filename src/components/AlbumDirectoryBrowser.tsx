@@ -230,6 +230,7 @@ function getMediaFullNormalizedPath(v: VideoFile): string {
     ? v.relativePath ||
       (v.youtubeChannel ? `YouTube/${v.youtubeChannel}/${v.name}` : `YouTube/${v.name}`)
     : v.absolutePath ||
+      (v.file as any)?.__tauriPath ||
       v.relativePath ||
       v.file?.webkitRelativePath ||
       (v.file as any)?.relativePath ||

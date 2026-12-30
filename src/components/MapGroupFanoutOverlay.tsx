@@ -23,8 +23,9 @@ import {
   formatInfoSize,
 } from "../utils";
 import { usePlayerAudioSync } from "../utils/playerAudioSync";
-import { isTauriDesktop, openInExplorer } from "../platformFs";
+import { isTauriDesktop } from "../platformFs";
 import { showAppToast } from "../toastUtils";
+import { showInExplorer } from "../showInExplorer";
 import { formatMediaResolution } from "./AdvancedInfoPanel";
 import {
   HighResMapPreviewEntry,
@@ -1756,34 +1757,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
 
                 <button
                   type="button"
-                  onClick={async () => {
-                    const targetPath = getRevealFilePath(item.video, matchingAlbums);
-                    if (!targetPath) {
-                      showAppToast({
-                        variant: "error",
-                        title: "Windows Explorer",
-                        message: "No local file path is available for this item.",
-                      });
-                      return;
-                    }
-                    if (!isTauriDesktop()) {
-                      showAppToast({
-                        variant: "info",
-                        title: "Windows Explorer",
-                        message: "Open in Windows Explorer is only available in the StitchDVR desktop app.",
-                      });
-                      return;
-                    }
-                    try {
-                      await openInExplorer(targetPath, true);
-                    } catch (err: any) {
-                      showAppToast({
-                        variant: "error",
-                        title: "Windows Explorer",
-                        message: err?.message || "Unable to open Windows Explorer for this file.",
-                      });
-                    }
-                  }}
+                  onClick={() => void showInExplorer(getRevealFilePath(item.video, matchingAlbums), true)}
                   className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-zinc-100 text-[11.5px] font-medium cursor-pointer"
                   title="Open in Windows Explorer, focus to front, and select this file"
                 >

@@ -19,6 +19,9 @@ import {
   revokePlayableMediaUrl,
   applyMediaCorsForUrl,
 } from '../utils';
+import { reportBrokenFileCard } from "../brokenFiles";
+import { checkPhotoFile, checkVideoFile } from "../mediaFileCheck";
+import { useSurfaceWindow } from "../multiscreen/surfaceContext";
 import { usePlayerAudioSync } from '../utils/playerAudioSync';
 
 interface MapMediaPopupModalProps {
@@ -51,10 +54,19 @@ export const MapMediaPopupModal: React.FC<MapMediaPopupModalProps> = ({
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [albumMenuOpen, setAlbumMenuOpen] = useState(false);
+  const surfaceWin = useSurfaceWindow();
   const [loadError, setLoadError] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const playerAudio = usePlayerAudioSync();
   const syncingAudioRef = useRef(false);
+
+  const handleLoadError = () => {
+    setLoadError(true);
+    if (!video.file || video.isYouTube) return;
+    void (isPhotoItem ? checkPhotoFile(video.file) : checkVideoFile(video.file)).then((problem) => {
+      if (problem) reportBrokenFileCard({ video, ...problem, isPhoto: isPhotoItem, win: surfaceWin });
+    });
+  };
 
   useEffect(() => {
     setLoadError(false);
@@ -223,7 +235,7 @@ export const MapMediaPopupModal: React.FC<MapMediaPopupModalProps> = ({
             <img
               src={mediaUrl}
               alt={video.name}
-              onError={() => setLoadError(true)}
+              onError={handleLoadError}
               className="max-w-full max-h-[65vh] object-contain"
             />
           ) : (
@@ -244,7 +256,7 @@ export const MapMediaPopupModal: React.FC<MapMediaPopupModalProps> = ({
                   playerAudio.setVolume(el.volume);
                 }
               }}
-              onError={() => setLoadError(true)}
+              onError={handleLoadError}
               className="w-full max-h-[65vh] bg-black"
             />
           )}

@@ -38,10 +38,11 @@ import {
   shortenBookmarkPath,
   updateBookmarkCategoryAppearance,
 } from "../bookmarksUtils";
-import { checkPathsExist, isTauriDesktop, openInExplorer } from "../platformFs";
+import { checkPathsExist, isTauriDesktop } from "../platformFs";
 import { normalizeContextPathKey } from "../contextMenuTypes";
 import { useContextMenu } from "../context/ContextMenuContext";
 import { showAppToast } from "../toastUtils";
+import { showInExplorer } from "../showInExplorer";
 import { formatDuration, formatSize, thumbnailCache } from "../utils";
 
 export interface BookmarkManagerProps {
@@ -248,17 +249,7 @@ export const BookmarkManager: React.FC<BookmarkManagerProps> = ({
     };
   };
 
-  const handleRevealBookmark = async (b: BookmarkItem) => {
-    try {
-      await openInExplorer(b.path, b.type === "file");
-    } catch (err: any) {
-      showAppToast({
-        variant: "error",
-        title: "Explorer Error",
-        message: err?.message || "Path is currently unavailable.",
-      });
-    }
-  };
+  const handleRevealBookmark = (b: BookmarkItem) => showInExplorer(b.path, b.type === "file");
 
   if (!isOpen) return null;
 

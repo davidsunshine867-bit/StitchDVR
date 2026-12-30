@@ -377,6 +377,7 @@ import {
 import { ContextMenuProvider } from "./context/ContextMenuContext";
 import { BookmarkManager } from "./components/BookmarkManager";
 import { GlobalToast } from "./components/GlobalToast";
+import { BrokenFileCard } from "./components/BrokenFileCard";
 import RifeExportModal from "./components/RifeExportModal";
 import { showAppToast } from "./toastUtils";
 import {
@@ -14082,6 +14083,7 @@ export default function App() {
         </div>
       )}
       <GlobalToast />
+      <BrokenFileCard />
       <StartupSplashOverlay
         visible={splashVisible}
         fadingOut={splashFadingOut}

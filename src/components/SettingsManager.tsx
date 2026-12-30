@@ -52,7 +52,6 @@ import {
   getLiquidFlowCacheStats,
   setLiquidFlowCacheDir,
   pickLiquidFlowCacheFolder,
-  revealInFileExplorer,
   runLiquidFlowSelfTest,
   getStoredDetectedRefreshRateHz,
   getPerformanceSettings,
@@ -62,6 +61,7 @@ import {
   getTargetFpsLabel,
   getEffectiveTargetFps,
 } from "../performanceSettings";
+import { showInExplorer } from "../showInExplorer";
 import { DEVIANCE_FORMAT_PRESETS, DevianceFormatOption } from "../clockUtils";
 import {
   AiVisionConfig,
@@ -9146,7 +9146,7 @@ export default function SettingsManager({
                           <button
                             type="button"
                             onClick={() =>
-                              void revealInFileExplorer(liquidFlowCacheStats.cacheDir)
+                              void showInExplorer(liquidFlowCacheStats.cacheDir, false)
                             }
                             className="px-2.5 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-medium text-zinc-200 cursor-pointer"
                           >
@@ -9327,7 +9327,7 @@ export default function SettingsManager({
                           <button
                             type="button"
                             onClick={() =>
-                              void revealInFileExplorer(liquidFlowCacheStats.rifeVideosDir!)
+                              void showInExplorer(liquidFlowCacheStats.rifeVideosDir!, false)
                             }
                             className="px-2.5 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-medium text-zinc-200 cursor-pointer"
                           >
@@ -10365,7 +10365,7 @@ export default function SettingsManager({
                       {ytBinaryStatus?.cacheDir && (
                         <button
                           type="button"
-                          onClick={() => void revealInFileExplorer(ytBinaryStatus.cacheDir!)}
+                          onClick={() => void showInExplorer(ytBinaryStatus.cacheDir!, false)}
                           title="Open YouTube cache folder in Explorer"
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] text-zinc-200 cursor-pointer transition-colors"
                         >

@@ -69,12 +69,51 @@ export const isVideoUnplayable = (id: string): boolean => {
 export const getMediaPath = (v: VideoFile): string =>
   v.absolutePath || (v.file as any)?.__tauriPath || (v.file as any)?.absolutePath || v.relativePath || v.name;
 
-const toMb = (bytes: number): string => `${Math.round(bytes / 1_000_000).toLocaleString()} MB`;
+const toMb = (bytes: number): string =>
+  bytes < 1_000_000 ? "less than 1 MB" : `${Math.round(bytes / 1_000_000).toLocaleString()} MB`;
 
-export const describeMediaFileState = (video: VideoFile, result: MediaFileState): string => {
+/** What is wrong with a file, and what the user can do about it. */
+export interface MediaFileProblem {
+  cause: string;
+  advice: string;
+}
+
+const COPY_AGAIN = "Copy it again from the camera, phone or a backup, to the same folder with the same name.";
+
+export const getMediaFileProblem = (result: MediaFileState): MediaFileProblem => {
   if (result.state === "incomplete") {
-    return `"${video.name}" is incomplete: ${toMb(result.foundBytes)} of about ${toMb(result.expectedBytes)} is there. The copy was probably cut off, so copy it again from the camera or a backup.`;
+    return {
+      cause: `The file is cut off: ${toMb(result.foundBytes)} of about ${toMb(result.expectedBytes)} is there. Copying it probably stopped halfway.`,
+      advice: COPY_AGAIN,
+    };
   }
-  if (result.state === "missing") return `"${video.name}" could not be read from ${getMediaPath(video)}. ${result.detail}`;
-  return `"${video.name}" could not be played.`;
+  if (result.state === "ok") return { cause: "The file could not be played.", advice: COPY_AGAIN };
+  if (/file is empty/i.test(result.detail)) return { cause: "The file is empty.", advice: COPY_AGAIN };
+  if (/not find|no such file|os error [23]\b|404/i.test(result.detail)) {
+    return {
+      cause: "The file is not there. It was renamed, moved or deleted, or its drive is not connected.",
+      advice: "Connect the drive, or put the file back. If it was renamed or moved, scan the album again.",
+    };
+  }
+  return { cause: `The file can't be read. ${result.detail}`, advice: "Check that the drive is connected and that you are allowed to open the file." };
+};
+
+/** Null when the file itself is fine. */
+export const checkVideoFile = async (file: File): Promise<MediaFileProblem | null> => {
+  const result = await checkMediaFile(file);
+  return result.state === "ok" ? null : getMediaFileProblem(result);
+};
+
+/** Null when the picture is fine, or is of a kind that can't be shown here at all, such as HEIC. */
+export const checkPhotoFile = async (file: File): Promise<MediaFileProblem | null> => {
+  const result = await checkMediaFile(file);
+  if (result.state !== "ok") return getMediaFileProblem(result);
+  if (!/\.(jpe?g|png|webp|gif|bmp)$/i.test(file.name)) return null;
+  try {
+    const bytes = await readRange(file, 0, file.size);
+    (await createImageBitmap(new Blob([bytes]))).close();
+    return null;
+  } catch {
+    return { cause: "The picture is damaged, so it can't be read.", advice: COPY_AGAIN };
+  }
 };

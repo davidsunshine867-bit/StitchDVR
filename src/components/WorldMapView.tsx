@@ -54,6 +54,7 @@ import {
   Link2Off,
   ArrowLeft,
 } from "lucide-react";
+import { getVideoAbsoluteOrRelativePath } from "../contextMenuTypes";
 import { Album, MapAlbumFilterState, VideoFile, isYouTubeAlbum } from "../types";
 import UnifiedPlayer from "./UnifiedPlayer";
 import {
@@ -6932,7 +6933,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 kind: "mediaInfo",
                 target: {
                   type: "file",
-                  path: pt.video.file?.path || pt.video.id,
+                  path: getVideoAbsoluteOrRelativePath(pt.video),
                   name: pt.video.name,
                   mediaType: pt.isPhotoItem ? "photo" : "video",
                   video: pt.video,
@@ -6991,7 +6992,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   kind: "mediaInfo",
                   target: {
                     type: "file",
-                    path: pt.video.file?.path || pt.video.id,
+                    path: getVideoAbsoluteOrRelativePath(pt.video),
                     name: pt.video.name,
                     mediaType: pt.isPhotoItem ? "photo" : "video",
                     video: pt.video,

@@ -37,9 +37,9 @@ import {
 } from "../platformFs";
 import {
   pickLiquidFlowCacheFolder,
-  revealInFileExplorer,
   setLiquidFlowCacheDir,
 } from "../performanceSettings";
+import { showInExplorer } from "../showInExplorer";
 import {
   pickRollingTempFolder,
   openRollingTempFolder,
@@ -238,13 +238,13 @@ export const StorageCacheManager: React.FC<StorageCacheManagerProps> = ({
 
   const handleOpenBucketFolder = useCallback(async (bucket: StorageBucket) => {
     if (bucket.id === "diag_temp") {
-      await openRollingTempFolder();
+      await openRollingTempFolder().catch((err) => flashStatus(`Could not open the folder: ${String(err)}`));
       return;
     }
     if (bucket.path) {
-      await revealInFileExplorer(bucket.path);
+      await showInExplorer(bucket.path, false);
     }
-  }, []);
+  }, [flashStatus]);
 
   const handleExportReport = useCallback(() => {
     if (!audit) return;

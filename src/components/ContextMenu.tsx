@@ -31,12 +31,13 @@ import {
   ContextMenuTarget,
   normalizeContextPathForDisplay,
 } from "../contextMenuTypes";
-import { isTauriDesktop, openInExplorer, openMediaInNewWindow } from "../platformFs";
+import { isTauriDesktop, openMediaInNewWindow } from "../platformFs";
 import { isPhoto, safeCopyToClipboard } from "../utils";
 import { requestOpenLocationOnMap } from "../gpsUtils";
 import { getEffectiveGpsCoords } from "../mediaDetailsCache";
 import { getAnyCachedGpsCoordsForVideo } from "../gpsIndexStore";
 import { showAppToast } from "../toastUtils";
+import { showInExplorer } from "../showInExplorer";
 import { findBookmarkByPath, removeBookmark } from "../bookmarksUtils";
 import { surfacePortalTarget, useSurfaceWindow } from "../multiscreen/surfaceContext";
 import { ActiveContextModal } from "./ContextActionModals";
@@ -115,18 +116,6 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       });
     };
 
-    const handleOpenExplorer = async (path: string, select: boolean) => {
-      try {
-        await openInExplorer(path, select);
-      } catch (err: any) {
-        showAppToast({
-          variant: "error",
-          title: "Windows Explorer",
-          message: err?.message || "Unable to open path in Explorer.",
-        });
-      }
-    };
-
     const handleOpenNewWindow = async () => {
       if (isDesktop) {
         try {
@@ -177,7 +166,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           icon: <ExternalLink className="w-3.5 h-3.5 text-zinc-300" />,
           onSelect: () => {
             onClose();
-            void handleOpenExplorer(target.path, false);
+            void showInExplorer(target.path, false);
           },
         });
       }
@@ -294,7 +283,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           icon: <ExternalLink className="w-3.5 h-3.5 text-zinc-300" />,
           onSelect: () => {
             onClose();
-            void handleOpenExplorer(target.path, false);
+            void showInExplorer(target.path, false);
           },
         });
       }
@@ -541,7 +530,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           icon: <FolderOpen className="w-3.5 h-3.5 text-amber-400" />,
           onSelect: () => {
             onClose();
-            void handleOpenExplorer(target.path, true);
+            void showInExplorer(target.path, true);
           },
         });
       }
