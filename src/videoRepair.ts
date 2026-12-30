@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { convertNativeFileSrc, isTauriDesktop } from "./platformFs";
 import { reportDiagnostic } from "./diagnostics";
+import { type RepairedCopy, repairedCopies as copies } from "./repairedCopies";
 
 /**
  * Damaged videos. The built-in player stops at the first piece of sound or picture it can't decode, so
@@ -8,15 +9,9 @@ import { reportDiagnostic } from "./diagnostics";
  */
 
 /** "sound" keeps the picture as it is and takes seconds. "full" makes the picture again too. */
-export type RepairMode = "sound" | "full";
-
-interface RepairedCopy {
-  url: string;
-  mode: RepairMode;
-}
+type RepairMode = RepairedCopy["mode"];
 
 const CANCELLED = "Cancelled";
-const copies = new Map<string, RepairedCopy>();
 /** Videos that FFmpeg can't make playable either. */
 const failed = new Set<string>();
 const running = new Map<string, { mode: RepairMode; promise: Promise<string> }>();
@@ -30,8 +25,6 @@ export const getRepairablePath = (file?: File | null): string => {
   if (!f || !isTauriDesktop() || f.initSegment || f.__isSteamDash || f.__isYouTube || f.__youtubeProxyUrl) return "";
   return f.__tauriPath || f.absolutePath || "";
 };
-
-export const getRepairedUrl = (path: string): string | null => copies.get(path)?.url ?? null;
 
 export const isRepairing = (path: string): boolean => running.has(path);
 

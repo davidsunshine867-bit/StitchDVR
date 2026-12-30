@@ -2961,6 +2961,18 @@ function UnifiedPlayerCore({
     if (e.target) e.target.value = "";
   };
 
+  /** Play failed because this clip is damaged, and it goes on by itself once it is reloaded or repaired. */
+  const isBeingRecovered = (el: HTMLVideoElement): boolean => {
+    const id = el.dataset.videoId;
+    return (
+      Boolean(id) &&
+      canRepair(activeVideoRef.current?.file as File) &&
+      (repairWaitingIdRef.current === id ||
+        el.error !== null ||
+        (streamRetryAttemptRef.current.videoId === id && streamRetryAttemptRef.current.attempt > 0))
+    );
+  };
+
   /** Plays the clip on screen from another address, from the moment where it stopped. */
   const reloadClipFrom = (videoEl: HTMLVideoElement, vid: VideoFile, url: string, wasPlaying: boolean) => {
     const waitingSeek = pendingVideoSeekRef.current?.videoId === vid.id ? pendingVideoSeekRef.current.targetTime : null;
@@ -3001,6 +3013,7 @@ function UnifiedPlayerCore({
       const el = [videoRef1.current, videoRef2.current].find((v) => v?.dataset.videoId === vid.id);
       if (!el) return;
       if (!url) {
+        if (!canRepair(vid.file) && !forceContinuousPlay) setIsPlaying(false);
         attemptStreamMimeFallbackOrFail(el, vid, reason);
         return;
       }
@@ -13043,7 +13056,7 @@ function UnifiedPlayerCore({
           videoEl.muted = volume === 0;
           videoEl.play().catch((e) => {
             console.error("Play error", e);
-            if (!forceContinuousPlay) {
+            if (!forceContinuousPlay && !isBeingRecovered(videoEl)) {
               setIsPlaying(false);
             }
           });
@@ -13090,7 +13103,7 @@ function UnifiedPlayerCore({
         if (matchingEl.paused) {
           matchingEl.play().catch((err) => {
             console.error("Play error on matching video element", err);
-            if (!forceContinuousPlay) {
+            if (!forceContinuousPlay && !isBeingRecovered(matchingEl)) {
               setIsPlaying(false);
             }
           });
@@ -14424,7 +14437,8 @@ function UnifiedPlayerCore({
             }
 
             // Active Playback Stall Watchdog & Automatic Pipeline Recovery (no pause/play frame-flush & no self-resetting seek loop)
-            if (wd.videoId !== curActiveVideo.id) {
+            // A clip that waits for its repaired copy stands still on purpose
+            if (wd.videoId !== curActiveVideo.id || repairWaitingIdRef.current === curActiveVideo.id) {
               wd.videoId = curActiveVideo.id;
               wd.lastMediaTime = mediaT;
               wd.lastTotalFrames = curTotalFrames;

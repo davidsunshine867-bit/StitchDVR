@@ -1,4 +1,4 @@
-import { getRepairedUrl } from './videoRepair';
+import { getRepairedUrl } from './repairedCopies';
 import { VideoFile, ScanProgress, AlbumScanStats } from './types';
 import { formatDisplayVersion, getCurrentDisplayVersion } from './config/version';
 import {
