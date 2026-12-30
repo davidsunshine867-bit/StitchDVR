@@ -1,6 +1,8 @@
 import { get, set, del } from 'idb-keyval';
 import { Album, AlbumScanStats, VideoFile } from './types';
 import { createNativeFileProxy, NativeMediaEntry } from './platformFs';
+import { readStoredFields, readStoredList } from './workers/mapDataClient';
+import type { TimeSlicer } from './map/timeSlicer';
 
 export const ALBUM_MEDIA_CACHE_PREFIX = 'stitch_album_media_cache_v1:';
 const CACHE_VERSION = 1;
@@ -125,69 +127,89 @@ export const serializeVideoToCacheEntry = (v: VideoFile): CachedAlbumMediaEntry 
   return entry;
 };
 
+/** Makes the File object when it is first used. The map holds far more files than it ever opens. */
+const defineLazyFile = (vf: VideoFile, nativeEntry: NativeMediaEntry): void => {
+  let file: File | null = null;
+  Object.defineProperty(vf, 'file', {
+    get: () => (file ??= createNativeFileProxy(nativeEntry)),
+    set: (next: File) => {
+      file = next;
+    },
+    enumerable: true,
+    configurable: true,
+  });
+};
+
+export const rehydrateCachedVideo = (
+  e: CachedAlbumMediaEntry | null | undefined,
+  lazyFile = false,
+): VideoFile | null => {
+  if (!e || !e.absolutePath) return null;
+  const nativeEntry: NativeMediaEntry = {
+    path: e.absolutePath,
+    relativePath: e.relativePath || e.name,
+    name: e.name,
+    size: e.size || 0,
+    modifiedMs: e.lastModified || 0,
+  };
+  if (e.type === 'steam_dash' && e.steamDashFolderPath) {
+    nativeEntry.entryType = 'steam_dash';
+    nativeEntry.steamDashFolder = e.steamDashFolderPath;
+    nativeEntry.steamDashDurationSec = e.steamDashDurationSec;
+    nativeEntry.steamDashMinChunk = e.steamDashMinChunk;
+    nativeEntry.steamDashMaxChunk = e.steamDashMaxChunk;
+    nativeEntry.steamDashChunkCount = e.steamDashChunkCount;
+    nativeEntry.steamDashHasAudio = e.steamDashHasAudio;
+    nativeEntry.steamDashAppId = e.steamDashAppId;
+    nativeEntry.steamDashKind = e.steamDashKind;
+    nativeEntry.steamDashNominalSegSec = e.steamDashNominalSegSec;
+  }
+
+  const vf: VideoFile = {
+    id: e.id,
+    file: lazyFile ? (undefined as unknown as File) : createNativeFileProxy(nativeEntry),
+    name: e.name,
+    originalName: e.originalName,
+    size: e.size || 0,
+    lastModified: e.lastModified || 0,
+    startTime: e.startTime || 0,
+    duration: e.duration || 0,
+    fps: e.fps,
+    refined: e.refined,
+    absolutePath: e.absolutePath,
+    relativePath: e.relativePath || e.name,
+    excluded: e.excluded,
+    gpsRefined: e.gpsRefined,
+    gps: e.gps,
+    locationName: e.locationName,
+    gpsExtractionVersion: e.gpsExtractionVersion,
+    cameraModel: e.cameraModel,
+    exposureTime: e.exposureTime,
+    rotation: e.rotation,
+    needsTimeCalibration: e.needsTimeCalibration,
+    timeOffsetHours: e.timeOffsetHours,
+  };
+  if (e.type === 'steam_dash' && e.steamDashFolderPath) {
+    vf.type = 'steam_dash';
+    vf.steamDashFolderPath = e.steamDashFolderPath;
+    vf.steamDashDurationSec = e.steamDashDurationSec;
+    vf.steamDashMinChunk = e.steamDashMinChunk;
+    vf.steamDashMaxChunk = e.steamDashMaxChunk;
+    vf.steamDashChunkCount = e.steamDashChunkCount;
+    vf.steamDashHasAudio = e.steamDashHasAudio;
+    vf.steamDashAppId = e.steamDashAppId;
+    vf.steamDashKind = e.steamDashKind;
+    vf.steamDashNominalSegSec = e.steamDashNominalSegSec;
+  }
+  if (lazyFile) defineLazyFile(vf, nativeEntry);
+  return vf;
+};
+
 export const rehydrateCachedVideos = (entries: CachedAlbumMediaEntry[]): VideoFile[] => {
   const out: VideoFile[] = [];
   for (let i = 0; i < entries.length; i++) {
-    const e = entries[i];
-    if (!e || !e.absolutePath) continue;
-    const nativeEntry: NativeMediaEntry = {
-      path: e.absolutePath,
-      relativePath: e.relativePath || e.name,
-      name: e.name,
-      size: e.size || 0,
-      modifiedMs: e.lastModified || 0,
-    };
-    if (e.type === 'steam_dash' && e.steamDashFolderPath) {
-      nativeEntry.entryType = 'steam_dash';
-      nativeEntry.steamDashFolder = e.steamDashFolderPath;
-      nativeEntry.steamDashDurationSec = e.steamDashDurationSec;
-      nativeEntry.steamDashMinChunk = e.steamDashMinChunk;
-      nativeEntry.steamDashMaxChunk = e.steamDashMaxChunk;
-      nativeEntry.steamDashChunkCount = e.steamDashChunkCount;
-      nativeEntry.steamDashHasAudio = e.steamDashHasAudio;
-      nativeEntry.steamDashAppId = e.steamDashAppId;
-      nativeEntry.steamDashKind = e.steamDashKind;
-      nativeEntry.steamDashNominalSegSec = e.steamDashNominalSegSec;
-    }
-
-    const fileProxy = createNativeFileProxy(nativeEntry);
-    const vf: VideoFile = {
-      id: e.id,
-      file: fileProxy,
-      name: e.name,
-      originalName: e.originalName,
-      size: e.size || 0,
-      lastModified: e.lastModified || 0,
-      startTime: e.startTime || 0,
-      duration: e.duration || 0,
-      fps: e.fps,
-      refined: e.refined,
-      absolutePath: e.absolutePath,
-      relativePath: e.relativePath || e.name,
-      excluded: e.excluded,
-      gpsRefined: e.gpsRefined,
-      gps: e.gps,
-      locationName: e.locationName,
-      gpsExtractionVersion: e.gpsExtractionVersion,
-      cameraModel: e.cameraModel,
-      exposureTime: e.exposureTime,
-      rotation: e.rotation,
-      needsTimeCalibration: e.needsTimeCalibration,
-      timeOffsetHours: e.timeOffsetHours,
-    };
-    if (e.type === 'steam_dash' && e.steamDashFolderPath) {
-      vf.type = 'steam_dash';
-      vf.steamDashFolderPath = e.steamDashFolderPath;
-      vf.steamDashDurationSec = e.steamDashDurationSec;
-      vf.steamDashMinChunk = e.steamDashMinChunk;
-      vf.steamDashMaxChunk = e.steamDashMaxChunk;
-      vf.steamDashChunkCount = e.steamDashChunkCount;
-      vf.steamDashHasAudio = e.steamDashHasAudio;
-      vf.steamDashAppId = e.steamDashAppId;
-      vf.steamDashKind = e.steamDashKind;
-      vf.steamDashNominalSegSec = e.steamDashNominalSegSec;
-    }
-    out.push(vf);
+    const vf = rehydrateCachedVideo(entries[i]);
+    if (vf) out.push(vf);
   }
   return out;
 };
@@ -210,6 +232,28 @@ export const loadAlbumMediaCache = async (
     return null;
   }
 };
+
+/** The same list, read in buckets so that a big album never holds the page up. Null if there is none. */
+export const loadAlbumVideosInBuckets = async (
+  albumId: string,
+  slicer: TimeSlicer,
+  { isAborted = () => false, lazyFiles = true }: { isAborted?: () => boolean; lazyFiles?: boolean } = {},
+): Promise<{ videos: VideoFile[]; savedAt: number } | null> => {
+  const out: VideoFile[] = [];
+  const read = await readStoredList<CachedAlbumMediaEntry>(getStoreKey(albumId), 'entries', async (bucket) => {
+    for (let i = 0; i < bucket.length; i++) {
+      const vf = rehydrateCachedVideo(bucket[i], lazyFiles);
+      if (vf) out.push(vf);
+      if ((i & 63) === 63) await slicer.tick();
+    }
+    return !isAborted();
+  }).catch(() => null);
+  return read?.version === CACHE_VERSION ? { videos: out, savedAt: read.savedAt ?? 0 } : null;
+};
+
+/** When each album's list was saved last, or null where there is none. */
+export const getAlbumMediaSavedTimes = (albumIds: string[]): Promise<(number | null)[]> =>
+  readStoredFields<number>(albumIds.map(getStoreKey), 'savedAt');
 
 /**
  * Immediately saves an album's loaded media list & refined metadata permanently to IndexedDB.

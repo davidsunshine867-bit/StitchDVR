@@ -1028,7 +1028,8 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
       let keepLooping = false;
 
       if (s.isFlying) {
-        const t = Math.min(1, (now - s.flyStart) / s.flyDur);
+        // After a busy moment, a frame can carry a time from before the start
+        const t = Math.max(0, Math.min(1, (now - s.flyStart) / s.flyDur));
         const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
         const curDir = new THREE.Vector3().copy(s.fromVec).lerp(s.toVec, ease).normalize();
         const midArcLift = Math.sin(t * Math.PI) * Math.min(0.65, s.fromVec.distanceTo(s.toVec) * 0.45);

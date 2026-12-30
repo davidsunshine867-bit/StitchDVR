@@ -1,13 +1,13 @@
 import { Album, AlbumScanStats, VideoFile, isYouTubeAlbum } from "./types";
 import {
-  loadAlbumMediaCache,
-  rehydrateCachedVideos,
+  loadAlbumVideosInBuckets,
   saveAlbumMediaCacheNow,
 } from "./albumMediaCache";
 import {
   ensureAlbumGpsItemsLoaded,
   startBackgroundGpsScanner,
 } from "./gpsIndexStore";
+import { createTimeSlicer } from "./map/timeSlicer";
 import {
   createNativeFileProxy,
   isTauriDesktop,
@@ -358,14 +358,20 @@ export function startBackgroundLibraryWorker(hooks: BackgroundLibraryWorkerHooks
           // The app lets go of albums that were not opened lately. Hand back the copy kept here,
           // because reading all albums again keeps the program busy for a minute or more.
           const existingRam = hooks.getCachedVideos(alb.id) ?? bgLoadedVideos.get(alb.id);
-          // Reading a big album's cache blocks the page (about 1 s for 236k items), so read it once
-          // and use the copy in memory on later passes.
+          // Read it once and use the copy in memory on later passes.
           let savedAt = existingRam?.length ? cacheSavedAt.get(alb.id) : undefined;
-          let rec: Awaited<ReturnType<typeof loadAlbumMediaCache>> = null;
+          let stored: VideoFile[] = [];
           if (savedAt === undefined) {
-            rec = await loadAlbumMediaCache(alb.id);
-            if (rec?.entries?.length) {
-              savedAt = rec.savedAt || 0;
+            const isAborted = () => workerCancelToken !== token;
+            const slicer = createTimeSlicer(
+              () => (isUiBusy() || ThumbnailPrioritization.isPlaying ? "wait" : { workMs: 6, restMs: 8 }),
+              isAborted,
+            );
+            // The program goes through these files right away, so their File objects are made here
+            const rec = await loadAlbumVideosInBuckets(alb.id, slicer, { isAborted, lazyFiles: false });
+            if (rec?.videos.length) {
+              stored = rec.videos;
+              savedAt = rec.savedAt;
               cacheSavedAt.set(alb.id, savedAt);
             }
           }
@@ -375,7 +381,7 @@ export function startBackgroundLibraryWorker(hooks: BackgroundLibraryWorkerHooks
             const rehydrated =
               existingRam && existingRam.length > 0
                 ? existingRam
-                : rehydrateCachedVideos(rec?.entries ?? []);
+                : stored;
             if (rehydrated.length > 0) {
               bgLoadedVideos.set(alb.id, rehydrated);
               if (!hooks.getCachedVideos(alb.id)?.length) {

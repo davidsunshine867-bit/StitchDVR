@@ -196,27 +196,18 @@ let loadStarted = false;
 let citiesPromise: Promise<OfflineCity[]> | null = null;
 const listeners = new Set<(bundle: OfflineMapBundle) => void>();
 
-// Fast 2-degree spatial grid for O(1) nearest-city lookups across 7,342 cities
-const GRID_DEG = 2;
-const cityGrid = new Map<number, OfflineCity[]>();
+/** Each city as a point on a ball of size 1 (x, y, z): the nearest one is found without trigonometry. */
+let cityVectors = new Float64Array(0);
 
-function gridKey(latBucket: number, lngBucket: number): number {
-  return (latBucket + 90) * 360 + (lngBucket + 180);
-}
+const toVector = (lat: number, lng: number): [number, number, number] => {
+  const phi = (lat * Math.PI) / 180;
+  const lambda = (lng * Math.PI) / 180;
+  return [Math.cos(phi) * Math.cos(lambda), Math.cos(phi) * Math.sin(lambda), Math.sin(phi)];
+};
 
 function indexCities(cities: OfflineCity[]): void {
-  cityGrid.clear();
-  for (const c of cities) {
-    const lb = Math.floor(c.lat / GRID_DEG);
-    const gb = Math.floor(c.lng / GRID_DEG);
-    const k = gridKey(lb, gb);
-    let bucket = cityGrid.get(k);
-    if (!bucket) {
-      bucket = [];
-      cityGrid.set(k, bucket);
-    }
-    bucket.push(c);
-  }
+  cityVectors = new Float64Array(cities.length * 3);
+  cities.forEach((c, i) => cityVectors.set(toVector(c.lat, c.lng), i * 3));
 }
 
 function emitUpdate(): void {
@@ -282,54 +273,18 @@ export function findNearestOfflineCity(
   lat: number,
   lng: number,
 ): { city: OfflineCity; distanceKm: number } | null {
-  if (currentBundle.cities.length === 0) return null;
-  const lb = Math.floor(lat / GRID_DEG);
-  const gb = Math.floor(lng / GRID_DEG);
-  const latCells = Math.ceil(90 / GRID_DEG);
-  const lngCells = Math.ceil(180 / GRID_DEG);
-
-  let bestCity: OfflineCity | null = null;
-  let bestDist = Infinity;
-
-  // Search expanding rings around (lb, gb) so typical land queries check only ~9 buckets
-  for (let radius = 0; radius <= 6; radius++) {
-    let checkedAny = false;
-    for (let dy = -radius; dy <= radius; dy++) {
-      const cy = lb + dy;
-      if (cy < -latCells || cy > latCells) continue;
-      for (let dx = -radius; dx <= radius; dx++) {
-        if (radius > 0 && Math.abs(dx) !== radius && Math.abs(dy) !== radius) continue;
-        let cx = gb + dx;
-        if (cx < -lngCells) cx += lngCells * 2;
-        if (cx >= lngCells) cx -= lngCells * 2;
-        const bucket = cityGrid.get(gridKey(cy, cx));
-        if (!bucket) continue;
-        checkedAny = true;
-        for (const c of bucket) {
-          const d = haversineKm(lat, lng, c.lat, c.lng);
-          if (d < bestDist) {
-            bestDist = d;
-            bestCity = c;
-          }
-        }
-      }
-    }
-    if (bestCity && checkedAny && bestDist <= (radius + 0.5) * GRID_DEG * 111 * 0.8) {
-      return { city: bestCity, distanceKm: bestDist };
+  const [x, y, z] = toVector(lat, lng);
+  let best = -1;
+  let bestDot = -Infinity;
+  for (let i = 0; i < cityVectors.length; i += 3) {
+    const dot = x * cityVectors[i] + y * cityVectors[i + 1] + z * cityVectors[i + 2];
+    if (dot > bestDot) {
+      bestDot = dot;
+      best = i / 3;
     }
   }
-
-  if (bestCity) return { city: bestCity, distanceKm: bestDist };
-
-  // Fallback linear scan (extreme polar/mid-ocean cases)
-  for (const c of currentBundle.cities) {
-    const d = haversineKm(lat, lng, c.lat, c.lng);
-    if (d < bestDist) {
-      bestDist = d;
-      bestCity = c;
-    }
-  }
-  return bestCity ? { city: bestCity, distanceKm: bestDist } : null;
+  const city = currentBundle.cities[best];
+  return city ? { city, distanceKm: haversineKm(lat, lng, city.lat, city.lng) } : null;
 }
 
 const REGION_ALIASES: Record<string, string[]> = {
