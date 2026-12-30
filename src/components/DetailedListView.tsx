@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback, useDeferredValue } from 'react';
+import { repairPreview } from "../videoRepair";
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
 import { FilmstripLoadingText } from './FilmstripLoadingText';
 import AspectLockedFilmstrip from './AspectLockedFilmstrip';
@@ -2552,6 +2553,7 @@ export default function DetailedListView({
                 <video
                   ref={previewVideoRef}
                   src={previewUrl}
+                  onError={(e) => void repairPreview(e.currentTarget, activePreviewVideo.file as File)}
                   playsInline
                   className="max-w-full max-h-full object-contain"
                   style={{

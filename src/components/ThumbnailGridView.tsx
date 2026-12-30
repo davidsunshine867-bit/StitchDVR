@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import { repairPreview } from "../videoRepair";
 import { Virtuoso, VirtuosoGrid, GridComponents, GridListProps, ContextProp } from 'react-virtuoso';
 import { VideoFile } from '../types';
 import {
@@ -2238,6 +2239,7 @@ export default function ThumbnailGridView({
                   ref={previewVideoElRef}
                   key={previewVideo.id}
                   src={previewVideoUrl}
+                  onError={(e) => void repairPreview(e.currentTarget, previewVideo.file as File)}
                   controls
                   autoPlay
                   playsInline
