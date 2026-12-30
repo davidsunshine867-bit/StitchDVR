@@ -730,7 +730,7 @@ const MediaInfoModal: React.FC<{
             <button
               type="button"
               onClick={() => {
-                requestOpenLocationOnMap(v?.id || null, validGpsCoords);
+                requestOpenLocationOnMap(v?.id || null, validGpsCoords, { video: v });
                 onClose();
               }}
               className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-950/70 hover:bg-emerald-900/80 border border-emerald-700/60 text-emerald-200 text-[11px] font-mono cursor-pointer"
@@ -846,7 +846,7 @@ const MediaInfoModal: React.FC<{
               <button
                 type="button"
                 onClick={() => {
-                  requestOpenLocationOnMap(v?.id || null, calculatedGps.coords);
+                  requestOpenLocationOnMap(v?.id || null, calculatedGps.coords, { video: v });
                   onClose();
                 }}
                 className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-amber-900/60 hover:bg-amber-800/70 border border-amber-600/60 text-amber-100 text-[11px] font-mono cursor-pointer"

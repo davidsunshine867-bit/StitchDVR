@@ -731,23 +731,19 @@ export const shouldHoldFilmstripDuringPlayback = (): boolean => {
 const isThumbCpuEngineSelected = (): boolean =>
   isTauriDesktop() && getFilmstripSettings().engine !== "gpu";
 
-/** Why the visible thumbnails have to wait while a video plays. */
-export const shouldHoldVisibleThumbsDuringPlayback = (): boolean => {
+/**
+ * Thumbnails read whole pieces of other videos, often from the drive the playing video is on, and
+ * that made it choppy. While a video plays, only the preview under the mouse is still made.
+ */
+export const shouldHoldVisibleThumbsDuringPlayback = (): boolean => ThumbnailPrioritization.isPlaying;
+
+/** Whether even the preview under the mouse has to wait while a video plays. */
+const shouldHoldHoverThumbDuringPlayback = (): boolean => {
   if (!ThumbnailPrioritization.isPlaying) return false;
   if (isThumbCpuEngineSelected() && ["aggressive", "balanced"].includes(getEffectiveFilmstripPriority())) {
     return shouldHoldFilmstripDuringPlayback();
   }
   return footageScrubCancelledUntilPause || shouldSuppressSecondaryDecodersDuringPlayback();
-};
-
-/** Pause between two visible thumbnails while a video plays. */
-export const getVisibleThumbPaceMs = (): number => {
-  if (isThumbCpuEngineSelected()) {
-    const level = getEffectiveFilmstripPriority();
-    if (level === "aggressive") return 120;
-    if (level === "balanced") return 400;
-  }
-  return isExclusivePlaybackActive() ? 1100 : 750;
 };
 
 export const isCurrentVideoFilmstripPlayingPriorityReady = (): boolean => {
@@ -757,44 +753,6 @@ export const isCurrentVideoFilmstripPlayingPriorityReady = (): boolean => {
   if (!ThumbnailPrioritization.activeVideo?.file) return false;
   if (ThumbnailPrioritization.isScrubbing || isActiveVideoFilmstripHeldOff()) return false;
   return getActiveVideoFilmstripDwellRemainingMs() <= 0;
-};
-
-export const isActiveVideoFilmstripDoneForPlayback = (): boolean => {
-  if (!ThumbnailPrioritization.isPlaying) return false;
-  if (isBackgroundProcessingPaused()) return false;
-  if (shouldHoldVisibleThumbsDuringPlayback()) return false;
-  if (ThumbnailPrioritization.isScrubbing || isActiveVideoFilmstripHeldOff()) return false;
-  if (getActiveVideoFilmstripDwellRemainingMs() > 0) return false;
-  if (isFilmstripAheadOfThumbs()) return false;
-  // With filmstrips off while playing there is nothing to wait for
-  if (getEffectiveFilmstripPriority() === "off") return true;
-
-  const activeVid = ThumbnailPrioritization.activeVideo;
-  if (!activeVid) return false;
-
-  // If the current video filmstrip isn't shown or the active item is a photo, it doesn't block gapless thumbs
-  if (ThumbnailPrioritization.activeFilmstripVisible === false || isPhoto(activeVid.file)) {
-    return true;
-  }
-
-  const activeFile = activeVid.file;
-  const activeKey = activeFile ? getFileDedupeKey(activeFile) : '';
-  const activeStillQueued = Boolean(
-    activeFile &&
-    filmstripQueue.some((item) => item.file === activeFile || item.fileKey === activeKey)
-  );
-  if (activeStillQueued) return false;
-
-  const activeOrigId = (activeVid as any).originalId as string | undefined;
-  const candidates = [activeVid.id, activeOrigId];
-  for (const cid of candidates) {
-    if (!cid) continue;
-    const val = filmstripCache.get(cid);
-    if (val && (val === "error" || val.length > 20)) {
-      return true;
-    }
-  }
-  return false;
 };
 
 /** The nearest filmstrips come first, then the visible thumbnails, then the remaining filmstrips. */
@@ -1610,6 +1568,10 @@ const videoThumbQueue: QueuedThumbTask[] = [];
 const videoThumbInFlight = new Map<string, Promise<string>>();
 let activeVideoThumbDecoders = 0;
 let visibleThumbsRunning = 0;
+let immediateThumbsRunning = 0;
+/** The scrub bar preview being decoded. A newer one takes its place. */
+let cancelHoverDecode: { startedAt: number; cancel: () => void } | null = null;
+const HOVER_DECODE_GRACE_MS = 500;
 
 const photoThumbQueue: QueuedThumbTask[] = [];
 let activePhotoThumbDecoders = 0;
@@ -1629,7 +1591,8 @@ const getThumbPriorityWeight = (tier: ThumbPriorityTier): number => {
 const attemptVideoThumbDecode = (
   url: string,
   stage: number,
-  seekTimeSeconds?: number
+  seekTimeSeconds?: number,
+  isHoverPreview: boolean = false
 ): Promise<{ dataUrl: string; shouldRetryBlob: boolean }> => {
   return new Promise((resolve) => {
     const video = document.createElement('video');
@@ -1644,6 +1607,7 @@ const attemptVideoThumbDecode = (
     const cleanup = () => {
       if (hasFinished) return;
       hasFinished = true;
+      if (cancelHoverDecode === hoverDecode) cancelHoverDecode = null;
       clearTimeout(timeout);
       clearTimeout(fallbackTimer);
       video.onerror = null;
@@ -1655,10 +1619,19 @@ const attemptVideoThumbDecode = (
       revokePlayableMediaUrl(url);
     };
 
-    const timeout = setTimeout(() => {
+    const giveUp = () => {
       cleanup();
       resolve({ dataUrl: '', shouldRetryBlob: false });
+    };
+    const timeout = setTimeout(() => {
+      emitPerfSpan(
+        "ENGINE",
+        `[THUMB-TIMEOUT] no picture after 10 s (ready=${video.readyState}, net=${video.networkState}, thumbs=${activeVideoThumbDecoders}, filmstrips=${activeFilmstripWorkers}, playing=${ThumbnailPrioritization.isPlaying})`,
+      );
+      giveUp();
     }, 10000);
+    const hoverDecode = isHoverPreview ? { startedAt: performance.now(), cancel: giveUp } : null;
+    if (hoverDecode) cancelHoverDecode = hoverDecode;
 
     const doCapture = () => {
       if (hasFinished) return;
@@ -1801,7 +1774,7 @@ const runVideoThumbDecode = async (
   file: File,
   stage: number,
   seekTimeSeconds?: number,
-  preferCpu: boolean = false
+  isHoverPreview: boolean = false
 ): Promise<string> => {
   // Fast single-chunk FFmpeg thumbnail extraction for unremuxed Steam DASH recordings
   const steamFolder = (file as any)?.__steamDashFolderPath as string | undefined;
@@ -1814,7 +1787,7 @@ const runVideoThumbDecode = async (
     return '';
   }
 
-  if (preferCpu) {
+  if (!isHoverPreview) {
     const cpuThumb = await decodeVideoThumbOnCpu(file, stage, seekTimeSeconds);
     if (cpuThumb) return cpuThumb;
   }
@@ -1826,7 +1799,7 @@ const runVideoThumbDecode = async (
     url = '';
   }
   if (url) {
-    const first = await attemptVideoThumbDecode(url, stage, seekTimeSeconds);
+    const first = await attemptVideoThumbDecode(url, stage, seekTimeSeconds, isHoverPreview);
     if (first.dataUrl) return first.dataUrl;
     if (!first.shouldRetryBlob) return '';
   }
@@ -1994,7 +1967,7 @@ export const syncQueuedVisibleThumbTiers = (
 export const pumpVideoThumbQueue = () => {
   if (videoThumbQueue.length === 0) return;
 
-  const suppressDuringPlayback = shouldHoldVisibleThumbsDuringPlayback();
+  const suppressDuringPlayback = shouldHoldHoverThumbDuringPlayback();
   const isPlaybackTheOnlyPause = ThumbnailPrioritization.isPlaying && !suppressDuringPlayback && !isUiPausingQueues();
   if (isBackgroundProcessingPaused() || (isQueuesPausedForUiOrPlayback() && !isPlaybackTheOnlyPause)) {
     scheduleVideoThumbPump(350);
@@ -2007,31 +1980,21 @@ export const pumpVideoThumbQueue = () => {
   const mouseMoving = idleCfg.mouseIdleHaltEnabled && isMouseMoving(idleCfg.mouseIdleDelayMs);
   const hasImmediate = videoThumbQueue.some((q) => q.priorityTier === 'immediate');
   const hasVisible = videoThumbQueue.some((q) => q.priorityTier === 'visible');
-  const rawPlaybackPrio = safeLocalStorage.getItem("stitch_dvr_playback_priority");
-  const isExclusivePlayback =
-    isPlaying && (rawPlaybackPrio === "ultra" || ThumbnailPrioritization.isFullscreenPriorityActive);
-  const canTrickleVisibleDuringPlayback =
-    isPlaying &&
-    hasVisible &&
-    !uiBusy &&
-    !suppressDuringPlayback &&
-    !ThumbnailPrioritization.isScrubbing &&
-    isActiveVideoFilmstripDoneForPlayback();
 
-  if (isPlaying && !canTrickleVisibleDuringPlayback && (suppressDuringPlayback || isExclusivePlayback || isFootageScrubCancelledUntilPause() || !hasImmediate)) {
+  if (isPlaying && (suppressDuringPlayback || !hasImmediate)) {
     scheduleVideoThumbPump(suppressDuringPlayback ? 750 : activeFilmstripWorkers > 0 ? 450 : 380);
     return;
   }
 
-  // Never overlap video thumbnail decode with an active filmstrip worker during playback
-  if (isPlaying && isFilmstripAheadOfThumbs()) {
+  // Never overlap video thumbnail decode with a filmstrip on the graphics card during playback
+  if (isPlaying && !isThumbCpuEngineSelected() && isFilmstripAheadOfThumbs()) {
     scheduleVideoThumbPump(400);
     return;
   }
 
   // Immediate hover previews bypass idle waits (outside active fullscreen playback). Visible thumbnails wait cleanly
   // during mouse movement when pauseVisibleDuringMouseMove is enabled, then burst immediately once idle.
-  if (!hasImmediate && !canTrickleVisibleDuringPlayback) {
+  if (!hasImmediate) {
     if (uiBusy) {
       scheduleVideoThumbPump(160);
       return;
@@ -2057,7 +2020,7 @@ export const pumpVideoThumbQueue = () => {
   const maxWorkers = isPlaying
     ? 1
     : hasImmediate
-      ? Math.max(2, visibleLimit)
+      ? Math.max(2, visibleLimit, immediateThumbsRunning === 0 ? activeVideoThumbDecoders + 1 : 0)
       : hasVisible
         ? (mouseMoving || isFilmstripAheadOfThumbs() ? 1 : idleLimit)
         : 1;
@@ -2083,7 +2046,7 @@ export const pumpVideoThumbQueue = () => {
       scheduleVideoThumbPump(400);
       break;
     }
-    if (isPlaying && bestWeight === 1 && !canTrickleVisibleDuringPlayback) {
+    if (isPlaying && bestWeight === 1) {
       scheduleVideoThumbPump(350);
       break;
     }
@@ -2102,6 +2065,8 @@ export const pumpVideoThumbQueue = () => {
     activeVideoThumbDecoders++;
     const isVisibleTask = task.priorityTier !== 'background';
     if (isVisibleTask) visibleThumbsRunning++;
+    const isImmediateTask = task.priorityTier === 'immediate';
+    if (isImmediateTask) immediateThumbsRunning++;
     try {
       task.onActiveStart?.();
       task.extraOnActiveStarts?.forEach((fn) => fn());
@@ -2110,7 +2075,7 @@ export const pumpVideoThumbQueue = () => {
     }
 
     const thumbT0 = performance.now();
-    runVideoThumbDecode(task.file, task.stage, task.seekTimeSeconds, task.priorityTier !== 'immediate')
+    runVideoThumbDecode(task.file, task.stage, task.seekTimeSeconds, isImmediateTask)
       .then((res) => {
         if (res) {
           invalidateThumbnailCount();
@@ -2126,11 +2091,12 @@ export const pumpVideoThumbQueue = () => {
       .finally(() => {
         activeVideoThumbDecoders = Math.max(0, activeVideoThumbDecoders - 1);
         if (isVisibleTask) visibleThumbsRunning--;
+        if (isImmediateTask) immediateThumbsRunning--;
         videoThumbInFlight.delete(task.dedupeKey);
         if (videoThumbQueue.length > 0) {
           // Slower, gentler spacing between thumbnails during active playback (especially fullscreen/ultra)
           const nextDelay = ThumbnailPrioritization.isPlaying
-            ? getVisibleThumbPaceMs()
+            ? 400
             : task.priorityTier === 'background'
               ? 35
               : 8;
@@ -2159,16 +2125,8 @@ const pumpPhotoThumbQueue = () => {
   const isExclusivePlayback =
     isPlaying && (rawPlaybackPrio === "ultra" || ThumbnailPrioritization.isFullscreenPriorityActive);
   const suppressDuringPlayback = shouldSuppressSecondaryDecodersDuringPlayback();
-  const canTricklePhotoDuringPlayback =
-    isPlaying &&
-    hasPriorityPhoto &&
-    !uiBusy &&
-    !suppressDuringPlayback &&
-    !isFootageScrubCancelledUntilPause() &&
-    !ThumbnailPrioritization.isScrubbing &&
-    isActiveVideoFilmstripDoneForPlayback();
 
-  if (isPlaying && (suppressDuringPlayback || isExclusivePlayback || isFootageScrubCancelledUntilPause()) && !canTricklePhotoDuringPlayback) {
+  if (isPlaying && (suppressDuringPlayback || !hasImmediate)) {
     schedulePhotoThumbPump(suppressDuringPlayback ? 750 : 380);
     return;
   }
@@ -2209,7 +2167,7 @@ const pumpPhotoThumbQueue = () => {
       schedulePhotoThumbPump(Math.max(40, getMouseIdleRemainingMs(idleCfg.mouseIdleDelayMs) + 15));
       break;
     }
-    if (bestWeight >= 2 && (mouseMoving || uiBusy || isPlaying)) {
+    if ((bestWeight >= 2 && (mouseMoving || uiBusy)) || (bestWeight >= 1 && isPlaying)) {
       schedulePhotoThumbPump(Math.max(50, getMouseIdleRemainingMs(idleCfg.mouseIdleDelayMs) + 20));
       break;
     }
@@ -2240,6 +2198,24 @@ const pumpPhotoThumbQueue = () => {
   }
 };
 
+/** The mouse has moved on, so previews of earlier places must not hold up the new one. */
+const dropOlderHoverPreviews = (newKey: string): void => {
+  for (let i = videoThumbQueue.length - 1; i >= 0; i--) {
+    const task = videoThumbQueue[i];
+    if (task.priorityTier !== 'immediate' || task.dedupeKey === newKey) continue;
+    videoThumbQueue.splice(i, 1);
+    videoThumbInFlight.delete(task.dedupeKey);
+    task.resolve('');
+  }
+  if (
+    cancelHoverDecode &&
+    !videoThumbInFlight.has(newKey) &&
+    performance.now() - cancelHoverDecode.startedAt > HOVER_DECODE_GRACE_MS
+  ) {
+    cancelHoverDecode.cancel();
+  }
+};
+
 export const generateThumb = (
   file?: File | null,
   stage: number = 2,
@@ -2267,6 +2243,8 @@ export const generateThumb = (
       pumpPhotoThumbQueue();
     });
   }
+
+  if (priorityTier === 'immediate') dropOlderHoverPreviews(dedupeKey);
 
   const existingInFlight = videoThumbInFlight.get(dedupeKey);
   if (existingInFlight) {

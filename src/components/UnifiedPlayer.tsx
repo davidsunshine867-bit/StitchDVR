@@ -196,7 +196,6 @@ import {
   getActiveVideoFilmstripHoldRemainingMs,
   syncActiveVideoDwell,
   resetActiveVideoDwell,
-  isActiveVideoFilmstripDoneForPlayback,
   cancelFootageScrubUntilPause,
   resetFootageScrubCancelOnPause,
   reportPlaybackDecodePressure,
@@ -204,7 +203,6 @@ import {
   isPlaybackBufferingActive,
   isPlaybackPressureActive,
   shouldHoldVisibleThumbsDuringPlayback,
-  getVisibleThumbPaceMs,
   hasVisibleThumbWork,
   setNearFilmstripsMissing,
   FILMSTRIPS_BEFORE_THUMBS,
@@ -344,6 +342,7 @@ import {
 } from "../performanceSettings";
 import { convertNativeFileSrc, isTauriDesktop, remuxSteamDashSegment } from "../platformFs";
 import { showInExplorer } from "../showInExplorer";
+import { resumeMapThumbnails } from "./mapThumbnailHelper";
 import { forgetBrokenFile, moveBrokenFiles, reportBrokenFileCard } from "../brokenFiles";
 import { showAppToast } from "../toastUtils";
 import {
@@ -4918,6 +4917,7 @@ function UnifiedPlayerCore({
     const isScrubbingNow = scrubState !== null;
     ThumbnailPrioritization.isScrubbing = isScrubbingNow;
     ThumbnailPrioritization.isPlaying = isPlaying;
+    if (!isPlaying) resumeMapThumbnails();
 
     if (isScrubbingNow) {
       markUiActivity(400);
@@ -7132,118 +7132,6 @@ function UnifiedPlayerCore({
     scrubBarMode,
     compactScrubSource,
     continuousMap.totalContig,
-  ]);
-
-  // Low-priority Footage Scrub (gapless) thumbnail trickle during playback:
-  // Once the current video has been playing smoothly >= 3s AND its own filmstrip is complete,
-  // slowly populate ONE random missing visible Footage Scrub thumbnail at a time.
-  // Choppy playback holds it back according to the Filmstrip Creation Priority.
-  useEffect(() => {
-    const isGaplessBarShown =
-      isActive &&
-      coreTimelineConstruction &&
-      !isPlayerLocked &&
-      (scrubBarMode === "detailed" || scrubBarMode === "advanced" || compactScrubSource === "gapless") &&
-      continuousMap.totalContig > 0;
-    if (!isPlaying || !isGaplessBarShown) return;
-
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-
-    const scheduleNext = (delayMs: number) => {
-      if (cancelled) return;
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(tick, delayMs);
-    };
-
-    const tick = () => {
-      if (cancelled) return;
-      if (!isPlayingRef.current || !isActiveRef.current || isBackgroundProcessingPaused()) {
-        scheduleNext(650);
-        return;
-      }
-      if (
-        scrubStateRef.current !== null ||
-        isWheelScrubbingActiveRef.current ||
-        isUiBusy() ||
-        shouldHoldVisibleThumbsDuringPlayback() ||
-        !isActiveVideoFilmstripDoneForPlayback()
-      ) {
-        scheduleNext(700);
-        return;
-      }
-
-      const blocks = renderableContinuousBlocksRef.current || [];
-      if (blocks.length === 0) {
-        scheduleNext(700);
-        return;
-      }
-
-      // Avoid queuing a backlog while playing: wait until the previous Footage Scrub block finishes
-      const hasAnyBlockInFlight = blocks.some((b: any) => {
-        if (!b) return false;
-        const tid = b.id || b.originalId;
-        return Boolean((tid && generatingThumbIdsRef.current.has(tid)) || (b.id && generatingThumbIdsRef.current.has(b.id)));
-      });
-      if (hasAnyBlockInFlight) {
-        scheduleNext(Math.min(400, getVisibleThumbPaceMs()));
-        return;
-      }
-
-      // Collect all missing valid Footage Scrub blocks and pick one at random
-      const missingBlocks: any[] = [];
-      for (let i = 0; i < blocks.length; i++) {
-        const b = blocks[i];
-        if (!b) continue;
-        const targetId = b.id || b.originalId;
-        if (!targetId) continue;
-        if (getBlockThumbnail(b)) continue;
-        if (generatingThumbIdsRef.current.has(targetId) || (b.id && generatingThumbIdsRef.current.has(b.id))) continue;
-        const resolved = resolveVideoFile(b);
-        const f = b.file || b.originalVideo?.file || (b.clusterVideos && b.clusterVideos.find((cv: any) => cv?.file)?.file) || resolved?.file;
-        if (!f) continue;
-        missingBlocks.push(b);
-      }
-
-      const chosen =
-        missingBlocks.length > 0
-          ? missingBlocks[Math.floor(Math.random() * missingBlocks.length)]
-          : null;
-
-      if (chosen) {
-        ensureBlockThumbnail(chosen, true);
-        scheduleNext(getVisibleThumbPaceMs());
-      } else {
-        // Re-check occasionally in case the user pans/zooms or a new block becomes visible
-        scheduleNext(1500);
-      }
-    };
-
-    const handleFilmstripDone = () => {
-      scheduleNext(350);
-    };
-
-    window.addEventListener("filmstrip-generated", handleFilmstripDone as EventListener);
-    scheduleNext(450);
-
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-      window.removeEventListener("filmstrip-generated", handleFilmstripDone as EventListener);
-    };
-  }, [
-    isPlaying,
-    isActive,
-    coreTimelineConstruction,
-    isPlayerLocked,
-    scrubBarMode,
-    compactScrubSource,
-    continuousMap.totalContig,
-    activeVideo?.id,
-    activeFilmstrip,
-    getBlockThumbnail,
-    resolveVideoFile,
-    ensureBlockThumbnail,
   ]);
 
   const navigationTargets = useMemo(() => {
@@ -10581,6 +10469,7 @@ function UnifiedPlayerCore({
     let thumbsLeft = Infinity;
     let thumbsStalledAt = 0;
     const isThumbsTurn = () => {
+      if (shouldHoldVisibleThumbsDuringPlayback()) return false;
       const missing = (renderableContinuousBlocksRef.current || []).filter((b: any) => {
         const id = b?.id || b?.originalId;
         return id && thumbnailCache.get(id) !== "error" && !getBlockThumbnailRef.current(b);
@@ -17875,7 +17764,7 @@ function UnifiedPlayerCore({
                     activeVideoGpsInfo.coords ||
                     activeVideoCalculatedGps?.coords ||
                     null;
-                  onOpenOnMap(activeVideo.id, targetCoords, 11.5);
+                  onOpenOnMap(activeVideo.id, targetCoords);
                 }
               : undefined
           }
@@ -21759,7 +21648,7 @@ function UnifiedPlayerCore({
                     );
                     if (res) {
                       if (onOpenOnMap) {
-                        onOpenOnMap(clickedVid.id, res.coords, 11.5);
+                        onOpenOnMap(clickedVid.id, res.coords);
                       } else {
                         requestOpenLocationOnMap(clickedVid.id, res.coords);
                       }

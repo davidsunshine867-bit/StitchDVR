@@ -32,11 +32,13 @@ interface MapInfoCardProps {
   x: number;
   y: number;
   width: number;
+  /** A picture of this size stands on the pin: the card goes next to it instead of over it. */
+  beside?: { width: number; height: number } | null;
   children: React.ReactNode;
 }
 
 /** The card of a clicked pin: above the toolbars, and always completely inside the window. */
-export const MapInfoCard: React.FC<MapInfoCardProps> = ({ x, y, width, children }) => {
+export const MapInfoCard: React.FC<MapInfoCardProps> = ({ x, y, width, beside, children }) => {
   const win = useSurfaceWindow();
   const anchorRef = useRef<HTMLSpanElement | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -62,7 +64,12 @@ export const MapInfoCard: React.FC<MapInfoCardProps> = ({ x, y, width, children 
     const below = pinY + 22;
     let left = pinX - card.offsetWidth / 2;
     let top = above;
-    if (above < MARGIN) {
+    if (beside) {
+      const right = pinX + beside.width / 2 + 16;
+      const leftSide = pinX - beside.width / 2 - 16 - card.offsetWidth;
+      left = right <= maxLeft || leftSide < MARGIN ? right : leftSide;
+      top = pinY - 18 - beside.height;
+    } else if (above < MARGIN) {
       top = below;
       if (below > maxTop) {
         // No room above or below: beside the pin, so that it stays visible.

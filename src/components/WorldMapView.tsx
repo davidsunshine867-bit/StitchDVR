@@ -95,6 +95,7 @@ import {
   getAlbumGpsRecord,
   getAlbumGpsSummary,
   getAnyCachedGpsCoordsForVideo,
+  getAnyCachedGpsRecordForVideo,
   getGpsFileKey,
   startBackgroundGpsScanner,
 } from "../gpsIndexStore";
@@ -259,7 +260,8 @@ import {
 import { MapBuildingOverlay, MapBuildProgressState } from "./MapBuildingOverlay";
 import { useAppVersion } from "../config/version";
 import { MapInfoCard, OpenInAlbumButton } from "./MapFloating";
-import { MapMediaPool, getMapBuildSignature } from "../map/mapMediaPool";
+import { MapMediaPool, getMapBuildSignature, isSameMapFile, type MapPoolEntry } from "../map/mapMediaPool";
+import { MapSpotlightThumb, getSpotlightThumbSize } from "./MapSpotlightThumb";
 import { needsCopyCheck, swapInExistingCopies } from "../map/existingCopies";
 
 const WorldGlobe3DCanvas = React.lazy(() => import("./WorldGlobe3DCanvas"));
@@ -296,6 +298,12 @@ interface MarkerClusterGroup {
   totalCount?: number;
   hasReal: boolean;
   hasCalculated: boolean;
+}
+
+/** The item that "Open in Map" went to, with the others at exactly the same place. */
+interface MapSpotlight {
+  key: string;
+  cluster: MarkerClusterGroup;
 }
 
 interface MapViewSessionSnapshot {
@@ -355,12 +363,10 @@ interface BuiltMapDataset {
   cityFilterItems: FilterSelectionItem[];
   pointIndexById: Map<string, number>;
   datasetVersion: number;
-  totalGpsSummary: {
+  /** How many files were already read for GPS. A file in several albums counts once. */
+  gpsScan: {
     total: number;
     checked: number;
-    realCount: number;
-    naCount: number;
-    isScanning: boolean;
   };
 }
 
@@ -373,14 +379,14 @@ const EMPTY_BUILT_MAP_DATASET: BuiltMapDataset = {
   cityFilterItems: [],
   pointIndexById: new Map(),
   datasetVersion: 0,
-  totalGpsSummary: {
+  gpsScan: {
     total: 0,
     checked: 0,
-    realCount: 0,
-    naCount: 0,
-    isScanning: false,
   },
 };
+
+const isCheckedForGps = ({ video, albumIds }: MapPoolEntry): boolean =>
+  albumIds.some((id) => getAlbumGpsRecord(id, video)) || getAnyCachedGpsRecordForVideo(video) !== null;
 
 export const MAP_ALBUM_FILES_ADDED_EVENT = "stitch-dvr-map-album-files-added";
 
@@ -510,8 +516,8 @@ export function prewarmMapSessionCache(
         localAlbums.length > 0 &&
         mapSessionDataCache.builtData !== null &&
         mapSessionDataCache.builtData.poolCount === 0 &&
-        (mapSessionDataCache.builtData.totalGpsSummary.total > 0 ||
-          mapSessionDataCache.builtData.totalGpsSummary.checked > 0);
+        (mapSessionDataCache.builtData.gpsScan.total > 0 ||
+          mapSessionDataCache.builtData.gpsScan.checked > 0);
       if (
         mapSessionDataCache.hasBuiltOnce &&
         mapSessionDataCache.builtData !== null &&
@@ -590,6 +596,7 @@ export function prewarmMapSessionCache(
       const realPoints: PlottedMediaPoint[] = [];
       const realMap = new Map<string, GpsCoordinates>();
       let tSlice = performance.now();
+      let gpsCheckedCount = 0;
       for (let i = 0; i < poolEntries.length; i++) {
         const item = poolEntries[i];
         const v = item.video;
@@ -613,6 +620,7 @@ export function prewarmMapSessionCache(
             storedLoc = shared.loc;
           }
         }
+        if (coords || isCheckedForGps(item)) gpsCheckedCount += 1;
         if (coords) {
           realMap.set(v.id, coords);
           const geo = reverseGeocodeCoords(coords);
@@ -723,18 +731,11 @@ export function prewarmMapSessionCache(
       const nextDatasetVersion = mapSessionDataCache.datasetVersion + 1;
       uploadMapDatasetToWorker(nextDatasetVersion, compact);
 
-      let libTotal = 0;
-      let libChecked = 0;
-      let libReal = 0;
-      let libNa = 0;
-      for (const alb of localAlbums) {
-        const sum = getAlbumGpsSummary(alb.id);
-        const t = Math.max(alb.scanStats?.totalFiles ?? 0, sum.total, sum.checked);
-        libTotal += t;
-        libChecked += Math.min(sum.checked, t);
-        libReal += sum.realCount;
-        libNa += sum.naCount;
-      }
+      // Counts files, not album entries
+      const libTotal = localAlbums.reduce(
+        (sum, alb) => sum + Math.max(alb.scanStats?.totalFiles ?? 0, getAlbumGpsSummary(alb.id).total),
+        0,
+      );
 
       const realCountFinal = combined.reduce((acc, p) => (p.isCalculated ? acc : acc + 1), 0);
       const built: BuiltMapDataset = {
@@ -746,12 +747,9 @@ export function prewarmMapSessionCache(
         cityFilterItems,
         pointIndexById,
         datasetVersion: nextDatasetVersion,
-        totalGpsSummary: {
-          total: libTotal,
-          checked: libChecked,
-          realCount: libReal,
-          naCount: libNa,
-          isScanning: Boolean(getActiveGpsScanAlbumId()),
+        gpsScan: {
+          total: poolCount || libTotal,
+          checked: gpsCheckedCount,
         },
       };
 
@@ -759,7 +757,7 @@ export function prewarmMapSessionCache(
       if (shouldCancel()) {
         return { completed: false, timedOut: false, cancelled: true, pointCount: 0, thumbsWarmed: 0 };
       }
-      if (poolCount === 0 && localAlbums.length > 0 && (libTotal > 0 || libChecked > 0)) {
+      if (poolCount === 0 && localAlbums.length > 0 && libTotal > 0) {
         return { completed: false, timedOut: isTimedOut(), cancelled: false, pointCount: 0, thumbsWarmed: 0 };
       }
       mapSessionDataCache.hasBuiltOnce = true;
@@ -1079,6 +1077,8 @@ interface WorldMapViewProps {
   albumVideosCache?: Record<string, VideoFile[]>;
   calculatedGpsSettings: CalculatedGpsSettings;
   focusedVideoId?: string | null;
+  /** The same item, for when the map knows it by another copy. */
+  focusedVideo?: VideoFile | null;
   focusedCoords?: GpsCoordinates | null;
   focusedZoom?: number | null;
   focusRequestId?: number;
@@ -1476,6 +1476,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   albumVideosCache,
   calculatedGpsSettings,
   focusedVideoId,
+  focusedVideo,
   focusedCoords,
   focusedZoom,
   focusRequestId = 0,
@@ -1639,6 +1640,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const [mapTheme, setMapTheme] = useState<OfflineMapTheme>(loadSavedTheme);
   const [layerOptions, setLayerOptions] = useState<OfflineMapLayerOptions>(loadSavedLayers);
   const [sidebarOpen, setSidebarOpen] = useState(() => savedMapSession.sidebarOpen);
+  const [spotlight, setSpotlight] = useState<MapSpotlight | null>(null);
   const [selectedClusterKey, setSelectedClusterKey] = useState<string | null>(
     () => savedMapSession.selectedClusterKey,
   );
@@ -2253,8 +2255,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       localAlbums.length > 0 &&
       mapSessionDataCache.builtData !== null &&
       mapSessionDataCache.builtData.poolCount === 0 &&
-      (mapSessionDataCache.builtData.totalGpsSummary.total > 0 ||
-        mapSessionDataCache.builtData.totalGpsSummary.checked > 0 ||
+      (mapSessionDataCache.builtData.gpsScan.total > 0 ||
+        mapSessionDataCache.builtData.gpsScan.checked > 0 ||
         activeVideos.length > 0);
 
     // Fast path: keep cached map data in memory until program quit unless an approved trigger occurred
@@ -2486,7 +2488,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           }));
         }
 
-        for (let i = 0; i < poolCount; i++) {
+        let gpsCheckedCount = 0;
+      for (let i = 0; i < poolCount; i++) {
           const item = poolEntries[i];
           const v = item.video;
           const det = getCachedMediaDetails(v);
@@ -2512,6 +2515,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             }
           }
 
+          if (coords || isCheckedForGps(item)) gpsCheckedCount += 1;
           if (coords) {
             realMap.set(v.id, coords);
             const manualOv = getManualGpsOverride(v);
@@ -2743,18 +2747,11 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         compact.length = 0;
 
         // Compute library-wide GPS summary
-        let libTotal = 0;
-        let libChecked = 0;
-        let libReal = 0;
-        let libNa = 0;
-        for (const alb of localAlbums) {
-          const sum = getAlbumGpsSummary(alb.id);
-          const t = Math.max(alb.scanStats?.totalFiles ?? 0, sum.total, sum.checked);
-          libTotal += t;
-          libChecked += Math.min(sum.checked, t);
-          libReal += sum.realCount;
-          libNa += sum.naCount;
-        }
+        // Counts files, not album entries
+        const libTotal = localAlbums.reduce(
+          (sum, alb) => sum + Math.max(alb.scanStats?.totalFiles ?? 0, getAlbumGpsSummary(alb.id).total),
+          0,
+        );
 
         const realCountFinal = combined.reduce((acc, p) => (p.isCalculated ? acc : acc + 1), 0);
         const calcCountFinal = combined.length - realCountFinal;
@@ -2770,12 +2767,9 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           cityFilterItems,
           pointIndexById,
           datasetVersion: nextDatasetVersion,
-          totalGpsSummary: {
-            total: libTotal,
-            checked: libChecked,
-            realCount: libReal,
-            naCount: libNa,
-            isScanning: Boolean(getActiveGpsScanAlbumId()),
+          gpsScan: {
+            total: poolCount || libTotal,
+            checked: gpsCheckedCount,
           },
         };
 
@@ -2845,7 +2839,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     cityFilterItems: allCityFilterItems,
     pointIndexById,
     datasetVersion: uploadedDatasetVersion,
-    totalGpsSummary,
+    gpsScan,
   } = builtData;
 
   // Album-scoped subset computed instantaneously in memory (no rebuild when toggling album checkboxes)
@@ -3346,7 +3340,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   }, [clusters]);
   // An item picked in the list can be inside a bigger group, which shows no card. Only a card that is
   // really open may stop groups from expanding.
-  const isPinCardOpen = selectedClusterKey !== null && clusterMap.has(selectedClusterKey);
+  // Selecting anything else, or closing the card, ends the spotlight.
+  const activeSpotlight = spotlight && spotlight.key === selectedClusterKey ? spotlight : null;
+  const isPinCardOpen =
+    activeSpotlight !== null || (selectedClusterKey !== null && clusterMap.has(selectedClusterKey));
 
   const thumbTickTimerRef = useRef<number | null>(null);
   useEffect(() => {
@@ -3850,6 +3847,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
   const selectedCluster = useMemo<MarkerClusterGroup | null>(() => {
     if (!selectedClusterKey) return null;
+    if (activeSpotlight) return activeSpotlight.cluster;
     const fromClusterMap = clusterMap.get(selectedClusterKey);
     if (fromClusterMap) return fromClusterMap;
     // Fallback for exact "lat,lng" selection (from list click / Show on Map) when map zoom uses spatial g:* keys
@@ -3877,7 +3875,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       }
     }
     return null;
-  }, [clusterMap, selectedClusterKey, filteredPoints]);
+  }, [clusterMap, selectedClusterKey, filteredPoints, activeSpotlight]);
 
   const selectedPoint = useMemo(() => {
     if (!selectedCluster || selectedCluster.items.length === 0) return null;
@@ -4054,6 +4052,113 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     }
   }, [focusedMapFilter, flyTo, updateAdvancedFilter]);
 
+  const findMapPoint = useCallback(
+    (
+      videoId: string | null | undefined,
+      video: VideoFile | null | undefined,
+      coords: GpsCoordinates | null | undefined,
+    ): PlottedMediaPoint | null => {
+      const idx = videoId ? pointIndexById.get(videoId) : undefined;
+      if (idx !== undefined && allPoints[idx]) return allPoints[idx];
+      // The map shows every recording once, so it can know this one by another copy.
+      const known = allPoints.find(
+        (p) =>
+          p.copies?.some((c) => c.id === videoId || (video && isSameMapFile(c, video))) ||
+          (video && isSameMapFile(p.video, video)),
+      );
+      if (known) return known;
+      if (!video || !coords) return null;
+      const geo = reverseGeocodeCoords(coords);
+      return {
+        video,
+        coords,
+        isCalculated: !getEffectiveGpsCoords(video, getCachedMediaDetails(video)),
+        isPhotoItem: isPhoto(video.file || video.name),
+        geo,
+        locationLabel: video.locationName?.trim() || geo.label || formatGpsForGoogleMaps(coords) || "",
+        folderPath: getItemFolderPath(video),
+        timestampMs: video.startTime > 0 ? video.startTime : video.lastModified || 0,
+        albumIds: [],
+      };
+    },
+    [allPoints, pointIndexById],
+  );
+
+  const clearAllMapFilters = useCallback(() => {
+    setSourceFilter("all");
+    setMediaFilter("all");
+    setSearchQuery("");
+    setSelectedAlbumIds(null);
+    setSelectedCityNames(null);
+    setPolygonPts([]);
+    setIsPolygonClosed(false);
+    updateAdvancedFilter({ ...DEFAULT_MAP_ADVANCED_FILTER });
+    if (ageSearchConfig.enabled) {
+      const next = { ...ageSearchConfig, enabled: false };
+      setAgeSearchConfig(next);
+      saveAgeSearchConfig(next);
+    }
+  }, [ageSearchConfig, updateAdvancedFilter]);
+
+  /** "Open in Map": goes to the item and shows it large and highlighted, with its card. */
+  const showInSpotlight = useCallback(
+    (point: PlottedMediaPoint) => {
+      autoFittedOnceRef.current = true;
+      let shown = filteredPointsRef.current;
+      if (allPoints.includes(point) && !shown.includes(point)) {
+        clearAllMapFilters();
+        shown = allPoints;
+        showAppToast({
+          variant: "info",
+          title: "Map Filter Cleared",
+          message: `The filter was hiding "${point.video.name}".`,
+        });
+      }
+      const { lat, lng } = point.coords;
+      const items = shown.filter(
+        (p) => Math.abs(p.coords.lat - lat) < 0.000005 && Math.abs(p.coords.lng - lng) < 0.000005,
+      );
+      if (!items.includes(point)) items.unshift(point);
+
+      const key = `spotlight:${point.video.id}`;
+      setSpotlight({
+        key,
+        cluster: {
+          key,
+          coords: point.coords,
+          items,
+          totalCount: items.length,
+          hasReal: items.some((p) => !p.isCalculated),
+          hasCalculated: items.some((p) => p.isCalculated),
+        },
+      });
+      setSelectedClusterKey(key);
+      setClusterItemIndex(items.indexOf(point));
+      setInteractionMode("pan");
+      // The globe cannot come close enough to show a single place.
+      setIs3DGlobe(false);
+
+      const rect = mapViewportRef.current?.getBoundingClientRect();
+      const thumbW = 70 * Math.max(1, getMapThumbScale());
+      const zoom = chooseGpsSearchZoom(
+        point.coords,
+        shown,
+        { width: rect?.width || 1000, height: rect?.height || 700 },
+        { width: thumbW, height: thumbW * 0.66 },
+      );
+      cameraSeqRef.current += 1;
+      setCameraTarget({
+        coords: point.coords,
+        zoom: Math.max(12.5, zoom),
+        seq: cameraSeqRef.current,
+        // Leaves room for the picture above the pin and the card beside it.
+        focusXFrac: 0.38,
+        focusYFrac: 0.68,
+      });
+    },
+    [allPoints, clearAllMapFilters],
+  );
+
   // Auto-select & fly to item when opened from Player, Context Menu, Media Info, or Map menu
   const lastHandledFocusRef = useRef<number>(savedMapSession.lastConsumedFocusReqId);
   const autoFittedOnceRef = useRef(savedMapSession.camera !== null);
@@ -4064,8 +4169,29 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       return;
     }
 
+    // "Open in Map" names no zoom. The first build has to finish, or the item would be shown alone.
+    const isSpotlightRequest = !focusedZoom && !pickGpsRequest;
+    if (isSpotlightRequest && isMapBuilding && allPoints.length === 0) return;
+
     lastHandledFocusRef.current = focusRequestId;
     savedMapSession.lastConsumedFocusReqId = focusRequestId;
+
+    if (isSpotlightRequest && (focusedVideoId || focusedVideo)) {
+      const point = findMapPoint(focusedVideoId, focusedVideo, focusedCoords);
+      if (point) {
+        showInSpotlight(point);
+        return;
+      }
+      if (!focusedCoords) {
+        showAppToast({
+          variant: "error",
+          title: "Location Unavailable",
+          message: `No Real or Calculated GPS location found for "${focusedVideo?.name || "this item"}".`,
+        });
+        return;
+      }
+    }
+
     const zoom = focusedZoom && Number.isFinite(focusedZoom) ? focusedZoom : 11.5;
 
     if (focusedVideoId) {
@@ -4103,7 +4229,20 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       setClusterItemIndex(0);
       flyTo(focusedCoords, zoom);
     }
-  }, [focusRequestId, focusedVideoId, focusedCoords, focusedZoom, allPoints, pointIndexById, isMapBuilding, flyTo]);
+  }, [
+    focusRequestId,
+    focusedVideoId,
+    focusedVideo,
+    focusedCoords,
+    focusedZoom,
+    pickGpsRequest,
+    allPoints,
+    pointIndexById,
+    isMapBuilding,
+    flyTo,
+    findMapPoint,
+    showInSpotlight,
+  ]);
 
   // Leaves the map where it is, so that the user can choose a spot in the area they are looking at.
   const startLocationPicker = useCallback(
@@ -4704,8 +4843,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const selectedAlbumCount =
     selectedAlbumIds === null ? localAlbums.length : selectedAlbumIds.size;
 
-  const isTotalGpsDone =
-    totalGpsSummary.total > 0 && totalGpsSummary.checked >= totalGpsSummary.total;
+  const isGpsScanDone =
+    gpsScan.total > 0 && gpsScan.checked >= gpsScan.total;
 
   const handleScreensaverFocus = useCallback(
     (
@@ -4876,21 +5015,21 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               </span>
               <span aria-hidden="true">·</span>
               <span className="text-zinc-500">{missingCount.toLocaleString()} Unlocated</span>
-              {totalGpsSummary.total > 0 && (
+              <span aria-hidden="true">·</span>
+              <span
+                className="font-semibold text-emerald-400"
+                title="Files with a location, real or calculated. A file in several albums counts once."
+              >
+                Total GPS: {(realCount + calcCount).toLocaleString()}
+              </span>
+              {gpsScan.total > 0 && !isGpsScanDone && (
                 <>
                   <span aria-hidden="true">·</span>
                   <span
-                    className={`cursor-help font-semibold ${
-                      isTotalGpsDone
-                        ? "text-emerald-400"
-                        : totalGpsSummary.isScanning
-                          ? "text-cyan-300 animate-pulse"
-                          : "text-amber-300"
-                    }`}
-                    title={`Total library GPS check status:\n• Checked: ${totalGpsSummary.checked.toLocaleString()}/${totalGpsSummary.total.toLocaleString()}\n• Real GPS found: ${totalGpsSummary.realCount.toLocaleString()}\n• N/A (no GPS): ${totalGpsSummary.naCount.toLocaleString()}`}
+                    className="text-cyan-300 cursor-help"
+                    title={`Reading GPS from your files in the background: ${gpsScan.checked.toLocaleString()} of ${gpsScan.total.toLocaleString()} files done.`}
                   >
-                    Total GPS: {totalGpsSummary.checked.toLocaleString()}/
-                    {totalGpsSummary.total.toLocaleString()}
+                    GPS scan {Math.min(99, Math.floor((gpsScan.checked / gpsScan.total) * 100))}%
                   </span>
                 </>
               )}
@@ -5655,7 +5794,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                     type="button"
                     onClick={() => setAlbumsDrawerOpen(true)}
                     className="px-2 py-1.5 rounded-lg border border-zinc-800 bg-zinc-950/80 hover:bg-zinc-900 hover:border-emerald-500/50 flex items-center justify-between gap-1 text-[11px] text-zinc-200 cursor-pointer transition-colors min-w-0"
-                    title={`Open resizable Albums filter (${totalGpsSummary.checked.toLocaleString()}/${totalGpsSummary.total.toLocaleString()} GPS checked)`}
+                    title={`Open resizable Albums filter (${gpsScan.checked.toLocaleString()}/${gpsScan.total.toLocaleString()} GPS checked)`}
                   >
                     <span className="flex items-center gap-1.5 font-medium truncate">
                       <Layers className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -6338,6 +6477,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             layerOptions={layerOptions}
             clusters={canvasClusters}
             selectedClusterKey={selectedClusterKey}
+            selectedCoords={activeSpotlight?.cluster.coords ?? null}
             onSelectCluster={handleSelectMapCluster}
             onPlayGroup={handlePlayThumbnail}
             cameraTarget={cameraTarget}
@@ -6388,7 +6528,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             onPickLocation={(coords) => {
               setLocationPickerSession((prev) => (prev ? { ...prev, coords } : prev));
             }}
-            renderSelectedPopup={({ x, y }) => {
+            renderSelectedPopup={({ x, y, width: mapWidth, height: mapHeight }) => {
               if (!selectedCluster || !selectedPoint || !isMapShown) return null;
               const thumbUrl = getCachedMapThumbUrl(selectedPoint.video) || thumbnailCache.get(selectedPoint.video.id) || null;
               const gmUrl = getGoogleMapsSearchUrl(selectedPoint.coords);
@@ -6398,8 +6538,29 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               const selRes = formatMediaResolution(selDet?.width, selDet?.height);
               const selSize = selectedPoint.video.size || (selectedPoint.video.file as any)?.size || selDet?.sizeBytes || 0;
 
+              const playFromHere = () =>
+                launchMapPlayerStitch({
+                  points: selectedCluster.items,
+                  focusPoint: selectedPoint,
+                  offsetSec: 0,
+                  title: selectedPoint.locationLabel || `${selectedCluster.items.length} items here`,
+                });
+              const spotlightSize = activeSpotlight ? getSpotlightThumbSize(mapWidth, mapHeight) : null;
+
               return (
-                <MapInfoCard x={x} y={y} width={324}>
+                <>
+                {activeSpotlight && (
+                  <MapSpotlightThumb
+                    video={selectedPoint.video}
+                    isPhotoItem={selectedPoint.isPhotoItem}
+                    x={x}
+                    y={y}
+                    mapWidth={mapWidth}
+                    mapHeight={mapHeight}
+                    onPlay={playFromHere}
+                  />
+                )}
+                <MapInfoCard x={x} y={y} width={324} beside={spotlightSize}>
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="text-xs font-semibold text-white break-words leading-snug">
@@ -6467,18 +6628,9 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                     </div>
                   )}
 
-                  {thumbUrl && (
+                  {thumbUrl && !activeSpotlight && (
                     <div
-                      onClick={() =>
-                        launchMapPlayerStitch({
-                          points: selectedCluster.items,
-                          focusPoint: selectedPoint,
-                          offsetSec: 0,
-                          title:
-                            selectedPoint.locationLabel ||
-                            `${selectedCluster.items.length} items here`,
-                        })
-                      }
+                      onClick={playFromHere}
                       className="w-full h-24 rounded-lg overflow-hidden bg-zinc-900 border border-zinc-800 cursor-pointer relative group/popth"
                       title="Play stitched cluster starting from this item in Map Player"
                     >
@@ -6552,16 +6704,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() =>
-                        launchMapPlayerStitch({
-                          points: selectedCluster.items,
-                          focusPoint: selectedPoint,
-                          offsetSec: 0,
-                          title:
-                            selectedPoint.locationLabel ||
-                            `${selectedCluster.items.length} items here`,
-                        })
-                      }
+                      onClick={playFromHere}
                       className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold cursor-pointer"
                       title="Stitch all items in this thumbnail and play from the selected item in Map Player"
                     >
@@ -6625,6 +6768,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                     )}
                   </div>
                 </MapInfoCard>
+                </>
               );
             }}
           />
@@ -7351,7 +7495,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         isOpen={albumsDrawerOpen}
         onClose={() => setAlbumsDrawerOpen(false)}
         title="Filter by Albums"
-        subtitle={`GPS checked: ${totalGpsSummary.checked.toLocaleString()}/${totalGpsSummary.total.toLocaleString()} · Drag a box across rows to multi-select`}
+        subtitle={`GPS checked: ${gpsScan.checked.toLocaleString()}/${gpsScan.total.toLocaleString()} · Drag a box across rows to multi-select`}
         storageKey="stitch_dvr_map_albums_modal_size_v1"
         items={albumFilterItems}
         selectedIds={selectedAlbumIds}
@@ -7429,11 +7573,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             setAdvancedInfoTarget(null);
             handleOpenInAlbumAction(alb, pt.video, 0);
           }}
-          onOpenOnMap={(_, coords) => {
+          onOpenOnMap={() => {
+            const pt = advancedInfoTarget.point;
             setAdvancedInfoTarget(null);
-            if (coords) {
-              flyTo(coords, 12);
-            }
+            showInSpotlight(pt);
           }}
         />
       )}
@@ -7787,10 +7930,12 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   onToggleVideos={mapPlayerHostProps.onToggleVideos}
                   isSystemModalOpen={mapPlayerHostProps.isSystemModalOpen || isSaveStitchModalOpen}
                   isMobileView={mapPlayerHostProps.isMobileView}
-                  onOpenOnMap={(_, coords, zoom) => {
+                  onOpenOnMap={(videoId, coords) => {
                     // With the map in its own window both can be seen at once, so keep playing.
                     if (!mapPopup && !mapPlayerPopup) setMapPlayerSession(null);
-                    if (coords) flyTo(coords, zoom || 12);
+                    const pt = findMapPoint(videoId, null, coords);
+                    if (pt) showInSpotlight(pt);
+                    else if (coords) flyTo(coords, 12);
                   }}
                 />
               </div>

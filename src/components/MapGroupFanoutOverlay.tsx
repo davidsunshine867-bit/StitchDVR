@@ -33,7 +33,10 @@ import {
   getCachedMapThumbUrl,
   prioritizeMapThumbnails,
   requestHighResMapPreview,
+  getCachedSharpMapThumb,
   requestMapThumbUrl,
+  requestSharpMapThumb,
+  SHARP_EXPANDED_MAX_CARDS,
 } from "./mapThumbnailHelper";
 import { useMapExpandSettings } from "./mapExpandSettings";
 import { useIsGroupPlaying } from "./mapGroupPlayback";
@@ -41,9 +44,11 @@ import { AutoPlayChoices, MapPreviewVideo } from "./MapPreviewSurfaces";
 import {
   setMapPreviewStill,
   showMapPreview,
+  cancelWarmMapPreview,
   stopMapPreview,
   unblockMapPreviewAudio,
   useMapPreview,
+  warmMapPreview,
   type PreviewPlayer,
   type PreviewPlayers,
 } from "./mapPreviewPlayback";
@@ -750,7 +755,25 @@ const PreviewProgressBadge: React.FC<{
 const FanoutCardThumb: React.FC<{
   item: FanoutMediaItem;
   batchTag: string;
-}> = React.memo(({ item, batchTag }) => {
+  cardCount: number;
+}> = React.memo(({ item, batchTag, cardCount }) => {
+  const isSharp = cardCount <= SHARP_EXPANDED_MAX_CARDS;
+  const [sharpUrl, setSharpUrl] = useState<string | null>(() =>
+    isSharp ? getCachedSharpMapThumb(item.video, cardCount) : null,
+  );
+  useEffect(() => {
+    const cached = isSharp ? getCachedSharpMapThumb(item.video, cardCount) : null;
+    setSharpUrl(cached);
+    if (!isSharp || cached || !item.video.file) return;
+    let alive = true;
+    void requestSharpMapThumb(item.video, cardCount).then((url) => {
+      if (alive && url) setSharpUrl(url);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [item.video, cardCount, isSharp]);
+
   const [thumbUrl, setThumbUrl] = useState<string | null>(() => getCachedMapThumbUrl(item.video));
 
   useEffect(() => {
@@ -774,10 +797,11 @@ const FanoutCardThumb: React.FC<{
     };
   }, [item.video, batchTag]);
 
-  if (thumbUrl) {
+  const shownUrl = sharpUrl ?? thumbUrl;
+  if (shownUrl) {
     return (
       <img
-        src={thumbUrl}
+        src={shownUrl}
         alt={item.video.name}
         decoding="async"
         referrerPolicy="no-referrer"
@@ -856,7 +880,8 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
   const previewDelayTimerRef = useRef<number | null>(null);
   const isPointerOverCardOrPreviewRef = useRef(false);
 
-  const clearPreviewDelayTimer = useCallback(() => {
+  const clearPreviewDelayTimer = useCallback((opensNow = false) => {
+    if (!opensNow) cancelWarmMapPreview();
     if (previewDelayTimerRef.current !== null) {
       window.clearTimeout(previewDelayTimerRef.current);
       previewDelayTimerRef.current = null;
@@ -1392,6 +1417,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
                   return;
                 }
                 const delay = expandSettings.previewExpandDelayMs;
+                if (!item.isPhotoItem && playsSomewhere) warmMapPreview(item.video);
                 setPendingPreview({
                   idx,
                   triggerKey: `${idx}:${item.video.id}:${Date.now()}`,
@@ -1414,7 +1440,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
               e.stopPropagation();
               isPointerOverCardOrPreviewRef.current = true;
               clearHideTimer();
-              clearPreviewDelayTimer();
+              clearPreviewDelayTimer(true);
               setAlbumMenuOpen(false);
               if (previewIdx === idx && previewLocked) {
                 setPreviewLocked(false);
@@ -1438,7 +1464,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
             }}
             title={`${item.video.name}${item.timestampMs > 0 ? " · " + new Date(item.timestampMs).toLocaleDateString() : ""}`}
           >
-            <FanoutCardThumb item={item} batchTag={batchTag} />
+            <FanoutCardThumb item={item} batchTag={batchTag} cardCount={cards.length} />
             <div
               className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/92 via-black/55 to-transparent flex items-center justify-between gap-2 font-mono text-zinc-100 ${
                 isHuge ? "px-3 py-1.5 text-[12px]" : isLarge ? "px-2 py-1 text-[10px]" : "px-1.5 py-0.5 text-[9px]"

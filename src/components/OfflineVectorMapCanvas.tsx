@@ -138,6 +138,8 @@ interface OfflineVectorMapCanvasProps {
   layerOptions: OfflineMapLayerOptions;
   clusters: OfflineMapPinCluster[];
   selectedClusterKey: string | null;
+  /** Where the selected item is, for one that has no cluster of its own. */
+  selectedCoords?: GpsCoordinates | null;
   onSelectCluster: (clusterKey: string | null) => void;
   /** Adds a round play button to every thumbnail, which plays all of its items. */
   onPlayGroup?: (members: OfflineMapPinCluster[]) => void;
@@ -573,6 +575,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   layerOptions,
   clusters,
   selectedClusterKey,
+  selectedCoords = null,
   onSelectCluster,
   onPlayGroup,
   cameraTarget,
@@ -2047,9 +2050,9 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         return foundSelectedPos;
       });
     } else if (selectedClusterKey && !foundSelectedPos) {
-      const exact = clusters.find((c) => c.key === selectedClusterKey);
-      if (exact) {
-        const p = projectPoint(exact.coords.lng, exact.coords.lat, cam, w, h);
+      const coords = selectedCoords ?? clusters.find((c) => c.key === selectedClusterKey)?.coords;
+      if (coords) {
+        const p = projectPoint(coords.lng, coords.lat, cam, w, h);
         setSelectedScreenPos({ x: p.x, y: p.y });
       } else {
         setSelectedScreenPos(null);
@@ -2057,7 +2060,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     } else {
       setSelectedScreenPos((prev) => (prev === null ? prev : null));
     }
-  }, [bundle, size.width, size.height, palette, theme, layerOptions, clusters, selectedClusterKey, projectPoint, polygon, isPolygonClosed, pinDisplayMode, animateThumbnails, thumbTick, arcFrom, arcTo, activePulseCoords, locationPicker, searchMarker, cameraLink, cameraLinkId, surfaceWin]);
+  }, [bundle, size.width, size.height, palette, theme, layerOptions, clusters, selectedClusterKey, selectedCoords, projectPoint, polygon, isPolygonClosed, pinDisplayMode, animateThumbnails, thumbTick, arcFrom, arcTo, activePulseCoords, locationPicker, searchMarker, cameraLink, cameraLinkId, surfaceWin]);
 
   // Queued frames must call the latest draw: a frame queued before a resize would otherwise
   // paint at the old size and stay stretched until the next interaction.

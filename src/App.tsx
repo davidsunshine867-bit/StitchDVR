@@ -1024,7 +1024,8 @@ export default function App() {
         zoom: zoom ?? null,
         reqId: Date.now() + Math.random(),
         pickGps: Boolean(pickOptions?.pickGps),
-        pickVideo: pickOptions?.video || null,
+        pickVideo:
+          pickOptions?.video || (videoId && videosRef.current.find((v) => v.id === videoId)) || null,
       });
       setViewMode("map");
       if (isMobileView) setIsMobileMenuOpen(false);
@@ -4049,10 +4050,9 @@ export default function App() {
       subMessage: "",
     });
 
-    // If explicitly unloading all albums (not switching to another album), also release retained LRU album caches
+    // The other albums' lists stay in memory. The idle worker would only read them all again, which
+    // made the whole program slow after playing a file from the Folders view.
     if (!nextAlbumName) {
-      albumVideosCacheRef.current = {};
-      albumLruOrderRef.current = [];
       setCorruptFiles([]);
       setEditedVideos([]);
     }
@@ -10630,7 +10630,7 @@ export default function App() {
         }
 
         if (gpsMatch) {
-          handleOpenLocationOnMap(resolvedVideo.id, gpsMatch.coords, 11.5);
+          handleOpenLocationOnMap(resolvedVideo.id, gpsMatch.coords, null, { video: resolvedVideo });
         } else {
           showAppToast({
             variant: "error",
@@ -12479,6 +12479,7 @@ export default function App() {
                     albumVideosCache={albumVideosCacheRef.current}
                     calculatedGpsSettings={calculatedGpsSettings}
                     focusedVideoId={mapFocusState.videoId}
+                    focusedVideo={mapFocusState.pickVideo}
                     focusedCoords={mapFocusState.coords}
                     focusedZoom={mapFocusState.zoom}
                     focusRequestId={mapFocusState.reqId}

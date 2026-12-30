@@ -15,6 +15,7 @@ import { loadAlbumMediaCache, rehydrateCachedVideos } from './albumMediaCache';
 import {
   ThumbnailPrioritization,
   isBackgroundProcessingPaused,
+  isMouseMoving,
   isQueuesPausedForUiOrPlayback,
   isUiBusy,
   safeLocalStorage,
@@ -184,6 +185,12 @@ function scheduleProgressEmit(): void {
   }, 1500);
 }
 
+/** The whole album is written each time, so a big album is saved less often. */
+const getPersistDelayMs = (albumId: string): number => {
+  const count = albumSummaries.get(albumId)?.checked ?? 0;
+  return count > 50_000 ? 60_000 : count > 5_000 ? 15_000 : 1200;
+};
+
 function scheduleItemsPersist(albumId: string): void {
   if (pendingIdbWriteTimers.has(albumId)) return;
   const timer = setTimeout(() => {
@@ -192,7 +199,7 @@ function scheduleItemsPersist(albumId: string): void {
     if (!items) return;
     const payload: AlbumGpsItemStore = { version: GPS_STORE_VERSION, items };
     void set(`${GPS_ITEMS_IDB_PREFIX}${albumId}`, payload).catch(() => {});
-  }, 1200);
+  }, getPersistDelayMs(albumId));
   pendingIdbWriteTimers.set(albumId, timer);
 }
 
@@ -480,6 +487,9 @@ export function getAllAlbumGpsSummaries(): Record<string, AlbumGpsSummary> {
   return out;
 }
 
+/** The records each album's summary was counted from. While they match, one new file needs no recount. */
+const countedItems = new Map<string, Record<string, GpsItemRecord>>();
+
 function recomputeAlbumSummary(albumId: string, totalOverride?: number): AlbumGpsSummary {
   const items = albumItemsMap.get(albumId) || {};
   let realCount = 0;
@@ -491,6 +501,17 @@ function recomputeAlbumSummary(albumId: string, totalOverride?: number): AlbumGp
     else if (rec.s === 'calc') calcCount++;
     else naCount++;
   }
+  countedItems.set(albumId, items);
+  return storeAlbumSummary(albumId, realCount, calcCount, naCount, totalOverride);
+}
+
+function storeAlbumSummary(
+  albumId: string,
+  realCount: number,
+  calcCount: number,
+  naCount: number,
+  totalOverride?: number,
+): AlbumGpsSummary {
   const checked = realCount + calcCount + naCount;
   const prev = albumSummaries.get(albumId);
   const total = Math.max(checked, totalOverride ?? prev?.total ?? 0);
@@ -544,6 +565,7 @@ export function setAlbumGpsItemRecord(
     map[key] = rec;
     indexGpsRecordGlobally(key, rec, idKey);
   }
+  const added = map[key];
 
   // Only mutate video.gps for genuine embedded/polled REAL coordinates
   if (coords && !isCalculated) {
@@ -553,7 +575,20 @@ export function setAlbumGpsItemRecord(
   }
 
   scheduleItemsPersist(albumId);
-  recomputeAlbumSummary(albumId, albumTotal);
+  const summary = albumSummaries.get(albumId);
+  if (!summary || countedItems.get(albumId) !== map) {
+    recomputeAlbumSummary(albumId, albumTotal);
+    return;
+  }
+  const change = (status: GpsItemStatus) =>
+    (added.s === status ? 1 : 0) - (existing?.s === status ? 1 : 0);
+  storeAlbumSummary(
+    albumId,
+    summary.realCount + change('real'),
+    summary.calcCount + change('calc'),
+    summary.naCount + change('na'),
+    albumTotal,
+  );
 }
 
 /**
@@ -646,6 +681,7 @@ export async function reconcileAlbumGpsFromGlobalIndex(
       await yieldToPage();
       // Album deleted or reloaded meanwhile
       if (albumItemsMap.get(albumId) !== map) return resolvedCount;
+      countedItems.delete(albumId);
     }
     const v = videos[i];
     if (!v) continue;
@@ -702,6 +738,7 @@ export async function reconcileAlbumGpsFromGlobalIndex(
   }
 
   if (resolvedCount > 0) {
+    countedItems.delete(albumId);
     scheduleItemsPersist(albumId);
     recomputeAlbumSummary(albumId, albumTotal ?? videos.length);
   }
@@ -768,6 +805,15 @@ export function stopBackgroundGpsScanner(): void {
   workerStopRequested = true;
 }
 
+/** The scan reads every file, often from the drive that a video or a scrub bar preview needs. */
+const shouldScanWait = (): boolean =>
+  isBackgroundProcessingPaused() ||
+  isQueuesPausedForUiOrPlayback() ||
+  isUiBusy() ||
+  isMouseMoving(1500) ||
+  ThumbnailPrioritization.isPlaying ||
+  ThumbnailPrioritization.isFullscreenPriorityActive;
+
 export function startBackgroundGpsScanner(
   getAlbums: () => Album[],
   getVideosForAlbum: (album: Album) => VideoFile[],
@@ -784,12 +830,7 @@ export function startBackgroundGpsScanner(
     const priorityIds = new Set(options?.prioritizedAlbumIds || []);
     try {
       while (!workerStopRequested) {
-        if (
-          isBackgroundProcessingPaused() ||
-          isQueuesPausedForUiOrPlayback() ||
-          isUiBusy() ||
-          ThumbnailPrioritization.isFullscreenPriorityActive
-        ) {
+        if (shouldScanWait()) {
           await new Promise((r) => setTimeout(r, 900));
           continue;
         }
@@ -872,16 +913,12 @@ export function startBackgroundGpsScanner(
           scheduleProgressEmit();
 
           // Process in gentle micro-batches so UI & scrolling stay 60fps
-          const BATCH_LIMIT = 40;
+          // Every batch starts by going through the whole album again, so it should not be too small
+          const BATCH_LIMIT = 400;
           let processedInBatch = 0;
           for (const v of unchecked) {
             if (workerStopRequested) break;
-            if (
-              isBackgroundProcessingPaused() ||
-              isQueuesPausedForUiOrPlayback() ||
-              isUiBusy() ||
-              ThumbnailPrioritization.isFullscreenPriorityActive
-            ) {
+            if (shouldScanWait()) {
               break;
             }
 
@@ -936,7 +973,7 @@ export function startBackgroundGpsScanner(
             processedInBatch++;
 
             // Yield gently to main thread so scrolling and playback never stutter
-            await new Promise((r) => setTimeout(r, ThumbnailPrioritization.isPlaying ? 45 : 8));
+            await new Promise((r) => setTimeout(r, 8));
             if (processedInBatch >= BATCH_LIMIT) break;
           }
 

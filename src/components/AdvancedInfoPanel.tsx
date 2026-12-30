@@ -1166,7 +1166,7 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
                       type="button"
                       onClick={() => {
                         if (onOpenOnMap) onOpenOnMap(video.id, realGpsInfo.coords);
-                        else requestOpenLocationOnMap(video.id, realGpsInfo.coords);
+                        else requestOpenLocationOnMap(video.id, realGpsInfo.coords, { video });
                       }}
                       className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-950/70 hover:bg-emerald-900/80 border border-emerald-700/60 text-emerald-200 text-[10.5px] font-mono cursor-pointer transition-colors"
                     >
@@ -1262,7 +1262,7 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
                       type="button"
                       onClick={() => {
                         if (onOpenOnMap) onOpenOnMap(video.id, calculatedGpsOverride.coords);
-                        else requestOpenLocationOnMap(video.id, calculatedGpsOverride.coords);
+                        else requestOpenLocationOnMap(video.id, calculatedGpsOverride.coords, { video });
                       }}
                       className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-amber-900/60 hover:bg-amber-800/70 border border-amber-600/60 text-amber-100 text-[10.5px] font-mono cursor-pointer transition-colors"
                     >

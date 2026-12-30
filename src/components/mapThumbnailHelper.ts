@@ -7,6 +7,7 @@ import {
   isPhoto,
   isPreviewPlaybackActive,
   isQueuesPausedForUiOrPlayback,
+  ThumbnailPrioritization,
   revokePlayableMediaUrl,
   setThumbnailCacheEntry,
   thumbnailCache,
@@ -81,8 +82,13 @@ function pickNextRunnableJob(list: QueuedThumbJob[], maxVideos: number): QueuedT
   return null;
 }
 
-/** Starts the thumbnails that waited for a map preview to finish playing. */
+/** Starts the thumbnails that waited for a map preview or a video to finish playing. */
 export function resumeMapThumbnails(): void {
+  if (!isPreviewPlaybackActive()) {
+    const waiters = captureWaiters;
+    captureWaiters = [];
+    waiters.forEach((resume) => resume());
+  }
   drainQueue();
 }
 
@@ -95,6 +101,8 @@ function drainQueue(): void {
     if (!job) break;
     job.run();
   }
+  // A playing video comes before the map pins
+  if (ThumbnailPrioritization.isPlaying) return;
   // Then drain normal background map-pin jobs up to maxConcurrentNormal
   while (activeCount < caps.maxConcurrentNormal && normalQueue.length > 0) {
     const job = pickNextRunnableJob(normalQueue, caps.maxConcurrentVideos);
@@ -246,6 +254,77 @@ async function generateThumbFromPhoto(video: VideoFile): Promise<string | null> 
   }
 }
 
+/** Thrown in a capture that has to make way for a preview; it is made again afterwards. */
+class CaptureInterrupted extends Error {}
+
+/** The videos that are being read for a picture right now. */
+const liveCaptures = new Set<() => void>();
+let captureWaiters: Array<() => void> = [];
+
+/** Stops reading files for pictures at once, so that a preview has the drive to itself. */
+export function interruptMapCaptures(): void {
+  [...liveCaptures].forEach((stop) => stop());
+}
+
+const waitUntilCapturesMayRun = (): Promise<void> =>
+  isPreviewPlaybackActive() ? new Promise((resolve) => captureWaiters.push(resolve)) : Promise.resolve();
+
+/** Resolves to true on the event, and to false on an error or after the time limit. */
+function waitForVideo(
+  vid: HTMLVideoElement,
+  event: "loadedmetadata" | "seeked" | "loadeddata",
+  timeoutMs: number,
+  begin?: () => void,
+): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    const cleanUp = () => {
+      window.clearTimeout(timer);
+      liveCaptures.delete(interrupt);
+      vid.removeEventListener(event, onEvent);
+      vid.removeEventListener("error", onFail);
+    };
+    const onEvent = () => {
+      cleanUp();
+      resolve(true);
+    };
+    const onFail = () => {
+      cleanUp();
+      resolve(false);
+    };
+    const interrupt = () => {
+      cleanUp();
+      reject(new CaptureInterrupted());
+    };
+    const timer = window.setTimeout(onFail, timeoutMs);
+    vid.addEventListener(event, onEvent);
+    vid.addEventListener("error", onFail);
+    liveCaptures.add(interrupt);
+    try {
+      begin?.();
+    } catch {
+      onFail();
+    }
+  });
+}
+
+/** Loads the video and goes to the frame that stands for it. */
+async function loadPosterFrame(vid: HTMLVideoElement, url: string, metadataTimeoutMs: number): Promise<boolean> {
+  const loadedMeta = await waitForVideo(vid, "loadedmetadata", metadataTimeoutMs, () => {
+    vid.src = url;
+  });
+  if (!loadedMeta || vid.videoWidth <= 0 || vid.videoHeight <= 0) return false;
+  const dur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 0;
+  const seekSec = dur > 4 ? Math.min(dur * 0.2, 6) : dur > 0.6 ? 0.3 : 0;
+  if (seekSec > 0.05) {
+    await waitForVideo(vid, "seeked", 3500, () => {
+      vid.currentTime = seekSec;
+    });
+  } else if (vid.readyState < 2) {
+    await waitForVideo(vid, "loadeddata", 2500);
+  }
+  return true;
+}
+
 async function generateThumbFromVideo(video: VideoFile): Promise<string | null> {
   if (!video.file) return null;
   const url = createPlayableMediaUrl(video.file);
@@ -258,54 +337,7 @@ async function generateThumbFromVideo(video: VideoFile): Promise<string | null> 
   applyMediaCorsForUrl(vid, url);
 
   try {
-    const loadedMeta = await new Promise<boolean>((resolve) => {
-      const timer = window.setTimeout(() => resolve(false), 7000);
-      vid.onloadedmetadata = () => {
-        window.clearTimeout(timer);
-        resolve(true);
-      };
-      vid.onerror = () => {
-        window.clearTimeout(timer);
-        resolve(false);
-      };
-      vid.src = url;
-    });
-    if (!loadedMeta || vid.videoWidth <= 0 || vid.videoHeight <= 0) return null;
-
-    const dur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 0;
-    const seekSec = dur > 4 ? Math.min(dur * 0.2, 6) : dur > 0.6 ? 0.3 : 0;
-
-    if (seekSec > 0.05) {
-      await new Promise<void>((resolve) => {
-        const timer = window.setTimeout(() => resolve(), 3500);
-        vid.onseeked = () => {
-          window.clearTimeout(timer);
-          resolve();
-        };
-        vid.onerror = () => {
-          window.clearTimeout(timer);
-          resolve();
-        };
-        try {
-          vid.currentTime = seekSec;
-        } catch {
-          window.clearTimeout(timer);
-          resolve();
-        }
-      });
-    } else if (vid.readyState < 2) {
-      await new Promise<void>((resolve) => {
-        const timer = window.setTimeout(() => resolve(), 2500);
-        vid.onloadeddata = () => {
-          window.clearTimeout(timer);
-          resolve();
-        };
-        vid.onerror = () => {
-          window.clearTimeout(timer);
-          resolve();
-        };
-      });
-    }
+    if (!(await loadPosterFrame(vid, url, 7000))) return null;
 
     const dataUrl = drawImageToThumbDataUrl(vid, vid.videoWidth, vid.videoHeight);
     if (dataUrl) {
@@ -373,6 +405,7 @@ export function requestMapThumbUrl(
       if (settled) return;
       activeCount++;
       if (!isPhotoJob) activeVideoCount++;
+      let isInterrupted = false;
       const task = isPhotoJob ? generateThumbFromPhoto(video) : generateThumbFromVideo(video);
       task
         .then((res) => {
@@ -380,12 +413,21 @@ export function requestMapThumbUrl(
           else failedIds.delete(video.id);
           finish(res);
         })
-        .catch(() => {
+        .catch((err) => {
+          if (err instanceof CaptureInterrupted) {
+            isInterrupted = true;
+            return;
+          }
           failedIds.add(video.id);
           finish(null);
         })
         .finally(() => {
-          pendingPromises.delete(video.id);
+          if (isInterrupted) {
+            queuedJobsById.set(job.id, job);
+            (job.priority === "high" ? highQueue : normalQueue).unshift(job);
+          } else {
+            pendingPromises.delete(video.id);
+          }
           activeCount = Math.max(0, activeCount - 1);
           if (!isPhotoJob) activeVideoCount = Math.max(0, activeVideoCount - 1);
           drainQueue();
@@ -397,23 +439,26 @@ export function requestMapThumbUrl(
       finish(null);
     };
 
+    const job: QueuedThumbJob = {
+      id: video.id,
+      isPhotoJob,
+      priority,
+      batchTag: options?.batchTag,
+      run,
+      cancel,
+    };
+
     const caps = getThumbQualityConfig();
     const canRunImmediately =
       !isPreviewPlaybackActive() &&
-      (priority === "high" ? activeCount < caps.maxConcurrentHigh : activeCount < caps.maxConcurrentNormal) &&
+      (priority === "high"
+        ? activeCount < caps.maxConcurrentHigh
+        : !ThumbnailPrioritization.isPlaying && activeCount < caps.maxConcurrentNormal) &&
       (isPhotoJob || activeVideoCount < caps.maxConcurrentVideos);
 
     if (canRunImmediately) {
       run();
     } else {
-      const job: QueuedThumbJob = {
-        id: video.id,
-        isPhotoJob,
-        priority,
-        batchTag: options?.batchTag,
-        run,
-        cancel,
-      };
       if (priority === "high") {
         // Evict oldest high-priority job cleanly if cap exceeded (never leave promises hanging!)
         while (highQueue.length >= MAX_HIGH_QUEUE) {
@@ -672,12 +717,16 @@ export function getCachedHighResMapPreview(
   return hit;
 }
 
-async function captureHighResPhotoPreview(video: VideoFile): Promise<HighResMapPreviewEntry | null> {
+type CaptureQuality = Pick<ReturnType<typeof getPreviewQualityConfig>, "maxDim" | "jpegQuality" | "nativePhotos">;
+
+async function captureHighResPhotoPreview(
+  video: VideoFile,
+  pCfg: CaptureQuality = getPreviewQualityConfig(),
+): Promise<HighResMapPreviewEntry | null> {
   if (!video.file) return null;
   const url = createPlayableMediaUrl(video.file);
   if (!url) return null;
   const isBlob = url.startsWith("blob:");
-  const pCfg = getPreviewQualityConfig();
   // Pre-decode so the big preview renders instantaneously with zero flash
   let img = await loadPhotoElement(url, true, 5000);
   if (!img && !isBlob) {
@@ -727,7 +776,10 @@ async function captureHighResPhotoPreview(video: VideoFile): Promise<HighResMapP
   };
 }
 
-async function captureHighResVideoPreview(video: VideoFile): Promise<HighResMapPreviewEntry | null> {
+async function captureHighResVideoPreview(
+  video: VideoFile,
+  pCfg: CaptureQuality = getPreviewQualityConfig(),
+): Promise<HighResMapPreviewEntry | null> {
   if (!video.file) return null;
   const url = createPlayableMediaUrl(video.file);
   if (!url) return null;
@@ -739,56 +791,8 @@ async function captureHighResVideoPreview(video: VideoFile): Promise<HighResMapP
   applyMediaCorsForUrl(vid, url);
 
   try {
-    const loadedMeta = await new Promise<boolean>((resolve) => {
-      const timer = window.setTimeout(() => resolve(false), 6500);
-      vid.onloadedmetadata = () => {
-        window.clearTimeout(timer);
-        resolve(true);
-      };
-      vid.onerror = () => {
-        window.clearTimeout(timer);
-        resolve(false);
-      };
-      vid.src = url;
-    });
-    if (!loadedMeta || vid.videoWidth <= 0 || vid.videoHeight <= 0) return null;
+    if (!(await loadPosterFrame(vid, url, 6500))) return null;
 
-    const dur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 0;
-    const seekSec = dur > 4 ? Math.min(dur * 0.2, 6) : dur > 0.6 ? 0.3 : 0;
-
-    if (seekSec > 0.05) {
-      await new Promise<void>((resolve) => {
-        const timer = window.setTimeout(() => resolve(), 3500);
-        vid.onseeked = () => {
-          window.clearTimeout(timer);
-          resolve();
-        };
-        vid.onerror = () => {
-          window.clearTimeout(timer);
-          resolve();
-        };
-        try {
-          vid.currentTime = seekSec;
-        } catch {
-          window.clearTimeout(timer);
-          resolve();
-        }
-      });
-    } else if (vid.readyState < 2) {
-      await new Promise<void>((resolve) => {
-        const timer = window.setTimeout(() => resolve(), 2500);
-        vid.onloadeddata = () => {
-          window.clearTimeout(timer);
-          resolve();
-        };
-        vid.onerror = () => {
-          window.clearTimeout(timer);
-          resolve();
-        };
-      });
-    }
-
-    const pCfg = getPreviewQualityConfig();
     const srcW = vid.videoWidth;
     const srcH = vid.videoHeight;
     const scale = Math.min(1, pCfg.maxDim / Math.max(srcW, srcH));
@@ -810,7 +814,8 @@ async function captureHighResVideoPreview(video: VideoFile): Promise<HighResMapP
       isNativePhoto: false,
       isBlob: false,
     };
-  } catch {
+  } catch (err) {
+    if (err instanceof CaptureInterrupted) throw err;
     return null;
   } finally {
     try {
@@ -849,3 +854,56 @@ export function requestHighResMapPreview(
   return task;
 }
 
+
+// ============================================================================
+// Sharper pictures for small expanded groups, whose cards are much larger
+// ============================================================================
+
+export const SHARP_EXPANDED_MAX_CARDS = 4;
+const SHARP_CACHE_COUNT = 16;
+const sharpCache = new Map<string, string>();
+const sharpPending = new Map<string, Promise<string | null>>();
+
+/** Longest side in pixels, following the Low, Balanced, High or Ultra thumbnail quality. */
+const getSharpMaxDim = (cardCount: number): number => {
+  const width = getThumbQualityConfig().thumbW;
+  return Math.min(2560, Math.max(640, Math.round(width * (cardCount === 1 ? 5.7 : 3.6))));
+};
+
+export function getCachedSharpMapThumb(video: VideoFile, cardCount: number): string | null {
+  return sharpCache.get(`${video.id}@${getSharpMaxDim(cardCount)}`) ?? null;
+}
+
+export function requestSharpMapThumb(video: VideoFile, cardCount: number): Promise<string | null> {
+  const maxDim = getSharpMaxDim(cardCount);
+  const key = `${video.id}@${maxDim}`;
+  const cached = sharpCache.get(key);
+  if (cached) return Promise.resolve(cached);
+  const pending = sharpPending.get(key);
+  if (pending) return pending;
+
+  const quality = { maxDim, jpegQuality: getThumbQualityConfig().jpegQuality, nativePhotos: false };
+  const capture = async (): Promise<HighResMapPreviewEntry | null> => {
+    for (;;) {
+      await waitUntilCapturesMayRun();
+      try {
+        return await (isPhoto(video)
+          ? captureHighResPhotoPreview(video, quality)
+          : captureHighResVideoPreview(video, quality));
+      } catch (err) {
+        if (!(err instanceof CaptureInterrupted)) throw err;
+      }
+    }
+  };
+  const task = capture()
+    .then((entry) => {
+      if (!entry) return null;
+      sharpCache.set(key, entry.url);
+      while (sharpCache.size > SHARP_CACHE_COUNT) sharpCache.delete(sharpCache.keys().next().value!);
+      return entry.url;
+    })
+    .catch(() => null)
+    .finally(() => sharpPending.delete(key));
+  sharpPending.set(key, task);
+  return task;
+}

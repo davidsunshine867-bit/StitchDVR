@@ -16,33 +16,47 @@ const getPathKey = (v: VideoFile): string => {
   return path.charAt(0) + path.slice(1).replace(/\/{2,}/g, "/");
 };
 
-/** One key per recording: the same name, size and time in two folders is one recording. */
+/** Whether both are the same file on disk. */
+export const isSameMapFile = (a: VideoFile, b: VideoFile): boolean =>
+  a.id === b.id || getPathKey(a) === getPathKey(b);
+
+/** The same name and exact size: almost surely one recording, if the dates fit too. */
 const getRecordingKey = (v: VideoFile): string => {
   const name = (v.name || v.file?.name || "").trim().toLowerCase();
   const size = Number.isFinite(v.size) ? v.size : v.file?.size || 0;
-  const modified = Number.isFinite(v.lastModified) ? v.lastModified : v.file?.lastModified || 0;
-  if (size > 0 && modified > 0 && name) {
-    return `${name}|${size}|${modified}|${Math.round((v.startTime || 0) / 1000)}`;
-  }
+  if (size > 0 && name) return `${name}|${size}`;
   return v.id ? `id:${v.id}` : getPathKey(v);
 };
+
+const getModified = (v: VideoFile): number =>
+  Number.isFinite(v.lastModified) ? v.lastModified : v.file?.lastModified || 0;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const areClose = (a: number, b: number): boolean => a > 0 && b > 0 && Math.abs(a - b) <= DAY_MS;
+
+/**
+ * Copying can shift a file's date by seconds, or by hours between time zones, and the time of the
+ * recording is not always read from every copy. So one of the two dates has to be close, not equal.
+ */
+const isSameRecording = (a: VideoFile, b: VideoFile): boolean =>
+  areClose(a.startTime, b.startTime) || areClose(getModified(a), getModified(b));
 
 /** Collects the media of all albums, with one entry for each file. */
 export class MapMediaPool {
   readonly entries: MapPoolEntry[] = [];
   private byPath = new Map<string, MapPoolEntry>();
-  private byRecording = new Map<string, MapPoolEntry>();
+  private byRecording = new Map<string, MapPoolEntry[]>();
 
   add(video: VideoFile, albumId?: string): void {
     const path = getPathKey(video);
     const recording = getRecordingKey(video);
     const samePath = this.byPath.get(path);
-    const entry = samePath || this.byRecording.get(recording);
+    const entry = samePath || this.byRecording.get(recording)?.find((e) => isSameRecording(e.video, video));
     if (!entry) {
       const created: MapPoolEntry = { video, albumIds: albumId ? [albumId] : [] };
       this.entries.push(created);
       this.byPath.set(path, created);
-      this.byRecording.set(recording, created);
+      this.rememberRecording(recording, created);
       return;
     }
     if (albumId && !entry.albumIds.includes(albumId)) entry.albumIds.push(albumId);
@@ -52,7 +66,13 @@ export class MapMediaPool {
       this.byPath.set(path, entry);
       (entry.copies ??= []).push(video);
     }
-    if (!this.byRecording.has(recording)) this.byRecording.set(recording, entry);
+    this.rememberRecording(recording, entry);
+  }
+
+  private rememberRecording(key: string, entry: MapPoolEntry): void {
+    const known = this.byRecording.get(key);
+    if (!known) this.byRecording.set(key, [entry]);
+    else if (!known.includes(entry)) known.push(entry);
   }
 }
 

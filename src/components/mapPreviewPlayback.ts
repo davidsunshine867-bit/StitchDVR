@@ -13,7 +13,7 @@ import {
   setPlayerAudioVolume,
 } from "../utils/playerAudioSync";
 import { isAnyGroupPlaying } from "./mapGroupPlayback";
-import { resumeMapThumbnails } from "./mapThumbnailHelper";
+import { interruptMapCaptures, resumeMapThumbnails } from "./mapThumbnailHelper";
 
 /**
  * Plays the map card under the mouse. There is one <video>, so the clip is decoded once however
@@ -53,6 +53,8 @@ let isPlayingOut = false;
 let el: HTMLVideoElement | null = null;
 let parking: HTMLDivElement | null = null;
 let url = "";
+/** The card that is loading ahead while the ring around the mouse fills. */
+let warmId: string | null = null;
 let holdTimer = 0;
 let applyingAudio = false;
 const listeners = new Set<() => void>();
@@ -64,7 +66,8 @@ function update(patch: Partial<MapPreviewState>) {
 
 function setActive(active: boolean) {
   setPreviewPlaybackActive(active);
-  if (!active) resumeMapThumbnails();
+  if (active) interruptMapCaptures();
+  else resumeMapThumbnails();
 }
 
 function applyAudio() {
@@ -110,7 +113,34 @@ function decoder(): HTMLVideoElement {
   return v;
 }
 
+function load(video: VideoFile): string {
+  const src = createPlayableMediaUrl(video.file) || "";
+  setActive(Boolean(src));
+  if (!src) return "";
+  const v = decoder();
+  url = src;
+  applyMediaCorsForUrl(v, src);
+  v.src = src;
+  return src;
+}
+
+/** Starts reading a clip that will probably be shown in a moment, before any thumbnail. */
+export function warmMapPreview(video: VideoFile): void {
+  // Not while a card is shown, or its last picture is still kept in the players.
+  if (state.video || warmId === video.id || !video.file) return;
+  unload();
+  if (load(video)) warmId = video.id;
+}
+
+/** The mouse left before the preview opened. */
+export function cancelWarmMapPreview(): void {
+  if (warmId === null) return;
+  unload();
+  setActive(false);
+}
+
 function unload() {
+  warmId = null;
   window.clearTimeout(holdTimer);
   holdTimer = 0;
   if (!url) return;
@@ -149,18 +179,19 @@ export function showMapPreview(opts: {
     update({ players: opts.players });
     return;
   }
-  unload();
+  const isWarm = warmId === opts.video.id && !el?.error;
+  warmId = null;
+  if (!isWarm) unload();
+  window.clearTimeout(holdTimer);
   isPlayingOut = true;
-  const src = opts.isPhoto ? "" : createPlayableMediaUrl(opts.video.file) || "";
+  let src = "";
+  if (isWarm) src = url;
+  else if (opts.isPhoto) setActive(false);
+  else src = load(opts.video);
   update({ ...opts, hasFrame: false, audioBlocked: false, failed: !opts.isPhoto && !src });
-  setActive(Boolean(src));
   if (!src) return;
-  const v = decoder();
-  url = src;
-  applyMediaCorsForUrl(v, src);
-  v.src = src;
   applyAudio();
-  start(v, src);
+  start(decoder(), src);
 }
 
 export function setMapPreviewStill(videoId: string, stillUrl: string | null): void {

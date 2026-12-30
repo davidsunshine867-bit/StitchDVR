@@ -355,7 +355,9 @@ export function startBackgroundLibraryWorker(hooks: BackgroundLibraryWorkerHooks
             lastMessage: `Checking cache for "${alb.name}"`,
           });
 
-          const existingRam = hooks.getCachedVideos(alb.id);
+          // The app lets go of albums that were not opened lately. Hand back the copy kept here,
+          // because reading all albums again keeps the program busy for a minute or more.
+          const existingRam = hooks.getCachedVideos(alb.id) ?? bgLoadedVideos.get(alb.id);
           // Reading a big album's cache blocks the page (about 1 s for 236k items), so read it once
           // and use the copy in memory on later passes.
           let savedAt = existingRam?.length ? cacheSavedAt.get(alb.id) : undefined;
@@ -376,7 +378,7 @@ export function startBackgroundLibraryWorker(hooks: BackgroundLibraryWorkerHooks
                 : rehydrateCachedVideos(rec?.entries ?? []);
             if (rehydrated.length > 0) {
               bgLoadedVideos.set(alb.id, rehydrated);
-              if (!existingRam || existingRam.length === 0) {
+              if (!hooks.getCachedVideos(alb.id)?.length) {
                 hooks.onAlbumVideosLoaded(alb.id, rehydrated);
               }
             }
