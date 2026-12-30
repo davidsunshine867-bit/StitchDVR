@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from "react";
 import { useSurfaceWindow } from "../multiscreen/surfaceContext";
 import { requestProcessedFrames, subscribeProcessedFrames } from "../multiscreen/frameMirror";
 
-type MirrorSource = HTMLVideoElement | HTMLImageElement | null;
+type MirrorSource = HTMLVideoElement | HTMLImageElement | HTMLCanvasElement | null;
 
 /** Feeds ready-made frames into a <video>, which the browser then shows without script. */
 function createFrameStream(target: HTMLVideoElement) {
@@ -179,6 +179,18 @@ export const MediaMirrorCanvas: React.FC<
       const src = getSourceRef.current();
       if (!src) {
         watch(null);
+        return;
+      }
+      if (src.nodeName === "CANVAS") {
+        // Pictures shown while a scrub bar is dragged.
+        watch(null);
+        const picture = src as HTMLCanvasElement;
+        const key = `scrub|${picture.dataset.version}|${surfaceWin.innerWidth}x${surfaceWin.innerHeight}`;
+        if (key !== lastImageKey) {
+          paint(picture, picture.width, picture.height);
+          showStream(false);
+          lastImageKey = key;
+        }
         return;
       }
       if (src.nodeName === "IMG") {
