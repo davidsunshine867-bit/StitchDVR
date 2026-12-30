@@ -811,8 +811,8 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     id: "st_steam_remux_cache",
     tabId: "storage",
     tabLabel: "Drive & Storage Caches",
-    title: "Steam Recordings Remux Cache",
-    keywords: "steam recordings game recording m4s mpd dash ffmpeg remux cache limit cap clear",
+    title: "Steam Recordings and Repaired Videos Cache",
+    keywords: "steam recordings damaged corrupt repaired videos game recording m4s mpd dash ffmpeg remux cache limit cap clear",
   },
   {
     id: "st_reset",
@@ -10056,16 +10056,16 @@ export default function SettingsManager({
             <div className="bg-zinc-900 border border-zinc-800 p-5 rounded-2xl space-y-4">
               <div>
                 <h4 className="text-xs font-bold text-white font-mono uppercase tracking-wider flex items-center gap-1.5">
-                  Steam Recordings Remux Cache
+                  Steam Recordings and Repaired Videos Cache
                   <SettingInfoTooltip
-                    title="Steam Recordings Remux Cache"
-                    description="Manages temporary MP4 files created by FFmpeg when playing Steam Game Recording (.m4s / session.mpd) folders. Clearing this cache never modifies or deletes your original Steam recordings."
+                    title="Steam Recordings and Repaired Videos Cache"
+                    description="Manages temporary MP4 files created by FFmpeg when playing Steam Game Recording (.m4s / session.mpd) folders, and the playable copies of damaged videos. Clearing this cache never modifies or deletes your originals."
                     defaultValue="4 GB Max"
                     recommendation="Increase the cap if you frequently replay large background game sessions."
                   />
                 </h4>
                 <p className="text-[11px] text-zinc-500 mt-1">
-                  On-demand FFmpeg remuxes are cached locally for instant replay and scrubbing. Original Steam recording folders are never modified or deleted.
+                  Playable copies of Steam recordings and damaged videos are kept here for instant replay and scrubbing. The originals are never modified or deleted.
                 </p>
               </div>
 

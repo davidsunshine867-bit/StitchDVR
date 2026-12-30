@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
+import { repairPreview } from "../videoRepair";
 import {
   X,
   Play,
@@ -256,7 +257,11 @@ export const MapMediaPopupModal: React.FC<MapMediaPopupModalProps> = ({
                   playerAudio.setVolume(el.volume);
                 }
               }}
-              onError={handleLoadError}
+              onError={(e) => {
+                void repairPreview(e.currentTarget, video.file as File).then((plays) => {
+                  if (!plays) handleLoadError();
+                });
+              }}
               className="w-full max-h-[65vh] bg-black"
             />
           )}

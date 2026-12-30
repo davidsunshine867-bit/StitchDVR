@@ -344,6 +344,8 @@ import {
 } from "../performanceSettings";
 import { convertNativeFileSrc, isTauriDesktop, remuxSteamDashSegment } from "../platformFs";
 import { showInExplorer } from "../showInExplorer";
+import { canRepair, cancelLongRepair, forgetFailedRepair, getRepairablePath, isRepairing, repairVideo } from "../videoRepair";
+import { VideoRepairBadge } from "./VideoRepairBadge";
 import { resumeMapThumbnails } from "./mapThumbnailHelper";
 import { useIsWindowFullscreen, useReportFullscreen } from "../fullscreenState";
 import { forgetBrokenFile, moveBrokenFiles, reportBrokenFileCard } from "../brokenFiles";
@@ -1752,6 +1754,8 @@ function UnifiedPlayerCore({
   } | null>(null);
   const [webglSurfaceBypassed, setWebglSurfaceBypassed] = useState<boolean>(false);
   const [passthroughBackoffVideoId, setPassthroughBackoffVideoId] = useState<string | null>(null);
+  /** The clip that waits for its repaired copy. */
+  const repairWaitingIdRef = useRef<string | null>(null);
   const streamRetryAttemptRef = useRef<{ videoId: string; attempt: number }>({ videoId: "", attempt: 0 });
   const hasVerifiedVideoFramesRef = useRef<boolean>(false);
   const zeroFrameCheckStartRef = useRef<{ videoId: string; mediaTime: number; wallTime: number }>({
@@ -2959,15 +2963,98 @@ function UnifiedPlayerCore({
     if (e.target) e.target.value = "";
   };
 
+  /** Play failed because this clip is damaged, and it goes on by itself once it is reloaded or repaired. */
+  const isBeingRecovered = (el: HTMLVideoElement): boolean => {
+    const id = el.dataset.videoId;
+    return (
+      Boolean(id) &&
+      canRepair(activeVideoRef.current?.file as File) &&
+      (repairWaitingIdRef.current === id ||
+        el.error !== null ||
+        (streamRetryAttemptRef.current.videoId === id && streamRetryAttemptRef.current.attempt > 0))
+    );
+  };
+
+  /** Plays the clip on screen from another address, from the moment where it stopped. */
+  const reloadClipFrom = (videoEl: HTMLVideoElement, vid: VideoFile, url: string, wasPlaying: boolean) => {
+    const waitingSeek = pendingVideoSeekRef.current?.videoId === vid.id ? pendingVideoSeekRef.current.targetTime : null;
+    const time = waitingSeek ?? (isFinite(videoEl.currentTime) ? videoEl.currentTime : 0);
+    if (videoEl === videoRef2.current) {
+      if (objectUrl2Ref.current) revokePlayableMediaUrl(objectUrl2Ref.current);
+      objectUrl2Ref.current = url;
+    } else {
+      if (objectUrl1Ref.current) revokePlayableMediaUrl(objectUrl1Ref.current);
+      objectUrl1Ref.current = url;
+    }
+    if (time > 0.05) {
+      pendingVideoSeekRef.current = {
+        videoId: vid.id,
+        targetTime: time,
+        reqId: Date.now() + Math.random(),
+        autoPlay: wasPlaying,
+        applied: false,
+      };
+      lastJumpTimeRef.current = performance.now();
+    }
+    videoEl.dataset.videoId = vid.id;
+    delete videoEl.dataset.corsFallback;
+    applyMediaCorsForUrl(videoEl, url);
+    videoEl.src = url;
+    videoEl.load();
+  };
+
+  /** The player can't decode this file, but FFmpeg may: it makes a playable copy, and that goes on here. */
+  const startVideoRepair = (vid: VideoFile, reason: string) => {
+    const path = getRepairablePath(vid.file);
+    if (isRepairing(path) && repairWaitingIdRef.current === vid.id) return;
+    repairWaitingIdRef.current = vid.id;
+    reportDiagnostic("WARN", "STREAM", `[VIDEO-REPAIR] "${vid.name}": ${reason}. Making a playable copy.`);
+    void repairVideo(vid.file as File, reason).then((url) => {
+      if (repairWaitingIdRef.current === vid.id) repairWaitingIdRef.current = null;
+      if (activeVideoRef.current?.id !== vid.id) return;
+      const el = [videoRef1.current, videoRef2.current].find((v) => v?.dataset.videoId === vid.id);
+      if (!el) return;
+      if (!url) {
+        if (!canRepair(vid.file) && !forceContinuousPlay) setIsPlaying(false);
+        attemptStreamMimeFallbackOrFail(el, vid, reason);
+        return;
+      }
+      hasVerifiedVideoFramesRef.current = false;
+      zeroFrameCheckStartRef.current = { videoId: vid.id, mediaTime: -1, wallTime: 0 };
+      setCodecWarning(false);
+      setStreamHealthWarning(null);
+      const shouldPlay = isPlayingRef.current;
+      reloadClipFrom(el, vid, url, shouldPlay);
+      if (shouldPlay) {
+        el.addEventListener(
+          "canplay",
+          () => {
+            if (isPlayingRef.current && activeVideoRef.current?.id === vid.id) el.play().catch(() => {});
+          },
+          { once: true },
+        );
+      }
+    });
+  };
+
+  // A long repair is only worth its time while its clip is on screen
+  useEffect(() => {
+    const path = getRepairablePath(activeVideo?.file);
+    if (path) return () => cancelLongRepair(path);
+  }, [activeVideo?.id]);
+
   const attemptStreamMimeFallbackOrFail = useCallback(
     (videoEl: HTMLVideoElement | null, vid: VideoFile, reason: string): boolean => {
       if (!vid || !vid.file) return false;
+      if (repairWaitingIdRef.current === vid.id) return true;
       if (streamRetryAttemptRef.current.videoId !== vid.id) {
         streamRetryAttemptRef.current = { videoId: vid.id, attempt: 0 };
       }
 
       const nextAttempt = streamRetryAttemptRef.current.attempt + 1;
-      const candidate = buildFallbackMimeCandidate(vid.file, nextAttempt);
+      // A piece of sound that can't be decoded fails again in the same place, so go straight to the repair
+      const isDamagedSound = /audio packet|audio decod/i.test(reason) && canRepair(vid.file);
+      const candidate = isDamagedSound ? null : buildFallbackMimeCandidate(vid.file, nextAttempt);
       if (candidate && videoEl) {
         streamRetryAttemptRef.current = { videoId: vid.id, attempt: nextAttempt };
         hasVerifiedVideoFramesRef.current = false;
@@ -2980,34 +3067,15 @@ function UnifiedPlayerCore({
         );
 
         try {
-          const prevTime = isFinite(videoEl.currentTime) && videoEl.currentTime > 0 ? videoEl.currentTime : 0;
-          const wasPlaying = !videoEl.paused || isPlaying;
           const retryUrl = createPlayableMediaUrl(candidate.file) || "";
-          const targetIdx = videoEl === videoRef2.current ? 2 : 1;
-          if (targetIdx === 1) {
-            if (objectUrl1Ref.current) revokePlayableMediaUrl(objectUrl1Ref.current);
-            objectUrl1Ref.current = retryUrl;
-          } else {
-            if (objectUrl2Ref.current) revokePlayableMediaUrl(objectUrl2Ref.current);
-            objectUrl2Ref.current = retryUrl;
-          }
-          if (prevTime > 0.05) {
-            pendingVideoSeekRef.current = {
-              videoId: vid.id,
-              targetTime: prevTime,
-              reqId: Date.now() + Math.random(),
-              autoPlay: wasPlaying,
-              applied: false,
-            };
-            lastJumpTimeRef.current = performance.now();
-          }
-          videoEl.dataset.videoId = vid.id;
-          delete videoEl.dataset.corsFallback;
-          applyMediaCorsForUrl(videoEl, retryUrl);
-          videoEl.src = retryUrl;
-          videoEl.load();
+          reloadClipFrom(videoEl, vid, retryUrl, !videoEl.paused || isPlaying);
           return true;
         } catch {}
+      }
+
+      if (videoEl && canRepair(vid.file)) {
+        startVideoRepair(vid, reason);
+        return true;
       }
 
       const probe =
@@ -3198,6 +3266,7 @@ function UnifiedPlayerCore({
         setCodecWarning(false);
         setStreamHealthWarning(null);
         streamRetryAttemptRef.current = { videoId: video.id, attempt: 0 };
+        forgetFailedRepair(getRepairablePath(video.file));
         hasVerifiedVideoFramesRef.current = false;
         const el = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
         attemptStreamMimeFallbackOrFail(el, video, "Manual stream reload");
@@ -3223,14 +3292,23 @@ function UnifiedPlayerCore({
     if (preloadFailedIdsRef.current.has(videoId)) return;
     preloadFailedIdsRef.current.add(videoId);
     const video = sortedVideosRef.current.find((v) => v.id === videoId);
+    const reason = `code ${el.error?.code ?? "?"} ${el.error?.message || ""}`;
     reportAdvancedDiagnostic(
       "WARN",
       "BUFFER",
-      `[PREBUFFER-FAILED] "${video?.name ?? videoId}": code ${el.error?.code ?? "?"} ${el.error?.message || ""}`,
+      `[PREBUFFER-FAILED] "${video?.name ?? videoId}": ${reason}`,
     );
     if (!video?.file || video.isYouTube || isSteamDashVideo(video)) return;
     void checkMediaFile(video.file).then((result) => {
-      if (result.state === "ok") return;
+      if (result.state === "ok") {
+        // Damaged, but it may be playable after a repair, which is best done before its turn comes
+        void repairVideo(video.file as File, reason).then((url) => {
+          if (!url) return;
+          preloadFailedIdsRef.current.delete(videoId);
+          preloadNextVideoIfReadyRef.current();
+        });
+        return;
+      }
       reportBrokenFile(video, getMediaFileProblem(result));
       preloadNextVideoIfReadyRef.current();
     });
@@ -3240,7 +3318,7 @@ function UnifiedPlayerCore({
     const failedEl = index === 1 ? videoRef1.current : videoRef2.current;
     const failedId = failedEl?.dataset.videoId;
     if (failedEl && failedId && failedId !== activeVideoRef.current?.id) {
-      if (failedEl.crossOrigin && !failedEl.dataset.corsFallback) {
+      if (failedEl.crossOrigin && !failedEl.dataset.corsFallback && failedEl.error?.code !== MediaError.MEDIA_ERR_DECODE) {
         failedEl.dataset.corsFallback = "1";
         failedEl.removeAttribute("crossorigin");
         failedEl.load();
@@ -3259,7 +3337,7 @@ function UnifiedPlayerCore({
     }
 
     const el = index === 1 ? videoRef1.current : videoRef2.current;
-    if (el && el.crossOrigin && !el.dataset.corsFallback) {
+    if (el && el.crossOrigin && !el.dataset.corsFallback && el.error?.code !== MediaError.MEDIA_ERR_DECODE) {
       el.dataset.corsFallback = "1";
       el.removeAttribute("crossorigin");
       try {
@@ -3358,7 +3436,7 @@ function UnifiedPlayerCore({
         // The file itself is fine, so this is a codec or container problem
         if (isStillActive) {
           attemptStreamMimeFallbackOrFail(el, activeVideo, `Video element decode error code ${errCode}${errMsg}`);
-        } else {
+        } else if (!canRepair(activeVideo.file)) {
           // Playback already moved on to the next clip
           reportBrokenFile(activeVideo, {
             cause: `The file is complete, but its video could not be read${errMsg}.`,
@@ -13036,7 +13114,7 @@ function UnifiedPlayerCore({
           videoEl.muted = volume === 0;
           videoEl.play().catch((e) => {
             console.error("Play error", e);
-            if (!forceContinuousPlay) {
+            if (!forceContinuousPlay && !isBeingRecovered(videoEl)) {
               setIsPlaying(false);
             }
           });
@@ -13083,7 +13161,7 @@ function UnifiedPlayerCore({
         if (matchingEl.paused) {
           matchingEl.play().catch((err) => {
             console.error("Play error on matching video element", err);
-            if (!forceContinuousPlay) {
+            if (!forceContinuousPlay && !isBeingRecovered(matchingEl)) {
               setIsPlaying(false);
             }
           });
@@ -14417,7 +14495,8 @@ function UnifiedPlayerCore({
             }
 
             // Active Playback Stall Watchdog & Automatic Pipeline Recovery (no pause/play frame-flush & no self-resetting seek loop)
-            if (wd.videoId !== curActiveVideo.id) {
+            // A clip that waits for its repaired copy stands still on purpose
+            if (wd.videoId !== curActiveVideo.id || repairWaitingIdRef.current === curActiveVideo.id) {
               wd.videoId = curActiveVideo.id;
               wd.lastMediaTime = mediaT;
               wd.lastTotalFrames = curTotalFrames;
@@ -17159,6 +17238,8 @@ function UnifiedPlayerCore({
               onChange={handleFileRelinked}
               className="hidden"
             />
+
+            {!areErrorsHidden && <VideoRepairBadge file={activeVideo.file as File} />}
 
             {/* Subtle non-blocking status badge while FFmpeg remuxes a Steam Recording */}
             {steamDashRemuxing && !missingFileError && (

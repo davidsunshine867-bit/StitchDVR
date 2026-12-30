@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { VideoFile } from "../types";
+import { repairPreview } from "../videoRepair";
 import {
   applyMediaCorsForUrl,
   createPlayableMediaUrl,
@@ -53,6 +54,7 @@ let isPlayingOut = false;
 let el: HTMLVideoElement | null = null;
 let parking: HTMLDivElement | null = null;
 let url = "";
+let loadedFile: File | null = null;
 /** The card that is loading ahead while the ring around the mouse fills. */
 let warmId: string | null = null;
 let holdTimer = 0;
@@ -96,8 +98,12 @@ function decoder(): HTMLVideoElement {
   v.className = "w-full h-full object-contain bg-black";
   v.addEventListener("error", () => {
     if (!url) return;
-    setActive(false);
-    update({ failed: true });
+    const src = url;
+    void repairPreview(v, loadedFile).then((plays) => {
+      if (plays || url !== src) return;
+      setActive(false);
+      update({ failed: true });
+    });
   });
   // The controls on the picture and the players share one volume.
   v.addEventListener("volumechange", () => {
@@ -119,6 +125,7 @@ function load(video: VideoFile): string {
   if (!src) return "";
   const v = decoder();
   url = src;
+  loadedFile = video.file as File;
   applyMediaCorsForUrl(v, src);
   v.src = src;
   return src;

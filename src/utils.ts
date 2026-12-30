@@ -1,3 +1,4 @@
+import { getRepairedUrl } from './repairedCopies';
 import { VideoFile, ScanProgress, AlbumScanStats } from './types';
 import { formatDisplayVersion, getCurrentDisplayVersion } from './config/version';
 import {
@@ -4252,6 +4253,9 @@ export const createPlayableMediaUrl = (file?: File | null): string | null => {
   }
   const tauriPath = (file as any)?.__tauriPath || (file as any)?.absolutePath;
   if (typeof tauriPath === 'string' && tauriPath.length > 0) {
+    // A damaged video plays from its repaired copy
+    const repairedUrl = getRepairedUrl(tauriPath);
+    if (repairedUrl) return repairedUrl;
     return convertNativeFileSrc(tauriPath);
   }
   const ytProxyUrl = (file as any)?.__youtubeProxyUrl;

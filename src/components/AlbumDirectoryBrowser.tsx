@@ -1,5 +1,6 @@
 import { eventWindow, useSurfaceWindow } from "../multiscreen/surfaceContext";
 import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
+import { repairPreview } from "../videoRepair";
 import { Album, VideoFile } from "../types";
 import {
   createPlayableMediaUrl,
@@ -4333,6 +4334,7 @@ export default function AlbumDirectoryBrowser({
                     <video
                       ref={previewVideoRef}
                       src={previewUrl}
+                      onError={(e) => void repairPreview(e.currentTarget, activePreviewVideo.file as File)}
                       playsInline
                       className="max-w-full max-h-full object-contain"
                       style={{

@@ -26,6 +26,7 @@ mod filmstrip;
 mod mp4_dates;
 mod multiscreen;
 mod steam_dash;
+mod video_repair;
 mod window_watchdog;
 mod youtube;
 
@@ -8379,7 +8380,7 @@ async fn get_app_storage_overview(
     // 4. Steam Recordings Remux Cache
     buckets.push(DesktopDiskBucketDto {
       id: "steam_remux".into(),
-      label: "Steam Recordings Remux Cache".into(),
+      label: "Steam Recordings and Repaired Videos Cache".into(),
       path: normalize_win_path_str(&steam_dir),
       bytes: st_bytes,
       file_count: st_files,
@@ -8387,7 +8388,7 @@ async fn get_app_storage_overview(
       is_subdir_of_app_cache: true,
       disk_free_bytes: ac_free,
       disk_total_bytes: ac_total,
-      notes: Some("Temporary FFmpeg MP4 remuxes of Steam .m4s/.mpd recordings. Original recordings are untouched.".into()),
+      notes: Some("Temporary MP4 copies of Steam recordings and of damaged videos, made by FFmpeg. The originals are untouched.".into()),
     });
 
     // 5. RIFE / LiquidFlow Temp Cache & Rendered RIFE Videos
@@ -8815,6 +8816,8 @@ pub fn run() {
       youtube::yt_delete_cached_videos,
       youtube::yt_check_cached_videos,
       youtube::yt_get_diagnostics_snapshot,
+      video_repair::repair_video,
+      video_repair::cancel_video_repair,
       steam_dash::inspect_steam_dash_folder,
       steam_dash::remux_steam_dash_segment,
       steam_dash::extract_steam_dash_thumbnail,
@@ -8932,6 +8935,7 @@ pub fn run() {
         ACTIVE_LIQUIDFLOW_JOB_GEN.fetch_add(1, Ordering::SeqCst);
         ACTIVE_RIFE_EXPORT_GEN.fetch_add(1, Ordering::SeqCst);
         terminate_active_caption_pids();
+        video_repair::stop_all();
       }
     });
 }

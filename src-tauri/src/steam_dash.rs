@@ -382,7 +382,7 @@ pub fn detect_steam_dash_folder(dir: &Path) -> Option<SteamDashFolderInfo> {
   })
 }
 
-fn steam_cache_root(app: &tauri::AppHandle) -> PathBuf {
+pub fn steam_cache_root(app: &tauri::AppHandle) -> PathBuf {
   let base = app
     .path()
     .app_cache_dir()
@@ -412,7 +412,7 @@ fn write_cache_limit_gb(cache_dir: &Path, limit_gb: u64) -> Result<u64, String> 
   Ok(clamped)
 }
 
-fn enforce_cache_limit(cache_dir: &Path, keep_file: Option<&Path>) {
+pub fn enforce_cache_limit(cache_dir: &Path, keep_file: Option<&Path>) {
   let limit_bytes = read_cache_limit_gb(cache_dir).saturating_mul(1024 * 1024 * 1024);
   let Ok(rd) = fs::read_dir(cache_dir) else {
     return;

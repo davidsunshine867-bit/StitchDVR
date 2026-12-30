@@ -17,12 +17,12 @@ pub struct FilmstripSource {
   duration_sec: f64,
 }
 
-fn ffmpeg_path() -> Option<PathBuf> {
+pub fn ffmpeg_path() -> Option<PathBuf> {
   crate::find_sidecar_binary(&["ffmpeg-x86_64-pc-windows-msvc.exe", "ffmpeg.exe", "ffmpeg"])
 }
 
 /// No console window, and below normal priority so that playback always gets the processor first.
-fn make_background(cmd: &mut Command) {
+pub fn make_background(cmd: &mut Command) {
   #[cfg(target_os = "windows")]
   {
     use std::os::windows::process::CommandExt;
