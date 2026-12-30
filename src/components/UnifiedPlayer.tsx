@@ -306,6 +306,7 @@ import {
   saveSplitScreenState,
 } from "../videoAdjustments";
 import { WebGLVideoCanvas, type WebGLPresenterStats } from "./WebGLVideoCanvas";
+import { MAX_SCRUB_LAG_MS, ScrubPreview } from "../scrubPreview";
 import { PictureModePopover, AdvancedVideoStudio } from "./PictureModeControls";
 import {
   AdvancedZoomModal,
@@ -5043,10 +5044,7 @@ function UnifiedPlayerCore({
     };
   }, [scrubState, isPlaying]);
 
-  const hoverVideoRef = useRef<HTMLVideoElement>(null);
-  const pendingHoverSeekRef = useRef<{ videoId: string; targetSec: number } | null>(null);
   const lastHoverFocusUpdateRef = useRef<number>(0);
-  const [hoverVideoLoading, setHoverVideoLoading] = useState(true);
   const objectUrlCacheRef = useRef<Map<File, string>>(new Map());
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const [filmstrips, setFilmstrips] = useState<Record<string, string>>({});
@@ -6970,6 +6968,9 @@ function UnifiedPlayerCore({
       });
   }, [hoverPreviewEn, getBlockThumbnail, resolveVideoFile, queueThumbStateUpdate]);
 
+  const requestImmediateHoverThumbnailRef = useRef(requestImmediateHoverThumbnail);
+  requestImmediateHoverThumbnailRef.current = requestImmediateHoverThumbnail;
+
   // Note: visible-only scrub bar prioritization happens after shouldAutoHideControls is defined below (around line 5450).
   // Keep only the hover-independent zoom-slice warm timer trigger helper ref here.
   const zoomRebuildTimerRefHook = true;
@@ -7599,6 +7600,91 @@ function UnifiedPlayerCore({
   );
 
   const pendingDragSeekRef = useRef<{ videoId: string; targetSec: number } | null>(null);
+  const dragSeekStartedAtRef = useRef(0);
+  const dragSeekLagTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // While a scrub bar is dragged into another clip, the player keeps the clip it has open and
+  // scrubPreview shows the pictures. The player opens the new clip once the pointer rests or lets go.
+  const [scrubHeldVideo, setScrubHeldVideo] = useState<VideoFile | null>(null);
+  const scrubHeldVideoRef = useRef<VideoFile | null>(null);
+  const holdPlayerClip = useCallback((video: VideoFile | null) => {
+    scrubHeldVideoRef.current = video;
+    setScrubHeldVideo(video);
+  }, []);
+  const scrubPreviewRef = useRef<ScrubPreview | null>(null);
+  if (!scrubPreviewRef.current) scrubPreviewRef.current = new ScrubPreview();
+  const scrubPreview = scrubPreviewRef.current;
+  const attachScrubPreview = useCallback((el: HTMLDivElement | null) => scrubPreview.attach(el), [scrubPreview]);
+  const scrubRestTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrubLoadedClipIdRef = useRef<() => string | null>(() => null);
+
+  const holdCurrentPicture = useCallback(() => {
+    const loadedId = scrubLoadedClipIdRef.current();
+    const loaded = loadedId ? sortedVideos.find((v) => v.id === loadedId) : null;
+    const isLoadedPhoto = Boolean(loaded && isPhoto(loaded.file as unknown as File));
+    scrubPreview.holdPicture(isLoadedPhoto ? photoImgRef.current : videoRef.current, loaded?.rotation || 0);
+    return loaded || activeVideoRef.current || null;
+  }, [scrubPreview, sortedVideos]);
+
+  const releasePlayerClip = useCallback(() => {
+    if (scrubRestTimerRef.current) clearTimeout(scrubRestTimerRef.current);
+    scrubRestTimerRef.current = null;
+    if (!scrubHeldVideoRef.current) return;
+    holdCurrentPicture();
+    scrubPreview.closeIdleFiles();
+    holdPlayerClip(null);
+  }, [scrubPreview, holdCurrentPicture, holdPlayerClip]);
+
+  const previewScrubTarget = useCallback(
+    (video: VideoFile, mediaSec: number) => {
+      const loadedId = scrubLoadedClipIdRef.current();
+      if (loadedId && video.id !== loadedId) {
+        if (!scrubHeldVideoRef.current) {
+          const loaded = holdCurrentPicture();
+          if (loaded) {
+            holdPlayerClip(loaded);
+            const el = videoRef.current;
+            if (el && !el.paused) el.pause();
+          }
+        }
+      } else if (scrubHeldVideoRef.current) {
+        holdPlayerClip(null);
+      }
+      // Back in the clip the player has open, and nothing covers it: the player shows it by itself.
+      if (!scrubHeldVideoRef.current && !scrubPreview.isVisible) return;
+
+      const clipOffset = mediaSec - ((video as any).flagStartOffsetSec || 0);
+      scrubPreview.request({
+        clipId: video.id,
+        file: video.file as unknown as File,
+        isPhoto: isPhoto(video.file as unknown as File),
+        sec: mediaSec,
+        fraction: video.duration > 0 ? clipOffset / video.duration : 0,
+        rotation: video.rotation || 0,
+        filmstripUrl: getBlockFilmstrip(video),
+        thumbnailUrl: getBlockThumbnail(video),
+      });
+
+      if (scrubRestTimerRef.current) clearTimeout(scrubRestTimerRef.current);
+      const restingSince = performance.now();
+      const openWhenResting = () => {
+        const waited = performance.now() - restingSince;
+        // The picture under the pointer comes first; the player opens the clip after it.
+        if (scrubPreview.isIdle || waited > 1200) releasePlayerClip();
+        else scrubRestTimerRef.current = setTimeout(openWhenResting, 50);
+      };
+      scrubRestTimerRef.current = setTimeout(openWhenResting, 250);
+    },
+    [scrubPreview, holdCurrentPicture, holdPlayerClip, releasePlayerClip, getBlockFilmstrip, getBlockThumbnail],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (scrubRestTimerRef.current) clearTimeout(scrubRestTimerRef.current);
+      if (dragSeekLagTimerRef.current) clearTimeout(dragSeekLagTimerRef.current);
+      scrubPreview.release();
+    };
+  }, [scrubPreview]);
 
   const seekVideoInstantOrCoalesce = useCallback(
     (videoId: string, desiredSec: number, forceImmediate: boolean = false) => {
@@ -7611,12 +7697,24 @@ function UnifiedPlayerCore({
         pendingDragSeekRef.current = null;
         return;
       }
-      if (!el.seeking || forceImmediate) {
+      const seekNow = (sec: number) => {
         pendingDragSeekRef.current = null;
-        el.currentTime = desiredSec;
+        dragSeekStartedAtRef.current = performance.now();
+        el.currentTime = sec;
+      };
+      const lagMs = performance.now() - dragSeekStartedAtRef.current;
+      if (!el.seeking || forceImmediate || lagMs > MAX_SCRUB_LAG_MS) {
+        seekNow(desiredSec);
       } else {
-        // Decoder is actively seeking mid-drag: coalesce to the newest target without aborting in-flight seek
+        // One picture at a time, then straight to the newest position. A picture that takes longer
+        // than MAX_SCRUB_LAG_MS is given up for the newest position.
         pendingDragSeekRef.current = { videoId, targetSec: desiredSec };
+        if (dragSeekLagTimerRef.current) clearTimeout(dragSeekLagTimerRef.current);
+        dragSeekLagTimerRef.current = setTimeout(() => {
+          const pending = pendingDragSeekRef.current;
+          if (!pending || pending.videoId !== el.dataset.videoId || !el.seeking) return;
+          if (performance.now() - dragSeekStartedAtRef.current >= MAX_SCRUB_LAG_MS) seekNow(pending.targetSec);
+        }, MAX_SCRUB_LAG_MS - lagMs + 1);
       }
     },
     [],
@@ -7670,6 +7768,7 @@ function UnifiedPlayerCore({
 
           const baseOffset = (matchedSeg as any)?.flagStartOffsetSec || 0;
           const desiredSec = baseOffset + offsetInSegSec;
+          previewScrubTarget(matchedSeg, desiredSec);
           seekVideoInstantOrCoalesce(matchedSeg.id, desiredSec, forceImmediate);
         } else {
           const maxOffsetMs = Math.max(0, activeVideo.duration * 1000 - 150);
@@ -7685,6 +7784,7 @@ function UnifiedPlayerCore({
 
           const baseOffset = (activeVideo as any)?.flagStartOffsetSec || 0;
           const desiredSec = baseOffset + targetOffsetMs / 1000;
+          previewScrubTarget(activeVideo, desiredSec);
           seekVideoInstantOrCoalesce(activeVideo.id, desiredSec, forceImmediate);
         }
       } else if (barType === "continuous") {
@@ -7707,6 +7807,7 @@ function UnifiedPlayerCore({
 
           const baseOffset = (block as any)?.flagStartOffsetSec || 0;
           const desiredSec = baseOffset + safeOffset / 1000;
+          previewScrubTarget(block as VideoFile, desiredSec);
           seekVideoInstantOrCoalesce(block.id, desiredSec, forceImmediate);
         }
       } else if (barType === "global") {
@@ -7723,6 +7824,7 @@ function UnifiedPlayerCore({
           setActiveVideoId(snappedVid.id);
           const baseOffset = (snappedVid as any)?.flagStartOffsetSec || 0;
           const desiredSec = Math.max(0, baseOffset + (snappedTime - snappedVid.startTime) / 1000);
+          previewScrubTarget(snappedVid, desiredSec);
           seekVideoInstantOrCoalesce(snappedVid.id, desiredSec, forceImmediate);
         }
       }
@@ -7738,6 +7840,7 @@ function UnifiedPlayerCore({
       getClosestValidTimestamp,
       getClosestVideoBinarySearch,
       seekVideoInstantOrCoalesce,
+      previewScrubTarget,
     ],
   );
 
@@ -7843,6 +7946,11 @@ function UnifiedPlayerCore({
   useEffect(() => {
     scrubStateRef.current = scrubState;
   }, [scrubState]);
+
+  // However the drag ends, the player opens the clip that was picked.
+  useEffect(() => {
+    if (scrubState === null) releasePlayerClip();
+  }, [scrubState === null, releasePlayerClip]);
 
   useEffect(() => {
     const handleMove = (e: PointerEvent) => {
@@ -8035,7 +8143,6 @@ function UnifiedPlayerCore({
           video: hoverVideo,
         });
         updateHoverFocusThrottled(hoverTime);
-        requestImmediateHoverThumbnail(hoverVideo, Math.max(0.1, (hoverTime - hoverVideo.startTime) / 1000));
       } else {
         scheduleHoverState(null);
       }
@@ -8064,7 +8171,6 @@ function UnifiedPlayerCore({
           video: matchedSeg,
         });
         updateHoverFocusThrottled(hoverTime);
-        requestImmediateHoverThumbnail(matchedSeg, Math.max(0.1, offsetInSegSec));
       } else {
         const hoverTime =
           activeVideo.startTime + pct * activeVideo.duration * 1000;
@@ -8075,7 +8181,6 @@ function UnifiedPlayerCore({
           video: activeVideo,
         });
         updateHoverFocusThrottled(hoverTime);
-        requestImmediateHoverThumbnail(activeVideo, Math.max(0.1, pct * activeVideo.duration));
       }
     }
   };
@@ -10585,6 +10690,7 @@ function UnifiedPlayerCore({
   );
 
   const currentVideoIdRef = useRef<string | null>(null);
+  scrubLoadedClipIdRef.current = () => currentVideoIdRef.current;
   const lastWarmedVideoIdRef = useRef<string | null>(null);
 
   // Priority 2: Build ONLY the visible active video's filmstrip after a 500ms hold-off
@@ -11352,48 +11458,52 @@ function UnifiedPlayerCore({
     setShowCastDashboard(false);
   };
 
-  // Manage hover video loading and coalesced ultra-fast seeking
+  // The picture in the card above the mouse. It comes before all background work, and only the
+  // newest position is decoded: places the mouse has already left are skipped.
+  const hoverPreviewRef = useRef<ScrubPreview | null>(null);
+  if (!hoverPreviewRef.current) {
+    hoverPreviewRef.current = new ScrubPreview((clipId) => {
+      const video = hoverStateRef.current?.video;
+      if (video?.id !== clipId) return;
+      hoverPreviewRef.current?.uncover();
+      requestImmediateHoverThumbnailRef.current(video);
+    });
+  }
+  const hoverPreview = hoverPreviewRef.current;
+  const attachHoverPreview = useCallback((el: HTMLDivElement | null) => hoverPreview.attach(el), [hoverPreview]);
+  const isHoverPreviewShown = hoverState !== null && scrubState === null;
   useEffect(() => {
-    if (
-      hoverState &&
-      hoverVideoRef.current &&
-      hoverState.video &&
-      hoverState.video.duration > 0 &&
-      !isPhoto(hoverState.video.file as any)
-    ) {
-      const videoEl = hoverVideoRef.current;
-      const baseOffset = (hoverState.video as any)?.flagStartOffsetSec || 0;
-      const offset = Math.max(0, baseOffset + (hoverState.time - hoverState.video.startTime) / 1000);
-      if (videoEl.dataset.videoId !== hoverState.video.id) {
-        pendingHoverSeekRef.current = { videoId: hoverState.video.id, targetSec: offset };
-        const hoverUrl = getFileUrl(hoverState.video.file);
-        applyMediaCorsForUrl(videoEl, hoverUrl);
-        videoEl.src = hoverUrl;
-        videoEl.dataset.videoId = hoverState.video.id;
-        return;
-      }
-
-      if (videoEl.readyState >= 1) {
-        if (!videoEl.seeking) {
-          if (Math.abs(videoEl.currentTime - offset) > 0.12) {
-            pendingHoverSeekRef.current = null;
-            videoEl.currentTime = offset;
-          }
-        } else {
-          pendingHoverSeekRef.current = { videoId: hoverState.video.id, targetSec: offset };
-        }
-      } else {
-        pendingHoverSeekRef.current = { videoId: hoverState.video.id, targetSec: offset };
-      }
-    } else if (!hoverState) {
-      pendingHoverSeekRef.current = null;
-    }
-  }, [hoverState, getFileUrl]);
+    if (!isHoverPreviewShown || !hoverState?.video) return;
+    const video = hoverState.video;
+    const clipSec = Math.max(0, (hoverState.time - video.startTime) / 1000);
+    hoverPreview.request({
+      clipId: video.id,
+      file: video.file as unknown as File,
+      isPhoto: isPhoto(video.file as unknown as File),
+      sec: ((video as any).flagStartOffsetSec || 0) + clipSec,
+      fraction: video.duration > 0 ? clipSec / video.duration : 0,
+      rotation: 0,
+      filmstripUrl: getBlockFilmstrip(video),
+      thumbnailUrl: getBlockThumbnail(video),
+    });
+    markUiActivity(600);
+    const keepFirst = setInterval(() => {
+      if (!hoverPreview.isIdle) markUiActivity(600);
+    }, 300);
+    return () => clearInterval(keepFirst);
+  }, [hoverState, isHoverPreviewShown, hoverPreview]);
+  useEffect(() => {
+    if (isHoverPreviewShown) return;
+    hoverPreview.hide();
+    const closeFiles = setTimeout(() => hoverPreview.release(), 1500);
+    return () => clearTimeout(closeFiles);
+  }, [isHoverPreviewShown, hoverPreview]);
+  useEffect(() => () => hoverPreview.release(), [hoverPreview]);
 
   // Manage main video loading and source switching
   useEffect(() => {
     let probeDelayTimer: ReturnType<typeof setTimeout> | null = null;
-    if (pendingJumpRef.current) {
+    if (pendingJumpRef.current || scrubHeldVideo) {
       return;
     }
     if (activeVideo) {
@@ -11615,7 +11725,42 @@ function UnifiedPlayerCore({
     return () => {
       if (probeDelayTimer) clearTimeout(probeDelayTimer);
     };
-  }, [activeVideo, activeVideoIndex, clearWheelSeekQueue, volume, playbackRate]);
+  }, [activeVideo, activeVideoIndex, clearWheelSeekQueue, volume, playbackRate, scrubHeldVideo]);
+
+  // Uncover the player once it shows the picked clip by itself.
+  useEffect(() => {
+    if (scrubHeldVideo) return;
+    if (!scrubPreview.isVisible) {
+      if (scrubState === null) scrubPreview.release();
+      return;
+    }
+    const startedAt = performance.now();
+    let frame = 0;
+    let readyFrames = 0;
+    const check = () => {
+      const video = activeVideoRef.current;
+      let ready = false;
+      if (video && isPhoto(video.file as unknown as File)) {
+        const img = photoImgRef.current;
+        ready = Boolean(img && img.complete && img.naturalWidth > 0);
+      } else if (video) {
+        const el = videoRef.current;
+        ready = Boolean(el && el.dataset.videoId === video.id && el.readyState >= 2 && !el.seeking);
+      }
+      readyFrames = ready ? readyFrames + 1 : 0;
+      // One extra frame, because the browser needs it to put the picture on screen. A clip that
+      // cannot be opened must not stay covered by an old picture.
+      const gaveUp = scrubStateRef.current === null && performance.now() - startedAt > 5000;
+      if (readyFrames >= 3 || gaveUp || missingFileError || codecWarning || !video) {
+        if (scrubStateRef.current === null) scrubPreview.release();
+        else scrubPreview.hide();
+        return;
+      }
+      frame = requestAnimationFrame(check);
+    };
+    frame = requestAnimationFrame(check);
+    return () => cancelAnimationFrame(frame);
+  }, [scrubHeldVideo, activeVideo?.id, scrubState === null, missingFileError, codecWarning, scrubPreview]);
 
   // YouTube Stream Resolution, .vtt Captions, Chapters & SponsorBlock Loader
   useEffect(() => {
@@ -12561,7 +12706,13 @@ function UnifiedPlayerCore({
       );
       const diff = Math.abs(videoRef.current.currentTime - desiredTime);
 
-      if (diff > frameSec * 0.5) {
+      if (scrubStateRef.current !== null) {
+        // The drag already asked for this position; asking again would restart the decode.
+        const wantedSec = pendingDragSeekRef.current?.targetSec ?? videoRef.current.currentTime;
+        if (Math.abs(wantedSec - desiredTime) > frameSec) {
+          seekVideoInstantOrCoalesce(activeVideo.id, desiredTime);
+        }
+      } else if (diff > frameSec * 0.5) {
         videoRef.current.currentTime = desiredTime;
       }
       
@@ -13011,6 +13162,7 @@ function UnifiedPlayerCore({
           const dragSeek = pendingDragSeekRef.current;
           pendingDragSeekRef.current = null;
           if (dragSeek.videoId === activeVidId && el.readyState >= 1 && Math.abs(el.currentTime - dragSeek.targetSec) > 0.005) {
+            dragSeekStartedAtRef.current = performance.now();
             el.currentTime = dragSeek.targetSec;
             return;
           }
@@ -13108,7 +13260,7 @@ function UnifiedPlayerCore({
           const curFps = (activeVideo.fps && activeVideo.fps > 0) ? activeVideo.fps : (activeFpsRef.current || 30);
           const baseOffset = (activeVideo as any)?.flagStartOffsetSec || 0;
           const desired = Math.max(0, baseOffset + (currentTimestampRef.current - activeVideo.startTime) / 1000 + 0.45 / curFps);
-          if (Math.abs(videoEl.currentTime - desired) > 0.005) {
+          if (Math.abs(videoEl.currentTime - desired) > 0.6 / curFps) {
             videoEl.currentTime = desired;
           }
           return;
@@ -13304,7 +13456,7 @@ function UnifiedPlayerCore({
 
   // Handle Play/Pause explicit changes
   useEffect(() => {
-    if (!activeVideo) return;
+    if (!activeVideo || scrubHeldVideo) return;
     const isPhotoMode = isPhoto(activeVideo.file as unknown as File);
     if (isPhotoMode) return;
 
@@ -13338,7 +13490,7 @@ function UnifiedPlayerCore({
         }
       }
     }
-  }, [isPlaying, activeVideo, forceContinuousPlay, activeVideoIndex, swapToActiveIndex]);
+  }, [isPlaying, activeVideo, forceContinuousPlay, activeVideoIndex, swapToActiveIndex, scrubHeldVideo]);
 
   useEffect(() => {
     if (videoRef.current) {
@@ -17034,8 +17186,10 @@ function UnifiedPlayerCore({
         )}
 
         {activeVideo ? (() => {
-          const isActivePhoto = isPhoto(activeVideo.file as unknown as File);
-          const activeRot = activeVideo?.rotation || 0;
+          // The clip the player has open, which waits while a scrub bar is dragged across other clips.
+          const stageVideo = scrubHeldVideo ?? activeVideo;
+          const isActivePhoto = isPhoto(stageVideo.file as unknown as File);
+          const activeRot = stageVideo?.rotation || 0;
           const activeMediaEl = isActivePhoto
             ? photoImgRef.current
             : activeVideoIndex === 1
@@ -17043,16 +17197,16 @@ function UnifiedPlayerCore({
               : videoRef2.current;
           const natW =
             activeMediaEl instanceof HTMLVideoElement
-              ? activeMediaEl.videoWidth || activeVideo.width || 1920
+              ? activeMediaEl.videoWidth || stageVideo.width || 1920
               : activeMediaEl instanceof HTMLImageElement
-                ? activeMediaEl.naturalWidth || activeVideo.width || 1920
-                : activeVideo.width || 1920;
+                ? activeMediaEl.naturalWidth || stageVideo.width || 1920
+                : stageVideo.width || 1920;
           const natH =
             activeMediaEl instanceof HTMLVideoElement
-              ? activeMediaEl.videoHeight || activeVideo.height || 1080
+              ? activeMediaEl.videoHeight || stageVideo.height || 1080
               : activeMediaEl instanceof HTMLImageElement
-                ? activeMediaEl.naturalHeight || activeVideo.height || 1080
-                : activeVideo.height || 1080;
+                ? activeMediaEl.naturalHeight || stageVideo.height || 1080
+                : stageVideo.height || 1080;
           const activeClipPath = computeMediaClipPath(
             advancedZoom.crop,
             viewportSize.w,
@@ -17072,7 +17226,7 @@ function UnifiedPlayerCore({
             ? `translate3d(${advancedZoom.panX * panRatio}px, ${advancedZoom.panY * panRatio}px, 0) scale(${advancedZoom.zoomX}, ${advancedZoom.zoomY}) rotate(${activeRot}deg)`
             : undefined;
           const isBackedOffActiveClip = Boolean(
-            !isActivePhoto && passthroughBackoffVideoId === activeVideo.id,
+            !isActivePhoto && passthroughBackoffVideoId === stageVideo.id,
           );
           const bypassPref = perfSettings.nativeFullscreenBypassMode || "neutral";
           const isCpuDecoderActive = decoderState.activeEngine === "cpu";
@@ -17101,7 +17255,9 @@ function UnifiedPlayerCore({
             {isPopup && (
               <MediaMirrorCanvas
                 getSource={() =>
-                  isActivePhoto
+                  scrubPreview.picture
+                    ? scrubPreview.picture
+                    : isActivePhoto
                     ? photoImgRef.current
                     : activeVideoIndexRef.current === 1
                       ? videoRef1.current
@@ -17132,9 +17288,9 @@ function UnifiedPlayerCore({
             {isActivePhoto ? (
               <img
                 ref={assignPhotoImgRef}
-                src={getFileUrl(activeVideo.file as unknown as File)}
+                src={getFileUrl(stageVideo.file as unknown as File)}
                 crossOrigin={
-                  /^(blob|data):/i.test(getFileUrl(activeVideo.file as unknown as File) || "")
+                  /^(blob|data):/i.test(getFileUrl(stageVideo.file as unknown as File) || "")
                     ? undefined
                     : "anonymous"
                 }
@@ -17153,10 +17309,10 @@ function UnifiedPlayerCore({
                   transitionProperty: "none",
                 }}
                 onLoad={() => setMediaMountTick((t) => t + 1)}
-                onError={() => handlePhotoError(activeVideo)}
+                onError={() => handlePhotoError(stageVideo)}
                 draggable={!hasAnyZoomModification}
                 onDragStart={(e) => {
-                  if (!hasAnyZoomModification) handleVideoDragStart(e, activeVideo);
+                  if (!hasAnyZoomModification) handleVideoDragStart(e, stageVideo);
                   else e.preventDefault();
                 }}
                 onMouseDown={handleVideoMouseDown}
@@ -17193,7 +17349,7 @@ function UnifiedPlayerCore({
                   {...({ "x-webkit-airplay": "allow" } as Record<string, string>)}
                   draggable={!hasAnyZoomModification}
                   onDragStart={(e) => {
-                    if (!hasAnyZoomModification) handleVideoDragStart(e, activeVideo);
+                    if (!hasAnyZoomModification) handleVideoDragStart(e, stageVideo);
                     else e.preventDefault();
                   }}
                   onMouseDown={handleVideoMouseDown}
@@ -17237,7 +17393,7 @@ function UnifiedPlayerCore({
                   {...({ "x-webkit-airplay": "allow" } as Record<string, string>)}
                   draggable={!hasAnyZoomModification}
                   onDragStart={(e) => {
-                    if (!hasAnyZoomModification) handleVideoDragStart(e, activeVideo);
+                    if (!hasAnyZoomModification) handleVideoDragStart(e, stageVideo);
                     else e.preventDefault();
                   }}
                   onMouseDown={handleVideoMouseDown}
@@ -17326,7 +17482,7 @@ function UnifiedPlayerCore({
                 afterSplitLabel={
                   perfSettings.liquidFlowEnabled
                     ? perfSettings.liquidFlowMethod === "rife"
-                      ? liquidFlowApplied && liquidFlowApplied.videoId === activeVideo.id
+                      ? liquidFlowApplied && liquidFlowApplied.videoId === stageVideo.id
                         ? `After (RIFE ${liquidFlowApplied.targetFps}Hz)`
                         : "After (RIFE Standby)"
                       : effectiveLiquidFlowFps
@@ -17336,7 +17492,7 @@ function UnifiedPlayerCore({
                 }
                 isPhoto={isActivePhoto}
                 isPlaying={isPlaying}
-                mediaKey={`${activeVideo.id}_${activeVideoIndex}_${isActivePhoto ? "img" : "vid"}`}
+                mediaKey={`${stageVideo.id}_${activeVideoIndex}_${isActivePhoto ? "img" : "vid"}`}
                 settings={activeShaderSettings}
                 splitScreen={splitScreen}
                 isOriginalBypass={isOriginalBypass}
@@ -17354,7 +17510,7 @@ function UnifiedPlayerCore({
                   isPlaying &&
                   effectiveHwAccel &&
                   !isNativeFullscreenBypassActive &&
-                  passthroughBackoffVideoId !== activeVideo.id &&
+                  passthroughBackoffVideoId !== stageVideo.id &&
                   (isFullscreenPriorityMode ||
                     isAnyFullscreen ||
                     isPlayerLocked ||
@@ -17378,11 +17534,11 @@ function UnifiedPlayerCore({
                 onWebGLStatusChange={setWebglAvailable}
                 onWebGLSurfaceBypassChange={(bypassed, reason) => {
                   setWebglSurfaceBypassed(bypassed);
-                  if (bypassed && reason && activeVideo) {
+                  if (bypassed && reason && stageVideo) {
                     reportDiagnostic(
                       "WARN",
                       "WEBGL",
-                      `[WEBGL-BYPASS] "${activeVideo.name}": ${reason}`,
+                      `[WEBGL-BYPASS] "${stageVideo.name}": ${reason}`,
                     );
                   }
                 }}
@@ -17391,6 +17547,31 @@ function UnifiedPlayerCore({
                 }
               />
             )}
+            <div
+              ref={attachScrubPreview}
+              data-scrub-preview="true"
+              className="absolute inset-0 z-20 bg-black overflow-hidden pointer-events-none select-none"
+            >
+              <div
+                className="absolute inset-0"
+                style={{
+                  transform: hasAnyZoomModification
+                    ? `translate3d(${advancedZoom.panX}px, ${advancedZoom.panY}px, 0) scale(${advancedZoom.zoomX}, ${advancedZoom.zoomY})`
+                    : undefined,
+                }}
+              >
+                <canvas
+                  className="absolute inset-0 w-full h-full object-contain"
+                  style={{
+                    clipPath: activeClipPath,
+                    filter:
+                      isPictureAdjustmentActive && !isOriginalBypass
+                        ? buildCssFilterFallback(activeShaderSettings)
+                        : undefined,
+                  }}
+                />
+              </div>
+            </div>
             </>
             )}
 
@@ -19318,48 +19499,11 @@ function UnifiedPlayerCore({
                 height: 96 * hoverThumbnailScale,
               }}
             >
-              {hoverState.video &&
-              isPhoto(hoverState.video.file as unknown as File) ? (
-                <img
-                  src={getFileUrl(hoverState.video.file)}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <>
-                  {!isPopup && <video
-                    ref={hoverVideoRef}
-                    className={`w-full h-full object-cover absolute inset-0 z-10 transition-opacity duration-150 ${hoverVideoLoading ? "opacity-0" : "opacity-100"}`}
-                    muted
-                    playsInline
-                    onLoadStart={() => setHoverVideoLoading(true)}
-                    onSeeked={(e) => {
-                      const pending = pendingHoverSeekRef.current;
-                      if (
-                        pending &&
-                        hoverState?.video?.id === pending.videoId &&
-                        e.currentTarget.dataset.videoId === pending.videoId &&
-                        Math.abs(e.currentTarget.currentTime - pending.targetSec) > 0.12
-                      ) {
-                        pendingHoverSeekRef.current = null;
-                        e.currentTarget.currentTime = pending.targetSec;
-                        return;
-                      }
-                      pendingHoverSeekRef.current = null;
-                      setHoverVideoLoading(false);
-                    }}
-                    onLoadedData={(e) => {
-                      const pending = pendingHoverSeekRef.current;
-                      if (pending && e.currentTarget.dataset.videoId === pending.videoId) {
-                        pendingHoverSeekRef.current = null;
-                        e.currentTarget.currentTime = pending.targetSec;
-                      } else if (hoverState && hoverState.video) {
-                        const baseOffset = (hoverState.video as any)?.flagStartOffsetSec || 0;
-                        const offset =
-                          baseOffset + (hoverState.time - hoverState.video.startTime) / 1000;
-                        e.currentTarget.currentTime = offset;
-                      }
-                    }}
-                  />}
+              {!isPopup && (
+                <div ref={attachHoverPreview} data-hover-preview="true" className="absolute inset-0 z-10 bg-black">
+                  <canvas className="w-full h-full object-cover" />
+                </div>
+              )}
                   {hoverState.video &&
                     (() => {
                       const v = hoverState.video;
@@ -19397,8 +19541,6 @@ function UnifiedPlayerCore({
                       }
                       return null;
                     })()}
-                </>
-              )}
               <div
                 className="absolute bottom-0 left-0 right-0 p-1 bg-gradient-to-t from-black/80 to-transparent text-center text-white font-mono z-20 pointer-events-none"
                 style={{ fontSize: `max(calc(var(--stitch-min-font-px, 16px) * var(--stitch-font-scale, 1)), calc(${10 * hoverThumbnailScale}px * var(--stitch-font-scale, 1)))` }}
