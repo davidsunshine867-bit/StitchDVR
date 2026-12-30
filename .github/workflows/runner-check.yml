@@ -1,0 +1,16 @@
+name: Runner check
+on:
+  push:
+    branches: [claude/project-thread-b3p7sv]
+    paths: ['.github/workflows/runner-check.yml']
+permissions: {}
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 3
+    steps:
+      - run: echo "got a runner"
