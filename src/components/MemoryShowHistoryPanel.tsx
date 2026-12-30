@@ -144,6 +144,7 @@ interface MemoryShowHistoryRowProps {
   onOpenInAlbum: (album: Album, pt: PlottedMediaPoint) => void;
   onPlay: (pt: PlottedMediaPoint) => void;
   onInfo: (pt: PlottedMediaPoint) => void;
+  onItemContextMenu?: (e: React.MouseEvent, pt: PlottedMediaPoint) => void;
 }
 
 const MemoryShowHistoryRow: React.FC<MemoryShowHistoryRowProps> = ({
@@ -154,6 +155,7 @@ const MemoryShowHistoryRow: React.FC<MemoryShowHistoryRowProps> = ({
   onOpenInAlbum,
   onPlay,
   onInfo,
+  onItemContextMenu,
 }) => {
   const { point } = entry;
   const dateText =
@@ -161,6 +163,7 @@ const MemoryShowHistoryRow: React.FC<MemoryShowHistoryRowProps> = ({
 
   return (
     <div
+      onContextMenu={(e) => onItemContextMenu?.(e, point)}
       className={`p-2 rounded-lg border transition-colors ${
         isCurrent
           ? "bg-emerald-950/35 border-emerald-500/50"
@@ -240,6 +243,7 @@ interface MemoryShowHistoryPanelProps {
   onOpenInAlbum: (album: Album, pt: PlottedMediaPoint) => void;
   onPlay: (pt: PlottedMediaPoint) => void;
   onInfo: (pt: PlottedMediaPoint) => void;
+  onItemContextMenu?: (e: React.MouseEvent, pt: PlottedMediaPoint) => void;
   anchorClassName?: string;
 }
 
@@ -253,6 +257,7 @@ export const MemoryShowHistoryPanel: React.FC<MemoryShowHistoryPanelProps> = ({
   onOpenInAlbum,
   onPlay,
   onInfo,
+  onItemContextMenu,
   anchorClassName = "top-16 right-4",
 }) => {
   const [filterText, setFilterText] = useState("");
@@ -329,6 +334,7 @@ export const MemoryShowHistoryPanel: React.FC<MemoryShowHistoryPanelProps> = ({
                   onOpenInAlbum={onOpenInAlbum}
                   onPlay={onPlay}
                   onInfo={onInfo}
+                  onItemContextMenu={onItemContextMenu}
                 />
               ))
             )}
@@ -391,6 +397,7 @@ export const MemoryShowHistoryPanel: React.FC<MemoryShowHistoryPanelProps> = ({
               onOpenInAlbum={onOpenInAlbum}
               onPlay={onPlay}
               onInfo={onInfo}
+              onItemContextMenu={onItemContextMenu}
             />
           ))
         )}

@@ -4313,6 +4313,18 @@ export default function AlbumDirectoryBrowser({
               >
                 <div
                   className="flex-1 bg-black flex items-center justify-center overflow-hidden relative min-h-0 cursor-pointer"
+                  onContextMenu={(e) =>
+                    openContextMenu(e, {
+                      type: "file",
+                      path: normalizeContextPathForDisplay(getMediaFullNormalizedPath(activePreviewVideo)),
+                      name: activePreviewVideo.name,
+                      mediaType: isPhoto(activePreviewVideo.file as any) ? "photo" : "video",
+                      video: activePreviewVideo,
+                      albumId: album?.id,
+                      flagOffsetSec: previewVideoRef.current?.currentTime,
+                      sourceView: "album-browser-preview",
+                    })
+                  }
                   onClick={() => {
                     if (!isPhoto(activePreviewVideo.file as any) && previewVideoRef.current) {
                       if (previewVideoRef.current.paused) previewVideoRef.current.play().catch(() => {});

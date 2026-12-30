@@ -9,6 +9,7 @@ import {
   Crosshair,
   ExternalLink,
   FileVideo,
+  Flag,
   FolderOpen,
   FolderPlus,
   Gauge,
@@ -39,7 +40,7 @@ import { getAnyCachedGpsCoordsForVideo } from "../gpsIndexStore";
 import { showAppToast } from "../toastUtils";
 import { showInExplorer } from "../showInExplorer";
 import { findBookmarkByPath, removeBookmark } from "../bookmarksUtils";
-import { surfacePortalTarget, useSurfaceWindow } from "../multiscreen/surfaceContext";
+import { topLayerPortalTarget, useSurfaceWindow } from "../multiscreen/surfaceContext";
 import { ActiveContextModal } from "./ContextActionModals";
 
 interface ContextMenuProps {
@@ -431,18 +432,31 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           handlers.onAddToQueue(target);
         },
       });
-      list.push({ kind: "separator", id: "sep-file-1" });
       list.push({
         kind: "action",
-        id: "file-open-map",
-        label: "Open in Map",
-        icon: <MapPin className="w-3.5 h-3.5 text-emerald-400" />,
+        id: "file-add-flag",
+        label: "Add Flag…",
+        icon: <Flag className="w-3.5 h-3.5 text-emerald-400 fill-current" />,
         accent: "emerald",
         onSelect: () => {
           onClose();
-          void handlers.onOpenOnMap(target);
+          onOpenModal({ kind: "addFlag", target });
         },
       });
+      list.push({ kind: "separator", id: "sep-file-1" });
+      if (!target.isOnMap) {
+        list.push({
+          kind: "action",
+          id: "file-open-map",
+          label: "Open in Map",
+          icon: <MapPin className="w-3.5 h-3.5 text-emerald-400" />,
+          accent: "emerald",
+          onSelect: () => {
+            onClose();
+            void handlers.onOpenOnMap(target);
+          },
+        });
+      }
       list.push({
         kind: "action",
         id: "file-pick-gps",
@@ -799,5 +813,5 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   );
 
   if (typeof document === "undefined") return menuElement;
-  return createPortal(menuElement, surfacePortalTarget(surfaceWin));
+  return createPortal(menuElement, topLayerPortalTarget(surfaceWin));
 };

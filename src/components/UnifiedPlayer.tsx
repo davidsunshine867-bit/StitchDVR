@@ -870,6 +870,9 @@ function UnifiedPlayerCore({
   activeAlbumRef.current = activeAlbum || null;
   const [searchInput, setSearchInput] = useState(searchQuery);
   const [isNewFlagModalOpen, setIsNewFlagModalOpen] = useState(false);
+  /** The spot a flag was asked for with a right-click; empty for the current position. */
+  const [flagStartAt, setFlagStartAt] = useState<{ timestampMs: number; videoId: string } | null>(null);
+  const rightClickSpotRef = useRef<{ timestampMs: number; videoId: string } | null>(null);
 
   useEffect(() => {
     setSearchInput(searchQuery);
@@ -4968,6 +4971,8 @@ function UnifiedPlayerCore({
     y: number;
     video: VideoFile;
     targetBlock?: any;
+    /** Opened on the picture instead of a scrub bar. */
+    isOnPicture?: boolean;
   } | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const [contextMenuPos, setContextMenuPos] = useState<{
@@ -7515,11 +7520,53 @@ function UnifiedPlayerCore({
     ],
   );
 
+  /** The file and time at a place on a scrub bar, without moving the playback there. */
+  const resolveScrubSpot = (
+    barType: "active" | "continuous" | "global",
+    pct: number,
+  ): { timestampMs: number; videoId: string } | null => {
+    if (barType === "active") {
+      if (!activeVideo) return null;
+      const segments =
+        (activeVideo as any).flagId === undefined
+          ? [activeVideo]
+          : sortedVideos.filter((v: any) => v.flagId === (activeVideo as any).flagId);
+      let restMs = pct * segments.reduce((sum, v) => sum + v.duration * 1000, 0);
+      for (const v of segments) {
+        const lengthMs = v.duration * 1000;
+        if (restMs <= lengthMs || v === segments[segments.length - 1]) {
+          return { timestampMs: v.startTime + Math.min(restMs, lengthMs), videoId: v.id };
+        }
+        restMs -= lengthMs;
+      }
+      return null;
+    }
+    if (barType === "continuous") {
+      const zoom = continuousZoomStateRef.current;
+      const contigMs = (zoom?.startContig ?? 0) + pct * (zoom?.spanContig ?? continuousMap.totalContig);
+      const block = findContigBlockBinarySearch(contigMs);
+      if (!block) return null;
+      const offsetMs = Math.max(0, Math.min(block.duration * 1000, contigMs - block.contigStart));
+      return { timestampMs: block.startTime + offsetMs, videoId: block.id };
+    }
+    const timestampMs = getClosestValidTimestamp(timeRangeStart + pct * durationMs);
+    const video = getClosestVideoBinarySearch(timestampMs);
+    return video ? { timestampMs, videoId: video.id } : null;
+  };
+
   const handleScrubPointerDown = (
     e: React.PointerEvent<HTMLDivElement>,
     barType: "active" | "continuous" | "global",
     rowIndex: number = 0
   ) => {
+    if (e.button === 2) {
+      const bar = e.currentTarget.getBoundingClientRect();
+      const barPct = Math.max(0, Math.min(1, (e.clientX - bar.left) / bar.width));
+      rightClickSpotRef.current = resolveScrubSpot(
+        barType,
+        barType === "continuous" ? (rowIndex + barPct) / footageScrubRows : barPct,
+      );
+    }
     // Clear any pending jump seek verification and active gap hold immediately on scrub start
     clearGapHold();
     pendingVideoSeekRef.current = null;
@@ -15680,6 +15727,49 @@ function UnifiedPlayerCore({
   const panelCacheRef = useRef<
     Record<SurfaceId, { key: string; at: number; node: React.ReactNode } | null>
   >({ main: null, popup: null });
+  /** Opens the New Flag window, after moving to the given spot so that the picture shows what is flagged. */
+  const openFlagWindow = (spot: { timestampMs: number; videoId: string } | null) => {
+    if (spot) {
+      if (isPlaying) handlePlayPauseToggle();
+      const video = sortedVideosById.get(spot.videoId);
+      const isThere =
+        activeVideo?.id === spot.videoId &&
+        Math.abs(currentTimestampRef.current - spot.timestampMs) < 40;
+      if (video && !isThere) {
+        pendingJumpRef.current = {
+          timestamp: spot.timestampMs,
+          videoId: video.id,
+          videoName: video.name,
+          offsetSec: Math.max(0, (spot.timestampMs - video.startTime) / 1000),
+          reqId: Date.now() + Math.random(),
+          requestedAt: Date.now(),
+          autoPlay: false,
+          fromSearch: false,
+        };
+        executeJump("add-flag");
+      }
+    }
+    setFlagStartAt(spot);
+    setIsNewFlagModalOpen(true);
+  };
+
+  const handlePictureContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as Element;
+    // Shift keeps the browser's own menu, which has its casting options
+    if (e.defaultPrevented || e.shiftKey || !activeVideo) return;
+    if (isNonStitchedMode && showNonStitchedBrowser) return;
+    // Windows opened over the picture are drawn elsewhere, but their events still arrive here
+    if (!e.currentTarget.contains(target)) return;
+    if (target.closest("button, input, select, textarea, label, a, [data-map-preview]")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    rightClickSpotRef.current = {
+      timestampMs: currentTimestampRef.current,
+      videoId: activeVideo.id,
+    };
+    setContextMenu({ x: e.clientX, y: e.clientY, video: activeVideo, isOnPicture: true });
+  };
+
   const isPanelStaleRef = useRef(false);
   isPanelStaleRef.current = false;
   const [, refreshPanels] = useState(0);
@@ -16476,7 +16566,7 @@ function UnifiedPlayerCore({
 
 
 
-      {/* Video Viewport - Default browser context menu preserved for Chromecast / native features */}
+      {/* Video Viewport - Shift + right-click keeps the browser's own menu for Chromecast / native features */}
       <div
         ref={isPopup ? setPopupViewportEl : videoViewportRef}
         data-video-viewport="true"
@@ -16511,6 +16601,7 @@ function UnifiedPlayerCore({
           hoverPosRef.current = null;
           if (!isPopup) setIsPointerOverVideoWindow(false);
         }}
+        onContextMenu={handlePictureContextMenu}
         onClick={(e) => {
           if (hasActivelyPannedRef.current) return;
           // Ignore clicks on buttons, inputs, interactive controls, and overlay HUDs (stopwatch, clock, age clock, growth chart)
@@ -18253,6 +18344,7 @@ function UnifiedPlayerCore({
           activeVideo={activeVideo}
           videos={sortedVideos}
           activeAlbum={activeAlbum || null}
+          startAt={flagStartAt}
           pictureDuration={pictureDuration}
           isPlaying={isPlaying}
           onTogglePlay={handlePlayPauseToggle}
@@ -19572,7 +19664,7 @@ function UnifiedPlayerCore({
                     </button>
                   )}
                   <button
-                    onClick={() => setIsNewFlagModalOpen(true)}
+                    onClick={() => openFlagWindow(null)}
                     className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-black font-bold text-xs flex items-center gap-1 cursor-pointer shadow-sm whitespace-nowrap"
                     title="Add Flag"
                   >
@@ -19673,7 +19765,7 @@ function UnifiedPlayerCore({
                     <div className="flex items-center shrink-0">
                       <button
                         id="create-flag-btn"
-                        onClick={() => setIsNewFlagModalOpen(true)}
+                        onClick={() => openFlagWindow(null)}
                         className="relative px-2 py-0.5 h-4 rounded font-bold text-[9px] tracking-wide transition-all duration-150 flex items-center gap-1 border select-none cursor-pointer whitespace-nowrap bg-gradient-to-t from-emerald-700 to-emerald-500 text-white border-emerald-600 shadow-[0_1px_0_0_#065f46,0_1.5px_3px_-1px_rgba(16,185,129,0.35)] border-b-[1.5px] hover:brightness-110 active:translate-y-0.5 active:border-b-0 active:shadow-[inset_0_0.5px_1.5px_rgba(0,0,0,0.8)] pb-[0.5px]"
                         title="Add Flag (Point or Range)"
                       >
@@ -21626,6 +21718,23 @@ function UnifiedPlayerCore({
               </div>
 
               <button
+                id="add-flag-menu-btn"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setContextMenu(null);
+                  openFlagWindow(rightClickSpotRef.current);
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-emerald-950/40 hover:text-emerald-200 rounded-lg transition-colors cursor-pointer text-left font-semibold text-[11px]"
+              >
+                <Flag className="w-3.5 h-3.5 text-emerald-400 fill-current shrink-0" />
+                <span className="text-emerald-300">
+                  {contextMenu.isOnPicture ? "Add Flag" : "Add Flag Here"}
+                </span>
+              </button>
+
+              <button
                 id="regen-thumb-menu-btn"
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
@@ -21815,6 +21924,8 @@ function UnifiedPlayerCore({
               </span>
             </button>
 
+            {!contextMenu.isOnPicture && (
+            <>
             <div className="border-t border-zinc-900 my-1" />
 
             <button
@@ -21911,6 +22022,8 @@ function UnifiedPlayerCore({
               <ZoomIn className="w-3.5 h-3.5 text-zinc-500" />
               <span>Pivot Zoom: Album View</span>
             </button>
+            </>
+            )}
             </div>
           </>,
           ((typeof document !== "undefined" && document.fullscreenElement) as HTMLElement) ||

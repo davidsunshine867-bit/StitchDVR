@@ -2532,6 +2532,18 @@ export default function DetailedListView({
             {/* Video or Image Display Area */}
             <div
               className="flex-1 bg-black flex items-center justify-center overflow-hidden relative min-h-0 cursor-pointer"
+              onContextMenu={(e) =>
+                openContextMenu(e, {
+                  type: "file",
+                  path: normalizeContextPathForDisplay(getVideoFullPath(activePreviewVideo)),
+                  name: activePreviewVideo.name,
+                  mediaType: isPhoto(activePreviewVideo.file as any) ? "photo" : "video",
+                  video: activePreviewVideo,
+                  albumId: activeAlbum?.id,
+                  flagOffsetSec: previewVideoRef.current?.currentTime,
+                  sourceView: "detailed-list-preview",
+                })
+              }
               onClick={() => {
                 if (!isPhoto(activePreviewVideo.file as any)) {
                   handleTogglePreviewPlay();

@@ -85,7 +85,7 @@ import {
   setPlayerAudioVolume,
   syncPlayerAudioFromExternal,
 } from "./utils/playerAudioSync";
-import { SavedFlag, getSavedFlags, verifyFlagInCurrentAlbum, buildStitchedPlaylistForFlags, resolveFlagParentAlbum } from "./flagsUtils";
+import { SavedFlag, getSavedFlags, verifyFlagInCurrentAlbum, findFlagVideo, buildStitchedPlaylistForFlags, resolveFlagParentAlbum } from "./flagsUtils";
 import { isVideoMatchingSearch, getSearchEngineConfig, SearchScope, WatchHistoryItem, resolveHistoryItemAlbum } from "./searchUtils";
 import {
   AlbumLastWatchedState,
@@ -9792,7 +9792,10 @@ export default function App() {
         .sort((a, b) => a.startTime - b.startTime);
 
       const pool = matchingVids.length > 0 ? matchingVids : [...sourceList].sort((a, b) => a.startTime - b.startTime);
+      const exact = findFlagVideo(flag, pool);
+      const flagMs = exact?.timestampMs ?? flag.startMs;
       const targetVid =
+        exact?.video ||
         pool.find(
           (v) => flag.startMs >= v.startTime && flag.startMs < v.startTime + Math.max((v.duration || 0) * 1000, 1000)
         ) ||
@@ -9804,12 +9807,12 @@ export default function App() {
         setIncludePhotos(true);
       }
 
-      const minTime = pool[0]?.startTime ?? flag.startMs;
+      const minTime = pool[0]?.startTime ?? flagMs;
       const lastV = pool[pool.length - 1];
-      const maxTime = lastV ? lastV.startTime + getMediaDurationMs(lastV, pictureDuration) : flag.startMs + 60000;
+      const maxTime = lastV ? lastV.startTime + getMediaDurationMs(lastV, pictureDuration) : flagMs + 60000;
       const baseRange = hasOpenTargetAlbum && timeRangeRef.current ? timeRangeRef.current : { start: minTime, end: maxTime };
       const nextRange =
-        flag.startMs < baseRange.start || flag.startMs > baseRange.end
+        flagMs < baseRange.start || flagMs > baseRange.end
           ? { start: Math.min(baseRange.start, minTime), end: Math.max(baseRange.end, maxTime) }
           : baseRange;
 
@@ -9824,15 +9827,15 @@ export default function App() {
         setStartPaused(false);
         setNonStitchedBrowserOpen(false);
         setJumpToTime({
-          timestamp: flag.startMs,
+          timestamp: flagMs,
           videoId: targetVid.id,
           videoName: targetVid.name,
-          offsetSec: Math.max(0, (flag.startMs - targetVid.startTime) / 1000),
+          offsetSec: Math.max(0, (flagMs - targetVid.startTime) / 1000),
           reqId: Date.now() + Math.random(),
           autoPlay: true,
           fromSearch: false,
         });
-        setGlobalFocusTime(flag.startMs);
+        setGlobalFocusTime(flagMs);
       }
 
       setViewMode("player");
@@ -9869,7 +9872,10 @@ export default function App() {
         .sort((a, b) => a.startTime - b.startTime);
 
       const pool = matchingVids.length > 0 ? matchingVids : [...allScanned].sort((a, b) => a.startTime - b.startTime);
+      const exact = findFlagVideo(flag, pool);
+      const flagMs = exact?.timestampMs ?? flag.startMs;
       const targetVid =
+        exact?.video ||
         (flag.mediaFiles && flag.mediaFiles.length > 0
           ? pool.find((v) =>
               flag.mediaFiles!.some(
@@ -9887,11 +9893,11 @@ export default function App() {
         pool[0];
 
       if (pool.length > 0) {
-        const minTime = Math.min(pool[0].startTime, flag.startMs);
+        const minTime = Math.min(pool[0].startTime, flagMs);
         const lastV = pool[pool.length - 1];
         const maxTime = Math.max(
           lastV.startTime + getMediaDurationMs(lastV, pictureDuration),
-          flag.startMs + 60000
+          flagMs + 60000
         );
         const nextRange = { start: minTime, end: maxTime };
         setFolderFilterContext(null);
@@ -9904,7 +9910,7 @@ export default function App() {
           0,
           Math.min(
             Math.max(0, (targetVid.duration || 0) - 0.05),
-            (flag.startMs - targetVid.startTime) / 1000
+            (flagMs - targetVid.startTime) / 1000
           )
         );
         setActivePlayingVideo(targetVid);
@@ -9913,7 +9919,7 @@ export default function App() {
         setStartPaused(false);
         setNonStitchedBrowserOpen(false);
         setJumpToTime({
-          timestamp: flag.startMs,
+          timestamp: flagMs,
           videoId: targetVid.id,
           videoName: targetVid.name,
           offsetSec,
@@ -9921,17 +9927,17 @@ export default function App() {
           autoPlay: true,
           fromSearch: false,
         });
-        setGlobalFocusTime(flag.startMs);
+        setGlobalFocusTime(flagMs);
       } else {
         setStartPaused(false);
         setNonStitchedBrowserOpen(false);
         setJumpToTime({
-          timestamp: flag.startMs,
+          timestamp: flagMs,
           reqId: Date.now() + Math.random(),
           autoPlay: true,
           fromSearch: false,
         });
-        setGlobalFocusTime(flag.startMs);
+        setGlobalFocusTime(flagMs);
       }
     }
   }, [
@@ -10649,6 +10655,7 @@ export default function App() {
         }
       },
       resolveVideosForTarget: resolveVideosForContextTarget,
+      loadVideosForTarget: loadFilesForTargetAsync,
     }),
     [
       albums,

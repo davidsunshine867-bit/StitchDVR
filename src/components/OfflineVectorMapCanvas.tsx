@@ -122,6 +122,8 @@ interface OfflineVectorMapCanvasProps {
   /** Where the selected item is, for one that has no cluster of its own. */
   selectedCoords?: GpsCoordinates | null;
   onSelectCluster: (clusterKey: string | null) => void;
+  /** Right-click on a pin or thumbnail. */
+  onContextMenuCluster?: (e: React.MouseEvent, members: OfflineMapPinCluster[]) => void;
   /** Adds a filmstrip button to every thumbnail, which plays all of its items. */
   onPlayGroup?: (members: OfflineMapPinCluster[]) => void;
   /** Whether a video is among the items, which puts a triangle on the thumbnail. */
@@ -560,6 +562,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   selectedClusterKey,
   selectedCoords = null,
   onSelectCluster,
+  onContextMenuCluster,
   onPlayGroup,
   hasClusterVideo,
   cameraTarget,
@@ -2898,6 +2901,12 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
           onHoverClusterRef.current?.(null);
         }}
         onDoubleClick={handleDoubleClick}
+        onContextMenu={(e) => {
+          if (!onContextMenuCluster || locationPicker?.active || interactionMode !== "pan") return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const hit = findHitCluster(e.clientX - rect.left, e.clientY - rect.top);
+          if (hit) onContextMenuCluster(e, hit.members);
+        }}
         className={`w-full h-full block ${
           locationPicker?.active || interactionMode === "box-zoom" || interactionMode === "polygon"
             ? "cursor-crosshair"
