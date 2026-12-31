@@ -681,17 +681,27 @@ export const isFootageScrubCancelledUntilPause = (): boolean => {
   return footageScrubCancelledUntilPause;
 };
 
-export const reportPlaybackDecodePressure = (holdMs: number = 5500) => {
+let playbackChoppyUntil = 0;
+
+/**
+ * Playback has trouble. `isChoppy` is false for early signs nobody can see, such as one dropped frame:
+ * they stop work on the graphics card, but not the thumbnails the processor makes.
+ */
+export const reportPlaybackDecodePressure = (holdMs: number = 5500, isChoppy: boolean = true) => {
   const target = performance.now() + holdMs;
   if (target > playbackUnderPressureUntil) playbackUnderPressureUntil = target;
   if (ThumbnailPrioritization.isPlaying) {
-    backOffPlaybackThumbs();
+    if (isChoppy) {
+      playbackChoppyUntil = Math.max(playbackChoppyUntil, target);
+      backOffPlaybackThumbs();
+    }
     footageScrubCancelledUntilPause = true;
   }
 };
 
 export const clearPlaybackDecodePressure = () => {
   playbackUnderPressureUntil = 0;
+  playbackChoppyUntil = 0;
 };
 
 export const isPlaybackPressureActive = (): boolean => {
@@ -752,26 +762,27 @@ const backOffPlaybackThumbs = (): void => {
   emitPerfSpan("ENGINE", `Playback got choppy, thumbnails wait ${Math.round(thumbBackoffMs / 1000)} s`);
 };
 
-/**
- * While a video plays, thumbnails on screen are made only on the processor, one at a time, and only
- * as long as playback stays smooth. Unlike filmstrips, no priority setting overrides that.
- */
-export const shouldHoldVisibleThumbsDuringPlayback = (): boolean =>
-  ThumbnailPrioritization.isPlaying &&
-  (areThumbsOutOfTurnWhilePlaying() ||
-    shouldSuppressSecondaryDecodersDuringPlayback() ||
-    isPlaybackSettling() ||
-    getActiveVideoFilmstripDwellRemainingMs() > 0);
-
-/** Playing: thumbnails won't be made for a while, so the remaining filmstrips need not wait for them. */
-export const areThumbsOutOfTurnWhilePlaying = (): boolean =>
+/** Playing: the settings or full screen rule thumbnails out, so the remaining filmstrips need not wait for them. */
+export const areThumbsRuledOutWhilePlaying = (): boolean =>
   ThumbnailPrioritization.isPlaying &&
   (!isThumbCpuEngineSelected() ||
     getEffectiveFilmstripPriority() === "off" ||
-    ThumbnailPrioritization.isFullscreenPriorityActive ||
+    ThumbnailPrioritization.isFullscreenPriorityActive);
+
+/**
+ * While a video plays, thumbnails on screen are made only on the processor, one at a time, and only
+ * as long as playback stays smooth. Unlike filmstrips, no priority setting overrides that; only the
+ * mouse on the Gapless bar does, see pumpForcedThumbQueue.
+ */
+export const shouldHoldVisibleThumbsDuringPlayback = (): boolean =>
+  ThumbnailPrioritization.isPlaying &&
+  (areThumbsRuledOutWhilePlaying() ||
     isPlaybackBufferingActive() ||
-    isPlaybackPressureActive() ||
-    performance.now() < thumbBackoffUntil);
+    performance.now() < playbackChoppyUntil ||
+    performance.now() < thumbBackoffUntil ||
+    ThumbnailPrioritization.prebufferInFlight ||
+    isPlaybackSettling() ||
+    getActiveVideoFilmstripDwellRemainingMs() > 0);
 
 /** Playing: the visible thumbnails may be made now, because the filmstrips due before them are done. */
 const canMakeVisibleThumbsWhilePlaying = (): boolean =>
@@ -780,6 +791,7 @@ const canMakeVisibleThumbsWhilePlaying = (): boolean =>
   !isUiPausingQueues() &&
   !isActiveVideoFilmstripHeldOff() &&
   activeFilmstripWorkers === 0 &&
+  !hasForcedThumbWork() &&
   !isFilmstripAheadOfThumbs();
 
 /** Rest after a thumbnail while playing: short on a fast drive, longer when reading was slow. */
@@ -888,6 +900,8 @@ export const ThumbnailPrioritization = {
   hoveredTime: 0,
   isScrubbing: false,
   isPlaying: false,
+  /** What decodes the playing video. */
+  videoDecoder: "gpu" as "gpu" | "cpu",
   isFullscreenPriorityActive: false,
   isPlaybackBuffering: false,
   controlsHiddenDuringPlayback: false,
@@ -1607,7 +1621,8 @@ const getStageThumbDimensions = (stage: number, srcWidth: number, srcHeight: num
   return { width, height, quality };
 };
 
-export type ThumbPriorityTier = 'immediate' | 'visible' | 'background';
+/** 'forced': the mouse asked for it on the Gapless bar. It is as important as the playing video. */
+export type ThumbPriorityTier = 'forced' | 'immediate' | 'visible' | 'background';
 
 interface QueuedThumbTask {
   file: File;
@@ -1635,13 +1650,19 @@ const HOVER_DECODE_GRACE_MS = 500;
 const photoThumbQueue: QueuedThumbTask[] = [];
 let activePhotoThumbDecoders = 0;
 
+const forcedThumbQueue: QueuedThumbTask[] = [];
+let forcedThumbsRunning = 0;
+const hasForcedThumbWork = (): boolean => forcedThumbsRunning > 0 || forcedThumbQueue.length > 0;
+
 export const isThumbDecoderBusy = (): boolean =>
   activeVideoThumbDecoders > 0 ||
   activePhotoThumbDecoders > 0 ||
   videoThumbQueue.length > 0 ||
-  photoThumbQueue.length > 0;
+  photoThumbQueue.length > 0 ||
+  hasForcedThumbWork();
 
 const getThumbPriorityWeight = (tier: ThumbPriorityTier): number => {
+  if (tier === 'forced') return -1;
   if (tier === 'immediate') return 0;
   if (tier === 'visible') return 1;
   return 2;
@@ -2030,12 +2051,75 @@ export const syncQueuedVisibleThumbTiers = (
   if (pPromoted) pumpPhotoThumbQueue();
 };
 
+/** The engine the playing video leaves free, unless the filmstrip settings name one. */
+const isForcedThumbOnGpu = (): boolean => {
+  if (!isThumbCpuEngineSelected()) return true;
+  return (
+    getFilmstripSettings().engine === "auto" &&
+    ThumbnailPrioritization.isPlaying &&
+    ThumbnailPrioritization.videoDecoder === "cpu"
+  );
+};
+
+const getForcedThumbWorkers = (): number => {
+  if (isForcedThumbOnGpu()) return GPU_THUMB_WORKERS;
+  const cores = navigator.hardwareConcurrency || 4;
+  return cores >= 12 ? 3 : cores >= 8 ? 2 : 1;
+};
+
+/** How many more forced thumbnails to hand in: few at a time, so that the mouse can change the order. */
+export const getForcedThumbRoom = (): number =>
+  Math.max(0, getForcedThumbWorkers() + 1 - forcedThumbsRunning - forcedThumbQueue.length);
+
+/**
+ * Thumbnails the mouse asked for on the Gapless bar. The user prefers them over perfectly smooth
+ * playback, so nothing but the user's own pause and scrubbing holds them back.
+ */
+const pumpForcedThumbQueue = () => {
+  if (forcedThumbQueue.length === 0) return;
+  if (isBackgroundProcessingPaused() || ThumbnailPrioritization.isScrubbing) {
+    setTimeout(pumpForcedThumbQueue, 250);
+    return;
+  }
+  while (forcedThumbsRunning < getForcedThumbWorkers() && forcedThumbQueue.length > 0) {
+    const task = forcedThumbQueue.shift()!;
+    const onGpu = isForcedThumbOnGpu();
+    const startedAt = performance.now();
+    forcedThumbsRunning++;
+    (isPhoto(task.file)
+      ? runPhotoThumbDecode(task.file, task.stage)
+      : runVideoThumbDecode(task.file, task.stage, task.seekTimeSeconds, false, onGpu)
+    )
+      .catch(() => '')
+      .then((res) => {
+        forcedThumbsRunning--;
+        videoThumbInFlight.delete(task.dedupeKey);
+        if (res) {
+          invalidateThumbnailCount();
+          trimBoundedMediaCaches();
+        }
+        emitPerfSpan("ENGINE", `thumb(mouse on Gapless bar, ${onGpu ? "GPU" : "CPU"}) ${task.file.name}`, Math.round(performance.now() - startedAt));
+        task.resolve(res);
+        if (forcedThumbQueue.length > 0) pumpForcedThumbQueue();
+        else {
+          pumpVideoThumbQueue();
+          pumpPhotoThumbQueue();
+        }
+      });
+  }
+};
+
 export const pumpVideoThumbQueue = () => {
   if (videoThumbQueue.length === 0) return;
 
   const suppressDuringPlayback = shouldHoldHoverThumbDuringPlayback();
   const isPlaybackTheOnlyPause = ThumbnailPrioritization.isPlaying && !suppressDuringPlayback && !isUiPausingQueues();
-  if (isBackgroundProcessingPaused() || (isQueuesPausedForUiOrPlayback() && !isPlaybackTheOnlyPause)) {
+  const canPlayVisible =
+    videoThumbQueue.some((q) => q.priorityTier === 'visible') && canMakeVisibleThumbsWhilePlaying();
+  if (
+    isBackgroundProcessingPaused() ||
+    (isQueuesPausedForUiOrPlayback() && !isPlaybackTheOnlyPause && !canPlayVisible)
+  ) {
     scheduleVideoThumbPump(350);
     return;
   }
@@ -2047,7 +2131,6 @@ export const pumpVideoThumbQueue = () => {
   const hasImmediate = videoThumbQueue.some((q) => q.priorityTier === 'immediate');
   const hasVisible = videoThumbQueue.some((q) => q.priorityTier === 'visible');
 
-  const canPlayVisible = hasVisible && canMakeVisibleThumbsWhilePlaying();
   if (isPlaying && !canPlayVisible && (suppressDuringPlayback || !hasImmediate)) {
     scheduleVideoThumbPump(suppressDuringPlayback ? 750 : activeFilmstripWorkers > 0 ? 450 : 380);
     return;
@@ -2089,7 +2172,7 @@ export const pumpVideoThumbQueue = () => {
     : visibleLimit;
   // Paused: the graphics card joins the processor as soon as it has no filmstrip to make
   const gpuLimit = bothEngines && !isFilmstripOnGpu() ? GPU_THUMB_WORKERS : 0;
-  const idleLimit = cpuLimit + gpuLimit;
+  const idleLimit = Math.max(1, cpuLimit + gpuLimit - forcedThumbsRunning);
   const maxWorkers = isPlaying
     ? 1
     : hasImmediate
@@ -2189,7 +2272,9 @@ export const pumpVideoThumbQueue = () => {
 
 const pumpPhotoThumbQueue = () => {
   if (photoThumbQueue.length === 0) return;
-  if (isBackgroundProcessingPaused() || isQueuesPausedForUiOrPlayback()) {
+  const canPlayVisible =
+    photoThumbQueue.some((q) => q.priorityTier === 'visible') && canMakeVisibleThumbsWhilePlaying();
+  if (isBackgroundProcessingPaused() || (isQueuesPausedForUiOrPlayback() && !canPlayVisible)) {
     schedulePhotoThumbPump(350);
     return;
   }
@@ -2207,8 +2292,7 @@ const pumpPhotoThumbQueue = () => {
     isPlaying && (rawPlaybackPrio === "ultra" || ThumbnailPrioritization.isFullscreenPriorityActive);
   const suppressDuringPlayback = shouldSuppressSecondaryDecodersDuringPlayback();
 
-  const canPlayVisible = hasVisible && canMakeVisibleThumbsWhilePlaying();
-  if (isPlaying && (suppressDuringPlayback || (!hasImmediate && !canPlayVisible))) {
+  if (isPlaying && !canPlayVisible && (suppressDuringPlayback || !hasImmediate)) {
     schedulePhotoThumbPump(suppressDuringPlayback ? 750 : 380);
     return;
   }
@@ -2309,6 +2393,31 @@ export const generateThumb = (
 
   const seekKey = seekTimeSeconds !== undefined ? seekTimeSeconds.toFixed(2) : "auto";
   const dedupeKey = `${file.name}_${file.size}_${file.lastModified}_s${stage}_${seekKey}`;
+
+  if (priorityTier === 'forced') {
+    const inFlight = videoThumbInFlight.get(dedupeKey);
+    const queuedAt = videoThumbQueue.findIndex((q) => q.dedupeKey === dedupeKey);
+    if (queuedAt >= 0) {
+      forcedThumbQueue.push({ ...videoThumbQueue.splice(queuedAt, 1)[0], priorityTier });
+      pumpForcedThumbQueue();
+    }
+    if (inFlight) return inFlight;
+    const made = new Promise<string>((resolve) => {
+      forcedThumbQueue.push({
+        file,
+        stage,
+        seekTimeSeconds,
+        priorityTier,
+        dedupeKey,
+        enqueuedAt: performance.now(),
+        resolve,
+        onActiveStart,
+      });
+    });
+    videoThumbInFlight.set(dedupeKey, made);
+    pumpForcedThumbQueue();
+    return made;
+  }
 
   if (isPhoto(file)) {
     return new Promise((resolve) => {
@@ -2935,6 +3044,10 @@ export const clearAllBackgroundMediaQueuesAndCaches = (options?: { clearCaches?:
 
   while (videoThumbQueue.length > 0) {
     const task = videoThumbQueue.pop();
+    try { task?.resolve(''); } catch {}
+  }
+  while (forcedThumbQueue.length > 0) {
+    const task = forcedThumbQueue.pop();
     try { task?.resolve(''); } catch {}
   }
   while (photoThumbQueue.length > 0) {

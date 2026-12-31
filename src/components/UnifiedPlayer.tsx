@@ -203,7 +203,8 @@ import {
   isPlaybackBufferingActive,
   isPlaybackPressureActive,
   shouldHoldVisibleThumbsDuringPlayback,
-  areThumbsOutOfTurnWhilePlaying,
+  areThumbsRuledOutWhilePlaying,
+  getForcedThumbRoom,
   hasVisibleThumbWork,
   setNearFilmstripsMissing,
   getFilmstripsBeforeThumbs,
@@ -596,6 +597,7 @@ const UNREADABLE_VIDEO_ADVICE =
  * time for handing video frames to the undocked window.
  */
 const UNDOCKED_STATE_INTERVAL_MS = 66;
+const GAPLESS_FILL_DELAY_MS = 3000;
 const PASSIVE_PANEL_INTERVAL_MS = 250;
 
 const EMPTY_SURFACE_BOUNDS: SurfaceBounds = {
@@ -6814,15 +6816,20 @@ function UnifiedPlayerCore({
     return null;
   }, [filmstrips, resolveVideoFile]);
 
+  const getBlockFilmstripRef = useRef(getBlockFilmstrip);
+  getBlockFilmstripRef.current = getBlockFilmstrip;
+
   const lastImmediateHoverReqRef = useRef<{ id: string; at: number }>({ id: "", at: 0 });
 
-  const ensureBlockThumbnail = useCallback((b: any, allowDuringPlayback: boolean = false) => {
+  const ensureBlockThumbnail = useCallback((b: any, allowDuringPlayback: boolean = false, tier: "visible" | "forced" = "visible") => {
     if (!b) return false;
     const currentThumb = getBlockThumbnail(b);
     if (currentThumb) return false;
 
     const targetId = b.id || b.originalId;
-    if (!targetId || generatingThumbIdsRef.current.has(targetId) || (b.id && generatingThumbIdsRef.current.has(b.id))) return false;
+    // One that is only waiting in the queue may still be forced
+    const isGenerating = generatingThumbIdsRef.current.has(targetId) || (b.id && generatingThumbIdsRef.current.has(b.id));
+    if (!targetId || (isGenerating && tier !== "forced")) return false;
 
     const resolved = resolveVideoFile(b);
     const targetFile = b.file || b.originalVideo?.file || (b.clusterVideos && b.clusterVideos.find((cv: any) => cv?.file)?.file) || resolved?.file;
@@ -6853,7 +6860,7 @@ function UnifiedPlayerCore({
     if (b.id) generatingThumbIdsRef.current.add(b.id);
 
     const seekSec = b.seekTimeSeconds;
-    generateThumb(targetFile, 1, seekSec, "visible")
+    generateThumb(targetFile, 1, seekSec, tier)
       .then((dataUrl) => {
         generatingThumbIdsRef.current.delete(targetId);
         if (b.id) generatingThumbIdsRef.current.delete(b.id);
@@ -7222,15 +7229,148 @@ function UnifiedPlayerCore({
     continuousMap.totalContig,
   ]);
 
+  /** Shows neither a thumbnail nor a filmstrip, and one can still be made. */
+  const isBlockBlank = (block: any): boolean => {
+    const id = block?.id || block?.originalId;
+    return (
+      Boolean(id) &&
+      thumbnailCache.get(id) !== "error" &&
+      !getBlockThumbnailRef.current(block) &&
+      !getBlockFilmstripRef.current(block)
+    );
+  };
+
+  const isGaplessBarShown =
+    isActive &&
+    coreTimelineConstruction &&
+    !isPlayerLocked &&
+    (scrubBarMode === "detailed" || scrubBarMode === "advanced" || compactScrubSource === "gapless") &&
+    continuousMap.totalContig > 0;
+  const isGaplessBarShownRef = useRef(isGaplessBarShown);
+  isGaplessBarShownRef.current = isGaplessBarShown;
+
+  // Thumbnails under the mouse on the Gapless bar are made at once, whatever the video does. Once the
+  // mouse has been on the bar for GAPLESS_FILL_DELAY_MS, the whole bar is filled, outward from the mouse.
+  const [gaplessFillPercent, setGaplessFillPercent] = useState<number | null>(null);
+  const gaplessMouseRef = useRef({
+    isInside: false,
+    since: 0,
+    leftAt: -Infinity,
+    /** Where the mouse was last, in time along the bar. */
+    contigMs: 0,
+    /** Blocks the mouse went over, newest first. */
+    recentIds: [] as string[],
+    isFilling: false,
+    timer: null as ReturnType<typeof setInterval> | null,
+  });
+  const forcedThumbTriesRef = useRef(new Map<string, number>());
+  const forcedThumbIdsRef = useRef(new Set<string>());
+
+  const stopGaplessMouseWork = useCallback(() => {
+    const mouse = gaplessMouseRef.current;
+    if (mouse.timer) clearInterval(mouse.timer);
+    mouse.timer = null;
+    mouse.isFilling = false;
+    mouse.isInside = false;
+    mouse.recentIds = [];
+    setGaplessFillPercent(null);
+  }, []);
+
+  const runGaplessMouseWork = () => {
+    const mouse = gaplessMouseRef.current;
+    const isPaused = isBackgroundProcessingPaused();
+    if (!isGaplessBarShownRef.current || (isPaused && !mouse.isFilling)) {
+      stopGaplessMouseWork();
+      return;
+    }
+    // Hidden bars, for example in full screen: carry on when they are back, so that the reason for
+    // choppy playback is always on screen
+    if (isPaused || shouldAutoHideControlsRef.current || scrubStateRef.current !== null) {
+      mouse.isInside = false;
+      return;
+    }
+
+    const blocks = renderableContinuousBlocksRef.current || [];
+    const idOf = (block: any): string => block?.id || block?.originalId || "";
+    const isMissing = (block: any) =>
+      isBlockBlank(block) &&
+      ((forcedThumbTriesRef.current.get(idOf(block)) || 0) < 2 || generatingThumbIdsRef.current.has(idOf(block)));
+    const missing = blocks.filter(isMissing);
+
+    if (!mouse.isFilling && mouse.isInside && performance.now() - mouse.since >= GAPLESS_FILL_DELAY_MS && missing.length > 0) {
+      mouse.isFilling = true;
+    }
+    if (mouse.isFilling) {
+      setGaplessFillPercent(Math.floor(((blocks.length - missing.length) / Math.max(1, blocks.length)) * 100));
+      if (missing.length === 0) {
+        mouse.isFilling = false;
+        setTimeout(() => {
+          if (!gaplessMouseRef.current.isFilling) setGaplessFillPercent(null);
+        }, 900);
+      }
+    }
+
+    const underMouse = mouse.recentIds.map((id) => missing.find((b: any) => idOf(b) === id)).filter(Boolean);
+    mouse.recentIds = underMouse.map(idOf);
+    if (!mouse.isInside && !mouse.isFilling && underMouse.length === 0) {
+      if (mouse.timer) clearInterval(mouse.timer);
+      mouse.timer = null;
+      return;
+    }
+
+    const distance = (b: any) =>
+      Math.max(0, b.contigStart - mouse.contigMs, mouse.contigMs - b.contigEnd);
+    const wanted = mouse.isFilling
+      ? [...underMouse, ...[...missing].sort((a: any, b: any) => distance(a) - distance(b))]
+      : underMouse;
+    for (const block of wanted) {
+      if (getForcedThumbRoom() <= 0) break;
+      const id = idOf(block);
+      if (forcedThumbIdsRef.current.has(id) || (forcedThumbTriesRef.current.get(id) || 0) >= 2) continue;
+      forcedThumbTriesRef.current.set(id, (forcedThumbTriesRef.current.get(id) || 0) + 1);
+      if (ensureBlockThumbnailRef.current(block, true, "forced")) forcedThumbIdsRef.current.add(id);
+    }
+    for (const id of forcedThumbIdsRef.current) {
+      if (!generatingThumbIdsRef.current.has(id)) forcedThumbIdsRef.current.delete(id);
+    }
+  };
+  const runGaplessMouseWorkRef = useRef(runGaplessMouseWork);
+  runGaplessMouseWorkRef.current = runGaplessMouseWork;
+
+  const noteGaplessMouse = (contigMs: number) => {
+    const mouse = gaplessMouseRef.current;
+    const now = performance.now();
+    // Going from one row to the next leaves the bar for a moment
+    if (!mouse.isInside && now - mouse.leftAt > 500) mouse.since = now;
+    mouse.isInside = true;
+    mouse.contigMs = contigMs;
+    const block = (renderableContinuousBlocksRef.current || []).find(
+      (b: any) => contigMs >= b.contigStart && contigMs < b.contigEnd,
+    );
+    const id = block?.id || block?.originalId;
+    if (id && mouse.recentIds[0] !== id && isBlockBlank(block)) {
+      mouse.recentIds = [id, ...mouse.recentIds.filter((other) => other !== id)].slice(0, 6);
+    }
+    if (!mouse.timer) mouse.timer = setInterval(() => runGaplessMouseWorkRef.current(), 100);
+  };
+
+  const leaveGaplessBar = () => {
+    const mouse = gaplessMouseRef.current;
+    if (!mouse.isInside) return;
+    mouse.isInside = false;
+    mouse.leftAt = performance.now();
+  };
+
+  // Another album or period is another bar
+  useEffect(() => stopGaplessMouseWork, [activeAlbum?.id, timeRangeStart, timeRangeEnd, stopGaplessMouseWork]);
+
+  useEffect(() => {
+    ThumbnailPrioritization.videoDecoder = decoderState.activeEngine;
+  }, [decoderState.activeEngine]);
+
   // While playing, the thumbnails of the Gapless bar are made in between the filmstrips, nearest to
   // the playing video first. The queue itself decides when one may run.
   useEffect(() => {
-    const isGaplessBarShown =
-      isActive &&
-      coreTimelineConstruction &&
-      !isPlayerLocked &&
-      (scrubBarMode === "detailed" || scrubBarMode === "advanced" || compactScrubSource === "gapless") &&
-      continuousMap.totalContig > 0;
     if (!isPlaying || !isGaplessBarShown) return;
 
     const timer = setInterval(() => {
@@ -7244,8 +7384,7 @@ function UnifiedPlayerCore({
       const chosen: any[] = [];
       for (const { block } of byDistance) {
         const id = block?.id || block?.originalId;
-        if (!id || thumbnailCache.get(id) === "error" || getBlockThumbnailRef.current(block)) continue;
-        if ((playbackThumbTriesRef.current.get(id) || 0) >= 2) continue;
+        if (!id || !isBlockBlank(block) || (playbackThumbTriesRef.current.get(id) || 0) >= 2) continue;
         chosen.push(block);
         if (chosen.length >= 4) break;
       }
@@ -7258,7 +7397,7 @@ function UnifiedPlayerCore({
       }
     }, 150);
     return () => clearInterval(timer);
-  }, [isPlaying, isActive, coreTimelineConstruction, isPlayerLocked, scrubBarMode, compactScrubSource, continuousMap.totalContig]);
+  }, [isPlaying, isGaplessBarShown]);
 
   const navigationTargets = useMemo(() => {
     const list = allVideos || videos;
@@ -7825,6 +7964,15 @@ function UnifiedPlayerCore({
     barType: "active" | "continuous" | "global",
     rowIndex: number = 0
   ) => {
+    if (barType === "continuous" && !scrubState && continuousMap.totalContig > 0) {
+      const bar = e.currentTarget.getBoundingClientRect();
+      const across = Math.max(0, Math.min(1, (e.clientX - bar.left) / bar.width));
+      const zoom = continuousZoomStateRef.current;
+      noteGaplessMouse(
+        (zoom?.startContig ?? 0) + ((rowIndex + across) / footageScrubRows) * (zoom?.spanContig ?? continuousMap.totalContig),
+      );
+    }
+
     if (!hoverPreviewEn) {
       scheduleHoverState(null);
       return;
@@ -7864,7 +8012,6 @@ function UnifiedPlayerCore({
           video: block as VideoFile,
         });
         updateHoverFocusThrottled(block.startTime + offset);
-        requestImmediateHoverThumbnail(block, Math.max(0.1, offset / 1000));
       } else {
         scheduleHoverState(null);
       }
@@ -10603,18 +10750,22 @@ function UnifiedPlayerCore({
     let thumbsLeft = Infinity;
     let thumbsStalledAt = 0;
     const isThumbsTurn = () => {
-      if (areThumbsOutOfTurnWhilePlaying()) return false;
-      const missing = (renderableContinuousBlocksRef.current || []).filter((b: any) => {
-        const id = b?.id || b?.originalId;
-        return id && thumbnailCache.get(id) !== "error" && !getBlockThumbnailRef.current(b);
-      }).length;
+      if (gaplessMouseRef.current.isFilling) return true;
+      if (areThumbsRuledOutWhilePlaying()) return false;
+      const missing = (renderableContinuousBlocksRef.current || []).filter(
+        (b: any) => isBlockBlank(b) && !(isPlaying && (playbackThumbTriesRef.current.get(b.id || b.originalId) || 0) >= 2),
+      ).length;
       if (missing === 0 && !hasVisibleThumbWork()) return false;
       const now = performance.now();
-      if (missing < thumbsLeft) {
+      // Only time in which thumbnails could be made counts as standing still
+      if (missing < thumbsLeft || shouldHoldVisibleThumbsDuringPlayback()) {
         thumbsLeft = missing;
         thumbsStalledAt = now;
       }
-      return now - thumbsStalledAt < 6000;
+      if (now - thumbsStalledAt < (isPlaying ? 15000 : 6000)) return true;
+      // Playing: one filmstrip, then the thumbnails get another chance
+      if (isPlaying) thumbsLeft = Infinity;
+      return false;
     };
 
     const buildNext = () => {
@@ -13962,7 +14113,11 @@ function UnifiedPlayerCore({
               fpsLagging
             ) {
               const wasUnderPressure = isPlaybackPressureActive();
-              reportPlaybackDecodePressure(isHevcOr4kNow ? 6500 : 4000);
+              const isVisiblyChoppy =
+                (droppedPerSec ?? 0) >= 4 ||
+                activeRawEl.readyState < 3 ||
+                (fpsLagging && decodedFps! < expectedFpsNow! * 0.7);
+              reportPlaybackDecodePressure(isHevcOr4kNow ? 6500 : 4000, isVisiblyChoppy);
               cancelFootageScrubUntilPause();
               if (!wasUnderPressure) {
                 reportAdvancedDiagnostic(
@@ -15494,8 +15649,36 @@ function UnifiedPlayerCore({
 
   const handleMouseLeave = () => {
     hoveredZoomIndexRef.current = null;
+    leaveGaplessBar();
     scheduleHoverState(null);
   };
+
+  const renderGaplessFillProgress = () =>
+    gaplessFillPercent !== null && (
+      <div
+        role="progressbar"
+        aria-label="Thumbnail Generation In Progress"
+        aria-valuenow={gaplessFillPercent}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        className="absolute inset-0 z-20 pointer-events-none select-none flex items-center justify-center"
+      >
+        <span className="px-2 py-0.5 rounded-full bg-black/85 border border-blue-400/60 text-[10px] leading-tight font-semibold text-white whitespace-nowrap tabular-nums shadow">
+          Thumbnail Generation In Progress: {gaplessFillPercent}%
+        </span>
+        <span className="absolute inset-x-0 bottom-0 h-1 bg-black/70 rounded-b overflow-hidden">
+          <span
+            className="block h-full transition-[width] duration-300"
+            style={{
+              width: `${gaplessFillPercent}%`,
+              background: "linear-gradient(90deg, #2563eb, #93c5fd, #2563eb)",
+              backgroundSize: "200% 100%",
+              animation: "ds867ShimmerBar 1.4s linear infinite",
+            }}
+          />
+        </span>
+      </div>
+    );
 
   const formatNomenclatureSpan = (ms: number): string => {
     if (ms <= 0) return "0 Hours";
@@ -16376,6 +16559,7 @@ function UnifiedPlayerCore({
             const rowPct = Math.max(0, Math.min(100, (currentContigOffset / continuousMap.totalContig) * 100));
             return renderPlayhead(rowPct, "#FACC15", isOverlay);
           })()}
+          {renderGaplessFillProgress()}
         </div>
       </div>
     );
@@ -21047,6 +21231,7 @@ function UnifiedPlayerCore({
                         }
                         return null;
                       })()}
+                      {rowIndex === 0 && renderGaplessFillProgress()}
                     </div>
                     {/* Ticks container below the row */}
                     <div data-font-group="scrub_footage_ticks" className="relative w-full h-6 mt-1.5 select-none pointer-events-none overflow-visible font-group-hover-highlight">
