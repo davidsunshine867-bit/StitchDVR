@@ -1645,6 +1645,13 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     }, hideDelayMs);
   }, []);
 
+  /** For the sliders on the map: they stay while they are in use. */
+  const keepFsHudVisible = useCallback(() => {
+    if (!isFullscreen) return;
+    setFsHudVisible(true);
+    scheduleFsHudHide();
+  }, [isFullscreen, scheduleFsHudHide]);
+
   const bumpFsHud = useCallback(
     (e?: React.MouseEvent<HTMLDivElement>) => {
       // Auto-pause on mouse move and buffered HUD hiding apply strictly in full screen mode
@@ -2752,6 +2759,11 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     setExpandingIndicator(null);
     setAnimateCycleStep(0);
     setFanoutState(null);
+  }, []);
+
+  // Box Zoom stays on from box to box, until a thumbnail or expanded thumbnail is clicked
+  const leaveBoxZoom = useCallback(() => {
+    setInteractionMode((m) => (m === "box-zoom" ? "pan" : m));
   }, []);
 
   const handleDismissFanout = useCallback(() => {
@@ -4379,7 +4391,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 ? "bg-sky-600/35 border-sky-400/75 text-sky-100"
                 : "bg-zinc-800 hover:bg-zinc-700 border-transparent text-zinc-200"
             }`}
-            title="Drag a box on the map to zoom to that area (or hold Shift + Drag)"
+            title="Drag a box on the map to fill the screen with it. Stays on until you click a thumbnail or this button (or hold Shift + Drag for one box)"
           >
             <BoxSelect className="w-3.5 h-3.5 text-sky-400" />
             <span className="hidden sm:inline">Box Zoom</span>
@@ -5329,6 +5341,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             onPlayGroup={handlePlayThumbnail}
             hasClusterVideo={hasClusterVideo}
                 cameraTarget={cameraTarget}
+                zoomSliderVisible={!isFullscreen || fsHudVisible}
+                onZoomSliderUse={keepFsHudVisible}
                 initialOrbit={savedMapSession.globeOrbit}
                 onOrbitSave={(orbit) => {
                   savedMapSession.globeOrbit = orbit;
@@ -5556,6 +5570,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   }
                 : null
             }
+            zoomSliderVisible={!isFullscreen || fsHudVisible}
+            onZoomSliderUse={keepFsHudVisible}
             cameraLink={cameraLink}
             onPickLocation={(coords) => {
               setLocationPickerSession((prev) => (prev ? { ...prev, coords } : prev));
@@ -5838,11 +5854,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           {pinDisplayMode === "thumbnails" && (
             <MapThumbSizeSlider
               visible={!isFullscreen || fsHudVisible}
-              onInteract={() => {
-                if (!isFullscreen) return;
-                setFsHudVisible(true);
-                scheduleFsHudHide();
-              }}
+              onInteract={keepFsHudVisible}
             />
           )}
 
@@ -5856,6 +5868,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 visibleThumbsGetterRef={visibleThumbsGetterRef}
                 buildItemsForMembers={buildFanoutItemsForMembers}
                 onPlayItem={(item, groupItems, title) => {
+                  leaveBoxZoom();
                   const folderPts: PlottedMediaPoint[] = groupItems.map((fi) => ({
                     ...fi,
                     folderPath: getItemFolderPath(fi.video),
@@ -5873,6 +5886,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   });
                 }}
                 onExpandGroup={(entry) => {
+                  leaveBoxZoom();
                   const snap = visibleThumbsGetterRef.current?.();
                   const hasReal = entry.items.some((c) => !c.isCalculated);
                   setFanoutState({
@@ -5925,7 +5939,9 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               onOpenPlayer={(player) =>
                 player === "main" ? onOpenMainPlayerWindow?.() : onUndockMapPlayer?.()
               }
+              onCardClick={leaveBoxZoom}
               onPlay={(item) => {
+                leaveBoxZoom();
                 const folderPts: PlottedMediaPoint[] = fanoutState.items.map((fi) => ({
                   ...fi,
                   folderPath: getItemFolderPath(fi.video),
@@ -5942,7 +5958,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   title: fanoutState.primaryLabel || `${folderPts.length} items`,
                 });
               }}
-              onPlayAll={() => playMapGroup(fanoutState.clusterKey.split("|"))}
+              onPlayAll={() => {
+                leaveBoxZoom();
+                playMapGroup(fanoutState.clusterKey.split("|"));
+              }}
               onOpenInAlbum={(alb, item) => {
                 handleOpenInAlbumAction(alb, item.video, 0);
               }}

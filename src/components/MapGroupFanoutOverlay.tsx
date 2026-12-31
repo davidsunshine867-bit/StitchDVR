@@ -825,6 +825,8 @@ interface MapGroupFanoutOverlayProps {
   fanout: MapFanoutState | null;
   onDismiss: () => void;
   onPlay: (item: FanoutMediaItem) => void;
+  /** A click on one of the expanded thumbnails, whatever it then does. */
+  onCardClick?: () => void;
   /** Plays every item of the group, also the ones without a card. */
   onPlayAll: () => void;
   onOpenInAlbum: (album: Album, item: FanoutMediaItem) => void;
@@ -844,6 +846,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
   fanout,
   onDismiss,
   onPlay,
+  onCardClick,
   onPlayAll,
   onOpenInAlbum,
   onOpenInfo,
@@ -1427,6 +1430,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
             }}
             onClick={(e) => {
               e.stopPropagation();
+              onCardClick?.();
               isPointerOverCardOrPreviewRef.current = true;
               clearHideTimer();
               clearPreviewDelayTimer(true);

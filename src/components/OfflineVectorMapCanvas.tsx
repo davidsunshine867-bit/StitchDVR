@@ -1,7 +1,9 @@
 import { useSurfaceWindow } from "../multiscreen/surfaceContext";
 import type { MapCameraLink } from "../multiscreen/mapCameraLink";
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from "react";
-import { Plus, Minus, Globe, Layers } from "lucide-react";
+import { Plus, Minus, Layers } from "lucide-react";
+import MapZoomSlider from "./MapZoomSlider";
+import { fitBoxToView, type BoxedMapItem } from "../map/boxZoom";
 import {
   OfflineCity,
   OfflineMapBundle,
@@ -168,6 +170,10 @@ interface OfflineVectorMapCanvasProps {
   /** Shares the camera with another view of the same map, under this view's id. */
   cameraLink?: MapCameraLink | null;
   cameraLinkId?: string;
+  /** Hides the zoom slider and the whole world button, for an idle full screen map. */
+  zoomSliderVisible?: boolean;
+  /** The zoom slider is in use, so it must not be hidden now. */
+  onZoomSliderUse?: () => void;
 }
 
 interface ThemePalette {
@@ -440,6 +446,9 @@ const MAX_LAT = 85.05112878;
 const MIN_ZOOM = 1.15;
 const MAX_ZOOM = 19;
 const TILE_SIZE = 256;
+const zoomToFraction = (zoom: number) => (zoom - MIN_ZOOM) / (MAX_ZOOM - MIN_ZOOM);
+/** A press that moves no further than this is a click, not a box. */
+const BOX_CLICK_SLOP_PX = 4;
 
 function clampLat(lat: number): number {
   return Math.max(-MAX_LAT, Math.min(MAX_LAT, lat));
@@ -602,6 +611,8 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   onPickLocation,
   cameraLink = null,
   cameraLinkId = "map",
+  zoomSliderVisible = true,
+  onZoomSliderUse,
 }) => {
   const surfaceWin = useSurfaceWindow();
   const onHoverClusterRef = useRef(onHoverClusterChange);
@@ -752,6 +763,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   }>({ active: false, pointerId: -1, startX: 0, startY: 0, startMx: 0, startMy: 0, moved: false });
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchDistRef = useRef<number | null>(null);
+  const reportZoomRef = useRef<((fraction: number) => void) | null>(null);
 
   const lastCameraSeqRef = useRef<number>(-1);
   const lastFitSeqRef = useRef<number>(-1);
@@ -856,6 +868,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
 
     const cam = camRef.current;
     keepCameraInWorld(cam);
+    reportZoomRef.current?.(zoomToFraction(cam.zoom));
     const worldPx = TILE_SIZE * Math.pow(2, cam.zoom);
     const invWorldPx = 1 / worldPx;
 
@@ -2148,6 +2161,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       durationMs: number = 380,
       focusXFrac: number = 0.5,
       focusYFrac: number = 0.5,
+      straightIn: boolean = false,
     ) => {
       if (animRef.current) {
         cancelAnimationFrame(animRef.current.rafId);
@@ -2180,9 +2194,15 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         // After a busy moment, a frame can carry a time from before the start
         const t = Math.max(0, Math.min(1, (now - startTime) / durationMs));
         const ease = 1 - Math.pow(1 - t, 3);
-        camRef.current.mx = (((fromMx + (toMx - fromMx) * ease) % 1) + 1) % 1;
-        camRef.current.my = fromMy + (toMy - fromMy) * ease;
-        camRef.current.zoom = fromZoom + (toZoom - fromZoom) * ease;
+        const zoomGain = toZoom - fromZoom;
+        // Straight in: the target grows in place instead of swinging out of view on the way
+        const travel =
+          straightIn && zoomGain > 0.01
+            ? (1 - Math.pow(2, -zoomGain * ease)) / (1 - Math.pow(2, -zoomGain))
+            : ease;
+        camRef.current.mx = (((fromMx + (toMx - fromMx) * travel) % 1) + 1) % 1;
+        camRef.current.my = fromMy + (toMy - fromMy) * travel;
+        camRef.current.zoom = fromZoom + zoomGain * ease;
         drawRef.current();
         if (t < 1) {
           animRef.current = {
@@ -2383,6 +2403,55 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     [animateCameraTo, size.width, size.height],
   );
 
+  /** Zooms until the drawn box fills the view, keeping every thumbnail or pin in it on screen. */
+  const zoomToBox = useCallback(
+    (box: { x: number; y: number; w: number; h: number }) => {
+      const boxed: BoxedMapItem[] = [];
+      for (const sc of screenClustersRef.current) {
+        const tr = sc.thumbRect;
+        const midX = tr ? tr.x + tr.w / 2 : sc.x;
+        const midY = tr ? tr.y + tr.h / 2 : sc.y;
+        if (midX < box.x || midX > box.x + box.w || midY < box.y || midY > box.y + box.h) continue;
+        boxed.push({
+          x: sc.x,
+          y: sc.y,
+          left: tr ? sc.x - tr.x : 14,
+          right: tr ? tr.x + tr.w - sc.x : 14,
+          up: tr ? sc.y - tr.y : 14,
+          down: tr ? 6 : 14,
+        });
+      }
+      const cam = camRef.current;
+      const fit = fitBoxToView(box, size, boxed, Math.pow(2, MAX_ZOOM - cam.zoom));
+      const worldPx = TILE_SIZE * Math.pow(2, cam.zoom);
+      animateCameraTo(
+        mercXToLng(cam.mx + (fit.x - size.width / 2) / worldPx),
+        mercYToLat(cam.my + (fit.y - size.height / 2) / worldPx),
+        cam.zoom + Math.log2(fit.factor),
+        380,
+        0.5,
+        0.5,
+        true,
+      );
+    },
+    [animateCameraTo, size],
+  );
+
+  const handleZoomSlider = useCallback(
+    (fraction: number) => {
+      if (animRef.current) {
+        cancelAnimationFrame(animRef.current.rafId);
+        animRef.current = null;
+      }
+      camRef.current.zoom = MIN_ZOOM + fraction * (MAX_ZOOM - MIN_ZOOM);
+      setHudZoom(camRef.current.zoom);
+      onMapMoveOrZoomOutRef.current?.("zoom-out");
+      emitCameraSnapshotNow();
+      scheduleDraw();
+    },
+    [emitCameraSnapshotNow, scheduleDraw],
+  );
+
   const findHitVertex = useCallback(
     (px: number, py: number): number => {
       const poly = polygonRef.current;
@@ -2432,6 +2501,8 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
       if (e.key === "Escape") {
         if (interactionModeRef.current === "box-zoom") {
+          boxZoomRef.current.active = false;
+          scheduleDrawRef.current();
           onInteractionModeChange?.("pan");
         } else if (interactionModeRef.current === "polygon" && !isPolygonClosedRef.current) {
           if (polygonRef.current.length >= 3) {
@@ -2539,6 +2610,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         (interactionModeRef.current === "pan" && e.shiftKey)
       ) {
         e.currentTarget.setPointerCapture(e.pointerId);
+        panDismissSentRef.current = false;
         boxZoomRef.current = {
           active: true,
           pointerId: e.pointerId,
@@ -2635,8 +2707,18 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       }
 
       if (boxZoomRef.current.active && boxZoomRef.current.pointerId === e.pointerId) {
-        boxZoomRef.current.curX = px;
-        boxZoomRef.current.curY = py;
+        const bz = boxZoomRef.current;
+        bz.curX = px;
+        bz.curY = py;
+        if (Math.max(Math.abs(px - bz.startX), Math.abs(py - bz.startY)) > BOX_CLICK_SLOP_PX) {
+          // Drawing a box: nothing may expand under the pointer meanwhile
+          setHoveredCluster(null);
+          onHoverClusterRef.current?.(null);
+          if (!panDismissSentRef.current) {
+            panDismissSentRef.current = true;
+            onMapMoveOrZoomOutRef.current?.("pan");
+          }
+        }
         scheduleDraw();
         return;
       }
@@ -2744,6 +2826,38 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     [size.width, size.height, scheduleDraw, findHitCluster, findHitVertex, onPolygonChange, screenToCoords, pinDisplayMode],
   );
 
+  /** A click on the map. Tells whether it was on a thumbnail or pin. */
+  const clickMapAt = useCallback(
+    (px: number, py: number): boolean => {
+      if (locationPickerRef.current?.active && onPickLocationRef.current) {
+        const picked = screenToCoords(px, py);
+        onPickLocationRef.current(picked);
+        scheduleDraw();
+        return false;
+      }
+
+      const playCard = findHitPlayButton(px, py);
+      if (playCard) {
+        onPlayGroupRef.current?.(playCard.members);
+        return true;
+      }
+
+      const hit = findHitCluster(px, py);
+      if (!hit) {
+        onSelectCluster(null);
+        return false;
+      }
+      if (hit.members.length > 1) {
+        // Multi-location cluster: smoothly zoom in so individual locations separate
+        animateCameraTo(hit.coords.lng, hit.coords.lat, Math.min(MAX_ZOOM, camRef.current.zoom + 2.6), 360);
+      } else {
+        onSelectCluster(hit.members[0].key);
+      }
+      return true;
+    },
+    [findHitCluster, findHitPlayButton, onSelectCluster, animateCameraTo, screenToCoords, scheduleDraw],
+  );
+
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
       if (pickerDragRef.current.active && pickerDragRef.current.pointerId === e.pointerId) {
@@ -2768,13 +2882,18 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         boxZoomRef.current = { active: false, pointerId: -1, startX: 0, startY: 0, curX: 0, curY: 0 };
         const rw = Math.abs(bz.curX - bz.startX);
         const rh = Math.abs(bz.curY - bz.startY);
-        if (rw >= 12 && rh >= 12) {
-          const c1 = screenToCoords(bz.startX, bz.startY);
-          const c2 = screenToCoords(bz.curX, bz.curY);
-          fitPointsNow([c1, c2]);
-          if (interactionModeRef.current === "box-zoom") {
-            onInteractionModeChange?.("pan");
-          }
+        if (e.type === "pointercancel") {
+          // The press was taken away, so it was neither a box nor a click
+        } else if (rw >= 12 && rh >= 12) {
+          // The tool stays on, so that the next box zooms in further
+          zoomToBox({
+            x: Math.min(bz.startX, bz.curX),
+            y: Math.min(bz.startY, bz.curY),
+            w: rw,
+            h: rh,
+          });
+        } else if (interactionModeRef.current === "box-zoom" && Math.max(rw, rh) <= BOX_CLICK_SLOP_PX) {
+          if (clickMapAt(bz.startX, bz.startY)) onInteractionModeChange?.("pan");
         }
         scheduleDraw();
         return;
@@ -2811,39 +2930,13 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       const px = e.clientX - rect.left;
       const py = e.clientY - rect.top;
 
-      if (locationPickerRef.current?.active && onPickLocationRef.current) {
-        const picked = screenToCoords(px, py);
-        onPickLocationRef.current(picked);
-        scheduleDraw();
-        return;
-      }
-
-      const playCard = findHitPlayButton(px, py);
-      if (playCard) {
-        onPlayGroupRef.current?.(playCard.members);
-        return;
-      }
-
-      const hit = findHitCluster(px, py);
-      if (!hit) {
-        onSelectCluster(null);
-        return;
-      }
-      if (hit.members.length > 1) {
-        // Multi-location cluster: smoothly zoom in so individual locations separate
-        animateCameraTo(hit.coords.lng, hit.coords.lat, Math.min(MAX_ZOOM, camRef.current.zoom + 2.6), 360);
-      } else {
-        onSelectCluster(hit.members[0].key);
-      }
+      clickMapAt(px, py);
     },
     [
-      findHitCluster,
-      findHitPlayButton,
-      onSelectCluster,
-      animateCameraTo,
+      clickMapAt,
+      zoomToBox,
       emitCameraSnapshotNow,
       screenToCoords,
-      fitPointsNow,
       onInteractionModeChange,
       onPolygonChange,
       scheduleDraw,
@@ -2936,7 +3029,9 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         interactionMode === "polygon" ||
         polygon.length > 0) && (
         <div
-          className="absolute top-3 left-1/2 -translate-x-1/2 z-20 px-3 py-1.5 rounded-lg text-[11px] font-mono shadow-xl backdrop-blur-md flex flex-wrap items-center justify-center gap-2 max-w-[92%]"
+          className={`absolute top-3 left-1/2 -translate-x-1/2 z-20 px-3 py-1.5 rounded-lg text-[11px] font-mono shadow-xl backdrop-blur-md flex flex-wrap items-center justify-center gap-2 max-w-[92%] ${
+            interactionMode === "box-zoom" ? "pointer-events-none" : ""
+          }`}
           style={{
             backgroundColor: palette.uiBg,
             border: `1px solid ${palette.uiBorder}`,
@@ -2944,7 +3039,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
           }}
         >
           {interactionMode === "box-zoom" ? (
-            <span>Drag a box on the map to zoom in · Esc to cancel</span>
+            <span>Drag boxes to keep zooming in · Click a thumbnail or Esc to stop</span>
           ) : interactionMode === "polygon" && !isPolygonClosed ? (
             <>
               <span>
@@ -3072,20 +3167,23 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         >
           <Minus className="w-4 h-4" />
         </button>
-        <button
-          type="button"
-          onClick={() => animateCameraTo(0, 20, 2.0, 420)}
-          className="w-8 h-8 rounded-lg flex items-center justify-center shadow-lg cursor-pointer transition-opacity hover:opacity-100 opacity-90"
-          style={{
-            backgroundColor: palette.uiBg,
-            border: `1px solid ${palette.uiBorder}`,
-            color: palette.uiText,
-          }}
-          title="Reset to whole world"
-        >
-          <Globe className="w-3.5 h-3.5" />
-        </button>
       </div>
+
+      <MapZoomSlider
+        visible={zoomSliderVisible}
+        initialFraction={zoomToFraction(camRef.current.zoom)}
+        reportRef={reportZoomRef}
+        onChange={(fraction) => {
+          onZoomSliderUse?.();
+          handleZoomSlider(fraction);
+        }}
+        onWholeWorld={() => {
+          onMapMoveOrZoomOutRef.current?.("zoom-out");
+          animateCameraTo(0, 20, 2.0, 420);
+        }}
+        wheelStep={1 / (MAX_ZOOM - MIN_ZOOM)}
+        colors={{ bg: palette.uiBg, border: palette.uiBorder, text: palette.uiText }}
+      />
 
       {/* Bottom Bar: Live Coordinates + Scale Bar + Layer Zoom readout */}
       <div

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import * as THREE from "three";
-import { Plus, Minus, Globe } from "lucide-react";
+import { Plus, Minus } from "lucide-react";
+import MapZoomSlider from "./MapZoomSlider";
 import {
   OfflineMapBundle,
   SvecLayer,
@@ -32,6 +33,8 @@ import {
 const GLOBE_RADIUS = 1.0;
 const MIN_CAM_DIST = 1.38;
 const MAX_CAM_DIST = 4.5;
+const DIST_RANGE_LOG = Math.log(MAX_CAM_DIST / MIN_CAM_DIST);
+const distToFraction = (dist: number) => Math.log(MAX_CAM_DIST / dist) / DIST_RANGE_LOG;
 // Above this thumbnail size, cards are painted at double resolution so they stay sharp
 const HI_RES_THUMB_SCALE = 1.5;
 const SPRITE_W = 192;
@@ -83,6 +86,10 @@ interface WorldGlobe3DCanvasProps {
   onMapMoveOrZoomOut?: (reason: "pan" | "zoom-out") => void;
   renderSelectedPopup?: (pos: { x: number; y: number; width: number; height: number }) => React.ReactNode;
   visibleThumbsGetterRef?: React.MutableRefObject<(() => VisibleMapThumbSnapshot | null) | null>;
+  /** Hides the zoom slider and the whole world button, for an idle full screen globe. */
+  zoomSliderVisible?: boolean;
+  /** The zoom slider is in use, so it must not be hidden now. */
+  onZoomSliderUse?: () => void;
 }
 
 function latLngToVec3(lat: number, lng: number, radius: number = GLOBE_RADIUS): THREE.Vector3 {
@@ -700,6 +707,8 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
   onPlayGroup,
   hasClusterVideo,
   cameraTarget,
+  zoomSliderVisible = true,
+  onZoomSliderUse,
   initialOrbit = null,
   onOrbitSave,
   pinDisplayMode,
@@ -803,6 +812,7 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
   } | null>(null);
 
   const lastCameraSeqRef = useRef<number>(-1);
+  const reportZoomRef = useRef<((fraction: number) => void) | null>(null);
   const [thumbRebuildSeq, setThumbRebuildSeq] = useState(0);
 
   useEffect(() => {
@@ -1101,6 +1111,7 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
 
       layoutThumbSprites(pinsGroup, camera);
       renderer.render(scene, camera);
+      reportZoomRef.current?.(distToFraction(s.dist));
       updateSelectedPopupScreenPos();
 
       const pulseTarget = activePulseCoordsRef.current;
@@ -1751,15 +1762,27 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
         >
           <Minus className="w-4 h-4" />
         </button>
-        <button
-          type="button"
-          onClick={() => flyToCoords(20, 0, 2.95, 900)}
-          className="w-8 h-8 rounded-lg flex items-center justify-center bg-slate-900/85 border border-slate-700/70 text-slate-100 shadow-lg cursor-pointer hover:bg-slate-800"
-          title="Reset globe view"
-        >
-          <Globe className="w-3.5 h-3.5" />
-        </button>
       </div>
+
+      <MapZoomSlider
+        visible={zoomSliderVisible}
+        initialFraction={distToFraction(camSphRef.current.dist)}
+        reportRef={reportZoomRef}
+        onChange={(fraction) => {
+          onZoomSliderUse?.();
+          camSphRef.current.isFlying = false;
+          showRaisedButton(null);
+          camSphRef.current.dist = MAX_CAM_DIST * Math.exp(-fraction * DIST_RANGE_LOG);
+          onMapMoveOrZoomOutRef.current?.("zoom-out");
+          sceneRefs.current?.requestRender();
+        }}
+        onWholeWorld={() => {
+          onMapMoveOrZoomOutRef.current?.("zoom-out");
+          flyToCoords(20, 0, 2.95, 900);
+        }}
+        wheelStep={0.45}
+        colors={{ bg: "rgba(15, 23, 42, 0.85)", border: "rgba(51, 65, 85, 0.7)", text: "#f1f5f9" }}
+      />
     </div>
   );
 };

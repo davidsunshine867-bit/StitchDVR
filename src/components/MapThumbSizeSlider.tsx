@@ -67,7 +67,7 @@ const MapThumbSizeSlider: React.FC<MapThumbSizeSliderProps> = ({ visible = true,
   return (
     <div
       ref={rootRef}
-      className={`absolute right-3 top-[8.25rem] z-10 w-8 py-2 rounded-lg flex flex-col items-center gap-1.5 select-none bg-zinc-950/85 border border-zinc-700/80 text-zinc-100 shadow-lg backdrop-blur-sm transition-opacity duration-300 ${
+      className={`absolute right-3 top-[5.625rem] z-10 w-8 py-2 rounded-lg flex flex-col items-center gap-1.5 select-none bg-zinc-950/85 border border-zinc-700/80 text-zinc-100 shadow-lg backdrop-blur-sm transition-opacity duration-300 ${
         visible ? "opacity-90 hover:opacity-100" : "opacity-0 pointer-events-none"
       }`}
       title="Thumbnail size: drag up or down, or use the mouse wheel here or over any thumbnail. Double-click resets to 100%."
