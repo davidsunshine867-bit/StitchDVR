@@ -387,7 +387,8 @@ import RifeExportModal from "./RifeExportModal";
 import { rifeExportQueue, useRifeExportQueue } from "../rifeExportQueue";
 import { SubtitleOverlay } from "../subtitles/SubtitleOverlay";
 import { SubtitlePopover } from "../subtitles/SubtitlePopover";
-import { SubtitleStyleModal } from "../subtitles/SubtitleStyleModal";
+import { SubtitleStylePanel } from "../subtitles/SubtitleStylePanel";
+import { SubtitleStyleWindow, useSubtitleStyleWindow } from "../subtitles/SubtitleStyleWindow";
 import { DetachedCaptionsWindow } from "../subtitles/DetachedCaptionsWindow";
 import {
   DEFAULT_SUBTITLE_STYLE,
@@ -402,6 +403,8 @@ import {
   getChatLogEntriesForTime,
   getNearbyCuesWindow,
   getOverrideKey,
+  buildSampleEntries,
+  hideExpiredChatEntries,
   loadSubtitleSettings,
   probeEmbeddedSubtitlesForMedia,
   probeMediaTracks,
@@ -1793,7 +1796,7 @@ function UnifiedPlayerCore({
   const [loadingSubtitleStreamIdx, setLoadingSubtitleStreamIdx] = useState<number | null>(null);
   const [activeSubtitleTrackId, setActiveSubtitleTrackId] = useState<string | null>(null);
   const [isSubtitlePopoverOpen, setIsSubtitlePopoverOpen] = useState(false);
-  const [isSubtitleStyleOpen, setIsSubtitleStyleOpen] = useState(false);
+  const subtitleStyleWindow = useSubtitleStyleWindow();
   const [isDetachedCaptionsOpen, setIsDetachedCaptionsOpen] = useState(false);
   const [subtitleMediaTimeSec, setSubtitleMediaTimeSec] = useState(0);
   const [isWhisperRunning, setIsWhisperRunning] = useState(false);
@@ -1825,14 +1828,15 @@ function UnifiedPlayerCore({
 
   const lastEmittedSubtitleSettingsRef = useRef<SubtitleWorkstationSettings | null>(null);
 
+  const subtitleSettingsRef = useRef(subtitleSettings);
+
   const updateSubtitleSettings = useCallback(
     (updater: (prev: SubtitleWorkstationSettings) => SubtitleWorkstationSettings) => {
-      setSubtitleSettings((prev) => {
-        const next = updater(prev);
-        lastEmittedSubtitleSettingsRef.current = next;
-        saveSubtitleSettings(next);
-        return next;
-      });
+      const next = updater(subtitleSettingsRef.current);
+      subtitleSettingsRef.current = next;
+      lastEmittedSubtitleSettingsRef.current = next;
+      setSubtitleSettings(next);
+      saveSubtitleSettings(next);
     },
     [],
   );
@@ -1842,6 +1846,7 @@ function UnifiedPlayerCore({
       const custom = event as CustomEvent<SubtitleWorkstationSettings>;
       const detail = custom?.detail;
       if (!detail || detail === lastEmittedSubtitleSettingsRef.current) return;
+      subtitleSettingsRef.current = detail;
       setSubtitleSettings(detail);
     };
     window.addEventListener(SUBTITLE_SETTINGS_EVENT, onSettingsChanged);
@@ -2416,29 +2421,27 @@ function UnifiedPlayerCore({
             unifiedSubtitleCues,
             subtitleMediaTimeSec,
             subtitleSettings.holdMode,
-            subtitleSettings.displayMode,
             subtitleSettings.subtitleDurationScaleBias,
-            subtitleSettings.overlayKeepCount,
           )
         : [],
     [
       subtitleSettings.enabled,
       subtitleSettings.holdMode,
-      subtitleSettings.displayMode,
       subtitleSettings.subtitleDurationScaleBias,
-      subtitleSettings.overlayKeepCount,
       activeSubtitleTrack,
       unifiedSubtitleCues,
       subtitleMediaTimeSec,
     ],
   );
+  const detachedLineCount =
+    subtitleSettings.activeStyle.chatHistoryLines + 1 + subtitleSettings.activeStyle.chatFutureLines;
   const chatLogCues = useMemo(
     () =>
       subtitleSettings.enabled && activeSubtitleTrack
         ? getChatLogCuesForTime(
             unifiedSubtitleCues,
             subtitleMediaTimeSec,
-            subtitleSettings.activeStyle.chatMaxLines,
+            detachedLineCount,
           )
         : [],
     [
@@ -2446,28 +2449,74 @@ function UnifiedPlayerCore({
       activeSubtitleTrack,
       unifiedSubtitleCues,
       subtitleMediaTimeSec,
-      subtitleSettings.activeStyle.chatMaxLines,
+      detachedLineCount,
     ],
   );
-  const chatLogEntries = useMemo(
+  const subtitleEntries = useMemo(() => {
+    if (!subtitleSettings.enabled || !activeSubtitleTrack) return [];
+    const entries = getChatLogEntriesForTime(
+      unifiedSubtitleCues,
+      subtitleMediaTimeSec,
+      subtitleSettings.activeStyle.chatHistoryLines ?? 2,
+      subtitleSettings.activeStyle.chatFutureLines ?? 1,
+    );
+    return subtitleSettings.activeStyle.chatAutoHide
+      ? hideExpiredChatEntries(
+          entries,
+          unifiedSubtitleCues,
+          subtitleMediaTimeSec,
+          subtitleSettings.holdMode,
+          subtitleSettings.subtitleDurationScaleBias,
+        )
+      : entries;
+  }, [
+    subtitleSettings.enabled,
+    activeSubtitleTrack,
+    unifiedSubtitleCues,
+    subtitleMediaTimeSec,
+    subtitleSettings.holdMode,
+    subtitleSettings.subtitleDurationScaleBias,
+    subtitleSettings.activeStyle.chatHistoryLines,
+    subtitleSettings.activeStyle.chatFutureLines,
+    subtitleSettings.activeStyle.chatAutoHide,
+  ]);
+
+  // Sample text on the video for a moment after each style change, for when no caption is showing
+  const [isSubtitleSampleOn, setIsSubtitleSampleOn] = useState(false);
+  const subtitleSampleTimerRef = useRef(0);
+  const showSubtitleSample = useCallback(() => {
+    window.clearTimeout(subtitleSampleTimerRef.current);
+    setIsSubtitleSampleOn(true);
+    subtitleSampleTimerRef.current = window.setTimeout(() => setIsSubtitleSampleOn(false), 5000);
+  }, []);
+  useEffect(() => () => window.clearTimeout(subtitleSampleTimerRef.current), []);
+  const styledWithRef = useRef<unknown[] | null>(null);
+  useEffect(() => {
+    const { activeStyle, chatScrollDirection, positionOverrides } = subtitleSettings;
+    const now = [activeStyle, chatScrollDirection, positionOverrides];
+    const before = styledWithRef.current;
+    styledWithRef.current = now;
+    if (before && isActive && now.some((v, i) => v !== before[i])) showSubtitleSample();
+  }, [subtitleSettings, isActive, showSubtitleSample]);
+  const isSubtitleSampleShown =
+    isSubtitleSampleOn && subtitleEntries.length === 0 && subtitleSettings.displayMode !== "detached";
+  const shownSubtitleEntries = useMemo(
     () =>
-      subtitleSettings.enabled && activeSubtitleTrack
-        ? getChatLogEntriesForTime(
-            unifiedSubtitleCues,
-            subtitleMediaTimeSec,
+      isSubtitleSampleShown
+        ? buildSampleEntries(
             subtitleSettings.activeStyle.chatHistoryLines ?? 2,
             subtitleSettings.activeStyle.chatFutureLines ?? 1,
           )
-        : [],
+        : subtitleEntries,
     [
-      subtitleSettings.enabled,
-      activeSubtitleTrack,
-      unifiedSubtitleCues,
-      subtitleMediaTimeSec,
+      isSubtitleSampleShown,
+      subtitleEntries,
       subtitleSettings.activeStyle.chatHistoryLines,
       subtitleSettings.activeStyle.chatFutureLines,
     ],
   );
+  const hasSubtitlesOnVideo =
+    subtitleSettings.displayMode !== "detached" && shownSubtitleEntries.length > 0;
   const subtitleOverrideKey = useMemo(
     () => getOverrideKey(activeAlbumRef.current?.name, activeSubtitleTrackId),
     [activeSubtitleTrackId, activeVideo?.id],
@@ -2476,6 +2525,36 @@ function UnifiedPlayerCore({
     subtitleSettings.positionOverrides[GLOBAL_POSITION_OVERRIDE_KEY] ||
     subtitleSettings.positionOverrides[subtitleOverrideKey] ||
     null;
+  const saveSubtitleOverride = useCallback(
+    (next: SubtitlePositionOverride) => {
+      updateSubtitleSettings((prev) => ({
+        ...prev,
+        positionOverrides: {
+          ...prev.positionOverrides,
+          [GLOBAL_POSITION_OVERRIDE_KEY]: next,
+          [subtitleOverrideKey]: next,
+        },
+      }));
+    },
+    [subtitleOverrideKey, updateSubtitleSettings],
+  );
+  const activeSubtitleOverrideRef = useRef(activeSubtitleOverride);
+  activeSubtitleOverrideRef.current = activeSubtitleOverride;
+  const setSubtitleScale = useCallback(
+    (scale: number) => {
+      const place = activeSubtitleOverrideRef.current ?? { xPct: 50, yPct: 88, scale, auto: true };
+      if (activeSubtitleOverrideRef.current?.scale === scale) return;
+      saveSubtitleOverride({ ...place, scale });
+    },
+    [saveSubtitleOverride],
+  );
+  const setSubtitleWidth = useCallback(
+    (widthPct: number) => {
+      const place = activeSubtitleOverrideRef.current;
+      if (place) saveSubtitleOverride({ ...place, widthPct });
+    },
+    [saveSubtitleOverride],
+  );
   const activeCueIdSet = useMemo(
     () => new Set(activeOverlayCues.map((c) => c.id)),
     [activeOverlayCues],
@@ -3657,7 +3736,13 @@ function UnifiedPlayerCore({
   const [stopwatchBounds, setStopwatchBounds] = useState<OverlayBounds | null>(null);
   const [growthChartBounds, setGrowthChartBounds] = useState<OverlayBounds | null>(null);
   const [fpsHudBounds, setFpsHudBounds] = useState<OverlayBounds | null>(null);
-  const [captionBounds, setCaptionBounds] = useState<OverlayBounds | null>(null);
+  const [captionBounds, setCaptionBoundsState] = useState<OverlayBounds | null>(null);
+  // Reported after every redraw of the captions, so the same bounds must not cause another redraw
+  const setCaptionBounds = useCallback(
+    (b: OverlayBounds | null) =>
+      setCaptionBoundsState((prev) => (JSON.stringify(prev) === JSON.stringify(b) ? prev : b)),
+    [],
+  );
   const [isClockMenuOpen, setIsClockMenuOpen] = useState(false);
   const [isAgeClockMenuOpen, setIsAgeClockMenuOpen] = useState(false);
   const [isStopwatchMenuOpen, setIsStopwatchMenuOpen] = useState(false);
@@ -16114,8 +16199,7 @@ function UnifiedPlayerCore({
     topOffsetLeftPx = Math.max(topOffsetLeftPx, 280);
   }
   if (
-    subtitleSettings.enabled &&
-    activeSubtitleTrack &&
+    hasSubtitlesOnVideo &&
     !missingFileError &&
     captionBounds?.isOpen
   ) {
@@ -17395,30 +17479,17 @@ function UnifiedPlayerCore({
             )}
 
             {/* Interactive Closed Captions & Subtitle Overlay (drag to reposition, wheel to scale) */}
-            {subtitleSettings.enabled && activeSubtitleTrack && !missingFileError && (
+            {hasSubtitlesOnVideo && !missingFileError && (
               <SubtitleOverlay
-                activeCues={activeOverlayCues}
-                chatLogCues={chatLogCues}
-                chatLogEntries={chatLogEntries}
-                displayMode={subtitleSettings.displayMode}
-                overlayScrollDirection={subtitleSettings.overlayScrollDirection}
+                entries={shownSubtitleEntries}
                 chatScrollDirection={subtitleSettings.chatScrollDirection}
-                textScript={subtitleScript}
+                textScript={isSubtitleSampleShown ? "zh-Hant" : subtitleScript}
                 mediaTimeSec={subtitleMediaTimeSec}
                 style={subtitleSettings.activeStyle}
                 positionOverride={activeSubtitleOverride}
                 showSnapGuides={subtitleSettings.showSnapGuides}
                 isLocked={isPlayerLocked}
-                onChangePositionOverride={(next) => {
-                  updateSubtitleSettings((prev) => ({
-                    ...prev,
-                    positionOverrides: {
-                      ...prev.positionOverrides,
-                      [GLOBAL_POSITION_OVERRIDE_KEY]: next,
-                      [subtitleOverrideKey]: next,
-                    },
-                  }));
-                }}
+                onChangePositionOverride={saveSubtitleOverride}
                 onResetPositionOverride={() => {
                   updateSubtitleSettings((prev) => {
                     const nextOverrides = { ...prev.positionOverrides };
@@ -17427,7 +17498,7 @@ function UnifiedPlayerCore({
                     return { ...prev, positionOverrides: nextOverrides };
                   });
                 }}
-                onOpenStyleEditor={() => setIsSubtitleStyleOpen(true)}
+                onOpenStyleEditor={subtitleStyleWindow.open}
                 onBoundsChange={surface.setBounds.caption}
               />
             )}
@@ -18649,8 +18720,7 @@ function UnifiedPlayerCore({
           }
 
           if (
-            subtitleSettings.enabled &&
-            activeSubtitleTrack &&
+            hasSubtitlesOnVideo &&
             !missingFileError &&
             captionBounds?.isOpen
           ) {
@@ -19591,12 +19661,9 @@ function UnifiedPlayerCore({
                     activeTrackId={activeSubtitleTrackId}
                     enabled={subtitleSettings.enabled}
                     displayMode={subtitleSettings.displayMode}
-                    holdMode={subtitleSettings.holdMode}
                     subtitleDelayMs={subtitleSettings.subtitleDelayMs}
                     audioDelayMs={subtitleSettings.audioDelayMs}
                     durationSpeedBias={subtitleSettings.subtitleDurationScaleBias}
-                    overlayScrollDirection={subtitleSettings.overlayScrollDirection}
-                    overlayKeepCount={subtitleSettings.overlayKeepCount}
                     audioTracks={audioTracks}
                     activeAudioTrackId={activeAudioTrackId}
                     isAudioExtracting={isAudioExtracting}
@@ -19648,20 +19715,17 @@ function UnifiedPlayerCore({
                         setIsDetachedCaptionsOpen(false);
                       }
                     }}
-                    onChangeHoldMode={(mode: SubtitleHoldMode) => {
-                      updateSubtitleSettings((prev) => ({ ...prev, holdMode: mode }));
-                    }}
-                    onChangeOverlayScrollDirection={(dir) => {
-                      updateSubtitleSettings((prev) => ({ ...prev, overlayScrollDirection: dir }));
-                    }}
                     chatScrollDirection={subtitleSettings.chatScrollDirection}
                     onChangeChatScrollDirection={(dir) => {
                       updateSubtitleSettings((prev) => ({ ...prev, chatScrollDirection: dir }));
                     }}
-                    onChangeOverlayKeepCount={(count) => {
+                    historyLines={subtitleSettings.activeStyle.chatHistoryLines}
+                    futureLines={subtitleSettings.activeStyle.chatFutureLines}
+                    keepUntilNext={!subtitleSettings.activeStyle.chatAutoHide}
+                    onChangeLines={(partial) => {
                       updateSubtitleSettings((prev) => ({
                         ...prev,
-                        overlayKeepCount: Math.max(0, Math.min(5, Math.round(count))),
+                        activeStyle: { ...prev.activeStyle, ...partial },
                       }));
                     }}
                     onImportLocalFiles={(files) => {
@@ -19675,7 +19739,7 @@ function UnifiedPlayerCore({
                     }}
                     onOpenStyleEditor={() => {
                       setIsSubtitlePopoverOpen(false);
-                      setIsSubtitleStyleOpen(true);
+                      subtitleStyleWindow.open();
                     }}
                     onResetDefaultStyle={() => {
                       updateSubtitleSettings((prev) => ({
@@ -22478,44 +22542,18 @@ function UnifiedPlayerCore({
         onUnlockSuccess={handleUnlockSuccess}
       />
 
-      {/* Advanced Subtitle Style Editor Modal */}
-      <SubtitleStyleModal
-        isOpen={whenHere(isSubtitleStyleOpen)}
-        onClose={() => setIsSubtitleStyleOpen(false)}
-        style={subtitleSettings.activeStyle}
-        displayMode={subtitleSettings.displayMode}
-        overlayScrollDirection={subtitleSettings.overlayScrollDirection}
-        overlayKeepCount={subtitleSettings.overlayKeepCount}
-        chatScrollDirection={subtitleSettings.chatScrollDirection}
-        onChangeLineLayout={(partial) => updateSubtitleSettings((prev) => ({ ...prev, ...partial }))}
-        activePresetId={subtitleSettings.activePresetId}
-        customPresets={subtitleSettings.customPresets}
-        onChangeStyle={(nextStyle: SubtitleStyleConfig, presetId?: string | null) => {
-          updateSubtitleSettings((prev) => ({
-            ...prev,
-            activeStyle: nextStyle,
-            activePresetId: presetId === undefined ? prev.activePresetId : presetId,
-          }));
-        }}
-        onSavePreset={(name) => {
-          const id = `custom-${Date.now()}`;
-          updateSubtitleSettings((prev) => ({
-            ...prev,
-            activePresetId: id,
-            customPresets: [
-              ...prev.customPresets,
-              { id, name, style: { ...prev.activeStyle } },
-            ],
-          }));
-        }}
-        onDeletePreset={(id) => {
-          updateSubtitleSettings((prev) => ({
-            ...prev,
-            activePresetId: prev.activePresetId === id ? null : prev.activePresetId,
-            customPresets: prev.customPresets.filter((p) => p.id !== id),
-          }));
-        }}
-      />
+      {!isPopup && (
+        <SubtitleStyleWindow state={subtitleStyleWindow.state} onClose={subtitleStyleWindow.close}>
+          <SubtitleStylePanel
+            settings={subtitleSettings}
+            scale={activeSubtitleOverride?.scale ?? 1}
+            draggedWidthPct={activeSubtitleOverride?.widthPct}
+            onUpdate={updateSubtitleSettings}
+            onScale={setSubtitleScale}
+            onWidth={setSubtitleWidth}
+          />
+        </SubtitleStyleWindow>
+      )}
 
       {/* Detached Resizable Captions Window */}
       <DetachedCaptionsWindow
@@ -22523,7 +22561,7 @@ function UnifiedPlayerCore({
         onClose={() => {
           setIsDetachedCaptionsOpen(false);
           if (subtitleSettings.displayMode === "detached") {
-            updateSubtitleSettings((prev) => ({ ...prev, displayMode: "overlay" }));
+            updateSubtitleSettings((prev) => ({ ...prev, displayMode: "chatlog" }));
           }
         }}
         mediaName={activeVideo?.name || "StitchDVR"}

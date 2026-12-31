@@ -1,15 +1,15 @@
 import { flushSync } from "react-dom";
 import { isTauriDesktop } from "../platformFs";
 import { nativeCloseDetachedPanel } from "./multiScreenStore";
-import type { DockablePanelId } from "./multiScreenTypes";
+import type { DockablePanelId, ToolWindowId } from "./multiScreenTypes";
 import { POPUP_ROOT_ID } from "./surfaceContext";
 import { connectInputWindow, disconnectInputWindow } from "./inputBridge";
 
 /** The desktop shell only allows window.open() for these addresses (see multiscreen.rs). */
-const popupUrl = (panelId: DockablePanelId) => `about:blank#stitch-${panelId}`;
+const popupUrl = (panelId: DockablePanelId | ToolWindowId) => `about:blank#stitch-${panelId}`;
 
 export interface PanelPopupHandle {
-  panelId: DockablePanelId;
+  panelId: DockablePanelId | ToolWindowId;
   win: Window;
   /** React portal container. Lives inside the popup's document. */
   host: HTMLElement;
@@ -153,7 +153,7 @@ function openWebLink(e: MouseEvent) {
  * Returns null when the window could not be opened.
  */
 export function openPanelPopup(opts: {
-  panelId: DockablePanelId;
+  panelId: DockablePanelId | ToolWindowId;
   title: string;
   width: number;
   height: number;

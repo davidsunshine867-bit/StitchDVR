@@ -19,6 +19,7 @@ fn popup_title(panel_id: &str) -> String {
     "bookmarks" => "Bookmarks",
     "remix" => "Remix",
     "settings" => "Settings",
+    "caption-style" => "Subtitle Style",
     _ => "Window",
   };
   format!("StitchDVR {name}")

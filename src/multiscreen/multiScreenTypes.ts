@@ -12,6 +12,9 @@ export type DockablePanelId =
   | "remix"
   | "settings";
 
+/** Windows that are not one of the app's screens, so they are not part of saved layouts. */
+export type ToolWindowId = "caption-style";
+
 export type MonitorSnapPreset = "center" | "fill" | "left" | "right" | "top" | "bottom";
 
 export interface DockablePanelMeta {

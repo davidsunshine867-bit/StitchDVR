@@ -3,6 +3,7 @@ import { safeLocalStorage } from "../utils";
 import {
   DOCKABLE_PANELS,
   DockablePanelId,
+  ToolWindowId,
   MonitorInfo,
   MonitorSnapPreset,
   MultiScreenPreferences,
@@ -396,7 +397,7 @@ export async function listAvailableMonitors(): Promise<MonitorInfo[]> {
   }
 }
 
-export async function nativeCloseDetachedPanel(panelId: DockablePanelId): Promise<void> {
+export async function nativeCloseDetachedPanel(panelId: DockablePanelId | ToolWindowId): Promise<void> {
   if (!isTauriDesktop()) return;
   try {
     const invoke = await getInvoke();
@@ -404,7 +405,7 @@ export async function nativeCloseDetachedPanel(panelId: DockablePanelId): Promis
   } catch {}
 }
 
-export async function nativeFocusDetachedPanel(panelId: DockablePanelId): Promise<boolean> {
+export async function nativeFocusDetachedPanel(panelId: DockablePanelId | ToolWindowId): Promise<boolean> {
   if (!isTauriDesktop()) return false;
   try {
     const invoke = await getInvoke();
@@ -415,7 +416,7 @@ export async function nativeFocusDetachedPanel(panelId: DockablePanelId): Promis
 }
 
 export async function nativeSetDetachedPanelGeometry(
-  panelId: DockablePanelId,
+  panelId: DockablePanelId | ToolWindowId,
   opts: {
     x?: number;
     y?: number;
