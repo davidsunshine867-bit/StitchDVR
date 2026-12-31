@@ -10,6 +10,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::{Emitter, Manager};
 
+mod album_watch;
 mod casting;
 mod exiftool;
 #[cfg(windows)]
@@ -8772,6 +8773,8 @@ pub fn run() {
       scan_native_paths,
       read_native_file_slice,
       first_existing_paths,
+      album_watch::check_album_folders,
+      album_watch::find_posters,
       set_desktop_gpu_mode,
       set_webview2_compositor_preset,
       get_desktop_gpu_capabilities,

@@ -1,27 +1,35 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import type { VideoFile } from "./types";
 import { isPhoto, safeLocalStorage } from "./utils";
 
 /**
- * Remembers where each video was left, so that opening it by hand carries on from there.
- * Playback that reaches a video by itself still starts it at the beginning.
+ * Remembers where each video was left, so that opening it by hand carries on from there, and which
+ * videos were watched to the end. Playback that reaches a video by itself still starts it at the
+ * beginning.
  */
 
 // The "stitch_dvr_" prefix also puts this in the settings backup.
 const STORAGE_KEY = "stitch_dvr_resume_points";
 const MAX_ENTRIES = 1000;
+const WATCHED_KEY = "stitch_dvr_watched";
+const MAX_WATCHED = 5000;
 const SAVE_EVERY_MS = 5000;
 /** Below this there is nothing worth resuming. */
 const MIN_POSITION_SEC = 2;
 /** How long an earlier position survives a video that played on by itself or was only glanced at. */
 const KEEP_OLD_POSITION_SEC = 10;
+/** Only looking at the end of a video doesn't count as watching it. */
+const WATCHED_AFTER_SEC = 10;
 /** How long a video opened by hand may take to reach its resume point. */
 const ARRIVE_WITHIN_MS = 15000;
 
-/** [seconds, last watched] */
-type ResumePoint = [number, number];
+/** [seconds, last watched, duration in seconds] */
+type ResumePoint = [number, number, number?];
+/** [finished at, times finished, 1 when it is being watched again from the beginning] */
+type WatchedEntry = [number, number, number];
 
 let points: Map<string, ResumePoint> | null = null;
+let watched: Map<string, WatchedEntry> | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let openedByHand: { key: string; seconds: number; at: number } | null = null;
 const samplers = new Set<() => void>();
@@ -33,7 +41,7 @@ function loadPoints(): Map<string, ResumePoint> {
     const parsed = JSON.parse(safeLocalStorage.getItem(STORAGE_KEY) || "{}");
     for (const [key, value] of Object.entries(parsed)) {
       if (Array.isArray(value) && Number.isFinite(value[0]) && Number.isFinite(value[1])) {
-        points.set(key, [value[0], value[1]]);
+        points.set(key, Number.isFinite(value[2]) ? [value[0], value[1], value[2]] : [value[0], value[1]]);
       }
     }
   } catch {
@@ -42,25 +50,72 @@ function loadPoints(): Map<string, ResumePoint> {
   return points;
 }
 
+function loadWatched(): Map<string, WatchedEntry> {
+  if (watched) return watched;
+  watched = new Map();
+  try {
+    const parsed = JSON.parse(safeLocalStorage.getItem(WATCHED_KEY) || "{}");
+    for (const [key, value] of Object.entries(parsed)) {
+      if (Array.isArray(value) && Number.isFinite(value[0])) {
+        watched.set(key, [value[0], Number(value[1]) || 1, value[2] ? 1 : 0]);
+      }
+    }
+  } catch {
+    // A damaged list only costs the "Watched" marks.
+  }
+  return watched;
+}
+
+function dropOldest<T>(all: Map<string, T>, max: number, at: (entry: T) => number): void {
+  if (all.size <= max) return;
+  const oldestFirst = [...all].sort((a, b) => at(a[1]) - at(b[1]));
+  for (const [key] of oldestFirst.slice(0, all.size - max)) all.delete(key);
+}
+
+let isWatchedDirty = false;
+
 function savePoints(): void {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = null;
   const all = loadPoints();
-  if (all.size > MAX_ENTRIES) {
-    const oldestFirst = [...all].sort((a, b) => a[1][1] - b[1][1]);
-    for (const [key] of oldestFirst.slice(0, all.size - MAX_ENTRIES)) all.delete(key);
-  }
+  dropOldest(all, MAX_ENTRIES, (point) => point[1]);
   safeLocalStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(all)));
+  if (!isWatchedDirty) return;
+  isWatchedDirty = false;
+  const finished = loadWatched();
+  dropOldest(finished, MAX_WATCHED, (entry) => entry[0]);
+  safeLocalStorage.setItem(WATCHED_KEY, JSON.stringify(Object.fromEntries(finished)));
 }
 
-const pointListeners = new Set<() => void>();
+// A folder can show many thousands of videos, so only those of the changed video are told.
+const listenersByKey = new Map<string, Set<() => void>>();
+const allListeners = new Set<() => void>();
 
-const subscribePoints = (listener: () => void) => {
-  pointListeners.add(listener);
+/** Calls back on every change of any video, about once a second during playback. */
+export function subscribeWatchProgress(listener: () => void): () => void {
+  allListeners.add(listener);
   return () => {
-    pointListeners.delete(listener);
+    allListeners.delete(listener);
   };
-};
+}
+
+function useWatchValue<T extends string | number>(video: VideoFile, read: (video: VideoFile) => T): T {
+  const key = resumeKey(video);
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      if (!key) return () => {};
+      const own = listenersByKey.get(key) ?? new Set();
+      listenersByKey.set(key, own);
+      own.add(listener);
+      return () => {
+        own.delete(listener);
+        if (own.size === 0 && listenersByKey.get(key) === own) listenersByKey.delete(key);
+      };
+    },
+    [key],
+  );
+  return useSyncExternalStore(subscribe, () => read(video));
+}
 
 /** Where this video was left, in seconds; 0 when there is nothing to resume. */
 export function getSavedPosition(video: VideoFile): number {
@@ -68,11 +123,59 @@ export function getSavedPosition(video: VideoFile): number {
   return (key && loadPoints().get(key)?.[0]) || 0;
 }
 
-export const useSavedPosition = (video: VideoFile) =>
-  useSyncExternalStore(subscribePoints, () => getSavedPosition(video));
+export const useSavedPosition = (video: VideoFile) => useWatchValue(video, getSavedPosition);
 
-function scheduleSave(): void {
-  pointListeners.forEach((listener) => listener());
+/** "rerun" is a finished video that is being watched again. */
+export type WatchStatus = "new" | "started" | "watched" | "rerun";
+
+export function getWatchStatus(video: VideoFile): WatchStatus {
+  const key = resumeKey(video);
+  if (!key) return "new";
+  const isStarted = (loadPoints().get(key)?.[0] ?? 0) > 0;
+  const finished = loadWatched().get(key);
+  if (finished) return isStarted || finished[2] ? "rerun" : "watched";
+  return isStarted ? "started" : "new";
+}
+
+export const useWatchStatus = (video: VideoFile) => useWatchValue(video, getWatchStatus);
+
+export interface WatchProgress {
+  status: WatchStatus;
+  seconds: number;
+  /** Length in seconds as the player read it; 0 when it is not known. */
+  duration: number;
+  /** When it was last watched, in ms; 0 when it never was. */
+  lastWatchedMs: number;
+}
+
+export function getWatchProgress(video: VideoFile): WatchProgress {
+  const key = resumeKey(video);
+  const point = key ? loadPoints().get(key) : undefined;
+  const finished = key ? loadWatched().get(key) : undefined;
+  return {
+    status: getWatchStatus(video),
+    seconds: point?.[0] ?? 0,
+    duration: point?.[2] ?? 0,
+    lastWatchedMs: Math.max(point?.[1] ?? 0, finished?.[0] ?? 0),
+  };
+}
+
+/** The user marks videos as watched or not watched, without playing them. */
+export function setWatchedByHand(videos: VideoFile[], isWatched: boolean): void {
+  for (const video of videos) {
+    const key = resumeKey(video);
+    if (!key) continue;
+    loadPoints().delete(key);
+    if (isWatched) loadWatched().set(key, [Date.now(), Math.max(1, loadWatched().get(key)?.[1] ?? 0), 0]);
+    else loadWatched().delete(key);
+    isWatchedDirty = true;
+    scheduleSave(key);
+  }
+}
+
+function scheduleSave(changedKey: string): void {
+  listenersByKey.get(changedKey)?.forEach((listener) => listener());
+  allListeners.forEach((listener) => listener());
   saveTimer ??= setTimeout(savePoints, SAVE_EVERY_MS);
 }
 
@@ -86,7 +189,7 @@ if (typeof window !== "undefined") {
 }
 
 /** Name and size, so that a video keeps its position when its folder is moved or renamed. */
-function resumeKey(video: VideoFile): string | null {
+export function resumeKey(video: VideoFile): string | null {
   if ((video as any).flagId !== undefined || (video as any).flagStartOffsetSec !== undefined) return null;
   if (video.youtubeVideoId) return `yt:${video.youtubeVideoId}`;
   if (isPhoto(video.file as unknown as File)) return null;
@@ -114,8 +217,13 @@ export function startOverByHand(video: VideoFile): void {
   const key = resumeKey(video);
   if (!key) return;
   loadPoints().delete(key);
+  const finished = loadWatched().get(key);
+  if (finished) {
+    loadWatched().set(key, [finished[0], finished[1], 1]);
+    isWatchedDirty = true;
+  }
   openedByHand = { key, seconds: 0, at: Date.now() };
-  scheduleSave();
+  scheduleSave(key);
 }
 
 export interface ResumeRecorder {
@@ -130,6 +238,7 @@ export function createResumeRecorder(): ResumeRecorder {
   let mayReplace = false;
   let opened: typeof openedByHand = null;
   let isArriving = false;
+  let isMarkedWatched = false;
 
   return {
     record(video, seconds, duration) {
@@ -141,6 +250,7 @@ export function createResumeRecorder(): ResumeRecorder {
         key = nextKey;
         last = seconds;
         movedSec = 0;
+        isMarkedWatched = false;
         opened = openedByHand?.key === nextKey ? openedByHand : null;
         isArriving = isNewlyOpened;
         mayReplace = isNewlyOpened || !all.has(nextKey);
@@ -159,12 +269,21 @@ export function createResumeRecorder(): ResumeRecorder {
       mayReplace = true;
 
       const isFinished = duration > 0 && duration - seconds <= endMarginSec(duration);
+      let hasChanged = true;
       if (seconds < MIN_POSITION_SEC || isFinished) {
-        if (!all.delete(nextKey)) return;
+        hasChanged = all.delete(nextKey);
       } else {
-        all.set(nextKey, [Math.round(seconds * 10) / 10, Date.now()]);
+        // Played in a loop, or wound back: the next time at the end counts again.
+        isMarkedWatched = false;
+        all.set(nextKey, [Math.round(seconds * 10) / 10, Date.now(), Math.round(duration) || 0]);
       }
-      scheduleSave();
+      if (isFinished && !isMarkedWatched && movedSec >= Math.min(WATCHED_AFTER_SEC, duration / 2)) {
+        isMarkedWatched = true;
+        isWatchedDirty = true;
+        hasChanged = true;
+        loadWatched().set(nextKey, [Date.now(), (loadWatched().get(nextKey)?.[1] ?? 0) + 1, 0]);
+      }
+      if (hasChanged) scheduleSave(nextKey);
     },
   };
 }

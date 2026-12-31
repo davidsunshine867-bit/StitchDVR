@@ -1,5 +1,6 @@
 import React, { useMemo, useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
+import { refuseWhileLocked, usePlayerLocked } from "../playerLock";
 import AspectLockedFilmstrip from "./AspectLockedFilmstrip";
 import {
   MapPin,
@@ -3283,6 +3284,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       initialCoords?: GpsCoordinates | null,
       clusterTargets: VideoFile[] = [],
     ) => {
+      if (refuseWhileLocked("map")) return;
       if (!targets || targets.length === 0) return;
       const primary = targets[0];
       const manualOv = getManualGpsOverride(primary);
@@ -3585,6 +3587,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       const { autoPlayMainPlayer, autoPlayMapPlayer } = getMapExpandSettings();
       const isMainOnly =
         isGroup && autoPlayMainPlayer && !autoPlayMapPlayer && Boolean(onPlayGroupInMain);
+      if (refuseWhileLocked(isMainOnly ? "main" : "map")) return;
       if (mapPopup && !mapPlayerPopup && !isMainOnly) onShowMapPlayer?.();
 
       // If Map Player is already open with the exact same source list (e.g. filtered sidebar list), jump directly!
@@ -3719,6 +3722,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     [startMapPlayerStitch],
   );
 
+  const isMapPlayerLocked = usePlayerLocked("map");
+  const closeMapPlayer = () => {
+    if (!refuseWhileLocked("map")) setMapPlayerSession(null);
+  };
   const groupLoop = useGroupLoop();
   const playMapGroup = useCallback(
     (clusterKeys: string[]) => {
@@ -6790,7 +6797,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 <div className="flex items-center gap-2 min-w-0">
                   <button
                     type="button"
-                    onClick={() => setMapPlayerSession(null)}
+                    onClick={closeMapPlayer}
                     className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 text-[11px] font-medium cursor-pointer shrink-0 transition-colors"
                     title={mapPopup ? "Close this and wait for the next pick on the map" : "Return to Map View"}
                   >
@@ -6876,7 +6883,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => setMapPlayerSession(null)}
+                    onClick={closeMapPlayer}
                     className="p-1 rounded-md text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
                     title="Close Map Player"
                   >
@@ -6890,7 +6897,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 className="flex-1 min-h-0 relative flex flex-col"
               >
                 <UnifiedPlayer
-                  isActive={isMapViewActive || isMapPlayerUndocked}
+                  isActive={isMapViewActive || isMapPlayerUndocked || isMapPlayerLocked}
                   isVisibleInMainWindow={isMapViewActive && (isMapUndocked || !isMapPlayerUndocked)}
                   undockedPopup={playerSurface}
                   onToggleUndock={isMapPlayerUndocked ? onRedockMapPlayer : onUndockMapPlayer}
@@ -6962,7 +6969,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   isMobileView={mapPlayerHostProps.isMobileView}
                   onOpenOnMap={(videoId, coords) => {
                     // With the map in its own window both can be seen at once, so keep playing.
-                    if (!mapPopup && !mapPlayerPopup) setMapPlayerSession(null);
+                    if (!mapPopup && !mapPlayerPopup) closeMapPlayer();
                     const pt = findMapPoint(videoId, null, coords);
                     if (pt) showInSpotlight(pt);
                     else if (coords) flyTo(coords, 12);

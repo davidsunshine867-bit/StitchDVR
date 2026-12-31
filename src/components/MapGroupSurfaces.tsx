@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Pause, Play, X } from "lucide-react";
 import { useSurfaceWindow } from "../multiscreen/surfaceContext";
+import { usePlayerLocked } from "../playerLock";
 import { MediaMirrorCanvas } from "./MediaMirrorCanvas";
 import { dismissGroupMirror, useGroupMirror, useIsGroupPlaying } from "./mapGroupPlayback";
 
@@ -62,7 +63,8 @@ export const MapGroupBanner: React.FC<{
 export const MapGroupMirrorOverlay: React.FC = () => {
   const mirror = useGroupMirror();
   const isPlaying = useIsGroupPlaying("map");
-  if (!mirror) return null;
+  const isLocked = usePlayerLocked("main");
+  if (!mirror || isLocked) return null;
   return (
     <div data-map-group-mirror className="absolute inset-0 z-[142] bg-black overflow-hidden select-none">
       <MediaMirrorCanvas

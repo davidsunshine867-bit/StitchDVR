@@ -9,6 +9,7 @@ import {
 } from "../multiscreen/surfaceContext";
 import { ContextMenuHandlers, ContextMenuTarget } from "../contextMenuTypes";
 import { ContextMenu } from "../components/ContextMenu";
+import { refuseWhileLocked } from "../playerLock";
 import { ActiveContextModal, ContextActionModals } from "../components/ContextActionModals";
 
 interface ContextMenuState {
@@ -74,6 +75,8 @@ export const ContextMenuProvider: React.FC<ContextMenuProviderProps> = ({
 
   const openModalForTarget = useCallback((modal: ActiveContextModal) => {
     setMenuState(null);
+    // The locked player may be playing this file, or one in this folder.
+    if ((modal.kind === "rename" || modal.kind === "delete") && refuseWhileLocked("any")) return;
     setModalWin(lastInputWindow());
     setActiveModal(modal);
   }, []);

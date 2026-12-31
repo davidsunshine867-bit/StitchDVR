@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { isAnyPlayerLocked, refuseWhileLocked } from "../playerLock";
 import {
   Download,
   RefreshCw,
@@ -71,7 +72,7 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
     inputEvents.forEach((name) => window.addEventListener(name, markBusy, { capture: true, passive: true }));
     setAutoInstallIn(AUTO_INSTALL_IDLE_SECONDS);
     const timer = window.setInterval(() => {
-      if (ThumbnailPrioritization.isPlaying || hasActiveLongJobs()) markBusy();
+      if (ThumbnailPrioritization.isPlaying || hasActiveLongJobs() || isAnyPlayerLocked()) markBusy();
       const left = AUTO_INSTALL_IDLE_SECONDS - Math.floor((Date.now() - lastBusyAt) / 1000);
       if (left > 0) {
         setAutoInstallIn(left);
@@ -102,7 +103,7 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
   })();
 
   const handleInstallAndRestart = async () => {
-    if (isInstalling) return;
+    if (isInstalling || refuseWhileLocked("any")) return;
     setIsInstalling(true);
     setInstallError(null);
     try {

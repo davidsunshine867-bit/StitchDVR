@@ -104,6 +104,15 @@ import { MediaMirrorCanvas } from "./MediaMirrorCanvas";
 import { useIsPreviewOver } from "./mapPreviewPlayback";
 import { setGroupMirror, setGroupPlaying, useGroupMirror } from "./mapGroupPlayback";
 import { SavedPositionMarker } from "./SavedPositionMarker";
+import {
+  refuseWhileLocked,
+  setMainWindowGuard,
+  setPlayerLocked,
+  showLockNotice,
+  useFrozenWhile,
+  usePlayerLocked,
+} from "../playerLock";
+import { LEAVE_FULLSCREEN_EVENT } from "../cinema/cinemaSession";
 import { createResumeRecorder, getSavedPosition, registerResumeSampler } from "../resumePlayback";
 import type { PanelPopupHandle } from "../multiscreen/panelPopup";
 import { eventWindow, SurfaceWindowContext, surfacePortalTarget } from "../multiscreen/surfaceContext";
@@ -516,6 +525,8 @@ interface UnifiedPlayerProps {
   onSetAlbumThumbnail?: (albumId: string, thumbDataUrl: string) => void;
   onOpenFlags?: () => void;
   onConsumeQueuedNext?: (finishedVideo: VideoFile) => VideoFile | null;
+  /** With nothing queued: stop after this video instead of going on with the album. */
+  shouldStopAfter?: (finishedVideo: VideoFile) => boolean;
   activeFlagPlayback?: {
     flags: any[];
     currentIndex: number;
@@ -774,9 +785,19 @@ export default function UnifiedPlayer(props: UnifiedPlayerProps) {
     }),
     [configNamespace, syncConfigWithMain, configSyncEpoch, onAutoDetachConfigSync],
   );
+  // These are shared with the other player and with Settings, so a locked player keeps its own.
+  const isLocked = usePlayerLocked(configNamespace ? "map" : "main");
+  const frozen = useFrozenWhile(isLocked, {
+    volume: props.volume,
+    forceContinuousPlay: props.forceContinuousPlay,
+    pictureDuration: props.pictureDuration,
+    transitionDelay: props.transitionDelay,
+    autoplayDelay: props.autoplayDelay,
+    preloadBuffer: props.preloadBuffer,
+  });
   return (
     <PlayerConfigScopeProvider value={scopeValue}>
-      <UnifiedPlayerCore {...props} />
+      <UnifiedPlayerCore {...props} {...frozen} />
     </PlayerConfigScopeProvider>
   );
 }
@@ -838,6 +859,7 @@ function UnifiedPlayerCore({
   onSetAlbumThumbnail,
   onOpenFlags,
   onConsumeQueuedNext,
+  shouldStopAfter,
   activeFlagPlayback,
   flagPlaybackProgress,
   flagPlaybackElapsedSec,
@@ -1473,7 +1495,10 @@ function UnifiedPlayerCore({
     }
   }, []);
 
-  const [engineOptionsSeq, setEngineOptionsSeq] = useState(0);
+  // Settings changed elsewhere reach a locked player once it is unlocked.
+  const isLockedByUser = usePlayerLocked(cfgStorage.isMapPlayer ? "map" : "main");
+  const [liveEngineOptionsSeq, setEngineOptionsSeq] = useState(0);
+  const engineOptionsSeq = useFrozenWhile(isLockedByUser, liveEngineOptionsSeq);
   useEffect(() => {
     const handleUpdate = () => setEngineOptionsSeq((prev) => prev + 1);
     window.addEventListener("engine-options-changed", handleUpdate);
@@ -1493,9 +1518,10 @@ function UnifiedPlayerCore({
     return cfgStorage.getItem("stitch_dvr_hover_preview_en") !== "false";
   }, [engineOptionsSeq, cfgStorage]);
 
-  const [perfSettings, setPerfSettings] = useState<VideoPerformanceSettings>(() =>
+  const [livePerfSettings, setPerfSettings] = useState<VideoPerformanceSettings>(() =>
     getPerformanceSettings(),
   );
+  const perfSettings = useFrozenWhile(isLockedByUser, livePerfSettings);
   const perfSettingsRef = useRef<VideoPerformanceSettings>(perfSettings);
   perfSettingsRef.current = perfSettings;
   const [fsAutoWakeActive, setFsAutoWakeActive] = useState<boolean>(false);
@@ -1846,14 +1872,23 @@ function UnifiedPlayerCore({
       const custom = event as CustomEvent<SubtitleWorkstationSettings>;
       const detail = custom?.detail;
       if (!detail || detail === lastEmittedSubtitleSettingsRef.current) return;
+      if (isLockedByUser) {
+        missed = detail;
+        return;
+      }
       subtitleSettingsRef.current = detail;
       setSubtitleSettings(detail);
     };
+    let missed: SubtitleWorkstationSettings | null = null;
     window.addEventListener(SUBTITLE_SETTINGS_EVENT, onSettingsChanged);
     return () => {
       window.removeEventListener(SUBTITLE_SETTINGS_EVENT, onSettingsChanged);
+      if (missed) {
+        subtitleSettingsRef.current = missed;
+        setSubtitleSettings(missed);
+      }
     };
-  }, []);
+  }, [isLockedByUser]);
 
   // KinetiField™ Spatial Audio Engine (10-Band EQ, 3D Stage, 8D HRTF, Boosts & Live Waveform)
   const [audioDspSettings, setAudioDspSettings] = useState<AudioDspSettings>(() =>
@@ -6327,78 +6362,44 @@ function UnifiedPlayerCore({
     showLockNoticeBanner("Player Unlocked", "Controls restored", 2000);
   }, [showLockNoticeBanner]);
 
-  // Synchronize global lock state, native Windows kiosk lock guard, element focus, and Chromium Keyboard Lock
+  // Tell the rest of the app about the lock, and guard the main window while the player fills it
+  const lockId = cfgStorage.isMapPlayer ? "map" : "main";
+  const ownsMainWindow = isPlayerLocked && isActive && isVisibleInMainWindow && !isUndocked;
+  const keepsMainFullscreen = ownsMainWindow && (isFullscreen || isFullWindow || isFullViewport);
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const lockedNow = Boolean(isActive && isPlayerLocked);
-    const maintainFs = Boolean(lockedNow && (isFullscreen || isFullWindow || isFullViewport));
-    (window as any).__STITCH_PLAYER_LOCKED__ = lockedNow;
-    window.dispatchEvent(new CustomEvent("stitch-player-lock-change", { detail: { isLocked: lockedNow } }));
-
-    void syncPinLockKioskGuard(lockedNow, maintainFs);
-
-    if (lockedNow) {
-      const activeEl = document.activeElement as HTMLElement | null;
-      if (activeEl && typeof activeEl.blur === "function") {
-        activeEl.blur();
-      }
-      if (maintainFs) {
-        try {
-          const kb = (navigator as any).keyboard;
-          if (kb && typeof kb.lock === "function") {
-            kb.lock(["Escape", "F11", "Tab"]).catch(() => {});
-          }
-        } catch {
-          // Keyboard Lock API unavailable in this environment
-        }
-      }
-    } else {
+    setPlayerLocked(lockId, isPlayerLocked);
+  }, [lockId, isPlayerLocked]);
+  useEffect(() => () => setPlayerLocked(lockId, false), [lockId]);
+  useEffect(() => {
+    if (!ownsMainWindow) return;
+    setMainWindowGuard(lockId, { fullscreen: keepsMainFullscreen });
+    const activeEl = document.activeElement as HTMLElement | null;
+    activeEl?.blur?.();
+    if (keepsMainFullscreen) {
       try {
-        const kb = (navigator as any).keyboard;
-        if (kb && typeof kb.unlock === "function") {
-          kb.unlock();
-        }
+        (navigator as any).keyboard?.lock?.(["Escape", "F11", "Tab"])?.catch?.(() => {});
       } catch {
-        // Ignore
+        // Keyboard Lock API unavailable in this environment
       }
     }
-
-    if (!maintainFs || isTauriEnvironment()) {
-      return;
-    }
-
     // Browser fallback: if locked fullscreen loses window focus, attempt immediate focus recovery
     const handleLockedBlur = () => {
-      if (!isPlayerLockedRef.current) return;
       setTimeout(() => {
-        if (!isPlayerLockedRef.current) return;
-        try {
-          window.focus();
-        } catch {
-          // Ignore
-        }
+        if (isPlayerLockedRef.current) window.focus();
       }, 25);
     };
-    window.addEventListener("blur", handleLockedBlur);
+    const recoverFocus = keepsMainFullscreen && !isTauriEnvironment();
+    if (recoverFocus) window.addEventListener("blur", handleLockedBlur);
     return () => {
-      window.removeEventListener("blur", handleLockedBlur);
-    };
-  }, [isActive, isPlayerLocked, isFullscreen, isFullWindow, isFullViewport]);
-
-  useEffect(() => {
-    return () => {
-      void syncPinLockKioskGuard(false, false);
-      if (typeof window !== "undefined") {
-        (window as any).__STITCH_PLAYER_LOCKED__ = false;
-        window.dispatchEvent(new CustomEvent("stitch-player-lock-change", { detail: { isLocked: false } }));
-      }
+      if (recoverFocus) window.removeEventListener("blur", handleLockedBlur);
+      setMainWindowGuard(lockId, null);
       try {
-        (navigator as any)?.keyboard?.unlock?.();
+        (navigator as any).keyboard?.unlock?.();
       } catch {
         // Ignore
       }
     };
-  }, []);
+  }, [lockId, ownsMainWindow, keepsMainFullscreen]);
 
   useEffect(() => {
     if (!startFullscreen) return;
@@ -8895,7 +8896,7 @@ function UnifiedPlayerCore({
   // While a card from the map is shown over this player, its own clip waits, so that only one
   // video is decoded.
   const playerId = cfgStorage.isMapPlayer ? "map" : "main";
-  const isMirrorOver = Boolean(useGroupMirror()) && playerId === "main";
+  const isMirrorOver = Boolean(useGroupMirror()) && playerId === "main" && !isPlayerLocked;
   const isPreviewOver = useIsPreviewOver(playerId) || isMirrorOver;
   const playPauseToggleRef = useRef(handlePlayPauseToggle);
   playPauseToggleRef.current = handlePlayPauseToggle;
@@ -8921,7 +8922,9 @@ function UnifiedPlayerCore({
         if (video && isPhoto(video.file as unknown as File)) return photoImgRef.current;
         return activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
       },
-      togglePlay: () => playPauseToggleRef.current(),
+      togglePlay: () => {
+        if (!refuseWhileLocked(playerId)) playPauseToggleRef.current();
+      },
     });
     return () => setGroupMirror(null);
   }, [groupTitle, mirrorToMain, isActive]);
@@ -8938,8 +8941,24 @@ function UnifiedPlayerCore({
     }
     return leftOffRef.current.seconds;
   }, [activeVideo?.id, jumpToTime]);
+  // The marker goes away once it was used, or after ten seconds of watching.
+  const [isLeftOffDone, setIsLeftOffDone] = useState(false);
+  useEffect(() => setIsLeftOffDone(false), [activeVideo?.id, jumpToTime]);
+  useEffect(() => {
+    if (!isPlaying || isLeftOffDone || !(leftOffAt > 0) || !activeVideo) return;
+    const { startTime } = activeVideo;
+    let watchedSec = 0;
+    let atMarkerSec = 0;
+    const timer = setInterval(() => {
+      watchedSec += 1;
+      const seconds = (currentTimestampRef.current - startTime) / 1000;
+      atMarkerSec = Math.abs(seconds - leftOffAt) < 5 ? atMarkerSec + 1 : 0;
+      if (watchedSec >= 10 || atMarkerSec >= 3) setIsLeftOffDone(true);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isPlaying, isLeftOffDone, leftOffAt, activeVideo?.id, jumpToTime]);
   const renderSavedPosition = () => {
-    if (!activeVideo || isFlagActive) return null;
+    if (!activeVideo || isFlagActive || isLeftOffDone) return null;
     if (Math.abs((currentTimestamp - activeVideo.startTime) / 1000 - leftOffAt) < 5) return null;
     return (
       <SavedPositionMarker
@@ -8947,6 +8966,7 @@ function UnifiedPlayerCore({
         duration={activeVideo.duration || 0}
         onEnter={() => scheduleHoverState(null)}
         onResume={() => {
+          setIsLeftOffDone(true);
           const el = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
           if (el && el.readyState >= 1) el.currentTime = leftOffAt;
           const timestamp = activeVideo.startTime + leftOffAt * 1000;
@@ -9866,7 +9886,7 @@ function UnifiedPlayerCore({
     };
   }, []);
 
-  const exitCompleteFullscreen = useCallback(async () => {
+  const exitCompleteFullscreen = useCallback(async (keepWindowFullscreen = false) => {
     if (isPlayerLockedRef.current) {
       return;
     }
@@ -9876,7 +9896,7 @@ function UnifiedPlayerCore({
     const saved = preFullscreenStateRef.current;
     preFullscreenStateRef.current = null;
     const nativeFs = await isFullscreenActive();
-    if (nativeFs) {
+    if (nativeFs && !keepWindowFullscreen) {
       await exitFullscreenNative();
     }
     setIsFullscreen(false);
@@ -9887,6 +9907,13 @@ function UnifiedPlayerCore({
       setIsFullViewport(false);
     }
   }, []);
+
+  useEffect(() => {
+    const onLeave = (e: Event) =>
+      void exitCompleteFullscreen(Boolean((e as CustomEvent).detail?.keepWindowFullscreen));
+    window.addEventListener(LEAVE_FULLSCREEN_EVENT, onLeave);
+    return () => window.removeEventListener(LEAVE_FULLSCREEN_EVENT, onLeave);
+  }, [exitCompleteFullscreen]);
 
   // Width of the top-right button row in each window, so the top-left buttons wrap before it.
   const [rightRowWidths, setRightRowWidths] = useState<Record<SurfaceId, number>>({
@@ -10145,7 +10172,7 @@ function UnifiedPlayerCore({
       const from = eventWindow(e);
       return from !== window
         ? from !== undockedPopupRef.current?.win
-        : isUndocked && !isVisibleInMainWindow;
+        : !isVisibleInMainWindow;
     };
 
     const handleLockedSecondaryKeyEvent = (e: KeyboardEvent) => {
@@ -13806,6 +13833,8 @@ function UnifiedPlayerCore({
 
   const onConsumeQueuedNextRef = useRef(onConsumeQueuedNext);
   onConsumeQueuedNextRef.current = onConsumeQueuedNext;
+  const shouldStopAfterRef = useRef(shouldStopAfter);
+  shouldStopAfterRef.current = shouldStopAfter;
 
   const transitionToNextItemOrGap = useCallback(
     (finishedVid: VideoFile | null, reason: string, finishedEl?: HTMLVideoElement | null): boolean => {
@@ -13878,7 +13907,7 @@ function UnifiedPlayerCore({
         ? curSorted.find((v) => v.id === queuedVidRaw.id) || queuedVidRaw
         : null;
 
-      if (!queuedVid && isNonStitchedModeRef.current) {
+      if (!queuedVid && (isNonStitchedModeRef.current || shouldStopAfterRef.current?.(finishedVid))) {
         gapHoldRef.current = null;
         isPlayingRef.current = false;
         setIsPlaying(false);
@@ -22422,7 +22451,8 @@ function UnifiedPlayerCore({
           onClick={(e) => {
             e.stopPropagation();
             e.preventDefault();
-            // Mouse clicks are ignored and do NOT bring up the unlock button
+            // Clicks do nothing here and do NOT bring up the unlock button
+            showLockNotice();
           }}
           onMouseDown={(e) => {
             e.stopPropagation();
@@ -22439,6 +22469,7 @@ function UnifiedPlayerCore({
           onContextMenu={(e) => {
             e.stopPropagation();
             e.preventDefault();
+            showLockNotice();
           }}
           onWheel={(e) => {
             e.stopPropagation();

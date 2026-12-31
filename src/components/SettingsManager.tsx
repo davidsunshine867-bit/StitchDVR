@@ -62,6 +62,7 @@ import {
   getEffectiveTargetFps,
 } from "../performanceSettings";
 import { showInExplorer } from "../showInExplorer";
+import { refuseWhileLocked } from "../playerLock";
 import { DEVIANCE_FORMAT_PRESETS, DevianceFormatOption } from "../clockUtils";
 import {
   AiVisionConfig,
@@ -10152,6 +10153,7 @@ export default function SettingsManager({
                       type="button"
                       disabled={steamCacheBusy || (steamCacheStats?.fileCount ?? 0) === 0}
                       onClick={() => {
+                        if (refuseWhileLocked("any")) return;
                         setSteamCacheBusy(true);
                         void clearSteamDashCache()
                           .then((stats) => {

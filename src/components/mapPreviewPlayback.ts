@@ -13,6 +13,7 @@ import {
   setPlayerAudioMuted,
   setPlayerAudioVolume,
 } from "../utils/playerAudioSync";
+import { usePlayerLocked } from "../playerLock";
 import { isAnyGroupPlaying } from "./mapGroupPlayback";
 import { interruptMapCaptures, resumeMapThumbnails } from "./mapThumbnailHelper";
 
@@ -258,5 +259,6 @@ export function useMapPreview(): MapPreviewState {
 
 /** True while a card is shown over this player. */
 export function useIsPreviewOver(player: PreviewPlayer): boolean {
-  return useSyncExternalStore(subscribe, () => Boolean(state.video) && state.players[player]);
+  const isOver = useSyncExternalStore(subscribe, () => Boolean(state.video) && state.players[player]);
+  return !usePlayerLocked(player) && isOver;
 }
