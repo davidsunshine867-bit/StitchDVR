@@ -5363,6 +5363,8 @@ pub struct DiscoveredSubtitleFile {
   pub path: String,
   pub file_name: String,
   pub content: String,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub raw_bytes: Option<Vec<u8>>,
   pub source: String,
 }
 
@@ -5434,14 +5436,22 @@ fn is_allowed_subtitle_ext(path: &Path) -> bool {
   )
 }
 
-fn read_subtitle_file_limited(path: &Path) -> Option<String> {
+/// Text of a subtitle file, or its raw bytes when it is not UTF-8. Chinese files are often Big5, GBK or UTF-16,
+/// and the app's own page can decode all of those.
+fn read_subtitle_file_limited(path: &Path) -> Option<(String, Option<Vec<u8>>)> {
   const MAX_BYTES: u64 = 4 * 1024 * 1024;
   let meta = fs::metadata(path).ok()?;
   if !meta.is_file() || meta.len() > MAX_BYTES {
     return None;
   }
   let bytes = fs::read(path).ok()?;
-  Some(String::from_utf8_lossy(&bytes).to_string())
+  if bytes.contains(&0) {
+    return Some((String::new(), Some(bytes)));
+  }
+  match String::from_utf8(bytes) {
+    Ok(text) => Some((text, None)),
+    Err(err) => Some((String::new(), Some(err.into_bytes()))),
+  }
 }
 
 fn subtitle_stem_matches(media_stem: &str, candidate_file_name: &str) -> bool {
@@ -5509,11 +5519,12 @@ fn discover_local_subtitles(media_path: String) -> Vec<DiscoveredSubtitleFile> {
       if !seen.insert(key) {
         continue;
       }
-      if let Some(content) = read_subtitle_file_limited(&p) {
+      if let Some((content, raw_bytes)) = read_subtitle_file_limited(&p) {
         results.push(DiscoveredSubtitleFile {
           path: p_str,
           file_name: file_name.to_string(),
           content,
+          raw_bytes,
           source: "sidecar".to_string(),
         });
       }

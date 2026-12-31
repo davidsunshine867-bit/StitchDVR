@@ -64,6 +64,8 @@ export interface SubtitleStyleConfig {
   textTransform: SubtitleTextTransform;
   textColor: string;
   textOpacity: number;
+  /** Opacity of the older lines in Overlay mode (0..1) */
+  overlayHistoryOpacity: number;
   shadowEnabled: boolean;
   shadowLayers: number;
   shadowOffsetX: number;
@@ -130,6 +132,8 @@ export interface SubtitlePositionOverride {
   xPct: number;
   /** Percentage of stage height for box top edge (when anchorMode === "edge") or legacy anchor (0..100) */
   yPct: number;
+  /** Bottom edge of the box (0..100), used when lines move upwards so the newest line keeps its place */
+  bottomPct?: number;
   /** Wheel-adjusted font scale multiplier (0.5..3.0) */
   scale: number;
   /** Optional user-resized box width percentage of stage width (16..98) */
@@ -189,6 +193,8 @@ export interface SubtitleWorkstationSettings {
   overlayScrollDirection: SubtitleOverlayScrollDirection;
   /** How many older Overlay history lines to keep on screen when newer text arrives (0..5; default 1) */
   overlayKeepCount: number;
+  /** Chat Log direction: "scroll-up" puts new lines at the bottom, "scroll-down" puts new lines on top */
+  chatScrollDirection: SubtitleOverlayScrollDirection;
   /** Internal defaults revision so upgraded installs receive new recommended caption defaults once */
   defaultsRevision?: number;
   activeStyle: SubtitleStyleConfig;

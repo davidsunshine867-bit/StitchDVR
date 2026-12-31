@@ -22,6 +22,7 @@ import {
   formatMpcAudioLabel,
   formatMpcSubtitleLabel,
 } from "./cueStore";
+import { DirectionButtons } from "./DirectionButtons";
 import type {
   AudioTrackInfo,
   EmbeddedSubtitleMeta,
@@ -46,6 +47,7 @@ interface SubtitlePopoverProps {
   durationSpeedBias?: number;
   overlayScrollDirection?: SubtitleOverlayScrollDirection;
   overlayKeepCount?: number;
+  chatScrollDirection?: SubtitleOverlayScrollDirection;
   audioTracks?: AudioTrackInfo[];
   activeAudioTrackId?: string | null;
   isAudioExtracting?: boolean;
@@ -66,6 +68,7 @@ interface SubtitlePopoverProps {
   onChangeDisplayMode: (mode: SubtitleDisplayMode) => void;
   onChangeHoldMode: (mode: SubtitleHoldMode) => void;
   onChangeOverlayScrollDirection?: (dir: SubtitleOverlayScrollDirection) => void;
+  onChangeChatScrollDirection?: (dir: SubtitleOverlayScrollDirection) => void;
   onChangeOverlayKeepCount?: (count: number) => void;
   onImportLocalFiles: (files: FileList) => void;
   onRescanLocalSidecars: () => void;
@@ -108,6 +111,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
   durationSpeedBias = 2,
   overlayScrollDirection = "scroll-down",
   overlayKeepCount = 1,
+  chatScrollDirection = "scroll-up",
   audioTracks = [],
   activeAudioTrackId = null,
   isAudioExtracting = false,
@@ -128,6 +132,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
   onChangeDisplayMode,
   onChangeHoldMode,
   onChangeOverlayScrollDirection,
+  onChangeChatScrollDirection,
   onChangeOverlayKeepCount,
   onImportLocalFiles,
   onRescanLocalSidecars,
@@ -857,41 +862,10 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                   <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
                     Overlay Mode Settings
                   </span>
-                  <span className="text-[10px] font-mono text-cyan-400">
-                    {overlayScrollDirection === "scroll-down" ? "New on Top" : "New on Bottom"}
-                  </span>
                 </div>
 
                 {onChangeOverlayScrollDirection && (
-                  <div className="grid grid-cols-2 gap-1">
-                    {(
-                      [
-                        { id: "scroll-down", label: "Scroll Down (New on Top)" },
-                        { id: "scroll-up", label: "Scroll Up (New on Bottom)" },
-                      ] as Array<{ id: SubtitleOverlayScrollDirection; label: string }>
-                    ).map((opt) => {
-                      const active = overlayScrollDirection === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => onChangeOverlayScrollDirection(opt.id)}
-                          className={`px-2 py-1.5 rounded-lg text-[10px] font-medium border transition-colors cursor-pointer ${
-                            active
-                              ? "bg-cyan-950/50 border-cyan-500/70 text-cyan-200"
-                              : "bg-zinc-900/70 border-zinc-800 text-zinc-400 hover:text-zinc-200"
-                          }`}
-                          title={
-                            opt.id === "scroll-down"
-                              ? "Newest caption stays anchored at the top and older lines are pushed down below it."
-                              : "Older captions stay on top and newest captions appear at the bottom."
-                          }
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <DirectionButtons value={overlayScrollDirection} onChange={onChangeOverlayScrollDirection} />
                 )}
 
                 {onChangeOverlayKeepCount && (
@@ -948,6 +922,26 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                     )}
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* Chat Log Mode Settings (Direction; the line counts sit next to it in the style editor) */}
+            {onChangeChatScrollDirection && (
+              <div className="space-y-2 pt-2 border-t border-zinc-800/80">
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                    Chat Log Mode Settings
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onOpenStyleEditor}
+                    className="text-[10px] font-mono text-cyan-400 hover:text-cyan-200 cursor-pointer"
+                    title="Open the style editor to set how many Chat Log lines appear"
+                  >
+                    Line counts...
+                  </button>
+                </div>
+                <DirectionButtons value={chatScrollDirection} onChange={onChangeChatScrollDirection} />
               </div>
             )}
 

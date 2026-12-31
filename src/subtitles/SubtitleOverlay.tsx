@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Palette, RotateCcw } from "lucide-react";
 import type { OverlayBounds } from "../components/DateTimeHudOverlay";
 import {
   buildCaptionStyleProps,
   buildChatLogBoxStyle,
   buildChatLogLineStyle,
+  getCaptionScriptProps,
 } from "./cueStore";
 import { formatCompactTimestamp } from "./parsers";
 import type {
@@ -22,6 +23,9 @@ interface SubtitleOverlayProps {
   chatLogEntries?: ChatLogLineEntry[];
   displayMode: SubtitleDisplayMode;
   overlayScrollDirection?: SubtitleOverlayScrollDirection;
+  chatScrollDirection?: SubtitleOverlayScrollDirection;
+  /** Set when the track is Chinese, so its characters get a matching font */
+  textScript?: "zh-Hant" | "zh-Hans" | null;
   mediaTimeSec: number;
   style: SubtitleStyleConfig;
   positionOverride: SubtitlePositionOverride | null;
@@ -57,6 +61,7 @@ function resolveCueAnchor(
   mediaTimeSec: number,
   override: SubtitlePositionOverride | null,
   topAnchoredDefault = false,
+  movesUp = false,
 ): {
   xPct: number;
   yPct: number;
@@ -67,6 +72,17 @@ function resolveCueAnchor(
 } {
   if (override) {
     if (override.anchorMode === "edge") {
+      // Lines that move up grow from the bottom edge, so the newest line stays where the box was put
+      if (movesUp && override.bottomPct !== undefined) {
+        return {
+          xPct: Math.max(0, Math.min(100, override.xPct)),
+          yPct: Math.max(0, Math.min(100, override.bottomPct)),
+          align: "center",
+          transformX: "-50%",
+          transformY: "-100%",
+          isEdgeAnchored: true,
+        };
+      }
       return {
         xPct: Math.max(0, Math.min(100, override.xPct)),
         yPct: Math.max(0, Math.min(100, override.yPct)),
@@ -155,8 +171,10 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
   chatLogEntries,
   displayMode,
   overlayScrollDirection = "scroll-down",
+  chatScrollDirection = "scroll-up",
+  textScript,
   mediaTimeSec,
-  style,
+  style: savedStyle,
   positionOverride,
   showSnapGuides,
   isLocked,
@@ -165,6 +183,11 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
   onOpenStyleEditor,
   onBoundsChange,
 }) => {
+  const scriptProps = getCaptionScriptProps(textScript, savedStyle.fontFamily);
+  const style = useMemo(
+    () => ({ ...savedStyle, fontFamily: scriptProps.fontFamily }),
+    [savedStyle, scriptProps.fontFamily],
+  );
   const stageRef = useRef<HTMLDivElement | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
@@ -195,6 +218,9 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
   isLockedRef.current = isLocked;
 
   const isChatMode = displayMode === "chatlog";
+  const movesUp = (isChatMode ? chatScrollDirection : overlayScrollDirection) === "scroll-up";
+  const movesUpRef = useRef(movesUp);
+  movesUpRef.current = movesUp;
   const resolvedChatEntries: ChatLogLineEntry[] = isChatMode
     ? chatLogEntries && chatLogEntries.length > 0
       ? chatLogEntries
@@ -216,6 +242,7 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
     mediaTimeSec,
     positionOverride,
     !isChatMode && overlayScrollDirection === "scroll-down",
+    movesUp,
   );
   const anchorRef = useRef(anchor);
   anchorRef.current = anchor;
@@ -233,9 +260,10 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
 
   useEffect(() => {
     if (displayMode === "chatlog" && style.chatAutoScroll && chatScrollRef.current) {
-      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+      chatScrollRef.current.scrollTop =
+        chatScrollDirection === "scroll-up" ? chatScrollRef.current.scrollHeight : 0;
     }
-  }, [displayMode, resolvedChatEntries.length, currentChatEntry?.cue.id, style.chatAutoScroll]);
+  }, [displayMode, resolvedChatEntries.length, currentChatEntry?.cue.id, style.chatAutoScroll, chatScrollDirection]);
 
   const reportBoundsNow = useCallback(() => {
     const cb = onBoundsChangeRef.current;
@@ -286,20 +314,31 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
     const box = boxRef.current;
     if (!stage || !box) return;
 
-    if (positionOverride?.anchorMode === "edge" && !interactionRef.current) {
+    if (anchor.isEdgeAnchored && !interactionRef.current) {
       const stageRect = stage.getBoundingClientRect();
       const boxRect = box.getBoundingClientRect();
       if (stageRect.width > 0 && stageRect.height > 0) {
         const desiredLeftPx = (anchor.xPct / 100) * stageRect.width - boxRect.width / 2;
-        const desiredTopPx = (anchor.yPct / 100) * stageRect.height;
+        const growsUp = anchor.transformY === "-100%";
+        const desiredTopPx = (anchor.yPct / 100) * stageRect.height - (growsUp ? boxRect.height : 0);
         const maxLeftPx = Math.max(0, stageRect.width - boxRect.width);
         const maxTopPx = Math.max(0, stageRect.height - boxRect.height);
         const clampedLeftPx = Math.max(0, Math.min(maxLeftPx, desiredLeftPx));
         const clampedTopPx = Math.max(0, Math.min(maxTopPx, desiredTopPx));
         const clampedCenterXPct = ((clampedLeftPx + boxRect.width / 2) / stageRect.width) * 100;
-        const clampedTopYPct = (clampedTopPx / stageRect.height) * 100;
+        const clampedYPct = ((clampedTopPx + (growsUp ? boxRect.height : 0)) / stageRect.height) * 100;
         box.style.setProperty("--cc-x", `${clampedCenterXPct.toFixed(3)}%`);
-        box.style.setProperty("--cc-y", `${clampedTopYPct.toFixed(3)}%`);
+        box.style.setProperty("--cc-y", `${clampedYPct.toFixed(3)}%`);
+        // A drag switches the box to its top edge directly in the DOM, so put the right edge back here
+        box.style.transform = `translate(${anchor.transformX}, ${anchor.transformY})`;
+
+        // Boxes placed before this direction existed only know their top edge
+        if (movesUp && positionOverride?.anchorMode === "edge" && positionOverride.bottomPct === undefined) {
+          onChangePositionOverrideRef.current({
+            ...positionOverride,
+            bottomPct: Math.round(((clampedTopPx + boxRect.height) / stageRect.height) * 1000) / 10,
+          });
+        }
       }
     }
 
@@ -308,8 +347,12 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
     hasVisibleCues,
     anchor.xPct,
     anchor.yPct,
-    positionOverride?.anchorMode,
-    positionOverride?.widthPct,
+    anchor.isEdgeAnchored,
+    anchor.transformX,
+    anchor.transformY,
+    movesUp,
+    interactionMode,
+    positionOverride,
     liveScale,
     activeCues,
     chatLogCues,
@@ -380,14 +423,19 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
         const box = boxRef.current;
         let xPct = cur?.xPct ?? anchorRef.current.xPct;
         let yPct = cur?.yPct ?? anchorRef.current.yPct;
+        let bottomPct = cur?.bottomPct;
         let anchorMode = cur?.anchorMode;
 
-        if (!cur && stage && box) {
+        if ((!cur || cur.anchorMode === "edge") && stage && box) {
           const sr = stage.getBoundingClientRect();
           const br = box.getBoundingClientRect();
           if (sr.width > 0 && sr.height > 0) {
-            xPct = ((br.left - sr.left + br.width / 2) / sr.width) * 100;
-            yPct = ((br.top - sr.top) / sr.height) * 100;
+            if (!cur) xPct = ((br.left - sr.left + br.width / 2) / sr.width) * 100;
+            // Keep the edge the box is pinned to, and refresh the other one for its new height
+            if (!cur || movesUpRef.current) yPct = ((br.top - sr.top) / sr.height) * 100;
+            if (!cur || !movesUpRef.current || bottomPct === undefined) {
+              bottomPct = ((br.bottom - sr.top) / sr.height) * 100;
+            }
             anchorMode = "edge";
           }
         }
@@ -397,6 +445,7 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
           yPct: Math.round(yPct * 10) / 10,
           scale: nextScale,
           ...(liveWidthPctRef.current !== undefined ? { widthPct: liveWidthPctRef.current } : {}),
+          ...(bottomPct !== undefined ? { bottomPct: Math.round(bottomPct * 10) / 10 } : {}),
           ...(anchorMode ? { anchorMode } : {}),
         };
         onChangePositionOverrideRef.current(nextOverride);
@@ -433,11 +482,19 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
     }
 
     if (save) {
+      const stageHeight = stageRef.current?.getBoundingClientRect().height || 0;
+      const boxHeight = box?.getBoundingClientRect().height || 0;
       const nextOverride: SubtitlePositionOverride = {
         xPct: Math.round(Math.max(0, Math.min(100, active.liveCenterXPct)) * 10) / 10,
         yPct: Math.round(Math.max(0, Math.min(100, active.liveTopYPct)) * 10) / 10,
         scale: Math.round(liveScaleRef.current * 100) / 100,
         anchorMode: "edge",
+        ...(stageHeight > 0
+          ? {
+              bottomPct:
+                Math.round(Math.min(100, active.liveTopYPct + (boxHeight / stageHeight) * 100) * 10) / 10,
+            }
+          : {}),
         ...(active.liveWidthPct !== undefined
           ? { widthPct: Math.round(Math.max(MIN_WIDTH_PCT, Math.min(MAX_WIDTH_PCT, active.liveWidthPct)) * 10) / 10 }
           : {}),
@@ -686,6 +743,7 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
       {/* Draggable, Horizontally Resizable & Wheel-Scalable Caption Box */}
       <div
         ref={boxRef}
+        lang={scriptProps.lang}
         data-cc-interactive="true"
         data-wheel-passthrough="true"
         onPointerDown={(e) => {
@@ -831,8 +889,8 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
             className="flex flex-col overflow-hidden w-full"
             style={chatBoxStyle}
           >
-            {resolvedChatEntries.map((entry) => {
-              const lineStyle = buildChatLogLineStyle(
+            {(movesUp ? resolvedChatEntries : [...resolvedChatEntries].reverse()).map((entry) => {
+              const { opacity: lineOpacity, ...lineStyle } = buildChatLogLineStyle(
                 style,
                 entry.role,
                 liveScale,
@@ -848,6 +906,7 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
                 <div
                   key={`${entry.role}:${entry.cue.id}`}
                   className="flex items-baseline gap-2 w-full"
+                  style={{ opacity: lineOpacity }}
                 >
                   {style.chatShowTimestamps && (
                     <span className={`text-[11px] font-mono shrink-0 tabular-nums ${tsColorClass}`}>
@@ -886,7 +945,7 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
                   ? {
                       ...textStyle,
                       fontSize: `${(baseFontPx * Math.max(0.76, 0.88 - (ageSteps - 1) * 0.04)).toFixed(1)}px`,
-                      opacity: Math.max(0.55, 0.8 - (ageSteps - 1) * 0.08),
+                      opacity: (style.overlayHistoryOpacity ?? 0.8) * Math.max(0.7, 1 - (ageSteps - 1) * 0.1),
                       transition:
                         style.edgeFadeMs > 0
                           ? `opacity ${style.edgeFadeMs}ms ease, font-size ${style.edgeFadeMs}ms ease`

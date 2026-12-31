@@ -5,9 +5,10 @@ import { isTauriEnvironment } from "../tauriWindowUtils";
 import { invokeTauriCommand } from "../performanceSettings";
 import {
   getMediaStem,
-  guessLanguageFromFilename,
+  guessSubtitleLanguage,
   parseSubtitleFile,
 } from "./parsers";
+import { decodeSubtitleBytes } from "./textDecoding";
 import type {
   AudioTrackInfo,
   ChatLogCueRole,
@@ -39,6 +40,7 @@ export const DEFAULT_SUBTITLE_STYLE: SubtitleStyleConfig = {
   textTransform: "none",
   textColor: "#FFFFFF",
   textOpacity: 1,
+  overlayHistoryOpacity: 0.8,
   shadowEnabled: true,
   shadowLayers: 3,
   shadowOffsetX: 0,
@@ -194,6 +196,7 @@ export const DEFAULT_WORKSTATION_SETTINGS: SubtitleWorkstationSettings = {
   subtitleDurationScaleBias: 2,
   overlayScrollDirection: "scroll-down",
   overlayKeepCount: 1,
+  chatScrollDirection: "scroll-up",
   defaultsRevision: CURRENT_DEFAULTS_REVISION,
   activeStyle: { ...DEFAULT_SUBTITLE_STYLE },
   activePresetId: "cinema-clean",
@@ -253,6 +256,7 @@ export function loadSubtitleSettings(): SubtitleWorkstationSettings {
         : Number.isFinite(parsed.overlayKeepCount)
           ? Math.max(0, Math.min(5, Math.round(Number(parsed.overlayKeepCount))))
           : 1,
+      chatScrollDirection: parsed.chatScrollDirection === "scroll-down" ? "scroll-down" : "scroll-up",
       defaultsRevision: CURRENT_DEFAULTS_REVISION,
       activeStyle: mergedStyle,
       customPresets: Array.isArray(parsed.customPresets) ? parsed.customPresets : [],
@@ -264,6 +268,27 @@ export function loadSubtitleSettings(): SubtitleWorkstationSettings {
   } catch {
     return { ...DEFAULT_WORKSTATION_SETTINGS, activeStyle: { ...DEFAULT_SUBTITLE_STYLE } };
   }
+}
+
+/**
+ * Language tag and font stack for a caption line. Without them Windows may draw Traditional Chinese with a
+ * Simplified Chinese (or Japanese) font, which has different shapes for many characters.
+ */
+export function getCaptionScriptProps(
+  script: "zh-Hant" | "zh-Hans" | null | undefined,
+  fontFamily: string,
+): { lang?: string; fontFamily: string } {
+  if (!script) return { fontFamily };
+  const cjk =
+    script === "zh-Hant"
+      ? '"Microsoft JhengHei UI", "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", "Noto Sans CJK TC", PMingLiU, MingLiU-ExtB'
+      : '"Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Noto Sans CJK SC", SimSun';
+  // Keep the chosen font for Latin letters, and put the Chinese fonts ahead of the generic fallbacks
+  const named = fontFamily
+    .split(",")
+    .map((f) => f.trim())
+    .filter((f) => f && !/^(?:system-ui|ui-monospace|sans-serif|serif|monospace)$/.test(f));
+  return { lang: script, fontFamily: [...named, cjk, "sans-serif"].join(", ") };
 }
 
 export function saveSubtitleSettings(next: SubtitleWorkstationSettings): void {
@@ -335,7 +360,7 @@ export function buildCaptionTextShadow(style: SubtitleStyleConfig): string {
   // Faux thickness micro-halo so users can thicken any font even without variable font weights
   if (style.fauxStrokePx > 0.05) {
     const f = Math.min(3, style.fauxStrokePx * 0.38).toFixed(2);
-    const c = hexToRgba(style.textColor, Math.min(1, style.textOpacity * 0.9));
+    const c = hexToRgba(style.textColor, 0.9);
     shadows.push(`${f}px 0 0 ${c}`, `-${f}px 0 0 ${c}`, `0 ${f}px 0 ${c}`, `0 -${f}px 0 ${c}`);
   }
 
@@ -372,7 +397,9 @@ export function buildCaptionStyleProps(
     fontWeight: style.fontWeight,
     fontStyle: style.italic ? "italic" : "normal",
     textTransform: style.textTransform,
-    color: hexToRgba(style.textColor, style.textOpacity),
+    color: style.textColor,
+    // On the whole line, so its outline and shadow fade together with the letters
+    opacity: Math.max(0, Math.min(1, style.textOpacity)),
     lineHeight: style.lineHeight,
     letterSpacing: "0.01em",
     textShadow: buildCaptionTextShadow(style),
@@ -458,7 +485,7 @@ export function buildChatLogLineStyle(
     role === "history" && style.chatFadeOlderHistory && distance > 0
       ? Math.max(0.35, 1 - distance * 0.16)
       : 1;
-  const finalOpacity = Math.max(0.08, Math.min(1, baseOpacity * fadeFactor));
+  const finalOpacity = Math.max(0, Math.min(1, baseOpacity * fadeFactor));
   const strokeWidth = style.strokeEnabled ? style.strokeWidth : 0;
   const fontPx = Math.max(9, Math.min(120, style.fontSizePx * scaleOverride * sizeScale));
 
@@ -468,7 +495,9 @@ export function buildChatLogLineStyle(
     fontWeight,
     fontStyle: italic ? "italic" : "normal",
     textTransform: style.textTransform,
-    color: hexToRgba(color, finalOpacity),
+    color,
+    // On the whole line, so its outline and shadow fade together with the letters
+    opacity: finalOpacity,
     lineHeight: style.lineHeight,
     textShadow: buildCaptionTextShadow(style),
     WebkitTextStroke:
@@ -659,6 +688,8 @@ interface DiscoveredSubtitleDto {
   path: string;
   fileName: string;
   content: string;
+  /** Set instead of content when the file is not UTF-8 (Big5, GBK, UTF-16...) */
+  rawBytes?: number[] | null;
   source: "sidecar";
 }
 
@@ -682,9 +713,12 @@ export async function discoverLocalSubtitlesForMedia(
     const stem = getMediaStem(mediaPath);
     const tracks: SubtitleTrack[] = [];
     for (const item of items) {
-      const { format, cues } = parseSubtitleFile(item.fileName, item.content);
+      const { format, cues } = parseSubtitleFile(
+        item.fileName,
+        item.rawBytes ? decodeSubtitleBytes(item.rawBytes) : item.content,
+      );
       if (cues.length === 0) continue;
-      const lang = guessLanguageFromFilename(item.fileName);
+      const lang = guessSubtitleLanguage(item.fileName, cues);
       tracks.push({
         id: `sidecar:${item.path}`,
         label: item.fileName,

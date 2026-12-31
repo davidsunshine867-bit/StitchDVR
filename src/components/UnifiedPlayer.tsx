@@ -423,10 +423,11 @@ import type { AudioDspSettings } from "../audio/types";
 import {
   buildUnifiedTimelineCues,
   getMediaStem,
-  guessLanguageFromFilename,
+  guessSubtitleLanguage,
   isSupportedSubtitleFileName,
   parseSubtitleFile,
 } from "../subtitles/parsers";
+import { decodeSubtitleBytes, detectChineseScript } from "../subtitles/textDecoding";
 import type {
   AudioTrackInfo,
   EmbeddedSubtitleMeta,
@@ -1929,10 +1930,10 @@ function UnifiedPlayerCore({
       for (const file of list) {
         if (!isSupportedSubtitleFileName(file.name)) continue;
         try {
-          const text = await file.text();
+          const text = decodeSubtitleBytes(await file.arrayBuffer());
           const { format, cues } = parseSubtitleFile(file.name, text);
           if (cues.length === 0) continue;
-          const lang = guessLanguageFromFilename(file.name);
+          const lang = guessSubtitleLanguage(file.name, cues);
           imported.push({
             id: `imported:${file.name}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`,
             label: file.name,
@@ -2391,6 +2392,13 @@ function UnifiedPlayerCore({
   const activeSubtitleTrack = useMemo(
     () => subtitleTracks.find((t) => t.id === activeSubtitleTrackId) || null,
     [subtitleTracks, activeSubtitleTrackId],
+  );
+  const subtitleScript = useMemo(
+    () =>
+      activeSubtitleTrack
+        ? detectChineseScript(activeSubtitleTrack.cues.slice(0, 400).map((c) => c.text).join("\n"))
+        : null,
+    [activeSubtitleTrack],
   );
   const unifiedSubtitleCues = useMemo(() => {
     if (!activeSubtitleTrack) return [];
@@ -17394,6 +17402,8 @@ function UnifiedPlayerCore({
                 chatLogEntries={chatLogEntries}
                 displayMode={subtitleSettings.displayMode}
                 overlayScrollDirection={subtitleSettings.overlayScrollDirection}
+                chatScrollDirection={subtitleSettings.chatScrollDirection}
+                textScript={subtitleScript}
                 mediaTimeSec={subtitleMediaTimeSec}
                 style={subtitleSettings.activeStyle}
                 positionOverride={activeSubtitleOverride}
@@ -19643,6 +19653,10 @@ function UnifiedPlayerCore({
                     }}
                     onChangeOverlayScrollDirection={(dir) => {
                       updateSubtitleSettings((prev) => ({ ...prev, overlayScrollDirection: dir }));
+                    }}
+                    chatScrollDirection={subtitleSettings.chatScrollDirection}
+                    onChangeChatScrollDirection={(dir) => {
+                      updateSubtitleSettings((prev) => ({ ...prev, chatScrollDirection: dir }));
                     }}
                     onChangeOverlayKeepCount={(count) => {
                       updateSubtitleSettings((prev) => ({
@@ -22470,6 +22484,10 @@ function UnifiedPlayerCore({
         onClose={() => setIsSubtitleStyleOpen(false)}
         style={subtitleSettings.activeStyle}
         displayMode={subtitleSettings.displayMode}
+        overlayScrollDirection={subtitleSettings.overlayScrollDirection}
+        overlayKeepCount={subtitleSettings.overlayKeepCount}
+        chatScrollDirection={subtitleSettings.chatScrollDirection}
+        onChangeLineLayout={(partial) => updateSubtitleSettings((prev) => ({ ...prev, ...partial }))}
         activePresetId={subtitleSettings.activePresetId}
         customPresets={subtitleSettings.customPresets}
         onChangeStyle={(nextStyle: SubtitleStyleConfig, presetId?: string | null) => {

@@ -14,6 +14,7 @@ import {
 import { safeCopyToClipboard } from "../utils";
 import { isTauriEnvironment } from "../tauriWindowUtils";
 import {
+  getCaptionScriptProps,
   openTauriDetachedCaptionsWindow,
   requestCaptionsSync,
   setTauriDetachedCaptionsAlwaysOnTop,
@@ -24,6 +25,7 @@ import {
   exportCuesToVtt,
   formatCompactTimestamp,
 } from "./parsers";
+import { detectChineseScript } from "./textDecoding";
 import type {
   DetachedCaptionsFullTrackPayload,
   DetachedCaptionsSyncPayload,
@@ -96,6 +98,14 @@ const CaptionsTranscriptBody: React.FC<{
   dragHandleProps,
 }) => {
   const [copied, setCopied] = useState(false);
+  const scriptProps = useMemo(
+    () =>
+      getCaptionScriptProps(
+        detectChineseScript(cues.slice(0, 400).map((c) => c.text).join("\n")),
+        '"Inter", "Segoe UI", system-ui, sans-serif',
+      ),
+    [cues],
+  );
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const activeItemRef = useRef<HTMLDivElement | null>(null);
   const lastScrolledKeyRef = useRef<string>("");
@@ -263,7 +273,12 @@ const CaptionsTranscriptBody: React.FC<{
       </div>
 
       {/* Scrollable Caption Log */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto p-3 space-y-1.5">
+      <div
+        ref={scrollRef}
+        lang={scriptProps.lang}
+        className="flex-1 overflow-y-auto p-3 space-y-1.5"
+        style={scriptProps.lang ? { fontFamily: scriptProps.fontFamily } : undefined}
+      >
         {cues.length === 0 ? (
           <div className="h-full flex items-center justify-center text-xs text-zinc-500 text-center px-6">
             Waiting for active subtitle cues. Load a local subtitle track in the CC menu.

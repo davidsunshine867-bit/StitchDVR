@@ -4,6 +4,7 @@ import type {
   SubtitleCuePosition,
   SubtitleFormat,
 } from "./types";
+import { detectChineseScript } from "./textDecoding";
 
 const SUBTITLE_EXTENSIONS = new Set<SubtitleFormat>(["srt", "vtt", "ass", "ssa", "lrc"]);
 
@@ -54,6 +55,9 @@ const LANG_NAME_MAP: Record<string, string> = {
   und: "Unknown",
 };
 
+const CHINESE_TRADITIONAL_LABEL = "Chinese (Traditional)";
+const CHINESE_SIMPLIFIED_LABEL = "Chinese (Simplified)";
+
 export function isSupportedSubtitleFileName(name: string): boolean {
   const ext = name.split(".").pop()?.toLowerCase() as SubtitleFormat | undefined;
   return Boolean(ext && SUBTITLE_EXTENSIONS.has(ext));
@@ -69,6 +73,23 @@ export function guessLanguageFromFilename(name: string): { code: string; label: 
   const base = name.split(/[/\\]/).pop() || name;
   const withoutExt = base.replace(/\.[^.]+$/, "");
   const parts = withoutExt.split(/[._\-\s]+/).filter(Boolean);
+  // zh-TW, zh.Hant, cht, tc, big5 and the Chinese names must win over the plain "zh" below
+  const tail = parts.slice(1).slice(-3).map((p) => p.toLowerCase());
+  const isZh = tail.some((t) => t === "zh" || t === "zho" || t === "chi" || t === "chinese");
+  if (
+    /繁[體体中]|正體/.test(withoutExt) ||
+    tail.some((t) => t === "cht" || t === "tc" || t === "hant" || t === "big5" || t === "traditional") ||
+    (isZh && tail.some((t) => t === "tw" || t === "hk" || t === "mo"))
+  ) {
+    return { code: "zh-Hant", label: CHINESE_TRADITIONAL_LABEL };
+  }
+  if (
+    /[简簡][体體中]/.test(withoutExt) ||
+    tail.some((t) => t === "chs" || t === "hans" || t === "simplified") ||
+    (isZh && tail.some((t) => t === "cn" || t === "sg"))
+  ) {
+    return { code: "zh-Hans", label: CHINESE_SIMPLIFIED_LABEL };
+  }
   for (let i = parts.length - 1; i >= Math.max(0, parts.length - 3); i--) {
     const token = parts[i].toLowerCase();
     if (LANG_NAME_MAP[token]) {
@@ -80,6 +101,16 @@ export function guessLanguageFromFilename(name: string): { code: string; label: 
     }
   }
   return { code: "en", label: "Default" };
+}
+
+/** Language from the file name, or from the text itself when the name does not say which Chinese it is. */
+export function guessSubtitleLanguage(name: string, cues: SubtitleCue[]): { code: string; label: string } {
+  const fromName = guessLanguageFromFilename(name);
+  if (fromName.label !== "Default" && fromName.label !== "Chinese") return fromName;
+  const script = detectChineseScript(cues.slice(0, 400).map((c) => c.text).join("\n"));
+  if (script === "zh-Hant") return { code: script, label: CHINESE_TRADITIONAL_LABEL };
+  if (script === "zh-Hans") return { code: script, label: CHINESE_SIMPLIFIED_LABEL };
+  return fromName;
 }
 
 export function formatSubtitleTimestamp(sec: number, separator: "," | "." = "."): string {
@@ -111,7 +142,7 @@ function sanitizePlainText(input: string): string {
   // Strip HTML/ASS inline tags cleanly without using dangerouslySetInnerHTML
   return input
     .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
+    .replace(/<\/?[a-z][^>]*>|<\d[\d:.]*>/gi, "")
     .replace(/&nbsp;/gi, " ")
     .replace(/&amp;/gi, "&")
     .replace(/&lt;/gi, "<")
@@ -182,33 +213,46 @@ export function detectSubtitleFormat(fileName: string, content: string): Subtitl
   return "srt";
 }
 
+/** Time lines typed with an Asian keyboard can hold full-width digits, colons, commas and arrows. */
+function normalizeSrtTimeLine(line: string): string {
+  return line
+    .replace(/[\uFF01-\uFF5E]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/[\u2014\u2013\u2212]/g, "-")
+    .replace(/\s*(?:-{1,3}>|\u2192)\s*/, " --> ");
+}
+
+const SRT_TIME_LINE =
+  /^\s*(\d{1,3}\s*:\s*\d{1,2}\s*:\s*\d{1,2}(?:\s*[,.:]\s*\d{1,3})?)\s-->\s(\d{1,3}\s*:\s*\d{1,2}\s*:\s*\d{1,2}(?:\s*[,.:]\s*\d{1,3})?)/;
+
+function parseSrtTimestamp(raw: string): number {
+  const [h, m, s, frac = "0"] = raw.replace(/\s/g, "").split(/[:,.]/);
+  return Number(h) * 3600 + Number(m) * 60 + Number(s) + Number(frac) / Math.pow(10, frac.length);
+}
+
 export function parseSrt(raw: string): SubtitleCue[] {
-  const text = stripBomAndNormalize(raw);
-  const blocks = text.split(/\n{2,}/);
+  // Cues are found by their time lines, not by empty lines: some files have spaces on the empty lines, no empty
+  // lines at all, or an empty line inside a cue.
+  const lines = stripBomAndNormalize(raw).split("\n");
+  const timeLines: Array<{ at: number; startSec: number; endSec: number }> = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!/>|\uFF1E|\u2192/.test(lines[i])) continue;
+    const match = SRT_TIME_LINE.exec(normalizeSrtTimeLine(lines[i]));
+    if (!match) continue;
+    timeLines.push({ at: i, startSec: parseSrtTimestamp(match[1]), endSec: parseSrtTimestamp(match[2]) });
+  }
+
   const cues: SubtitleCue[] = [];
   let idx = 0;
+  for (let t = 0; t < timeLines.length; t++) {
+    const { at, startSec, endSec } = timeLines[t];
+    const next = timeLines[t + 1];
+    let end = next ? next.at : lines.length;
+    // The line right above the next time line is that cue's number, unless it belongs to this cue's text
+    if (next && end - 1 > at && /^\s*[\d\uFF10-\uFF19]+\s*$/.test(lines[end - 1])) end--;
 
-  for (const block of blocks) {
-    const lines = block.split("\n").map((l) => l.trimEnd());
-    if (lines.length === 0) continue;
-
-    let timeLineIdx = -1;
-    for (let i = 0; i < Math.min(2, lines.length); i++) {
-      if (lines[i].includes("-->")) {
-        timeLineIdx = i;
-        break;
-      }
-    }
-    if (timeLineIdx === -1) continue;
-
-    const timeLine = lines[timeLineIdx];
-    const match = /([\d:,.\s]+)\s*-->\s*([\d:,.]+)/.exec(timeLine);
-    if (!match) continue;
-    const startSec = parseGenericTimestamp(match[1]);
-    const endSec = parseGenericTimestamp(match[2]);
-    if (startSec === null || endSec === null) continue;
-
-    const payload = sanitizePlainText(lines.slice(timeLineIdx + 1).join("\n"));
+    const rawBody = lines.slice(at + 1, end).join("\n");
+    // Aegisub-style {\an8} tags are common in fan-made SRT files: hide them, keep the text with the others
+    const payload = sanitizePlainText(rawBody.replace(/\{\\[^}]*\}/g, "").replace(/\\N/g, "\n"));
     if (!payload) continue;
     const { speaker, body } = extractInlineSpeaker(payload);
     const bodyLines = body.split("\n").map((l) => l.trim()).filter(Boolean);

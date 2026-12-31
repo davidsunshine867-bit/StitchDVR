@@ -6,10 +6,14 @@ import {
   buildCaptionStyleProps,
   buildChatLogBoxStyle,
   buildChatLogLineStyle,
+  getCaptionScriptProps,
 } from "./cueStore";
+import { DirectionButtons } from "./DirectionButtons";
+import { detectChineseScript } from "./textDecoding";
 import type {
   ChatLogCueRole,
   SubtitleDisplayMode,
+  SubtitleOverlayScrollDirection,
   SubtitleStyleConfig,
   SubtitleStylePreset,
   SubtitleTextTransform,
@@ -20,6 +24,14 @@ interface SubtitleStyleModalProps {
   onClose: () => void;
   style: SubtitleStyleConfig;
   displayMode?: SubtitleDisplayMode;
+  overlayScrollDirection: SubtitleOverlayScrollDirection;
+  overlayKeepCount: number;
+  chatScrollDirection: SubtitleOverlayScrollDirection;
+  onChangeLineLayout: (partial: {
+    overlayScrollDirection?: SubtitleOverlayScrollDirection;
+    overlayKeepCount?: number;
+    chatScrollDirection?: SubtitleOverlayScrollDirection;
+  }) => void;
   activePresetId: string | null;
   customPresets: SubtitleStylePreset[];
   onChangeStyle: (next: SubtitleStyleConfig, presetId?: string | null) => void;
@@ -30,6 +42,8 @@ interface SubtitleStyleModalProps {
 const FONT_OPTIONS = [
   { label: "Inter / System Sans", value: '"Inter", "Segoe UI", system-ui, sans-serif' },
   { label: "JetBrains Mono", value: '"JetBrains Mono", "Consolas", ui-monospace, monospace' },
+  { label: "Microsoft JhengHei (繁體中文 黑體)", value: '"Microsoft JhengHei UI", "Microsoft JhengHei", sans-serif' },
+  { label: "MingLiU (繁體中文 明體)", value: 'PMingLiU, MingLiU, MingLiU-ExtB, serif' },
   { label: "Georgia Serif", value: 'Georgia, "Times New Roman", serif' },
   { label: "Arial / Helvetica", value: 'Arial, Helvetica, sans-serif' },
   { label: "Trebuchet MS", value: '"Trebuchet MS", sans-serif' },
@@ -43,6 +57,10 @@ export const SubtitleStyleModal: React.FC<SubtitleStyleModalProps> = ({
   onClose,
   style,
   displayMode = "overlay",
+  overlayScrollDirection,
+  overlayKeepCount,
+  chatScrollDirection,
+  onChangeLineLayout,
   activePresetId,
   customPresets,
   onChangeStyle,
@@ -73,6 +91,7 @@ export const SubtitleStyleModal: React.FC<SubtitleStyleModalProps> = ({
 
   const allPresets = [...BUILT_IN_STYLE_PRESETS, ...customPresets];
   const { boxStyle, textStyle } = buildCaptionStyleProps(style, 1);
+  const previewScript = getCaptionScriptProps(detectChineseScript(previewText), style.fontFamily);
   const chatBoxStyle = buildChatLogBoxStyle(style, 1);
   const histCount = Math.max(0, Math.min(10, Math.round(style.chatHistoryLines ?? 2)));
   const futCount = Math.max(0, Math.min(10, Math.round(style.chatFutureLines ?? 1)));
@@ -176,7 +195,9 @@ export const SubtitleStyleModal: React.FC<SubtitleStyleModalProps> = ({
               <div className="absolute inset-0 opacity-30 bg-[repeating-linear-gradient(120deg,transparent_0px,transparent_22px,rgba(255,255,255,0.22)_22px,rgba(255,255,255,0.22)_26px)] animate-pulse pointer-events-none" />
             )}
             {previewMode === "chatlog" ? (
-              <div className="relative z-10 w-[82%] max-h-[180px] overflow-y-auto flex flex-col" style={chatBoxStyle}>
+              <div className={`relative z-10 w-[82%] max-h-[180px] overflow-y-auto flex ${
+                  chatScrollDirection === "scroll-down" ? "flex-col-reverse" : "flex-col"
+                }`} style={chatBoxStyle}>
                 {Array.from({ length: Math.min(4, histCount) }).map((_, idx, arr) => {
                   const dist = arr.length - 1 - idx;
                   const sample = [
@@ -186,13 +207,13 @@ export const SubtitleStyleModal: React.FC<SubtitleStyleModalProps> = ({
                     "They should be right around the corner.",
                   ][idx % 4];
                   return (
-                    <div key={`h-${idx}`} className="flex items-baseline gap-2">
+                    <div key={`h-${idx}`} className="flex items-baseline gap-2" style={{ opacity: buildChatLogLineStyle(style, "history", 1, dist).opacity }}>
                       {style.chatShowTimestamps && (
                         <span className="text-[11px] font-mono text-amber-300/75 shrink-0 tabular-nums">
                           [0:0{idx + 1}]
                         </span>
                       )}
-                      <div style={buildChatLogLineStyle(style, "history", 1, dist)}>
+                      <div style={{ ...buildChatLogLineStyle(style, "history", 1, dist), opacity: 1 }}>
                         {style.chatShowSpeakers && previewSpeaker.trim() && (
                           <span className="font-bold mr-1.5 opacity-90">{previewSpeaker.trim()}:</span>
                         )}
@@ -201,13 +222,13 @@ export const SubtitleStyleModal: React.FC<SubtitleStyleModalProps> = ({
                     </div>
                   );
                 })}
-                <div className="flex items-baseline gap-2">
+                <div className="flex items-baseline gap-2" style={{ opacity: buildChatLogLineStyle(style, "current", 1, 0).opacity }}>
                   {style.chatShowTimestamps && (
                     <span className="text-[11px] font-mono text-cyan-300/95 shrink-0 tabular-nums">
                       [0:0{Math.min(4, histCount) + 1}]
                     </span>
                   )}
-                  <div style={buildChatLogLineStyle(style, "current", 1, 0)}>
+                  <div style={{ ...buildChatLogLineStyle(style, "current", 1, 0), opacity: 1 }}>
                     {style.chatShowSpeakers && previewSpeaker.trim() && (
                       <span className="font-bold mr-1.5 opacity-90">{previewSpeaker.trim()}:</span>
                     )}
@@ -222,13 +243,13 @@ export const SubtitleStyleModal: React.FC<SubtitleStyleModalProps> = ({
                     "Ready whenever the speaker begins.",
                   ][idx % 4];
                   return (
-                    <div key={`f-${idx}`} className="flex items-baseline gap-2">
+                    <div key={`f-${idx}`} className="flex items-baseline gap-2" style={{ opacity: buildChatLogLineStyle(style, "future", 1, idx).opacity }}>
                       {style.chatShowTimestamps && (
                         <span className="text-[11px] font-mono text-sky-300/75 shrink-0 tabular-nums">
                           [0:0{Math.min(4, histCount) + 2 + idx}]
                         </span>
                       )}
-                      <div style={buildChatLogLineStyle(style, "future", 1, idx)}>
+                      <div style={{ ...buildChatLogLineStyle(style, "future", 1, idx), opacity: 1 }}>
                         {style.chatShowSpeakers && previewSpeaker.trim() && (
                           <span className="font-bold mr-1.5 opacity-90">{previewSpeaker.trim()}:</span>
                         )}
@@ -239,8 +260,21 @@ export const SubtitleStyleModal: React.FC<SubtitleStyleModalProps> = ({
                 })}
               </div>
             ) : (
-              <div className="relative z-10 text-center" style={boxStyle}>
-                <div style={textStyle}>
+              <div
+                className={`relative z-10 text-center flex gap-1.5 ${
+                  overlayScrollDirection === "scroll-down" ? "flex-col-reverse" : "flex-col"
+                }`}
+                style={boxStyle}
+                lang={previewScript.lang}
+              >
+                {overlayKeepCount > 0 && (
+                  <div
+                    style={{ ...textStyle, fontSize: `${(style.fontSizePx * 0.88).toFixed(1)}px`, opacity: style.overlayHistoryOpacity ?? 0.8 }}
+                  >
+                    Older line
+                  </div>
+                )}
+                <div style={{ ...textStyle, fontFamily: previewScript.fontFamily }}>
                   {previewSpeaker.trim() && (
                     <span className="font-bold text-amber-300 mr-1.5">
                       {previewSpeaker.trim()}:
@@ -389,7 +423,7 @@ export const SubtitleStyleModal: React.FC<SubtitleStyleModalProps> = ({
                 <SliderField
                   label="Text Opacity"
                   value={Math.round(style.textOpacity * 100)}
-                  min={10}
+                  min={0}
                   max={100}
                   step={1}
                   suffix="%"
@@ -619,6 +653,57 @@ export const SubtitleStyleModal: React.FC<SubtitleStyleModalProps> = ({
             </div>
           </div>
 
+          {/* Overlay Line Count & Direction */}
+          <div className="md:col-span-2 lg:col-span-3 p-4 rounded-xl bg-zinc-900/60 border border-cyan-900/50 space-y-3">
+            <div className="text-xs font-mono uppercase tracking-wider text-cyan-300">
+              Overlay Mode: Lines, Direction &amp; Transparency
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <SliderField
+                label="Older Lines Kept on Screen"
+                value={overlayKeepCount}
+                min={0}
+                max={5}
+                step={1}
+                onChange={(v) => {
+                  onChangeLineLayout({ overlayKeepCount: Math.round(v) });
+                  setPreviewMode("overlay");
+                }}
+              />
+              <DirectionButtons
+                value={overlayScrollDirection}
+                onChange={(dir) => {
+                  onChangeLineLayout({ overlayScrollDirection: dir });
+                  setPreviewMode("overlay");
+                }}
+              />
+              <SliderField
+                label="Current Text Opacity (0% = fully transparent)"
+                value={Math.round(style.textOpacity * 100)}
+                min={0}
+                max={100}
+                step={1}
+                suffix="%"
+                onChange={(v) => {
+                  update({ textOpacity: v / 100 });
+                  setPreviewMode("overlay");
+                }}
+              />
+              <SliderField
+                label="History Text Opacity (0% = fully transparent)"
+                value={Math.round((style.overlayHistoryOpacity ?? 0.8) * 100)}
+                min={0}
+                max={100}
+                step={1}
+                suffix="%"
+                onChange={(v) => {
+                  update({ overlayHistoryOpacity: v / 100 });
+                  setPreviewMode("overlay");
+                }}
+              />
+            </div>
+          </div>
+
           {/* Full-Width Dedicated Chat Log Panel */}
           <div className="md:col-span-2 lg:col-span-3 p-4 rounded-xl bg-zinc-900/60 border border-cyan-900/50 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-2.5">
@@ -662,10 +747,10 @@ export const SubtitleStyleModal: React.FC<SubtitleStyleModalProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="p-3 rounded-lg bg-zinc-950/70 border border-zinc-800 space-y-2.5">
                 <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
-                  Line Counts &amp; Auto-Scroll
+                  Line Counts, Direction &amp; Auto-Scroll
                 </div>
                 <SliderField
-                  label="History Lines (above current)"
+                  label={`History Lines (${chatScrollDirection === "scroll-up" ? "above" : "below"} current)`}
                   value={histCount}
                   min={0}
                   max={10}
@@ -682,7 +767,7 @@ export const SubtitleStyleModal: React.FC<SubtitleStyleModalProps> = ({
                   </span>
                 </div>
                 <SliderField
-                  label="Future Lines (below current)"
+                  label={`Future Lines (${chatScrollDirection === "scroll-up" ? "below" : "above"} current)`}
                   value={futCount}
                   min={0}
                   max={10}
@@ -709,6 +794,13 @@ export const SubtitleStyleModal: React.FC<SubtitleStyleModalProps> = ({
                       chatFutureLines: nextFut,
                       chatMaxLines: nextHist + 1 + nextFut,
                     });
+                  }}
+                />
+                <DirectionButtons
+                  value={chatScrollDirection}
+                  onChange={(dir) => {
+                    onChangeLineLayout({ chatScrollDirection: dir });
+                    setPreviewMode("chatlog");
                   }}
                 />
                 <div className="flex flex-wrap gap-1.5 pt-1">
@@ -899,9 +991,9 @@ export const SubtitleStyleModal: React.FC<SubtitleStyleModalProps> = ({
                     onChange={(v) => cfg.onSize(v / 100)}
                   />
                   <SliderField
-                    label="Opacity"
+                    label="Text Opacity (0% = transparent)"
                     value={Math.round(cfg.opacity * 100)}
-                    min={10}
+                    min={0}
                     max={100}
                     step={1}
                     suffix="%"
