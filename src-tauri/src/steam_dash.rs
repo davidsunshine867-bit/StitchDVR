@@ -412,7 +412,13 @@ fn write_cache_limit_gb(cache_dir: &Path, limit_gb: u64) -> Result<u64, String> 
   Ok(clamped)
 }
 
-pub fn enforce_cache_limit(cache_dir: &Path, keep_file: Option<&Path>) {
+fn enforce_cache_limit(cache_dir: &Path, keep_file: Option<&Path>) {
+  enforce_cache_limit_on(cache_dir, keep_file, "");
+}
+
+/// Removes the oldest files whose name starts with `prefix` until the cache fits. A repaired video must not
+/// push out a Steam recording: Steam may have deleted the original by now.
+pub fn enforce_cache_limit_on(cache_dir: &Path, keep_file: Option<&Path>, prefix: &str) {
   let limit_bytes = read_cache_limit_gb(cache_dir).saturating_mul(1024 * 1024 * 1024);
   let Ok(rd) = fs::read_dir(cache_dir) else {
     return;
@@ -457,6 +463,9 @@ pub fn enforce_cache_limit(cache_dir: &Path, keep_file: Option<&Path>) {
       if p == keep {
         continue;
       }
+    }
+    if !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(prefix)) {
+      continue;
     }
     if fs::remove_file(&p).is_ok() {
       total_bytes = total_bytes.saturating_sub(sz);
