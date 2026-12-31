@@ -114,6 +114,14 @@ export interface OfflineMapHoverPayload {
 const camKey = (c: { mx: number; my: number; zoom: number }) =>
   `${c.mx.toFixed(9)},${c.my.toFixed(9)},${c.zoom.toFixed(4)}`;
 
+/** Whatever moved the camera, it stays inside the world: outside of it, drawing would never finish. */
+const keepCameraInWorld = (cam: { mx: number; my: number; zoom: number }): void => {
+  if (!Number.isFinite(cam.zoom)) cam.zoom = 2.2;
+  cam.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, cam.zoom));
+  cam.mx = Number.isFinite(cam.mx) ? ((cam.mx % 1) + 1) % 1 : 0.5;
+  cam.my = Number.isFinite(cam.my) ? Math.max(0, Math.min(1, cam.my)) : latToMercY(20);
+};
+
 interface OfflineVectorMapCanvasProps {
   theme: OfflineMapTheme;
   layerOptions: OfflineMapLayerOptions;
@@ -847,6 +855,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const cam = camRef.current;
+    keepCameraInWorld(cam);
     const worldPx = TILE_SIZE * Math.pow(2, cam.zoom);
     const invWorldPx = 1 / worldPx;
 
@@ -2168,7 +2177,8 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
 
       const startTime = performance.now();
       const step = (now: number) => {
-        const t = Math.min(1, (now - startTime) / durationMs);
+        // After a busy moment, a frame can carry a time from before the start
+        const t = Math.max(0, Math.min(1, (now - startTime) / durationMs));
         const ease = 1 - Math.pow(1 - t, 3);
         camRef.current.mx = (((fromMx + (toMx - fromMx) * ease) % 1) + 1) % 1;
         camRef.current.my = fromMy + (toMy - fromMy) * ease;

@@ -1,6 +1,7 @@
 import { getMediaFileDetails, isTauriDesktop, readNativeFileSlice } from "./platformFs";
 import { isPhoto } from "./utils";
 import { findNearestOfflineCity, getOfflineCitiesSync } from "./map/offlineMapData";
+import { type TimeSlicer, sortInSlices } from "./map/timeSlicer";
 
 export interface GpsCoordinates {
   lat: number;
@@ -503,6 +504,9 @@ function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): nu
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+/** Never more than the real distance, and far quicker: how far apart two latitudes are. */
+const minDistanceKm = (lat1: number, lat2: number): number => Math.abs(lat1 - lat2) * 111.19;
+
 interface OceanBox {
   name: string;
   minLat: number;
@@ -638,6 +642,7 @@ function findNearestCity(
   let nearest = WORLD_CITIES[0];
   let bestDist = Infinity;
   for (const entry of WORLD_CITIES) {
+    if (minDistanceKm(lat, entry.lat) > bestDist) continue;
     const dist = haversineKm(lat, lng, entry.lat, entry.lng);
     if (dist < bestDist) {
       bestDist = dist;
@@ -716,6 +721,7 @@ export function reverseGeocodeCoords(
   let bestDistKm = Infinity;
 
   for (const entry of WORLD_CITIES) {
+    if (minDistanceKm(valid.lat, entry.lat) > entry.radiusKm) continue;
     const dist = haversineKm(valid.lat, valid.lng, entry.lat, entry.lng);
     if (dist <= entry.radiusKm && dist < bestDistKm) {
       bestDistKm = dist;
@@ -1972,6 +1978,8 @@ export interface AsyncCalculatedGpsOptions {
   isCancelled?: () => boolean;
   onProgress?: (processed: number, total: number, matched: number) => void;
   chunkSize?: number;
+  /** Decides when the page gets a turn, instead of every 10 ms. */
+  slicer?: TimeSlicer;
 }
 
 function yieldControl(): Promise<void> {
@@ -2000,8 +2008,10 @@ export async function computeCalculatedGpsLookupAsync(
   const donors: IndexedGpsDonor[] = [];
   const missing: GpsMediaItemLike[] = [];
 
+  const slicer = options?.slicer;
   let lastYield = performance.now();
   for (let i = 0; i < items.length; i++) {
+    if (slicer && (i & 63) === 63) await slicer.tick();
     if (isCancelled?.()) return result;
     const item = items[i];
     const real = resolveGps(item);
@@ -2020,7 +2030,7 @@ export async function computeCalculatedGpsLookupAsync(
     } else if ((item as any).gpsSource !== "manual") {
       missing.push(item);
     }
-    if ((i + 1) % chunkSize === 0 && performance.now() - lastYield >= 10) {
+    if (!slicer && (i + 1) % chunkSize === 0 && performance.now() - lastYield >= 10) {
       await yieldControl();
       if (isCancelled?.()) return result;
       lastYield = performance.now();
@@ -2032,8 +2042,12 @@ export async function computeCalculatedGpsLookupAsync(
     return result;
   }
 
-  donors.sort((a, b) => a.timeMs - b.timeMs);
-  await yieldControl();
+  const byTime = (a: IndexedGpsDonor, b: IndexedGpsDonor) => a.timeMs - b.timeMs;
+  const sorted = slicer
+    ? await sortInSlices(donors, byTime, slicer, () => Boolean(isCancelled?.()))
+    : donors.sort(byTime);
+  if (!sorted) return result;
+  if (!slicer) await yieldControl();
   if (isCancelled?.()) return result;
 
   lastYield = performance.now();
@@ -2041,9 +2055,10 @@ export async function computeCalculatedGpsLookupAsync(
   const totalMissing = missing.length;
 
   for (let i = 0; i < totalMissing; i++) {
+    if (slicer && (i & 15) === 15) await slicer.tick();
     if (isCancelled?.()) return result;
     const item = missing[i];
-    const match = findBestDonorForItem(item, donors, win);
+    const match = findBestDonorForItem(item, sorted, win);
     if (match) {
       result.set(item.id, match);
       matchedCount += 1;
@@ -2051,7 +2066,7 @@ export async function computeCalculatedGpsLookupAsync(
     if ((i + 1) % chunkSize === 0 || i + 1 === totalMissing) {
       if (i + 1 === totalMissing || performance.now() - lastYield >= 10) {
         onProgress?.(i + 1, totalMissing, matchedCount);
-        await yieldControl();
+        if (!slicer) await yieldControl();
         if (isCancelled?.()) return result;
         lastYield = performance.now();
       }

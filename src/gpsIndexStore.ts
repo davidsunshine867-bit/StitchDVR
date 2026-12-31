@@ -1,4 +1,4 @@
-import { get, set, del } from 'idb-keyval';
+import { set, del } from 'idb-keyval';
 import { Album, VideoFile, isYouTubeAlbum } from './types';
 import {
   CalculatedGpsSettings,
@@ -11,7 +11,8 @@ import {
 } from './gpsUtils';
 import { getCachedMediaDetails, getEffectiveGpsCoords } from './mediaDetailsCache';
 import { getManualGpsOverride } from './gpsManualStore';
-import { loadAlbumMediaCache, rehydrateCachedVideos } from './albumMediaCache';
+import { readStoredList } from './workers/mapDataClient';
+import { loadAlbumVideosInBuckets } from './albumMediaCache';
 import {
   ThumbnailPrioritization,
   isBackgroundProcessingPaused,
@@ -193,7 +194,10 @@ const getPersistDelayMs = (albumId: string): number => {
 
 function scheduleItemsPersist(albumId: string): void {
   if (pendingIdbWriteTimers.has(albumId)) return;
-  const timer = setTimeout(() => {
+  const timer = setTimeout(async () => {
+    // Saving before the stored records are read would throw them away
+    if (!albumItemsLoaded.has(albumId)) await ensureAlbumGpsItemsLoaded(albumId);
+    if (pendingIdbWriteTimers.get(albumId) !== timer) return;
     pendingIdbWriteTimers.delete(albumId);
     const items = albumItemsMap.get(albumId);
     if (!items) return;
@@ -215,29 +219,53 @@ export function getGpsFileKey(v: VideoFile): string {
   return v.id;
 }
 
-export async function ensureAlbumGpsItemsLoaded(albumId: string): Promise<Record<string, GpsItemRecord>> {
+const albumItemsLoading = new Map<string, Promise<Record<string, GpsItemRecord>>>();
+
+export function ensureAlbumGpsItemsLoaded(albumId: string): Promise<Record<string, GpsItemRecord>> {
   hydrateSummariesSync();
   if (albumItemsLoaded.has(albumId)) {
-    return albumItemsMap.get(albumId) || {};
+    return Promise.resolve(albumItemsMap.get(albumId) || {});
   }
-  albumItemsLoaded.add(albumId);
-  try {
-    const rec = await get<AlbumGpsItemStore>(`${GPS_ITEMS_IDB_PREFIX}${albumId}`);
-    if (rec && rec.version === GPS_STORE_VERSION && rec.items && typeof rec.items === 'object') {
-      const existing = albumItemsMap.get(albumId) || {};
-      const merged = { ...rec.items, ...existing };
-      albumItemsMap.set(albumId, merged);
-      for (const key in merged) {
-        indexGpsRecordGlobally(key, merged[key]);
+  let loading = albumItemsLoading.get(albumId);
+  if (!loading) {
+    loading = loadAlbumGpsItems(albumId).finally(() => albumItemsLoading.delete(albumId));
+    albumItemsLoading.set(albumId, loading);
+  }
+  return loading;
+}
+
+/** Read in buckets: a big album's index in one piece would hold the page up. */
+async function loadAlbumGpsItems(albumId: string): Promise<Record<string, GpsItemRecord>> {
+  const stored: Record<string, GpsItemRecord> = {};
+  const yieldToPage = createPageYielder();
+  const read = await readStoredList<[string, GpsItemRecord]>(
+    `${GPS_ITEMS_IDB_PREFIX}${albumId}`,
+    'items',
+    async (bucket) => {
+      for (let i = 0; i < bucket.length; i++) {
+        stored[bucket[i][0]] = bucket[i][1];
+        if (i % 200 === 0) await yieldToPage();
       }
-      return merged;
+    },
+  ).catch(() => null);
+  if (read?.version === GPS_STORE_VERSION) {
+    let n = 0;
+    for (const key in stored) {
+      indexGpsRecordGlobally(key, stored[key]);
+      if (++n % 200 === 0) await yieldToPage();
     }
-  } catch {
-    // ignore read errors
+    // What was found meanwhile is newer
+    const found = albumItemsMap.get(albumId);
+    for (const key in found) {
+      stored[key] = found[key];
+      indexGpsRecordGlobally(key, found[key]);
+    }
+    albumItemsMap.set(albumId, stored);
   }
-  const existing = albumItemsMap.get(albumId) || {};
-  albumItemsMap.set(albumId, existing);
-  return existing;
+  const items = albumItemsMap.get(albumId) || {};
+  albumItemsMap.set(albumId, items);
+  albumItemsLoaded.add(albumId);
+  return items;
 }
 
 export function getAlbumGpsRecord(albumId: string, v: VideoFile): GpsItemRecord | null {
@@ -873,10 +901,9 @@ export function startBackgroundGpsScanner(
           let vids = currentVideosProvider?.(album) || [];
 
           if (vids.length === 0) {
-            const cachedRec = await loadAlbumMediaCache(album.id);
-            if (cachedRec && cachedRec.entries.length > 0) {
-              vids = rehydrateCachedVideos(cachedRec.entries);
-            }
+            const yieldToPage = createPageYielder();
+            const stored = await loadAlbumVideosInBuckets(album.id, { tick: yieldToPage });
+            vids = stored?.videos ?? [];
           }
 
           if (vids.length === 0) continue;

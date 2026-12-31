@@ -34,14 +34,12 @@ export interface WorkerThumbQueryRequest {
   aiConfidenceByIdx?: Float32Array | null;
 }
 
-export interface WorkerMapPoint {
-  idx: number;
-  lat: number;
-  lng: number;
-  isCalc: boolean;
-  isOcean: boolean;
-  label: string;
-  subLabel: string;
+/** One entry per point. Flat arrays move to the worker without being copied. */
+export interface WorkerMapPoints {
+  lat: Float64Array;
+  lng: Float64Array;
+  /** 1 = calculated location, 2 = on water */
+  flags: Uint8Array;
 }
 
 export interface WorkerMapClusterOutput {
@@ -52,9 +50,8 @@ export interface WorkerMapClusterOutput {
   hasReal: boolean;
   hasCalculated: boolean;
   isOcean: boolean;
-  primaryLabel: string;
-  primarySubLabel: string;
-  memberIndices: number[];
+  /** Its points are members[firstMember] and the itemCount - 1 after it. */
+  firstMember: number;
 }
 
 export interface WorkerMapClusterRequest {
@@ -77,14 +74,17 @@ type WorkerMessage =
   | {
       type: 'setMapDataset';
       datasetVersion: number;
-      points: WorkerMapPoint[];
+      points: WorkerMapPoints;
     }
   | WorkerMapClusterRequest;
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 const thumbDatasets = new Map<string, { version: number; items: WorkerThumbItem[] }>();
-let mapDataset: { version: number; points: WorkerMapPoint[] } = { version: 0, points: [] };
+let mapDataset: { version: number; points: WorkerMapPoints } = {
+  version: 0,
+  points: { lat: new Float64Array(0), lng: new Float64Array(0), flags: new Uint8Array(0) },
+};
 
 function matchesDaypartHour(h: number, dp: string): boolean {
   if (dp === 'all') return true;
@@ -242,86 +242,67 @@ self.onmessage = (ev: MessageEvent<WorkerMessage>) => {
       maxLng = Math.min(180, bounds.maxLng + lngSpan * 0.45);
     }
 
-    const cellMap = new Map<
-      string,
-      {
-        latSum: number;
-        lngSum: number;
-        count: number;
-        hasReal: boolean;
-        hasCalculated: boolean;
-        oceanCount: number;
-        primaryLabel: string;
-        primarySubLabel: string;
-        memberIndices: number[];
-      }
-    >();
+    interface Cell {
+      key: string;
+      latSum: number;
+      lngSum: number;
+      calcCount: number;
+      oceanCount: number;
+      members: number[];
+    }
+    const cells = new Map<string | number, Cell>();
 
     const indices = msg.filteredIndices;
-    const total = indices ? indices.length : pts.length;
+    const total = indices ? indices.length : pts.lat.length;
+    const isExact = step <= 0.00002;
+    let memberCount = 0;
 
     for (let k = 0; k < total; k++) {
-      const pt = indices ? pts[indices[k]] : pts[k];
-      if (!pt) continue;
-      if (applyBoundsCull) {
-        if (pt.lat < minLat || pt.lat > maxLat || pt.lng < minLng || pt.lng > maxLng) {
-          continue;
-        }
-      }
+      const idx = indices ? indices[k] : k;
+      const lat = pts.lat[idx];
+      const lng = pts.lng[idx];
+      if (applyBoundsCull && (lat < minLat || lat > maxLat || lng < minLng || lng > maxLng)) continue;
 
-      const gx = step <= 0.00002 ? Math.round(pt.lat * 100000) : Math.floor(pt.lat * invStep);
-      const gy = step <= 0.00002 ? Math.round(pt.lng * 100000) : Math.floor(pt.lng * invStep);
-      const key = step <= 0.00002 ? `${pt.lat.toFixed(5)},${pt.lng.toFixed(5)}` : `g:${gx}:${gy}`;
-
-      let cell = cellMap.get(key);
+      const row = Math.floor(lat * invStep);
+      const col = Math.floor(lng * invStep);
+      // Numbers are looked up much faster than text
+      const id = isExact ? `${lat.toFixed(5)},${lng.toFixed(5)}` : row * 1_000_000 + col;
+      let cell = cells.get(id);
       if (!cell) {
-        cell = {
-          latSum: pt.lat,
-          lngSum: pt.lng,
-          count: 1,
-          hasReal: !pt.isCalc,
-          hasCalculated: pt.isCalc,
-          oceanCount: pt.isOcean ? 1 : 0,
-          primaryLabel: pt.label,
-          primarySubLabel: pt.subLabel,
-          memberIndices: [pt.idx],
-        };
-        cellMap.set(key, cell);
-      } else {
-        cell.latSum += pt.lat;
-        cell.lngSum += pt.lng;
-        cell.count += 1;
-        if (pt.isCalc) cell.hasCalculated = true;
-        else cell.hasReal = true;
-        if (pt.isOcean) cell.oceanCount += 1;
-        const memberCap = step <= 0.00002 ? 2000 : 96;
-        if (cell.memberIndices.length < memberCap) {
-          cell.memberIndices.push(pt.idx);
-        }
+        const key = typeof id === 'string' ? id : `g:${row}:${col}`;
+        cell = { key, latSum: 0, lngSum: 0, calcCount: 0, oceanCount: 0, members: [] };
+        cells.set(id, cell);
       }
+      cell.latSum += lat;
+      cell.lngSum += lng;
+      if (pts.flags[idx] & 1) cell.calcCount += 1;
+      if (pts.flags[idx] & 2) cell.oceanCount += 1;
+      cell.members.push(idx);
+      memberCount += 1;
     }
 
+    const members = new Int32Array(memberCount);
     const clusters: WorkerMapClusterOutput[] = [];
-    cellMap.forEach((cell, key) => {
+    let firstMember = 0;
+    cells.forEach((cell) => {
+      const itemCount = cell.members.length;
+      members.set(cell.members, firstMember);
       clusters.push({
-        key,
-        lat: cell.latSum / cell.count,
-        lng: cell.lngSum / cell.count,
-        itemCount: cell.count,
-        hasReal: cell.hasReal,
-        hasCalculated: cell.hasCalculated,
-        isOcean: cell.oceanCount === cell.count,
-        primaryLabel: cell.primaryLabel,
-        primarySubLabel: cell.primarySubLabel,
-        memberIndices: cell.memberIndices,
+        key: cell.key,
+        lat: cell.latSum / itemCount,
+        lng: cell.lngSum / itemCount,
+        itemCount,
+        hasReal: cell.calcCount < itemCount,
+        hasCalculated: cell.calcCount > 0,
+        isOcean: cell.oceanCount === itemCount,
+        firstMember,
       });
+      firstMember += itemCount;
     });
 
-    self.postMessage({
-      type: 'clusterMapResult',
-      reqId: msg.reqId,
-      stale: false,
-      clusters,
-    });
+    self.postMessage(
+      { type: 'clusterMapResult', reqId: msg.reqId, stale: false, clusters, members },
+      { transfer: [members.buffer] },
+    );
   }
 };

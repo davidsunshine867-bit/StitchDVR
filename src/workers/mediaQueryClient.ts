@@ -1,7 +1,7 @@
 import type {
   WorkerThumbItem,
   WorkerThumbQueryRequest,
-  WorkerMapPoint,
+  WorkerMapPoints,
   WorkerMapClusterOutput,
 } from './mediaQueryWorker';
 
@@ -24,7 +24,7 @@ const pendingThumbQueries = new Map<
 const pendingMapClusters = new Map<
   number,
   {
-    resolve: (res: { stale: boolean; clusters?: WorkerMapClusterOutput[] }) => void;
+    resolve: (res: { stale: boolean; clusters?: WorkerMapClusterOutput[]; members?: Int32Array }) => void;
   }
 >();
 
@@ -54,6 +54,7 @@ function getWorker(): Worker | null {
           entry.resolve({
             stale: Boolean(data.stale),
             clusters: data.clusters,
+            members: data.members,
           });
         }
       }
@@ -102,11 +103,15 @@ export function runThumbQueryInWorker(
 
 export function uploadMapDatasetToWorker(
   datasetVersion: number,
-  points: WorkerMapPoint[],
+  points: WorkerMapPoints,
 ): boolean {
   const w = getWorker();
   if (!w) return false;
-  w.postMessage({ type: 'setMapDataset', datasetVersion, points });
+  w.postMessage({ type: 'setMapDataset', datasetVersion, points }, [
+    points.lat.buffer,
+    points.lng.buffer,
+    points.flags.buffer,
+  ]);
   return true;
 }
 
@@ -115,7 +120,7 @@ export function runMapClusterInWorker(
   zoom: number,
   bounds: { minLat: number; maxLat: number; minLng: number; maxLng: number } | null,
   filteredIndices: Int32Array | null,
-): Promise<{ stale: boolean; clusters?: WorkerMapClusterOutput[] }> {
+): Promise<{ stale: boolean; clusters?: WorkerMapClusterOutput[]; members?: Int32Array }> {
   const w = getWorker();
   if (!w) return Promise.resolve({ stale: true });
   const reqId = nextReqId++;
@@ -137,4 +142,4 @@ export function runMapClusterInWorker(
   });
 }
 
-export type { WorkerThumbItem, WorkerMapPoint, WorkerMapClusterOutput };
+export type { WorkerThumbItem, WorkerMapPoints, WorkerMapClusterOutput };
