@@ -7,6 +7,13 @@ export const LAST_STATE_CONFIG_EVENT = "stitch-last-state-config-changed";
 export const ALBUM_LAST_STATE_STORAGE_KEY = "stitch_dvr_album_last_states_v1";
 const MAX_SAVED_ALBUM_STATES = 500;
 
+/** What Cinema was playing: this item and the ones that follow it. */
+export interface SavedCinemaPlay {
+  items: { id: string; name: string; title: string; detail: string }[];
+  hasEnded: boolean;
+  wasWindowFullscreen: boolean;
+}
+
 export interface AlbumLastWatchedState {
   albumId: string;
   albumName?: string | null;
@@ -15,6 +22,7 @@ export interface AlbumLastWatchedState {
   activeVideoName: string | null;
   offsetSec: number;
   savedAt: number;
+  cinema?: SavedCinemaPlay | null;
 }
 
 export interface LastStateConfig {
@@ -55,6 +63,12 @@ export interface LastStateSnapshot {
   isTimelineFiltered: boolean;
   folderFilterContext: string | null;
   playerUi: PlayerUiStateSnapshot;
+  isAppFullscreen?: boolean;
+  /** The player covered the whole window. */
+  isPlayerFullWindow?: boolean;
+  /** The Cinema view covered the whole window. */
+  isCinemaBig?: boolean;
+  cinema?: SavedCinemaPlay | null;
 }
 
 export function getLastStateConfig(): LastStateConfig {
@@ -166,6 +180,7 @@ export function getAllAlbumLastWatchedStates(): Record<string, AlbumLastWatchedS
         offsetSec,
         savedAt:
           typeof entry.savedAt === "number" && Number.isFinite(entry.savedAt) ? entry.savedAt : 0,
+        cinema: Array.isArray(entry.cinema?.items) ? entry.cinema : null,
       };
     }
     return result;
@@ -195,6 +210,7 @@ export function saveAlbumLastWatchedState(state: AlbumLastWatchedState): void {
           ? Math.max(0, state.offsetSec)
           : 0,
       savedAt: Number.isFinite(state.savedAt) ? state.savedAt : Date.now(),
+      cinema: state.cinema ?? null,
     };
 
     const entries = Object.values(all);

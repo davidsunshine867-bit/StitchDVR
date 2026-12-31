@@ -4530,7 +4530,7 @@ export default function AlbumManager({
                             type="button"
                             onClick={() => onPlayAlbum(album)}
                             className="p-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-400 border border-emerald-500/30 transition-colors cursor-pointer active:scale-95"
-                            title="Play Album"
+                            title="Play Album: goes on where you left off"
                           >
                             <Play className="w-3.5 h-3.5 fill-current" />
                           </button>
@@ -4538,7 +4538,7 @@ export default function AlbumManager({
                             type="button"
                             onClick={() => onOpenAlbum(album)}
                             className="p-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600/40 text-blue-400 border border-blue-500/30 transition-colors cursor-pointer active:scale-95"
-                            title="Open in Player"
+                            title={isYouTubeAlbum(album) ? "Open Album" : "Open in Folders"}
                           >
                             <Library className="w-3.5 h-3.5" />
                           </button>
@@ -4874,7 +4874,7 @@ export default function AlbumManager({
                                           onPlayAlbum(album);
                                         }}
                                         className="p-2.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white shadow-xl shadow-emerald-950/80 active:scale-95 transition-transform"
-                                        title="Play Album"
+                                        title="Play Album: goes on where you left off"
                                       >
                                         <Play className="w-4 h-4 fill-current" />
                                       </button>
@@ -4885,7 +4885,7 @@ export default function AlbumManager({
                                           onOpenAlbum(album);
                                         }}
                                         className="p-2.5 rounded-full bg-blue-600 hover:bg-blue-500 text-white shadow-xl shadow-blue-950/80 active:scale-95 transition-transform"
-                                        title="Open Album in Player"
+                                        title={isYouTubeAlbum(album) ? "Open Album" : "Open in Folders"}
                                       >
                                         <Library className="w-4 h-4" />
                                       </button>
@@ -5399,23 +5399,23 @@ export default function AlbumManager({
                             <button
                               onClick={() => onOpenAlbum(album)}
                               className="flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg text-xs font-bold transition-all border shrink-0 bg-blue-600 hover:bg-blue-500 text-white border-blue-500 hover:shadow-[0_0_12px_rgba(59,130,246,0.2)] active:scale-95 cursor-pointer"
-                              title="Activate inside Player and scan all listed directories"
+                              title={isYouTubeAlbum(album) ? "Open Album" : "Load this album and show it in Folders"}
                             >
                               <Library className="w-3 h-3" />
-                              <span>Open Album</span>
+                              <span>{isMobileView || isYouTubeAlbum(album) ? "Open Album" : "Open in Folders"}</span>
                             </button>
                             <button
-                              onClick={() => onPlayAlbum(album, sortedVids[0])}
+                              onClick={() => onPlayAlbum(album)}
                               disabled={isMobileView ? !(mobileStats[album.id]?.count > 0) : sortedVids.length === 0}
                               className={`flex items-center justify-center gap-1 py-1.5 px-3 rounded-lg text-xs font-bold transition-all border shrink-0 cursor-pointer ${
                                 (isMobileView ? !(mobileStats[album.id]?.count > 0) : sortedVids.length === 0)
                                   ? 'bg-zinc-800/40 text-zinc-650 border-zinc-850/30 cursor-not-allowed'
                                   : 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500 hover:shadow-[0_0_12px_rgba(16,185,129,0.2)] active:scale-95'
                               }`}
-                              title="Watch full continuous timeline for this album"
+                              title="Goes on where you left off in this album"
                             >
                               <Play className="w-3 h-3 fill-current" />
-                              <span>Play Loop</span>
+                              <span>Play Album</span>
                             </button>
                             {!isMobileView && (
                               <button

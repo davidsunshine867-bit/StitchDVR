@@ -20,6 +20,10 @@ export interface CinemaPrefs {
   playFullScreen: boolean;
   playNextEpisode: boolean;
   hideWatched: boolean;
+  /** Reads the places and dates of the whole album when Cinema opens, for the vacations. */
+  loadEntireAlbum: boolean;
+  loadVideos: boolean;
+  loadPhotos: boolean;
   showSort: CinemaSort;
   movieSort: CinemaSort;
 }
@@ -32,6 +36,9 @@ const DEFAULT_PREFS: CinemaPrefs = {
   playFullScreen: true,
   playNextEpisode: true,
   hideWatched: false,
+  loadEntireAlbum: false,
+  loadVideos: true,
+  loadPhotos: false,
   showSort: "title",
   movieSort: "title",
 };
@@ -46,6 +53,25 @@ export function loadCinemaPrefs(): CinemaPrefs {
 
 export const saveCinemaPrefs = (prefs: CinemaPrefs) =>
   safeLocalStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+
+let isBig = false;
+let shouldRestoreBig = false;
+
+/** Whether the Cinema view covers the whole window. */
+export const isCinemaBig = () => isBig;
+export const setCinemaBig = (next: boolean) => {
+  isBig = next;
+};
+
+/** After a restart: the Cinema view covers the window again as soon as it is shown. */
+export const restoreCinemaBig = () => {
+  shouldRestoreBig = true;
+};
+export const takeRestoreCinemaBig = () => {
+  const should = shouldRestoreBig;
+  shouldRestoreBig = false;
+  return should;
+};
 
 /** Asks the player to leave full screen; the window itself stays full screen when asked to. */
 export const LEAVE_FULLSCREEN_EVENT = "stitch-leave-player-fullscreen";

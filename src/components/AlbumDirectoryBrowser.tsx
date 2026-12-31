@@ -104,7 +104,6 @@ export interface AlbumDirectoryBrowserProps {
   videos: VideoFile[];
   activePlayingVideo?: VideoFile | null;
   onSelectMedia: (video: VideoFile, offsetSec?: number) => void;
-  onSwitchToPlayback?: () => void;
   variant?: "sidebar" | "player";
   explorerMode?: boolean;
   includePhotos?: boolean;
@@ -129,7 +128,7 @@ export interface AlbumDirectoryBrowserProps {
   onChangeMinScrubThumbnailSize?: (value: number) => void;
   authorizedDrives?: string[];
   /** Set where the Cinema view is offered. */
-  cinema?: Pick<CinemaViewProps, "onPlay" | "onFolderChanges" | "isAlbumLoading" | "onCheckNow">;
+  cinema?: Pick<CinemaViewProps, "onPlay" | "onFolderChanges" | "isAlbumLoading" | "onCheckNow" | "onIncludePhotos">;
 }
 
 interface FolderTreeNode {
@@ -1861,7 +1860,6 @@ export default function AlbumDirectoryBrowser({
   videos,
   activePlayingVideo,
   onSelectMedia,
-  onSwitchToPlayback,
   variant = "player",
   explorerMode = false,
   includePhotos = false,
@@ -3441,17 +3439,6 @@ export default function AlbumDirectoryBrowser({
             >
               <ListChecks className="w-3 h-3 text-blue-400" />
               <span>Queue ({exportQueueSnapshot.items.length})</span>
-            </button>
-          )}
-          {!isSidebar && onSwitchToPlayback && activePlayingVideo && (
-            <button
-              type="button"
-              onClick={onSwitchToPlayback}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-              title="Return to active media playback"
-            >
-              <Play className="w-3 h-3 fill-current" />
-              <span>Now Playing</span>
             </button>
           )}
           {onTogglePhotos && (

@@ -417,17 +417,6 @@ export const checkPathsExist = async (paths: string[]): Promise<boolean[]> => {
   }
 };
 
-export const openMediaInNewWindow = async (
-  mediaPath: string,
-  title?: string,
-): Promise<void> => {
-  if (!isTauriDesktop()) {
-    throw new Error("Opening standalone windows requires the StitchDVR desktop app.");
-  }
-  const { invoke } = await getTauriCore();
-  await invoke("open_media_window", { mediaPath, title: title ?? null });
-};
-
 export interface SteamDashFolderInfo {
   folderPath: string;
   mpdPath: string;

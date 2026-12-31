@@ -1,6 +1,7 @@
 import type { VideoFile } from "../types";
 import { isPhoto, safeLocalStorage } from "../utils";
 import { getWatchProgress, resumeKey, type WatchProgress } from "../resumePlayback";
+import { getTripProgress, type CinemaTrip, type TripItem } from "./vacations";
 import { readMediaName, readQuality, type NamedMedia } from "./mediaNames";
 
 /** The TV shows and movies of an album, as the Cinema view lists them. */
@@ -43,9 +44,10 @@ export interface CinemaLibrary {
   shows: CinemaShow[];
   movies: CinemaMovie[];
   others: VideoFile[];
+  photos: VideoFile[];
 }
 
-export const EMPTY_LIBRARY: CinemaLibrary = { total: 0, shows: [], movies: [], others: [] };
+export const EMPTY_LIBRARY: CinemaLibrary = { total: 0, shows: [], movies: [], others: [], photos: [] };
 export const SPECIALS = 0;
 
 export const videoPath = (video: VideoFile): string =>
@@ -190,6 +192,7 @@ export async function buildCinemaLibrary(
   const shows = new Map<string, FoundEpisode[]>();
   const movies = new Map<string, CinemaMovie>();
   const others: VideoFile[] = [];
+  const photos: VideoFile[] = [];
   const inFolder = new Map<string, number>();
 
   for (let i = 0; i < videos.length; i++) {
@@ -198,7 +201,11 @@ export async function buildCinemaLibrary(
       if (isStale()) return null;
     }
     const video = videos[i];
-    if (video.excluded || isPhoto(video.file as any) || isPhoto(video.name)) continue;
+    if (video.excluded) continue;
+    if (isPhoto(video.file as any) || isPhoto(video.name)) {
+      photos.push(video);
+      continue;
+    }
     const folder = folderOf(videoPath(video));
     inFolder.set(folder, (inFolder.get(folder) ?? 0) + 1);
     const media: NamedMedia = video.isYouTube ? { kind: "other" } : readVideo(video, kept);
@@ -251,6 +258,7 @@ export async function buildCinemaLibrary(
     shows: [...shows].map(([id, found]) => buildShow(id, found)).sort((a, b) => compareTitles(a.title, b.title)),
     movies: [...movies.values()].sort((a, b) => compareTitles(a.title, b.title) || (a.year ?? 0) - (b.year ?? 0)),
     others: others.sort((a, b) => (b.startTime || 0) - (a.startTime || 0)),
+    photos,
   };
 }
 
@@ -298,7 +306,8 @@ export function episodeToPlay(show: CinemaShow): CinemaEpisode {
 
 export type ContinueItem =
   | { kind: "show"; id: string; next: NextUp; lastWatchedMs: number }
-  | { kind: "movie"; id: string; movie: CinemaMovie; lastWatchedMs: number };
+  | { kind: "movie"; id: string; movie: CinemaMovie; lastWatchedMs: number }
+  | { kind: "trip"; id: string; trip: CinemaTrip; next: TripItem; lastWatchedMs: number };
 
 const HIDDEN_KEY = "stitch_dvr_cinema_hidden";
 let hidden: Record<string, number> | null = null;
@@ -319,7 +328,7 @@ export function hideFromContinue(item: ContinueItem): void {
   safeLocalStorage.setItem(HIDDEN_KEY, JSON.stringify(loadHidden()));
 }
 
-export function continueWatching(library: CinemaLibrary): ContinueItem[] {
+export function continueWatching(library: CinemaLibrary, trips: CinemaTrip[]): ContinueItem[] {
   const items: ContinueItem[] = [];
   for (const show of library.shows) {
     const next = nextUp(show);
@@ -330,6 +339,10 @@ export function continueWatching(library: CinemaLibrary): ContinueItem[] {
     if (isInProgress(progress)) {
       items.push({ kind: "movie", id: movie.id, movie, lastWatchedMs: progress.lastWatchedMs });
     }
+  }
+  for (const trip of trips) {
+    const { next, lastWatchedMs } = getTripProgress(trip);
+    if (next) items.push({ kind: "trip", id: trip.id, trip, next, lastWatchedMs });
   }
   return items
     .filter((item) => (loadHidden()[`${item.kind}:${item.id}`] ?? 0) < item.lastWatchedMs)

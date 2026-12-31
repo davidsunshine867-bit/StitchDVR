@@ -212,6 +212,12 @@ export function openByHand(video: VideoFile): number {
   return seconds;
 }
 
+/** The program carries on with this video at a place it kept itself, as after a restart. */
+export function carryOnByHand(video: VideoFile, seconds: number): void {
+  const key = resumeKey(video);
+  if (key) openedByHand = { key, seconds, at: Date.now() };
+}
+
 /** The user asked for the beginning of this video. */
 export function startOverByHand(video: VideoFile): void {
   const key = resumeKey(video);

@@ -85,7 +85,6 @@ import {
   SponsorBlockSegment,
   isSteamDashVideo,
 } from "../types";
-import AlbumDirectoryBrowser from "./AlbumDirectoryBrowser";
 import { FilmstripLoadingText } from "./FilmstripLoadingText";
 import { getFilmstripSettings, useFilmstripSettings } from "../filmstripSettings";
 import AspectLockedFilmstrip, {
@@ -94,6 +93,7 @@ import AspectLockedFilmstrip, {
 import React, {
   useState,
   useRef,
+  useReducer,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -525,6 +525,8 @@ interface UnifiedPlayerProps {
   onSetAlbumThumbnail?: (albumId: string, thumbDataUrl: string) => void;
   onOpenFlags?: () => void;
   onConsumeQueuedNext?: (finishedVideo: VideoFile) => VideoFile | null;
+  /** The video onConsumeQueuedNext would give, to load it ahead. "none": it stops after this one. */
+  peekQueuedNext?: (currentVideo: VideoFile) => VideoFile | "none" | null;
   /** With nothing queued: stop after this video instead of going on with the album. */
   shouldStopAfter?: (finishedVideo: VideoFile) => boolean;
   activeFlagPlayback?: {
@@ -559,9 +561,6 @@ interface UnifiedPlayerProps {
     playerUi: PlayerUiStateSnapshot;
   }) => void;
   isNonStitchedMode?: boolean;
-  onSelectNonStitchedMedia?: (video: VideoFile, offsetSec?: number) => void;
-  nonStitchedBrowserOpen?: boolean;
-  onSetNonStitchedBrowserOpen?: (open: boolean) => void;
   onOpenOnMap?: (videoId: string, coords?: GpsCoordinates | null, zoom?: number | null) => void;
   configNamespace?: string;
   syncConfigWithMain?: boolean;
@@ -859,6 +858,7 @@ function UnifiedPlayerCore({
   onSetAlbumThumbnail,
   onOpenFlags,
   onConsumeQueuedNext,
+  peekQueuedNext,
   shouldStopAfter,
   activeFlagPlayback,
   flagPlaybackProgress,
@@ -871,9 +871,6 @@ function UnifiedPlayerCore({
   initialPlayerUiState,
   onPlayerStateSnapshotChange,
   isNonStitchedMode = false,
-  onSelectNonStitchedMedia,
-  nonStitchedBrowserOpen,
-  onSetNonStitchedBrowserOpen,
   onOpenOnMap,
   undockedPopup = null,
   onToggleUndock,
@@ -1438,6 +1435,7 @@ function UnifiedPlayerCore({
     return block.startTime + timeInside;
   }, [findContigBlockBinarySearch]);
 
+  const [videoLoadRequest, requestVideoLoad] = useReducer((n: number) => n + 1, 0);
   const lastManualScrubTimeRef = useRef<number | null>(null);
   const lastManualScrubSetTimeRef = useRef<number>(0);
   const pendingManualSeekRef = useRef<boolean>(false);
@@ -3877,23 +3875,6 @@ function UnifiedPlayerCore({
   >(() => initialPlayerUiState?.wheelActionOverride ?? "scrub");
   const isNonStitchedModeRef = useRef(isNonStitchedMode);
   isNonStitchedModeRef.current = isNonStitchedMode;
-  const [internalNonStitchedBrowserOpen, setInternalNonStitchedBrowserOpen] = useState<boolean>(
-    () => Boolean(isNonStitchedMode)
-  );
-  const showNonStitchedBrowser =
-    isNonStitchedMode
-      ? nonStitchedBrowserOpen !== undefined
-        ? nonStitchedBrowserOpen
-        : internalNonStitchedBrowserOpen
-      : false;
-  const setShowNonStitchedBrowser = useCallback(
-    (next: boolean) => {
-      setInternalNonStitchedBrowserOpen(next);
-      onSetNonStitchedBrowserOpen?.(next);
-    },
-    [onSetNonStitchedBrowserOpen]
-  );
-
   const [isRenderingAll, setIsRenderingAll] = useState(false);
 
   const handleRenderAllThumbnails = useCallback(() => {
@@ -8583,6 +8564,12 @@ function UnifiedPlayerCore({
       watchRecordedRef.current = false;
 
       pendingJumpRef.current = null;
+      // Loading waits while a jump is pending. If this video was already the active one by then,
+      // nothing else would start loading it and the player would stay blank.
+      window.setTimeout(() => {
+        const id = activeVideoRef.current?.id;
+        if (id && !pendingJumpRef.current && currentVideoIdRef.current !== id) requestVideoLoad();
+      }, 30);
       return true;
     }
 
@@ -9768,7 +9755,6 @@ function UnifiedPlayerCore({
 
     const onViewportWheel = (e: WheelEvent) => {
       if (!isActive || isPlayerLocked) return;
-      if (isNonStitchedModeRef.current && showNonStitchedBrowser) return;
       if (!videosRef.current || videosRef.current.length === 0) return;
 
       const target = e.target as HTMLElement | null;
@@ -9801,7 +9787,7 @@ function UnifiedPlayerCore({
     return () => {
       viewports.forEach((el) => el.removeEventListener("wheel", onViewportWheel));
     };
-  }, [isActive, isPlayerLocked, showNonStitchedBrowser, popupViewportEl]);
+  }, [isActive, isPlayerLocked, popupViewportEl]);
 
   // Report live player & UI state continuously for "Last State" restoration
   const onPlayerStateSnapshotChangeRef = useRef(onPlayerStateSnapshotChange);
@@ -11727,7 +11713,7 @@ function UnifiedPlayerCore({
     return () => {
       if (probeDelayTimer) clearTimeout(probeDelayTimer);
     };
-  }, [activeVideo, activeVideoIndex, clearWheelSeekQueue, volume, playbackRate]);
+  }, [activeVideo, activeVideoIndex, clearWheelSeekQueue, volume, playbackRate, videoLoadRequest]);
 
   // YouTube Stream Resolution, .vtt Captions, Chapters & SponsorBlock Loader
   useEffect(() => {
@@ -13644,6 +13630,11 @@ function UnifiedPlayerCore({
 
     let nextVid = explicitNextVid || null;
     if (!nextVid && curActive) {
+      const queued = peekQueuedNextRef.current?.(curActive) ?? null;
+      if (queued === "none" || (!queued && isNonStitchedModeRef.current)) return;
+      nextVid = queued;
+    }
+    if (!nextVid && curActive) {
       nextVid = findNextPlayableInSorted(curSorted, curActive) || null;
       if (!nextVid && forceContinuousPlay && curSorted.length > 0 && curSorted[0].id !== curActive.id) {
         nextVid = curSorted[0];
@@ -13833,6 +13824,8 @@ function UnifiedPlayerCore({
 
   const onConsumeQueuedNextRef = useRef(onConsumeQueuedNext);
   onConsumeQueuedNextRef.current = onConsumeQueuedNext;
+  const peekQueuedNextRef = useRef(peekQueuedNext);
+  peekQueuedNextRef.current = peekQueuedNext;
   const shouldStopAfterRef = useRef(shouldStopAfter);
   shouldStopAfterRef.current = shouldStopAfter;
 
@@ -16936,54 +16929,7 @@ function UnifiedPlayerCore({
           }
         }}
       >
-        {isNonStitchedMode && (
-          <div
-            className={
-              showNonStitchedBrowser
-                ? "absolute inset-0 z-[125] bg-zinc-950 overflow-hidden"
-                : "hidden pointer-events-none"
-            }
-            aria-hidden={!showNonStitchedBrowser}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <AlbumDirectoryBrowser
-              album={activeAlbum || null}
-              videos={allVideos && allVideos.length > 0 ? allVideos : videos}
-              activePlayingVideo={activeVideo || null}
-              isVisible={showNonStitchedBrowser}
-              onSelectMedia={(selectedVid, offsetSec = 0) => {
-                setShowNonStitchedBrowser(false);
-                if (onSelectNonStitchedMedia) {
-                  onSelectNonStitchedMedia(selectedVid, offsetSec);
-                } else {
-                  const safeOffset =
-                    offsetSec && offsetSec > 0
-                      ? Math.min(Math.max(0, (selectedVid.duration || 0) - 0.1), offsetSec)
-                      : 0;
-                  pendingJumpRef.current = {
-                    timestamp: selectedVid.startTime + safeOffset * 1000,
-                    videoId: selectedVid.id,
-                    videoName: selectedVid.name,
-                    offsetSec: safeOffset,
-                    reqId: Date.now() + Math.random(),
-                    requestedAt: Date.now(),
-                    autoPlay: true,
-                    fromSearch: false,
-                  };
-                  executeJump("non-stitched-select");
-                }
-              }}
-              onSwitchToPlayback={activeVideo ? () => setShowNonStitchedBrowser(false) : undefined}
-              variant="player"
-              includePhotos={includePhotos}
-              onTogglePhotos={onTogglePhotos}
-              searchQuery={searchQuery}
-              onSearchQueryChange={onSearchQueryChange}
-              minScrubThumbnailSize={minScrubThumbnailSize}
-            />
-          </div>
-        )}
-        {(!videos || videos.length === 0) && !(isNonStitchedMode && showNonStitchedBrowser) && (
+        {(!videos || videos.length === 0) && (
           <div
             id="player-idle-container"
             className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-zinc-950 text-white p-8"
@@ -18801,25 +18747,6 @@ function UnifiedPlayerCore({
               }}
               onClick={(e) => e.stopPropagation()}
             >
-              {/* Non-Stitched Album Folder Browser Toggle */}
-              {isNonStitchedMode && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setShowNonStitchedBrowser(!showNonStitchedBrowser);
-                  }}
-                  className={`px-2.5 py-2 rounded border transition-colors flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
-                    showNonStitchedBrowser
-                      ? "bg-amber-500/30 border-amber-400 text-amber-200"
-                      : "bg-black/75 hover:bg-black/90 text-white border-zinc-800"
-                  }`}
-                  title="Browse Album Folders & Files (Unstitched Library)"
-                >
-                  <FolderOpen className="w-4 h-4 shrink-0" />
-                  <span>Album Folders</span>
-                </button>
-              )}
               {/* Lock Controls Button */}
               <button
                 onClick={(e) => {

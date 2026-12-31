@@ -44,12 +44,18 @@ export interface ContextMenuTarget {
   onAfterRename?: (oldPath: string, newPath: string, newName: string) => void;
   onAfterDelete?: (deletedPath: string) => void;
   extraActions?: ContextMenuExtraAction[];
+  /** When given, the menu shows only these, with everything else behind "More Options". */
+  mainActions?: ContextMenuExtraAction[];
+  /** Makes the menu larger, for a TV; 1 is the usual size. */
+  menuScale?: number;
 }
 
 export interface ContextMenuHandlers {
   onOpenDriveOrFolder: (target: ContextMenuTarget) => void | Promise<void>;
   onPlayFolderAll: (target: ContextMenuTarget) => void | Promise<void>;
   onPlayFile: (target: ContextMenuTarget) => void | Promise<void>;
+  /** Plays in the main player, in a window of its own. Missing where there are no such windows. */
+  onPlayUndocked?: (target: ContextMenuTarget) => void | Promise<void>;
   onPlayNext: (target: ContextMenuTarget) => void;
   onAddToQueue: (target: ContextMenuTarget) => void;
   onOpenOnMap: (target: ContextMenuTarget) => void | Promise<void>;

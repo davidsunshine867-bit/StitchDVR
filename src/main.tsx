@@ -5,6 +5,7 @@ import App from './App.tsx';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
 import './index.css';
 import { initAppearanceEngine } from './appearanceUtils';
+import { adoptNewerResumeFile } from './startup';
 import { DetachedCaptionsStandaloneView } from './subtitles/DetachedCaptionsWindow';
 
 const searchParams =
@@ -28,7 +29,8 @@ console.error = (...args: unknown[]) => {
   }
 };
 
-createRoot(document.getElementById('root')!).render(
+const isMainWindow = !isDetachedCaptionsWindow && !searchParams?.has('standaloneMedia');
+const start = () => createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
       {isDetachedCaptionsWindow ? (
@@ -39,3 +41,10 @@ createRoot(document.getElementById('root')!).render(
     </ErrorBoundary>
   </StrictMode>,
 );
+
+if (isMainWindow) {
+  const patience = new Promise((resolve) => setTimeout(resolve, 2000));
+  void Promise.race([adoptNewerResumeFile(), patience]).then(start);
+} else {
+  start();
+}

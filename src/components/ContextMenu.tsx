@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  ArrowLeft,
   Bookmark,
   BookmarkMinus,
   CheckSquare,
@@ -17,6 +18,7 @@ import {
   Info,
   ListPlus,
   MapPin,
+  MoreHorizontal,
   Pencil,
   Play,
   PlaySquare,
@@ -31,7 +33,7 @@ import {
   ContextMenuTarget,
   normalizeContextPathForDisplay,
 } from "../contextMenuTypes";
-import { isTauriDesktop, openMediaInNewWindow } from "../platformFs";
+import { isTauriDesktop } from "../platformFs";
 import { isPhoto, safeCopyToClipboard } from "../utils";
 import { requestOpenLocationOnMap } from "../gpsUtils";
 import { getEffectiveGpsCoords } from "../mediaDetailsCache";
@@ -102,6 +104,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     top: y,
   });
   const [focusedIndex, setFocusedIndex] = useState<number>(-1);
+  const [isMoreOpen, setIsMoreOpen] = useState(false);
   const isDesktop = isTauriDesktop();
   const displayPath = normalizeContextPathForDisplay(target.path) || target.name;
   const existingBookmark = findBookmarkByPath(target.path, target.type);
@@ -114,33 +117,6 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         title: ok ? "Copied to Clipboard" : "Clipboard Error",
         message: ok ? `${label}: ${text}` : "Unable to copy path to clipboard.",
       });
-    };
-
-    const handleOpenNewWindow = async () => {
-      if (isDesktop) {
-        try {
-          await openMediaInNewWindow(target.path, target.name);
-        } catch (err: any) {
-          showAppToast({
-            variant: "error",
-            title: "New Window Failed",
-            message: err?.message || "Unable to open media in new window.",
-          });
-        }
-      } else {
-        const url = `${window.location.origin}${window.location.pathname}?standaloneMedia=${encodeURIComponent(
-          target.path,
-        )}`;
-        const opened = window.open(url, "_blank", "noopener,noreferrer");
-        if (!opened) {
-          showAppToast({
-            variant: "info",
-            message: "Browser blocked opening a new tab; playing inside StitchDVR instead.",
-          });
-          if (target.onPlayPrimary) target.onPlayPrimary();
-          else void handlers.onPlayFile(target);
-        }
-      }
     };
 
     const list: BuiltMenuItem[] = [];
@@ -399,15 +375,15 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           else void handlers.onPlayFile(target);
         },
       });
-      if (target.path) {
+      if (handlers.onPlayUndocked) {
         list.push({
           kind: "action",
-          id: "file-play-window",
-          label: isDesktop ? "Play in New Window" : "Play in New Tab",
+          id: "file-play-undocked",
+          label: isPic ? "Open in Undocked Player" : "Play in Undocked Player",
           icon: <ExternalLink className="w-3.5 h-3.5 text-blue-300" />,
           onSelect: () => {
             onClose();
-            void handleOpenNewWindow();
+            void handlers.onPlayUndocked?.(target);
           },
         });
       }
@@ -596,13 +572,12 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       }
     }
 
-    if (target.extraActions && target.extraActions.length > 0) {
-      list.push({ kind: "separator", id: "sep-extras" });
-      for (const extra of target.extraActions) {
+    const pushOwnActions = (to: BuiltMenuItem[], actions: ContextMenuExtraAction[]) => {
+      for (const extra of actions) {
         if (extra.dividerBefore) {
-          list.push({ kind: "separator", id: `sep-extra-${extra.id}` });
+          to.push({ kind: "separator", id: `sep-extra-${extra.id}` });
         }
-        list.push({
+        to.push({
           kind: "action",
           id: `extra-${extra.id}`,
           label: extra.label,
@@ -615,10 +590,28 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           },
         });
       }
+    };
+    if (target.extraActions && target.extraActions.length > 0) {
+      list.push({ kind: "separator", id: "sep-extras" });
+      pushOwnActions(list, target.extraActions);
     }
 
-    return list;
-  }, [target, displayPath, existingBookmark, isDesktop, handlers, onClose, onOpenModal]);
+    if (!target.mainActions) return list;
+    const switchTo = (isMore: boolean): BuiltMenuItem => ({
+      kind: "action",
+      id: "more-options",
+      label: isMore ? "More Options" : "Back",
+      icon: isMore ? <MoreHorizontal className="w-3.5 h-3.5 text-zinc-300" /> : <ArrowLeft className="w-3.5 h-3.5 text-zinc-300" />,
+      onSelect: () => {
+        setIsMoreOpen(isMore);
+        setFocusedIndex(0);
+      },
+    });
+    if (isMoreOpen) return [switchTo(false), { kind: "separator", id: "sep-back" }, ...list];
+    const short: BuiltMenuItem[] = [];
+    pushOwnActions(short, target.mainActions);
+    return [...short, { kind: "separator", id: "sep-more" }, switchTo(true)];
+  }, [target, displayPath, existingBookmark, isDesktop, handlers, onClose, onOpenModal, isMoreOpen]);
 
   const actionableIndices = useMemo(
     () =>
@@ -649,10 +642,12 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       nextTop = Math.max(pad, surfaceWin.innerHeight - rect.height - pad);
     }
     setCoords({ left: Math.max(pad, nextLeft), top: Math.max(pad, nextTop) });
-  }, [x, y, items.length, surfaceWin]);
+  }, [x, y, items, surfaceWin]);
+
+  // Not in the effect below, which also runs when the pointer moves over another item.
+  useEffect(() => setFocusedIndex(target.mainActions ? 0 : -1), [target]);
 
   useEffect(() => {
-    setFocusedIndex(-1);
     const onPointerDown = (e: PointerEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         onClose();
@@ -699,6 +694,11 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           e.stopPropagation();
           item.onSelect();
         }
+      } else if (e.key === "Backspace" && target.mainActions) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (isMoreOpen) setIsMoreOpen(false);
+        else onClose();
       }
     };
 
@@ -712,7 +712,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       surfaceWin.removeEventListener("blur", onBlur);
       window.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [onClose, actionableIndices, focusedIndex, items, surfaceWin]);
+  }, [onClose, actionableIndices, focusedIndex, items, surfaceWin, target, isMoreOpen]);
 
   const HeaderIcon =
     target.type === "drive" ? (
@@ -734,21 +734,24 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         top: `${coords.top}px`,
         maxHeight: "calc(100vh - 16px)",
       }}
+      data-context-menu
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
       }}
       onClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
-      className="fixed z-[250] w-64 overflow-y-auto bg-zinc-950/98 backdrop-blur-md border border-zinc-800 rounded-xl shadow-2xl p-1.5 text-xs text-zinc-200 select-none animate-in fade-in duration-75"
+      className="fixed z-[250] overflow-y-auto bg-zinc-950/98 backdrop-blur-md border border-zinc-800 rounded-xl shadow-2xl p-1.5 text-xs text-zinc-200 select-none animate-in fade-in duration-75"
     >
+      {/* A section: the glow themes outline every div directly inside a fixed one. */}
+      <section className="w-60" style={{ zoom: target.menuScale }}>
       <div className="px-2.5 py-1.5 border-b border-zinc-900 mb-1 flex items-center gap-2">
         {HeaderIcon}
         <div className="min-w-0 flex-1">
           <div className="font-semibold text-white truncate text-[11px]" title={target.name}>
             {target.name}
           </div>
-          {displayPath !== target.name && (
+          {displayPath !== target.name && !target.mainActions && (
             <div
               className="font-mono text-[10px] text-zinc-500 truncate"
               title={displayPath}
@@ -795,6 +798,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           </button>
         );
       })}
+      </section>
     </div>
   );
 

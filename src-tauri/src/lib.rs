@@ -27,6 +27,7 @@ mod filmstrip;
 mod mp4_dates;
 mod multiscreen;
 mod steam_dash;
+mod startup;
 mod video_repair;
 mod window_watchdog;
 mod youtube;
@@ -5299,65 +5300,6 @@ fn check_paths_exist(paths: Vec<String>) -> Vec<bool> {
     .collect()
 }
 
-fn percent_encode_query_component(input: &str) -> String {
-  let mut out = String::with_capacity(input.len());
-  for b in input.as_bytes() {
-    match b {
-      b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-        out.push(*b as char);
-      }
-      _ => {
-        out.push_str(&format!("%{:02X}", b));
-      }
-    }
-  }
-  out
-}
-
-#[tauri::command]
-fn open_media_window(
-  app: tauri::AppHandle,
-  media_path: String,
-  title: Option<String>,
-) -> Result<(), String> {
-  let clean = normalize_win_cli_str(media_path.trim());
-  if clean.is_empty() {
-    return Err("Media path is empty.".into());
-  }
-  if !Path::new(&clean).exists() {
-    return Err(format!("Media file not found: {clean}"));
-  }
-  let mut hasher = DefaultHasher::new();
-  clean.hash(&mut hasher);
-  let ts = std::time::SystemTime::now()
-    .duration_since(UNIX_EPOCH)
-    .map(|d| d.as_millis())
-    .unwrap_or(0);
-  let label = format!("media-{:x}-{}", hasher.finish() & 0xFFFFFF, ts % 10000);
-  let url_str = format!(
-    "index.html?standaloneMedia={}",
-    percent_encode_query_component(&clean)
-  );
-  let win_title = title
-    .filter(|t| !t.trim().is_empty())
-    .unwrap_or_else(|| {
-      Path::new(&clean)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("StitchDVR Media Player")
-        .to_string()
-    });
-
-  tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::App(url_str.into()))
-    .title(&format!("{win_title} — StitchDVR"))
-    .inner_size(1120.0, 720.0)
-    .min_inner_size(480.0, 320.0)
-    .build()
-    .map_err(|e| format!("Failed to open new player window: {e}"))?;
-
-  Ok(())
-}
-
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiscoveredSubtitleFile {
@@ -8807,7 +8749,10 @@ pub fn run() {
       rename_filesystem_entry,
       delete_filesystem_entry,
       check_paths_exist,
-      open_media_window,
+      startup::get_startup_info,
+      startup::set_starts_with_windows,
+      startup::load_resume_state,
+      startup::save_resume_state,
       discover_local_subtitles,
       probe_media_tracks,
       extract_single_embedded_subtitle,
