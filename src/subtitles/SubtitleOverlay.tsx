@@ -62,6 +62,7 @@ function resolveCueAnchor(
   override: SubtitlePositionOverride | null,
   topAnchoredDefault = false,
   movesUp = false,
+  autoHide = false,
 ): {
   xPct: number;
   yPct: number;
@@ -89,6 +90,26 @@ function resolveCueAnchor(
         align: "center",
         transformX: "-50%",
         transformY: "0%",
+        isEdgeAnchored: true,
+      };
+    }
+    if (topAnchoredDefault) {
+      return {
+        xPct: Math.max(0, Math.min(100, override.xPct)),
+        yPct: override.yPct,
+        align: "center",
+        transformX: "-50%",
+        transformY: "0%",
+        isEdgeAnchored: true,
+      };
+    }
+    if (movesUp && autoHide) {
+      return {
+        xPct: Math.max(0, Math.min(100, override.xPct)),
+        yPct: override.bottomPct ?? override.yPct,
+        align: "center",
+        transformX: "-50%",
+        transformY: "-100%",
         isEdgeAnchored: true,
       };
     }
@@ -188,6 +209,15 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
   );
   const stageRef = useRef<HTMLDivElement | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
+  const currentLineRef = useRef<HTMLDivElement | null>(null);
+  const lastCurrentLayoutRef = useRef<{
+    currentCueId: string;
+    contextKey: string;
+    topPx: number;
+    leftPx: number;
+    stageW: number;
+    stageH: number;
+  } | null>(null);
   const interactionRef = useRef<ActiveInteraction | null>(null);
   const cleanupListenersRef = useRef<(() => void) | null>(null);
 
@@ -218,7 +248,9 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
   const movesUpRef = useRef(movesUp);
   movesUpRef.current = movesUp;
   const hasVisibleCues = entries.length > 0;
-  const primaryCue = (entries.find((e) => e.role === "current") || entries[entries.length - 1])?.cue;
+  const currentEntry = entries.find((e) => e.role === "current");
+  const currentCueId = currentEntry?.cue.id ?? null;
+  const primaryCue = (currentEntry || entries[entries.length - 1])?.cue;
   const anchor = resolveCueAnchor(
     primaryCue,
     mediaTimeSec,
@@ -226,9 +258,63 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
     // Lines come and go here, so the newest one on top must not move with them
     !movesUp && style.chatAutoHide,
     movesUp,
+    style.chatAutoHide,
   );
   const anchorRef = useRef(anchor);
   anchorRef.current = anchor;
+  const currentCueIdRef = useRef(currentCueId);
+  currentCueIdRef.current = currentCueId;
+  const layoutContextKey = useMemo(
+    () =>
+      JSON.stringify([
+        movesUp,
+        positionOverride?.xPct ?? null,
+        positionOverride?.yPct ?? null,
+        positionOverride?.bottomPct ?? null,
+        positionOverride?.anchorMode ?? null,
+        liveWidthPct ?? null,
+        liveScale,
+        style.fontFamily,
+        style.fontSizePx,
+        style.lineHeight,
+        style.maxWidthPct,
+        style.chatFitWidth,
+        style.chatAlign,
+        style.chatPaddingX,
+        style.chatPaddingY,
+        style.chatLineGapPx,
+        style.chatHistorySizeScale,
+        style.chatCurrentSizeScale,
+        style.chatFutureSizeScale,
+        style.chatShowTimestamps,
+        style.chatShowSpeakers,
+      ]),
+    [
+      movesUp,
+      positionOverride?.xPct,
+      positionOverride?.yPct,
+      positionOverride?.bottomPct,
+      positionOverride?.anchorMode,
+      liveWidthPct,
+      liveScale,
+      style.fontFamily,
+      style.fontSizePx,
+      style.lineHeight,
+      style.maxWidthPct,
+      style.chatFitWidth,
+      style.chatAlign,
+      style.chatPaddingX,
+      style.chatPaddingY,
+      style.chatLineGapPx,
+      style.chatHistorySizeScale,
+      style.chatCurrentSizeScale,
+      style.chatFutureSizeScale,
+      style.chatShowTimestamps,
+      style.chatShowSpeakers,
+    ],
+  );
+  const layoutContextKeyRef = useRef(layoutContextKey);
+  layoutContextKeyRef.current = layoutContextKey;
 
   useEffect(() => {
     const s = savedOverride?.scale ?? 1;
@@ -311,12 +397,73 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
   const placeBoxRef = useRef(placeBox);
   placeBoxRef.current = placeBox;
 
+  // Keeps the active current line pinned at its exact pixel position while that same cue stays on screen
+  // (e.g. when a history line expires above/below it, or stage-edge clamping changes, or fitWidth shrinks).
+  const pinCurrentLinePosition = () => {
+    const stage = stageRef.current;
+    const box = boxRef.current;
+    const lineEl = currentLineRef.current;
+    const cueId = currentCueIdRef.current;
+    if (!stage || !box || !lineEl || !cueId || interactionRef.current) {
+      if (!cueId || interactionRef.current) {
+        lastCurrentLayoutRef.current = null;
+      }
+      return;
+    }
+    const stageRect = stage.getBoundingClientRect();
+    const boxRect = box.getBoundingClientRect();
+    const lineRect = lineEl.getBoundingClientRect();
+    if (stageRect.width <= 0 || stageRect.height <= 0 || lineRect.height <= 0) return;
+
+    const curTopPx = lineRect.top - stageRect.top;
+    const curLeftPx = lineRect.left - stageRect.left;
+    const ctxKey = layoutContextKeyRef.current;
+    const prev = lastCurrentLayoutRef.current;
+
+    if (
+      prev &&
+      prev.currentCueId === cueId &&
+      prev.contextKey === ctxKey &&
+      Math.abs(prev.stageW - stageRect.width) < 1 &&
+      Math.abs(prev.stageH - stageRect.height) < 1
+    ) {
+      const dyPx = prev.topPx - curTopPx;
+      const dxPx = prev.leftPx - curLeftPx;
+      if (Math.abs(dyPx) > 0.25 || Math.abs(dxPx) > 0.25) {
+        const curBoxLeftPx = boxRect.left - stageRect.left;
+        const curBoxTopPx = boxRect.top - stageRect.top;
+        const nextBoxLeftPx = curBoxLeftPx + dxPx;
+        const nextBoxTopPx = curBoxTopPx + dyPx;
+        const growsUp = anchorRef.current.transformY === "-100%";
+        const nextCenterXPct = ((nextBoxLeftPx + boxRect.width / 2) / stageRect.width) * 100;
+        const nextAnchorYPct =
+          ((nextBoxTopPx + (growsUp ? boxRect.height : 0)) / stageRect.height) * 100;
+        box.style.setProperty("--cc-x", `${nextCenterXPct.toFixed(3)}%`);
+        box.style.setProperty("--cc-y", `${nextAnchorYPct.toFixed(3)}%`);
+        return;
+      }
+    }
+
+    lastCurrentLayoutRef.current = {
+      currentCueId: cueId,
+      contextKey: ctxKey,
+      topPx: curTopPx,
+      leftPx: curLeftPx,
+      stageW: stageRect.width,
+      stageH: stageRect.height,
+    };
+  };
+  const pinCurrentLinePositionRef = useRef(pinCurrentLinePosition);
+  pinCurrentLinePositionRef.current = pinCurrentLinePosition;
+
   useLayoutEffect(() => {
     if (!hasVisibleCues) {
+      lastCurrentLayoutRef.current = null;
       onBoundsChangeRef.current?.(null);
       return;
     }
     placeBoxRef.current();
+    pinCurrentLinePositionRef.current();
     reportBoundsNow();
   }, [
     hasVisibleCues,
@@ -331,6 +478,7 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
     liveScale,
     entries,
     style,
+    layoutContextKey,
     reportBoundsNow,
   ]);
 
@@ -346,6 +494,7 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
     // The font size changes gradually, so the box reaches its real size only after it was placed
     const ro = new ResizeObserver(() => {
       placeBoxRef.current();
+      pinCurrentLinePositionRef.current();
       scheduleBoundsReport();
     });
     ro.observe(stage);
@@ -879,6 +1028,8 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
             return (
               <div
                 key={`${entry.role}:${entry.cue.id}`}
+                ref={entry.role === "current" ? currentLineRef : undefined}
+                data-cc-role={entry.role}
                 className="flex items-baseline gap-2 w-full"
                 style={{ opacity: lineOpacity }}
               >

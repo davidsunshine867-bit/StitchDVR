@@ -97,10 +97,24 @@ export const DEFAULT_SUBTITLE_STYLE: SubtitleStyleConfig = {
 
 export const MIN_CAPTION_SCALE = 0.1;
 export const MAX_CAPTION_SCALE = 100;
+export const MIN_SUBTITLE_DELAY_MS = -3600000;
+export const MAX_SUBTITLE_DELAY_MS = 3600000;
+export const MIN_DURATION_BIAS = -50;
+export const MAX_DURATION_BIAS = 100;
 
 export function clampCaptionScale(scale: number): number {
   if (!Number.isFinite(scale)) return 1;
   return Math.round(Math.max(MIN_CAPTION_SCALE, Math.min(MAX_CAPTION_SCALE, scale)) * 100) / 100;
+}
+
+export function clampSubtitleDelayMs(ms: number): number {
+  if (!Number.isFinite(ms)) return 0;
+  return Math.round(Math.max(MIN_SUBTITLE_DELAY_MS, Math.min(MAX_SUBTITLE_DELAY_MS, ms)));
+}
+
+export function clampDurationBias(bias: number): number {
+  if (!Number.isFinite(bias)) return 0;
+  return Math.round(Math.max(MIN_DURATION_BIAS, Math.min(MAX_DURATION_BIAS, bias)) * 100) / 100;
 }
 
 /** Outlines, shadows and margins grow with the text, but slower, so huge captions stay crisp. */
@@ -357,7 +371,7 @@ export function loadSubtitleSettings(): SubtitleWorkstationSettings {
     const customPresets: SubtitleStylePreset[] = Array.isArray(parsed.customPresets) ? parsed.customPresets : [];
     let style = { ...DEFAULT_SUBTITLE_STYLE, ...(parsed.activeStyle || {}) } as SubtitleStyleConfig;
     let bias = Number.isFinite(parsed.subtitleDurationScaleBias)
-      ? Math.max(-3, Math.min(3, Number(parsed.subtitleDurationScaleBias)))
+      ? clampDurationBias(Number(parsed.subtitleDurationScaleBias))
       : 2;
     let direction = parsed.chatScrollDirection === "scroll-down" ? "scroll-down" : "scroll-up";
     let presets = customPresets;
@@ -609,25 +623,27 @@ export function buildChatLogLineStyle(
 }
 
 /**
- * Converts a user-facing bias (-3..+3) into a cue duration multiplier:
- *   -3 -> 0.4x duration (2.5x faster)
- *   -2 -> 0.5x duration (2.0x faster)
- *    0 -> 1.0x duration (normal)
- *   +2 -> 2.0x duration (stays 2.0x longer)
- *   +3 -> 2.5x duration (stays 2.5x longer)
+ * Converts a user-facing bias into a cue duration multiplier:
+ *   -3 -> 0.40x duration (2.5x faster)
+ *   -2 -> 0.50x duration (2.0x faster)
+ *    0 -> 1.00x duration (normal)
+ *   +2 -> 2.00x duration (stays 2.0x longer)
+ *   +3 -> 2.50x duration (stays 2.5x longer)
+ *   +10 -> 6.00x duration (stays 6.0x longer)
  */
 export function durationBiasToMultiplier(bias: number): number {
-  const clamped = Math.max(-3, Math.min(3, Number.isFinite(bias) ? bias : 0));
+  const clamped = clampDurationBias(bias);
   if (clamped === 0) return 1;
   if (clamped > 0) return 1 + clamped * 0.5;
   return 1 / (1 + Math.abs(clamped) * 0.5);
 }
 
 export function formatDurationBiasLabel(bias: number): string {
-  const clamped = Math.max(-3, Math.min(3, Number.isFinite(bias) ? bias : 0));
+  const clamped = clampDurationBias(bias);
   if (Math.abs(clamped) < 0.01) return "Normal (1.0x)";
   const mult = durationBiasToMultiplier(clamped);
-  const sign = clamped > 0 ? `+${clamped.toFixed(1)}x` : `${clamped.toFixed(1)}x`;
+  const formatted = Number.isInteger(clamped) ? String(clamped) : clamped.toFixed(Math.abs(clamped * 10 % 1) > 0.01 ? 2 : 1);
+  const sign = clamped > 0 ? `+${formatted}x` : `${formatted}x`;
   return `${sign} (${mult.toFixed(2)}x time)`;
 }
 

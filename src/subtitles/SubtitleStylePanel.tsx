@@ -19,8 +19,9 @@ import {
   applyStylePreset,
   buildChatLogLineStyle,
   clampCaptionScale,
+  clampDurationBias,
+  durationBiasToMultiplier,
   findStylePreset,
-  formatDurationBiasLabel,
   hexToRgba,
   isPresetAdjusted,
 } from "./cueStore";
@@ -506,14 +507,9 @@ const SubtitleStylePanelInner: React.FC<SubtitleStylePanelProps> = ({
                 onChange={(v) => update({ chatAutoHide: !v })}
               />
               {style.chatAutoHide && (
-                <SliderField
-                  label="Time on screen"
+                <DisplayTimeField
                   value={settings.subtitleDurationScaleBias}
-                  display={formatDurationBiasLabel(settings.subtitleDurationScaleBias)}
-                  min={-3}
-                  max={3}
-                  step={0.1}
-                  onChange={(v) => onUpdate((prev) => ({ ...prev, subtitleDurationScaleBias: v }))}
+                  onChange={(v) => onUpdate((prev) => ({ ...prev, subtitleDurationScaleBias: clampDurationBias(v) }))}
                 />
               )}
               <Toggle
@@ -876,6 +872,68 @@ const SliderField: React.FC<{
         className="w-full h-1.5 rounded bg-zinc-800 accent-cyan-400 cursor-pointer"
       />
     </label>
+  );
+};
+
+const DisplayTimeField: React.FC<{ value: number; onChange: (value: number) => void }> = ({
+  value,
+  onChange,
+}) => {
+  const [typed, setTyped] = useState<string | null>(null);
+  const commit = () => {
+    if (typed !== null) {
+      const cleaned = typed.trim().replace(/x$/i, "").replace(/^\+/, "").trim();
+      const parsed = parseFloat(cleaned);
+      if (Number.isFinite(parsed)) onChange(clampDurationBias(parsed));
+      setTyped(null);
+    }
+  };
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-zinc-300">Time on screen</span>
+        <div className="flex items-center gap-1.5">
+          <span className="text-[11px] text-zinc-400 tabular-nums">
+            ({durationBiasToMultiplier(value).toFixed(2)}x time)
+          </span>
+          <input
+            type="text"
+            inputMode="decimal"
+            aria-label="Time on screen value"
+            title="Type any exact Display Time value (e.g. -2, 0, 2, 5, 10). Press Enter to apply."
+            value={typed ?? String(value)}
+            onFocus={(e) => {
+              setTyped(String(value));
+              e.currentTarget.select();
+            }}
+            onChange={(e) => setTyped(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Enter") {
+                commit();
+                e.currentTarget.blur();
+              } else if (e.key === "Escape") {
+                setTyped(null);
+                e.currentTarget.blur();
+              }
+            }}
+            className="w-16 px-2 py-0.5 rounded-lg bg-zinc-950 border border-zinc-700 focus:border-amber-400 focus:outline-none text-right tabular-nums text-xs text-amber-300 select-text"
+          />
+          <span className="text-zinc-400 text-xs">x</span>
+        </div>
+      </div>
+      <input
+        type="range"
+        aria-label="Time on screen"
+        min={-3}
+        max={3}
+        step={0.1}
+        value={Math.max(-3, Math.min(3, value))}
+        onChange={(e) => onChange(parseFloat(e.currentTarget.value))}
+        className="w-full h-1.5 rounded bg-zinc-800 accent-amber-400 cursor-pointer"
+      />
+    </div>
   );
 };
 

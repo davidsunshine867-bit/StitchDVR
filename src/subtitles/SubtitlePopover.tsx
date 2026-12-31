@@ -18,6 +18,9 @@ import {
   X,
 } from "lucide-react";
 import {
+  clampDurationBias,
+  clampSubtitleDelayMs,
+  durationBiasToMultiplier,
   formatDurationBiasLabel,
   formatMpcAudioLabel,
   formatMpcSubtitleLabel,
@@ -137,6 +140,30 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [activeTab, setActiveTab] = useState<MenuTab>("subtitles");
   const [confirmReset, setConfirmReset] = useState(false);
+  const [delayDraft, setDelayDraft] = useState<string | null>(null);
+  const [displayTimeDraft, setDisplayTimeDraft] = useState<string | null>(null);
+
+  const commitDelayDraft = () => {
+    if (delayDraft !== null) {
+      const cleaned = delayDraft.trim().replace(/ms$/i, "").replace(/^\+/, "").trim();
+      const parsed = parseFloat(cleaned);
+      if (Number.isFinite(parsed)) {
+        onChangeSubtitleDelayMs(clampSubtitleDelayMs(parsed));
+      }
+      setDelayDraft(null);
+    }
+  };
+
+  const commitDisplayTimeDraft = () => {
+    if (displayTimeDraft !== null) {
+      const cleaned = displayTimeDraft.trim().replace(/x$/i, "").replace(/^\+/, "").trim();
+      const parsed = parseFloat(cleaned);
+      if (Number.isFinite(parsed)) {
+        onChangeDurationSpeedBias?.(clampDurationBias(parsed));
+      }
+      setDisplayTimeDraft(null);
+    }
+  };
 
   // The menu opens upwards from its button. On a low window it scrolls instead of running off the top.
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -509,9 +536,35 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                     <span className="text-cyan-300">i.e. -500 ms</span> makes the text appear <b>0.5 s earlier</b>.
                   </span>
                 </span>
-                <span className={subtitleDelayMs !== 0 ? "text-cyan-300 tabular-nums" : "text-zinc-500 tabular-nums"}>
-                  {subtitleDelayMs > 0 ? `+${subtitleDelayMs} ms` : `${subtitleDelayMs} ms`}
-                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    aria-label="Subtitle Sync Delay in milliseconds"
+                    title="Type any exact delay in ms (e.g. -2500, 0, 750, 12000). Press Enter to apply."
+                    value={delayDraft ?? String(subtitleDelayMs)}
+                    onFocus={(e) => {
+                      setDelayDraft(String(subtitleDelayMs));
+                      e.currentTarget.select();
+                    }}
+                    onChange={(e) => setDelayDraft(e.target.value)}
+                    onBlur={commitDelayDraft}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === "Enter") {
+                        commitDelayDraft();
+                        e.currentTarget.blur();
+                      } else if (e.key === "Escape") {
+                        setDelayDraft(null);
+                        e.currentTarget.blur();
+                      }
+                    }}
+                    className={`w-20 px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 focus:border-cyan-400 focus:outline-none text-right tabular-nums text-[10px] font-mono select-text ${
+                      subtitleDelayMs !== 0 ? "text-cyan-300" : "text-zinc-200"
+                    }`}
+                  />
+                  <span className="text-zinc-500 text-[10px] font-mono">ms</span>
+                </div>
               </div>
               <div className="flex items-center gap-2 px-1">
                 <span className="text-[9px] font-mono text-zinc-500 shrink-0">-5s</span>
@@ -541,7 +594,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                           : `Advance captions by ${(Math.abs(delta) / 1000).toFixed(1)} s (text appears earlier)`
                     }
                     onClick={() =>
-                      onChangeSubtitleDelayMs(delta === 0 ? 0 : Math.max(-30000, Math.min(30000, subtitleDelayMs + delta)))
+                      onChangeSubtitleDelayMs(delta === 0 ? 0 : clampSubtitleDelayMs(subtitleDelayMs + delta))
                     }
                     className="py-1 rounded bg-zinc-900/70 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 cursor-pointer"
                   >
@@ -569,9 +622,38 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                       <span className="text-amber-300">i.e. -2.0x</span> displays captions <b>half as long</b> (0.50x time).
                     </span>
                   </span>
-                  <span className={Math.abs(durationSpeedBias) >= 0.01 ? "text-amber-300 tabular-nums" : "text-zinc-500 tabular-nums"}>
-                    {formatDurationBiasLabel(durationSpeedBias)}
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-[10px] font-mono text-zinc-500 tabular-nums">
+                      ({durationBiasToMultiplier(durationSpeedBias).toFixed(2)}x time)
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      aria-label="Display Time value"
+                      title="Type any exact Display Time value (e.g. -2, 0, 2, 5, 10). Press Enter to apply."
+                      value={displayTimeDraft ?? String(durationSpeedBias)}
+                      onFocus={(e) => {
+                        setDisplayTimeDraft(String(durationSpeedBias));
+                        e.currentTarget.select();
+                      }}
+                      onChange={(e) => setDisplayTimeDraft(e.target.value)}
+                      onBlur={commitDisplayTimeDraft}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === "Enter") {
+                          commitDisplayTimeDraft();
+                          e.currentTarget.blur();
+                        } else if (e.key === "Escape") {
+                          setDisplayTimeDraft(null);
+                          e.currentTarget.blur();
+                        }
+                      }}
+                      className={`w-16 px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 focus:border-amber-400 focus:outline-none text-right tabular-nums text-[10px] font-mono select-text ${
+                        Math.abs(durationSpeedBias) >= 0.01 ? "text-amber-300" : "text-zinc-200"
+                      }`}
+                    />
+                    <span className="text-zinc-500 text-[10px] font-mono">x</span>
+                  </div>
                 </div>
                 <div className="flex items-center gap-2 px-1">
                   <span className="text-[9px] font-mono text-zinc-500 shrink-0">-3x</span>
