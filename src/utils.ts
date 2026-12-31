@@ -1652,6 +1652,8 @@ let activePhotoThumbDecoders = 0;
 
 const forcedThumbQueue: QueuedThumbTask[] = [];
 let forcedThumbsRunning = 0;
+let slowForcedThumbs = 0;
+const SLOW_FORCED_THUMB_MS = 4000;
 const hasForcedThumbWork = (): boolean => forcedThumbsRunning > 0 || forcedThumbQueue.length > 0;
 
 export const isThumbDecoderBusy = (): boolean =>
@@ -2067,9 +2069,9 @@ const getForcedThumbWorkers = (): number => {
   return cores >= 12 ? 3 : cores >= 8 ? 2 : 1;
 };
 
-/** How many more forced thumbnails to hand in: few at a time, so that the mouse can change the order. */
-export const getForcedThumbRoom = (): number =>
-  Math.max(0, getForcedThumbWorkers() + 1 - forcedThumbsRunning - forcedThumbQueue.length);
+/** How many more forced thumbnails to hand in, with `spare` of them waiting for a free worker. */
+export const getForcedThumbRoom = (spare: number): number =>
+  Math.max(0, getForcedThumbWorkers() + spare - forcedThumbsRunning - forcedThumbQueue.length);
 
 /**
  * Thumbnails the mouse asked for on the Gapless bar. The user prefers them over perfectly smooth
@@ -2086,13 +2088,30 @@ const pumpForcedThumbQueue = () => {
     const onGpu = isForcedThumbOnGpu();
     const startedAt = performance.now();
     forcedThumbsRunning++;
+    // A file that hangs must not hold up the others
+    let holdsWorker = true;
+    let isSlow = false;
+    const freeWorker = () => {
+      if (!holdsWorker) return;
+      holdsWorker = false;
+      forcedThumbsRunning--;
+    };
+    const slowTimer = setTimeout(() => {
+      if (slowForcedThumbs >= getForcedThumbWorkers()) return;
+      slowForcedThumbs++;
+      isSlow = true;
+      freeWorker();
+      pumpForcedThumbQueue();
+    }, SLOW_FORCED_THUMB_MS);
     (isPhoto(task.file)
       ? runPhotoThumbDecode(task.file, task.stage)
       : runVideoThumbDecode(task.file, task.stage, task.seekTimeSeconds, false, onGpu)
     )
       .catch(() => '')
       .then((res) => {
-        forcedThumbsRunning--;
+        clearTimeout(slowTimer);
+        if (isSlow) slowForcedThumbs--;
+        freeWorker();
         videoThumbInFlight.delete(task.dedupeKey);
         if (res) {
           invalidateThumbnailCount();

@@ -7324,7 +7324,8 @@ function UnifiedPlayerCore({
       ? [...underMouse, ...[...missing].sort((a: any, b: any) => distance(a) - distance(b))]
       : underMouse;
     for (const block of wanted) {
-      if (getForcedThumbRoom() <= 0) break;
+      // Nothing waits in line while the mouse picks, so that the newest place always comes next
+      if (getForcedThumbRoom(mouse.isFilling ? 1 : 0) <= 0) break;
       const id = idOf(block);
       if (forcedThumbIdsRef.current.has(id) || (forcedThumbTriesRef.current.get(id) || 0) >= 2) continue;
       forcedThumbTriesRef.current.set(id, (forcedThumbTriesRef.current.get(id) || 0) + 1);
@@ -7349,7 +7350,7 @@ function UnifiedPlayerCore({
     );
     const id = block?.id || block?.originalId;
     if (id && mouse.recentIds[0] !== id && isBlockBlank(block)) {
-      mouse.recentIds = [id, ...mouse.recentIds.filter((other) => other !== id)].slice(0, 6);
+      mouse.recentIds = [id, ...mouse.recentIds.filter((other) => other !== id)].slice(0, 3);
     }
     if (!mouse.timer) mouse.timer = setInterval(() => runGaplessMouseWorkRef.current(), 100);
   };
@@ -9872,6 +9873,10 @@ function UnifiedPlayerCore({
       ? Math.max(150, fsMouseSettingsRef.current.hideDurationMs)
       : 2500;
     popupSleepTimerRef.current = setTimeout(() => {
+      if (gaplessMouseRef.current.isInside) {
+        wakePopupControls();
+        return;
+      }
       popupMouseTrackerRef.current.reset();
       setIsPopupAwake(false);
     }, delay);
@@ -10429,6 +10434,8 @@ function UnifiedPlayerCore({
         isWheelScrubbingActiveRef.current ||
         isDraggingLowerPanelRef.current ||
         activeGripResizeRef.current !== null ||
+        // Resting on the Gapless bar asks for its thumbnails
+        gaplessMouseRef.current.isInside ||
         hasActivePlayerMenuRef.current
       ) {
         triggerPlayerActivityRef.current();
@@ -14113,10 +14120,11 @@ function UnifiedPlayerCore({
               fpsLagging
             ) {
               const wasUnderPressure = isPlaybackPressureActive();
+              // Not the frame rate: the expected one is often a guess, and phones record fewer in the dark
               const isVisiblyChoppy =
                 (droppedPerSec ?? 0) >= 4 ||
                 activeRawEl.readyState < 3 ||
-                (fpsLagging && decodedFps! < expectedFpsNow! * 0.7);
+                (speedRatio !== null && speedRatio < 0.8);
               reportPlaybackDecodePressure(isHevcOr4kNow ? 6500 : 4000, isVisiblyChoppy);
               cancelFootageScrubUntilPause();
               if (!wasUnderPressure) {
