@@ -6280,7 +6280,7 @@ async fn extract_embedded_audio_track(
 
     let cache_dir = std::env::temp_dir().join("stitchdvr-audio-cache");
     let _ = fs::create_dir_all(&cache_dir);
-    let out_path = cache_dir.join(format!("track_{hash:016x}_s{stream_index}.m4a"));
+    let out_path = cache_dir.join(format!("track2_{hash:016x}_s{stream_index}.m4a"));
 
     if out_path.is_file() {
       if let Ok(cm) = fs::metadata(&out_path) {
@@ -6294,7 +6294,7 @@ async fn extract_embedded_audio_track(
       }
     }
 
-    let tmp_path = cache_dir.join(format!("track_{hash:016x}_s{stream_index}.tmp.m4a"));
+    let tmp_path = cache_dir.join(format!("track2_{hash:016x}_s{stream_index}.tmp.m4a"));
     let mut cmd = Command::new(&ffmpeg);
     cmd.args([
       "-v",
@@ -6307,12 +6307,13 @@ async fn extract_embedded_audio_track(
       "-vn",
       "-sn",
       "-dn",
+      // Keep 5.1 and 7.1 for home theaters; the player folds them to stereo when needed
+      "-af",
+      "aformat=channel_layouts=mono|stereo|5.1|7.1",
       "-c:a",
       "aac",
       "-b:a",
-      "192k",
-      "-ac",
-      "2",
+      "448k",
       "-movflags",
       "+faststart",
       tmp_path.to_str().unwrap_or(""),

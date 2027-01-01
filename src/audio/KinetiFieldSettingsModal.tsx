@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Activity,
   AudioWaveform,
@@ -27,7 +27,7 @@ import {
   type OrbitPatternId,
   type SpatialRoomId,
 } from "./types";
-import { applyPresetToAudioSettings } from "./kinetiFieldEngine";
+import { applyPresetToAudioSettings, kinetiFieldEngine } from "./kinetiFieldEngine";
 
 interface KinetiFieldSettingsModalProps {
   isOpen: boolean;
@@ -45,6 +45,16 @@ export const KinetiFieldSettingsModal: React.FC<KinetiFieldSettingsModalProps> =
   onChange,
 }) => {
   const [activeTab, setActiveTab] = useState<StudioTab>("eq-tone");
+
+  const [speakers, setSpeakers] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const read = () => setSpeakers(kinetiFieldEngine.getSpeakerChannels());
+    read();
+    const timer = window.setInterval(read, 1000);
+    return () => window.clearInterval(timer);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -211,6 +221,19 @@ export const KinetiFieldSettingsModal: React.FC<KinetiFieldSettingsModalProps> =
                   })}
                 </div>
               </div>
+
+              {speakers !== null && (
+                <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+                  <Headphones className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                  <span>
+                    {speakers === 2
+                      ? "Windows sound output: stereo. Every movie channel, voices included, is mixed into left and right before the EQ."
+                      : `Windows sound output: ${speakers === 8 ? "7.1" : "5.1"} surround. The EQ runs on each of the ${speakers} channels${
+                          settings.audio8DEnabled ? ", except while 8D is on, which plays in stereo" : ""
+                        }.`}
+                  </span>
+                </div>
+              )}
 
               {/* 10-Band Vertical Graphic Equalizer */}
               <div className="p-4 rounded-xl bg-zinc-900/55 border border-zinc-800 space-y-3">
