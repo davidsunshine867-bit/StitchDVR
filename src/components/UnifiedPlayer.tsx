@@ -16609,6 +16609,28 @@ function UnifiedPlayerCore({
         return updateSubtitleSettings((prev) => ({ ...prev, enabled: !prev.enabled }));
       case "fullscreen":
         return void toggleFullscreen();
+      case "wheelToggle": {
+        const nextMode = wheelActionOverride === "zoom" ? "scrub" : "zoom";
+        setWheelActionOverride(nextMode);
+        showAppToast(
+          nextMode === "zoom"
+            ? "Mouse wheel: Zoom"
+            : `Mouse wheel: Scrub (${formatSpeedMs(scrubSpeedMs)} per click)`,
+          "info",
+        );
+        return;
+      }
+      case "wheelZoom":
+        setWheelActionOverride("zoom");
+        showAppToast("Mouse wheel: Zoom", "info");
+        return;
+      case "wheelScrub":
+        setWheelActionOverride("scrub");
+        showAppToast(
+          `Mouse wheel: Scrub (${formatSpeedMs(scrubSpeedMs)} per click)`,
+          "info",
+        );
+        return;
     }
   };
 
@@ -20744,7 +20766,7 @@ function UnifiedPlayerCore({
                           ? "bg-blue-600 border-blue-400 shadow-[0_0_6px_rgba(59,130,246,0.6)] translate-y-px scale-95 shadow-inner"
                           : "bg-zinc-900 border-zinc-800 hover:border-zinc-600"
                       }`}
-                      title="Select mouse wheel for Scrub control"
+                      title={`Select mouse wheel for Scrub control (${formatSpeedMs(scrubSpeedMs)} per click)${hotkeyHint("wheelScrub")}${hotkeyHint("wheelToggle")}`}
                     >
                       <span
                         className={`w-1 h-1 rounded-full ${
@@ -20818,7 +20840,7 @@ function UnifiedPlayerCore({
                           ? "bg-emerald-600 border-emerald-400 shadow-[0_0_6px_rgba(16,185,129,0.6)] translate-y-px scale-95 shadow-inner"
                           : "bg-zinc-900 border-zinc-800 hover:border-zinc-600"
                       }`}
-                      title="Select mouse wheel for Zoom control"
+                      title={`Select mouse wheel for Zoom control${hotkeyHint("wheelZoom")}${hotkeyHint("wheelToggle")}`}
                     >
                       <span
                         className={`w-1 h-1 rounded-full ${

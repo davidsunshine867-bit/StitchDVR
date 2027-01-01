@@ -13,10 +13,14 @@ import {
 } from "./components/StartupSplashOverlay";
 import {
   clearCrashStateAndResumeNormal,
+  clearSafeModeKeyLatch,
+  closeSafeModeCheckWindow,
   exportSafeModeConfigTxt,
   inspectAndRecordBootStart,
+  isSafeModeKeyHeldSync,
   markBootHealthy,
   startBootLockupWatchdog,
+  wasSafeModeKeyTriggered,
 } from "./bootSafety";
 import {
   flushUserStateBackupSave,
@@ -523,20 +527,38 @@ export default function App() {
     const raw = new URLSearchParams(window.location.search).get("standaloneMedia");
     return raw && raw.trim() ? raw.trim() : null;
   }, []);
+  const [safeModeKeyTriggered, setSafeModeKeyTriggered] = useState(() => wasSafeModeKeyTriggered());
   const [bootInspection] = useState(() => inspectAndRecordBootStart());
   const [bootMode, setBootMode] = useState<"prompt" | "normal" | "safe" | "no-map">(() =>
-    bootInspection.shouldPromptSafeMode ? "prompt" : "normal",
+    wasSafeModeKeyTriggered()
+      ? "safe"
+      : bootInspection.shouldPromptSafeMode
+        ? "prompt"
+        : "normal",
   );
-  const [bootMapDisabled, setBootMapDisabled] = useState(false);
-  const [splashVisible, setSplashVisible] = useState(() => !bootInspection.shouldPromptSafeMode && !standaloneMediaPath);
+  const [bootMapDisabled, setBootMapDisabled] = useState(() => wasSafeModeKeyTriggered());
+  const [splashVisible, setSplashVisible] = useState(() =>
+    wasSafeModeKeyTriggered()
+      ? !standaloneMediaPath
+      : !bootInspection.shouldPromptSafeMode && !standaloneMediaPath,
+  );
   const [splashFadingOut, setSplashFadingOut] = useState(false);
-  const [bootProgressPct, setBootProgressPct] = useState(6);
-  const [bootStages, setBootStages] = useState<BootStageItem[]>([
-    { id: "album", label: "Loading Album", status: "pending" },
-    { id: "config", label: "Player Configuration", status: "pending" },
-    { id: "map", label: "Map", status: "pending" },
-    getInitialUpdateStage(),
-  ]);
+  const [bootProgressPct, setBootProgressPct] = useState(() => (wasSafeModeKeyTriggered() ? 100 : 6));
+  const [bootStages, setBootStages] = useState<BootStageItem[]>(() =>
+    wasSafeModeKeyTriggered()
+      ? [
+          { id: "album", label: "Loading Album", status: "skipped", detail: "Not resumed" },
+          { id: "config", label: "Player Configuration", status: "skipped", detail: "Not resumed" },
+          { id: "map", label: "Map", status: "skipped", detail: "Not resumed" },
+          { id: "updates", label: "Check for updates", status: "skipped", detail: "Safe Mode" },
+        ]
+      : [
+          { id: "album", label: "Loading Album", status: "pending" },
+          { id: "config", label: "Player Configuration", status: "pending" },
+          { id: "map", label: "Map", status: "pending" },
+          getInitialUpdateStage(),
+        ],
+  );
   const [bootRunSeq, setBootRunSeq] = useState(0);
   const bootBgCancelRef = useRef(false);
   const bootStartedRef = useRef(false);
@@ -545,7 +567,8 @@ export default function App() {
   const isSafeModeActive = bootMode === "safe";
 
   const isRestoringLastStateRef = useRef<boolean>(
-    !bootInspection.shouldPromptSafeMode &&
+    !wasSafeModeKeyTriggered() &&
+      !bootInspection.shouldPromptSafeMode &&
       !standaloneMediaPath &&
       Boolean(startupLastState.cfg.reloadLastAlbum && startupLastState.snap?.albumId)
   );
@@ -647,7 +670,11 @@ export default function App() {
     // When launching directly without splash (e.g. Safe Mode prompt or standalone media file), run a gentle background check.
     // Otherwise, the startup loading screen runs "Check for updates" as its final visible stage.
     let bootTimer: ReturnType<typeof setTimeout> | null = null;
-    if (isTauriRuntime() && (bootInspection.shouldPromptSafeMode || Boolean(standaloneMediaPath))) {
+    if (
+      isTauriRuntime() &&
+      !wasSafeModeKeyTriggered() &&
+      (bootInspection.shouldPromptSafeMode || Boolean(standaloneMediaPath))
+    ) {
       const initialPrefs = getUpdaterPrefs();
       if (initialPrefs.alwaysCheck || !isSnoozed()) {
         bootTimer = setTimeout(() => {
@@ -951,7 +978,7 @@ export default function App() {
 
   type AppViewMode = "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions" | "map" | "remix" | "cinema";
   const [viewMode, setViewModeRaw] = useState<AppViewMode>(() => {
-    if (bootInspection.shouldPromptSafeMode) {
+    if (wasSafeModeKeyTriggered() || bootInspection.shouldPromptSafeMode) {
       return "albums";
     }
     if (startupLastState.cfg.restoreFullWorkspaceState && startupLastState.snap?.viewMode) {
@@ -8308,7 +8335,26 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (bootMode === "prompt" || bootMode === "safe") {
+    if (bootMode === "prompt") {
+      return;
+    }
+    if (bootMode === "safe") {
+      if (safeModeKeyTriggered && !standaloneMediaPath) {
+        markBootHealthy();
+        const dismiss = () => {
+          setSplashFadingOut(true);
+          window.setTimeout(() => {
+            setSplashVisible(false);
+            setSplashFadingOut(false);
+          }, 320);
+        };
+        dismissSplashRef.current = dismiss;
+        const timer = window.setTimeout(dismiss, 2000);
+        return () => {
+          dismissSplashRef.current = null;
+          window.clearTimeout(timer);
+        };
+      }
       return;
     }
     if (standaloneMediaPath) {
@@ -8316,6 +8362,27 @@ export default function App() {
       markBootHealthy();
       return;
     }
+    // First thing before loading anything: check if the S key is being held to load Safe Mode fresh.
+    if (isSafeModeKeyHeldSync()) {
+      setSafeModeKeyTriggered(true);
+      setBootMapDisabled(true);
+      setViewMode("albums");
+      setBootStages([
+        { id: "album", label: "Loading Album", status: "skipped", detail: "Not resumed" },
+        { id: "config", label: "Player Configuration", status: "skipped", detail: "Not resumed" },
+        { id: "map", label: "Map", status: "skipped", detail: "Not resumed" },
+        { id: "updates", label: "Check for updates", status: "skipped", detail: "Safe Mode" },
+      ]);
+      setBootProgressPct(100);
+      setSplashVisible(true);
+      setSplashFadingOut(false);
+      isRestoringLastStateRef.current = false;
+      didAttemptStartupRestoreRef.current = true;
+      setBootMode("safe");
+      markBootHealthy();
+      return;
+    }
+    closeSafeModeCheckWindow();
     if (bootStartedRef.current) return;
     bootStartedRef.current = true;
     bootBgCancelRef.current = false;
@@ -8566,7 +8633,7 @@ export default function App() {
       window.clearTimeout(bgSafetyTimer);
       window.clearTimeout(healthyTimer);
     };
-  }, [bootMode, bootRunSeq, bootMapDisabled, standaloneMediaPath]);
+  }, [bootMode, bootRunSeq, bootMapDisabled, standaloneMediaPath, safeModeKeyTriggered]);
 
   useEffect(() => {
     if (bootMode === "prompt" || bootMode === "safe") return;
@@ -11974,7 +12041,7 @@ export default function App() {
     albums: cinemaAlbums,
     albumVideos: albumVideosCacheRef.current,
     calc: calculatedGpsSettings,
-    canUseMap: bootMode !== "no-map",
+    canUseMap: bootMode !== "no-map" && bootMode !== "safe",
   };
   // Albums, Cinema and the Map get ready while nothing else happens, so that they open at once.
   const openAlbumVideos = activeAlbum ? allAlbumVideos : videos;
@@ -12067,7 +12134,9 @@ export default function App() {
       {isSafeModeActive && (
         <div className="bg-amber-950/90 border-b border-amber-500/40 text-amber-100 px-4 py-2 text-xs flex flex-wrap items-center justify-between gap-2 shrink-0 z-50">
           <div className="font-medium">
-            Safe Mode active — auto-loading and map startup are disabled so you can recover safely.
+            {safeModeKeyTriggered
+              ? "Safe Mode active (started fresh via S key) — previous session, album, map, and player were not resumed."
+              : "Safe Mode active — auto-loading and map startup are disabled so you can recover safely."}
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -12094,6 +12163,8 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
+                clearSafeModeKeyLatch();
+                setSafeModeKeyTriggered(false);
                 clearCrashStateAndResumeNormal();
                 setBootMapDisabled(false);
                 bootStartedRef.current = false;
@@ -12102,6 +12173,7 @@ export default function App() {
                   { id: "album", label: "Loading Album", status: "pending" },
                   { id: "config", label: "Player Configuration", status: "pending" },
                   { id: "map", label: "Map", status: "pending" },
+                  getInitialUpdateStage(),
                 ]);
                 setBootProgressPct(6);
                 setSplashVisible(true);
@@ -14930,6 +15002,7 @@ export default function App() {
         stages={bootStages}
         progressPercent={bootProgressPct}
         versionLabel={appDisplayVersion}
+        isSafeMode={safeModeKeyTriggered && bootMode === "safe"}
         rightSlot={
           availableUpdate ? (
             <UpdatePromptModal

@@ -5,6 +5,7 @@ import App from './App.tsx';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
 import './index.css';
 import { initAppearanceEngine } from './appearanceUtils';
+import { detectSafeModeKeyAtStartup } from './bootSafety';
 import { adoptNewerResumeFile } from './startup';
 import { DetachedCaptionsStandaloneView } from './subtitles/DetachedCaptionsWindow';
 
@@ -43,8 +44,18 @@ const start = () => createRoot(document.getElementById('root')!).render(
 );
 
 if (isMainWindow) {
-  const patience = new Promise((resolve) => setTimeout(resolve, 2000));
-  void Promise.race([adoptNewerResumeFile(), patience]).then(start);
+  const patience = new Promise<void>((resolve) => setTimeout(resolve, 2000));
+  const prepare = async () => {
+    const isSafeKey = await Promise.race([
+      detectSafeModeKeyAtStartup(),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 800)),
+    ]);
+    if (isSafeKey) {
+      return;
+    }
+    await adoptNewerResumeFile();
+  };
+  void Promise.race([prepare(), patience]).then(start);
 } else {
   start();
 }

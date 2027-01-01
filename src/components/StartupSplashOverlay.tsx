@@ -28,6 +28,8 @@ interface StartupSplashOverlayProps {
   stages: BootStageItem[];
   progressPercent: number;
   versionLabel?: string;
+  isSafeMode?: boolean;
+  safeModeMessage?: string | null;
   onSkip: () => void;
   rightSlot?: React.ReactNode;
 }
@@ -41,6 +43,8 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({
   stages,
   progressPercent,
   versionLabel = "V1.1.11",
+  isSafeMode = false,
+  safeModeMessage = null,
   onSkip,
   rightSlot,
 }) => {
@@ -118,8 +122,28 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({
           </div>
         </div>
 
+        {/* Safe Mode notice when S key is held during startup */}
+        {isSafeMode && (
+          <div className="mt-6 w-full max-w-[420px] rounded-xl bg-amber-950/75 border border-amber-500/50 px-4 py-3 shadow-lg flex items-start gap-3">
+            <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+            <div className="space-y-1 min-w-0">
+              <div className="text-[13px] font-semibold text-amber-100">
+                Loading in Safe Mode
+              </div>
+              <p className="text-[12px] text-amber-200/85 leading-relaxed">
+                {safeModeMessage ||
+                  "The 'S' key was held during startup. StitchDVR is starting fresh and will not resume your previous session, album, map, or player."}
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* Animated Loading Checklist */}
-        <div className="mt-6 w-full max-w-[420px] rounded-xl bg-zinc-950/80 border border-zinc-800/80 px-4 py-3.5 shadow-lg">
+        <div
+          className={`${isSafeMode ? "mt-3" : "mt-6"} w-full max-w-[420px] rounded-xl bg-zinc-950/80 border ${
+            isSafeMode ? "border-amber-500/35" : "border-zinc-800/80"
+          } px-4 py-3.5 shadow-lg`}
+        >
           <div className="space-y-2.5">
             {stages.map((stage) => (
               <div
@@ -172,7 +196,11 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({
           {/* Sleek horizontal progress bar */}
           <div className="mt-3.5 h-1 w-full rounded-full bg-zinc-800/90 overflow-hidden">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-cyan-400 to-emerald-400 transition-[width] duration-200 ease-out"
+              className={`h-full rounded-full transition-[width] duration-200 ease-out ${
+                isSafeMode
+                  ? "bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-500"
+                  : "bg-gradient-to-r from-emerald-500 via-cyan-400 to-emerald-400"
+              }`}
               style={{ width: `${clampedPct}%` }}
             />
           </div>
@@ -184,10 +212,16 @@ export const StartupSplashOverlay: React.FC<StartupSplashOverlayProps> = ({
           <button
             type="button"
             onClick={onSkip}
-            className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-200 transition-colors cursor-pointer"
-            title="Skip loading screen and continue immediately"
+            className={`inline-flex items-center gap-1 text-[11px] transition-colors cursor-pointer ${
+              isSafeMode ? "text-amber-300/90 hover:text-amber-100" : "text-zinc-500 hover:text-zinc-200"
+            }`}
+            title={
+              isSafeMode
+                ? "Dismiss splash and enter Safe Mode now"
+                : "Skip loading screen and continue immediately"
+            }
           >
-            <span>Continue now</span>
+            <span>{isSafeMode ? "Enter Safe Mode now" : "Continue now"}</span>
             <SkipForward className="w-3 h-3" />
           </button>
         </div>

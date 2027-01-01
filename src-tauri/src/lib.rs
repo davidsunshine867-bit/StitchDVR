@@ -8365,6 +8365,7 @@ fn write_persisted_user_state(json: &str) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+  startup::capture_safe_mode_key_on_launch();
   win_instance_isolation::prepare_on_launch();
   apply_windows_webview2_gpu_flags();
   tauri::Builder::default()
@@ -8415,6 +8416,7 @@ pub fn run() {
       delete_filesystem_entry,
       check_paths_exist,
       startup::get_startup_info,
+      startup::is_safe_mode_key_held,
       startup::set_starts_with_windows,
       startup::load_resume_state,
       startup::save_resume_state,

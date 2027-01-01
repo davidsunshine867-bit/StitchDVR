@@ -18,6 +18,7 @@ export type HotkeyActionId =
   | "addFlag"
   | "captions"
   | "fullscreen"
+  | "wheelToggle" | "wheelZoom" | "wheelScrub"
   | "showHints";
 
 export interface HotkeyAction {
@@ -55,6 +56,9 @@ export const HOTKEY_ACTIONS: HotkeyAction[] = [
   { id: "addFlag", label: "Add flag", keys: ["A"] },
   { id: "captions", label: "Captions", keys: ["C"] },
   { id: "fullscreen", label: "Full screen", showLabel: "Full screen", keys: ["F", "Alt+Enter"] },
+  { id: "wheelToggle", label: "Mouse wheel: switch zoom / scrub", keys: ["W"] },
+  { id: "wheelZoom", label: "Mouse wheel: zoom", keys: ["Z"] },
+  { id: "wheelScrub", label: "Mouse wheel: scrub", keys: ["X"] },
   { id: "showHints", label: "Show hot keys", showLabel: "Show hot keys", keys: ["H", "?"] },
 ];
 

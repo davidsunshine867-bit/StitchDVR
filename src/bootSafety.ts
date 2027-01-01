@@ -1,3 +1,4 @@
+import { isTauriDesktop } from "./platformFs";
 import { Album } from "./types";
 import {
   exportMediaDatabaseLines,
@@ -9,6 +10,95 @@ import { ensurePictureModesPersisted } from "./videoAdjustments";
 
 const BOOT_SAFETY_KEY = "stitch_dvr_boot_safety_v1";
 const LOCKUP_THRESHOLD_MS = 12000;
+
+let sKeyCurrentlyHeld = false;
+let safeModeKeyLatch = false;
+let safeModeCheckWindowOpen = true;
+
+if (typeof window !== "undefined") {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("safeMode") === "1" || params.get("safemode") === "1") {
+      safeModeKeyLatch = true;
+    }
+  } catch {
+    // ignore URL errors
+  }
+
+  const isPlainSKey = (e: KeyboardEvent): boolean => {
+    if (e.ctrlKey || e.altKey || e.metaKey) return false;
+    return e.code === "KeyS" || (e.key && e.key.toLowerCase() === "s");
+  };
+
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      if (isPlainSKey(e)) {
+        sKeyCurrentlyHeld = true;
+        if (safeModeCheckWindowOpen) {
+          safeModeKeyLatch = true;
+        }
+      }
+    },
+    true,
+  );
+
+  window.addEventListener(
+    "keyup",
+    (e) => {
+      if (e.code === "KeyS" || (e.key && e.key.toLowerCase() === "s")) {
+        sKeyCurrentlyHeld = false;
+      }
+    },
+    true,
+  );
+
+  window.addEventListener("blur", () => {
+    sKeyCurrentlyHeld = false;
+  });
+}
+
+export function isSafeModeKeyHeldSync(): boolean {
+  return safeModeKeyLatch || sKeyCurrentlyHeld;
+}
+
+export function wasSafeModeKeyTriggered(): boolean {
+  return safeModeKeyLatch;
+}
+
+export function clearSafeModeKeyLatch(): void {
+  safeModeKeyLatch = false;
+  safeModeCheckWindowOpen = false;
+}
+
+export function closeSafeModeCheckWindow(): void {
+  safeModeCheckWindowOpen = false;
+}
+
+/**
+ * Checks as early as possible whether the user is holding the S key (or launched with --safe-mode / ?safeMode=1).
+ * Queries native OS keyboard state on desktop so holding S before WebView focus still triggers Safe Mode.
+ */
+export async function detectSafeModeKeyAtStartup(): Promise<boolean> {
+  if (safeModeKeyLatch || sKeyCurrentlyHeld) {
+    safeModeKeyLatch = true;
+    return true;
+  }
+  if (!isTauriDesktop()) {
+    return safeModeKeyLatch || sKeyCurrentlyHeld;
+  }
+  try {
+    const core = await import("@tauri-apps/api/core");
+    const held = await core.invoke<boolean>("is_safe_mode_key_held");
+    if (held) {
+      safeModeKeyLatch = true;
+      return true;
+    }
+  } catch {
+    // Older native binary or non-Tauri environment — fall back to WebView state
+  }
+  return safeModeKeyLatch || sKeyCurrentlyHeld;
+}
 
 interface BootSafetyState {
   crashCount: number;

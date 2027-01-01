@@ -4,10 +4,13 @@
 use crate::window_watchdog;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 /// Tells a start by Windows from a start by the user: drives may still be coming up.
 const AUTOSTART_ARG: &str = "--autostart";
+const SAFE_MODE_ARG: &str = "--safe-mode";
+static SAFE_MODE_KEY_LATCH: AtomicBool = AtomicBool::new(false);
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -89,6 +92,48 @@ pub fn start_once_after_restart() -> Result<(), String> {
     return Ok(());
   }
   run_key::set_once()
+}
+
+#[cfg(windows)]
+fn is_s_key_pressed_now() -> bool {
+  #[link(name = "user32")]
+  unsafe extern "system" {
+    fn GetAsyncKeyState(v_key: i32) -> i16;
+  }
+  const VK_S: i32 = 0x53;
+  const VK_CONTROL: i32 = 0x11;
+  const VK_MENU: i32 = 0x12; // Alt
+  unsafe {
+    let s_down = GetAsyncKeyState(VK_S) < 0;
+    let ctrl_down = GetAsyncKeyState(VK_CONTROL) < 0;
+    let alt_down = GetAsyncKeyState(VK_MENU) < 0;
+    s_down && !ctrl_down && !alt_down
+  }
+}
+
+#[cfg(not(windows))]
+fn is_s_key_pressed_now() -> bool {
+  false
+}
+
+/// Checks as early as possible on launch whether the user is holding S (or passed --safe-mode)
+/// and latches the flag so releasing S before the WebView finishes loading still enters Safe Mode.
+pub fn capture_safe_mode_key_on_launch() {
+  if std::env::args().any(|arg| arg == SAFE_MODE_ARG) || is_s_key_pressed_now() {
+    SAFE_MODE_KEY_LATCH.store(true, Ordering::SeqCst);
+  }
+}
+
+#[tauri::command(async)]
+pub fn is_safe_mode_key_held() -> bool {
+  if SAFE_MODE_KEY_LATCH.load(Ordering::SeqCst) {
+    return true;
+  }
+  if is_s_key_pressed_now() {
+    SAFE_MODE_KEY_LATCH.store(true, Ordering::SeqCst);
+    return true;
+  }
+  false
 }
 
 #[tauri::command(async)]
