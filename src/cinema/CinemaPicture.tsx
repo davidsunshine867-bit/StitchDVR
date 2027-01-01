@@ -53,8 +53,10 @@ export const CinemaPicture: React.FC<{
   posterFolders?: string[];
   /** The frame at this position instead of the usual one. */
   atSeconds?: number;
+  /** A poster fills the whole space too, instead of standing in the middle of it. */
+  isFilled?: boolean;
   className?: string;
-}> = ({ video, title, posterFolders, atSeconds, className = "" }) => {
+}> = ({ video, title, posterFolders, atSeconds, isFilled, className = "" }) => {
   const ref = useRef<HTMLDivElement>(null);
   const seconds = Math.round(atSeconds || frameTime(video));
   const frameKey = `${videoPath(video)}|${atSeconds ? seconds : "cover"}`;
@@ -115,7 +117,7 @@ export const CinemaPicture: React.FC<{
             alt=""
             draggable={false}
             onError={() => setIsPosterBroken(true)}
-            className="absolute inset-0 w-full h-full object-contain"
+            className={`absolute inset-0 w-full h-full ${isFilled ? "object-cover object-[50%_25%]" : "object-contain"}`}
           />
         </>
       ) : frame ? (

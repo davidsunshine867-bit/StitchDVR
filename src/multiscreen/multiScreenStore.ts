@@ -504,6 +504,37 @@ export async function nativeSetMainWindowGeometry(opts: {
   } catch {}
 }
 
+/** The separate captions window, when it is open. */
+export async function nativeGetCaptionsWindow(): Promise<PanelWindowGeometry | null> {
+  if (!isTauriDesktop()) return null;
+  try {
+    const invoke = await getInvoke();
+    return await invoke<PanelWindowGeometry | null>("get_captions_window");
+  } catch {
+    return null;
+  }
+}
+
+/** Opens the separate captions window where it was. */
+export async function nativeRestoreCaptionsWindow(place: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  alwaysOnTop: boolean;
+}): Promise<void> {
+  if (!isTauriDesktop()) return;
+  try {
+    const invoke = await getInvoke();
+    await invoke("open_detached_captions_window");
+    if (isOnSomeMonitor(await listAvailableMonitors(), place)) {
+      await invoke("set_captions_window_place", { ...place });
+    }
+  } catch (err) {
+    console.warn("Could not bring back the captions window:", err);
+  }
+}
+
 export async function nativeRedockAllPanels(): Promise<number> {
   if (!isTauriDesktop()) return 0;
   try {

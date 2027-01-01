@@ -128,7 +128,7 @@ export interface AlbumDirectoryBrowserProps {
   onChangeMinScrubThumbnailSize?: (value: number) => void;
   authorizedDrives?: string[];
   /** Set where the Cinema view is offered. */
-  cinema?: Pick<CinemaViewProps, "onPlay" | "onFolderChanges" | "isAlbumLoading" | "onCheckNow" | "onIncludePhotos">;
+  cinema?: Pick<CinemaViewProps, "onPlay" | "onFolderChanges" | "isAlbumLoading" | "onCheckNow" | "onIncludePhotos" | "onExit">;
 }
 
 interface FolderTreeNode {

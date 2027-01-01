@@ -10,10 +10,12 @@ import {
 } from "../multiscreen/multiScreenStore";
 import { openPanelPopup, type PanelPopupHandle } from "../multiscreen/panelPopup";
 import type { ToolWindowId } from "../multiscreen/multiScreenTypes";
+import { getLastStateConfig } from "../lastStateUtils";
 import { safeLocalStorage } from "../utils";
 
 const WINDOW_ID: ToolWindowId = "caption-style";
 const PLACE_KEY = "stitch_dvr_caption_style_window_v1";
+const OPEN_KEY = "stitch_dvr_caption_style_open";
 const DEFAULT_SIZE = { width: 500, height: 780 };
 
 interface Place {
@@ -66,7 +68,7 @@ async function lookAfterWindow(handle: PanelPopupHandle, isOpen: () => boolean) 
 }
 
 /** Opens and closes the style window. open() must be called straight from a click. */
-export function useSubtitleStyleWindow() {
+export function useSubtitleStyleWindow(opensAfterRestart: boolean) {
   const [state, setState] = useState<SubtitleStyleWindowState>(null);
   const mineRef = useRef<PanelPopupHandle | null>(null);
 
@@ -95,6 +97,31 @@ export function useSubtitleStyleWindow() {
     setState({ kind: "window", handle });
     if (isTauriDesktop()) void lookAfterWindow(handle, () => mineRef.current === handle);
   }, []);
+
+  // Open again after a restart. Closing the program closes this window too, a moment before the end,
+  // so that only counts when the program is still there some seconds later.
+  const isOpen = state?.kind === "window";
+  const wasOpenRef = useRef(false);
+  useEffect(() => {
+    if (!opensAfterRestart) return;
+    if (isOpen) {
+      wasOpenRef.current = true;
+      safeLocalStorage.setItem(OPEN_KEY, "1");
+      return;
+    }
+    if (!wasOpenRef.current) return;
+    const timer = window.setTimeout(() => {
+      wasOpenRef.current = false;
+      safeLocalStorage.removeItem(OPEN_KEY);
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, opensAfterRestart]);
+  useEffect(() => {
+    if (!opensAfterRestart || !isTauriDesktop() || !getLastStateConfig().restoreFullWorkspaceState) return;
+    if (safeLocalStorage.getItem(OPEN_KEY) !== "1") return;
+    const timer = window.setTimeout(open, 2500);
+    return () => window.clearTimeout(timer);
+  }, [open, opensAfterRestart]);
 
   const close = useCallback(() => {
     if (mineRef.current) mineRef.current.close();

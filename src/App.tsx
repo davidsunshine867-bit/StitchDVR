@@ -93,6 +93,7 @@ import {
   AlbumLastWatchedState,
   LastStateSnapshot,
   SavedCinemaPlay,
+  SavedWindowLayout,
   getAlbumLastWatchedState,
   getLastStateConfig,
   getLastStateSnapshot,
@@ -417,12 +418,14 @@ import {
   loadMultiScreenPrefs,
   loadSavedLayouts,
   nativeFocusDetachedPanel,
+  nativeGetCaptionsWindow,
   nativeGetDetachedPanelWindows,
   nativeGetMainWindowGeometry,
   nativeMovePanelToMonitor,
   nativeRedockAllPanels,
   nativeSetDetachedPanelGeometry,
   nativeSetMainWindowGeometry,
+  nativeRestoreCaptionsWindow,
   overwriteLayoutPreset,
   renameLayoutPreset,
   saveLastSessionLayoutSnapshot,
@@ -447,7 +450,7 @@ import {
   usePlayerLocked,
 } from "./playerLock";
 import { carryOnByHand, getWatchProgress, openByHand, setResumeNotice, startOverByHand } from "./resumePlayback";
-import { saveResumeFile, waitForDrivesAfterBoot } from "./startup";
+import { saveResumeFile, setStateSaver, waitForDrivesAfterBoot } from "./startup";
 import { CinemaPlayerBar } from "./cinema/CinemaPlayerBar";
 import {
   isCinemaBig,
@@ -474,6 +477,8 @@ interface UndockPanelOptions {
   monitorIndex?: number | null;
   preset?: MonitorSnapPreset;
   skipMainSwitch?: boolean;
+  /** Says nothing when the window can't be opened. */
+  isQuiet?: boolean;
 }
 
 /** Start screen row for the update check: "Snoozed" right away while the user has update checks snoozed. */
@@ -8178,6 +8183,10 @@ export default function App() {
     []
   );
 
+  // Where every window is. Until the last layout is back, that one stays the saved one.
+  const windowLayoutRef = useRef<SavedWindowLayout | null>(startupLastState.snap?.windowLayout ?? null);
+  const isLayoutRestoredRef = useRef(false);
+
   const persistCurrentLastStateNow = useCallback((isClosing = false) => {
     if (standaloneMediaPath || isRestoringLastStateRef.current || isOpeningAlbumRef.current) return;
     // Always save per-album last watched state for the active album regardless of startup config
@@ -8213,6 +8222,7 @@ export default function App() {
       isPlayerFullWindow,
       isCinemaBig: isCinemaBig(),
       cinema: getSavedCinemaPlay(playerSnap.activeVideoId || curVid?.id || null),
+      windowLayout: windowLayoutRef.current,
     };
     saveLastStateSnapshot(snapshot);
     saveResumeFile(snapshot, isClosing);
@@ -11113,7 +11123,7 @@ export default function App() {
           onClosed: () => updatePopups(panelId, null),
         });
         if (!popup) {
-          showAppToast(`Could not open the ${meta.shortLabel} window.`, "error");
+          if (!opts?.isQuiet) showAppToast(`Could not open the ${meta.shortLabel} window.`, "error");
           return false;
         }
         updatePopups(panelId, popup);
@@ -11195,24 +11205,90 @@ export default function App() {
   );
 
   // Follow windows as they are dragged around, so that the saved arrangement is the real one.
+  const lastUndockedCountRef = useRef(0);
+  const captionsMissedRef = useRef(0);
+  const readWindowLayout = useCallback(async () => {
+    const [list, main, captions] = await Promise.all([
+      nativeGetDetachedPanelWindows(),
+      nativeGetMainWindowGeometry(),
+      nativeGetCaptionsWindow(),
+    ]);
+    // A minimized window reports a place far outside every screen.
+    const isPlaced = (geo: PanelWindowGeometry | null): geo is PanelWindowGeometry => Boolean(geo && geo.x > -30000);
+    const placed = list.filter(isPlaced);
+    rememberOrdinaryGeometry(isPlaced(main) ? [...placed, main] : placed);
+    setPanelGeometries((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      for (const geo of placed) {
+        if (JSON.stringify(prev[geo.panelId]) === JSON.stringify(geo)) continue;
+        next[geo.panelId] = geo;
+        changed = true;
+      }
+      return changed ? next : prev;
+    });
+    if (!isLayoutRestoredRef.current) return;
+    const before = windowLayoutRef.current;
+    const panels: WindowLayoutPreset["panels"] = {};
+    for (const id of Object.keys(popupsRef.current) as DockablePanelId[]) {
+      const geo = placed.find((g) => g.panelId === id);
+      panels[id] = geo
+        ? toSavedPanelEntry(geo, ordinaryGeometriesRef.current[id])
+        : before?.panels[id] ?? { undocked: true, monitorIndex: null };
+    }
+    let mainWindow = before?.mainWindow ?? null;
+    // Missing only once can also mean that the program is ending.
+    captionsMissedRef.current = captions ? 0 : captionsMissedRef.current + 1;
+    if (isPlaced(main)) {
+      const { undocked: _, alwaysOnTop: __, ...place } = toSavedPanelEntry(main, ordinaryGeometriesRef.current.main);
+      mainWindow = place;
+    }
+    windowLayoutRef.current = {
+      mainWindow,
+      panels,
+      captions: !captions
+        ? captionsMissedRef.current > 1
+          ? null
+          : before?.captions ?? null
+        : isPlaced(captions)
+          ? {
+              x: captions.x,
+              y: captions.y,
+              width: captions.width,
+              height: captions.height,
+              alwaysOnTop: Boolean(captions.alwaysOnTop),
+            }
+          : before?.captions ?? null,
+    };
+  }, [rememberOrdinaryGeometry]);
   useEffect(() => {
-    if (undockedPanels.length === 0 || !isTauriDesktop()) return;
-    const timer = window.setInterval(async () => {
-      const list = await nativeGetDetachedPanelWindows();
-      rememberOrdinaryGeometry(list);
-      setPanelGeometries((prev) => {
-        const next = { ...prev };
-        let changed = false;
-        for (const geo of list) {
-          if (JSON.stringify(prev[geo.panelId]) === JSON.stringify(geo)) continue;
-          next[geo.panelId] = geo;
-          changed = true;
-        }
-        return changed ? next : prev;
-      });
-    }, 4000);
-    return () => window.clearInterval(timer);
-  }, [undockedPanels, rememberOrdinaryGeometry]);
+    if (!isTauriDesktop() || standaloneMediaPath) return;
+    let timer = 0;
+    let isStopped = false;
+    const follow = async () => {
+      await readWindowLayout();
+      if (!isStopped) timer = window.setTimeout(follow, 2000);
+    };
+    // Quitting closes the windows one by one; do not record that as the arrangement.
+    const hasFewer = undockedPanels.length < lastUndockedCountRef.current;
+    lastUndockedCountRef.current = undockedPanels.length;
+    timer = window.setTimeout(follow, hasFewer ? 3000 : 400);
+    return () => {
+      isStopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [undockedPanels, readWindowLayout, standaloneMediaPath]);
+
+  // Before the computer is switched off from Cinema.
+  const persistStateRef = useRef(persistCurrentLastStateNow);
+  persistStateRef.current = persistCurrentLastStateNow;
+  useEffect(() => {
+    setStateSaver(async () => {
+      await readWindowLayout();
+      persistStateRef.current(true);
+    });
+    return () => setStateSaver(null);
+  }, [readWindowLayout]);
 
   const handleRedockPanel = useCallback(async (panelId: DockablePanelId, focusInMain = false) => {
     if (refuseWhileDockLocked(panelId)) return;
@@ -11504,27 +11580,88 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [undockedPanels, panelGeometries, viewMode]);
 
-  // Restore default or last layout once after mount
+  /** Puts every window back where it was when the program ended. */
+  const restoreWindowLayout = async ({ mainWindow, panels, captions }: SavedWindowLayout) => {
+    if (mainWindow && isTauriDesktop()) {
+      const { x, y, width, height, maximized, fullscreen } = mainWindow;
+      const isThere =
+        x !== undefined && y !== undefined && isOnSomeMonitor(await listAvailableMonitors(), { x, y, width, height });
+      if (isThere) await nativeSetMainWindowGeometry({ x, y, width, height, maximized: Boolean(maximized) });
+      if (fullscreen) setIsAppFullscreen(await enterFullscreenNative());
+    }
+    const open = async (id: DockablePanelId) => {
+      const cfg = panels[id]!;
+      return handleUndockPanel(id, {
+        x: cfg.x,
+        y: cfg.y,
+        width: cfg.width,
+        height: cfg.height,
+        maximized: cfg.maximized,
+        fullscreen: cfg.fullscreen,
+        alwaysOnTop: cfg.alwaysOnTop,
+        monitorIndex: cfg.monitorIndex ?? undefined,
+        skipMainSwitch: true,
+        isQuiet: true,
+      });
+    };
+    const ids = (Object.keys(panels) as DockablePanelId[]).filter(
+      (id) => panels[id]?.undocked && DOCKABLE_PANEL_MAP[id] && !(bootMode === "no-map" && id.startsWith("map")),
+    );
+    const refused: DockablePanelId[] = [];
+    for (const id of ids) {
+      if (!popupsRef.current[id] && !(await open(id))) refused.push(id);
+    }
+    if (captions) await nativeRestoreCaptionsWindow(captions);
+    // Opening the others took the keyboard away from this one.
+    if (ids.length > 0 || captions) await nativeSetMainWindowGeometry({});
+    if (refused.length === 0) return;
+    // Some systems only open windows after a click.
+    showAppToast("Click anywhere to bring back your other windows.", "info");
+    await new Promise<void>((resolve) => {
+      window.addEventListener(
+        "pointerdown",
+        () => {
+          void Promise.all(refused.map(open)).then(() => resolve());
+        },
+        { once: true, capture: true },
+      );
+    });
+  };
+  const restoreWindowLayoutRef = useRef(restoreWindowLayout);
+  restoreWindowLayoutRef.current = restoreWindowLayout;
+
+  // Restore the default layout, or everything as it was, once after the start
   useEffect(() => {
-    if (msRestoredStartupRef.current) return;
+    if (msRestoredStartupRef.current || bootMode === "prompt") return;
     msRestoredStartupRef.current = true;
-    const t = window.setTimeout(() => {
-      if (msPrefs.autoRestoreDefaultLayout) {
-        const def = msLayouts.find((l) => l.isDefault);
+    if (bootMode === "safe" || standaloneMediaPath) {
+      isLayoutRestoredRef.current = true;
+      return;
+    }
+    window.setTimeout(async () => {
+      try {
+        const def = msPrefs.autoRestoreDefaultLayout ? msLayouts.find((l) => l.isDefault) : undefined;
         if (def) {
-          void handleApplyLayoutObject(def.name, def.mainViewMode, def.panels, def.mainWindow);
+          await handleApplyLayoutObject(def.name, def.mainViewMode, def.panels, def.mainWindow);
           return;
         }
-      }
-      if (msPrefs.autoRestoreLastLayout) {
-        const last = loadLastSessionLayoutSnapshot();
-        if (last && Object.values(last.panels).some((p) => p?.undocked)) {
-          void handleApplyLayoutObject("Last Session", last.mainViewMode, last.panels);
+        const { cfg, snap } = startupLastState;
+        if (cfg.restoreFullWorkspaceState && snap?.windowLayout?.panels) {
+          await restoreWindowLayoutRef.current(snap.windowLayout);
+          return;
         }
+        const last = loadLastSessionLayoutSnapshot();
+        const wantsLast = msPrefs.autoRestoreLastLayout || cfg.restoreFullWorkspaceState;
+        if (wantsLast && last && Object.values(last.panels).some((p) => p?.undocked)) {
+          await restoreWindowLayoutRef.current({ mainWindow: null, panels: last.panels, captions: null });
+        }
+      } catch (err) {
+        console.warn("Could not restore the windows:", err);
+      } finally {
+        isLayoutRestoredRef.current = true;
       }
-    }, 900);
-    return () => window.clearTimeout(t);
-  }, [msPrefs.autoRestoreDefaultLayout, msPrefs.autoRestoreLastLayout, msLayouts, handleApplyLayoutObject]);
+    }, 300);
+  }, [bootMode, standaloneMediaPath]);
 
   // Shared by the pinned panel, the floating drawer and the undocked windows.
   const renderSessionManager = (onClose: () => void, favoritesOnly = false) => (
@@ -13391,6 +13528,10 @@ export default function App() {
                       isAlbumLoading: isScanningDirs,
                       onCheckNow: async () => {
                         if (activeAlbum) await runBackgroundAlbumRescan(activeAlbum, includePhotos, includeVideos);
+                      },
+                      onExit: () => {
+                        if (popupsRef.current.list) void handleRedockPanel("list");
+                        else setViewMode("albums");
                       },
                       onIncludePhotos: () => {
                         if (!activeAlbum || refuseWhileLocked()) return;

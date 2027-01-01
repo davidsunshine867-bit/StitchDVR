@@ -26,6 +26,7 @@ mod explorer {
 mod filmstrip;
 mod mp4_dates;
 mod multiscreen;
+mod power;
 mod steam_dash;
 mod startup;
 mod video_repair;
@@ -2704,7 +2705,8 @@ fn apply_windows_webview2_gpu_flags() {
     let mode = read_persisted_gpu_mode().unwrap_or_else(|| "auto".to_string());
     let persisted_preset = read_persisted_webview2_preset();
     let effective_preset = resolve_effective_webview2_preset(persisted_preset.as_deref());
-    let anti_throttle_base = "--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding";
+    // The undocked windows are also opened at startup, without a click.
+    let anti_throttle_base = "--disable-popup-blocking --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding";
     let mut args = if mode == "software" {
       let compat_disable = "CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess,DirectCompositionPreferOverlays,DCompPresenter,DirectCompositionLetterboxVideoOptimization";
       format!("--disable-gpu --disable-gpu-compositing {anti_throttle_base} --disable-features={compat_disable}")
@@ -8753,6 +8755,9 @@ pub fn run() {
       startup::set_starts_with_windows,
       startup::load_resume_state,
       startup::save_resume_state,
+      power::get_power_options,
+      power::run_power_action,
+      power::enable_hibernate,
       discover_local_subtitles,
       probe_media_tracks,
       extract_single_embedded_subtitle,
@@ -8825,6 +8830,9 @@ pub fn run() {
       multiscreen::get_detached_panel_windows,
       multiscreen::get_main_window_geometry,
       multiscreen::set_main_window_geometry,
+      multiscreen::set_main_window_fullscreen,
+      multiscreen::get_captions_window,
+      multiscreen::set_captions_window_place,
       multiscreen::redock_all_panels,
       multiscreen::set_detached_panel_fullscreen,
       multiscreen::is_detached_panel_fullscreen,
@@ -8880,6 +8888,10 @@ pub fn run() {
           ACTIVE_RIFE_EXPORT_GEN.fetch_add(1, Ordering::SeqCst);
           terminate_active_caption_pids();
           multiscreen::close_all_detached_panels(window.app_handle());
+          // It would keep the program running without a main window.
+          if let Some(captions) = window.app_handle().get_webview_window("detached-captions") {
+            let _ = captions.destroy();
+          }
           let _ = window.hide();
         }
       }

@@ -54,6 +54,8 @@ export function loadCinemaPrefs(): CinemaPrefs {
 export const saveCinemaPrefs = (prefs: CinemaPrefs) =>
   safeLocalStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
 
+export const RESTORE_BIG_EVENT = "stitch-cinema-restore-big";
+
 let isBig = false;
 let shouldRestoreBig = false;
 
@@ -66,6 +68,8 @@ export const setCinemaBig = (next: boolean) => {
 /** After a restart: the Cinema view covers the window again as soon as it is shown. */
 export const restoreCinemaBig = () => {
   shouldRestoreBig = true;
+  // It may be on screen already.
+  window.dispatchEvent(new Event(RESTORE_BIG_EVENT));
 };
 export const takeRestoreCinemaBig = () => {
   const should = shouldRestoreBig;

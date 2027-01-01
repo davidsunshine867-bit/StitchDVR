@@ -1,3 +1,4 @@
+import type { WindowLayoutPreset } from "./multiscreen/multiScreenTypes";
 import { PlayerUiStateSnapshot } from "./types";
 import { DaypartFilter, safeLocalStorage } from "./utils";
 
@@ -69,6 +70,15 @@ export interface LastStateSnapshot {
   /** The Cinema view covered the whole window. */
   isCinemaBig?: boolean;
   cinema?: SavedCinemaPlay | null;
+  /** Where every window was. */
+  windowLayout?: SavedWindowLayout | null;
+}
+
+export interface SavedWindowLayout {
+  mainWindow: WindowLayoutPreset["mainWindow"] | null;
+  panels: WindowLayoutPreset["panels"];
+  /** The separate window with the captions, when it was open. */
+  captions: { x: number; y: number; width: number; height: number; alwaysOnTop: boolean } | null;
 }
 
 export function getLastStateConfig(): LastStateConfig {

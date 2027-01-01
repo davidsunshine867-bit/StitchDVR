@@ -369,13 +369,14 @@ pub fn set_main_window_geometry(
     if maximized == Some(false) {
       let _ = main.unmaximize();
     }
+    // Position first: moving to a display with another scale makes Windows resize the window.
+    if let (Some(px), Some(py)) = (x, y) {
+      let _ = main.set_position(PhysicalPosition::new(px, py));
+    }
     if let (Some(pw), Some(ph)) = (width, height) {
       if pw >= 640 && ph >= 420 {
         let _ = main.set_size(PhysicalSize::new(pw, ph));
       }
-    }
-    if let (Some(px), Some(py)) = (x, y) {
-      let _ = main.set_position(PhysicalPosition::new(px, py));
     }
     if maximized == Some(true) {
       let _ = main.maximize();
@@ -383,6 +384,38 @@ pub fn set_main_window_geometry(
     let _ = main.set_focus();
   }
   Ok(())
+}
+
+/// The page can only go full screen by itself right after a click, so not when the program starts.
+#[tauri::command]
+pub fn set_main_window_fullscreen(app: tauri::AppHandle, fullscreen: bool) -> Result<(), String> {
+  let main = app.get_webview_window("main").ok_or("The main window is gone.")?;
+  main.set_fullscreen(fullscreen).map_err(|e| e.to_string())
+}
+
+const CAPTIONS_LABEL: &str = "detached-captions";
+
+/// The separate captions window, when it is open. It has a page of its own, unlike the panels.
+#[tauri::command]
+pub fn get_captions_window(app: tauri::AppHandle) -> Option<PanelWindowInfo> {
+  let win = app.get_webview_window(CAPTIONS_LABEL)?;
+  Some(snapshot_window(&app, &win, CAPTIONS_LABEL.to_string()))
+}
+
+#[tauri::command]
+pub fn set_captions_window_place(
+  app: tauri::AppHandle,
+  x: i32,
+  y: i32,
+  width: u32,
+  height: u32,
+  always_on_top: bool,
+) {
+  if let Some(win) = app.get_webview_window(CAPTIONS_LABEL) {
+    let _ = win.set_always_on_top(always_on_top);
+    let _ = win.set_position(PhysicalPosition::new(x, y));
+    let _ = win.set_size(PhysicalSize::new(width, height));
+  }
 }
 
 #[tauri::command]

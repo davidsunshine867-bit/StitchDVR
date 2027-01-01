@@ -3,23 +3,19 @@ import { createPortal } from "react-dom";
 import {
   ArrowLeft,
   Check,
-  ChevronLeft,
-  ChevronRight,
   Clapperboard,
+  Dices,
   Eye,
   EyeOff,
   Film,
   Home,
-  ListVideo,
   Maximize,
-  Minimize,
   Palmtree,
   Play,
   RefreshCw,
   RotateCcw,
   Search,
-  Settings2,
-  Shuffle,
+  Settings,
   Sparkles,
   Tv,
   X,
@@ -28,6 +24,8 @@ import type { Album, VideoFile } from "../types";
 import type { ContextMenuExtraAction } from "../contextMenuTypes";
 import { normalizeContextPathForDisplay } from "../contextMenuTypes";
 import { useContextMenu } from "../context/ContextMenuContext";
+import type { PanelPopupHandle } from "../multiscreen/panelPopup";
+import { isPanelWindowFullscreen, setPanelWindowFullscreen } from "../multiscreen/panelWindowControls";
 import { surfacePortalTarget, useSurfaceWindow } from "../multiscreen/surfaceContext";
 import type { AlbumFolderChanges } from "../platformFs";
 import { getWatchProgress, setWatchedByHand, subscribeWatchProgress, type WatchProgress } from "../resumePlayback";
@@ -55,11 +53,13 @@ import {
   type CinemaShow,
   type ContinueItem,
 } from "./cinemaLibrary";
+import { CinemaHome, type HomeCard, type HomeCategory, type HomeResume } from "./CinemaHome";
 import { CinemaLoading } from "./CinemaLoading";
 import { CinemaPicture } from "./CinemaPicture";
 import {
   isCinemaBig,
   loadCinemaPrefs,
+  RESTORE_BIG_EVENT,
   saveCinemaPrefs,
   setCinemaBig,
   takeRestoreCinemaBig,
@@ -68,8 +68,11 @@ import {
   type CinemaPrefs,
   type CinemaSort,
 } from "./cinemaSession";
+import { HEADER_BUTTON, NAV_FOCUS } from "./cinemaStyles";
+import { GlideRow } from "./GlideRow";
 import { dismissArrivals, NO_ARRIVALS, updateArrivals, type NewArrivals } from "./newArrivals";
 import { isAlbumRead, readAlbum, readInBackground, stopReading, useAlbumReading } from "./readAlbum";
+import { PowerMenu } from "./PowerMenu";
 import { isArrow, moveFocus } from "./spatialFocus";
 import { useFolderCheck } from "./useFolderCheck";
 import {
@@ -123,10 +126,10 @@ function rememberPlace(albumId: string, place: Place): void {
 
 let built: { albumId: string; videos: VideoFile[]; kindsVersion: number; library: CinemaLibrary } | null = null;
 
-const SIZES: Record<CinemaPrefs["size"], { px: number; label: string }> = {
-  s: { px: 13, label: "Small" },
-  m: { px: 17, label: "Medium" },
-  l: { px: 23, label: "Large" },
+const SIZES: Record<CinemaPrefs["size"], { px: number; scale: number; label: string }> = {
+  s: { px: 13, scale: 0.65, label: "Small" },
+  m: { px: 17, scale: 0.82, label: "Medium" },
+  l: { px: 23, scale: 1, label: "Large" },
 };
 const PAGE = 60;
 
@@ -405,61 +408,21 @@ const Shelf: React.FC<{
   extra?: React.ReactNode;
   isHighlighted?: boolean;
   children: React.ReactNode;
-}> = ({ title, icon, extra, isHighlighted, children }) => {
-  const rowRef = useRef<HTMLDivElement>(null);
-  const [canScroll, setCanScroll] = useState({ left: false, right: false });
-  const sync = useCallback(() => {
-    const el = rowRef.current;
-    if (!el) return;
-    const left = el.scrollLeft > 8;
-    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 8;
-    setCanScroll((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
-  }, []);
-  useEffect(() => {
-    sync();
-    const el = rowRef.current;
-    if (!el) return;
-    const observer = new ResizeObserver(sync);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [sync, children]);
-  const page = (direction: 1 | -1) =>
-    rowRef.current?.scrollBy({ left: direction * rowRef.current.clientWidth * 0.85, behavior: "smooth" });
-  const arrow =
-    "absolute top-[0.6em] h-[9em] w-[3em] z-10 flex items-center justify-center bg-zinc-950/80 hover:bg-blue-600 text-white cursor-pointer transition-colors";
-  return (
-    <section
-      data-cinema-shelf={title}
-      className={isHighlighted ? "rounded-[1em] border border-emerald-500/40 bg-emerald-950/25 px-[1em] pt-[0.8em]" : ""}
-    >
-      <div className="flex items-center gap-[0.6em] mb-[0.3em]">
-        {icon}
-        <h3 className="text-[1.3em] font-bold text-white">{title}</h3>
-        <div className="ml-auto flex items-center gap-[0.5em]">{extra}</div>
-      </div>
-      <div className="relative -mx-[0.6em]">
-        <div
-          ref={rowRef}
-          data-nav-row
-          onScroll={sync}
-          className="flex gap-[1em] overflow-x-auto [scrollbar-width:none] px-[0.6em] pt-[0.6em] pb-[1.2em]"
-        >
-          {children}
-        </div>
-        {canScroll.left && (
-          <button type="button" tabIndex={-1} title="Back" onClick={() => page(-1)} className={`${arrow} left-0 rounded-r-[0.8em]`}>
-            <ChevronLeft className="w-[2em] h-[2em]" />
-          </button>
-        )}
-        {canScroll.right && (
-          <button type="button" tabIndex={-1} title="More" onClick={() => page(1)} className={`${arrow} right-0 rounded-l-[0.8em]`}>
-            <ChevronRight className="w-[2em] h-[2em]" />
-          </button>
-        )}
-      </div>
-    </section>
-  );
-};
+}> = ({ title, icon, extra, isHighlighted, children }) => (
+  <section
+    data-cinema-shelf={title}
+    className={isHighlighted ? "rounded-[1em] border border-emerald-500/40 bg-emerald-950/25 px-[1em] pt-[0.8em]" : ""}
+  >
+    <div className="flex items-center gap-[0.6em] mb-[0.3em]">
+      {icon}
+      <h3 className="text-[1.3em] font-bold text-white">{title}</h3>
+      <div className="ml-auto flex items-center gap-[0.5em]">{extra}</div>
+    </div>
+    <div className="-mx-[0.6em]">
+      <GlideRow className="gap-[1em] px-[0.6em] pt-[0.6em] pb-[1.2em]">{children}</GlideRow>
+    </div>
+  </section>
+);
 
 /** Adds more cards as the end comes near, so that a long list opens at once. */
 function PagedGrid<T>({ items, render }: { items: T[]; render: (item: T, index: number) => React.ReactNode }) {
@@ -494,6 +457,19 @@ const Empty: React.FC<{ title: string; children?: React.ReactNode }> = ({ title,
   </div>
 );
 
+const Clock: React.FC = () => {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 5000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <span className="pl-[0.3em] text-[1.3em] font-extrabold text-white whitespace-nowrap tabular-nums">
+      {now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+    </span>
+  );
+};
+
 // ----- The view -----
 
 export interface CinemaViewProps {
@@ -508,9 +484,11 @@ export interface CinemaViewProps {
   onCheckNow: () => Promise<void> | void;
   /** The album was made without photos: add them. */
   onIncludePhotos: () => void;
+  /** Out of Cinema, to the rest of the program. */
+  onExit: () => void;
 }
 
-export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive, onPlay, onFolderChanges, isAlbumLoading, onCheckNow, onIncludePhotos }) => {
+export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive, onPlay, onFolderChanges, isAlbumLoading, onCheckNow, onIncludePhotos, onExit }) => {
   const surfaceWin = useSurfaceWindow();
   const { openContextMenu } = useContextMenu();
   const albumId = album?.id ?? "";
@@ -542,12 +520,19 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
   const [kindsVersion, bumpKinds] = useReducer((n: number) => n + 1, 0);
   const [listVersion, bumpList] = useReducer((n: number) => n + 1, 0);
   const [isOptionsOpen, setIsOptionsOpen] = useState(false);
+  const [isPowerOpen, setIsPowerOpen] = useState(false);
+  const [isSearching, setIsSearching] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const openSearch = () => {
+    setIsSearching(true);
+    window.setTimeout(() => searchRef.current?.focus(), 0);
+  };
   const [isChecking, setIsChecking] = useState(false);
   const [isBig, setIsBigState] = useState(isCinemaBig);
   const loaded = useCinemaLibrary(albumId, videos, kindsVersion, isActive);
   const library = loaded ?? EMPTY_LIBRARY;
   const watchTick = useWatchTick(isActive);
-  const { busyCount, canCheck } = useFolderCheck(album, isActive, surfaceWin, onFolderChanges);
+  const { busyCount } = useFolderCheck(album, isActive, surfaceWin, onFolderChanges);
 
   const arrivals: NewArrivals = useMemo(
     () =>
@@ -659,9 +644,8 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
   const toggleBig = async () => {
     if (surfaceWin !== window) {
       // An undocked window has its own full screen.
-      const doc = surfaceWin.document;
-      if (doc.fullscreenElement) await doc.exitFullscreen().catch(() => {});
-      else await doc.documentElement.requestFullscreen().catch(() => {});
+      const panel = { panelId: "list", win: surfaceWin } as PanelPopupHandle;
+      await setPanelWindowFullscreen(panel, !(await isPanelWindowFullscreen(panel)));
       return;
     }
     if (isBig) await exitFullscreenNative();
@@ -669,8 +653,13 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
     setIsBig(!isBig);
   };
   useEffect(() => {
-    if (!isActive || surfaceWin !== window || !takeRestoreCinemaBig()) return;
-    void enterFullscreenNative().then((hasEntered) => hasEntered && setIsBig(true));
+    if (!isActive || surfaceWin !== window) return;
+    const restore = () => {
+      if (takeRestoreCinemaBig()) void enterFullscreenNative().then(() => setIsBig(true));
+    };
+    restore();
+    window.addEventListener(RESTORE_BIG_EVENT, restore);
+    return () => window.removeEventListener(RESTORE_BIG_EVENT, restore);
   }, [isActive, surfaceWin]);
   useEffect(() => {
     // Full screen can also end with Escape or F11.
@@ -686,6 +675,31 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
       window.document.removeEventListener("fullscreenchange", onChange);
     };
   }, [isBig]);
+
+  const exitCinema = async () => {
+    if (surfaceWin === window && isBig) {
+      await exitFullscreenNative();
+      setIsBig(false);
+    }
+    onExit();
+  };
+
+  // ----- Size -----
+  /** One em at the design size, a window of 80 by 45 em. So everything fits every screen. */
+  const [unitPx, setUnitPx] = useState(16);
+  useLayoutEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const measure = () => {
+      if (el.clientWidth > 0) setUnitPx(Math.round(Math.max(9, Math.min(el.clientWidth / 80, el.clientHeight / 45)) * 10) / 10);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isBig, surfaceWin]);
+  /** The other pages scroll, so there the chosen size counts. */
+  const pagePx = Math.max(SIZES.s.px, unitPx * SIZES[prefs.size].scale);
 
   // ----- Playing -----
   const playItems = (items: CinemaPlayItem[], fromStart = false) => onPlay({ items, fromStart });
@@ -834,7 +848,7 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
       sourceView: "cinema",
       onPlayPrimary: options.play,
       mainActions,
-      menuScale: Math.max(1, SIZES[prefs.size].px / 13),
+      menuScale: Math.max(1, pagePx / 13),
     });
   };
 
@@ -862,8 +876,13 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
       e.stopPropagation();
     };
     if (e.key === "Escape" || e.key === "BrowserBack" || (e.key === "Backspace" && !isTyping)) {
-      if (isOptionsOpen) {
+      if (isOptionsOpen || isPowerOpen) {
         setIsOptionsOpen(false);
+        setIsPowerOpen(false);
+        isDone();
+      } else if (isSearching && !placeRef.current.search) {
+        setIsSearching(false);
+        rootRef.current?.focus({ preventScroll: true });
         isDone();
       } else if (goBack()) isDone();
     } else if (isArrow(e.key)) {
@@ -873,7 +892,7 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
       moveFocus(root, e.key);
     } else if (e.key === "/" && !isTyping) {
       isDone();
-      root.querySelector<HTMLInputElement>("[data-cinema-search]")?.focus();
+      openSearch();
     }
   };
   useEffect(() => {
@@ -891,6 +910,21 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
       bumpList();
     });
   };
+  const movieMenu = (e: React.MouseEvent, movie: CinemaMovie) =>
+    openMenu(e, movie.video, {
+      play: () => playMovie(movie, getWatchProgress(movie.video).status === "watched"),
+      playFromStart: () => playMovie(movie, true),
+      kind: "movie",
+      onHide: hideAction("movie", movie.id),
+    });
+  const showMenu = (e: React.MouseEvent, show: CinemaShow) =>
+    openMenu(e, episodeToPlay(show).video, {
+      play: () => playEpisode(episodeToPlay(show)),
+      playFromStart: () => playEpisode(show.episodes[0], true),
+      all: show.episodes.map((ep) => ep.video),
+      kind: "show",
+      what: episodeLabel(episodeToPlay(show)),
+    });
   const movieCard = (movie: CinemaMovie, isFirst = false) => {
     const progress = getWatchProgress(movie.video);
     const duration = knownDuration(movie.video, progress);
@@ -909,14 +943,7 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
         isWatched={isWatched}
         action={isWatched ? "Watch again" : progress.seconds > 0 ? "Resume" : "Play"}
         onOpen={play}
-        onMenu={(e) =>
-          openMenu(e, movie.video, {
-            play,
-            playFromStart: () => playMovie(movie, true),
-            kind: "movie",
-            onHide: hideAction("movie", movie.id),
-          })
-        }
+        onMenu={(e) => movieMenu(e, movie)}
       />
     );
   };
@@ -943,15 +970,7 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
         isWatched={watched === total}
         action="Open"
         onOpen={() => goTo({ ...NOTHING_OPEN, tab: "shows", showId: show.id, search: "" })}
-        onMenu={(e) =>
-          openMenu(e, episodeToPlay(show).video, {
-            play: () => playEpisode(episodeToPlay(show)),
-            playFromStart: () => playEpisode(show.episodes[0], true),
-            all: show.episodes.map((ep) => ep.video),
-            kind: "show",
-            what: episodeLabel(episodeToPlay(show)),
-          })
-        }
+        onMenu={(e) => showMenu(e, show)}
       />
     );
   };
@@ -1125,107 +1144,7 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
     });
   };
 
-  const continueCard = (item: ContinueItem) => {
-    const d = describe(item);
-    return (
-      <Card
-        key={`c:${item.kind}:${item.id}`}
-        isWide
-        picture={
-          <CinemaPicture
-            video={d.video}
-            title={d.title}
-            atSeconds={d.progress.seconds || undefined}
-            posterFolders={d.progress.seconds > 0 ? undefined : d.folders}
-            className="w-full h-full"
-          />
-        }
-        title={d.title}
-        detail={d.detail}
-        note={d.progress.seconds > 0 ? leftLabel(d.video, d.progress) : item.kind === "show" ? "Next episode" : "Up next"}
-        progress={d.duration > 0 ? d.progress.seconds / d.duration : undefined}
-        action={d.action}
-        onOpen={d.play}
-        onRemove={d.hide}
-        onMenu={(e) => continueMenu(e, item)}
-      />
-    );
-  };
-
   // ----- Screens -----
-  const hero = () => {
-    const item = continueList[0];
-    if (!item) return null;
-    const d = describe(item);
-    const left = d.duration > d.progress.seconds ? d.duration - d.progress.seconds : 0;
-    return (
-      <div
-        className="relative h-[21em] rounded-[1.2em] overflow-hidden border border-zinc-800"
-        data-cinema-hero
-        onContextMenu={(e) => continueMenu(e, item)}
-      >
-        <div className="absolute inset-0">
-          <CinemaPicture
-            video={d.video}
-            title=""
-            atSeconds={d.progress.seconds || undefined}
-            posterFolders={d.progress.seconds > 0 ? undefined : d.folders}
-            className="w-full h-full"
-          />
-        </div>
-        <div className="absolute inset-0 bg-gradient-to-r from-zinc-950 via-zinc-950/75 to-transparent" />
-        <div className="absolute inset-y-0 left-0 w-[70%] flex flex-col justify-end gap-[0.5em] p-[1.8em]">
-          <div className="text-fuchsia-300 font-semibold">{d.progress.seconds > 0 ? "Continue watching" : "Up next"}</div>
-          <div className="text-[2.3em] leading-tight font-bold text-white line-clamp-2">{d.title}</div>
-          <div className="text-[1.1em] text-zinc-200">
-            {[
-              d.detail,
-              d.progress.seconds > 0 && left > 0 && `${minutesLabel(left)} left`,
-              left > 0 &&
-                `ends at ${new Date(Date.now() + left * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`,
-            ].filter(Boolean).join(" · ")}
-          </div>
-          {d.duration > 0 && d.progress.seconds > 0 && (
-            <div className="h-[0.4em] w-[24em] max-w-full rounded-full bg-white/25 overflow-hidden">
-              <div className="h-full bg-fuchsia-500" style={{ width: `${(d.progress.seconds / d.duration) * 100}%` }} />
-            </div>
-          )}
-          <div className="flex flex-wrap gap-[0.7em] pt-[0.5em]">
-            <button type="button" data-nav data-nav-first onClick={d.play} className={`${PRIMARY} text-[1.2em]`}>
-              <Play className={`${ICON} fill-current`} />
-              {d.progress.seconds > 0 ? `Resume at ${clockTime(d.progress.seconds)}` : "Play"}
-            </button>
-            {d.progress.seconds > 0 && (
-              <button type="button" data-nav onClick={d.playFromStart} className={`${QUIET} text-[1.2em]`}>
-                <RotateCcw className={ICON} /> From the beginning
-              </button>
-            )}
-            {item.kind === "show" && (
-              <button
-                type="button"
-                data-nav
-                onClick={() => goTo({ ...NOTHING_OPEN, tab: "shows", showId: item.id })}
-                className={`${QUIET} text-[1.2em]`}
-              >
-                <ListVideo className={ICON} /> All episodes
-              </button>
-            )}
-            {item.kind === "trip" && (
-              <button
-                type="button"
-                data-nav
-                onClick={() => goTo({ ...NOTHING_OPEN, tab: "trips", tripId: item.id })}
-                className={`${QUIET} text-[1.2em]`}
-              >
-                <Palmtree className={ICON} /> Whole vacation
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-    );
-  };
-
   const dismissButton = (all: VideoFile[]) => (
     <button
       type="button"
@@ -1238,11 +1157,6 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
       title="Take these off the list of new ones. They stay in the album."
     >
       <Check className={ICON} /> Got it
-    </button>
-  );
-  const seeAll = (tab: Tab, count: number) => (
-    <button type="button" data-nav onClick={() => goTo({ ...NOTHING_OPEN, tab })} className={`${QUIET} text-[0.85em]`}>
-      See all {count.toLocaleString()} <ChevronRight className={ICON} />
     </button>
   );
 
@@ -1277,73 +1191,206 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
     </button>
   );
 
+  const homeCard = (
+    key: string,
+    video: VideoFile,
+    rest: Pick<HomeCard, "title" | "detail" | "onOpen" | "onMenu"> & { folders?: string[]; badge?: string; isWatched?: boolean },
+  ): HomeCard => {
+    const { folders, ...card } = rest;
+    return { key, ...card, picture: { video, folders } };
+  };
+  const homeShow = (show: CinemaShow): HomeCard => {
+    const newCount = show.episodes.filter((e) => newVideoIds.has(e.video.id)).length;
+    const seasons = show.seasons.filter((season) => season !== SPECIALS).length;
+    const total = show.episodes.length;
+    return homeCard(`s:${show.id}`, show.episodes[0].video, {
+      title: show.title,
+      detail: [seasons > 1 && `${seasons} seasons`, `${total} ${total === 1 ? "episode" : "episodes"}`].filter(Boolean).join(" · "),
+      folders: show.folders,
+      badge: newCount > 0 ? `${newCount} NEW` : undefined,
+      isWatched: show.episodes.every((e) => getWatchProgress(e.video).status === "watched"),
+      onOpen: () => goTo({ ...NOTHING_OPEN, tab: "shows", showId: show.id, search: "" }),
+      onMenu: (e) => showMenu(e, show),
+    });
+  };
+  const homeMovie = (movie: CinemaMovie): HomeCard =>
+    homeCard(`m:${movie.id}`, movie.video, {
+      title: movie.title,
+      detail: [movie.year, "Movie"].filter(Boolean).join(" · "),
+      folders: movie.folders,
+      badge: newVideoIds.has(movie.video.id) ? "NEW" : undefined,
+      isWatched: getWatchProgress(movie.video).status === "watched",
+      onOpen: () => playMovie(movie, getWatchProgress(movie.video).status === "watched"),
+      onMenu: (e) => movieMenu(e, movie),
+    });
+  const homeTrip = (trip: CinemaTrip): HomeCard =>
+    homeCard(`t:${trip.id}`, trip.items[Math.floor(trip.items.length / 3)].video, {
+      title: trip.title,
+      detail: datesLabel(trip),
+      isWatched: getTripProgress(trip).isWatched,
+      onOpen: () => goTo({ ...NOTHING_OPEN, tab: "trips", tripId: trip.id, search: "" }),
+      onMenu: (e) => tripMenu(e, trip),
+    });
+  const homeContinue = (item: ContinueItem): HomeCard => {
+    const d = describe(item);
+    return {
+      key: `c:${item.kind}:${item.id}`,
+      title: d.title,
+      detail: [
+        item.kind === "movie" && d.progress.seconds > 0 ? "" : d.detail.split(" · ")[0],
+        d.progress.seconds > 0 ? leftLabel(d.video, d.progress) : item.kind === "show" ? "Next episode" : "Up next",
+      ].filter(Boolean).join(" · "),
+      picture: {
+        video: d.video,
+        folders: d.progress.seconds > 0 ? undefined : d.folders,
+        atSeconds: d.progress.seconds || undefined,
+      },
+      progress: d.duration > 0 ? d.progress.seconds / d.duration : undefined,
+      onOpen: d.play,
+      onMenu: (e) => continueMenu(e, item),
+    };
+  };
+
   const homeScreen = () => {
+    const newest = <T extends { addedMs: number }>(list: T[]) => [...list].sort((a, b) => b.addedMs - a.addedMs);
     const unwatched = library.movies.filter((m) => getWatchProgress(m.video).status === "new");
-    const recentMovies = [...(unwatched.length > 0 ? unwatched : library.movies.filter((m) => !isHidden(m.video)))].sort(
-      (a, b) => b.addedMs - a.addedMs,
-    );
-    const shownTrips = trips.filter((trip) => !prefs.hideWatched || !getTripProgress(trip).isWatched);
-    const recentShows = library.shows
+    const movies = newest(unwatched.length > 0 ? unwatched : library.movies.filter((m) => !isHidden(m.video)));
+    const shows = library.shows
       .filter((s) => s.episodes.some((e) => !isHidden(e.video)))
       .map((show) => ({ show, watchedMs: showWatchedMs(show) }))
       .sort((a, b) => b.watchedMs - a.watchedMs || b.show.addedMs - a.show.addedMs)
       .map(({ show }) => show);
-    const isUnread = !prefs.loadEntireAlbum && otherFiles.length > 0;
-    if (library.shows.length + library.movies.length + trips.length === 0) {
-      return (
-        <Empty title="No TV shows or movies found in this album yet">
-          Cinema knows them by their file and folder names, such as &quot;Show Name S01E02.mkv&quot;, &quot;Movie Name
-          (2010).mp4&quot;, or anything in a folder named Movies or TV Shows. Add those folders to this album and they
-          appear here. Everything else is under Other Videos, where a right-click can turn a video into a movie.
-          {isUnread && <span className="block pt-[1.2em]">{loadAllButton}</span>}
-        </Empty>
+    const shownTrips = trips.filter((trip) => !prefs.hideWatched || !getTripProgress(trip).isWatched);
+    const others = otherFiles.filter((video) => !isPhotoFile(video) && !isHidden(video));
+
+    // What just arrived comes first, and then shows and movies in turn.
+    const shelfCards: HomeCard[] = [];
+    const isPlaced = new Set<string>();
+    const addCard = (card: HomeCard) => {
+      if (isPlaced.has(card.key)) return;
+      isPlaced.add(card.key);
+      shelfCards.push(card);
+    };
+    arrivals.shows.forEach(({ show }) => addCard(homeShow(show)));
+    arrivals.movies.forEach(({ movie }) => addCard(homeMovie(movie)));
+    for (let i = 0; i < Math.max(shows.length, movies.length) && shelfCards.length < 40; i++) {
+      if (shows[i]) addCard(homeShow(shows[i]));
+      if (movies[i]) addCard(homeMovie(movies[i]));
+    }
+    let shelfTitle = "POPULAR TV & MOVIES";
+    if (shelfCards.length === 0 && shownTrips.length > 0) {
+      shelfTitle = "YOUR VACATIONS";
+      shownTrips.slice(0, 40).forEach((trip) => addCard(homeTrip(trip)));
+    } else if (shelfCards.length === 0) {
+      shelfTitle = othersLabel.toUpperCase();
+      others.slice(0, 40).forEach((video) =>
+        addCard(
+          homeCard(`o:${video.id}`, video, {
+            title: video.name.replace(/\.[a-z0-9]{2,4}$/i, ""),
+            detail: video.startTime > 0 ? new Date(video.startTime).toLocaleDateString() : "",
+            isWatched: getWatchProgress(video).status === "watched",
+            onOpen: () => playOther(video, getWatchProgress(video).status === "watched"),
+            onMenu: (e) =>
+              openMenu(e, video, { play: () => playOther(video), playFromStart: () => playOther(video, true), kind: "other" }),
+          }),
+        ),
       );
     }
+
+    const plural = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+    const episodeCount = library.shows.reduce((sum, show) => sum + show.episodes.length, 0);
+    const open = (tab: Tab) => () => goTo({ ...NOTHING_OPEN, tab, search: "" });
+    const coverShow = shows[0] ?? library.shows[0];
+    const coverMovie = movies[0] ?? library.movies[0];
+    const coverTrip = trips[0];
+    const categories: HomeCategory[] = [
+      {
+        tab: "shows",
+        title: "TV SHOWS",
+        count: `${plural(library.shows.length, "SHOW", "SHOWS")} · ${plural(episodeCount, "EPISODE", "EPISODES")}`,
+        newCount: arrivals.shows.length,
+        picture: coverShow ? { video: coverShow.episodes[0].video, folders: coverShow.folders } : null,
+        onOpen: open("shows"),
+      },
+      {
+        tab: "movies",
+        title: "MOVIES",
+        count: plural(library.movies.length, "MOVIE", "MOVIES"),
+        newCount: arrivals.movies.length,
+        picture: coverMovie ? { video: coverMovie.video, folders: coverMovie.folders } : null,
+        onOpen: open("movies"),
+      },
+      {
+        tab: "trips",
+        title: "VACATIONS",
+        count: foundTrips ? plural(trips.length, "TRIP", "TRIPS") : "LOOKING…",
+        picture: coverTrip ? { video: coverTrip.items[Math.floor(coverTrip.items.length / 3)].video } : null,
+        onOpen: open("trips"),
+      },
+      {
+        tab: "others",
+        title: showPhotos ? "OTHER MEDIA" : "OTHER VIDEOS",
+        count: showPhotos ? plural(otherFiles.length, "FILE", "FILES") : plural(otherFiles.length, "CLIP", "CLIPS"),
+        picture: others[0] ? { video: others[0] } : null,
+        onOpen: open("others"),
+      },
+    ];
+
+    const first = continueList[0];
+    const d = first && describe(first);
+    const resume: HomeResume | null = d
+      ? {
+          ...homeContinue(first),
+          label: d.progress.seconds > 0 ? "RESUME WATCHING" : "UP NEXT",
+          detail: [
+            first.kind === "show"
+              ? first.next.episode.season !== SPECIALS && first.next.episode.episode !== null
+                ? `${seasonLabel(first.next.episode.season)}, Ep ${first.next.episode.episode}`
+                : episodeLabel(first.next.episode)
+              : d.detail,
+            d.progress.seconds > 0 && leftLabel(d.video, d.progress),
+          ].filter(Boolean).join(" · "),
+          button: d.progress.seconds > 0 ? `RESUME AT ${clockTime(d.progress.seconds)}` : "PLAY",
+          onFromStart: d.progress.seconds > 0 ? d.playFromStart : undefined,
+          more:
+            first.kind === "show"
+              ? { label: "All Episodes", onOpen: () => goTo({ ...NOTHING_OPEN, tab: "shows", showId: first.id }) }
+              : first.kind === "trip"
+                ? { label: "Whole Vacation", onOpen: () => goTo({ ...NOTHING_OPEN, tab: "trips", tripId: first.id }) }
+                : undefined,
+        }
+      : null;
+    const newVideos = [
+      ...arrivals.shows.flatMap((s) => s.episodes.map((e) => e.video)),
+      ...arrivals.movies.map((m) => m.movie.video),
+    ];
     return (
-      <div className="flex flex-col gap-[1.6em]">
-        <div data-nav-row className="flex justify-end -mb-[0.8em]">{hideWatchedButton}</div>
-        {hero()}
-        {arrivals.shows.length > 0 && (
-          <Shelf
-            isHighlighted
-            title="New Shows and Episodes"
-            icon={<Sparkles className="w-[1.4em] h-[1.4em] text-emerald-400" />}
-            extra={dismissButton(arrivals.shows.flatMap((s) => s.episodes.map((e) => e.video)))}
-          >
-            {arrivals.shows.map(({ show, episodes }) =>
-              episodes.length === 1
-                ? episodeCard(episodes[0], { showTitle: true })
-                : showCard(show, false, episodes.length === show.episodes.length ? "New show" : `${episodes.length} new`),
-            )}
-          </Shelf>
-        )}
-        {arrivals.movies.length > 0 && (
-          <Shelf
-            isHighlighted
-            title="New Movies"
-            icon={<Sparkles className="w-[1.4em] h-[1.4em] text-emerald-400" />}
-            extra={dismissButton(arrivals.movies.map((m) => m.movie.video))}
-          >
-            {arrivals.movies.map(({ movie }) => movieCard(movie))}
-          </Shelf>
-        )}
-        {continueList.length > 1 && <Shelf title="Continue Watching">{continueList.slice(0, 30).map(continueCard)}</Shelf>}
-        {recentShows.length > 0 && (
-          <Shelf title="TV Shows" extra={seeAll("shows", library.shows.length)}>
-            {recentShows.slice(0, 25).map((show, i) => showCard(show, i === 0 && continueList.length === 0))}
-          </Shelf>
-        )}
-        {recentMovies.length > 0 && (
-          <Shelf title={unwatched.length > 0 ? "Movies to Watch" : "Movies"} extra={seeAll("movies", library.movies.length)}>
-            {recentMovies.slice(0, 25).map((movie) => movieCard(movie))}
-          </Shelf>
-        )}
-        {shownTrips.length > 0 && (
-          <Shelf title="Vacations" extra={seeAll("trips", trips.length)}>
-            {shownTrips.slice(0, 25).map((trip) => tripCard(trip))}
-          </Shelf>
-        )}
-      </div>
+      <CinemaHome
+        categories={categories}
+        resume={resume}
+        continueCards={continueList.slice(1, 31).map(homeContinue)}
+        shelf={
+          shelfCards.length > 0
+            ? {
+                title: shelfTitle,
+                cards: shelfCards,
+                extra: (
+                  <>
+                    {newVideos.length > 0 && dismissButton(newVideos)}
+                    <span className="text-[0.85em]">{hideWatchedButton}</span>
+                  </>
+                ),
+              }
+            : null
+        }
+      >
+        {shelfCards.length === 0 ? (
+          <Empty title="Nothing to show here yet">
+            Add folders with TV shows, movies or your own videos to this album, and they appear here.
+            {prefs.hideWatched && <span className="block pt-[1.2em]">{hideWatchedButton}</span>}
+          </Empty>
+        ) : undefined}
+      </CinemaHome>
     );
   };
 
@@ -1688,69 +1735,95 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
     </button>
   );
 
+  const isHome = place.tab === "home" && !openShow && !openTrip && !place.search.trim();
+  const isHomeShown = isHome && loaded !== null && !isLoadingAll;
   const content = (
     <div
       ref={rootRef}
       tabIndex={-1}
       data-cinema
-      style={{ fontSize: `${SIZES[prefs.size].px}px` }}
-      className={`flex flex-col min-h-0 bg-zinc-950 text-zinc-100 select-none outline-none ${
+      style={{
+        fontSize: `${unitPx}px`,
+        background:
+          "radial-gradient(ellipse at 0% 0%, rgba(20,83,45,0.5), transparent 42%), radial-gradient(ellipse at 100% 100%, rgba(59,7,100,0.45), transparent 48%), #07090f",
+      }}
+      className={`flex flex-col min-h-0 overflow-hidden text-zinc-100 select-none outline-none ${
         isBig ? "fixed inset-0 z-[66]" : "relative flex-1 h-full"
       }`}
     >
-      <header className="shrink-0 flex flex-wrap items-center gap-[0.5em] px-[1.4em] py-[0.7em] border-b border-zinc-800 bg-zinc-950">
-        <nav data-nav-row className="flex flex-wrap items-center gap-[0.3em] mr-auto">
-          {tabButton("home", "Home", <Home className={ICON} />, null, arrivals.shows.length + arrivals.movies.length)}
-          {tabButton("shows", "TV Shows", <Tv className={ICON} />, library.shows.length, arrivals.shows.length)}
-          {tabButton("movies", "Movies", <Film className={ICON} />, library.movies.length, arrivals.movies.length)}
-          {tabButton("trips", "Vacations", <Palmtree className={ICON} />, foundTrips ? trips.length : null)}
-          {tabButton("others", othersLabel, <Clapperboard className={ICON} />, otherFiles.length)}
-        </nav>
-        <div data-nav-row className="flex flex-wrap items-center gap-[0.5em]">
-          {library.shows.length + library.movies.length > 1 && (
-            <button type="button" data-nav onClick={surprise} className={QUIET} title="Plays something you haven't watched yet">
-              <Shuffle className={ICON} /> Surprise me
+      <header className="relative z-20 shrink-0 flex items-center gap-[0.7em] px-[2em] pt-[1em] pb-[0.7em]">
+        <button
+          type="button"
+          onClick={() => goTo({ ...NOTHING_OPEN, tab: "home", search: "" })}
+          title="Home"
+          className="mr-auto min-w-0 flex items-center gap-[0.9em] cursor-pointer"
+        >
+          <span className="text-[2em] leading-none font-extrabold text-white whitespace-nowrap">StitchDVR</span>
+          <span
+            className="px-[0.9em] py-[0.3em] rounded-full font-extrabold whitespace-nowrap"
+            style={{ backgroundColor: "#4ade80", color: "#052e16", boxShadow: "0 0 1em rgba(74,222,128,0.5)" }}
+          >
+            CINEMA MODE
+          </span>
+        </button>
+        <div data-nav-row className="shrink-0 flex items-center gap-[0.7em]">
+          {library.shows.length + library.movies.length > 1 && !isSearching && !place.search && (
+            <button type="button" data-nav onClick={surprise} className={HEADER_BUTTON} title="Plays something you haven't watched yet">
+              <Dices className="w-[1.3em] h-[1.3em]" /> SURPRISE ME
             </button>
           )}
-          <div className="relative">
-            <Search className={`${ICON} absolute left-[0.8em] top-1/2 -translate-y-1/2 text-zinc-500 pointer-events-none`} />
-            <input
-              type="text"
-              data-nav
-              data-cinema-search
-              value={place.search}
-              onChange={(e) => goTo({ search: e.target.value })}
-              placeholder="Search"
-              className={`w-[12em] h-[2.4em] pl-[2.4em] pr-[2em] rounded-full bg-zinc-900 border border-zinc-700 text-zinc-100 placeholder:text-zinc-500 ${FOCUS}`}
-            />
-            {place.search && (
-              <span className="absolute right-[0.6em] inset-y-0 flex items-center">
-                <button
-                  type="button"
-                  onClick={() => goTo({ search: "" })}
-                  title="Clear search"
-                  className="p-[0.2em] text-zinc-400 hover:text-white cursor-pointer"
-                >
-                  <X className={ICON} />
-                </button>
-              </span>
-            )}
-          </div>
+          {isSearching || place.search ? (
+            <div className="relative">
+              <Search className={`${ICON} absolute left-[0.8em] top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none`} />
+              <input
+                ref={searchRef}
+                type="text"
+                data-nav
+                data-cinema-search
+                value={place.search}
+                onChange={(e) => goTo({ search: e.target.value })}
+                onBlur={() => !placeRef.current.search && setIsSearching(false)}
+                placeholder="Search"
+                className={`w-[18em] h-[2.7em] pl-[2.5em] pr-[2.4em] rounded-[0.6em] bg-zinc-900 border border-zinc-500 font-bold text-white placeholder:text-zinc-400 ${NAV_FOCUS}`}
+              />
+              {place.search && (
+                <span className="absolute right-[0.5em] inset-y-0 flex items-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      goTo({ search: "" });
+                      setIsSearching(false);
+                    }}
+                    title="Clear search"
+                    className="p-[0.3em] text-zinc-300 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-[1.3em] h-[1.3em]" />
+                  </button>
+                </span>
+              )}
+            </div>
+          ) : (
+            <button type="button" data-nav onClick={openSearch} className={HEADER_BUTTON}>
+              <Search className="w-[1.3em] h-[1.3em]" /> SEARCH
+            </button>
+          )}
           <div className="relative">
             <button
               type="button"
               data-nav
-              onClick={() => setIsOptionsOpen((open) => !open)}
+              onClick={() => {
+                setIsPowerOpen(false);
+                setIsOptionsOpen((open) => !open);
+              }}
               aria-expanded={isOptionsOpen}
-              className={isOptionsOpen ? PRIMARY : QUIET}
-              title="Text size and playback"
+              className={HEADER_BUTTON}
             >
-              <Settings2 className={ICON} /> Options
+              <Settings className="w-[1.3em] h-[1.3em]" /> SETTINGS
             </button>
             {isOptionsOpen && (
               <>
                 <div className="fixed inset-0 z-40" onClick={() => setIsOptionsOpen(false)} />
-                <div className="absolute right-0 top-full mt-[0.5em] z-50 w-[26em] max-h-[75vh] overflow-y-auto rounded-[1em] border border-zinc-700 bg-zinc-900 shadow-2xl p-[0.7em]">
+                <div className="absolute right-0 top-full mt-[0.5em] z-50 w-[28em] max-h-[36em] overflow-y-auto rounded-[1em] border border-zinc-700 bg-zinc-900 shadow-2xl p-[0.7em]">
                   <div className="flex items-center gap-[0.4em] p-[0.6em]">
                     <span className="mr-auto font-semibold">Size</span>
                     {(Object.keys(SIZES) as CinemaPrefs["size"][]).map((size) => (
@@ -1765,6 +1838,11 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
                       </button>
                     ))}
                   </div>
+                  {surfaceWin === window &&
+                    optionRow("Full screen", "Cinema fills the whole screen.", isBig, () => void toggleBig())}
+                  {optionRow("Hide watched", "Leaves out what you have watched.", prefs.hideWatched, () =>
+                    changePrefs({ hideWatched: !prefs.hideWatched }),
+                  )}
                   {optionRow("Play in full screen", "Starting something here fills the whole screen.", prefs.playFullScreen, () =>
                     changePrefs({ playFullScreen: !prefs.playFullScreen }),
                   )}
@@ -1801,25 +1879,38 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
                     className={`flex items-center gap-[0.7em] w-full text-left rounded-[0.6em] p-[0.6em] hover:bg-zinc-800 cursor-pointer ${FOCUS}`}
                   >
                     <RefreshCw className={`${ICON} ${isChecking ? "animate-spin" : ""}`} />
-                    <span>
-                      <span className="block font-semibold">Look for new files now</span>
-                      <span className="block text-[0.85em] text-zinc-400">
-                        {canCheck
-                          ? "Not needed as a rule: this album's folders are checked every 5 seconds while Cinema is open."
-                          : "The desktop app does this by itself while Cinema is open."}
-                      </span>
-                    </span>
+                    <span className="font-semibold">Re-scan folder</span>
                   </button>
                 </div>
               </>
             )}
           </div>
-          <button type="button" data-nav data-cinema-big onClick={() => void toggleBig()} className={QUIET} title={isBig ? "Leave full screen" : "Fill the whole screen"}>
-            {isBig ? <Minimize className={ICON} /> : <Maximize className={ICON} />}
-            {isBig ? "Exit" : "Full screen"}
-          </button>
+          {!isBig && (
+            <button type="button" data-nav data-cinema-big onClick={() => void toggleBig()} className={HEADER_BUTTON} title="Full screen">
+              <Maximize className="w-[1.3em] h-[1.3em]" />
+            </button>
+          )}
+          <PowerMenu
+            isOpen={isPowerOpen}
+            onToggle={(isOpen) => {
+              setIsOptionsOpen(false);
+              setIsPowerOpen(isOpen);
+            }}
+            onExitCinema={() => void exitCinema()}
+          />
+          <Clock />
         </div>
       </header>
+
+      {!isHome && (
+        <nav data-nav-row className="shrink-0 flex flex-wrap items-center gap-[0.4em] px-[2em] pb-[0.7em]">
+          {tabButton("home", "Home", <Home className={ICON} />, null, arrivals.shows.length + arrivals.movies.length)}
+          {tabButton("shows", "TV Shows", <Tv className={ICON} />, library.shows.length, arrivals.shows.length)}
+          {tabButton("movies", "Movies", <Film className={ICON} />, library.movies.length, arrivals.movies.length)}
+          {tabButton("trips", "Vacations", <Palmtree className={ICON} />, foundTrips ? trips.length : null)}
+          {tabButton("others", othersLabel, <Clapperboard className={ICON} />, otherFiles.length)}
+        </nav>
+      )}
 
       {(announced || busyCount > 0) && (
         <div className="shrink-0 flex flex-wrap items-center gap-[1em] px-[1.4em] py-[0.6em] bg-emerald-950/70 border-b border-emerald-700/60 text-emerald-100" data-cinema-news>
@@ -1855,14 +1946,18 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
         </div>
       )}
 
+      {isHomeShown ? (
+        <main className="flex-1 min-h-0">{homeScreen()}</main>
+      ) : (
       <div
         ref={scrollRef}
+        style={{ fontSize: `${pagePx}px` }}
         onScroll={(e) => {
           const { scrollTop } = e.currentTarget;
           placeRef.current.scrollTop = scrollTop;
           rememberPlace(albumId, placeRef.current);
         }}
-        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-[1.4em] py-[1.2em]"
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-[2em] py-[1.2em]"
       >
         {(openShow || openTrip) && !place.search && !isLoadingAll && (
           <button type="button" data-nav onClick={goBack} className={`${QUIET} mb-[1em]`}>
@@ -1897,10 +1992,9 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
           moviesScreen()
         ) : place.tab === "others" ? (
           othersScreen()
-        ) : (
-          homeScreen()
-        )}
+        ) : null}
       </div>
+      )}
     </div>
   );
 

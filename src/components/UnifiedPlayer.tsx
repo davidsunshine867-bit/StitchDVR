@@ -113,6 +113,7 @@ import {
   usePlayerLocked,
 } from "../playerLock";
 import { LEAVE_FULLSCREEN_EVENT } from "../cinema/cinemaSession";
+import { getLastStateConfig } from "../lastStateUtils";
 import { createResumeRecorder, getSavedPosition, registerResumeSampler } from "../resumePlayback";
 import type { PanelPopupHandle } from "../multiscreen/panelPopup";
 import { eventWindow, SurfaceWindowContext, surfacePortalTarget } from "../multiscreen/surfaceContext";
@@ -1820,8 +1821,17 @@ function UnifiedPlayerCore({
   const [loadingSubtitleStreamIdx, setLoadingSubtitleStreamIdx] = useState<number | null>(null);
   const [activeSubtitleTrackId, setActiveSubtitleTrackId] = useState<string | null>(null);
   const [isSubtitlePopoverOpen, setIsSubtitlePopoverOpen] = useState(false);
-  const subtitleStyleWindow = useSubtitleStyleWindow();
-  const [isDetachedCaptionsOpen, setIsDetachedCaptionsOpen] = useState(false);
+  const subtitleStyleWindow = useSubtitleStyleWindow(!cfgStorage.isMapPlayer);
+  const [isDetachedCaptionsOpen, setIsDetachedCaptionsOpen] = useState(
+    () =>
+      !cfgStorage.isMapPlayer &&
+      getLastStateConfig().restoreFullWorkspaceState &&
+      safeLocalStorage.getItem("stitch_dvr_captions_window_open") === "1",
+  );
+  useEffect(() => {
+    if (cfgStorage.isMapPlayer) return;
+    safeLocalStorage.setItem("stitch_dvr_captions_window_open", isDetachedCaptionsOpen ? "1" : "0");
+  }, [isDetachedCaptionsOpen]);
   const [subtitleMediaTimeSec, setSubtitleMediaTimeSec] = useState(0);
   const [isWhisperRunning, setIsWhisperRunning] = useState(false);
   const [whisperMessage, setWhisperMessage] = useState<string | null>(null);

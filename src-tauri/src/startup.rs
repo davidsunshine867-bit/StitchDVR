@@ -24,6 +24,7 @@ mod run_key {
   use std::process::{Command, Output};
 
   const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+  const ONCE_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce";
   const NAME: &str = "StitchDVR";
   const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -39,11 +40,24 @@ mod run_key {
     reg(&["query", KEY, "/v", NAME]).ok().map(|out| out.status.success())
   }
 
+  fn add(key: &str) -> Result<Output, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let command = format!("\"{}\" {AUTOSTART_ARG}", exe.display());
+    reg(&["add", key, "/v", NAME, "/t", "REG_SZ", "/d", &command, "/f"])
+  }
+
+  /// Windows starts it once after the next sign-in, and then forgets it.
+  pub fn set_once() -> Result<(), String> {
+    let out = add(ONCE_KEY)?;
+    if out.status.success() {
+      return Ok(());
+    }
+    Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+  }
+
   pub fn set(is_on: bool) -> Result<(), String> {
     let out = if is_on {
-      let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-      let command = format!("\"{}\" {AUTOSTART_ARG}", exe.display());
-      reg(&["add", KEY, "/v", NAME, "/t", "REG_SZ", "/d", &command, "/f"])?
+      add(KEY)?
     } else if get() == Some(true) {
       reg(&["delete", KEY, "/v", NAME, "/f"])?
     } else {
@@ -64,6 +78,17 @@ mod run_key {
   pub fn set(_is_on: bool) -> Result<(), String> {
     Err("Only available on Windows.".to_string())
   }
+  pub fn set_once() -> Result<(), String> {
+    Ok(())
+  }
+}
+
+/// Does nothing when it starts with Windows anyway.
+pub fn start_once_after_restart() -> Result<(), String> {
+  if run_key::get() == Some(true) {
+    return Ok(());
+  }
+  run_key::set_once()
 }
 
 #[tauri::command(async)]

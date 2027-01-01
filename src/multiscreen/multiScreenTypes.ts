@@ -218,6 +218,8 @@ export interface WindowLayoutPreset {
     width?: number;
     height?: number;
     maximized?: boolean;
+    fullscreen?: boolean;
+    monitorIndex?: number | null;
   };
   panels: Partial<Record<DockablePanelId, SavedPanelLayoutEntry>>;
 }
