@@ -1,3 +1,4 @@
+import type { CachedAlbumMediaEntry } from "./albumMediaCache";
 import type { WindowLayoutPreset } from "./multiscreen/multiScreenTypes";
 import { PlayerUiStateSnapshot } from "./types";
 import { DaypartFilter, safeLocalStorage } from "./utils";
@@ -11,6 +12,15 @@ const MAX_SAVED_ALBUM_STATES = 500;
 /** What Cinema was playing: this item and the ones that follow it. */
 export interface SavedCinemaPlay {
   items: { id: string; name: string; title: string; detail: string }[];
+  hasEnded: boolean;
+  wasWindowFullscreen: boolean;
+}
+
+/** The same, with files that are not in the open album, so they are kept whole. */
+export interface SavedCinemaGroup {
+  items: { file: CachedAlbumMediaEntry; title: string; detail: string }[];
+  offsetSec: number;
+  wasPlaying: boolean;
   hasEnded: boolean;
   wasWindowFullscreen: boolean;
 }
@@ -70,6 +80,7 @@ export interface LastStateSnapshot {
   /** The Cinema view covered the whole window. */
   isCinemaBig?: boolean;
   cinema?: SavedCinemaPlay | null;
+  cinemaGroup?: SavedCinemaGroup | null;
   /** Where every window was. */
   windowLayout?: SavedWindowLayout | null;
 }

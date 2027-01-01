@@ -92,6 +92,7 @@ import { isVideoMatchingSearch, getSearchEngineConfig, SearchScope, WatchHistory
 import {
   AlbumLastWatchedState,
   LastStateSnapshot,
+  SavedCinemaGroup,
   SavedCinemaPlay,
   SavedWindowLayout,
   getAlbumLastWatchedState,
@@ -331,9 +332,11 @@ import { get, set, keys, del } from "idb-keyval";
 import {
   CachedAlbumMediaRecord,
   loadAlbumMediaCache,
+  rehydrateCachedVideo,
   rehydrateCachedVideos,
   saveAlbumMediaCacheNow,
   scheduleAlbumMediaCacheSave,
+  serializeVideoToCacheEntry,
 } from "./albumMediaCache";
 import {
   BG_IDLE_SETTINGS_EVENT,
@@ -451,6 +454,7 @@ import {
 } from "./playerLock";
 import { carryOnByHand, getWatchProgress, openByHand, setResumeNotice, startOverByHand } from "./resumePlayback";
 import { saveResumeFile, setStateSaver, waitForDrivesAfterBoot } from "./startup";
+import { rescanClosedAlbum, saveRescan } from "./cinema/rescanAlbum";
 import { CinemaPlayerBar } from "./cinema/CinemaPlayerBar";
 import {
   isCinemaBig,
@@ -4521,18 +4525,60 @@ export default function App() {
   // What the Cinema view noticed in the album's folders. One at a time, because a rescan calls off
   // the one before it.
   const rescanQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const lastFullRescanRef = useRef({ albumId: "", at: 0 });
+  const lastFullRescanRef = useRef(new Map<string, number>());
+  /** An album that Cinema shows but that is not open: brings its saved list up to date. */
+  const rescanOtherAlbum = async (
+    album: Album,
+    only?: { added?: NativeMediaEntry[]; busyPaths?: string[] },
+  ): Promise<number> => {
+    const result = await rescanClosedAlbum(album, albumVideosCacheRef.current[album.id], pictureDuration, only);
+    // Opened in the meantime: then it is scanned the usual way.
+    if (!result || activeAlbumIdRef.current === album.id) return 0;
+    await saveRescan(album, result);
+    albumVideosCacheRef.current[album.id] = result.videos;
+    cacheAlbumLru(album.id, result.videos);
+    setAlbums((prev) => prev.map((a) => (a.id === album.id ? { ...a, scanStats: result.stats } : a)));
+    notifyMapAlbumFilesAdded(album.id);
+    return result.added;
+  };
+  const handleCinemaRescan = (list: Album[]): Promise<number> => {
+    const run = rescanQueueRef.current.then(async () => {
+      let added = 0;
+      for (const album of list) {
+        lastFullRescanRef.current.set(album.id, Date.now());
+        if (activeAlbumIdRef.current === album.id) {
+          const before = videosRef.current.length;
+          await runBackgroundAlbumRescan(album, includePhotos, includeVideos);
+          if (activeAlbumIdRef.current === album.id) added += Math.max(0, videosRef.current.length - before);
+        } else {
+          added += await rescanOtherAlbum(album).catch((err) => {
+            console.warn(`Re-scan of "${album.name}" failed:`, err);
+            return 0;
+          });
+        }
+      }
+      return added;
+    });
+    rescanQueueRef.current = run.then(
+      () => {},
+      () => {},
+    );
+    return run;
+  };
   const handleCinemaFolderChanges = (album: Album, changes: AlbumFolderChanges): Promise<void> => {
     const run = rescanQueueRef.current.then(async () => {
-      if (activeAlbumIdRef.current !== album.id) return;
+      const isOpen = activeAlbumIdRef.current === album.id;
       const added = changes.added.length > 0 ? changes.added : null;
-      const last = lastFullRescanRef.current;
+      const lastAt = lastFullRescanRef.current.get(album.id) ?? 0;
       // The first check only learned what is there now; the album may be from before that.
-      const isDue = changes.isFirst && (last.albumId !== album.id || Date.now() - last.at > 60000);
+      const isDue = changes.isFirst && Date.now() - lastAt > 60000;
       const canScan = changes.missingRoots === 0;
       if (canScan && (changes.hasRemoved || isDue)) {
-        lastFullRescanRef.current = { albumId: album.id, at: Date.now() };
-        await runBackgroundAlbumRescan(album, includePhotos, includeVideos, { busyPaths: changes.busy });
+        lastFullRescanRef.current.set(album.id, Date.now());
+        if (isOpen) await runBackgroundAlbumRescan(album, includePhotos, includeVideos, { busyPaths: changes.busy });
+        else await rescanOtherAlbum(album, { busyPaths: changes.busy });
+      } else if (added && !isOpen) {
+        await rescanOtherAlbum(album, { added });
       } else if (added) {
         await runBackgroundAlbumRescan(album, false, true, { added });
       }
@@ -5323,7 +5369,7 @@ export default function App() {
         // and splice them seamlessly without interrupting playback!
         window.setTimeout(() => {
           if (thisScanId === currentAlbumScanIdRef.current && activeAlbumIdRef.current === cleanAlbum.id) {
-            lastFullRescanRef.current = { albumId: cleanAlbum.id, at: Date.now() };
+            lastFullRescanRef.current.set(cleanAlbum.id, Date.now());
             rescanQueueRef.current = runBackgroundAlbumRescan(cleanAlbum, albumIncludePhotos, albumIncludeVideos);
           }
         }, 180);
@@ -8222,6 +8268,7 @@ export default function App() {
       isPlayerFullWindow,
       isCinemaBig: isCinemaBig(),
       cinema: getSavedCinemaPlay(playerSnap.activeVideoId || curVid?.id || null),
+      cinemaGroup: getSavedCinemaGroup(),
       windowLayout: windowLayoutRef.current,
     };
     saveLastStateSnapshot(snapshot);
@@ -8568,10 +8615,13 @@ export default function App() {
     if (!cfg.reloadLastAlbum || !snap.albumId) {
       if (cfg.restoreFullWorkspaceState && snap.viewMode) {
         const nextMode = bootMode === "no-map" && snap.viewMode === "map" ? "albums" : snap.viewMode;
-        if (nextMode !== "player") {
+        if (nextMode !== "player" || snap.cinemaGroup) {
           setViewMode(nextMode);
         }
       }
+      const group = snap.cinemaGroup;
+      if (group) window.setTimeout(() => restoreCinemaGroup(group, cfg.autoResumePlaying), 300);
+      if (cfg.restoreFullWorkspaceState && (snap.isCinemaBig || group?.wasWindowFullscreen)) restoreCinemaBig();
       isRestoringLastStateRef.current = false;
       return;
     }
@@ -8636,7 +8686,7 @@ export default function App() {
             const cinemaItems = restoreCinemaItems(snap.cinema, loadedPool);
             const isCinemaRestored = cinemaItems[0]?.video.id === targetVid.id;
             const shouldAutoPlay = Boolean(
-              cfg.autoResumePlaying && snap.wasPlaying && !(isCinemaRestored && snap.cinema?.hasEnded),
+              cfg.autoResumePlaying && snap.wasPlaying && !snap.cinemaGroup && !(isCinemaRestored && snap.cinema?.hasEnded),
             );
             const offsetSec =
               typeof snap.offsetSec === "number" && !isNaN(snap.offsetSec)
@@ -8698,7 +8748,7 @@ export default function App() {
           if (snap.folderFilterContext !== undefined) {
             setFolderFilterContext(snap.folderFilterContext);
           }
-          if (snap.isCinemaBig || snap.cinema?.wasWindowFullscreen) restoreCinemaBig();
+          if (snap.isCinemaBig || snap.cinema?.wasWindowFullscreen || snap.cinemaGroup?.wasWindowFullscreen) restoreCinemaBig();
           if (snap.isAppFullscreen && desiredMode === "player" && snap.isPlayerFullWindow) {
             setStartFullscreen(true);
           } else if (snap.isAppFullscreen) {
@@ -8707,6 +8757,9 @@ export default function App() {
         } else {
           setViewMode("player");
         }
+        // After the album, which would end the group.
+        const group = snap.cinemaGroup;
+        if (group) window.setTimeout(() => restoreCinemaGroup(group, cfg.autoResumePlaying), 300);
       } finally {
         window.setTimeout(() => {
           isRestoringLastStateRef.current = false;
@@ -8763,8 +8816,14 @@ export default function App() {
   const cinemaPlayRef = useRef(cinemaPlay);
   cinemaPlayRef.current = cinemaPlay;
   const cinemaPlaysNextRef = useRef(true);
+  // Files of albums that are not open play as a group, which leaves the album's own place alone.
+  const [cinemaGroupVideo, setCinemaGroupVideo] = useState<VideoFile | null>(null);
+  const cinemaGroupStateRef = useRef({ activeVideoId: null as string | null, offsetSec: 0, isPlaying: false });
+  const mainGroupRef = useRef(mainGroup);
+  mainGroupRef.current = mainGroup;
+  const cinemaCurrent = mainGroup ? (mainGroup.isCinema ? cinemaGroupVideo : null) : activePlayingVideo;
   const cinemaIndex = cinemaPlay
-    ? cinemaPlay.items.findIndex((item) => item.video.id === activePlayingVideo?.id)
+    ? cinemaPlay.items.findIndex((item) => item.video.id === cinemaCurrent?.id)
     : -1;
 
   useEffect(() => {
@@ -8798,6 +8857,64 @@ export default function App() {
     };
   };
 
+  const getSavedCinemaGroup = (): SavedCinemaGroup | null => {
+    const current = cinemaPlayRef.current;
+    if (!current || !mainGroupRef.current?.isCinema) return null;
+    const { activeVideoId, offsetSec, isPlaying } = cinemaGroupStateRef.current;
+    const index = Math.max(0, current.items.findIndex((item) => item.video.id === activeVideoId));
+    return {
+      items: current.items.slice(index, index + MAX_SAVED_CINEMA_ITEMS).flatMap(({ video, title, detail }) => {
+        const file = serializeVideoToCacheEntry(video);
+        return file ? [{ file, title, detail }] : [];
+      }),
+      offsetSec: current.items[index].video.id === activeVideoId ? offsetSec : 0,
+      wasPlaying: isPlaying,
+      hasEnded: current.hasEnded,
+      wasWindowFullscreen: current.wasWindowFullscreen,
+    };
+  };
+
+  const playCinemaGroup = (
+    items: CinemaPlayItem[],
+    { offsetSec, autoPlay, hasEnded, wasWindowFullscreen }: { offsetSec: number; autoPlay: boolean; hasEnded: boolean; wasWindowFullscreen: boolean },
+  ) => {
+    const v = items[0].video;
+    const timestamp = v.startTime + offsetSec * 1000;
+    const range = rangeForItems(items, timestamp, null);
+    cinemaGroupStateRef.current = { activeVideoId: v.id, offsetSec, isPlaying: autoPlay };
+    setCinemaGroupVideo(v);
+    setCinemaPlay({ items, hasEnded, wasWindowFullscreen });
+    setMainGroup({
+      isCinema: true,
+      title: items[0].title,
+      videos: [...new Map(items.map(({ video }) => [video.id, video])).values()],
+      timeRangeStart: range.start,
+      timeRangeEnd: range.end,
+      jumpToTime: {
+        timestamp,
+        videoId: v.id,
+        videoName: v.name,
+        offsetSec,
+        reqId: Date.now() + Math.random(),
+        autoPlay,
+        fromSearch: false,
+      },
+    });
+  };
+
+  /** After a restart: what Cinema played from an album that was not open. */
+  const restoreCinemaGroup = (saved: SavedCinemaGroup, mayPlay: boolean) => {
+    const items = saved.items.flatMap(({ file, title, detail }) => {
+      const video = rehydrateCachedVideo(file);
+      return video ? [{ video, title, detail }] : [];
+    });
+    if (items.length === 0) return;
+    cinemaPlaysNextRef.current = loadCinemaPrefs().playNextEpisode;
+    ensureLengthHolds(items[0].video, saved.offsetSec);
+    carryOnByHand(items[0].video, saved.offsetSec);
+    playCinemaGroup(items, { ...saved, autoPlay: mayPlay && saved.wasPlaying && !saved.hasEnded });
+  };
+
   const restoreCinemaItems = (saved: SavedCinemaPlay | null | undefined, pool: VideoFile[]): CinemaPlayItem[] => {
     if (!saved?.items?.length) return [];
     const byId = new Map(pool.map((v) => [v.id, v]));
@@ -8829,6 +8946,13 @@ export default function App() {
     const v = items[0].video;
     if (fromStart) startOverByHand(v);
     const offsetSec = resumeOffsetFor(v);
+    const openIds = new Set(videosRef.current.map((video) => video.id));
+    if (items.some(({ video }) => !openIds.has(video.id))) {
+      setResumeNotice(null);
+      playCinemaGroup(items, { offsetSec, autoPlay: true, hasEnded: false, wasWindowFullscreen });
+      if (!popupsRef.current.player) setViewMode("player");
+      return;
+    }
     const targetTime = v.startTime + offsetSec * 1000;
     setIsTimelineFiltered(false);
     setTimeRange((prevRange) => rangeForItems(items, targetTime, prevRange));
@@ -8850,6 +8974,8 @@ export default function App() {
     });
     if (!popupsRef.current.player) setViewMode("player");
   };
+
+  const cinemaAlbums = useMemo(() => albums.filter((a) => !isYouTubeAlbum(a)), [albums]);
 
   const handleCinemaPlay = ({ items, fromStart }: CinemaPlayRequest) => {
     if (refuseWhileLocked()) return;
@@ -11741,6 +11867,12 @@ export default function App() {
       />
   );
 
+  const cinemaLibrary = {
+    albums: cinemaAlbums,
+    albumVideos: albumVideosCacheRef.current,
+    calc: calculatedGpsSettings,
+    canUseMap: bootMode !== "no-map",
+  };
   const mainGroupProps: Partial<React.ComponentProps<typeof UnifiedPlayer>> | null = mainGroup && {
     videos: mainGroup.videos,
     allVideos: mainGroup.videos,
@@ -11764,9 +11896,21 @@ export default function App() {
     onSetAlbumThumbnail: undefined,
     onDrillDown: undefined,
     onSaveCombinedVideo: undefined,
+    ...(mainGroup.isCinema && {
+      onActiveVideoChange: (video: VideoFile | null) => video && setCinemaGroupVideo(video),
+      onPlayerStateSnapshotChange: (state) => {
+        cinemaGroupStateRef.current = state;
+      },
+      forceContinuousPlay,
+      setForceContinuousPlay,
+    }),
   };
-  const mainGroupSurface = mainGroup ? (
-    <MapGroupBanner title={mainGroup.title} backLabel="Back to album" onBack={handleBackToAlbum} />
+  // Cinema has its own bar, with the way back.
+  const mainGroupSurface = mainGroup?.isCinema && cinemaBar ? null : mainGroup ? (
+    <MapGroupBanner
+      title={mainGroup.title}
+      from={mainGroup.isCinema ? "From Cinema" : undefined}
+      backLabel="Back to album" onBack={handleBackToAlbum} />
   ) : (
     <MapGroupMirrorOverlay />
   );
@@ -13526,20 +13670,11 @@ export default function App() {
                       onPlay: handleCinemaPlay,
                       onFolderChanges: handleCinemaFolderChanges,
                       isAlbumLoading: isScanningDirs,
-                      onCheckNow: async () => {
-                        if (activeAlbum) await runBackgroundAlbumRescan(activeAlbum, includePhotos, includeVideos);
-                      },
+                      onRescan: handleCinemaRescan,
+                      library: cinemaLibrary,
                       onExit: () => {
                         if (popupsRef.current.list) void handleRedockPanel("list");
                         else setViewMode("albums");
-                      },
-                      onIncludePhotos: () => {
-                        if (!activeAlbum || refuseWhileLocked()) return;
-                        const withPhotos = { ...activeAlbum, includePhotos: true };
-                        setIncludePhotos(true);
-                        setAlbums((prev) => prev.map((a) => (a.id === withPhotos.id ? withPhotos : a)));
-                        void handleOpenAlbum(withPhotos, undefined, { view: "keep" });
-                        showAppToast(`Photos are now part of the album "${withPhotos.name}".`, "info");
                       },
                     }}
                     onSelectMedia={(v, clickedOffsetSec = 0) => {

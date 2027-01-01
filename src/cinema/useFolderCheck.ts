@@ -13,21 +13,23 @@ const REST_FACTOR = 20;
 
 const INPUT_EVENTS = ["pointermove", "pointerdown", "keydown", "wheel"] as const;
 
-/** Looks for new and removed videos in the album's folders for as long as Cinema is on screen. */
+/**
+ * Looks for new and removed videos in the folders for as long as Cinema is on screen. The first
+ * album is the open one and gets every second check; the others take turns.
+ */
 export function useFolderCheck(
-  album: Album | null,
+  albums: Album[],
   isOn: boolean,
   win: Window,
   onChanges: (album: Album, changes: AlbumFolderChanges) => Promise<void> | void,
-): { busyCount: number; canCheck: boolean } {
-  const [busyCount, setBusyCount] = useState(0);
+): { busyCount: number } {
+  const [busy, setBusy] = useState<Record<string, number>>({});
   const onChangesRef = useRef(onChanges);
   onChangesRef.current = onChanges;
-  const albumRef = useRef(album);
-  albumRef.current = album;
-  const canCheck = isTauriDesktop() && Boolean(album?.directories?.length);
-  const albumId = album?.id;
-  const folders = (album?.directories ?? []).join("|");
+  const withFolders = isTauriDesktop() ? albums.filter((album) => album.directories?.length) : [];
+  const albumsRef = useRef(withFolders);
+  albumsRef.current = withFolders;
+  const key = withFolders.map((album) => `${album.id}:${album.directories.join("|")}`).join("||");
 
   const start = useCallback(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -35,10 +37,13 @@ export function useFolderCheck(
     let isChecking = false;
     let isRelaxed = false;
     let lastInputAt = Date.now();
+    let turn = 0;
 
     const check = async () => {
       timer = null;
-      const current = albumRef.current;
+      const [first, ...others] = albumsRef.current;
+      const current = others.length > 0 && turn % 2 === 1 ? others[((turn - 1) / 2) % others.length] : first;
+      turn++;
       if (isStopped || isChecking || !current) return;
       isChecking = true;
       let tookMs = 0;
@@ -48,7 +53,9 @@ export function useFolderCheck(
           const changes = await checkAlbumFolders(current.id, paths, current.includeSubfolders !== false);
           tookMs = changes.tookMs;
           if (!isStopped) {
-            setBusyCount(changes.busy.length);
+            setBusy((prev) =>
+              (prev[current.id] ?? 0) === changes.busy.length ? prev : { ...prev, [current.id]: changes.busy.length },
+            );
             if (changes.isFirst || changes.hasRemoved || changes.added.length > 0) {
               await onChangesRef.current(current, changes);
             }
@@ -83,9 +90,9 @@ export function useFolderCheck(
   }, [win]);
 
   useEffect(() => {
-    if (!isOn || !canCheck) return;
+    if (!isOn || !key) return;
     return start();
-  }, [isOn, canCheck, albumId, folders, start]);
+  }, [isOn, key, start]);
 
-  return { busyCount, canCheck };
+  return { busyCount: withFolders.reduce((sum, album) => sum + (busy[album.id] ?? 0), 0) };
 }

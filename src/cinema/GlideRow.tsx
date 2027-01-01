@@ -1,37 +1,26 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import React, { useEffect, useRef } from "react";
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from "lucide-react";
+import { useGlide, type Direction } from "./useGlide";
 
-/** Row widths per second while the mouse rests on an arrow. */
-const GLIDE_SPEED = 0.45;
-const SPEED_UP_SEC = 0.5;
-/** After a click the row stays put this long, so that the new page can be read. */
-const REST_MS = 900;
+const KNOB =
+  "flex items-center justify-center rounded-full bg-zinc-700/90 border border-white/30 text-white shadow-xl transition-transform group-hover/arrow:scale-110 group-hover/arrow:bg-emerald-500 group-hover/arrow:text-black";
+const titleOf = (direction: Direction) =>
+  direction < 0 ? "Hold the mouse here to go back, click for a whole page" : "Hold the mouse here to go on, click for a whole page";
 
-/**
- * A row of cards with an arrow on each side. The mouse on an arrow makes the row glide along; each
- * click jumps a whole page, and quick clicks add up.
- */
+/** Whole cards: the one that was cut off comes first on the next page. */
+const findCardPage = (el: HTMLElement, from: number, direction: Direction): number => {
+  const first = el.firstElementChild as HTMLElement | null;
+  const second = first?.nextElementSibling as HTMLElement | null;
+  const card = first && second ? second.offsetLeft - first.offsetLeft : el.clientWidth;
+  const page = Math.max(card, Math.floor(el.clientWidth / card) * card);
+  const stop = direction > 0 ? Math.floor((from + page) / card + 0.01) : Math.ceil((from - page) / card - 0.01);
+  return stop * card;
+};
+
+/** A row of cards with an arrow on each side. */
 export const GlideRow: React.FC<{ className?: string; children: React.ReactNode }> = ({ className = "", children }) => {
   const rowRef = useRef<HTMLDivElement>(null);
-  const [canScroll, setCanScroll] = useState({ left: false, right: false });
-  const motionRef = useRef({
-    frame: 0,
-    lastMs: 0,
-    /** Where the row is, with fractions; the element may round it. */
-    at: 0,
-    glide: 0 as -1 | 0 | 1,
-    glideSec: 0,
-    target: null as number | null,
-    restUntilMs: 0,
-  });
-
-  const sync = useCallback(() => {
-    const el = rowRef.current;
-    if (!el) return;
-    const left = el.scrollLeft > 4;
-    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
-    setCanScroll((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
-  }, []);
+  const { canScroll, sync, glide, turnPage } = useGlide(rowRef, false, findCardPage);
   useEffect(() => {
     sync();
     const el = rowRef.current;
@@ -41,81 +30,20 @@ export const GlideRow: React.FC<{ className?: string; children: React.ReactNode 
     return () => observer.disconnect();
   }, [sync, children]);
 
-  const step = (now: number) => {
-    const el = rowRef.current;
-    const motion = motionRef.current;
-    motion.frame = 0;
-    if (!el) return;
-    const seconds = Math.min(0.05, (now - motion.lastMs) / 1000);
-    motion.lastMs = now;
-    const max = el.scrollWidth - el.clientWidth;
-    if (motion.target !== null) {
-      motion.at += (motion.target - motion.at) * (1 - Math.exp(-seconds * 11));
-      if (Math.abs(motion.target - motion.at) < 0.6) {
-        motion.at = motion.target;
-        motion.target = null;
-        motion.restUntilMs = now + REST_MS;
-        motion.glideSec = 0;
-      }
-    } else if (motion.glide !== 0 && now >= motion.restUntilMs) {
-      motion.glideSec += seconds;
-      const speed = GLIDE_SPEED * Math.min(1, motion.glideSec / SPEED_UP_SEC);
-      motion.at += motion.glide * speed * el.clientWidth * seconds;
-    }
-    motion.at = Math.max(0, Math.min(max, motion.at));
-    el.scrollLeft = motion.at;
-    const isAtEnd = motion.glide === 0 || (motion.glide > 0 ? motion.at >= max : motion.at <= 0);
-    if (motion.target !== null || !isAtEnd) motion.frame = requestAnimationFrame(step);
-  };
-  const start = () => {
-    const motion = motionRef.current;
-    if (motion.frame || !rowRef.current) return;
-    motion.at = rowRef.current.scrollLeft;
-    motion.lastMs = performance.now();
-    motion.frame = requestAnimationFrame(step);
-  };
-  useEffect(() => () => cancelAnimationFrame(motionRef.current.frame), []);
-
-  const glide = (direction: -1 | 0 | 1) => {
-    motionRef.current.glide = direction;
-    motionRef.current.glideSec = 0;
-    if (direction !== 0) start();
-  };
-  // An arrow that disappears at the end of the row does not report that the mouse left it.
-  useEffect(() => {
-    const { glide: direction } = motionRef.current;
-    if ((direction > 0 && !canScroll.right) || (direction < 0 && !canScroll.left)) motionRef.current.glide = 0;
-  }, [canScroll]);
-
-  const page = (direction: -1 | 1) => {
-    const el = rowRef.current;
-    if (!el) return;
-    const motion = motionRef.current;
-    start();
-    const first = el.firstElementChild as HTMLElement | null;
-    const second = first?.nextElementSibling as HTMLElement | null;
-    // Whole cards: the one that was cut off comes first on the next page.
-    const card = first && second ? second.offsetLeft - first.offsetLeft : el.clientWidth;
-    const pageWidth = Math.max(card, Math.floor(el.clientWidth / card) * card);
-    const from = motion.target ?? motion.at;
-    const stop = direction > 0 ? Math.floor((from + pageWidth) / card + 0.01) : Math.ceil((from - pageWidth) / card - 0.01);
-    motion.target = Math.max(0, Math.min(el.scrollWidth - el.clientWidth, stop * card));
-  };
-
-  const arrow = (direction: -1 | 1) => (
+  const arrow = (direction: Direction) => (
     <span className={`absolute inset-y-0 z-10 flex ${direction < 0 ? "left-0" : "right-0"}`}>
       <button
         type="button"
         tabIndex={-1}
-        title={direction < 0 ? "Hold the mouse here to go back, click for a whole page" : "Hold the mouse here to go on, click for a whole page"}
+        title={titleOf(direction)}
         onMouseEnter={() => glide(direction)}
         onMouseLeave={() => glide(0)}
-        onClick={() => page(direction)}
+        onClick={() => turnPage(direction)}
         className={`group/arrow h-full w-[4.2em] flex items-center justify-center from-black/85 to-transparent cursor-pointer ${
           direction < 0 ? "bg-gradient-to-r" : "bg-gradient-to-l"
         }`}
       >
-        <span className="flex items-center justify-center w-[3em] h-[3em] rounded-full bg-zinc-700/90 border border-white/30 text-white shadow-xl transition-transform group-hover/arrow:scale-110 group-hover/arrow:bg-emerald-500 group-hover/arrow:text-black">
+        <span className={`${KNOB} w-[3em] h-[3em]`}>
           {direction < 0 ? <ChevronLeft className="w-[2em] h-[2em]" /> : <ChevronRight className="w-[2em] h-[2em]" />}
         </span>
       </button>
@@ -132,8 +60,100 @@ export const GlideRow: React.FC<{ className?: string; children: React.ReactNode 
       >
         {children}
       </div>
-      {canScroll.left && arrow(-1)}
-      {canScroll.right && arrow(1)}
+      {canScroll.back && arrow(-1)}
+      {canScroll.on && arrow(1)}
     </div>
+  );
+};
+
+/** Whole rows of cards: the row that was cut off comes first on the next page. */
+const findRowPage = (el: HTMLElement, from: number, direction: Direction): number => {
+  const height = el.clientHeight;
+  const gap = height * 0.03;
+  const base = el.getBoundingClientRect().top - el.scrollTop;
+  const rows = [...el.querySelectorAll("[data-cinema-card]")].map((card) => {
+    const { top, bottom } = card.getBoundingClientRect();
+    return { top: top - base, bottom: bottom - base };
+  });
+  if (direction > 0) {
+    const next = rows.reduce((min, row) => (row.bottom > from + height + 2 ? Math.min(min, row.top) : min), Infinity);
+    return next - gap > from + height * 0.25 && next !== Infinity ? next - gap : from + height * 0.9;
+  }
+  const previous = rows.reduce((min, row) => (row.top >= from - height + gap ? Math.min(min, row.top) : min), Infinity);
+  return previous - gap < from - height * 0.25 ? previous - gap : from - height * 0.9;
+};
+
+/** A page that scrolls up and down, with an arrow at the top and at the bottom. */
+export const GlidePage: React.FC<{
+  scrollRef: React.RefObject<HTMLDivElement | null>;
+  onScroll: (scrollTop: number) => void;
+  fontSize: string;
+  className: string;
+  children: React.ReactNode;
+}> = ({ scrollRef, onScroll, fontSize, className, children }) => {
+  const { canScroll, sync, glide, turnPage } = useGlide(scrollRef, true, findRowPage);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    sync();
+    // Cards are added as the end comes near.
+    let timer = 0;
+    const later = () => {
+      timer ||= window.setTimeout(() => {
+        timer = 0;
+        sync();
+      }, 60);
+    };
+    const sizes = new ResizeObserver(later);
+    sizes.observe(el);
+    const cards = new MutationObserver(later);
+    cards.observe(el, { childList: true, subtree: true });
+    return () => {
+      window.clearTimeout(timer);
+      sizes.disconnect();
+      cards.disconnect();
+    };
+  }, [sync, scrollRef]);
+
+  const arrow = (direction: Direction) => (
+    <span
+      className={`absolute inset-x-0 z-10 flex justify-center pointer-events-none from-black/85 to-transparent ${
+        direction < 0 ? "top-0 bg-gradient-to-b" : "bottom-0 bg-gradient-to-t"
+      }`}
+    >
+      <button
+        type="button"
+        tabIndex={-1}
+        title={titleOf(direction)}
+        data-cinema-arrow={direction < 0 ? "up" : "down"}
+        onMouseEnter={() => glide(direction)}
+        onMouseLeave={() => glide(0)}
+        onClick={() => turnPage(direction)}
+        className="group/arrow pointer-events-auto w-[22em] max-w-[50%] h-[3.8em] flex items-center justify-center cursor-pointer"
+      >
+        <span className={`${KNOB} w-[9em] h-[2.7em]`}>
+          {direction < 0 ? <ChevronUp className="w-[2.2em] h-[2.2em]" /> : <ChevronDown className="w-[2.2em] h-[2.2em]" />}
+        </span>
+      </button>
+    </span>
+  );
+
+  return (
+    <main className="relative flex-1 min-h-0">
+      <div
+        ref={scrollRef}
+        data-cinema-scroll
+        style={{ fontSize }}
+        onScroll={(e) => {
+          onScroll(e.currentTarget.scrollTop);
+          sync();
+        }}
+        className={`h-full overflow-y-auto overflow-x-hidden ${className}`}
+      >
+        {children}
+      </div>
+      {canScroll.back && arrow(-1)}
+      {canScroll.on && arrow(1)}
+    </main>
   );
 };

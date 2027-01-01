@@ -8,6 +8,8 @@ import type { PreviewPlayer, PreviewPlayers } from "./mapPreviewPlayback";
  * the map player plays and the main player shows a mirror of it, so each clip is decoded once.
  */
 export interface MapGroup {
+  /** Started from Cinema, with files that are not in the open album. */
+  isCinema?: boolean;
   title: string;
   videos: VideoFile[];
   timeRangeStart: number;

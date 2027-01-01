@@ -1,3 +1,4 @@
+import { CinemaScrollCard } from "../cinema/CinemaScrollCard";
 import { surfacePortalTarget, useSurfaceWindow } from "../multiscreen/surfaceContext";
 import { Album, AlbumScanStats } from "../types";
 import {
@@ -541,6 +542,13 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     tabLabel: "Appearance & Settings",
     title: "Full Screen Mouse Move Buffer",
     keywords: "fullscreen full screen mouse move buffer vibration pixels distance time delay hide unhide cursor controls scrub bar 150 750",
+  },
+  {
+    id: "ui_cinema_scrolling",
+    tabId: "ui",
+    tabLabel: "Appearance & Settings",
+    title: "Cinema Scrolling Adjustments",
+    keywords: "cinema scrolling adjustments scroll arrows acceleration accelerate speed up top speed page flip jump rest pause mouse-over hover vertical horizontal rows tv shows movies vacations",
   },
   {
     id: "ui_themes",
@@ -4387,6 +4395,10 @@ export default function SettingsManager({
                 Defaults: {DEFAULT_FS_MOUSE_BUFFER_SETTINGS.unhideDistancePx} px / {DEFAULT_FS_MOUSE_BUFFER_SETTINGS.unhideDurationMs} ms for both unhide and hide.
               </div>
             </div>
+            </SearchableSettingCard>
+
+            <SearchableSettingCard sectionId="ui_cinema_scrolling" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_cinema_scrolling")} onOpenTab={handleSelectSettingsTab}>
+              <CinemaScrollCard />
             </SearchableSettingCard>
 
             {/* THEME & COLOR CUSTOMIZATION SUITE */}

@@ -33,6 +33,7 @@ import {
 } from "../resumePlayback";
 import { SavedPositionMarker } from "./SavedPositionMarker";
 import { WatchedMark, watchedMenuActions } from "./WatchedMark";
+import { loadCinemaPrefs } from "../cinema/cinemaSession";
 import { CinemaView, type CinemaViewProps } from "../cinema/CinemaView";
 import { requestQueuedThumbnail } from "./ThumbnailGridView";
 import { useContextMenu } from "../context/ContextMenuContext";
@@ -128,7 +129,7 @@ export interface AlbumDirectoryBrowserProps {
   onChangeMinScrubThumbnailSize?: (value: number) => void;
   authorizedDrives?: string[];
   /** Set where the Cinema view is offered. */
-  cinema?: Pick<CinemaViewProps, "onPlay" | "onFolderChanges" | "isAlbumLoading" | "onCheckNow" | "onIncludePhotos" | "onExit">;
+  cinema?: Pick<CinemaViewProps, "onPlay" | "onFolderChanges" | "isAlbumLoading" | "onRescan" | "library" | "onExit">;
 }
 
 interface FolderTreeNode {
@@ -3355,7 +3356,8 @@ export default function AlbumDirectoryBrowser({
     );
   };
 
-  if (!album && videos.length === 0) {
+  // Cinema can show all albums without one being open.
+  if (!album && videos.length === 0 && !(isCinema && loadCinemaPrefs().loadEntireAlbum)) {
     return (
       <div className="flex flex-col items-center justify-center h-full p-6 text-center text-zinc-500 text-xs font-mono">
         <FolderOpen className="w-8 h-8 text-zinc-700 mb-2" />

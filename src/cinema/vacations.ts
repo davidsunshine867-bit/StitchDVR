@@ -8,6 +8,7 @@ import {
 } from "../gpsIndexStore";
 import { haversineDistanceKm, type GpsCoordinates } from "../gpsUtils";
 import { ensureOfflineCitiesLoaded, findNearestOfflineCity, type OfflineCity } from "../map/offlineMapData";
+import { getMapCoords } from "../map/mapDataset";
 import { videoPath } from "./cinemaLibrary";
 
 /**
@@ -225,6 +226,8 @@ function nameTrip(points: Point[], homeRegion: string | null, names: Map<string,
 
 export interface TripOptions {
   albumId: string;
+  /** Where the places of these files are kept. */
+  albumIds: string[];
   isStitched: boolean;
   showVideos: boolean;
   showPhotos: boolean;
@@ -234,10 +237,10 @@ export interface TripOptions {
 export async function findTrips(
   videos: VideoFile[],
   photos: VideoFile[],
-  { albumId, isStitched, showVideos, showPhotos }: TripOptions,
+  { albumIds, isStitched, showVideos, showPhotos }: TripOptions,
   isStale: () => boolean,
 ): Promise<CinemaTrip[] | null> {
-  await Promise.all([ensureOfflineCitiesLoaded(), ensureAlbumGpsItemsLoaded(albumId)]);
+  await Promise.all([ensureOfflineCitiesLoaded(), ...albumIds.map(ensureAlbumGpsItemsLoaded)]);
   const points: Point[] = [];
   const located: { at: number; coords: GpsCoordinates }[] = [];
   let n = 0;
@@ -249,7 +252,7 @@ export async function findTrips(
       }
       const at = video.startTime;
       if (!(at > 0) || video.isYouTube) continue;
-      const coords = resolveRealGpsForVideoSync(video) ?? getAnyCachedCalcGpsForVideo(video)?.coords ?? null;
+      const coords = resolveRealGpsForVideoSync(video) ?? getAnyCachedCalcGpsForVideo(video)?.coords ?? getMapCoords(video);
       points.push({ video, isPhoto: list === photos, at, coords });
       if (coords) located.push({ at, coords });
     }

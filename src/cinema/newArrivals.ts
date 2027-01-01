@@ -9,6 +9,8 @@ import type { CinemaEpisode, CinemaLibrary, CinemaMovie, CinemaShow } from "./ci
  */
 
 const PREFIX = "stitch_dvr_cinema_known_";
+/** So many at once are an album that was read for the first time, not new arrivals. */
+const MAX_AT_ONCE = 300;
 const NEW_FOR_MS = 14 * 24 * 60 * 60 * 1000;
 
 interface Known {
@@ -67,13 +69,15 @@ export function updateArrivals(
   if (!known && (!isComplete || library.total === 0)) return NO_ARRIVALS;
   const next: Known = known ?? { all: new Set(), arrived: {} };
   let hasChanged = !known;
+  const all = [...library.shows.flatMap((show) => show.episodes), ...library.movies];
+  const isBulk = all.reduce((n, { video }) => n + (next.all.has(markOf(video)) ? 0 : 1), 0) > MAX_AT_ONCE;
   const isNew = (video: VideoFile, isSure: boolean): number => {
     const mark = markOf(video);
     if (!next.all.has(mark)) {
       next.all.add(mark);
       hasChanged = true;
       // A film that is only recognized by its length was in the album before that was read.
-      if (known && isSure) next.arrived[mark] = now;
+      if (known && isSure && !isBulk) next.arrived[mark] = now;
     }
     const at = next.arrived[mark];
     if (!at) return 0;

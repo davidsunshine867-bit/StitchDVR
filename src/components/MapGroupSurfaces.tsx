@@ -31,10 +31,12 @@ function useMouseActive(): boolean {
 /** Says that the main player shows items from the map, with the way back to its album. */
 export const MapGroupBanner: React.FC<{
   title: string;
+  /** Where it was started. */
+  from?: string;
   backLabel: string;
   onBack: () => void;
   children?: React.ReactNode;
-}> = ({ title, backLabel, onBack, children }) => {
+}> = ({ title, from = "From the map", backLabel, onBack, children }) => {
   const isShown = useMouseActive();
   return (
     <div
@@ -44,7 +46,7 @@ export const MapGroupBanner: React.FC<{
       }`}
     >
       <span className="truncate max-w-[340px]">
-        <span className="text-emerald-300 font-semibold">From the map:</span> {title}
+        <span className="text-emerald-300 font-semibold">{from}:</span> {title}
       </span>
       {children}
       <button

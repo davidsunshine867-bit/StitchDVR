@@ -20,7 +20,7 @@ import {
   Tv,
   X,
 } from "lucide-react";
-import type { Album, VideoFile } from "../types";
+import { isYouTubeAlbum, type Album, type VideoFile } from "../types";
 import type { ContextMenuExtraAction } from "../contextMenuTypes";
 import { normalizeContextPathForDisplay } from "../contextMenuTypes";
 import { useContextMenu } from "../context/ContextMenuContext";
@@ -31,6 +31,7 @@ import type { AlbumFolderChanges } from "../platformFs";
 import { getWatchProgress, setWatchedByHand, subscribeWatchProgress, type WatchProgress } from "../resumePlayback";
 import { enterFullscreenNative, exitFullscreenNative, isFullscreenActive } from "../tauriWindowUtils";
 import { formatDuration, safeLocalStorage, ThumbnailPrioritization } from "../utils";
+import { setMapDataAwaited, useIsFirstMapBuild, useMapBuildProgress, useMapDataset } from "../map/mapDataset";
 import { ALBUM_GPS_PROGRESS_EVENT } from "../gpsIndexStore";
 import { getStartupInfo, setStartsWithWindows } from "../startup";
 import {
@@ -53,6 +54,7 @@ import {
   type CinemaShow,
   type ContinueItem,
 } from "./cinemaLibrary";
+import { useAllMedia, type AllMediaSources } from "./allMedia";
 import { CinemaHome, type HomeCard, type HomeCategory, type HomeResume } from "./CinemaHome";
 import { CinemaLoading } from "./CinemaLoading";
 import { CinemaPicture } from "./CinemaPicture";
@@ -69,10 +71,10 @@ import {
   type CinemaSort,
 } from "./cinemaSession";
 import { HEADER_BUTTON, NAV_FOCUS } from "./cinemaStyles";
-import { GlideRow } from "./GlideRow";
+import { GlidePage, GlideRow } from "./GlideRow";
 import { dismissArrivals, NO_ARRIVALS, updateArrivals, type NewArrivals } from "./newArrivals";
-import { isAlbumRead, readAlbum, readInBackground, stopReading, useAlbumReading } from "./readAlbum";
 import { PowerMenu } from "./PowerMenu";
+import { RescanPopup, type Rescan } from "./RescanPopup";
 import { isArrow, moveFocus } from "./spatialFocus";
 import { useFolderCheck } from "./useFolderCheck";
 import {
@@ -123,6 +125,11 @@ function rememberPlace(albumId: string, place: Place): void {
     safeLocalStorage.setItem(PLACES_KEY, JSON.stringify(Object.fromEntries([...places].slice(-MAX_PLACES))));
   }, 400);
 }
+
+/** Stands for all albums together where an album's id is asked for. */
+const ALL_ALBUMS = "*all";
+/** Whether the loading screen of all albums is over. */
+let hasShownAll = false;
 
 let built: { albumId: string; videos: VideoFile[]; kindsVersion: number; library: CinemaLibrary } | null = null;
 
@@ -436,7 +443,8 @@ function PagedGrid<T>({ items, render }: { items: T[]; render: (item: T, index: 
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) setShown((n) => n + PAGE);
       },
-      { rootMargin: "900px" },
+      // The cards below are there before the page gets to them.
+      { root: el.closest("[data-cinema-scroll]"), rootMargin: "1800px 0px" },
     );
     observer.observe(el);
     return () => observer.disconnect();
@@ -481,20 +489,18 @@ export interface CinemaViewProps {
   onFolderChanges: (album: Album, changes: AlbumFolderChanges) => Promise<void> | void;
   /** The album is still being read for the first time. */
   isAlbumLoading: boolean;
-  onCheckNow: () => Promise<void> | void;
-  /** The album was made without photos: add them. */
-  onIncludePhotos: () => void;
+  /** Looks through all folders of these albums. Gives the number of new files. */
+  onRescan: (albums: Album[]) => Promise<number>;
+  /** All albums, for "Load Entire Album to Cinema". */
+  library: Pick<AllMediaSources, "albums" | "albumVideos" | "calc" | "canUseMap">;
   /** Out of Cinema, to the rest of the program. */
   onExit: () => void;
 }
 
-export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive, onPlay, onFolderChanges, isAlbumLoading, onCheckNow, onIncludePhotos, onExit }) => {
+export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideos, isActive, onPlay, onFolderChanges, isAlbumLoading, onRescan, library: sources, onExit }) => {
   const surfaceWin = useSurfaceWindow();
   const { openContextMenu } = useContextMenu();
-  const albumId = album?.id ?? "";
   const rootRef = useRef<HTMLDivElement>(null);
-  /** Whether the loading screen of the whole album is over. */
-  const hasShownRef = useRef(isAlbumRead());
   const scrollRef = useRef<HTMLDivElement>(null);
   const [prefs, setPrefs] = useState(loadCinemaPrefs);
   const changePrefs = (change: Partial<CinemaPrefs>) => {
@@ -502,6 +508,21 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
     setPrefs(next);
     saveCinemaPrefs(next);
   };
+  // ----- One album, or all of them -----
+  const isAll = prefs.loadEntireAlbum;
+  const albumId = isAll ? ALL_ALBUMS : album?.id ?? "";
+  const all = useAllMedia(isAll && isActive, {
+    ...sources,
+    videos: openVideos,
+    openAlbumId: album?.id ?? "",
+    isAlbumLoading,
+  });
+  const videos = isAll ? all.videos : openVideos;
+  const isComplete = isAll ? all.videos.length > 0 : !isAlbumLoading;
+  const albumsById = useMemo(() => new Map(sources.albums.map((a) => [a.id, a])), [sources.albums]);
+  const albumOf = (video: VideoFile): Album | null =>
+    (isAll ? albumsById.get(all.media?.albumOf.get(video.id) ?? "") : null) ?? album;
+
   const [place, setPlace] = useState<Place>(() => places.get(albumId) ?? { ...HOME });
   const placeRef = useRef(place);
   placeRef.current = place;
@@ -527,17 +548,33 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
     setIsSearching(true);
     window.setTimeout(() => searchRef.current?.focus(), 0);
   };
+  const [rescan, setRescan] = useState<Rescan | null>(null);
   const [isChecking, setIsChecking] = useState(false);
   const [isBig, setIsBigState] = useState(isCinemaBig);
   const loaded = useCinemaLibrary(albumId, videos, kindsVersion, isActive);
   const library = loaded ?? EMPTY_LIBRARY;
   const watchTick = useWatchTick(isActive);
-  const { busyCount } = useFolderCheck(album, isActive, surfaceWin, onFolderChanges);
+  // With all albums, the ones with shows and movies are watched for new files too.
+  const watchedAlbums = useMemo(() => {
+    const list = new Map<string, Album>();
+    if (album) list.set(album.id, album);
+    if (isAll) {
+      for (const video of [...library.shows.flatMap((s) => s.episodes.map((e) => e.video)), ...library.movies.map((m) => m.video)]) {
+        const owner = albumsById.get(all.media?.albumOf.get(video.id) ?? "");
+        if (owner) list.set(owner.id, owner);
+      }
+    }
+    return [...list.values()];
+  }, [album, isAll, library, albumsById, all.media]);
+  const { busyCount } = useFolderCheck(watchedAlbums, isActive, surfaceWin, async (changed, changes) => {
+    await onFolderChanges(changed, changes);
+    if (isAll && changed.id !== album?.id && !changes.isFirst) all.refresh();
+  });
 
   const arrivals: NewArrivals = useMemo(
     () =>
-      albumId && loaded && !isAlbumLoading ? updateArrivals(albumId, loaded, loaded.total === videos.length) : NO_ARRIVALS,
-    [albumId, loaded, isAlbumLoading, videos.length, watchTick, listVersion],
+      albumId && loaded && isComplete ? updateArrivals(albumId, loaded, loaded.total === videos.length) : NO_ARRIVALS,
+    [albumId, loaded, isComplete, videos.length, watchTick, listVersion],
   );
   const newVideoIds = useMemo(
     () =>
@@ -555,14 +592,20 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
   }, []);
   const showVideos = !prefs.loadEntireAlbum || prefs.loadVideos;
   const showPhotos = prefs.loadEntireAlbum && prefs.loadPhotos;
-  const readingNow = useAlbumReading();
-  const readingKey = `${albumId}|${showVideos}|${showPhotos}`;
-  const reading = readingNow?.key === readingKey ? readingNow : null;
+  const mapVersion = useMapDataset().datasetVersion;
+  const isFirstMapBuild = useIsFirstMapBuild();
+  const mapProgress = useMapBuildProgress();
   const placesTick = usePlacesTick(isActive);
-  const tripsVersion = `${placesTick}|${kindsVersion}|${listVersion}|${reading?.isFinished ? reading.startedAt : ""}`;
+  const tripsVersion = `${placesTick}|${kindsVersion}|${listVersion}|${isAll ? `${mapVersion}:${loaded?.total}` : ""}`;
   const foundTrips = useTrips(
     loaded,
-    { albumId, isStitched: album?.stitch !== false, showVideos, showPhotos },
+    {
+      albumId,
+      albumIds: isAll ? sources.albums.map((a) => a.id) : albumId ? [albumId] : [],
+      isStitched: !isAll && album?.stitch !== false,
+      showVideos,
+      showPhotos,
+    },
     tripsVersion,
     isActive,
   );
@@ -575,28 +618,25 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
     return showPhotos ? rest.sort((a, b) => (b.startTime || 0) - (a.startTime || 0)) : rest;
   }, [library, trips, showPhotos]);
 
-  const isAlbumComplete = loaded !== null && !isAlbumLoading && loaded.total === videos.length;
-  const readCountRef = useRef(0);
-  useEffect(() => {
-    if (!prefs.loadEntireAlbum) return stopReading();
-    if (!isActive || !isAlbumComplete || !loaded) return;
-    const files = [...(showVideos ? loaded.others : []), ...(showPhotos ? loaded.photos : [])];
-    const hasStarted = readingNow?.key === readingKey;
-    if (hasStarted && (!readingNow.isFinished || files.length <= readCountRef.current)) return;
-    readCountRef.current = files.length;
-    const total = files.length + loaded.shows.reduce((sum, show) => sum + show.episodes.length, 0) + loaded.movies.length;
-    // Files that were added later don't need the loading screen again.
-    void readAlbum(readingKey, albumId, files, total, hasStarted);
-  }, [prefs.loadEntireAlbum, isActive, isAlbumComplete, loaded, readingKey, readingNow?.key, readingNow?.isFinished]);
-  const isFinishing = Boolean(reading?.isFinished) && foundTrips?.version !== tripsVersion && !hasShownRef.current;
+  // The first time, a loading screen stays until the vacations are there too, or the user goes on.
+  const [, skipLoading] = useReducer((n: number) => n + 1, 0);
+  const isLibraryReady = loaded !== null && isComplete && loaded.total > 0;
+  const loadingStep = !isLibraryReady ? 0 : isFirstMapBuild ? 1 : 2;
   const isLoadingAll =
-    prefs.loadEntireAlbum &&
-    videos.length > 0 &&
-    !reading?.isInBackground &&
-    (reading ? !reading.isFinished || isFinishing : !hasShownRef.current);
+    isAll && !hasShownAll && (sources.albums.length > 0 || openVideos.length > 0) && !(all.media && all.videos.length === 0) &&
+    !(loadingStep === 2 && foundTrips !== null && foundTrips.version === tripsVersion);
   useEffect(() => {
-    hasShownRef.current = !isLoadingAll && reading !== null;
-  }, [isLoadingAll, reading]);
+    if (isAll && isActive && isLibraryReady && !isLoadingAll) hasShownAll = true;
+  }, [isAll, isActive, isLibraryReady, isLoadingAll]);
+  useEffect(() => {
+    if (!isLoadingAll || !isActive) return;
+    setMapDataAwaited(true);
+    return () => setMapDataAwaited(false);
+  }, [isLoadingAll, isActive]);
+  const albumsShare = all.progress ? all.progress.albumsDone / Math.max(1, all.progress.albumsTotal) : all.media ? 1 : 0;
+  const loadingPercent = Math.round(
+    loadingStep === 0 ? albumsShare * 60 : loadingStep === 1 ? 60 + (mapProgress?.percent ?? 0) * 0.35 : 97,
+  );
 
   const continueList = useMemo(() => continueWatching(library, trips), [library, trips, watchTick, listVersion]);
   const showsById = useMemo(() => new Map(library.shows.map((s) => [s.id, s])), [library]);
@@ -739,8 +779,27 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
   };
 
   const checkNow = async () => {
+    const albums = (isAll ? sources.albums : album ? [album] : []).filter((a) => !isYouTubeAlbum(a) && a.directories?.length);
+    if (albums.length === 0) return;
+    // The open album first.
+    albums.sort((a, b) => Number(b.id === album?.id) - Number(a.id === album?.id));
+    const id = Date.now();
+    setIsOptionsOpen(false);
     setIsChecking(true);
-    await onCheckNow();
+    setRescan({
+      id,
+      folders: albums.flatMap((a) =>
+        a.directories.map((dir) => ({ album: a.name, path: normalizeContextPathForDisplay(dir) || dir })),
+      ),
+      isDone: false,
+      added: 0,
+    });
+    const added = await onRescan(albums).catch((err) => {
+      console.warn("Cinema re-scan failed:", err);
+      return 0;
+    });
+    if (isAll) all.refresh();
+    setRescan((prev) => (prev?.id === id ? { ...prev, isDone: true, added } : prev));
     setIsChecking(false);
   };
 
@@ -844,7 +903,7 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
       name: video.name,
       mediaType: isPhoto ? "photo" : "video",
       video,
-      albumId: album?.id,
+      albumId: albumOf(video)?.id,
       sourceView: "cinema",
       onPlayPrimary: options.play,
       mainActions,
@@ -1178,16 +1237,9 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
       {prefs.hideWatched ? "Show watched" : "Hide watched"}
     </button>
   );
-  const changeLoading = (change: Partial<CinemaPrefs>) => {
-    changePrefs(change);
-    const next = { ...prefs, ...change };
-    if (next.loadEntireAlbum && next.loadPhotos && !(prefs.loadEntireAlbum && prefs.loadPhotos)) {
-      if (album && !album.includePhotos) onIncludePhotos();
-    }
-  };
   const loadAllButton = (
-    <button type="button" data-nav onClick={() => changeLoading({ loadEntireAlbum: true })} className={PRIMARY}>
-      <Palmtree className={ICON} /> Load entire album to find vacations
+    <button type="button" data-nav onClick={() => changePrefs({ loadEntireAlbum: true })} className={PRIMARY}>
+      <Palmtree className={ICON} /> Load all albums to find vacations
     </button>
   );
 
@@ -1851,18 +1903,18 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
                   )}
                   {optionRow(
                     "Load Entire Album to Cinema",
-                    "Reads the date and place of every file, and sorts them into vacations.",
+                    "Everything in all your albums, with the places the map already knows.",
                     prefs.loadEntireAlbum,
-                    () => changeLoading({ loadEntireAlbum: !prefs.loadEntireAlbum }),
+                    () => changePrefs({ loadEntireAlbum: !prefs.loadEntireAlbum }),
                   )}
                   {prefs.loadEntireAlbum && (
                     <div className="ml-[1.2em] border-l border-zinc-700 pl-[0.6em]">
                       {/* One of the two stays on. */}
                       {optionRow("Videos", "Your own videos, next to the shows and movies.", prefs.loadVideos, () =>
-                        changeLoading(prefs.loadVideos ? { loadVideos: false, loadPhotos: true } : { loadVideos: true }),
+                        changePrefs(prefs.loadVideos ? { loadVideos: false, loadPhotos: true } : { loadVideos: true }),
                       )}
                       {optionRow("Photos", "Shown between the videos of a vacation.", prefs.loadPhotos, () =>
-                        changeLoading(prefs.loadPhotos ? { loadPhotos: false, loadVideos: true } : { loadPhotos: true }),
+                        changePrefs(prefs.loadPhotos ? { loadPhotos: false, loadVideos: true } : { loadPhotos: true }),
                       )}
                     </div>
                   )}
@@ -1879,7 +1931,7 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
                     className={`flex items-center gap-[0.7em] w-full text-left rounded-[0.6em] p-[0.6em] hover:bg-zinc-800 cursor-pointer ${FOCUS}`}
                   >
                     <RefreshCw className={`${ICON} ${isChecking ? "animate-spin" : ""}`} />
-                    <span className="font-semibold">Re-scan folder</span>
+                    <span className="font-semibold">{isAll ? "Re-scan folders" : "Re-scan folder"}</span>
                   </button>
                 </div>
               </>
@@ -1927,37 +1979,24 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
             </>
           ) : (
             <span>
-              {busyCount === 1 ? "A new file is" : `${busyCount} new files are`} still being copied to this album. It appears here
+              {busyCount === 1 ? "A new file is" : `${busyCount} new files are`} still being copied. It appears here
               when it is ready.
             </span>
           )}
         </div>
       )}
 
-      {reading?.isInBackground && !reading.isFinished && (
-        <div className="shrink-0 flex items-center gap-[1em] px-[1.4em] py-[0.5em] bg-zinc-900 border-b border-zinc-800 text-zinc-300" data-cinema-reading>
-          <Palmtree className={`${ICON} text-fuchsia-300`} />
-          <span className="tabular-nums whitespace-nowrap">
-            Loading the entire album: {reading.done.toLocaleString()} of {reading.total.toLocaleString()}
-          </span>
-          <span className="flex-1 h-[0.4em] rounded-full bg-zinc-800 overflow-hidden">
-            <span className="block h-full bg-fuchsia-500" style={{ width: `${(reading.done / Math.max(1, reading.total)) * 100}%` }} />
-          </span>
-        </div>
-      )}
-
       {isHomeShown ? (
         <main className="flex-1 min-h-0">{homeScreen()}</main>
       ) : (
-      <div
-        ref={scrollRef}
-        style={{ fontSize: `${pagePx}px` }}
-        onScroll={(e) => {
-          const { scrollTop } = e.currentTarget;
+      <GlidePage
+        scrollRef={scrollRef}
+        fontSize={`${pagePx}px`}
+        onScroll={(scrollTop) => {
           placeRef.current.scrollTop = scrollTop;
           rememberPlace(albumId, placeRef.current);
         }}
-        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-[2em] py-[1.2em]"
+        className="px-[2em] pt-[1.2em] pb-[3em]"
       >
         {(openShow || openTrip) && !place.search && !isLoadingAll && (
           <button type="button" data-nav onClick={goBack} className={`${QUIET} mb-[1em]`}>
@@ -1966,17 +2005,25 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
         )}
         {isLoadingAll ? (
           <CinemaLoading
-            albumName={album?.name ?? ""}
-            reading={reading}
-            filesSoFar={videos.length}
-            videoCount={loaded ? loaded.total - loaded.photos.length : videos.length}
-            photoCount={loaded?.photos.length ?? 0}
-            onContinue={readInBackground}
+            step={loadingStep}
+            percent={loadingPercent}
+            albumName={all.progress?.albumName ?? ""}
+            albumsDone={all.progress?.albumsDone ?? (all.media ? sources.albums.length : 0)}
+            albumsTotal={sources.albums.length}
+            files={all.progress?.files ?? all.videos.length}
+            onContinue={
+              isLibraryReady
+                ? () => {
+                    hasShownAll = true;
+                    skipLoading();
+                  }
+                : undefined
+            }
             buttonClass={PRIMARY}
           />
         ) : !loaded ? (
           <div className="flex items-center justify-center gap-[0.6em] py-[5em] text-zinc-400">
-            <RefreshCw className={`${ICON} animate-spin`} /> Looking for TV shows and movies in this album…
+            <RefreshCw className={`${ICON} animate-spin`} /> Looking for TV shows and movies…
           </div>
         ) : place.search.trim() ? (
           searchScreen(place.search.trim())
@@ -1993,8 +2040,9 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos, isActive,
         ) : place.tab === "others" ? (
           othersScreen()
         ) : null}
-      </div>
+      </GlidePage>
       )}
+      {rescan && <RescanPopup rescan={rescan} onClose={() => setRescan(null)} />}
     </div>
   );
 

@@ -87,6 +87,8 @@ let revision = 0;
 let datasetVersion = 0;
 let isSnapshotTried = false;
 let isMapOpen = false;
+/** Somebody looks at a loading screen that waits for this data. */
+let isAwaited = false;
 let run: BuildRun | null = null;
 let sources: MapDataSources | null = null;
 let progress: MapBuildProgressState | null = null;
@@ -123,7 +125,7 @@ export const toggleMapBuildMinimized = (): void => {
 const getPace = (): SlicePace | "wait" => {
   const isPlaying = ThumbnailPrioritization.isPlaying;
   // The user is looking at the building screen
-  if (data === null && isMapOpen) return { workMs: isPlaying ? 8 : 14, restMs: 0 };
+  if ((data === null && isMapOpen) || isAwaited) return { workMs: isPlaying ? 8 : 14, restMs: 0 };
   if (ThumbnailPrioritization.isScrubbing || isUiBusy() || isViewTransitionBusy()) return "wait";
   if (isPlaying || ThumbnailPrioritization.isFullscreenPriorityActive) return { workMs: 3, restMs: 40 };
   return isMouseMoving(500) ? { workMs: 4, restMs: 24 } : { workMs: 6, restMs: 6 };
@@ -205,6 +207,36 @@ const report = (() => {
   };
 })();
 
+const readingLists = new Map<string, Promise<VideoFile[]>>();
+
+/** The files of an album: from memory, or else as they were saved. */
+const readAlbumList = async (
+  s: MapDataSources,
+  albumId: string,
+  slicer: TimeSlicer,
+  isAborted: () => boolean,
+): Promise<VideoFile[]> => {
+  const inMemory = () => {
+    const list = s.albumVideos?.[albumId];
+    return list?.length ? list : loadedAlbums.get(albumId);
+  };
+  // The map and Cinema can want the same album at the same time
+  await readingLists.get(albumId);
+  const known = inMemory();
+  if (known?.length || isAborted()) return known ?? [];
+  const reading = loadAlbumVideosInBuckets(albumId, slicer, { isAborted })
+    .then((saved) => {
+      const list = saved?.videos ?? [];
+      if (list.length > 0 && !isAborted()) loadedAlbums.set(albumId, list);
+      return list;
+    })
+    .catch(() => [] as VideoFile[]);
+  readingLists.set(albumId, reading);
+  const list = await reading;
+  if (readingLists.get(albumId) === reading) readingLists.delete(albumId);
+  return list;
+};
+
 const collectMedia = async (
   s: MapDataSources,
   slicer: TimeSlicer,
@@ -217,13 +249,8 @@ const collectMedia = async (
     report({ stageLabel: `Reading album: ${album.name}`, albumsLoaded: a, albumsTotal: total }, true);
     await ensureAlbumGpsItemsLoaded(album.id);
     if (isAborted()) return null;
-    let list = s.albumVideos?.[album.id];
-    if (!list?.length) list = loadedAlbums.get(album.id);
-    if (!list?.length) {
-      list = (await loadAlbumVideosInBuckets(album.id, slicer, { isAborted }))?.videos ?? [];
-      if (isAborted()) return null;
-      if (list.length > 0) loadedAlbums.set(album.id, list);
-    }
+    const list = await readAlbumList(s, album.id, slicer, isAborted);
+    if (isAborted()) return null;
     for (let i = 0; i < list.length; i++) {
       pool.add(list[i], album.id);
       if ((i & 63) === 63) {
@@ -248,6 +275,64 @@ const collectMedia = async (
   }
   return pool.entries;
 };
+
+export interface AllMedia {
+  /** Every file once, with the open album's own entries first. */
+  videos: VideoFile[];
+  /** An album that holds the file, by the file's id. */
+  albumOf: Map<string, string>;
+}
+
+/** All files of all albums, for Cinema. They stay in memory for the map, and the other way round. */
+export const collectAllMedia = async (
+  s: MapDataSources,
+  /** Its files are in `videos`; null while they are not complete. */
+  openAlbumId: string | null,
+  onProgress: (progress: { albumName: string; albumsDone: number; albumsTotal: number; files: number }) => void,
+  isAborted: () => boolean,
+): Promise<AllMedia | null> => {
+  const slicer = createTimeSlicer(getPace, isAborted);
+  const pool = new MapMediaPool();
+  const add = async (list: VideoFile[], albumId?: string): Promise<boolean> => {
+    for (let i = 0; i < list.length; i++) {
+      pool.add(list[i], albumId);
+      if ((i & 63) === 63) {
+        await slicer.tick();
+        if (isAborted()) return false;
+      }
+    }
+    return !isAborted();
+  };
+  if (!(await add(s.videos, openAlbumId ?? undefined))) return null;
+  for (let a = 0; a < s.albums.length; a++) {
+    const { id, name } = s.albums[a];
+    onProgress({ albumName: name, albumsDone: a, albumsTotal: s.albums.length, files: pool.entries.length });
+    await ensureAlbumGpsItemsLoaded(id);
+    if (isAborted()) return null;
+    if (id === openAlbumId && s.videos.length > 0) continue;
+    if (!(await add(await readAlbumList(s, id, slicer, isAborted), id))) return null;
+  }
+  const albumOf = new Map<string, string>();
+  const videos: VideoFile[] = [];
+  for (let i = 0; i < pool.entries.length; i++) {
+    const { video, albumIds } = pool.entries[i];
+    videos.push(video);
+    if (albumIds.length > 0) albumOf.set(video.id, albumIds[0]);
+  }
+  return { videos, albumOf };
+};
+
+/** Where the map shows this file, also when that was worked out from the files around it. */
+export const getMapCoords = (video: VideoFile): GpsCoordinates | null =>
+  data?.allPoints[data.pointIndexById.get(video.id) ?? -1]?.coords ?? null;
+
+/** While a loading screen waits for the lists or the places, they come as fast as possible. */
+export const setMapDataAwaited = (next: boolean): void => {
+  isAwaited = next;
+};
+
+/** The album's saved list changed. */
+export const forgetAlbumList = (albumId: string): void => void loadedAlbums.delete(albumId);
 
 const findRealLocation = (
   { video, albumIds }: MapPoolEntry,
